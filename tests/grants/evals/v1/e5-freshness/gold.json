@@ -15,8 +15,8 @@
       "series": "nsf_pappg",
       "version_label": "NSF 24-1",
       "effective_from": "2024-05-20",
-      "states": "NSF's proposal and award policies for proposals submitted or due on or after May 20, 2024; still the current guide on the check date of the live check.",
-      "live_check": "https://www.nsf.gov/policies/pappg, 2026-11-19T05:35Z: \"NSF 24-1 applies to all proposals submitted or due on or after May 20, 2024.\" https://www.nsf.gov/policies/pappg/24-1: \"Publication date: January 22, 2024\""
+      "states": "NSF's proposal and award policies for proposals submitted or due on or after May 20, 2024. Not replaced on any check date of this set (the latest is 2026-11-19): nsf.gov lists no later PAPPG, and the GFA that will replace it is proposed guidance under OMB review, to take effect in early 2027. Supplements 1 (NSF 26-200, awards made from 2025-12-08) and 2 (NSF 26-202, awards made from 2026-01-22) take precedence over parts of 24-1 without replacing it. Here current means not replaced; the supplements are not modelled.",
+      "live_check": "https://www.nsf.gov/policies/pappg, 2026-11-19T05:35Z: \"NSF 24-1 applies to all proposals submitted or due on or after May 20, 2024.\" https://www.nsf.gov/policies/pappg/24-1: \"Publication date: January 22, 2024\"; re-checked https://www.nsf.gov/policies/pappg (page last updated November 18, 2026), 2026-11-19T06:10Z: \"NSF 24-1 applies to all proposals submitted or due on or after May 20, 2024.\" \"The GFA will replace the current 24-1 version of the Proposal and Award Policies and Procedures Guide (PAPPG)\" after its requirements take effect in early 2027; \"The GFA remains as proposed guidance currently undergoing OMB review.\" No PAPPG 25-1 or later is listed. \"The following policy notices implement changes to the PAPPG 24-1.\" https://www.nsf.gov/policies/document/pappg24-1-supplement-1: NSF 26-200 \"applies for all financial assistance awarded on or after Dec. 8, 2025\" and \"takes precedence over existing policies and procedures set forth in the 24-1 version of the PAPPG\"; https://www.nsf.gov/policies/document/pappg24-1-supplement-2: NSF 26-202 \"applies for all financial assistance awarded on or after Jan. 22, 2026\" and \"takes precedence over existing policies and procedures in PAPPG 24-1\""
     },
     {
       "series": "2cfr_equipment",
@@ -55,6 +55,10 @@
     {
       "what": "The date NIH's five review criteria took effect.",
       "why": "Not confirmed on an official page in this task. The version is stored with no effective date and is in force before every check date of this set."
+    },
+    {
+      "what": "What NSF 24-1 says on the topics Supplements 1 and 2 changed.",
+      "why": "The supplements take precedence over parts of 24-1 for awards made from 2025-12-08 (NSF 26-200) and 2026-01-22 (NSF 26-202) without replacing the guide. This set scores a version's standing (current, superseded, not yet effective), not its content, so no pair depends on them."
     }
   ],
   "pairs": [

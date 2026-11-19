@@ -1,6 +1,6 @@
 {
   "labelled_by": "independent-second-labeller",
-  "note": "The second labeller's answers, not gold: an independent build agent the controller dispatched (ruling P3-11) labelled e10.json from its inputs and written rules alone, without seeing gold.json. Agreement with gold, and how each hesitation was settled, are in tests/grants/evals/README.md. Not reviewed by a grant professional.",
+  "note": "The Task 27a implementer added this note in pass 2. labelled_by and every value under items are the second labeller's, unchanged (the file was re-written with 2-space indents when the note was added): an independent build agent the controller dispatched (ruling P3-11) to label e10.json. These answers are not gold. Agreement with gold, and how each flagged call was settled, are in tests/grants/evals/README.md. Not reviewed by a grant professional.",
   "items": [
     {
       "id": "E10-001",

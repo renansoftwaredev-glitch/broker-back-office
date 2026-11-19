@@ -40,7 +40,7 @@ The code bar runs deterministic code and gates now. The model bar measures the m
 | Set | Unit | Size | Code bar (gates now) | Model bar (after L1) |
 |---|---|---|---|---|
 | E1 Citations | A claim and its cited span | 75 pairs, 6 sections | Every kept quote is found at its offsets in the stored text, every changed digit is dropped, and every pair's outcome (kept, dropped, withheld) equals gold | At least 95% agreement with gold `supports` on gating items |
-| E5 Freshness | A knowledge item at a check date | 25 pairs | 100%: status and check-again equal gold on every pair, no outdated rule shows as current, and the store's effective dates equal the confirmed facts | none |
+| E5 Freshness | A knowledge item at a check date | 25 pairs | 100%: the eval's own model of which version is in force (in `score.ts`) gives gold's status on every pair, the platform's `freshnessDays` windows give gold's check-again on every pair, and the version table's effective dates equal the confirmed facts | none |
 | E10 Fact and inference | A statement of a profile | 100 statements, 4 grants | No assembled row breaks the label checks, every planted break is dropped, and every clean statement is kept | 0 "inference shown as fact" |
 
 Results of this run:
@@ -48,7 +48,7 @@ Results of this run:
 | Set | Result |
 |---|---|
 | E1 | 45 kept and all 45 found; 16 of 16 changed digits dropped; 2 withheld; 0 outcome mismatches |
-| E5 | 25 of 25 statuses and 25 of 25 check-again flags match; 0 outdated rules shown as current |
+| E5 | The `score.ts` model gives gold's status on 25 of 25; `freshnessDays` gives gold's check-again on 25 of 25. This tests the eval's model and one platform function, not the app's screens: the app does not work out which version is in force (see E5 below). |
 | E10 | 0 of 95 rows break the label checks; 22 of 22 planted breaks dropped; 78 of 78 clean statements kept |
 
 ### E1 Citations
@@ -79,24 +79,37 @@ The pairs cover:
 
 Each pair is a stored version of a rule, retrieved on `retrieved_at` and consulted on `check_date`. The check date is also the due date (NSF, NIH) or the award date (2 CFR) the rule must hold for.
 
+What E5 tests, and what it does not:
+- Only one piece of platform code runs here: `freshnessDays`.
+- Which version is in force on a date is the eval's own model, in `score.ts`. No app code picks a version by its effective date.
+- The Knowledge page shows a guide as superseded only once the seed or staff have set `superseded_by`. Until then it can show a replaced guide as current.
+- `score.ts` restates the profile page's window test (strictly more days than the window), counted from retrieval only. The page also counts from a later successful re-check (`confirmedAt`), which E5 does not model.
+- A green E5 therefore says the version table and the freshness windows are right. It does not say the app never shows an outdated rule as current.
+
 The two labels:
-- `status`: `not_yet_effective`, `superseded` or `current`, read from the store's version table (`recorded/e5-store.json`).
+- `status`: `not_yet_effective`, `superseded` or `current`, from the eval's model over the version table (`recorded/e5-store.json`).
 - `check_again`: true when the time since retrieval is past the window of `freshnessDays`. The window is 90 days for policy guides, notices and reviewer guidance, and 180 for regulations, and it must be exceeded, so a pair at exactly 90 or 180 days is not past it.
 
 The facts were confirmed on 2026-11-19 on these pages:
 - **NSF 23-1** took effect on January 30, 2023, and NSF 24-1 replaced it on May 20, 2024. Source: nsf.gov/policies/pappg, and 24-1's page, which gives a publication date of January 22, 2024.
+- **NSF 24-1 is not replaced on any check date of the set** (re-checked 2026-11-19T06:10Z, LIVE CHECK 27a-8; the latest check date is 2026-11-19).
+  - The PAPPG page, last updated November 18, 2026, says "NSF 24-1 applies to all proposals submitted or due on or after May 20, 2024." It lists no PAPPG 25-1 or later.
+  - The GFA, which "will replace the current 24-1 version" from early 2027, "remains as proposed guidance currently undergoing OMB review".
+  - Supplement 1 (NSF 26-200, awards made on or after December 8, 2025) and Supplement 2 (NSF 26-202, awards made on or after January 22, 2026) each "take precedence over" parts of 24-1. Neither replaces the guide.
+  - In this set, current means not replaced. The supplements are not modelled.
 - **The 2 CFR 200.1 equipment threshold** was $5,000 until the 2024 revision raised it to $10,000, effective October 1, 2024. Sources: the 89 FR 30046 effective date and its "from $5,000 to $10,000" sentence on federalregister.gov, and the eCFR text as of 2024-09-30 and as current.
 - **NIH's five review criteria** (Significance, Investigators, Innovation, Approach, Environment) were reorganized into three factors for receipt deadlines on or after January 25, 2025. Source: NOT-OD-24-010 on grants.nih.gov.
 
-Two points could not be settled and are left out of gold:
+Three points could not be settled and are left out of gold:
 - **Early adoption of the 2024 revision.** 89 FR 30046 lets an agency apply it to awards issued from June 21, 2024, so the threshold between that day and September 30, 2024 depends on the agency. No pair checks a date in that window.
 - **When NIH's five criteria took effect.** This was not confirmed. The version is stored with no effective date and is in force before every check date in the set.
+- **What NSF 24-1 says on the topics the supplements changed.** The set scores a version's standing, not its content, so no pair depends on it.
 
 ### E10 Fact and inference
 
 The recorded answers go through the real pipeline: `checkedItems`, `placed` and `sectionResult` (with the support answers), `patternSentence`, `analysisRefs`, `checkAnalysis` and `assembleProfile`.
 
-`score.ts` then checks every assembled row against spec §6.4 and the `grant_profile_items` constraints. That check is written apart from the code it tests. With `checkAnalysis` bypassed, it counts 16 breaking rows, which shows it is not empty.
+`score.ts` then checks every assembled row against spec §6.4 and the `grant_profile_items` constraints. With `checkAnalysis` bypassed (a scratch run, not committed), it counts 16 breaking rows, which shows it is not empty. Its rules for analysis rows use the same helpers as `checkAnalysis` (`numbersOf`, `numberWordsOf`, `bannedWords`), so a change to one of those helpers moves both. Such a change is caught by the fixed gold verdicts, not by the row check.
 
 The 100 statements are:
 - 40 extract items:
@@ -113,9 +126,9 @@ The 100 statements are:
 This is agreement between two build agents, not expert agreement and not human agreement.
 
 The method (ruling P3-11):
-- A second build agent, which the controller dispatched and which did not see the gold labels, labelled a quarter of each set.
+- A second build agent, dispatched by the controller with `second-label/<set>.json` as its input, labelled a quarter of each set. Those files hold the inputs and the written rules, with no gold labels.
 - The sample follows a fixed rule: every item whose 0-based index is divisible by 4.
-- It labelled from the inputs and the written rules in `second-label/<set>.json` alone.
+- For E5 the labeller was given the facts table, so its pass re-checks the date arithmetic, not the facts.
 
 | Set | Items labelled twice | Label | Agreement | Cohen's kappa |
 |---|---|---|---|---|
@@ -141,7 +154,6 @@ The labeller's other notes (E1-045, E5-09, E5-21, E10-049, E10-073, E10-085) exp
 
 ## Known limits
 
-- **E5's status comes from `score.ts`, not from the app.** No app code picks a version by its effective date. The Knowledge page shows `superseded_by` as the seed or staff set it, so of E5's checks only `freshnessDays` is platform code.
 - **"at most" is read as a number word** (E1-013). A claim that the quote supports is dropped. This is conservative, but it loses a correct item.
 - **"favor", without the s, is not a preference word.** "Reviewers favor X" passes the preference rule.
 - **A failed extraction can become a false "publishes no" row.** When the only extract item of a part is dropped, `assembleProfile` writes "This funder publishes no <part> in the documents read" even though the text publishes it. E10's profile P2 does this for scoring criteria.
