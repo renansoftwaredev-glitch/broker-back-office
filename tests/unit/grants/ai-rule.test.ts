@@ -23,7 +23,8 @@ describe("strictest and scopeOf", () => {
   });
 
   test("the migration orders the rules as AI_RULES does", () => {
-    const sql = readFileSync("supabase/migrations/20261115001500_grants_ai_rules.sql", "utf8");
+    // the gate's newest body (Task 32 re-created it)
+    const sql = readFileSync("supabase/migrations/20261115003200_grants_staleness.sql", "utf8");
     const list = sql.match(/-- AI_RULES[^\n]*\r?\n\s*array\[([^\]]+)\]/)?.[1];
     expect(list?.split(",").map((r) => r.trim().replace(/^'|'$/g, ""))).toEqual([...AI_RULES]);
   });
