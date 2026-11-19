@@ -2319,6 +2319,38 @@ isOneToOne: false
       referencedColumns: ["workspace_id","id"]
     }
                   ]
+                },"grant_exports": {
+                  Row: {
+                    "client_id": number,"content_hash": string,"created_at": string,"created_by": string | null,"data_origin": string,"format": string,"grant_document_id": number | null,"id": number,"manifest": NonNullable<Json>,"manifest_hash": string,"proposal_id": number,"purpose": string,"updated_at": string,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"content_hash": string,"created_at"?: string,"created_by"?: string | null,"data_origin": string,"format": string,"grant_document_id"?: number | null,"id"?: never,"manifest": NonNullable<Json>,"manifest_hash": string,"proposal_id": number,"purpose": string,"updated_at"?: string,"workspace_id": number
+                  }
+                  Update: {
+                    "client_id"?: number,"content_hash"?: string,"created_at"?: string,"created_by"?: string | null,"data_origin"?: string,"format"?: string,"grant_document_id"?: number | null,"id"?: never,"manifest"?: NonNullable<Json>,"manifest_hash"?: string,"proposal_id"?: number,"purpose"?: string,"updated_at"?: string,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_exports_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_exports_workspace_id_grant_document_id_fkey"
+      columns: ["workspace_id","grant_document_id"]
+isOneToOne: false
+      referencedRelation: "grant_documents"
+      referencedColumns: ["workspace_id","id"]
+    },{
+      foreignKeyName: "grant_exports_workspace_id_proposal_id_fkey"
+      columns: ["workspace_id","proposal_id"]
+isOneToOne: false
+      referencedRelation: "grant_proposals"
+      referencedColumns: ["workspace_id","id"]
+    }
+                  ]
                 },"grant_facts": {
                   Row: {
                     "ai_run_id": number | null,"checked_on": string | null,"claim": string,"client_id": number,"confirm_note": string | null,"confirmed_at": string | null,"confirmed_by": string | null,"created_at": string,"created_by": string | null,"document_id": number | null,"extraction_confidence": number | null,"field_key": string | null,"id": number,"location": string | null,"quote": string | null,"reject_note": string | null,"rejected_at": string | null,"rejected_by": string | null,"requirement_id": number | null,"source": string,"state": string,"supersedes_id": number | null,"updated_at": string,"valid_until": string | null,"value": Json | null,"workspace_id": number
@@ -7069,6 +7101,20 @@ isOneToOne: false
                            },
 "grant_document_retry":
 { Args: { "p_grant_document_id": number }; Returns: undefined
+                           },
+"grant_export_create":
+{ Args: { "p_content_hash": string,"p_manifest": Json,"p_proposal_id": number }; Returns: number
+                           },
+"grant_export_downloaded":
+{ Args: { "p_export_id": number }; Returns: undefined
+                           },
+"grant_export_store":
+{ Args: { "p_export_id": number,"p_vault_document_id": number }; Returns: number
+                           },
+"grant_export_store_begin":
+{ Args: { "p_content_hash": string,"p_export_id": number,"p_kek_version": string,"p_size": number,"p_wrapped_key": string }; Returns: {
+              "id": number,"storage_path": string
+            }[]
                            },
 "grant_extraction_open":
 { Args: { "p_client_id": number,"p_grant_document_id": number }; Returns: {

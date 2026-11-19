@@ -3,7 +3,15 @@ import { cache } from "react";
 import type { Supabase } from "@/lib/actions/common";
 import { one, row, rows } from "@/lib/data/load";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { localDate } from "@/lib/time";
+import type { BasisKind, BudgetCategory, FundingSource } from "./budget/lines";
+import { inputCurrent } from "./contract/currency";
 import { parseWriterInput, type WriterInputV1 } from "./contract/packet-v1";
+import { SectionBodySchema } from "./draft/body";
+import type { Flag } from "./draft/check";
+import type { DataOrigin, ExportBudgetLine, ExportRows, ExportSection, ExportVersion, Manifest } from "./export/manifest";
+import type { Limit } from "./plan/skeleton";
+import { documentsOf } from "./review/compliance";
 
 // Grant writer Phase 4 Task 7: the server reads of the Writing pages, all through row-level security: an application the caller does not
 // reach (owners and admins every workspace of the client's, staff the ones assigned to them) reads as none, so its page is the house 404.
@@ -124,4 +132,76 @@ export async function loadPacket(supabase: Supabase, inputId: number): Promise<W
   const found = row(await supabase.from("grant_writer_inputs").select("packet").eq("id", inputId).single(), "load the research");
   const parsed = parseWriterInput(found?.packet);
   return parsed.ok ? parsed.input : null;
+}
+
+// Task 22 (spec §15.6): the rows an export's manifest names (export/manifest.ts), as plain data: the proposal's research state and its plan
+// as they are now, the manifest's input, versions and budget as stored, the proposal's current budget (currentBudgetId), its plan's "Check
+// by hand" items and the workspace's documents. Null when the proposal is not visible, or its research or a named version's stored text no
+// longer reads (an export of it cannot be made or rebuilt). Sign-offs: none until Task 23 records them.
+const HAND_CHECK_WHY: Readonly<Record<string, string>> = {
+  unknown_unit: "Its unit is not words, characters or pages, so the plan does not count it.",
+  no_matching_section: "It names no section of the plan.",
+  second_limit: "Its section has another limit already.",
+};
+export async function loadExportRows(supabase: Supabase, m: Manifest, timeZone: string): Promise<ExportRows | null> {
+  const proposal = row(
+    await supabase.from("grant_proposals").select("id, workspace_id, input_id, data_origin, plan_hand_checks").eq("id", m.proposalId).maybeSingle(),
+    "load the proposal",
+  );
+  if (!proposal) return null;
+  const w = proposal.workspace_id;
+  const [inputs, sections, versions, budgets, documents] = await Promise.all([
+    supabase.from("grant_writer_inputs").select("id, packet, origin, superseded_at").in("id", [...new Set([m.inputId, proposal.input_id])]).eq("workspace_id", w),
+    supabase.from("grant_proposal_sections").select("id, title, required, limit_kind, limit_value, limit_ref_key, current_version_id")
+      .eq("proposal_id", proposal.id).eq("workspace_id", w).order("position").order("id"),
+    m.versionIds.length === 0 ? Promise.resolve({ data: [], error: null })
+      : supabase.from("grant_section_versions").select("id, section_id, input_id, action, body, body_hash, flags").in("id", m.versionIds).eq("workspace_id", w),
+    supabase.from("grant_budgets").select("id, current").eq("proposal_id", proposal.id).eq("workspace_id", w),
+    supabase.from("grant_documents").select("kind, text_status, valid_until, vault_documents(status)").eq("workspace_id", w),
+  ]);
+  const input = parseWriterInput(rows(inputs, "load the research").find((i) => i.id === m.inputId)?.packet);
+  const own = rows(inputs, "load the research").find((i) => i.id === proposal.input_id);
+  if (!input.ok || !own) return null;
+  const stored: ExportVersion[] = [];
+  for (const v of rows(versions, "load the sections' text")) {
+    const body = SectionBodySchema.safeParse(v.body);
+    if (!body.success) return null;
+    stored.push({ id: v.id, sectionId: v.section_id, inputId: v.input_id, action: v.action, body: body.data, bodyHash: v.body_hash, flags: v.flags as Flag[] });
+  }
+  const allBudgets = rows(budgets, "load the budgets");
+  const lines = m.budgetId === null || !allBudgets.some((b) => b.id === m.budgetId) ? null : rows(
+    await supabase.from("grant_budget_lines").select(LINE_COLUMNS).eq("budget_id", m.budgetId).eq("workspace_id", w).order("position").order("id"),
+    "load the budget's lines",
+  );
+  const items = new Map(input.input.packet.requirements.submission.map((r) => [`item:${r.id}`, r.text]));
+  const handChecks = (Array.isArray(proposal.plan_hand_checks) ? proposal.plan_hand_checks : []) as { refKey: string; reason: string }[];
+  return {
+    proposalId: proposal.id,
+    dataOrigin: proposal.data_origin as DataOrigin,
+    inputId: proposal.input_id,
+    input: input.input,
+    inputCurrent: await inputCurrent(supabase, own),
+    sections: rows(sections, "load the plan").map((s): ExportSection => ({
+      id: s.id, title: s.title, required: s.required, currentVersionId: s.current_version_id,
+      limit: s.limit_kind && s.limit_value && s.limit_ref_key ? { kind: s.limit_kind as Limit["kind"], value: s.limit_value, refKey: s.limit_ref_key } : null,
+    })),
+    versions: stored,
+    budget: lines === null ? null : {
+      id: m.budgetId!,
+      lines: lines.map((l): ExportBudgetLine => ({
+        id: l.id, position: l.position, period: l.period, category: l.category as BudgetCategory, description: l.description, quantityUnit: l.quantity_unit,
+        quantityHundredths: l.quantity_hundredths, unitCostCents: l.unit_cost_cents, amountCents: l.amount_cents, fundingSource: l.funding_source as FundingSource,
+        basisKind: l.basis_kind as BasisKind, basisRefKey: l.basis_ref_key, indirectBaseCategories: l.indirect_base_categories as BudgetCategory[] | null,
+        indirectRateBp: l.indirect_rate_bp, justification: l.justification,
+      })),
+    },
+    currentBudgetId: allBudgets.find((b) => b.current)?.id ?? null,
+    signoffs: [],
+    handChecks: handChecks.map((h) => ({
+      key: `plan:${h.refKey}`,
+      words: `Check by hand this rule of the funder's, which the plan does not apply: "${items.get(h.refKey) ?? h.refKey}". ${HAND_CHECK_WHY[h.reason] ?? ""}`.trim(),
+    })),
+    documents: documentsOf(rows(documents, "load the documents").map((d) => ({ ...d, vault_documents: one(d.vault_documents) }))),
+    today: localDate(new Date(m.createdAt), timeZone),
+  };
 }

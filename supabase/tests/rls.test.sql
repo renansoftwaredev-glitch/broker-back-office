@@ -439,6 +439,9 @@ insert into grant_review_criteria (client_id, workspace_id, review_id, criterion
   select client_id, workspace_id, id, 'item:1' from grant_reviews;
 insert into grant_review_findings (client_id, workspace_id, review_id, severity, kind, text, advice, origin, code_rule)
   select client_id, workspace_id, id, 'major', 'compliance', 'A finding.', 'Fix it.', 'code', 'deadline_unknown' from grant_reviews;
+-- Phase 4 Task 22: an export per proposal (written by grant_export_create and grant_export_store only)
+insert into grant_exports (client_id, workspace_id, proposal_id, purpose, format, manifest, manifest_hash, content_hash, data_origin)
+  select client_id, workspace_id, id, 'internal_draft', 'pdf', '{}', repeat('e', 64), repeat('f', 64), data_origin from grant_proposals;
 
 create temp table fx as
 select
@@ -794,6 +797,7 @@ select is(
                                  'grant_section_versions', 'grant_section_cites', 'grant_writer_requests', -- Phase 4 Task 9: written by grant_section_version_save and the grant_writer_request_* functions only
                                  'grant_budgets', 'grant_budget_lines', 'grant_budget_links', -- Phase 4 Task 14: written by the grant_budget_* functions only
                                  'grant_reviews', 'grant_review_criteria', 'grant_review_findings', -- Phase 4 Task 17: written by the grant_review_* and grant_finding_* functions only
+                                 'grant_exports', -- Phase 4 Task 22: written by grant_export_create and grant_export_store only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs', 'grant_research_cache') then '' -- grants Task 5: the service role's queue
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'

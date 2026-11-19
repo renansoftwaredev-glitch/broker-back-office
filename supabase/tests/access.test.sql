@@ -392,6 +392,9 @@ insert into grant_review_criteria (client_id, workspace_id, review_id, criterion
   select client_id, workspace_id, id, 'item:1' from grant_reviews;
 insert into grant_review_findings (client_id, workspace_id, review_id, severity, kind, text, advice, origin, code_rule)
   select client_id, workspace_id, id, 'major', 'compliance', 'A finding.', 'Fix it.', 'code', 'deadline_unknown' from grant_reviews;
+-- Phase 4 Task 22: an export per proposal (written by grant_export_create and grant_export_store only)
+insert into grant_exports (client_id, workspace_id, proposal_id, purpose, format, manifest, manifest_hash, content_hash, data_origin)
+  select client_id, workspace_id, id, 'internal_draft', 'pdf', '{}', repeat('e', 64), repeat('f', 64), data_origin from grant_proposals;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',

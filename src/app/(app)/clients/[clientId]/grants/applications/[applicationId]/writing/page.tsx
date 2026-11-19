@@ -201,7 +201,9 @@ export default async function WritingPage({ params }: Props) {
                     : `Round ${review.roundNo} done. No critical, major or person-to-judge finding is open. `}
                   <AppLink href={`${base}/writing/review`}>Open the review</AppLink>
                 </>],
-                ["Sign-offs", "None yet."]]} />
+                ["Sign-offs", "None yet."],
+                // Task 22: the draft files and, once released, the client package
+                ["Files", <>Draft files for your team. <AppLink href={`${base}/writing/approve`}>Open the files</AppLink></>]]} />
             </Section>
           )}
         </>

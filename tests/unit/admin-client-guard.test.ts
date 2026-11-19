@@ -162,6 +162,12 @@ const ALLOWED = [
   // page is sent, asks for that one public record's detail again: grant_jobs (service role only) for a fetch_detail job of its key in the last
   // DETAIL_MAX_AGE_HOURS, then enqueueGrantJob; pinned in GRANT_WORKER_DIRECT_CALLS
   "src/lib/grants/detail-fetch.ts",
+  // Phase 4 Task 22 (spec §15.6, ruling T19-b): a client package's download. The export row is read with the member's own session (row-level
+  // security, aal2; not visible: 404, no audit row), then vault_open, also with their session, checks the reach, a fresh MFA and the reason
+  // and logs the open first (as the signed copy, EN149); only then is the sealed file fetched from Storage with the service role
+  // (openSealed). An internal draft is rebuilt with the member's session alone. storeClientPackage, handed the client by its caller, is
+  // pinned in GRANT_WORKER_DIRECT_CALLS
+  "src/app/api/grants/exports/*/route.ts", // [exportId] reads as a glob class, so *
   // Task R6b-2 (H17, EN428 C17): Start win-back. The member's own session checks the role first (requireClientAdmin: row-level security,
   // aal2); only then is that client reached through scopedDb (startWinback, which calls winback_start, service role only); pinned below
   "src/lib/actions/winback.ts",
@@ -650,6 +656,12 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/sources.ts: from grant_sources", // its state (setSourceState)
   "src/lib/grants/sources.ts: from grant_sources", // its cited default closing time (sourceCloseDefault)
   "src/lib/grants/sources.ts: handed to setSourceState", // sourceFailed
+  // Phase 4 Task 22 (contract §12 C-2): the client package stored once, by its export's own id: the sealed file into the vault bucket at the
+  // path the begin gave (putSealed, after checkPath), and the two definers (service role only), which take the client, workspace and company
+  // from the export row, refuse test data (GR102) and bytes of another hash, and store a package once
+  "src/lib/grants/writer/export/store.ts: handed to putSealed",
+  "src/lib/grants/writer/export/store.ts: rpc grant_export_store",
+  "src/lib/grants/writer/export/store.ts: rpc grant_export_store_begin",
 ];
 
 test("the grant job worker calls the service-role client directly only for the queue's definers and hands it only to the job's handler", () => {

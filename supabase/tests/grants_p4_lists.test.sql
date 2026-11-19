@@ -107,7 +107,8 @@ select lives_ok($$update grant_documents set kind = 'award_notice' where id = (s
 select lives_ok($$update grant_documents set kind = 'impact_report' where id = (select doc from fx)$$, 'impact_report');
 select lives_ok($$update grant_documents set kind = 'support_letter' where id = (select doc from fx)$$, 'support_letter');
 select lives_ok($$update grant_documents set kind = 'other' where id = (select doc from fx)$$, 'other');
-select lives_ok($$update grant_documents set kind = 'platform_export' where id = (select doc from fx)$$, 'platform_export');
+-- Task 22: no row becomes a platform_export (grant_writer_export_never_read); only grant_export_store writes one (grants_p4_exports.test.sql)
+select ok((select pg_get_constraintdef(c.oid) from pg_constraint c where c.conname = 'grant_documents_kind_check') like '%''platform_export''%', 'platform_export');
 select throws_ok($$update grant_documents set kind = 'winning_application' where id = (select doc from fx)$$, '23514', null,
   'an unknown document kind is refused');
 
