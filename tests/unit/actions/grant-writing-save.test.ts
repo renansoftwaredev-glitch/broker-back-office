@@ -67,7 +67,9 @@ test("saveSection: a stale page, a promise word, an unconfirmed plan and a secti
 });
 
 test("restoreVersion writes a revert copy of the named version, with that body's trace flags", async () => {
-  fake.ok("grant_section_versions.select", { section_id: 21, body });
+  // the version is on the proposal's research, and that research is current (Task 13 fix round 1 asks before a restore)
+  fake.ok("grant_section_versions.select", { section_id: 21, body, input_id: 41 });
+  fake.ok("grant_writer_inputs.select", { packet, origin: "fixture", superseded_at: null });
   expect(await restoreVersion(7, 49)).toEqual({ ok: true, data: { version_id: 51 } });
   expect(fake.one("rpc.grant_section_version_save").payload).toEqual({
     p_section_id: 21, p_body: null, p_action: "revert", p_parent_version_id: 49,
