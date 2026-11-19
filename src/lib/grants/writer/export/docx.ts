@@ -20,8 +20,8 @@ const R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const TEXT_WIDTH = 9_360; // twips: 8.5 inches less two 1-inch margins
 
 // XML 1.0's Char production leaves these out, but VT and FF, which run() writes as breaks; with the u flag a surrogate pair is one
-// character and only a lone half is \p{Cs}
-const FORBIDDEN = /[\u0000-\u0008\u000E-\u001F\uFFFE\uFFFF]|\p{Cs}/gu;
+// character and only a lone half is \p{Cs}. pdf.ts drops the same set (ruling T20-b), so both files carry the same text.
+export const FORBIDDEN = /[\u0000-\u0008\u000E-\u001F\uFFFE\uFFFF]|\p{Cs}/gu;
 const ENTITIES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" };
 const clean = (text: string) => text.replace(/\r\n?/g, "\n").replace(FORBIDDEN, "");
 const escape = (text: string) => text.replace(/[&<>"']/g, (char) => ENTITIES[char]!);
