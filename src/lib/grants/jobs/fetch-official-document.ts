@@ -30,7 +30,7 @@ import { normalizeText, sha256Hex, split } from "../research/split";
 import { sourceText } from "../search";
 import { reviewSources } from "../sentences";
 import { queueExtractBatch } from "./extract-section";
-import { researchVersions } from "./infer-profile";
+import { researchDocuments } from "./infer-profile";
 import { type Admin, enqueueGrantJob, type GrantJobHandler, JobError } from "./queue";
 
 const TRANSIENT = /^(http_5\d\d|http_408|http_429|network|timeout|unreachable)$/;
@@ -159,10 +159,12 @@ async function registerDocuments(admin: Admin, opportunityId: number, clientId: 
   }
   // T24-c: the funder chain's reviewed documents are read for this grant too (each one's own fetch is the schedule's, with no client to pay);
   // Task 28a (T26 concern 2): so is every document of the grant's own that is not in its record (a program-scope one a member added), whose
-  // current version nothing else queues. A version the model may not read queues nothing (queueExtractBatch).
+  // current version nothing else queues. A version the model may not read queues nothing (queueExtractBatch). Task 28b fix round 4: nor does
+  // a replaced document research skips (researchDocuments), whose answers no profile would read.
+  // shortcut: a replaced document named in the grant's own record is still queued by its own fetch job above; skip it there if a record ever names one
   if (clientId !== null) {
-    for (const { itemId, versionId, funderLevel } of await researchVersions(admin, { id: opportunityId, owner_agency_id: grant.owner_agency_id })) {
-      if (funderLevel || !registered.has(itemId)) await queueExtractBatch(admin, { versionId, opportunityId, batch: 0, clientId, requestedBy });
+    for (const { itemId, versionId, funderLevel, skipped } of await researchDocuments(admin, { id: opportunityId, owner_agency_id: grant.owner_agency_id })) {
+      if (!skipped && (funderLevel || !registered.has(itemId))) await queueExtractBatch(admin, { versionId, opportunityId, batch: 0, clientId, requestedBy });
     }
   }
   if (skipped > 0) {

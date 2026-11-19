@@ -148,15 +148,13 @@ type Read = {
 };
 const isGating = (part: string) => (GATING_PARTS as readonly string[]).includes(part);
 /**
- * The stored answers of every section the model may read of the grant's research versions. A funder-chain document counts only once every
- * section of its current version has its extract answer, and its support answer where it has gating items (ruling T24-d). Until then its
- * new version is not read for this grant: it adds nothing to the read and total counts and no "not found" sentence, and the version this
- * grant's current profile read of it stands, with its statements, so a funder's scheduled refresh or late review never voids an approval.
- * Task 28b fix round 1 (ruling T28b-a I-3): a document a newer one replaced is read no more once its successor is among them, read whole;
- * until then it is read as before (its statements say what replaced it), so no part it covered is ever called unpublished in between.
+ * The grant's research versions that have a section the model may read, each with its sections' stored answers. `whole`: every section has
+ * its extract answer, and its support answer where it has gating items. `skipped` (rulings T28b-a I-3 and T28b-d): a document a newer one
+ * replaced that research reads no more, because its successor's current version is whole, or a version of its successor is among `read`,
+ * the versions the grant's current profile read (read here when not given). So once a successor was read for the grant, the document it
+ * replaced is never read, queued or counted again, whatever new version the successor gets.
  */
-async function readDocuments(admin: Admin, grant: { id: number; owner_agency_id: number | null }, current: Current | null): Promise<Read> {
-  const out: Read = { extracted: [], unclear: [], dropped_unsupported: 0, dropped_parts: {}, read: 0, total: 0, versions: [] };
+export async function researchDocuments(admin: Admin, grant: { id: number; owner_agency_id: number | null }, read?: readonly number[]) {
   const docs = [];
   for (const v of await researchVersions(admin, grant)) {
     const ctx = await versionContext(admin, v.versionId);
@@ -166,9 +164,36 @@ async function readDocuments(admin: Admin, grant: { id: number; owner_agency_id:
     const whole = outputs.every((o) => o.extract !== null && (o.support !== null || !o.extract.items.some((i) => isGating(i.part))));
     docs.push({ ...v, ctx, outputs, whole });
   }
-  const readWhole = new Set(docs.filter((d) => d.whole).map((d) => d.itemId));
-  for (const { itemId, funderLevel, supersededBy, ctx, outputs, whole } of docs) {
-    if (supersededBy !== null && readWhole.has(supersededBy)) continue;
+  const successors = [...new Set(docs.flatMap((d) => (d.supersededBy === null ? [] : [d.supersededBy])))];
+  const done = new Set(docs.filter((d) => d.whole).map((d) => d.itemId));
+  if (successors.length > 0) {
+    if (!read) {
+      const { data: current, error } = await admin.from("grant_funder_profiles").select("source_version_ids").eq("opportunity_id", grant.id).eq("status", "ready")
+        .order("version", { ascending: false }).limit(1).maybeSingle();
+      if (error) throw dbError("read the current research's sources", error);
+      read = current?.source_version_ids ?? [];
+    }
+    if (read.length > 0) {
+      const { data: versions, error } = await admin.from("grant_knowledge_versions").select("item_id").in("item_id", successors).in("id", [...read]);
+      if (error) throw dbError("read the successors' versions", error);
+      for (const v of versions ?? []) done.add(v.item_id);
+    }
+  }
+  return docs.map((d) => ({ ...d, skipped: d.supersededBy !== null && done.has(d.supersededBy) }));
+}
+
+/**
+ * The stored answers of every section the model may read of the grant's research versions. A funder-chain document counts only once every
+ * section of its current version has its extract answer, and its support answer where it has gating items (ruling T24-d). Until then its
+ * new version is not read for this grant: it adds nothing to the read and total counts and no "not found" sentence, and the version this
+ * grant's current profile read of it stands, with its statements, so a funder's scheduled refresh or late review never voids an approval.
+ * Task 28b (rulings T28b-a I-3, T28b-d): a document a newer one replaced is read no more once its successor was read (researchDocuments);
+ * until then it is read as before (its statements say what replaced it), so no part it covered is ever called unpublished in between.
+ */
+async function readDocuments(admin: Admin, grant: { id: number; owner_agency_id: number | null }, current: Current | null): Promise<Read> {
+  const out: Read = { extracted: [], unclear: [], dropped_unsupported: 0, dropped_parts: {}, read: 0, total: 0, versions: [] };
+  for (const { itemId, funderLevel, ctx, outputs, whole, skipped } of await researchDocuments(admin, grant, current?.source_version_ids ?? [])) {
+    if (skipped) continue;
     if (funderLevel && !whole) {
       if (current) await keepRead(admin, current, itemId, { title: ctx.doc.title, live: ctx.origin === "live" }, out);
       continue;

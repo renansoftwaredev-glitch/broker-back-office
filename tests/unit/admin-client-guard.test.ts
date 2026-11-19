@@ -614,7 +614,7 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/fetch-official-document.ts: handed to queueExtractBatch", // Task 23: a read version's batch 0, for the job's client
   "src/lib/grants/jobs/fetch-official-document.ts: handed to queueExtractBatch", // fix round 1 (T24-c): its funder's documents' batch 0, for the asking client
   "src/lib/grants/jobs/fetch-official-document.ts: handed to registerDocuments", // the { opportunity_id } payload, below
-  "src/lib/grants/jobs/fetch-official-document.ts: handed to researchVersions", // the grant's funder chain's reviewed documents
+  "src/lib/grants/jobs/fetch-official-document.ts: handed to researchDocuments", // the grant's funder chain's reviewed documents, less the replaced ones research skips
   "src/lib/grants/jobs/fetch-official-document.ts: rpc grant_knowledge_item_auto",
   "src/lib/grants/jobs/fetch-official-document.ts: rpc grant_knowledge_item_checked",
   "src/lib/grants/jobs/fetch-official-document.ts: rpc grant_knowledge_version_save",
@@ -628,6 +628,7 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/infer-profile.ts: from grant_awards", // whether a linked award is test data (the profile's origin)
   "src/lib/grants/jobs/infer-profile.ts: from grant_funder_profiles", // the grant's current version, whose analysis may be carried (T24-b)
   "src/lib/grants/jobs/infer-profile.ts: from grant_funder_profiles", // Task 26 carry 5: the grant's versions, for the build a carried analysis came from
+  "src/lib/grants/jobs/infer-profile.ts: from grant_funder_profiles", // Task 28b fix round 4: the versions the grant's current research read (researchDocuments)
   "src/lib/grants/jobs/infer-profile.ts: from grant_jobs", // a listing's award sync still queued or running (awardsSyncing)
   "src/lib/grants/jobs/infer-profile.ts: from grant_jobs", // the job's own row: when it was queued (queuedAt)
   "src/lib/grants/jobs/infer-profile.ts: from grant_jobs", // ruling G3B-d: the grant's extract and support jobs still queued or running, which a final waits for (stillReading)
@@ -635,6 +636,7 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/infer-profile.ts: from grant_knowledge_items", // its funder chain's reviewed documents (researchVersions, T24-c)
   "src/lib/grants/jobs/infer-profile.ts: from grant_knowledge_sections", // fix round 2 (T24-d): the sections of a funder document's version this grant read (keepRead)
   "src/lib/grants/jobs/infer-profile.ts: from grant_knowledge_versions", // the versions of a funder document this grant's current profile read (keepRead)
+  "src/lib/grants/jobs/infer-profile.ts: from grant_knowledge_versions", // Task 28b fix round 4: the successors a version of which the grant's research read (researchDocuments)
   "src/lib/grants/jobs/infer-profile.ts: from grant_opportunities", // the job's one grant
   "src/lib/grants/jobs/infer-profile.ts: from grant_profile_items", // the current version's statements, carried forward (T24-b)
   "src/lib/grants/jobs/infer-profile.ts: from grant_profile_items", // Task 26 carry 5: an earlier version's statements, to key its analysis answer
@@ -651,7 +653,8 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/infer-profile.ts: handed to put", // an answer cached
   "src/lib/grants/jobs/infer-profile.ts: handed to put", // the same write tried once more
   "src/lib/grants/jobs/infer-profile.ts: handed to readDocuments",
-  "src/lib/grants/jobs/infer-profile.ts: handed to researchVersions", // readDocuments
+  "src/lib/grants/jobs/infer-profile.ts: handed to researchDocuments", // readDocuments
+  "src/lib/grants/jobs/infer-profile.ts: handed to researchVersions", // researchDocuments
   "src/lib/grants/jobs/infer-profile.ts: handed to sectionOutputs",
   "src/lib/grants/jobs/infer-profile.ts: handed to stillReading", // ruling G3B-d: its one read is pinned above
   "src/lib/grants/jobs/infer-profile.ts: handed to versionContext",
@@ -728,10 +731,8 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/progress.ts: from grant_knowledge_items", // the grant's own documents with a read version, for the documents not read yet in the figure
   "src/lib/grants/progress.ts: from grant_research_runs", // the last extract run of each research section, any client's (the shared sections' "Could not read this section")
   "src/lib/grants/progress.ts: from grant_research_runs", // this client's newest answered or capped run on the grant (paused at the limit)
-  "src/lib/grants/progress.ts: handed to researchVersions", // the versions the grant's research reads (shared, or the grant's own agency's)
-  "src/lib/grants/progress.ts: handed to sectionOutputs", // each section's stored answers (the research cache): sections read
+  "src/lib/grants/progress.ts: handed to researchDocuments", // the versions the grant's research reads (shared, or the grant's own agency's), their readable sections and stored answers
   "src/lib/grants/progress.ts: handed to versionCalls", // owners and admins only: every call of the run not in the cache, for the figure
-  "src/lib/grants/progress.ts: handed to versionContext", // each version's readable sections
   // Task 18: the sources' helpers, handed the worker's client by the sync handlers (grant_sources is the service role's to write)
   "src/lib/grants/sources.ts: from grant_opportunities", // a source's record count
   "src/lib/grants/sources.ts: from grant_sources", // its state (setSourceState)

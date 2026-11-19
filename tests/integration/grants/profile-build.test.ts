@@ -33,6 +33,7 @@ import { inferProfile } from "@/lib/grants/jobs/infer-profile";
 import { enqueueGrantJob, type GrantJobHandler, JobError } from "@/lib/grants/jobs/queue";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
 import { AGENCY_OWN_DOCUMENT } from "@/lib/grants/knowledge/words";
+import { loadResearchProgress } from "@/lib/grants/progress";
 import { normalizeText, split } from "@/lib/grants/research/split";
 import { citationHolds } from "@/lib/grants/research/verify-quotes";
 import { Fixture, localAdmin, type Member, ok, superuserExec } from "../db";
@@ -797,7 +798,88 @@ it("a document a newer one replaced is never shown as current: the Knowledge and
   expect(old(await loadResearchPage(owner.client, clientId, addedId))).toMatchObject({ replacedBy: "Notice added-guide-2.html" }); // still listed, as replaced
 });
 
+// ---------------------------------------------------------------- fix round 4 (ruling T28b-d): a replaced funder guide, once its successor was read
+const GUIDANCE_2 = "Reviewers will weigh the budget plan closely for every applicant to this program.";
+const SUCC_TAG = `succguide${RUN}`;
+let successorId = 0;
+const fundedReady = async () => (await profiles(fundedId)).find((p) => p.status === "ready")!;
+const currentOf = async (itemId: number) => ok(await admin.from("grant_knowledge_items").select("current_version_id").eq("id", itemId).single(), "read an item").current_version_id!;
+const researchFunded = async () => {
+  await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { opportunity_id: fundedId, requested_by: owner.id }, clientId, dedupeKey: `fetch_docs:${fundedId}` });
+  await settle(fundedId);
+};
+// the successor's one statement, in its own words, so a replaced guide read beside it would change the items
+const withSuccessor = (body: Record<string, unknown>) => {
+  const content = contentOf(body);
+  return content.includes(SUCC_TAG) && !content.includes("Claims to check:")
+    ? message(body, { items: [{ part: "reviewer_guidance", text: GUIDANCE_2, quote: GUIDANCE_2, value_json: '{"criterion_item_id":null}' }] })
+    : standard(body);
+};
+
+it("a replaced funder guide stays out once its successor was read: the successor's new version, then the grant's re-fetch, write no version and keep the approval (fix round 4, ruling T28b-d)", async () => {
+  claude.reply = withSuccessor;
+  try {
+    superuserExec(`insert into public.grant_knowledge_items (scope, funder_id, doc_type, title, source_url, licence_status, licence_basis, evidence_label, reviewed_by, reviewed_at, data_origin, retrieved_from)
+                   select 'funder', id, 'reviewer_guidance', 'Reviewer guide 2 ${RUN}', 'https://www.nsf.gov/${RUN}/reviewer-guide-2', 'public_domain_us_gov', '17 U.S.C. 105', 'verified',
+                          gen_random_uuid(), now(), 'simulated', 'http://127.0.0.1'
+                   from public.grant_funders where funder_key = 'us:t24-${RUN}'`);
+    successorId = ok(await admin.from("grant_knowledge_items").select("id").eq("source_url", `https://www.nsf.gov/${RUN}/reviewer-guide-2`).single(), "read the successor").id;
+    const first = await saveVersion(successorId, [`Reviewer guidance ${SUCC_TAG} ${GUIDANCE_2}`]);
+    superuserExec(`update public.grant_knowledge_items set superseded_by = ${successorId} where id = ${guideId}`);
+    const replaced = await currentOf(guideId);
+    // "Research this funder" reads the successor whole: the replaced guide is read no more, and the research is approved
+    await researchFunded();
+    const approvedOne = await fundedReady();
+    expect(approvedOne.source_version_ids).toContain(first);
+    expect(approvedOne.source_version_ids).not.toContain(replaced);
+    expect(approvedOne).toMatchObject({ sections_read: 9, sections_total: 9 }); // the NOFO's 8 and the successor's 1
+    ok(await owner.client.rpc("grant_profile_review_save", { p_profile_id: approvedOne.id, p: { removed: [], licence_checked: true } as Json }), "save the review");
+    await owner.client.rpc("grant_profile_review_approve", { p_profile_id: approvedOne.id }).then((r) => expect(r.error).toBeNull());
+    // the schedule (no client) fetches the successor again with new text: its new version is not read for this grant yet
+    const second = await saveVersion(successorId, [`Reviewer guidance ${SUCC_TAG} ${GUIDANCE_2} Revised this year.`]);
+    expect(second).not.toBe(first);
+    // the grant's NOFO is fetched again with only its footer changed
+    const calls = record.calls.length;
+    expect(await batch(await saveVersion(await itemFor("funded-nofo.html", fundedId), nofo(`fund${RUN}`, "November 3")), 0, fundedId)).toBe("queued");
+    await work();
+    expect(record.calls.slice(calls).map((c) => c.kind)).toEqual(["grant_extract"]); // Section G alone
+    const after = await fundedReady();
+    expect(after).toMatchObject({ id: approvedOne.id, version: approvedOne.version }); // no extra version
+    expect(after.source_version_ids).toContain(first); // the successor as it was read and approved
+    expect(after.source_version_ids).not.toContain(second);
+    expect(after.source_version_ids).not.toContain(replaced); // the replaced guide is not read again beside it
+    expect(await approved(after.id)).toBe(true);
+    expect((await itemsOf(after.id)).filter((i) => i.part === "reviewer_guidance").map((i) => i.quote)).toEqual([GUIDANCE_2]);
+  } finally {
+    claude.reply = standard;
+  }
+});
+
+it("a replaced guide research skips costs nothing: not in the progress list, not in the owner's figure, not queued for reading (fix round 4, Minor 1)", async () => {
+  claude.reply = withSuccessor;
+  try {
+    const grant = ok(await admin.from("grant_opportunities").select("id, owner_agency_id, official_url, additional_info_url, attachments").eq("id", fundedId).single(), "read the grant");
+    const progress = () => loadResearchProgress(clientId, grant, { complete: true, figure: true, analysed: true });
+    // the progress list: the successor is there, the replaced guide is not
+    const before = await progress();
+    expect(before.documents.map((d) => d.id)).toContain(successorId);
+    expect(before.documents.map((d) => d.id)).not.toContain(guideId);
+    // the figure: the successor's unread version is counted; a new, unread version of the replaced guide adds nothing
+    expect(before.reserveMicrocents).toBeGreaterThan(0);
+    const unread = await saveVersion(guideId, [`Reviewer guidance ${FUNDER_TAG} ${GUIDANCE} Revised once more.`]);
+    expect((await progress()).reserveMicrocents).toBe(before.reserveMicrocents);
+    // the queue: "Research this funder" reads the successor's new version and queues nothing of the replaced guide
+    await researchFunded();
+    expect((await jobsOf("extract_section")).filter((j) => (j.payload as { version_id?: number }).version_id === unread)).toEqual([]);
+    const read = await fundedReady();
+    expect(read.source_version_ids).toContain(await currentOf(successorId));
+    expect(read.source_version_ids).not.toContain(unread);
+  } finally {
+    claude.reply = standard;
+  }
+});
+
 it("no log line holds section text, a quote or model output", () => {
-  const secrets = [PURPOSE, ELIGIBLE, AMENDED, ANALYSIS, PATTERN_ANALYSIS, GUIDANCE, "Individuals may not apply", "good chance", RUN];
+  const secrets = [PURPOSE, ELIGIBLE, AMENDED, ANALYSIS, PATTERN_ANALYSIS, GUIDANCE, GUIDANCE_2, "Individuals may not apply", "good chance", RUN];
   for (const line of logged) for (const secret of secrets) expect(line).not.toContain(secret);
 });

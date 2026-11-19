@@ -5,8 +5,8 @@ import "server-only";
 // returned. Nothing here writes. Logs hold codes and ids only.
 import { AI_MODELS } from "@/lib/ai/step";
 import { createAdminSupabase } from "@/lib/supabase/admin";
-import { sectionOutputs, unreadDocumentCalls, versionCalls, versionContext } from "./jobs/extract-section";
-import { analysisCall, researchVersions } from "./jobs/infer-profile";
+import { unreadDocumentCalls, versionCalls } from "./jobs/extract-section";
+import { analysisCall, researchDocuments } from "./jobs/infer-profile";
 import { officialUrl } from "./knowledge/fetch";
 import { federalHost } from "./knowledge/licence";
 import * as EXTRACT from "./research/prompts/extract";
@@ -21,7 +21,8 @@ export type DocumentProgress = { id: number; title: string; read: number; total:
  * answered call, and the research is not complete); and, with `figure` (owners and admins only), the most one Research this funder can spend
  * (fix round 1, I-3): one yes runs every later batch and then the final analysis, so it is every call of every document's batches not in the
  * cache, a whole document at the official limit for each federal document of the grant not read yet, and the analysis call unless the
- * current version's analysis is carried forward (`analysed`: no call is made).
+ * current version's analysis is carried forward (`analysed`: no call is made). Task 28b fix round 4: a replaced document research skips
+ * (researchDocuments) is not listed and adds nothing to the figure.
  */
 export async function loadResearchProgress(
   clientId: number,
@@ -29,20 +30,18 @@ export async function loadResearchProgress(
   { complete, figure, analysed }: { complete: boolean; figure: boolean; analysed: boolean },
 ): Promise<{ documents: DocumentProgress[]; paused: boolean; reserveMicrocents: number | null }> {
   const admin = createAdminSupabase();
-  const versions = await researchVersions(admin, grant);
   // shortcut: each section's stored answers are read on every page load (one or two reads a section); past a few hundred sections, count them in SQL
+  const versions = (await researchDocuments(admin, grant)).filter((d) => !d.skipped);
   const documents: DocumentProgress[] = [];
-  for (const { itemId, versionId } of versions) {
-    const ctx = await versionContext(admin, versionId);
-    if (!ctx?.sections.length) continue;
+  for (const { itemId, ctx, outputs } of versions) {
     const { data: runs, error } = await admin.from("grant_research_runs").select("source_hash, outcome").eq("step", "extract").eq("prompt_version", EXTRACT.PROMPT_VERSION)
       .neq("outcome", "cap_reached").in("source_hash", ctx.sections.map((s) => s.section_hash)).order("id", { ascending: false }).limit(1_000);
     if (error) throw new Error(`Could not read the sections' runs (database error ${error.code ?? "unknown"})`);
     const last = new Map<string, string>();
     for (const r of runs ?? []) if (r.source_hash && !last.has(r.source_hash)) last.set(r.source_hash, r.outcome);
     const doc: DocumentProgress = { id: itemId, title: ctx.doc.title, read: 0, total: ctx.sections.length, failed: [] };
-    for (const s of ctx.sections) {
-      if ((await sectionOutputs(admin, ctx, s)).extract) doc.read++;
+    for (const [i, s] of ctx.sections.entries()) {
+      if (outputs[i]!.extract) doc.read++;
       else if ((last.get(s.section_hash) ?? "ok") !== "ok") doc.failed.push(s.heading || `Page ${s.page_from}`);
     }
     documents.push(doc);
