@@ -60,6 +60,28 @@ export async function loadVersionsOf(supabase: Supabase, workspaceId: number, se
   );
 }
 
+// Task 15: the proposal's current budget with its lines in order and their links, or null before one is started. updated_at stays the
+// database's text (a line saved whole names it back exactly).
+const BUDGET_COLUMNS = "id, version_no, input_id, periods, status, confirmed_by, confirmed_at, unlinked_notes, proposal_requested_at, proposal_error";
+const LINE_COLUMNS =
+  "id, position, period, category, description, quantity_unit, quantity_hundredths, unit_cost_cents, amount_cents, funding_source, basis_kind, basis_ref_key, indirect_base_categories, indirect_rate_bp, justification, author_kind, updated_at";
+export async function loadBudget(supabase: Supabase, workspaceId: number, proposalId: number) {
+  const budget = row(
+    await supabase.from("grant_budgets").select(BUDGET_COLUMNS).eq("proposal_id", proposalId).eq("workspace_id", workspaceId).eq("current", true).maybeSingle(),
+    "load the budget",
+  );
+  if (!budget) return null;
+  const lines = rows(
+    await supabase.from("grant_budget_lines").select(LINE_COLUMNS).eq("budget_id", budget.id).eq("workspace_id", workspaceId).order("position").order("id"),
+    "load the budget's lines",
+  );
+  const links = lines.length === 0 ? [] : rows(
+    await supabase.from("grant_budget_links").select("line_id, section_id, sentence_id").in("line_id", lines.map((l) => l.id)).eq("workspace_id", workspaceId),
+    "load the budget's links",
+  );
+  return { budget, lines, links };
+}
+
 // The page and its metadata of one render share the read.
 export const getWriting = cache(async (clientId: number, applicationId: number) => loadWriting(await createServerSupabase(), clientId, applicationId));
 

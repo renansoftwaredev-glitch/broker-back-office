@@ -10,7 +10,7 @@ vi.mock("@/lib/supabase/server", async () => {
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
-import { type BudgetLineInput, confirmBudget, newBudget, saveBudgetLine, setBudgetLinks } from "@/lib/actions/grant-budget";
+import { type BudgetLineInput, confirmBudget, newBudget, requestBudgetProposal, saveBudgetLine, setBudgetLinks } from "@/lib/actions/grant-budget";
 import { BUDGET_REFUSALS } from "@/lib/grants/writer/budget/refusals";
 import { failure, fake } from "./fake-supabase";
 
@@ -84,8 +84,20 @@ test("M4: the other writers' refusals, each in its own words", async () => {
   expect(await confirmBudget(7, 9, [])).toEqual({ ok: false, error: CODE_MESSAGES.GR108 });
 });
 
+test("Task 15: a proposed structure is asked once, for an empty budget, and its refusals read in words", async () => {
+  fake.ok("rpc.grant_budget_proposal_request", null);
+  expect(await requestBudgetProposal(7, 9)).toEqual({ ok: true, data: { budget_id: 9 } });
+  expect(fake.one("rpc.grant_budget_proposal_request").payload).toEqual({ p_budget_id: 9 });
+  fake.fail("rpc.grant_budget_proposal_request", failure("55000"));
+  expect(await requestBudgetProposal(7, 9)).toEqual({ ok: false, error: "A structure for this budget is being proposed. It appears here when it is ready." });
+  fake.fail("rpc.grant_budget_proposal_request", refusedWith("has_lines"));
+  expect(await requestBudgetProposal(7, 9)).toEqual({ ok: false, error: BUDGET_REFUSALS.has_lines!.words });
+  fake.fail("rpc.grant_budget_proposal_request", failure("GR046"));
+  expect(await requestBudgetProposal(7, 9)).toEqual({ ok: false, error: CODE_MESSAGES.GR046 });
+});
+
 test("every hint the budget migrations raise has words, and no words are left over", () => {
-  const sql = readdirSync("supabase/migrations").filter((f) => /^2026112000(1400|1410)_/.test(f))
+  const sql = readdirSync("supabase/migrations").filter((f) => /^2026112000(1400|1410|1500)_/.test(f))
     .map((f) => readFileSync(`supabase/migrations/${f}`, "utf8")).join("\n");
   const hints = new Set([...sql.matchAll(/hint = '([a-z_A-Z]+)'/g)].map((m) => m[1]!));
   // private.grant_budget_int names the field it was given

@@ -17,7 +17,7 @@ export const NOTES_LIST_MAX = 50;
 
 // what private.grant_reject_sensitive refuses: an SSN or card number (findSensitive, the twin of private.sensitive_kind) or an EIN
 const holdsId = (text: string) => findSensitive(text) !== null || /\b\d{2}[- ]\d{7}\b/.test(text);
-const sayable = (text: string, max: number) => text.trim() !== "" && text.length <= max && bannedIn(text) === null && !holdsId(text);
+export const sayable = (text: string, max: number) => text.trim() !== "" && text.length <= max && bannedIn(text) === null && !holdsId(text);
 const DOC_KINDS: readonly string[] = GRANT_DOC_KINDS;
 
 // one need, of a known kind; a gap sentence of a section body (draft/check.ts rule 7) names its need the same way

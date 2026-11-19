@@ -15,7 +15,7 @@ import { getClientTeam } from "@/lib/data/team";
 import { dayIn, formatCount, formatDateTime, humanize } from "@/lib/format";
 import { getWorkspace } from "@/lib/grants/data";
 import { plainText } from "@/lib/grants/search";
-import { getWriting, loadAiScope } from "@/lib/grants/writer/data";
+import { getWriting, loadAiScope, loadBudget } from "@/lib/grants/writer/data";
 import { type SectionStatus, sectionStatus } from "@/lib/grants/writer/status";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -67,7 +67,9 @@ export default async function WritingPage({ params }: Props) {
   const workspace = await getWorkspace(found.app.workspace_id);
   if (!workspace) notFound();
   const { app, opportunity, proposal, input, sections, current } = found;
-  const ai = input ? await loadAiScope(await createServerSupabase(), app.id) : null; // fix round 1 (M2): the rule as the section page reads it
+  const supabase = await createServerSupabase();
+  const ai = input ? await loadAiScope(supabase, app.id) : null; // fix round 1 (M2): the rule as the section page reads it
+  const budget = proposal ? await loadBudget(supabase, app.workspace_id, proposal.id) : null; // Task 15: the budget's status
   const base = `/clients/${client.id}/grants/applications/${app.id}`;
   const planHref = `${base}/writing/plan`;
   const sectionHref = (id: number) => `${base}/writing/sections/${id}`;
@@ -180,7 +182,14 @@ export default async function WritingPage({ params }: Props) {
 
           {proposal && (
             <Section id="later" title="Budget, review and sign-offs">
-              <Details items={[["Budget", "Not started."], ["Review", "Not reviewed yet."], ["Sign-offs", "None yet."]]} />
+              <Details items={[
+                ["Budget", <>
+                  {!budget ? "Not started. " : budget.budget.status === "confirmed" && budget.budget.confirmed_at
+                    ? `Confirmed on ${formatDateTime(budget.budget.confirmed_at, client.timezone)}. `
+                    : `Draft, ${formatCount(budget.lines.length)} ${budget.lines.length === 1 ? "line" : "lines"}. `}
+                  <AppLink href={`${base}/writing/budget`}>Open the budget</AppLink>
+                </>],
+                ["Review", "Not reviewed yet."], ["Sign-offs", "None yet."]]} />
             </Section>
           )}
         </>

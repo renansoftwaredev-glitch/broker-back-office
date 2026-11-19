@@ -19,7 +19,7 @@ test("the writer's output and time limits are the Values table's", () => {
 });
 
 // the kinds whose task has built the handler (each refuses an empty payload at once)
-const BUILT: readonly GrantJobKind[] = ["write_outline", "write_section"]; // Tasks 6 and 10
+const BUILT: readonly GrantJobKind[] = ["write_outline", "write_section", "build_budget"]; // Tasks 6, 10 and 15
 
 test("each writer job has a handler that refuses until its task builds it, and a built one refuses an empty payload", async () => {
   for (const kind of WRITER_JOBS) {

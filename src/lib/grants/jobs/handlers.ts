@@ -10,6 +10,7 @@ import { syncAwards } from "./sync-awards";
 import { syncGrantsGov } from "./sync-grants-gov";
 import { syncSam } from "./sync-sam";
 // Phase 4: the writer's handlers
+import { buildBudget } from "./build-budget";
 import { writeOutline } from "./write-outline";
 import { writeSection } from "./write-section";
 
@@ -37,6 +38,6 @@ export const grantJobHandlers: Partial<Record<GrantJobKind, GrantJobHandler>> = 
   // Phase 4: the writer's jobs fail at once (no retry) until Tasks 6, 10, 15 and 17 replace these
   write_outline: writeOutline, // Task 6: one section's plan notes
   write_section: writeSection, // Task 10: one section's draft or new draft (Task 11: its edits)
-  build_budget: notBuiltYet,
+  build_budget: buildBudget, // Task 15: one budget's proposed structure
   review_proposal: notBuiltYet,
 };

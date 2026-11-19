@@ -26,6 +26,8 @@ export const BUDGET_REFUSALS: Record<string, { field?: string; words: string }> 
   total_max: { words: "This line would take the budget's total past what can be added up exactly. Check its quantity and unit cost." },
   periods: { words: "A budget has 1 to 10 periods." },
   not_current: { words: "A newer budget replaced this one. Open the budget again." },
+  // Task 15: a proposed structure
+  has_lines: { words: "A proposed structure is a budget's first lines. This budget has lines already." },
   // links and confirmation
   links: { words: "These links are not in the expected form. Open the budget again." },
   link_sentence: { words: "Link sentences of this application's current text." },

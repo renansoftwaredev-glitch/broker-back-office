@@ -143,6 +143,25 @@ export async function setBudgetLinks(clientId: number, lineId: number, links: { 
   });
 }
 
+const PROPOSING = "A structure for this budget is being proposed. It appears here when it is ready.";
+const budgetIdSchema = z.object({ client_id: recordId(), budget_id: recordId() });
+
+// Task 15 (spec §7.1, §12.1): asks the model for a proposed structure of an empty budget, one build_budget job. The page asks "This will
+// use part of this month's AI allowance. Continue?" (spec §7.3) before it calls this. grant_budget_proposal_request asks the funder's AI
+// rule first, so a rule that bars AI-written text (GR043) or is not recorded (GR046) is refused here, in its own words, before anything is
+// queued or spent. The proposal writes no amount; the person who asked is told when its lines are ready, or why there are none.
+export async function requestBudgetProposal(clientId: number, budgetId: number): Promise<ActionResult<{ budget_id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(budgetIdSchema, { client_id: clientId, budget_id: budgetId });
+    const id = await budgetOf(supabase, data.client_id, data.budget_id);
+    const { error } = await supabase.rpc("grant_budget_proposal_request", { p_budget_id: id });
+    if (error?.code === "55000") throw fail(PROPOSING);
+    refused(error, "ask for a proposed budget structure");
+    refresh();
+    return { ok: true, data: { budget_id: id } };
+  });
+}
+
 const confirmSchema = z.object({
   client_id: recordId(),
   budget_id: recordId(),

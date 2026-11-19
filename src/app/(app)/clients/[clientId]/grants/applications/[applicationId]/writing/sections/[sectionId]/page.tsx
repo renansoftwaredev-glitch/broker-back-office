@@ -13,7 +13,8 @@ import { PageHeader } from "@/components/page-header";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { canManageBilling, getClient, getMemberRoles, param, parseId } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
-import { formatCount } from "@/lib/format";
+import { formatCount, formatMoney } from "@/lib/format";
+import { type BudgetCategory, CATEGORY_LABELS } from "@/lib/grants/writer/budget/lines";
 import { DOC_KIND_LABELS, GRANT_DOC_KINDS } from "@/lib/grants/documents";
 import { FACT_CATALOGUE } from "@/lib/grants/facts";
 import { plainText } from "@/lib/grants/search";
@@ -21,9 +22,9 @@ import { refsOf } from "@/lib/grants/writer/contract/refs";
 import { type SectionBody, SectionBodySchema } from "@/lib/grants/writer/draft/body";
 import type { Flag } from "@/lib/grants/writer/draft/check";
 import { diffBodies } from "@/lib/grants/writer/draft/diff";
-import { getWriting, loadAiScope, loadPacket, loadVersionsOf, loadVersionTexts } from "@/lib/grants/writer/data";
+import { getWriting, loadAiScope, loadBudget, loadPacket, loadVersionsOf, loadVersionTexts } from "@/lib/grants/writer/data";
 import type { PlanNotes } from "@/lib/grants/writer/plan/notes";
-import { sourceViews } from "@/lib/grants/writer/sources";
+import { type SourceView, sourceViews } from "@/lib/grants/writer/sources";
 import { aiTextKept } from "@/lib/grants/writer/status";
 import { positiveInt } from "@/lib/ids";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -96,12 +97,13 @@ export default async function SectionPage({ params, searchParams }: Props) {
   const section = sections[index]!;
   const writing = `/clients/${client.id}/grants/applications/${app.id}/writing`;
   const supabase = await createServerSupabase();
-  const [packet, versions, scope, team, roles] = await Promise.all([
+  const [packet, versions, scope, team, roles, currentBudget] = await Promise.all([
     loadPacket(supabase, input.id),
     loadVersionsOf(supabase, app.workspace_id, section.id),
     loadAiScope(supabase, app.id),
     getClientTeam(client.id),
     getMemberRoles(),
+    loadBudget(supabase, app.workspace_id, proposal.id),
   ]);
   const header = (
     <PageHeader
@@ -133,8 +135,13 @@ export default async function SectionPage({ params, searchParams }: Props) {
   const kept = aiTextKept(scope.rule); // M9: "for this funder", or "until the funder's AI rule is recorded"
   const planned = Object.values((section.word_budget ?? {}) as Record<string, number>).reduce((n, w) => n + w, 0); // M1
 
-  const refs = sourceViews(packet, client.timezone);
-  const pickable = refsOf(packet).filter((r) => r.usableFor === "fact" || r.usableFor === "plan").map((r) => r.key);
+  // ruling T14-a (Task 15): the lines of the proposal's current budget are sources too, as budget:<line id> (the SQL check knows them)
+  const lineRefs: Record<string, SourceView> = Object.fromEntries((currentBudget?.lines ?? []).map((l) => [`budget:${l.id}`, {
+    key: `budget:${l.id}`, kind: "Budget line", usableFor: "fact" as const, cites: [], confirmed: null, note: "A line of this application's current budget.",
+    label: `${CATEGORY_LABELS[l.category as BudgetCategory] ?? "Line"}, period ${l.period}: ${l.description}${l.amount_cents === null ? "" : ` (${formatMoney(l.amount_cents)})`}`,
+  }]));
+  const refs = { ...sourceViews(packet, client.timezone), ...lineRefs };
+  const pickable = [...refsOf(packet).filter((r) => r.usableFor === "fact" || r.usableFor === "plan").map((r) => r.key), ...Object.keys(lineRefs)];
   const needs: NeedOption[] = [
     ...Object.entries(FACT_CATALOGUE).map(([key, f]) => ({ value: `fact:${key}`, label: `${f.label} (a fact to confirm)`, group: "Facts to confirm" })),
     ...GRANT_DOC_KINDS.map((kind) => ({ value: `doc:${kind}`, label: `${DOC_KIND_LABELS[kind]} (a document)`, group: "Documents" })),

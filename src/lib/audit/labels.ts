@@ -266,6 +266,8 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_budget.line_remove": "Removed a grant budget line",
   "grant_budget.link_set": "Linked a grant budget line to the narrative",
   "grant_budget.confirm": "Confirmed a grant budget",
+  // Phase 4 Task 15: grant_budget_proposal_request
+  "grant_budget.proposal_request": "Asked for a proposed grant budget structure",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

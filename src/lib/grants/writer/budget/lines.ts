@@ -16,6 +16,11 @@ export const INDIRECT_RATE_BP_MAX = 100_000; // [A] 1,000 percent
 export const DIRECT_CATEGORIES = ["personnel", "fringe", "travel", "equipment", "supplies", "contractual", "construction", "other_direct"] as const;
 export const BUDGET_CATEGORIES = [...DIRECT_CATEGORIES, "indirect"] as const;
 export type BudgetCategory = (typeof BUDGET_CATEGORIES)[number];
+// Task 15: the categories in words, for the Budget page and the section editor's sources
+export const CATEGORY_LABELS: Readonly<Record<BudgetCategory, string>> = {
+  personnel: "Personnel", fringe: "Fringe benefits", travel: "Travel", equipment: "Equipment", supplies: "Supplies", contractual: "Contractual",
+  construction: "Construction", other_direct: "Other direct costs", indirect: "Indirect costs",
+};
 export const FUNDING_SOURCES = ["request", "cost_share"] as const;
 export type FundingSource = (typeof FUNDING_SOURCES)[number];
 // fact: a confirmed client fact; quote: a rate or amount the funder states; client_to_provide: not known yet (GR107)
