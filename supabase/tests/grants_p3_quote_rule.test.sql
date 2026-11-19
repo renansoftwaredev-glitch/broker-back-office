@@ -68,6 +68,18 @@ create temp table quote_cases as select c from jsonb_array_elements($quote_cases
   {"name":"a year then a number with no comma reads as one number","text":"In 2025 500 employees or fewer qualified for the award.","quote":"500 employees or fewer qualified","found":false,"offset":null},
   {"name":"four digits after a space are no thousands group","text":"Order 2 5000 units at most each year.","quote":"5000 units at most","found":true,"offset":8},
   {"name":"$1,500 inside $1,500.00","text":"Awards of up to $1,500.00 are made each year.","quote":"Awards of up to $1,500","found":false,"offset":null},
+  {"name":"hundred pages inside five hundred pages","text":"Applications may not exceed five hundred pages in all.","quote":"hundred pages in all","found":false,"offset":null},
+  {"name":"five hundred pages whole","text":"Applications may not exceed five hundred pages in all.","quote":"exceed five hundred pages in all","found":true,"offset":21},
+  {"name":"two thousand inside two thousand three hundred","text":"Budgets may reach two thousand three hundred dollars in all.","quote":"Budgets may reach two thousand","found":false,"offset":null},
+  {"name":"three hundred cut from two thousand three hundred","text":"Budgets may reach two thousand three hundred dollars in all.","quote":"three hundred dollars in all","found":false,"offset":null},
+  {"name":"hundred cut from a hundred","text":"A hundred pages is the limit for the narrative.","quote":"hundred pages is the limit","found":false,"offset":null},
+  {"name":"fifty cut from one hundred and fifty","text":"Up to one hundred and fifty firms may take part this year.","quote":"fifty firms may take part","found":false,"offset":null},
+  {"name":"one hundred cut before and fifty","text":"Up to one hundred and fifty firms may take part this year.","quote":"Up to one hundred","found":false,"offset":null},
+  {"name":"and fifty cut after one hundred","text":"Up to one hundred and fifty firms may take part this year.","quote":"and fifty firms may take part","found":false,"offset":null},
+  {"name":"one and five are two numbers: five alone","text":"Each firm may send between one and five letters of support.","quote":"five letters of support","found":true,"offset":35},
+  {"name":"one and five are two numbers: one alone","text":"Each firm may send between one and five letters of support.","quote":"may send between one","found":true,"offset":10},
+  {"name":"at most five: five alone","text":"Budgets may request at most five pages of notes.","quote":"five pages of notes","found":true,"offset":28},
+  {"name":"hundred on its own is found","text":"Each of the hundred firms files a report every year.","quote":"hundred firms files a report","found":true,"offset":12},
   {"name":"claim: ten against fifteen","text":"The project narrative may run to fifteen pages, and the budget justification to ten pages at most.","quote":"The project narrative may run to fifteen pages","claim":"The narrative is limited to ten pages.","found":true,"offset":0,"claim_holds":false},
   {"name":"claim: fifteen, as the quote says","text":"The project narrative may run to fifteen pages, and the budget justification to ten pages at most.","quote":"The project narrative may run to fifteen pages","claim":"The narrative is limited to fifteen pages.","found":true,"offset":0,"claim_holds":true},
   {"name":"claim: ten, in a quote that also says at most","text":"The project narrative may run to fifteen pages, and the budget justification to ten pages at most.","quote":"the budget justification to ten pages at most","claim":"The budget justification is limited to ten pages.","found":true,"offset":52,"claim_holds":true},
@@ -115,13 +127,14 @@ select is(private.grant_quote_at('', 'a quote of words'), 0, 'an empty text hold
 -- the helpers are SQL-only: no role calls them, and each runs with search_path ''
 select is((select array_agg(p.proname::text order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname = 'private' and p.proname in ('grant_straighten', 'grant_quote_clean', 'grant_quote_at', 'grant_ai_quote_in', 'grant_numbers_of',
-                                                         'grant_claim_numbers_in', 'grant_number_words')
+                                                         'grant_claim_numbers_in', 'grant_number_words', 'grant_number_cardinals', 'grant_number_scales')
              and p.proconfig = array['search_path=""'] and not p.prosecdef and p.provolatile = 'i'),
-  array['grant_ai_quote_in', 'grant_claim_numbers_in', 'grant_number_words', 'grant_numbers_of', 'grant_quote_at', 'grant_quote_clean', 'grant_straighten'],
-  'the seven helpers are immutable, security invoker and set search_path to empty');
+  array['grant_ai_quote_in', 'grant_claim_numbers_in', 'grant_number_cardinals', 'grant_number_scales', 'grant_number_words', 'grant_numbers_of',
+        'grant_quote_at', 'grant_quote_clean', 'grant_straighten'],
+  'the nine helpers are immutable, security invoker and set search_path to empty');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace, unnest(array['anon', 'authenticated', 'service_role']) r (role)
            where n.nspname = 'private' and p.proname in ('grant_straighten', 'grant_quote_clean', 'grant_quote_at', 'grant_ai_quote_in', 'grant_numbers_of',
-                                                         'grant_claim_numbers_in', 'grant_number_words')
+                                                         'grant_claim_numbers_in', 'grant_number_words', 'grant_number_cardinals', 'grant_number_scales')
              and has_function_privilege(r.role, p.oid, 'execute')),
   0, 'neither anonymous, members nor the service role may call them');
 

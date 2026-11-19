@@ -34,11 +34,11 @@ describe("the shared case table", () => {
     expect(words).toEqual([...NUMBER_WORDS, ...CARDINALS]);
   });
 
-  it("the run migration's quantifiers and scale words are quote-rule.ts's (fix round 2)", () => {
-    const sql = readFileSync("supabase/migrations/20261115002850_grants_number_runs.sql", "utf8");
+  it("the newest run migration's quantifiers and scale words are quote-rule.ts's (fix rounds 2 and 3)", () => {
+    const sql = readFileSync("supabase/migrations/20261115002860_grants_number_run_edges.sql", "utf8");
     const quantifiers = sql.match(/x <> all \(array\[([^\]]+)\]\)/)?.[1]?.split(",").map((w) => w.trim().replace(/^'|'$/g, ""));
     expect(quantifiers).toEqual([...QUANTIFIERS]);
-    expect(sql.match(/'([a-z|]+)'::text as s\b/)?.[1]?.split("|")).toEqual([...SCALES]);
+    expect(sql.match(/-- SCALES \(quote-rule\.ts\)[\s\S]*?'([a-z|]+)'::text/)?.[1]?.split("|")).toEqual([...SCALES]);
   });
 });
 

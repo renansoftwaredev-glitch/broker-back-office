@@ -48,26 +48,67 @@ const DIGIT = /\d/;
 const SEPARATOR = /[,.]/;
 const GROUP = /^\d{3}(?!\d)/; // exactly three digits: what unsep (quote-check.ts) joins to the digit before a space
 
+// fix round 3 (ruling T28b-c): the joins of a number run (RUN above), read at a quote's edges. private.grant_quote_at holds the same tests.
+const OPENS_PART = new RegExp(`^(?:${CARD})\\b`); // the quote starts with a cardinal
+const OPENS_SCALE = new RegExp(`^(?:${SCALE})\\b`);
+const OPENS_AND = new RegExp(`^and (?:${CARD})\\b`);
+const ENDS_PART = new RegExp(`(?:^|[^a-z0-9-])${PART}$`); // the quote ends with a cardinal and its hyphenated parts
+const ENDS_SCALE = new RegExp(`\\b(?:${SCALE})$`);
+const ENDS_SCALE_AND = new RegExp(`\\b(?:${SCALE}) and$`);
+const AFTER_PART = new RegExp(`\\b${PART} $`); // the text before the hit ends with a part of a run and one space
+const AFTER_A = /\ba $/;
+const AFTER_SCALE = new RegExp(`\\b(?:${SCALE}) $`);
+const AFTER_SCALE_AND = new RegExp(`\\b(?:${SCALE}) and $`);
+const BEFORE_PART = new RegExp(`^ (?:${CARD})\\b`); // the text after the hit goes on with one space and a cardinal
+const BEFORE_AND_PART = new RegExp(`^ and (?:${CARD})\\b`);
+// the text read on either side of a hit, widened to whole words so \b reads it as the database reads the whole text. shortcut: a run's
+// part longer than REACH is not seen whole; no English one is.
+const REACH = 200;
+const INSIDE_WORD = /[\p{L}\p{N}_-]/u;
+const textBefore = (hay: string, i: number) => {
+  let from = Math.max(0, i - REACH);
+  while (from > 0 && INSIDE_WORD.test(hay[from - 1]!)) from--;
+  return hay.slice(from, i);
+};
+const textAfter = (hay: string, end: number) => {
+  let to = Math.min(hay.length, end + REACH);
+  while (to < hay.length && INSIDE_WORD.test(hay[to]!)) to++;
+  return hay.slice(end, to);
+};
+
 /**
  * Where the cleaned quote starts in the hay, first to last. A hit counts only when the characters just outside it are neither letters nor
  * digits (or are the hay's edge). A number at its edge must not go on through a thousands or decimal separator ("500" inside "1,500", "5"
  * inside "5.5"), nor through a space that unsep reads as one ("500" inside "1 500": a space between a digit and exactly three digits; fix
- * round 1, I-2). A number word at its edge must not go on through "-" into a letter or digit ("five" inside "twenty-five"; I-1). An empty
- * quote is found nowhere.
+ * round 1, I-2). A number word at its edge must not go on through "-" into a letter or digit ("five" inside "twenty-five"; I-1), nor be one
+ * part of a longer run of number words, as numberWordsOf reads one ("hundred" inside "five hundred", "two thousand" inside "two thousand
+ * three hundred", "fifty" inside "one hundred and fifty"; fix round 3). An empty quote is found nowhere.
  */
 export function quoteHits(hay: string, needle: string): number[] {
   const hits: number[] = [];
   if (!needle) return hits;
   const first = NUMBER_WORD.test(needle.match(/^[a-z]+/)?.[0] ?? "");
   const last = NUMBER_WORD.test(needle.match(/[a-z]+$/)?.[0] ?? "");
+  const [opensPart, opensScale, opensAnd] = [OPENS_PART.test(needle), OPENS_SCALE.test(needle), OPENS_AND.test(needle)];
+  const [endsPart, endsScale, endsScaleAnd] = [ENDS_PART.test(needle), ENDS_SCALE.test(needle), ENDS_SCALE_AND.test(needle)];
+  const cutsRunBefore = (i: number) => {
+    const before = textBefore(hay, i);
+    return (opensPart && (AFTER_PART.test(before) || AFTER_SCALE_AND.test(before))) || (opensScale && AFTER_A.test(before)) || (opensAnd && AFTER_SCALE.test(before));
+  };
+  const cutsRunAfter = (end: number) => {
+    const after = textAfter(hay, end);
+    return ((endsPart || endsScaleAnd) && BEFORE_PART.test(after)) || (endsScale && BEFORE_AND_PART.test(after));
+  };
   const cutsBefore = (i: number) =>
     (DIGIT.test(needle[0]!) && SEPARATOR.test(hay[i - 1] ?? "") && DIGIT.test(hay[i - 2] ?? ""))
     || (GROUP.test(needle) && hay[i - 1] === " " && DIGIT.test(hay[i - 2] ?? ""))
-    || (first && hay[i - 1] === "-" && WORD.test(hay[i - 2] ?? ""));
+    || (first && hay[i - 1] === "-" && WORD.test(hay[i - 2] ?? ""))
+    || cutsRunBefore(i);
   const cutsAfter = (end: number) =>
     (DIGIT.test(needle.at(-1)!) && SEPARATOR.test(hay[end] ?? "") && DIGIT.test(hay[end + 1] ?? ""))
     || (DIGIT.test(needle.at(-1)!) && hay[end] === " " && GROUP.test(hay.slice(end + 1, end + 5)))
-    || (last && hay[end] === "-" && WORD.test(hay[end + 1] ?? ""));
+    || (last && hay[end] === "-" && WORD.test(hay[end + 1] ?? ""))
+    || cutsRunAfter(end);
   for (let i = hay.indexOf(needle); i >= 0; ) {
     const end = i + needle.length;
     const ok = (i === 0 || (!WORD.test(hay[i - 1]!) && !cutsBefore(i))) && (end >= hay.length || (!WORD.test(hay[end]!) && !cutsAfter(end)));
