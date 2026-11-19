@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(70);
+select plan(75);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -126,6 +126,7 @@ create temp table fx as
 select p.id as px, p.client_id as cx, p.application_id as ax, p.input_id as ix, p.workspace_id as wx,
        (select s.id from grant_proposal_sections s where s.proposal_id = p.id and s.position = 1) as sa,
        (select s.id from grant_proposal_sections s where s.proposal_id = p.id and s.position = 2) as sb,
+       (select s.id from grant_proposal_sections s where s.proposal_id = p.id and s.position = 3) as sc,
        (select v.id from grant_section_versions v join grant_proposal_sections s on s.id = v.section_id where s.proposal_id = p.id and s.position = 1) as va1,
        (select v.id from grant_section_versions v join grant_proposal_sections s on s.id = v.section_id where s.proposal_id = p.id and s.position = 2) as vb1,
        (select s.id from grant_knowledge_sections s join grant_knowledge_items i on i.id = s.item_id where i.title = 'P4R AI notice') as ks,
@@ -144,8 +145,10 @@ create function pg_temp.code(p_over jsonb default '{}') returns jsonb language s
     jsonb_build_object('origin', 'code', 'severity', 'critical', 'kind', 'limit', 'rule', 'limit', 'sectionId', (select sa from fx), 'sentenceIds', '[]'::jsonb,
                        'evidenceRefKeys', '["item:-3"]'::jsonb, 'text', '"Narrative" has 9 words; the funder''s limit is 5.', 'advice', 'Shorten it before going on.') || p_over)
 $$;
+-- fix round 1 (M3): with the current version ids the action's compliance pass read (as the caller reads them)
 create function pg_temp.request(p_findings jsonb) returns bigint language sql as $$
-  select public.grant_review_request((select px from fx), p_findings)
+  select public.grant_review_request((select px from fx), p_findings,
+    array(select s.current_version_id from public.grant_proposal_sections s where s.proposal_id = (select px from fx) and s.current_version_id is not null order by 1))
 $$;
 -- one criterion's result as the review_proposal job sends it, with `over` laid on top
 create function pg_temp.result(p_key text, p_run bigint, p_over jsonb default '{}') returns jsonb language sql as $$
@@ -189,7 +192,7 @@ select is(array(select table_name || ':' || grantee || ':' || privilege_type fro
   'members and the service role may only select');
 select is(array(select has_function_privilege(r, 'public.' || f, 'execute')
                 from unnest(array['authenticated', 'anon', 'service_role']) with ordinality x (r, n),
-                     unnest(array['grant_review_request(bigint, jsonb)', 'grant_finding_set(bigint, text, text, bigint)', 'grant_finding_apply(bigint, jsonb)',
+                     unnest(array['grant_review_request(bigint, jsonb, bigint[])', 'grant_finding_set(bigint, text, text, bigint)', 'grant_finding_apply(bigint, jsonb)',
                                   'grant_review_save(bigint, jsonb)']) with ordinality y (f, m)
                 order by x.n, y.m),
   array[true, true, true, false, false, false, false, false, false, false, false, true],
@@ -220,6 +223,9 @@ select is(pg_temp.refusal($$select pg_temp.request(jsonb_build_array(pg_temp.cod
   'a code finding on a section of another proposal: 22023 code_findings');
 select throws_ok($$select pg_temp.request(jsonb_build_array(pg_temp.code() -> 0 || '{"advice": "This guarantees the award."}'))$$, 'GR044', null,
   'a promise in a code finding: GR044');
+-- fix round 1 (M3): the compliance pass read other versions than the current ones (a section was saved in between)
+select throws_ok($$select grant_review_request((select px from fx), pg_temp.code(), array[(select va1 from fx)])$$, '40001', null,
+  'versions other than the current ones, as when a section is saved after the compliance pass read it: 40001');
 create temp table r1 as select pg_temp.request(pg_temp.code()) as id;
 reset role;
 grant select on r1 to authenticated, service_role;
@@ -319,6 +325,9 @@ select throws_ok($$select grant_finding_set((select attach from fd), 'rejected',
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select throws_ok($$select grant_finding_set((select attach from fd), 'rejected', 'The letter is not needed for this round.', null)$$, 'GR113', null,
   'staff rejecting a critical finding: GR113');
+-- fix round 1 (M6): noting closes a critical finding without a fix too
+select throws_ok($$select grant_finding_set((select attach from fd), 'noted', 'The letter is checked by hand with the client.', null)$$, 'GR113', null,
+  'staff noting a critical finding: GR113');
 select is(pg_temp.refusal($$select grant_finding_set((select deadline from fd), 'noted', 'Too short', null)$$), '22023 note',
   'a note of fewer than 10 characters: 22023 note');
 select lives_ok($$select grant_finding_set((select deadline from fd), 'noted', 'The funder confirmed 5 p.m. Eastern by email.', null)$$, 'staff note a major finding with a note');
@@ -357,6 +366,16 @@ set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select is(pg_temp.refusal($$select grant_finding_apply((select align from fd), '[]')$$), '22023 not_open', 'a finding already fixed: 22023 not_open');
 select lives_ok($$select grant_finding_set((select lim from fd), 'fixed', null, (select v from ap))$$, 'fixed with a version newer than the one reviewed');
+reset role;
+-- fix round 1 (M7): Plan saved by hand since the review, so its wording no longer fits the text
+insert into grant_section_versions (client_id, workspace_id, section_id, version_no, parent_version_id, input_id, action, author_kind, body, body_hash, word_count,
+                                    char_count, ai_derived)
+  select v.client_id, v.workspace_id, v.section_id, 2, v.id, v.input_id, 'manual_edit', 'staff', v.body, v.body_hash, v.word_count, v.char_count, false
+  from grant_section_versions v where v.id = (select vb1 from fx);
+update grant_proposal_sections s set current_version_id = v.id from grant_section_versions v where v.section_id = s.id and s.id = (select sb from fx) and v.version_no = 2;
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select grant_finding_apply((select align_b from fd), '[]')$$, '40001', null, '"Use this wording" on a section changed since the review: 40001');
 reset role;
 
 -- ---------------------------------------------------------------- the next round (ruling T16-d)
@@ -409,6 +428,11 @@ select throws_ok($$update grant_review_findings set suggested_text = 'New words 
 
 update grant_reviews set status = 'failed', error = 'test_set_aside' where id = (select id from r3);
 update grant_writer_inputs set packet = '{"packet": {"rubric": {"published": false}}}';
+-- fix round 1 (M5): Summary started over by hand: a current version with no words
+insert into grant_section_versions (client_id, workspace_id, section_id, version_no, input_id, action, author_kind, body, body_hash, word_count, char_count, ai_derived)
+  select s.client_id, s.workspace_id, s.id, 1, p.input_id, 'manual_edit', 'staff', '{"paragraphs": []}', repeat('c', 64), 0, 0, false
+  from grant_proposal_sections s join grant_proposals p on p.id = s.proposal_id where s.id = (select sc from fx);
+update grant_proposal_sections s set current_version_id = v.id from grant_section_versions v where v.section_id = s.id and s.id = (select sc from fx);
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 create temp table r4 as select pg_temp.request('[]') as id;
@@ -417,6 +441,9 @@ grant select on r4 to authenticated, service_role;
 select is((select jsonb_agg(jsonb_build_array(c.criterion_ref_key, c.section_id) order by c.id) from grant_review_criteria c where c.review_id = (select id from r4)),
   (select jsonb_build_array(jsonb_build_array(null, sa), jsonb_build_array(null, sb)) from fx),
   'with no published rubric, one result to come per section with text, in the plan''s order');
+select is((select array[(select count(*) from grant_review_criteria c where c.review_id = r4.id and c.section_id = fx.sc), cardinality(x.version_ids)::bigint]
+           from r4, fx, grant_reviews x where x.id = r4.id),
+  array[0, 3]::bigint[], 'a section whose current version has no words gets no result and no paid call, but its version is still in the round');
 select is((select jsonb_agg(j.payload order by j.id) from grant_jobs j where j.kind = 'review_proposal' and j.payload ->> 'reviewId' = (select id from r4)::text),
   (select jsonb_build_array(jsonb_build_object('reviewId', r4.id, 'criterionRefKey', null, 'sectionId', fx.sa),
                             jsonb_build_object('reviewId', r4.id, 'criterionRefKey', null, 'sectionId', fx.sb)) from r4, fx),
@@ -443,6 +470,13 @@ select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select throws_ok($$select pg_temp.request('[]')$$, 'GR101', null, 'no review on research a newer input replaced: GR101');
 reset role;
 update grant_writer_inputs set superseded_at = null;
+
+-- fix round 1 (M11): the monthly limit stops the round; the owners and admins who can raise it are told too
+update grant_jobs set status = 'failed', last_error_code = 'cap_reached' where kind = 'review_proposal' and status = 'queued' and payload ->> 'reviewId' = (select id from r4)::text;
+select is(array[pg_temp.told('44444444-4444-4444-4444-444444444444'), pg_temp.told('11111111-1111-1111-1111-111111111111')],
+  array['Review round 4 could not be finished: this month''s AI allowance is used up. An owner or admin can raise it.',
+        'Review round 4 could not be finished: this month''s AI allowance is used up. An owner or admin can raise it.'],
+  'a round stopped by the monthly limit tells the requester and the client''s owners and admins');
 
 -- ---------------------------------------------------------------- who reads (the five-role read test)
 

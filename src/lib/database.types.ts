@@ -7262,7 +7262,7 @@ isOneToOne: false
 { Args: { "p_client_id": number }; Returns: Json
                            },
 "grant_review_request":
-{ Args: { "p_code_findings": Json,"p_proposal_id": number }; Returns: number
+{ Args: { "p_code_findings": Json,"p_proposal_id": number,"p_version_ids": (number)[] }; Returns: number
                            },
 "grant_review_save":
 { Args: { "p": Json,"p_review_id": number }; Returns: undefined

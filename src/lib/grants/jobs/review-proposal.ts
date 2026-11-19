@@ -11,8 +11,8 @@ import "server-only";
 //  4. The monthly AI limit with this call's most (every character a token, the kind's max_tokens out): over it, a cap_reached run.
 //  5. The no_time guard of extract-document.ts, then one call (runAiStructured grant_review: high effort, 150 s, no retry). The model sees
 //     only buildReviewInput's input (W4): the round's versions of the sections mapped to the criterion (all of them for a criterion no
-//     section maps to), the criterion with its weight or the section's instruction, the funder's reviewer guidance for it, the requirements
-//     and limits, the cited refs and budget lines, and the round before's findings (Task 16 M3: a code gap finding's quote cut). Never plan
+//     section maps to; never one with no words), the criterion with its weight or every instruction the section holds, the funder's
+//     reviewer guidance for it, the requirements and limits, the cited refs and budget lines, and the round before's findings (Task 16 M3: a code gap finding's quote cut). Never plan
 //     notes, prompts, answers, past versions or the brief. Its cost is added with ai_usage_add first, then the run, then the checked result
 //     (checkReview) through grant_review_save. A refusal, a cut-off answer, a schema miss or a reason that fails the word rules saves nothing.
 //     A failed call is tried again later, unless it was the last try or the second billed call with no answer.
@@ -119,7 +119,8 @@ export const reviewProposal: GrantJobHandler = async (job, { admin, deadline }) 
   if (versionsError) throw dbError("read the reviewed text", versionsError);
   const bodies = new Map(((versionRows ?? []) as { section_id: number; body: unknown }[]).flatMap((v) => {
     const body = SectionBodySchema.safeParse(v.body);
-    return body.success ? [[v.section_id, body.data] as const] : [];
+    // fix round 1 (M5): a version with no words (started over by hand) is not reviewed; the compliance pass lists it if it is required
+    return body.success && body.data.paragraphs.length > 0 ? [[v.section_id, body.data] as const] : [];
   }));
   const reviewed = ((sectionRows ?? []) as SectionRow[]).flatMap((s) => (bodies.has(s.id) ? [{ ...s, body: bodies.get(s.id)! }] : []));
   const mapped = criterionRefKey === null ? reviewed.filter((s) => s.id === sectionId) : reviewed.filter((s) => s.criterion_ref_keys.includes(criterionRefKey));
@@ -129,8 +130,8 @@ export const reviewProposal: GrantJobHandler = async (job, { admin, deadline }) 
 
   const criterion = criterionRefKey === null || !packet.rubric.published ? null : (packet.rubric.criteria.find((c) => `item:${c.id}` === criterionRefKey) ?? null);
   if (criterionRefKey !== null && criterion === null) throw new JobError("bad_payload", false);
-  const instruction = criterionRefKey !== null ? null
-    : (packet.requirements.instructions.find((i) => given[0]!.source_ref_keys.includes(`item:${i.id}`)) ?? null);
+  // fix round 1 (M9): with no rubric, every instruction the section holds, so a section written to several is judged against each
+  const instructions = criterionRefKey !== null ? [] : packet.requirements.instructions.filter((i) => given[0]!.source_ref_keys.includes(`item:${i.id}`));
   const weight = criterionRefKey === null ? null : (weightsOf(packet.rubric)?.find((w) => w.refKey === criterionRefKey)?.weightPoints ?? null);
 
   // ruling T14-a / Task 16 M2: the proposal's current budget lines a sentence may cite
@@ -159,7 +160,7 @@ export const reviewProposal: GrantJobHandler = async (job, { admin, deadline }) 
   const suggestions = review.scope === "full_drafting";
   const input = buildReviewInput({
     criterion,
-    instruction,
+    instructions,
     sections: given.map((s, i) => ({ id: i + 1, title: s.title, body: s.body })), // numbered from 1, no record id
     refs: refsOf(parsed.input),
     guidance: criterion === null ? packet.funder.reviewerGuidance.filter((g) => g.value === null)

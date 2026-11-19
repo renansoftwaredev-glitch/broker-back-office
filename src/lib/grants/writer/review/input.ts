@@ -1,5 +1,5 @@
 // Grant writer Phase 4 Task 16 (spec §13.1; W4): the independent reviewer's input. It holds only the current version of each section mapped
-// to the criterion (text, sentence ids, cite keys), the criterion with its weight (or, with no rubric, the section's instruction), the
+// to the criterion (text, sentence ids, cite keys), the criterion with its weight (or, with no rubric, the section's instructions), the
 // funder's reviewer guidance for it, the requirements and limits, the texts of the refs and budget lines the sections cite, and the previous round's
 // findings with their status. Never the plan notes, the writer's prompts or answers, past versions, the brief's analysis or recommendation,
 // or any run output: the parameter type has no field for them, and every field below is picked by name, so a row passed with more on it
@@ -13,7 +13,8 @@ import { cut } from "../plan/prompt";
 
 export type ReviewInputArgs = {
   criterion: CriterionView | null;
-  instruction: ProfileItemView | null;
+  // with no rubric, every instruction the section holds (Task 17 fix round 1, M9: a section written to several is judged against each)
+  instructions: ProfileItemView[];
   sections: { id: number; title: string; body: SectionBody }[];
   refs: Ref[];
   guidance: ProfileItemView[];
@@ -43,7 +44,7 @@ export function buildReviewInput(args: ReviewInputArgs): string {
   const data = {
     task: c === null ? "Review the section against the funder's instructions for it." : "Review the sections against this criterion.",
     criterion: c === null ? null : { key: `item:${c.id}`, text: c.text, points: c.value.points, weightPct: c.value.weight_pct },
-    instruction: args.instruction === null ? null : (official([args.instruction])[0] ?? null),
+    instructions: official(args.instructions),
     sections,
     guidance: official(args.guidance),
     requirements: official(args.requirements),

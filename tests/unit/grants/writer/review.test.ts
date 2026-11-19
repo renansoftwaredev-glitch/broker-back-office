@@ -55,7 +55,7 @@ describe("buildReviewInput (W4 seed cases)", () => {
   };
   const args = {
     criterion,
-    instruction: null,
+    instructions: [],
     sections: state.sections, // passed as stored: extra fields must not leak
     refs: refsOf(input),
     guidance: [...p.funder.reviewerGuidance, ...p.funder.analysis], // an analysis item slipped into the guidance list stays out
@@ -117,13 +117,20 @@ describe("buildReviewInput (W4 seed cases)", () => {
     // @ts-expect-error no brief analysis
     expect(buildReviewInput({ ...args, briefAnalysis: PLANTED.brief })).not.toContain(PLANTED.brief);
   });
-  it("with no rubric, holds the section's instruction and no criterion", () => {
+  // Task 17 fix round 1 (M9): a section may hold several instructions, and is judged against every one
+  it("with no rubric, holds every instruction of the section and no criterion", () => {
     const st = load("state-no-rubric");
-    const instruction = st.packet.requirements.instructions[1]!; // Project Plan
-    const out = buildReviewInput({ criterion: null, instruction, sections: [{ id: 1, title: "Project Plan", body: short }], refs: refsOf(st), guidance: [], requirements: [], previousFindings: [] });
-    const d = JSON.parse(out.slice("<packet>\n".length, out.indexOf("\n</packet>"))) as { criterion: unknown; instruction: { key: string; text: string } };
+    const [, plan, benefit] = st.packet.requirements.instructions; // Project Plan, Statement of Community Benefit
+    const out = buildReviewInput({ criterion: null, instructions: [plan!, benefit!], sections: [{ id: 1, title: "Project Plan", body: short }], refs: refsOf(st), guidance: [],
+      requirements: [], previousFindings: [] });
+    const d = JSON.parse(out.slice("<packet>\n".length, out.indexOf("\n</packet>"))) as { criterion: unknown; instructions: { key: string; text: string }[] };
     expect(d.criterion).toBeNull();
-    expect(d.instruction).toEqual({ key: "item:-3405", text: instruction.text });
+    expect(d.instructions).toEqual([{ key: "item:-3405", text: plan!.text }, { key: "item:-3406", text: benefit!.text }]);
+  });
+  // Task 17 fix round 1 (M10): the half-points rule is written once in SQL, in the twin
+  it("the reviews migration writes the half-points rule once, in private.grant_practice_score", () => {
+    const sql = readFileSync("supabase/migrations/20261120001700_grants_writer_reviews.sql", "utf8").replace(/--.*$/gm, "");
+    expect(sql.match(/floor\(/g)).toHaveLength(1);
   });
 });
 

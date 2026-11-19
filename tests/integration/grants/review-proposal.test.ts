@@ -102,20 +102,23 @@ begin
   values (${opportunityId}, ${fx.agencyId}, '${rule}', v_item, v_section, '${QUOTE}', 'https://www.example.org/review-test/${tag}', now());
 end $$`);
 
-// staff versions of a section, written as the database owner, each on top of the last; the last is current
+// staff versions of a section, written as the database owner, each on top of the section's current one; the last is current
 const writeText = (proposalId: number, title: string, bodies: unknown[]) =>
-  superuserExec(`do $$ declare v bigint := null; b jsonb; n int := 0; begin
+  superuserExec(`do $$ declare s public.grant_proposal_sections; v bigint; b jsonb; begin
+  select * into s from public.grant_proposal_sections where proposal_id = ${proposalId} and title = '${title}';
+  v := s.current_version_id;
   foreach b in array array[${bodies.map((x) => `'${JSON.stringify(x).replaceAll("'", "''")}'::jsonb`).join(", ")}] loop
-    n := n + 1;
     insert into public.grant_section_versions (client_id, workspace_id, section_id, version_no, parent_version_id, input_id, action, author_kind, body, body_hash,
                                                word_count, char_count, ai_derived)
-    select s.client_id, s.workspace_id, s.id, n, v, p.input_id, 'manual_edit', 'staff', b, repeat('c', 64), 10, 60, false
-    from public.grant_proposal_sections s join public.grant_proposals p on p.id = s.proposal_id where s.proposal_id = ${proposalId} and s.title = '${title}'
+    values (s.client_id, s.workspace_id, s.id, (select coalesce(max(x.version_no), 0) + 1 from public.grant_section_versions x where x.section_id = s.id), v,
+            (select p.input_id from public.grant_proposals p where p.id = s.proposal_id), 'manual_edit', 'staff', b, repeat('c', 64), 10, 60, false)
     returning id into v;
   end loop;
-  update public.grant_proposal_sections set current_version_id = v where proposal_id = ${proposalId} and title = '${title}';
+  update public.grant_proposal_sections set current_version_id = v where id = s.id;
 end $$`);
-const sentences = (...s: { id: number; text: string; kind: string; cites?: string[] }[]) => ({ paragraphs: [{ sentences: s.map((x) => ({ cites: [], ...x })) }] });
+// the text a request sent the model (the input, inside the request body)
+const contentOf = (raw: string) => (JSON.parse(raw) as { messages: { content: string }[] }).messages[0]!.content;
+const sentences = (...s: { id: number; text: string; kind: string; cites?: string[]; gap?: { factKey: string } }[]) => ({ paragraphs: [{ sentences: s.map((x) => ({ cites: [], ...x })) }] });
 
 beforeAll(async () => {
   claude = await startAnthropicMock({ keepBodies: true });
@@ -150,6 +153,7 @@ beforeAll(async () => {
   writeText(nsf.proposalId, "Commercialization Plan", [sentences({ id: 1, text: "The team will build and field-test twenty sensor units during the project.", kind: "plan" })]);
   writeText(nih.proposalId, "Specific Aims", [sentences({ id: 1, text: "The aims are set out below.", kind: "framing" })]);
   writeText(nih.proposalId, "Research Strategy", [sentences({ id: 1, text: "Marrowbend Diagnostics Inc. makes a paper test strip that reads blood sodium.", kind: "fact", cites: ["fact:-2104"] })]);
+  writeText(nih.proposalId, "Project Narrative", [{ paragraphs: [] }]); // fix round 1 (M5): started over, no words yet
   writeText(state.proposalId, "Business Description", [sentences({ id: 1, text: "The business runs a shop on Main Street.", kind: "framing" })]);
   writeText(state.proposalId, "Project Plan", [sentences({ id: 1, text: "The work replaces the storefront windows.", kind: "plan" })]);
   superuserExec(`update public.grant_proposal_sections
@@ -211,9 +215,9 @@ it("a round over the criteria: one high-effort call each, results and findings s
 
   const made = await runs(reviewId);
   expect(made.map((r) => [r.criterion_ref_key, r.workflow, r.prompt_version, r.model, r.input_tokens, r.output_tokens, r.cost_microcents, r.outcome, r.dropped])).toEqual([
-    ["item:-1408", "review", "review-1", "claude-opus-5-5", 4_000, 900, COST, "ok", 1],
-    ["item:-1409", "review", "review-1", "claude-opus-5-5", 4_000, 900, COST, "ok", 0],
-    ["item:-1410", "review", "review-1", "claude-opus-5-5", 4_000, 900, COST, "ok", 0],
+    ["item:-1408", "review", "review-2", "claude-opus-5-5", 4_000, 900, COST, "ok", 1],
+    ["item:-1409", "review", "review-2", "claude-opus-5-5", 4_000, 900, COST, "ok", 0],
+    ["item:-1410", "review", "review-2", "claude-opus-5-5", 4_000, 900, COST, "ok", 0],
   ].sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
   const saved = await results(reviewId);
   expect(saved.map((r) => [r.criterion_ref_key, r.weight_points, r.level, r.points])).toEqual([
@@ -268,6 +272,10 @@ it("under a rule that bars AI-written text the review still runs, the answers' r
   expect(model.length).toBe(3);
   expect(model.every((f) => f.suggested_text === null)).toBe(true);
   expect(await as(staff, () => applySuggestion(clientId, model[0]!.id))).toEqual({ ok: false, error: CODE_MESSAGES.GR043 });
+  // fix round 1 (M5): the Project Narrative was started over and has no words: no criterion job is given it, not even the unplaced
+  // criterion that is judged against the whole text
+  expect(claude.bodies.map(contentOf).some((c) => c.includes('"title":"Project Narrative"'))).toBe(false);
+  expect(claude.bodies.map(contentOf).filter((c) => c.includes('"title":"Specific Aims"'))).toHaveLength(1);
 });
 
 it("with no published rubric: one job per section with text, each judged against its instruction, and no score", async () => {
@@ -275,9 +283,9 @@ it("with no published rubric: one job per section with text, each judged against
   expect((await jobs(reviewId)).map((j) => (j.payload as { criterionRefKey: unknown }).criterionRefKey)).toEqual([null, null]);
   await work();
   expect(claude.requests.length).toBe(2);
-  const sent = claude.bodies.map((b) => (JSON.parse(b) as { messages: { content: string }[] }).messages[0]!.content);
+  const sent = claude.bodies.map(contentOf);
   expect(sent.every((c) => c.includes('"criterion":null'))).toBe(true);
-  expect(sent[0]).toContain('"instruction":{"key":"item:-3404"'); // Business Description's own instruction
+  expect(sent[0]).toContain('"instructions":[{"key":"item:-3404"'); // Business Description's own instructions (fix round 1, M9)
   expect((await results(reviewId)).map((r) => [r.criterion_ref_key, r.weight_points, r.level, r.points])).toEqual([[null, null, "partly", null], [null, null, "partly", null]]);
   // the funder's rule is not recorded (not_stated): review runs, replacement text does not
   expect(await review(reviewId)).toMatchObject({ status: "done", scope: "strategy_outline_review_only", points: null, points_possible: null });
@@ -295,8 +303,9 @@ it("cap reached: no call reaches the model, the round fails and the requester is
   expect((await runs(reviewId)).map((r) => [r.outcome, r.error_code, r.model, r.cost_microcents])).toEqual([["cap_reached", "cap_reached", null, 0]]);
   expect((await jobs(reviewId)).map((j) => [j.status, j.last_error_code])).toEqual([["failed", "cap_reached"], ["done", null], ["done", null]]);
   expect(await review(reviewId)).toMatchObject({ round_no: 2, status: "failed", error: "cap_reached" });
-  expect((await told(nsf.proposalId)).find((n) => n.user_id === staff.id)?.text)
-    .toBe("Review round 2 could not be finished: this month's AI allowance is used up. An owner or admin can raise it.");
+  // fix round 1 (M11): the owners and admins who can raise the limit are told too
+  expect((await told(nsf.proposalId)).map((n) => [n.user_id, n.text])).toEqual([staff.id, owner.id].sort()
+    .map((u) => [u, "Review round 2 could not be finished: this month's AI allowance is used up. An owner or admin can raise it."]));
 });
 
 it("a refused answer saves nothing and fails the round; no time left makes no call", async () => {
@@ -311,4 +320,61 @@ it("a refused answer saves nothing and fails the round; no time left makes no ca
   expect((await runs(reviewId)).map((r) => [r.outcome, r.error_code])[0]).toEqual(["refused", "AI_REFUSED"]);
   expect((await results(reviewId)).every((r) => r.level === null)).toBe(true);
   expect(await review(reviewId)).toMatchObject({ status: "failed", error: "AI_REFUSED" });
+});
+
+// fix round 1 (M7): an answered run whose result was lost is never paid for twice
+it("a run paid for whose result was never saved makes no second call: the job fails not_saved, and its round with it", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const reviewId = await ask(nsf.applicationId);
+  const [first] = await jobs(reviewId);
+  const run = () => reviewProposal({ id: first!.id, kind: "review_proposal", payload: first!.payload as Record<string, unknown>, client_id: clientId, attempts: 1 },
+    { admin, deadline: Date.now() + 35_000 });
+  const loose = admin as unknown as { rpc: (name: string, ...rest: unknown[]) => unknown }; // untyped: the typed client is too deep for tsc
+  const real = loose.rpc.bind(admin);
+  const spy = vi.spyOn(loose, "rpc").mockImplementation((name, ...rest) => (name === "grant_review_save" ? Promise.reject(new Error("connection lost")) : real(name, ...rest)));
+  await expect(run()).rejects.toThrow("connection lost"); // the call was paid for and its run recorded, then the save was lost
+  spy.mockRestore();
+  expect(claude.requests.length).toBe(1);
+  await expect(run()).rejects.toMatchObject({ code: "not_saved", retryable: false }); // as after the lock ran out
+  await work();
+  expect(claude.requests.length).toBe(1);
+  expect((await runs(reviewId)).map((r) => r.outcome)).toEqual(["ok"]);
+  expect((await results(reviewId)).every((r) => r.level === null)).toBe(true);
+  expect(await review(reviewId)).toMatchObject({ status: "failed", error: "not_saved" });
+  expect((await told(nsf.proposalId)).find((n) => n.user_id === staff.id)?.text).toMatch(/could not be finished\. Ask for a new review\.$/);
+});
+
+// fix round 1 (M8, M7): the round before's findings reach the next round's reviewer through the job; a code gap finding never brings the
+// old gap sentence's words, a person's decision comes with its status; and a wording written for text that changed since is refused
+it("a second round gets the first round's findings with their status, and no old sentence's words", async () => {
+  const OLD_GAP = "PLANTED-OLD-GAP-3a1";
+  const description = (gap: boolean) => sentences(
+    { id: 1, text: "This section describes the proposed work and why it matters.", kind: "framing" },
+    { id: 2, text: "Quillfeather Robotics LLC designs and builds field sensors for agriculture.", kind: "fact", cites: ["fact:-1106"] },
+    ...(gap ? [{ id: 4, text: `Information needed: ${OLD_GAP} who leads the field tests.`, kind: "gap", gap: { factKey: "staff_experience" } }] : []),
+  );
+  writeText(nsf.proposalId, "Project Description", [description(true)]);
+  const first = await ask(nsf.applicationId);
+  await work();
+  expect((await review(first)).status).toBe("done");
+  const made = await findings(first);
+  expect(made.filter((f) => f.code_rule === "gap").length).toBe(1); // the compliance pass lists the gap
+  const clarity = made.find((f) => f.kind === "clarity")!;
+  expect(await as(staff, () => setFinding(clientId, clarity.id, "rejected", "The opening sets the scene the funder asks for.", null))).toMatchObject({ ok: true });
+
+  writeText(nsf.proposalId, "Project Description", [description(false)]); // the gap filled in by hand
+  claude.bodies.length = 0;
+  const second = await ask(nsf.applicationId);
+  await work();
+  expect((await review(second)).status).toBe("done");
+  for (const raw of claude.bodies) expect(raw).not.toContain(OLD_GAP);
+  const impacts = claude.bodies.map(contentOf).find((c) => c.includes('"criterion":{"key":"item:-1409"'))!;
+  expect(impacts).toContain('"text":"A gap was listed in Project Description.","status":"open"');
+  expect(impacts).toContain('"text":"The opening sentence is general.","status":"rejected"');
+
+  // the first round's wording was written for text that has changed since
+  const align = made.find((f) => f.kind === "alignment")!;
+  expect(align.suggested_text).not.toBeNull();
+  expect(await as(staff, () => applySuggestion(clientId, align.id)))
+    .toEqual({ ok: false, error: "This section changed since the review. Ask for a new review, or change it by hand." });
 });

@@ -21,6 +21,9 @@
 --    (each with a note of 10 or more characters); closing a critical finding without a fix needs an owner or admin (GR113).
 --  * grant_finding_apply (members, audited): "Use this wording", through the AI gate first (GR043, GR046), as a model version.
 --  * The trigger grant_writer_review_failed: a review_proposal job that fails for good fails its round and tells the requester.
+--  * Fix round 1 (edited in place; nothing has merged this migration): grant_review_request takes the version ids the compliance pass read
+--    and refuses others (40001, M3), and reviews no section without words (M5); per-criterion points go through the twin (M10); a round
+--    stopped by the monthly limit tells the owners and admins too (M11).
 
 -- ---------------------------------------------------------------- the tables
 
@@ -349,10 +352,16 @@ revoke execute on function private.grant_practice_score(jsonb), private.grant_pr
 -- no section and no source, its words too) that a person rejected or noted: that status, note and person carry over (ruling T16-d; fixed
 -- never carries, the check is recomputed).
 -- Then one result to come and one review_proposal job per published criterion of the input, or, with no published rubric, per section with
--- text. Returns the round's id. 42501 for a proposal the caller does not reach; 22023 off drafting and internal review or outside the
--- platform, with hint no_text when no section has text, with hint code_findings for findings in another form; GR101 on research a newer
--- input replaced; 55000 while a round is running; GR044 for a promise, odds or AI-tool word in a finding. Audited.
-create function public.grant_review_request(p_proposal_id bigint, p_code_findings jsonb) returns bigint
+-- words. Fix round 1 (M3): p_version_ids are the current version ids the action's compliance pass read; when the current ones differ (a
+-- section was saved in between) the request is refused with 40001, so the round never covers text the pass did not read. Fix round 1
+-- (M5): a section whose current version has no words (no paragraph, such as one started over by hand) is in the round's versions, so the
+-- round still covers the whole current text, but it is not reviewed: no paid call, no result row, and no criterion job is given it (the
+-- review_proposal job leaves it out); the compliance pass still lists it when it is required. Returns the round's id. 42501 for a
+-- proposal the caller does not reach; 22023 off drafting and internal review or outside the platform, with hint no_text when no section
+-- has words, with hint code_findings for findings in another form, with hint no_criteria for a published rubric whose criteria cannot be
+-- read; GR101 on research a newer input replaced; 55000 while a round is running; 40001 as above; GR044 for a promise, odds or AI-tool word
+-- in a finding. Audited.
+create function public.grant_review_request(p_proposal_id bigint, p_code_findings jsonb, p_version_ids bigint[]) returns bigint
 language plpgsql security definer set search_path = ''
 as $$
 declare
@@ -384,7 +393,10 @@ begin
     raise exception 'A review of this application is running. Its findings appear here when it is done.' using errcode = '55000';
   end if;
   v_ids := private.grant_proposal_versions(v_p.id);
-  if cardinality(v_ids) = 0 then
+  if v_ids is distinct from (select coalesce(array_agg(x order by x), '{}') from unnest(p_version_ids) x) then
+    raise exception 'A section changed while the review was being set up. Ask for the review again.' using errcode = '40001';
+  end if;
+  if not exists (select 1 from public.grant_section_versions v where v.id = any (v_ids) and jsonb_array_length(v.body -> 'paragraphs') > 0) then
     raise exception 'Write a section before asking for a review.' using errcode = '22023', hint = 'no_text';
   end if;
   if jsonb_typeof(p_code_findings) is distinct from 'array' then
@@ -431,7 +443,8 @@ begin
   else
     insert into public.grant_review_criteria (client_id, workspace_id, review_id, section_id)
     select v_p.client_id, v_p.workspace_id, v_id, s.id from public.grant_proposal_sections s
-    where s.proposal_id = v_p.id and s.current_version_id is not null
+    join public.grant_section_versions v on v.id = s.current_version_id
+    where s.proposal_id = v_p.id and jsonb_array_length(v.body -> 'paragraphs') > 0 -- M5: a section with no words is not reviewed
     order by s.position, s.id;
   end if;
   for r in select c.criterion_ref_key, c.section_id from public.grant_review_criteria c where c.review_id = v_id order by c.id loop
@@ -439,7 +452,7 @@ begin
                                       v_p.client_id, null, null);
     v_jobs := v_jobs + 1;
   end loop;
-  if v_jobs = 0 then
+  if v_jobs = 0 then -- with sections that have words, only a published rubric whose criteria cannot be read gives none
     raise exception 'The research lists no criteria to review against.' using errcode = '22023', hint = 'no_criteria';
   end if;
 
@@ -450,8 +463,8 @@ begin
   return v_id;
 end;
 $$;
-revoke execute on function public.grant_review_request(bigint, jsonb) from public, anon, service_role;
-grant execute on function public.grant_review_request(bigint, jsonb) to authenticated;
+revoke execute on function public.grant_review_request(bigint, jsonb, bigint[]) from public, anon, service_role;
+grant execute on function public.grant_review_request(bigint, jsonb, bigint[]) to authenticated;
 
 -- ---------------------------------------------------------------- a criterion's result (the review_proposal job)
 
@@ -533,7 +546,9 @@ begin
 
   update public.grant_review_criteria c
   set weight_points = v_w, level = v_level, reason = btrim(p ->> 'reason'), run_id = v_run,
-      points = case when v_w is null then null when v_level = 'meets' then v_w when v_level = 'partly' then floor(v_w / 2) when v_level = 'does_not_meet' then 0 end
+      -- fix round 1 (M10): the criterion's own share through the twin, so the half-points rule is written once
+      points = case when v_w is not null and v_level <> 'cannot_judge'
+                    then (private.grant_practice_score(jsonb_build_array(jsonb_build_object('weightPoints', v_w, 'level', v_level))) ->> 'points')::numeric end
   where c.id = v_c.id;
   insert into public.grant_review_findings (client_id, workspace_id, review_id, criterion_ref_key, severity, kind, section_id, sentence_ids, evidence_ref_keys,
                                             text, advice, suggested_text, origin, run_id)
@@ -567,8 +582,9 @@ grant execute on function public.grant_review_save(bigint, jsonb) to service_rol
 
 -- ---------------------------------------------------------------- a round that cannot finish
 
--- Fails p_review_id (if it is of p_client_id and still running) with the code its job ended with, and tells the person who asked, keyed by
--- the proposal so a later round refreshes the notice. No API role calls it.
+-- Fails p_review_id (if it is of p_client_id and still running) with the code its job ended with, and tells the person who asked (fix round
+-- 1, M11: and, for the monthly limit, the client's owners and admins, who can raise it), keyed by the proposal so a later round refreshes
+-- the notice. No API role calls it.
 create function private.grant_review_ended(p_review_id bigint, p_client_id bigint, p_error text) returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -582,7 +598,8 @@ begin
   if not found then
     return;
   end if;
-  perform private.grant_notify(v_r.client_id, array[v_r.requested_by],
+  perform private.grant_notify(v_r.client_id,
+    array[v_r.requested_by] || case when v_code = 'cap_reached' then private.grant_admins(v_r.client_id) else '{}'::uuid[] end,
     'Review round ' || v_r.round_no || case v_code
       when 'cap_reached' then ' could not be finished: this month''s AI allowance is used up. An owner or admin can raise it.'
       when 'stale' then ' stopped. The research changed. Take the new research to go on.'

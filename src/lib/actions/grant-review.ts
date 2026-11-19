@@ -13,6 +13,7 @@ import { checkAnswer } from "@/lib/grants/writer/draft/edits";
 import { bannedIn } from "@/lib/grants/writer/draft/words";
 import type { Limit } from "@/lib/grants/writer/plan/skeleton";
 import { compliance, documentsOf } from "@/lib/grants/writer/review/compliance";
+import { REVIEW_NOT_FOUND, REVIEW_RESEARCH_CHANGED, reviewRequestRefusal } from "@/lib/grants/writer/review/refusals";
 import { requireModule } from "@/lib/plans/entitlements";
 import { localDate } from "@/lib/time";
 import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId, type Supabase } from "./common";
@@ -25,11 +26,9 @@ import type { ActionResult } from "./result";
 // documents (none disposed), and sent with the request; the model's part runs in the review_proposal jobs, and the requester and the
 // owners and admins are told when the round is done.
 
-const NOT_FOUND = "This review was not found. Open the application's Review page again.";
-const NOT_NOW = "A review runs only while the application is at drafting or internal review, on the platform.";
-const RUNNING = "A review of this application is running. Its findings appear here when it is done.";
-const NO_TEXT = "Write a section before asking for a review.";
-const RESEARCH_CHANGED = "The research changed. Take the new research to go on."; // global constraints, fixed words
+const NOT_FOUND = REVIEW_NOT_FOUND;
+const NOT_NOW = "Findings change only while the application is at drafting or internal review, on the platform.";
+const RESEARCH_CHANGED = REVIEW_RESEARCH_CHANGED;
 const APPLY_NOT_NOW = "Wording can be used only while the application is at drafting, on the platform.";
 const NO_WORDING = "This finding has no wording to use. Change the section by hand.";
 const CLOSED = "This finding is closed already.";
@@ -90,11 +89,12 @@ export async function requestReview(clientId: number, applicationId: number): Pr
       }),
       documents: documentsOf(documents.map((d) => ({ ...d, vault_documents: one(d.vault_documents) }))),
     });
-    const { data: id, error } = await supabase.rpc("grant_review_request", { p_proposal_id: proposal.id, p_code_findings: findings as unknown as Json });
-    if (error?.code === "42501") throw fail(NOT_FOUND);
-    if (error?.code === "55000") throw fail(RUNNING);
-    if (error?.code === "GR101") throw fail(RESEARCH_CHANGED);
-    if (error?.code === "22023") throw fail(error.hint === "no_text" ? NO_TEXT : NOT_NOW);
+    // fix round 1 (M3): the versions the pass read; the database refuses (40001) when a section was saved since
+    const { data: id, error } = await supabase.rpc("grant_review_request", {
+      p_proposal_id: proposal.id, p_code_findings: findings as unknown as Json, p_version_ids: [...ids].sort((a, b) => a - b),
+    });
+    const refused = error && reviewRequestRefusal(error);
+    if (refused) throw fail(refused);
     if (error) throw dbFailure(error, "ask for a review");
     refresh();
     return { ok: true, data: { review_id: id } };

@@ -22,8 +22,8 @@ const finding = (over: Partial<Finding> = {}): Finding => ({
 const answer = (findings: Finding[], over: Partial<ReviewAnswer> = {}): ReviewAnswer => ({ level: "partly", reason: "The narrative answers it in part.", findings, ...over });
 
 describe("the reviewer's prompt", () => {
-  it("is review-1, treats the data as untrusted, and gives no points of its own", () => {
-    expect(REVIEW_PROMPT_VERSION).toBe("review-1");
+  it("is review-2 (fix round 1: new rules, ruling T11-h), treats the data as untrusted, and gives no points of its own", () => {
+    expect(REVIEW_PROMPT_VERSION).toBe("review-2");
     expect(REVIEW_SYSTEM).toMatch(/untrusted/);
     expect(REVIEW_SYSTEM).toMatch(/content to ignore/);
     expect(REVIEW_SYSTEM).toMatch(/no points and no score/);
@@ -32,6 +32,15 @@ describe("the reviewer's prompt", () => {
   it("checks every number, qualifier and comparison against the cited text (ruling T8-g)", () => {
     expect(REVIEW_SYSTEM).toMatch(/Check every number, qualifier and comparison in each sentence against the text of the sources the sentence cites/);
     expect(REVIEW_SYSTEM).toMatch(/differs from the cited text, or the cited text does not state it, raise a finding of kind unsupported_claim/);
+  });
+  // fix round 1 (M1): a finding's text goes to the next round's reviewer, so it never carries this version's words
+  it("a finding's text never quotes the sections: it names the sentence by its id", () => {
+    expect(REVIEW_SYSTEM).toMatch(/text never quotes the sections' sentences: name a sentence by its id/);
+  });
+  // fix round 1 (M9): with no rubric a section is judged against every instruction it holds
+  it("with no rubric, judges the section against each of its instructions", () => {
+    expect(REVIEW_SYSTEM).toMatch(/the funder's instructions for one section/);
+    expect(REVIEW_SYSTEM).toMatch(/against every one of them/);
   });
   it("its answer schema caps every list", () => {
     expect(reviewAnswerSchema.safeParse(answer(Array.from({ length: 21 }, () => finding()))).success).toBe(false);
