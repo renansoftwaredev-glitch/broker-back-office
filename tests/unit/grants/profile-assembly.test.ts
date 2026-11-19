@@ -58,7 +58,9 @@ describe("checkAnalysis", () => {
   });
 
   // Task 28b (the 27a carry, E10): favor, favour, prefer and preferred are preference words too
-  it.each(["Reviewers favor small firms.", "Reviewers favour small firms.", "Reviewers prefer small firms.", "Small firms are preferred."])(
+  // fix round 2 (review M-3): favored and favoured too
+  it.each(["Reviewers favor small firms.", "Reviewers favour small firms.", "Reviewers prefer small firms.", "Small firms are preferred.", "Small firms are favored.",
+    "Small firms are favoured."])(
     "drops %s when it cites only a pattern, and keeps it with an official requirement cited", (text) => {
       expect(kept(analysis({ text, builds_on: [3] }))).toBe(false);
       expect(kept(analysis({ text, builds_on: [1] }))).toBe(true);

@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { checkQuotes } from "@/lib/grants/extract/quote-check";
 import { CARDINALS, NUMBER_WORDS, numberWordsOf } from "@/lib/grants/research/claims";
+import { QUANTIFIERS, SCALES } from "@/lib/grants/research/quote-rule";
 import { quoteSection } from "@/lib/grants/research/rule-quote";
 import { verifyQuotes } from "@/lib/grants/research/verify-quotes";
 
@@ -14,11 +15,11 @@ const { cases } = JSON.parse(readFileSync("tests/fixtures/grants/quote-cases.jso
 const ANY = { minChars: 1, minWords: 1, maxQuoteWords: null }; // the rule alone: the length limits are each caller's own
 
 describe("the shared case table", () => {
-  it("holds at least 25 cases, found and not, fourteen of them with a claim", () => {
+  it("holds at least 25 cases, found and not, twenty-five of them with a claim", () => {
     expect(cases.length).toBeGreaterThanOrEqual(25);
     expect(cases.filter((c) => c.found).length).toBeGreaterThan(0);
     expect(cases.filter((c) => !c.found).length).toBeGreaterThan(0);
-    expect(cases.filter((c) => c.claim !== undefined).length).toBe(14);
+    expect(cases.filter((c) => c.claim !== undefined).length).toBe(25);
     for (const c of cases) expect(c.found ? Number.isInteger(c.offset) : c.offset === null).toBe(true);
   });
 
@@ -32,6 +33,13 @@ describe("the shared case table", () => {
     const words = sql.match(/-- NUMBER_WORDS, then CARDINALS \(quote-rule\.ts\)[\s\S]*?'([a-z|]+)'/)?.[1]?.split("|");
     expect(words).toEqual([...NUMBER_WORDS, ...CARDINALS]);
   });
+
+  it("the run migration's quantifiers and scale words are quote-rule.ts's (fix round 2)", () => {
+    const sql = readFileSync("supabase/migrations/20261115002850_grants_number_runs.sql", "utf8");
+    const quantifiers = sql.match(/x <> all \(array\[([^\]]+)\]\)/)?.[1]?.split(",").map((w) => w.trim().replace(/^'|'$/g, ""));
+    expect(quantifiers).toEqual([...QUANTIFIERS]);
+    expect(sql.match(/'([a-z|]+)'::text as s\b/)?.[1]?.split("|")).toEqual([...SCALES]);
+  });
 });
 
 // Fix round 1 (ruling T28b-a I-1): a hyphenated number word is one token, so "five" is not read out of "twenty-five"
@@ -39,8 +47,23 @@ describe("numberWordsOf", () => {
   it("reads a hyphenated run of number words as one token, lower-cased", () => {
     expect(numberWordsOf("Up to twenty-five pages")).toEqual(["twenty-five"]);
     expect(numberWordsOf("Thirty-Two firms and one-third of the budget")).toEqual(["thirty-two", "one-third"]);
-    expect(numberWordsOf("a ten-page limit, five hundred words")).toEqual(["ten", "five", "hundred"]);
+    expect(numberWordsOf("a ten-page limit, five hundred words")).toEqual(["ten", "five hundred"]); // fix round 2: one run, one number
     expect(numberWordsOf("often fifteen")).toEqual(["fifteen"]);
+  });
+
+  // fix round 2 (ruling T28b-b): a run of number words is one number, compared as written
+  it("reads a run of number words as one token: spaces, a leading a, and an and after a scale word", () => {
+    expect(numberWordsOf("up to five hundred pages")).toEqual(["five hundred"]);
+    expect(numberWordsOf("Two Thousand Three Hundred dollars")).toEqual(["two thousand three hundred"]);
+    expect(numberWordsOf("A hundred pages, or a dozen letters")).toEqual(["a hundred", "a dozen"]);
+    expect(numberWordsOf("one hundred and fifty firms, twenty-five thousand dollars")).toEqual(["one hundred and fifty", "twenty-five thousand"]);
+    expect(numberWordsOf("the hundred firms")).toEqual(["hundred"]);
+  });
+  it("joins no quantifier into a run, and an and only after a scale word", () => {
+    expect(numberWordsOf("at most five pages")).toEqual(["most", "five"]);
+    expect(numberWordsOf("a few firms, half of them")).toEqual(["few", "half"]);
+    expect(numberWordsOf("between one and five letters")).toEqual(["one", "five"]);
+    expect(numberWordsOf("data hundred")).toEqual(["hundred"]); // "a" only as a word of its own
   });
 });
 

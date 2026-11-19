@@ -127,8 +127,8 @@ export function bannedWords(text: string): "promise" | "award_wording" | null {
   return AWARD_WORDING.test(text) ? "award_wording" : null;
 }
 
-// Task 28b (the 27a carry, E10): the plain and past forms too, so "Reviewers favor X" on a pattern alone is dropped
-export const PREFERENCE_WORDS = ["prefers", "prefer", "preferred", "favors", "favor", "favours", "favour", "looks for"] as const;
+// Task 28b (the 27a carry, E10): the plain and past forms too, so "Reviewers favor X" on a pattern alone is dropped (favored: fix round 2, M-3)
+export const PREFERENCE_WORDS = ["prefers", "prefer", "preferred", "favors", "favor", "favored", "favours", "favour", "favoured", "looks for"] as const;
 // Task 28b fix round 1: the number words and numberWordsOf live with the quote rule, which now reads them too (quote-rule.ts)
 export { CARDINALS, NUMBER_WORDS, numberWordsOf } from "./quote-rule";
 

@@ -24,10 +24,23 @@ export const CARDINALS = [
   "seventy", "eighty", "ninety", "hundred", "thousand", "million", "billion",
 ];
 const WORDS = [...NUMBER_WORDS, ...CARDINALS].join("|");
-// fix round 1 (ruling T28b-a I-1): a hyphenated run ("twenty-five", "one-third") is one number word, so "five" is never read out of it
-const ANY_NUMBER_WORD = new RegExp(`\\b(?:${WORDS})(?:-(?:${WORDS}))*\\b`, "gi");
+// fix round 2 (ruling T28b-b): the number words that never join a run ("at most five" is two words), and the scale words a run may open
+// with "a" ("a hundred") or go on from with "and" ("one hundred and fifty"). private.grant_numbers_of holds both lists (quote-rule.test.ts).
+export const QUANTIFIERS = ["most", "majority", "half", "few", "several", "many", "third", "quarter"] as const;
+export const SCALES = ["hundred", "thousand", "million", "billion", "dozen"] as const;
+const CARD = [...NUMBER_WORDS, ...CARDINALS].filter((w) => !(QUANTIFIERS as readonly string[]).includes(w)).join("|");
+const SCALE = SCALES.join("|");
+// a cardinal and the number words hyphenated to it ("twenty-five", "one-third": fix round 1, I-1)
+const PART = `(?:${CARD})(?:-(?:${WORDS}))*`;
+// fix round 2: a run of cardinals joined by spaces is one number ("five hundred", "two thousand three hundred")
+const RUN = `(?:a (?=(?:${SCALE})\\b))?${PART}(?:(?: |(?<=\\b(?:${SCALE})) and )${PART})*`;
+const ANY_NUMBER_WORD = new RegExp(`\\b(?:${RUN}|(?:${WORDS})(?:-(?:${WORDS}))*)\\b`, "gi");
 const NUMBER_WORD = new RegExp(`^(?:${WORDS})$`);
-/** The number words a sentence writes, lower-cased and as written: nothing is converted ("ten" is never 10). */
+/**
+ * The numbers a sentence writes in words, lower-cased and as written: a run of number words is one ("five hundred", "a hundred", "one
+ * hundred and fifty"), so a claim's whole run must be the quote's whole run. Nothing is converted: "a hundred" is not "one hundred", and
+ * "ten" is never 10.
+ */
 export const numberWordsOf = (text: string): string[] => (text.match(ANY_NUMBER_WORD) ?? []).map((w) => w.toLowerCase());
 
 const WORD = /[\p{L}\p{N}]/u;
