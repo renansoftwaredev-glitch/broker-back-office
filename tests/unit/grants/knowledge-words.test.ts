@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHECK_WORDS, checkWords, DOC_TYPE_WORDS, headlineParts, isFetchFailure, LICENCE_WORDS, SECTION_KIND_WORDS } from "@/lib/grants/knowledge/words";
+import { CHECK_WORDS, checkWords, DOC_TYPE_WORDS, fetchedLead, fetchReason, headlineParts, isFetchFailure, LICENCE_WORDS, SECTION_KIND_WORDS } from "@/lib/grants/knowledge/words";
 
 // Phase 3 Task 8 (ruling T7-h): one table of a document check's code to words, CHECK_WORDS. "Could not re-check on <date>" only for a fetch
 // that failed once a version exists, "Could not fetch on <date>" before one does (fix round 1, M-5); blocked_terms, save_failed and the parse
@@ -46,6 +46,30 @@ describe("checkWords", () => {
   it("a good check needs no line; an unknown code is shown as it is", () => {
     for (const code of [null, "ok", "not_modified"]) expect(checkWords(code, DAY, true)).toBeNull();
     expect(checkWords("something_new", DAY, true)).toBe("Last checked on Nov 16, 2026 (something_new)");
+  });
+});
+
+// Task 26 carry 9 (T18a): a document with no version whose check says why reads that alone, never "Not fetched yet · Not fetched: …"
+describe("fetchedLead", () => {
+  it("is the retrieval day once a version exists, whatever the last check says", () => {
+    expect(fetchedLead(DAY, null)).toBe("Retrieved Nov 16, 2026");
+    expect(fetchedLead(DAY, checkWords("http_404", DAY, true))).toBe("Retrieved Nov 16, 2026");
+  });
+  it("is Not fetched yet with no version, and nothing when the check line already says Not fetched and why", () => {
+    expect(fetchedLead(null, null)).toBe("Not fetched yet");
+    expect(fetchedLead(null, checkWords("http_404", DAY, false))).toBe("Not fetched yet");
+    for (const code of ["source_not_approved", "blocked_terms"]) expect(fetchedLead(null, checkWords(code, DAY, false)), code).toBeNull();
+  });
+});
+
+// Task 26 (spec §16.2): "Could not read <title> (<reason>). Open the official page and add what it says by hand."
+describe("fetchReason", () => {
+  it("is a failed fetch's reason, any other check's words in lower case, or an unreadable file", () => {
+    expect(fetchReason("http_404")).toBe("the page was not found");
+    expect(fetchReason("http_502")).toBe("the site had a server error");
+    expect(fetchReason("blocked_terms")).toBe("this site's terms allow manual use only");
+    expect(fetchReason("no_text")).toBe("fetched, but no readable text");
+    expect(fetchReason("pdf_invalid")).toBe("the file could not be read");
   });
 });
 

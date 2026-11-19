@@ -21,6 +21,22 @@ export const PROFILE_PARTS = [
   "budget_rule", "reviewer_guidance", "historical_award", "outcome_information", "ai_use_rule",
 ] as const;
 export type ProfilePart = (typeof PROFILE_PARTS)[number];
+/** Each part as the Funder research page heads it (Task 26), in plain words. */
+export const PART_LABELS: Record<ProfilePart, string> = {
+  mission: "The funder's mission",
+  priority: "Stated priorities",
+  program_purpose: "What the program is for",
+  eligibility: "Who may apply",
+  application_instruction: "How to apply",
+  submission_rule: "Submission rules",
+  restriction: "Restrictions",
+  criterion: "Scoring criteria",
+  budget_rule: "Budget rules",
+  reviewer_guidance: "What reviewers are told",
+  historical_award: "Award records",
+  outcome_information: "Published results",
+  ai_use_rule: "Rule on AI-written text",
+};
 export const GATING_PARTS = ["eligibility", "submission_rule", "budget_rule", "criterion", "ai_use_rule"] as const;
 
 export const BRIEF_SECTIONS = [

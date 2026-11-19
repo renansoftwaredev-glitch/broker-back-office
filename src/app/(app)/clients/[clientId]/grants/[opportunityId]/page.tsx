@@ -12,10 +12,11 @@ import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
 import { buttonVariants } from "@/components/ui/button";
 import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
+import { getClientTeam } from "@/lib/data/team";
 import { dayIn, formatCount, formatMoneyShort, humanize } from "@/lib/format";
 import { whatChanged } from "@/lib/grants/check-service";
 import { APPLICANT_CODES } from "@/lib/grants/codes";
-import { loadGrant, loadGrantAiRule, loadWorkspaceNames } from "@/lib/grants/data";
+import { loadGrant, loadGrantAiRule, loadResearchApproval, loadWorkspaceNames } from "@/lib/grants/data";
 import { queueDetailFetch } from "@/lib/grants/detail-fetch";
 import { awardWords, deadlineSourceWords, detailDue, httpsUrl, INSTRUMENT_WORDS, type Instrument, originWords, plainText, requirementState, sourceName, sourceText } from "@/lib/grants/search";
 import { effectiveDeadline, grantStatus, type StatusInput } from "@/lib/grants/status";
@@ -56,7 +57,9 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
   const now = new Date();
   if (detailDue(r, now)) after(() => queueDetailFetch(r.id, now));
   const supabase = await createServerSupabase();
-  const [workspaces, aiRule] = await Promise.all([loadWorkspaceNames(supabase, client.id), loadGrantAiRule(supabase, r.id, client.agency_id)]);
+  const [workspaces, aiRule, research, team] = await Promise.all([
+    loadWorkspaceNames(supabase, client.id), loadGrantAiRule(supabase, r.id, client.agency_id), loadResearchApproval(supabase, r.id, client.agency_id), getClientTeam(client.id),
+  ]);
 
   const reviewed = review?.approved_at && review.deadline_at && review.deadline_tz ? { at: review.deadline_at, tz: review.deadline_tz } : null;
   const citation = reviewed ? (review?.deadline_citation ?? null) as { quote?: unknown; url?: unknown } | null : null;
@@ -164,6 +167,12 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
         <p className="text-sm">
           Rule on AI-written text: {RULE_WORDS[aiRule].label}
           {aiRule === "not_stated" && <span className="text-muted-foreground"> (record it on Funder research before any section is drafted)</span>}
+        </p>
+        {/* Phase 3 Task 26 (spec §15.2): the agency's approval of the grant's current funder research */}
+        <p className="text-sm">
+          {research
+            ? `Research reviewed on ${dayIn(research.at, client.timezone)} by ${team.find((m) => m.userId === research.by)?.email || "a former team member"}`
+            : "Funder research: not reviewed yet. It is reviewed and approved on Funder research."}
         </p>
         {description.length > 0 && <Paragraphs title="Description" lines={description} />}
         {attachments.length > 0 && (

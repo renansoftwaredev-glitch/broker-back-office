@@ -28,7 +28,7 @@ import { extractAnswerSchema, GATING_PARTS, itemValue, numbersOf, type ProfilePa
 import * as EXTRACT from "../research/prompts/extract";
 import * as SUPPORT from "../research/prompts/support";
 import { batchReserve, type CallSize, capAllows, worstCaseMicrocents } from "../research/reserve";
-import { readingOrder, type SectionKind } from "../research/split";
+import { readingOrder, SECTION_MAX_CHARS, type SectionKind } from "../research/split";
 import { verifyQuotes } from "../research/verify-quotes";
 import { JOB_MAX_ATTEMPTS } from "./backoff";
 import { CALL_ROOM_MS, outcomeOf } from "./extract-document";
@@ -244,8 +244,8 @@ export async function sectionOutputs(admin: Admin, ctx: VersionContext, s: Secti
   return { extract: read.cached && placed(read.cached, s, ctx.version.page_starts), support: read.support };
 }
 
-const extractCall = (ctx: VersionContext, s: SectionRow): CallSize => ({
-  systemChars: EXTRACT.SYSTEM.length, inputChars: EXTRACT.extractInput(s, ctx.doc).length, maxTokens: GRANT_RESEARCH_MAX_TOKENS.grant_extract,
+const extractCall = (doc: VersionContext["doc"], s: SectionRow): CallSize => ({
+  systemChars: EXTRACT.SYSTEM.length, inputChars: EXTRACT.extractInput(s, doc).length, maxTokens: GRANT_RESEARCH_MAX_TOKENS.grant_extract,
 });
 const supportCall = (s: SectionRow, claims: readonly Claim[] | null): CallSize => ({
   systemChars: SUPPORT.SYSTEM.length,
@@ -276,6 +276,43 @@ async function lastFailed(admin: Admin, step: "extract" | "support", s: SectionR
 
 type BatchInput = { versionId: number; opportunityId: number; batch: number; clientId: number; requestedBy: string | null };
 
+// The most every call of these sections not in the cache can cost: an extract call each, and its support check, whose claims are not known
+// yet; a step that will not be called again without a person (lastFailed) reserves nothing. `extracts`: how many extract calls it holds.
+async function sectionsReserve(admin: Admin, ctx: VersionContext, sections: readonly SectionRow[], person: boolean): Promise<{ reserve: number; extracts: number }> {
+  const extracts: CallSize[] = [];
+  const supports: CallSize[] = [];
+  for (const s of sections) {
+    const read = await readSection(admin, ctx, s);
+    if (!read.cached) {
+      if (!person && (await lastFailed(admin, "extract", s))) continue;
+      extracts.push(extractCall(ctx.doc, s));
+      supports.push(supportCall(s, null));
+    } else if (read.claims.length && !read.support && (person || !(await lastFailed(admin, "support", s)))) supports.push(supportCall(s, read.claims));
+  }
+  return { reserve: batchReserve(extracts, AI_MODELS.grant_extract) + batchReserve(supports, AI_MODELS.grant_support), extracts: extracts.length };
+}
+
+/**
+ * Task 26 carry 6 (spec §6.7, §15.1): the most a person's Research this funder can spend next on one version: the reserve of its first batch
+ * that still has calls not in the cache (the batch the request queues, as queueExtractBatch counts it; 0 when every section is read).
+ */
+export async function nextBatchReserve(admin: Admin, versionId: number): Promise<number> {
+  const ctx = await versionContext(admin, versionId);
+  for (let at = 0; ctx && at < ctx.sections.length; at += BATCH_SIZE) {
+    const { reserve } = await sectionsReserve(admin, ctx, ctx.sections.slice(at, at + BATCH_SIZE), true);
+    if (reserve > 0) return reserve;
+  }
+  return 0;
+}
+
+/** The most the first batch of a document not read yet can cost: BATCH_SIZE sections of SECTION_MAX_CHARS, each with its support check. */
+export function unreadBatchReserve(): number {
+  const section = { id: 0, section_no: 0, heading: "", section_kind: "other" as SectionKind, char_start: 0, char_end: 0, page_from: 1, page_to: 1, section_hash: "", text: "x".repeat(SECTION_MAX_CHARS) };
+  const doc = { title: "x".repeat(1_000), doc_type: "other" }; // a title's longest (the knowledge table's check)
+  return BATCH_SIZE * (worstCaseMicrocents(extractCall(doc, section), AI_MODELS.grant_extract)
+    + worstCaseMicrocents(supportCall(section, null), AI_MODELS.grant_support));
+}
+
 export async function queueExtractBatch(admin: Admin, input: BatchInput): Promise<"queued" | "cap_reached" | "done"> {
   const ctx = await versionContext(admin, input.versionId);
   if (!ctx?.sections.length) return "done"; // nothing the model may read
@@ -288,26 +325,13 @@ export async function queueExtractBatch(admin: Admin, input: BatchInput): Promis
     return "done";
   }
 
-  // the most every call not in the cache can cost: an extract call each, and its support check, whose claims are not known yet; a step that
-  // will not be called again without a person (lastFailed) reserves nothing
-  const person = input.requestedBy !== null;
-  const extracts: CallSize[] = [];
-  const supports: CallSize[] = [];
-  for (const s of sections) {
-    const read = await readSection(admin, ctx, s);
-    if (!read.cached) {
-      if (!person && (await lastFailed(admin, "extract", s))) continue;
-      extracts.push(extractCall(ctx, s));
-      supports.push(supportCall(s, null));
-    } else if (read.claims.length && !read.support && (person || !(await lastFailed(admin, "support", s)))) supports.push(supportCall(s, read.claims));
-  }
-  const reserve = batchReserve(extracts, AI_MODELS.grant_extract) + batchReserve(supports, AI_MODELS.grant_support);
+  const { reserve, extracts } = await sectionsReserve(admin, ctx, sections, input.requestedBy !== null);
   if (reserve > 0) {
     const { data: facts, error } = await scopedDb(admin, input.clientId).rpc("ai_step_facts", {});
     if (error) throw dbError("read the AI limit", error);
     const limit = facts as { used_microcents?: number; cap_cents?: number } | null;
     if (!capAllows(limit?.used_microcents ?? 0, limit?.cap_cents ?? 0, reserve)) {
-      const step = extracts.length ? "extract" : "support"; // M-7: the step the reserve was for
+      const step = extracts > 0 ? "extract" : "support"; // M-7: the step the reserve was for
       await addRun(admin, {
         client_id: input.clientId, workflow: step === "extract" ? "source_extract" : "support_check", step,
         prompt_version: step === "extract" ? EXTRACT.PROMPT_VERSION : SUPPORT.PROMPT_VERSION, source_hash: ctx.version.text_hash,

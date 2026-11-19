@@ -12,8 +12,8 @@ import { TestDataTag } from "./test-data-note";
 // application, and no rate or share is worked out here beyond the code-written patterns.
 export const AWARD_RECORDS_LINE =
   "These are public records of money awarded. They are not applications, and they do not show why an applicant was chosen or how many applied.";
-const PATTERN_LINE = (m: number) => `Computed from the ${formatCount(m)} award records retrieved. Award records show who was funded, not why.`;
-const NO_LINKS = "No award records are linked to this grant. This grant has no Assistance Listing, or its sources hold no awards under it.";
+export const PATTERN_LINE = (m: number) => `Computed from the ${formatCount(m)} award records retrieved. Award records show who was funded, not why.`;
+export const NO_LINKS = "No award records are linked to this grant. This grant has no Assistance Listing, or its sources hold no awards under it.";
 const CANNOT_TELL =
   "They hold no application text, no reviewer scores or comments, no count of applicants, no reason an applicant was chosen, and nothing about applications that were not funded. They cover federal awards only. An amount obligated is money committed, not money spent, and sub-award data is incomplete. So no rate of funded applications is worked out from them.";
 const PERCENTILE_TIP =
@@ -78,12 +78,13 @@ export type AwardRecordsData = {
 // failure with the date its records were last refreshed (the stored rows stay below); the patterns, each with the line on what it was computed
 // over, or why there are none; the records by match level, each with its source, link and retrieval date; what award data cannot tell; and
 // SAM.gov's typical award size, unavailable without its key, with where its setup is (the Sources page is for owners and admins).
-export function AwardRecords({ data, listings, timeZone, samKey, setup }: {
+export function AwardRecords({ data, listings, timeZone, samKey, setup, profiled = false }: {
   data: AwardRecordsData;
   listings: readonly string[];
   timeZone: string;
   samKey: boolean;
   setup: string | null; // the setup link, or null for staff
+  profiled?: boolean; // Task 26: the research's own patterns show under What the award records show, so these are not shown twice
 }) {
   const day = (iso: string) => dayIn(iso, timeZone);
   const since = data.failing?.since ?? data.asOf;
@@ -109,26 +110,30 @@ export function AwardRecords({ data, listings, timeZone, samKey, setup }: {
             {data.asOf && <p className="meta">Award numbers as of {day(data.asOf)}</p>}
             {test && <TestDataTag words="Test data: not real award records" />}
           </div>
-          <div className="flex min-w-0 flex-col gap-2">
-            <h3 className="text-sm font-semibold">Patterns in these records</h3>
-            {data.m < PATTERN_MIN_AWARDS || data.patterns.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Too few award records to describe a pattern ({formatCount(data.m)} found).</p>
-            ) : (
-              <>
-                <p className="text-sm text-muted-foreground">
-                  Amounts are described by <TermTip term="percentiles" tip={PERCENTILE_TIP} />.
-                </p>
-                <ul aria-label="Patterns in these records" className="flex flex-col">
-                  {data.patterns.map((p, i) => (
-                    <li key={i} className="flex max-w-[75ch] flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
-                      <p className="text-sm">{p.text}</p>
-                      <p className="text-xs text-muted-foreground">{PATTERN_LINE(p.value.m)}</p>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-          </div>
+          {profiled ? (
+            <p className="text-sm text-muted-foreground">The patterns the research uses are under What the award records show.</p>
+          ) : (
+            <div className="flex min-w-0 flex-col gap-2">
+              <h3 className="text-sm font-semibold">Patterns in these records</h3>
+              {data.m < PATTERN_MIN_AWARDS || data.patterns.length === 0 ? (
+                <p className="text-sm text-muted-foreground">Too few award records to describe a pattern ({formatCount(data.m)} found).</p>
+              ) : (
+                <>
+                  <p className="text-sm text-muted-foreground">
+                    Amounts are described by <TermTip term="percentiles" tip={PERCENTILE_TIP} />.
+                  </p>
+                  <ul aria-label="Patterns in these records" className="flex flex-col">
+                    {data.patterns.map((p, i) => (
+                      <li key={i} className="flex max-w-[75ch] flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
+                        <p className="text-sm">{p.text}</p>
+                        <p className="text-xs text-muted-foreground">{PATTERN_LINE(p.value.m)}</p>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </div>
+          )}
           {data.exact.total > 0 && <Group group={data.exact} heading="Awards under this funding notice" day={day} />}
           {data.program.total > 0 && (
             <Group group={data.program} heading={`Awards under the same program (${listingWords(listings)}).`} note="They may come from other rounds or other notices." day={day} />

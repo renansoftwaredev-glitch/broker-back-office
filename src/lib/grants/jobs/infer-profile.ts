@@ -162,6 +162,18 @@ async function readDocuments(admin: Admin, grant: { id: number; owner_agency_id:
   return out;
 }
 
+/** A stored published statement as the assembly reads one. */
+const asExtracted = (r: Current["rows"][number]): ExtractedItem => ({
+  section_id: r.section_id!, part: r.part as ExtractedItem["part"], text: r.text, quote: r.quote!, value: r.value ?? null, char_start: r.char_start!,
+  char_end: r.char_end!, page: r.page ?? 1, occurrences: r.occurrences ?? 1, support: r.support === "code_model" ? "code_model" : "code",
+});
+const asPattern = (r: Current["rows"][number]): ComputedPattern => ({ value: r.value as PatternValue, award_ids: r.award_ids, text: r.text });
+const inferKey = (refs: ReturnType<typeof analysisRefs>, promptVersion: string, origin: "live" | "simulated") =>
+  cacheKey({
+    step: "infer", prompt_version: promptVersion, schema_version: INFER.SCHEMA_VERSION, model: AI_MODELS.grant_infer, effort: INFER.EFFORT,
+    item_hashes: refs.items.map((r) => r.hash), pattern_hashes: refs.patterns.map((r) => r.hash), origin,
+  });
+
 /** The versions of one funder document the current profile read, with the statements and unclear items quoted from them, kept as they were. */
 async function keepRead(admin: Admin, current: Current, itemId: number, doc: { title: string; live: boolean }, out: Read): Promise<void> {
   if (current.source_version_ids.length === 0) return;
@@ -171,13 +183,7 @@ async function keepRead(admin: Admin, current: Current, itemId: number, doc: { t
   const { data: sections, error: sectionsError } = await admin.from("grant_knowledge_sections").select("id").in("version_id", read.map((v) => v.id));
   if (sectionsError) throw dbError("read a document's earlier sections", sectionsError);
   const quoted = new Set((sections ?? []).map((s) => s.id));
-  for (const r of current.rows) {
-    if (r.origin !== "extract" || r.section_id === null || !quoted.has(r.section_id)) continue;
-    out.extracted.push({
-      section_id: r.section_id, part: r.part as ExtractedItem["part"], text: r.text, quote: r.quote!, value: r.value ?? null, char_start: r.char_start!,
-      char_end: r.char_end!, page: r.page ?? 1, occurrences: r.occurrences ?? 1, support: r.support === "code_model" ? "code_model" : "code",
-    });
-  }
+  for (const r of current.rows) if (r.origin === "extract" && r.section_id !== null && quoted.has(r.section_id)) out.extracted.push(asExtracted(r));
   out.unclear.push(...((current.unclear_items ?? []) as UnclearItem[]).filter((u) => quoted.has(u.section_id)));
   for (const v of read) out.versions.push({ id: v.id, text_hash: v.text_hash, title: doc.title, live: doc.live });
 }
@@ -205,6 +211,29 @@ function carriedAnalysis(rows: Current["rows"], extracted: readonly ExtractedIte
     if (on.length === 0 || on.some((id) => id === undefined)) return [];
     return [{ claim_type: r.claim_type as InferItem["claim_type"], part: r.part as InferItem["part"], text: r.text, builds_on: on as number[], confidence: r.confidence as InferItem["confidence"] }];
   });
+}
+
+/**
+ * How many statements of a carried analysis the checker removed at the build that asked for it (Task 26 carry 5), so "N statements were
+ * removed" stays whole on a version that carries it, however many times it was carried. Read from that build: the grant's newest version
+ * under the carried prompt whose own statements and patterns key a cached analysis answer (the call its build made or reused), checked again
+ * as that build checked it.
+ */
+async function analysisDropped(admin: Admin, opportunityId: number, promptVersion: string): Promise<number> {
+  // shortcut: a schema, model or effort changed since keys no answer, so it counts 0; store the count on the profile if those change while analysis is carried
+  const { data: versions, error } = await admin.from("grant_funder_profiles").select("id, data_origin, prompt_versions").eq("opportunity_id", opportunityId)
+    .order("version", { ascending: false }).limit(20);
+  if (error) throw dbError("read the earlier research", error);
+  for (const v of versions ?? []) {
+    const origin = v.data_origin;
+    if ((v.prompt_versions as { infer?: unknown } | null)?.infer !== promptVersion || (origin !== "live" && origin !== "simulated")) continue;
+    const { data: rows, error: rowsError } = await admin.from("grant_profile_items").select(ROW_COLUMNS).eq("profile_id", v.id).is("owner_agency_id", null).order("position");
+    if (rowsError) throw dbError("read the earlier research's statements", rowsError);
+    const refs = analysisRefs((rows ?? []).filter((r) => r.origin === "extract").map(asExtracted), (rows ?? []).filter((r) => r.claim_type === "historical_pattern").map(asPattern));
+    const answer = await cached<InferOutput>(admin, inferKey(refs, promptVersion, origin));
+    if (answer) return checkAnalysis(answer.items, refs.context).dropped;
+  }
+  return 0;
 }
 
 export const inferProfile: GrantJobHandler = async (job, { admin, deadline }) => {
@@ -235,7 +264,7 @@ export const inferProfile: GrantJobHandler = async (job, { admin, deadline }) =>
   // Task 25 carry 3: a version with no pattern keeps none, so a sync that reaches PATTERN_MIN_AWARDS waits for a refresh
   const keepPatterns = !p.refresh && current !== null;
   const patterns: ComputedPattern[] = keepPatterns
-    ? pastPatterns.map((r) => ({ value: r.value as PatternValue, award_ids: r.award_ids, text: r.text }))
+    ? pastPatterns.map(asPattern)
     : await computePatterns(admin, grant.id);
   const carried = !p.refresh && current && typeof analysedBy === "string" ? { analysis: carriedAnalysis(current.rows, docs.extracted, patterns) } : null;
   let live = docs.versions.every((v) => v.live);
@@ -255,14 +284,11 @@ export const inferProfile: GrantJobHandler = async (job, { admin, deadline }) =>
   // ---------------------------------------------------------------- the analysis: carried, cached, or one call by a final or refresh job
   let ended: string | null = null; // the code the job ends done with
   let failed: JobError | null = null; // thrown once the profile is saved
-  let analysis: { kept: InferItem[]; dropped: number } = { kept: carried?.analysis ?? [], dropped: 0 };
+  let analysis: { kept: InferItem[]; dropped: number } = { kept: carried?.analysis ?? [], dropped: carried ? await analysisDropped(admin, grant.id, analysedBy as string) : 0 };
   let inferVersion: string | null = carried ? (analysedBy as string) : null;
   const refs = analysisRefs(docs.extracted, patterns);
   if (!carried && refs.items.length + refs.patterns.length > 0) {
-    const key = cacheKey({
-      step: "infer", prompt_version: INFER.PROMPT_VERSION, schema_version: INFER.SCHEMA_VERSION, model: AI_MODELS.grant_infer, effort: INFER.EFFORT,
-      item_hashes: refs.items.map((r) => r.hash), pattern_hashes: refs.patterns.map((r) => r.hash), origin,
-    });
+    const key = inferKey(refs, INFER.PROMPT_VERSION, origin);
     const run = (usage: AiUsage | null, outcome: string, code: string | null, extra: Record<string, number> = {}) =>
       addRun(admin, {
         client_id: clientId, workflow: "profile_infer", step: "infer", prompt_version: INFER.PROMPT_VERSION, source_hash: key, opportunity_id: grant.id,

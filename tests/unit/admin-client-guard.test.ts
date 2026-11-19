@@ -162,6 +162,12 @@ const ALLOWED = [
   // page is sent, asks for that one public record's detail again: grant_jobs (service role only) for a fetch_detail job of its key in the last
   // DETAIL_MAX_AGE_HOURS, then enqueueGrantJob; pinned in GRANT_WORKER_DIRECT_CALLS
   "src/lib/grants/detail-fetch.ts",
+  // Phase 3 Task 26 (spec §6.7, §15.1, §16.2): the Funder research page reads the client and the grant with the member's own session first
+  // (getClient, loadResearchPage: row-level security); only then does loadResearchProgress use the service role, for that grant's research
+  // versions and their sections' stored answers (the research cache, service role only), the extract runs of those sections, this client's
+  // runs on the grant (paused at the limit), and, for owners and admins, the next batch's reserve; it writes nothing. Pinned in
+  // GRANT_WORKER_DIRECT_CALLS
+  "src/lib/grants/progress.ts",
   // Task R6b-2 (H17, EN428 C17): Start win-back. The member's own session checks the role first (requireClientAdmin: row-level security,
   // aal2); only then is that client reached through scopedDb (startWinback, which calls winback_start, service role only); pinned below
   "src/lib/actions/winback.ts",
@@ -578,14 +584,17 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/extract-section.ts: handed to put", // the same write tried once more (fix round 1, M-3)
   "src/lib/grants/jobs/extract-section.ts: handed to put", // an answer cached when its run could not be recorded
   "src/lib/grants/jobs/extract-section.ts: handed to queueExtractBatch", // the next batch
-  "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the reserve (queueExtractBatch)
+  "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the reserve (sectionsReserve)
   "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the batch check (afterSection)
   "src/lib/grants/jobs/extract-section.ts: handed to readSection", // sectionOutputs
   "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the extract step's cache
   "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the extract step's new answer
   "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the support step's cache
+  "src/lib/grants/jobs/extract-section.ts: handed to sectionsReserve", // queueExtractBatch's reserve
+  "src/lib/grants/jobs/extract-section.ts: handed to sectionsReserve", // Task 26: a batch's reserve for Research this funder's figure (nextBatchReserve)
   "src/lib/grants/jobs/extract-section.ts: handed to versionContext", // queueExtractBatch
   "src/lib/grants/jobs/extract-section.ts: handed to versionContext", // the job
+  "src/lib/grants/jobs/extract-section.ts: handed to versionContext", // Task 26: nextBatchReserve
   "src/lib/grants/jobs/extract-section.ts: rpc grant_job_finish", // the job's own end, before the batch check (endFailed)
   "src/lib/grants/jobs/extract-section.ts: rpc grant_research_cache_get",
   "src/lib/grants/jobs/extract-section.ts: rpc grant_research_cache_put",
@@ -618,6 +627,7 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/infer-profile.ts: from grant_award_listings", // when they were read (as_of)
   "src/lib/grants/jobs/infer-profile.ts: from grant_awards", // whether a linked award is test data (the profile's origin)
   "src/lib/grants/jobs/infer-profile.ts: from grant_funder_profiles", // the grant's current version, whose analysis may be carried (T24-b)
+  "src/lib/grants/jobs/infer-profile.ts: from grant_funder_profiles", // Task 26 carry 5: the grant's versions, for the build a carried analysis came from
   "src/lib/grants/jobs/infer-profile.ts: from grant_jobs", // a listing's award sync still queued or running (awardsSyncing)
   "src/lib/grants/jobs/infer-profile.ts: from grant_jobs", // the job's own row: when it was queued (queuedAt)
   "src/lib/grants/jobs/infer-profile.ts: from grant_knowledge_items", // the grant's own documents and their current versions (researchVersions)
@@ -626,10 +636,13 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/infer-profile.ts: from grant_knowledge_versions", // the versions of a funder document this grant's current profile read (keepRead)
   "src/lib/grants/jobs/infer-profile.ts: from grant_opportunities", // the job's one grant
   "src/lib/grants/jobs/infer-profile.ts: from grant_profile_items", // the current version's statements, carried forward (T24-b)
+  "src/lib/grants/jobs/infer-profile.ts: from grant_profile_items", // Task 26 carry 5: an earlier version's statements, to key its analysis answer
   "src/lib/grants/jobs/infer-profile.ts: from grant_research_runs", // the last analysis run for these inputs, any client's (lastFailed)
   "src/lib/grants/jobs/infer-profile.ts: handed to addRun",
+  "src/lib/grants/jobs/infer-profile.ts: handed to analysisDropped", // Task 26 carry 5: the removed count of a carried analysis
   "src/lib/grants/jobs/infer-profile.ts: handed to awardsSyncing",
   "src/lib/grants/jobs/infer-profile.ts: handed to cached", // the analysis answer
+  "src/lib/grants/jobs/infer-profile.ts: handed to cached", // Task 26 carry 5: the analysis answer a carried analysis came from
   "src/lib/grants/jobs/infer-profile.ts: handed to computePatterns", // grant_award_pattern_numbers over every linked award
   "src/lib/grants/jobs/infer-profile.ts: handed to currentVersion",
   "src/lib/grants/jobs/infer-profile.ts: handed to keepRead", // a funder document not wholly read for the grant yet (T24-d)
@@ -708,6 +721,7 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/worker.ts: handed to runOne", // the one claimed job, below
   "src/lib/grants/jobs/worker.ts: rpc grant_job_finish", // the claimed job's end only (a job not running is left as it is)
   "src/lib/grants/jobs/worker.ts: rpc grant_jobs_claim", // due jobs across clients (skip locked, a 6-minute lock; never a client in Deleted)
+  "src/lib/grants/progress.ts: createAdminSupabase() in VariableDeclaration", // Task 26: the Funder research page's progress (loadResearchProgress)
   // Task 18: the sources' helpers, handed the worker's client by the sync handlers (grant_sources is the service role's to write)
   "src/lib/grants/sources.ts: from grant_opportunities", // a source's record count
   "src/lib/grants/sources.ts: from grant_sources", // its state (setSourceState)

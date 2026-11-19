@@ -137,12 +137,15 @@ describe("publishedMissing", () => {
 
   it("says a part is unpublished only once every section has been read; before that, not found so far (fix round 1, I-5)", () => {
     const partial = publishedMissing([ELIGIBILITY], ["NOFO 24-580"], { read: 6, total: 8 });
-    expect(partial.find((d) => d.part === "criterion")).toMatchObject({ origin: "code", claim_type: "missing_evidence", text: "Not found in the sections read so far (6 of 8)." });
+    expect(partial.find((d) => d.part === "criterion")).toMatchObject({ origin: "code", claim_type: "missing_evidence", text: "No scoring criteria found in the sections read so far (6 of 8)." });
+    // Task 26 carry 3: each sentence names its part
+    expect(partial.find((d) => d.part === "mission")!.text).toBe("No mission statement found in the sections read so far (6 of 8).");
+    expect(partial.find((d) => d.part === "budget_rule")!.text).toBe("No budget rules found in the sections read so far (6 of 8).");
     expect(partial.every((d) => !d.text.includes("publishes no"))).toBe(true);
     const whole = publishedMissing([ELIGIBILITY], ["NOFO 24-580"], { read: 8, total: 8 });
     expect(whole.find((d) => d.part === "criterion")!.text).toBe("This funder publishes no scoring criteria in the documents read (NOFO 24-580).");
     const built = assembleProfile({ extracted: [ELIGIBILITY], unclear: [], patterns: [], analysis: [], documents: ["NOFO"], sections: { read: 6, total: 8 } });
-    expect(built.items.find((d) => d.part === "criterion")!.text).toBe("Not found in the sections read so far (6 of 8).");
+    expect(built.items.find((d) => d.part === "criterion")!.text).toBe("No scoring criteria found in the sections read so far (6 of 8).");
   });
 });
 

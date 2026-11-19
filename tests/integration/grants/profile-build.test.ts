@@ -230,7 +230,7 @@ it("8 sections give a ready profile after batch 0 (6 of 8 read, no model call of
     ["eligibility", ELIGIBLE, "code_model"], ["eligibility", "Individuals may not apply.", "code_model"], ["program_purpose", PURPOSE, "code"],
   ]);
   // fix round 1 (I-5): nothing is called unpublished before every section is read
-  expect(partial.find((i) => i.part === "criterion")).toMatchObject({ origin: "code", claim_type: "missing_evidence", text: "Not found in the sections read so far (6 of 8)." });
+  expect(partial.find((i) => i.part === "criterion")).toMatchObject({ origin: "code", claim_type: "missing_evidence", text: "No scoring criteria found in the sections read so far (6 of 8)." });
   expect(partial.some((i) => i.text.includes("publishes no"))).toBe(false);
   const patterns = partial.filter((i) => i.claim_type === "historical_pattern");
   expect(patterns.length).toBeGreaterThan(0);
@@ -573,6 +573,42 @@ it("a grant with 2 award records at its first build gains no pattern when a sync
   expect(patterns.length).toBeGreaterThan(0);
   for (const p of patterns) expect(p.award_ids).toHaveLength(3);
   expect(await approved(refreshed.id)).toBe(false);
+});
+
+it("a version that carries the analysis forward still counts the analysis the checker removed at its build (Task 26 carry 5)", async () => {
+  const carried = ok(await admin.rpc("grant_opportunity_upsert", {
+    p: {
+      source_key: "grants_gov", source_id: `t24-${RUN}-carried`, data_origin: "live", retrieved_from: "https://api.grants.gov", record_type: "opportunity", title: `Carried ${RUN}`,
+      official_url: `https://www.grants.gov/search-results-detail/t24-${RUN}-carried`, instruments: ["grant"], source_status: "posted", close_time_basis: "unknown", detail: true, attachments: [],
+    } as Json,
+  }), "write the grant")[0]!.id;
+  const readyOf = async () => (await profiles(carried)).find((p) => p.status === "ready")!;
+  const tag = `carried${RUN}`;
+  const nofoItem = await itemFor("carried-nofo.html", carried);
+  expect(await batch(await saveVersion(nofoItem, nofo(tag)), 0, carried)).toBe("queued");
+  await work();
+  const built = await readyOf();
+  // C's invented quote, and the analysis item that states odds
+  expect(built).toMatchObject({ sections_read: 8, inferred_count: 1, dropped_unsupported: 2 });
+  expect(built.prompt_versions).toMatchObject({ infer: "infer-1" });
+
+  // Section F now states a reporting rule: a new published statement, so a new version, and the analysis is carried forward with no call
+  const REPORTS = "Reports are sent through the online portal of the program office.";
+  const pages = nofo(tag).map((p) => (p.startsWith("Section F.") ? `${p} ${REPORTS}` : p));
+  claude.reply = (body) => (/Section: Section F\./.test(contentOf(body))
+    ? message(body, { items: [{ part: "application_instruction", text: REPORTS, quote: REPORTS, value_json: null }] })
+    : standard(body));
+  const calls = inferCalls();
+  try {
+    expect(await batch(await saveVersion(nofoItem, pages), 0, carried)).toBe("queued");
+    await work();
+  } finally {
+    claude.reply = standard;
+  }
+  const after = await readyOf();
+  expect(after.version).toBe(built.version + 1);
+  expect(inferCalls()).toBe(calls);
+  expect(after).toMatchObject({ published_count: built.published_count + 1, inferred_count: 1, dropped_unsupported: 2 });
 });
 
 it("no log line holds section text, a quote or model output", () => {

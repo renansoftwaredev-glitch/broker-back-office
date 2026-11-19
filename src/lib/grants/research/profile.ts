@@ -67,12 +67,13 @@ function missingSentence(noun: string, documents: readonly string[]): string {
 
 /**
  * One code missing_evidence item for each part the documents read publish nothing for (spec §8.1); positions are their order here. Until every
- * section of every document is read (`sections`), no part is called unpublished: the item says it was not found so far (fix round 1, I-5).
+ * section of every document is read (`sections`), no part is called unpublished: the item says it was not found so far (fix round 1, I-5),
+ * naming its part (Task 26 carry 3).
  */
 export function publishedMissing(extracted: readonly ExtractedItem[], documents: readonly string[], sections?: { read: number; total: number }): ProfileItemDraft[] {
   const found = new Set(extracted.map((i) => i.part));
   const sentence = (noun: string) =>
-    !sections || sections.read >= sections.total ? missingSentence(noun, documents) : `Not found in the sections read so far (${sections.read} of ${sections.total}).`;
+    !sections || sections.read >= sections.total ? missingSentence(noun, documents) : `No ${noun} found in the sections read so far (${sections.read} of ${sections.total}).`;
   return Object.entries(PUBLISHED_PARTS)
     .filter(([part]) => !found.has(part as ProfilePart))
     .map(([part, noun], position) => ({ ...blank(), position, origin: "code", part: part as ProfilePart, claim_type: "missing_evidence", text: sentence(noun!) }));

@@ -74,8 +74,9 @@ export function AiRuleList({ rules, title, clientId, timeZone, may, replace }: L
 // "Rule on AI-written text" on the Funder research page (spec §8.4, §15.10): the strictest rule in force for this grant and what it means for
 // our work ("check required" until one is approved), the rules in force and those waiting, and Record this funder's AI rule (any member: a
 // rule for this grant, from its own documents). An owner or admin approves or replaces this grant's rules; the platform owner approves the
-// funder's here and replaces them on Sources, where their documents are offered.
-export function AiRulePanel({ clientId, opportunityId, rules, documents, admin, operator, timeZone }: {
+// funder's here and replaces them on Sources, where their documents are offered. Task 26 (spec §8.4): while no rule is in force, a sentence on
+// AI-written text that the research found (`suggestion`) is offered, filled in, to be checked and recorded.
+export function AiRulePanel({ clientId, opportunityId, rules, documents, admin, operator, timeZone, suggestion = null }: {
   clientId: number;
   opportunityId: number;
   rules: { inForce: AiRuleView[]; waiting: AiRuleView[]; effective: AiUseRule | "not_stated" };
@@ -83,10 +84,12 @@ export function AiRulePanel({ clientId, opportunityId, rules, documents, admin, 
   admin: boolean;
   operator: boolean;
   timeZone: string;
+  suggestion?: { documentId: number; quote: string } | null;
 }) {
   const mayApprove = (r: AiRuleView) => (r.level === "funder" ? operator : admin);
   const mayReplace = (r: AiRuleView) => r.level === "grant" && admin;
   const target = { opportunityId };
+  const offered = rules.inForce.length === 0 ? suggestion : null;
   return (
     <>
       {rules.effective === "not_stated" ? (
@@ -97,9 +100,14 @@ export function AiRulePanel({ clientId, opportunityId, rules, documents, admin, 
       <p className="text-sm text-muted-foreground">{SCOPE_WORDS[scopeOf(rules.effective)]}</p>
       <AiRuleList rules={rules.inForce} title="In force" clientId={clientId} timeZone={timeZone} may={mayReplace} replace={{ target, documents }} />
       <AiRuleList rules={rules.waiting} title="Waiting for approval" clientId={clientId} timeZone={timeZone} may={mayApprove} />
+      {offered && (
+        <p className="max-w-[75ch] text-sm [overflow-wrap:anywhere]">
+          The research found this in the funder&apos;s documents: “{offered.quote}” Check it against the document, then record the rule it states.
+        </p>
+      )}
       <Collapsible title="Record this funder's AI rule" flat>
         <AiRuleForm clientId={clientId} target={target} documents={documents} name="Record this funder's AI rule"
-          savedWords="Recorded. It waits for an owner's or admin's approval." />
+          savedWords="Recorded. It waits for an owner's or admin's approval." suggested={offered ?? undefined} />
       </Collapsible>
     </>
   );

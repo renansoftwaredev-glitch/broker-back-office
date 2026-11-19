@@ -50,13 +50,13 @@ export default async function ReviewPage({ params }: PageProps<"/clients/[client
     read: count(r.sources_read), total: reviewSources(r.grant).length, missing: count(r.missing_sources), resolved: r.eligibility_text_resolved,
     complete: r.outcome === "complete", note: r.outcome_note, saved: day(r.reviewed_at), testData: r.grant.data_origin !== "live", // F4 (Task 25)
   }));
-  const waiting = q.grants.length + rules.length + reviews.length + q.rechecks.length + q.disposals.length + q.judgements.length;
+  const waiting = q.grants.length + rules.length + reviews.length + q.rechecks.length + q.disposals.length + q.judgements.length + q.research.length;
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <PageHeader
         title="Review"
-        intro="What waits for an owner or admin: grants entered by hand, the rules staff wrote, requirement reviews to approve, staff judgements to confirm, grants due for their 30-day re-check and documents due for disposal."
+        intro="What waits for an owner or admin: grants entered by hand, the rules staff wrote, requirement reviews and funder research to approve, staff judgements to confirm, grants due for their 30-day re-check and documents due for disposal."
         meta={waiting > 0 ? `${plural(waiting, "item")} waiting` : "Nothing waiting"}
       />
 
@@ -77,6 +77,26 @@ export default async function ReviewPage({ params }: PageProps<"/clients/[client
       <Section id="reviews" title={`Requirement reviews waiting for approval (${reviews.length})`}>
         <p className="text-sm text-muted-foreground">Approve a review once every official source is read and every rule on its grant is decided. Every open application on the grant is then checked again.</p>
         <ReviewQueue clientId={client.id} items={reviews} />
+      </Section>
+
+      {/* Phase 3 Task 26 (spec §15.2, §16.1): each grant's funder research waiting for approval opens its Funder research page */}
+      <Section id="research" title={`Research waiting for approval (${q.research.length})`}>
+        <p className="text-sm text-muted-foreground">Open each grant&apos;s funder research, check its statements against the funder&apos;s sentences, then approve it there. Approving drafts the grant&apos;s eligibility rules for the requirement review.</p>
+        {q.research.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No funder research waits for approval.</p>
+        ) : (
+          <ul className="flex flex-col" aria-label="Research waiting for approval">
+            {q.research.map((f) => (
+              <li key={f.id} className="flex min-w-0 flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
+                <AppLink href={`${base}/${f.opportunityId}/research`} className="w-fit font-medium [overflow-wrap:anywhere]">{plainText(f.title) || "A grant"}</AppLink>
+                {f.dataOrigin !== "live" && <TestDataTag />}
+                <span className="text-sm text-muted-foreground">
+                  Built {day(f.builtAt)}{f.read < f.total ? ` · ${f.read} of ${f.total} sections read` : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
       </Section>
 
       <Section id="judgements" title={`Judgements waiting for confirmation (${q.judgements.length})`}>

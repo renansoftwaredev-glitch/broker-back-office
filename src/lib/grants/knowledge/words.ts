@@ -131,14 +131,29 @@ export const isFetchFailure = (code: string): boolean => (Object.hasOwn(CHECK_WO
 export function checkWords(code: string | null, day: string, fetched: boolean): string | null {
   if (code === null || code === "ok" || code === "not_modified") return null;
   const named = Object.hasOwn(CHECK_WORDS, code) ? CHECK_WORDS[code]! : null;
-  if (isFetchFailure(code)) {
-    const reason = named?.[1] ?? (/^http_5\d\d$/.test(code) ? "the site had a server error" : `the site answered ${code.slice(5)}`);
-    return `${fetched ? "Could not re-check" : "Could not fetch"} on ${day} (${reason})`;
-  }
+  if (isFetchFailure(code)) return `${fetched ? "Could not re-check" : "Could not fetch"} on ${day} (${fetchReason(code)})`;
   if (named) return `${named[1]} (${day})`;
   if (UNREADABLE.test(code)) return `Fetched, but the file could not be read (${day})`;
   return `Last checked on ${day} (${code})`;
 }
+
+/**
+ * Why a document was not read, for "Could not read <title> (<reason>)" (Task 26, spec §16.2): a failed fetch's reason as checkWords gives it,
+ * any other check's words in lower case ("Not fetched: " dropped), an unreadable file as one. Never called for ok or not_modified.
+ */
+export function fetchReason(code: string): string {
+  const named = Object.hasOwn(CHECK_WORDS, code) ? CHECK_WORDS[code]! : null;
+  if (isFetchFailure(code)) return named?.[1] ?? (/^http_5\d\d$/.test(code) ? "the site had a server error" : `the site answered ${code.slice(5)}`);
+  if (named) return named[1].replace(/^Not fetched: /, "").replace(/^./, (c) => c.toLowerCase());
+  return UNREADABLE.test(code) ? "the file could not be read" : code;
+}
+
+/**
+ * What a document's freshness line opens with: its retrieval day once a version exists; before one, "Not fetched yet", unless its last check's
+ * words (checkWords) already open with "Not fetched" and say why, which then stand alone (Task 26 carry 9: never "Not fetched yet · Not fetched: …").
+ */
+export const fetchedLead = (retrievedDay: string | null, check: string | null): string | null =>
+  retrievedDay ? `Retrieved ${retrievedDay}` : check?.startsWith("Not fetched") ? null : "Not fetched yet";
 
 // The headline's markers around each matched word (grant_knowledge_search's StartSel and StopSel)
 export const HEADLINE_START = "\u0002";

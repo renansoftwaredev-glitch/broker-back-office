@@ -19,7 +19,7 @@ import { KNOWLEDGE_LIST_MAX, type KnowledgeItemView, loadKnowledgeView } from "@
 import { LICENCE_USES, mayFetchAgain, neverFetched } from "@/lib/grants/knowledge/licence";
 import { type KnowledgeHit, knowledgeQuery, searchKnowledge } from "@/lib/grants/knowledge/search";
 import {
-  checkWords, DOC_TYPE_WORDS, EXPIRED_WORDS, headlineParts, LICENCE_WORDS, REVOKED_WORDS, SECTION_KIND_WORDS, TERM_TIPS, WAITING_WORDS,
+  checkWords, DOC_TYPE_WORDS, EXPIRED_WORDS, fetchedLead, headlineParts, LICENCE_WORDS, REVOKED_WORDS, SECTION_KIND_WORDS, TERM_TIPS, WAITING_WORDS,
 } from "@/lib/grants/knowledge/words";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -197,6 +197,7 @@ export default async function KnowledgePage({ params, searchParams }: PageProps<
           <ul className={`flex flex-col${admin ? " border-t" : ""}`} aria-label="Documents">
             {view.items.map((i) => {
               const check = i.lastCheckedAt ? checkWords(i.lastCheckCode, day(i.lastCheckedAt), i.retrievedAt !== null) : null;
+              const lead = fetchedLead(i.retrievedAt && day(i.retrievedAt), check);
               const waiting = !i.reviewed && i.licenceStatus !== "excluded";
               return (
                 <li key={i.id} id={`knowledge-item-${i.id}`} tabIndex={-1} aria-label={i.title}
@@ -229,8 +230,8 @@ export default async function KnowledgePage({ params, searchParams }: PageProps<
                   {/* a reviewed link-only or excluded document is never fetched, so it has no freshness (ruling T8-a); one waiting for its check may be */}
                   {i.sourceUrl && (waiting || !neverFetched(i.licenceStatus, i.docType, i.licenceScope)) && (
                     <p className="text-sm text-muted-foreground">
-                      {i.retrievedAt ? `Retrieved ${day(i.retrievedAt)}` : "Not fetched yet"}
-                      {check && <span className={/^Could not/.test(check) ? "font-medium text-warning" : undefined}>{` · ${check}`}</span>}
+                      {lead}
+                      {check && <span className={/^Could not/.test(check) ? "font-medium text-warning" : undefined}>{`${lead ? " · " : ""}${check}`}</span>}
                     </p>
                   )}
                   {i.supersededBy && <p className="text-sm font-medium text-warning">Superseded by {i.supersededBy}</p>}

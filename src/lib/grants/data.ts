@@ -3,6 +3,7 @@ import { cache } from "react";
 import type { Supabase } from "@/lib/actions/common";
 import { contactName } from "@/lib/contacts/phone";
 import { allRows, one, row, rows } from "@/lib/data/load";
+import { AI_MODELS, GRANT_RESEARCH_MAX_TOKENS } from "@/lib/ai/step";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { CLASS_LABELS, GRANT_UPLOAD_TYPES, type VaultClass } from "@/lib/vault/files";
 import { computePatterns } from "./awards/patterns";
@@ -11,8 +12,13 @@ import { loadMonthCosts, loadResearchCosts, monthKey } from "./costs";
 import type { FailedJobRow } from "./sources";
 import { type DocumentRecord, type LinkCandidate, offerable, type UnscannedPolicy } from "./documents";
 import type { FactRow } from "./facts";
+import { freshnessDays } from "./knowledge/licence";
 import { type AiUseRule, strictest } from "./research/ai-rule";
+import type { ClaimType, ProfilePart } from "./research/claims";
+import * as INFER from "./research/prompts/infer";
+import { worstCaseMicrocents } from "./research/reserve";
 import { citableAs } from "./research/rule-quote";
+import { citationHolds } from "./research/verify-quotes";
 import type { RetentionRow } from "./retention";
 import { ENDED_STAGES } from "./status";
 
@@ -404,7 +410,7 @@ export async function loadRequirementReview(supabase: Supabase, opportunityId: n
 // requirement reviews of a grant's current version waiting for approval (neither of a rejected staff grant), staff-entered grants past their re-check, and the client's
 // documents due for disposal (loadDueForDisposal exactly), and the staff judgements waiting for confirmation (fix round 1, M-1).
 export async function loadReviewQueue(supabase: Supabase, agencyId: number, clientId: number, now = new Date()) {
-  const [grants, rechecks, rules, reviews, disposals, judgements] = await Promise.all([
+  const [grants, rechecks, rules, reviews, disposals, judgements, research] = await Promise.all([
     allRows(
       (from, to) =>
         supabase.from("grant_opportunities").select("id, title, funder_name, official_url, created_at").eq("owner_agency_id", agencyId).eq("review_state", "pending")
@@ -433,6 +439,7 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
     ),
     loadDueForDisposal(supabase, clientId),
     loadJudgementsWaiting(supabase, clientId),
+    loadResearchWaiting(supabase, agencyId),
   ]);
   // Task 25 fix round 1 (I-6, F4): whether each waiting judgement's grant is test data, read through its application (row-level security)
   // the waiting judgements' applications, 200 ids a request (fix wave C)
@@ -454,7 +461,35 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
       return grant && grant.review_state !== "rejected" && grant.content_hash === r.content_hash ? [{ ...r, grant }] : [];
     }),
     disposals,
+    research,
   };
+}
+
+// Phase 3 Task 26 (spec §15.2, §16.1): research waiting for approval, as grant_review_counts counts research_waiting: a grant's ready research
+// the agency has not approved as it stands, on a grant where the agency has an open application or has saved a review of it (a rejected staff
+// grant's left out), oldest first, each with its grant and how much of it is read.
+async function loadResearchWaiting(supabase: Supabase, agencyId: number) {
+  // shortcut: every open application of the agency is read to find their grants; past a few thousand, ask grant_review_counts' query for the ids
+  const [reviews, applications] = await Promise.all([
+    allRows((from, to) => supabase.from("grant_profile_reviews").select("id, profile_id, inputs_hash, reviewed_at, approved_at").eq("owner_agency_id", agencyId).order("id").range(from, to),
+      "load the research reviews"),
+    allRows((from, to) => supabase.from("grant_applications").select("id, opportunity_id, stage, grant_workspaces!inner(status)").eq("grant_workspaces.status", "active").order("id").range(from, to),
+      "load the open applications"),
+  ]);
+  const saved = reviews.filter((r) => r.reviewed_at !== null).map((r) => r.profile_id);
+  const open = [...new Set(applications.filter((a) => !CLOSED_STAGES.has(a.stage)).map((a) => a.opportunity_id))];
+  const columns = "id, opportunity_id, inputs_hash, sections_read, sections_total, built_at, data_origin, grant_opportunities(title, review_state)";
+  const ready = () => supabase.from("grant_funder_profiles").select(columns).eq("status", "ready");
+  const found = (await Promise.all([
+    ...chunked(saved).map((part) => ready().in("id", part).then((r) => rows(r, "load the research waiting"))),
+    ...chunked(open).map((part) => ready().in("opportunity_id", part).then((r) => rows(r, "load the research waiting"))),
+  ])).flat();
+  const approved = new Set(reviews.filter((r) => r.approved_at !== null).map((r) => `${r.profile_id}:${r.inputs_hash}`));
+  const seen = new Set<number>();
+  return found
+    .filter((f) => !seen.has(f.id) && seen.add(f.id) && !approved.has(`${f.id}:${f.inputs_hash}`) && one(f.grant_opportunities)?.review_state !== "rejected")
+    .sort((a, b) => a.built_at.localeCompare(b.built_at) || a.id - b.id)
+    .map((f) => ({ id: f.id, opportunityId: f.opportunity_id!, title: one(f.grant_opportunities)?.title ?? "", read: f.sections_read, total: f.sections_total, builtAt: f.built_at, dataOrigin: f.data_origin }));
 }
 
 // ---------------------------------------------------------------- Task 23a: applications
@@ -735,6 +770,7 @@ export type ResearchSource = {
   lastCheckCode: string | null;
   dataOrigin: string;
   citable: "text" | "link_only" | null; // what an AI rule may cite it for: its stored text, a quote its recorder confirms (link only), or nothing yet
+  currentVersionId: number | null; // Task 26 (T24-d): a funder document whose current version the research has not read shows so
 };
 export type AwardRow = {
   id: number;
@@ -755,11 +791,11 @@ export type AwardGroup = { level: "exact" | "program"; total: number; rows: Awar
 export const AWARDS_SHOWN = 20;
 const AWARD_COLUMNS = "id, recipient_name, title, amount_obligated_cents, fiscal_year, recipient_state, recipient_classes, official_url, retrieved_at, data_origin, enriched_from";
 const SOURCE_COLUMNS =
-  "id, title, version_label, doc_type, scope, funder_id, source_url, licence_status, licence_scope, licence_expires_on, reviewed_at, revoked_at, superseded_by, evidence_label, last_checked_at, last_check_code, data_origin, version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(retrieved_at, text_stored)";
+  "id, title, version_label, doc_type, scope, funder_id, source_url, licence_status, licence_scope, licence_expires_on, reviewed_at, revoked_at, superseded_by, evidence_label, last_checked_at, last_check_code, data_origin, current_version_id, version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(retrieved_at, text_stored)";
 type SourceRow = {
   id: number; title: string; version_label: string | null; doc_type: string; scope: string; funder_id: number | null; source_url: string | null; licence_status: string;
   licence_scope: string[] | null; licence_expires_on: string | null; reviewed_at: string | null; revoked_at: string | null; superseded_by: number | null; evidence_label: string; last_checked_at: string | null; last_check_code: string | null;
-  data_origin: string; version: { retrieved_at: string; text_stored: boolean } | { retrieved_at: string; text_stored: boolean }[] | null;
+  data_origin: string; current_version_id: number | null; version: { retrieved_at: string; text_stored: boolean } | { retrieved_at: string; text_stored: boolean }[] | null;
 };
 // what a rule may cite it for: citableAs, the writer's own rule (fix round 1, M1: never a document whose licence forbids quoting)
 const sourceView = (i: SourceRow, today = new Date().toISOString().slice(0, 10)): ResearchSource => {
@@ -767,7 +803,7 @@ const sourceView = (i: SourceRow, today = new Date().toISOString().slice(0, 10))
   return {
     id: i.id, title: i.title, versionLabel: i.version_label, docType: i.doc_type, funderLevel: i.scope !== "program", sourceUrl: i.source_url ?? "", licenceStatus: i.licence_status,
     licenceScope: i.licence_scope, reviewed: i.reviewed_at !== null, retrievedAt: version?.retrieved_at ?? null, lastCheckedAt: i.last_checked_at, lastCheckCode: i.last_check_code, dataOrigin: i.data_origin,
-    citable: citableAs({ ...i, text_stored: version?.text_stored ?? false }, today),
+    citable: citableAs({ ...i, text_stored: version?.text_stored ?? false }, today), currentVersionId: i.current_version_id,
   };
 };
 
@@ -785,7 +821,7 @@ export async function loadResearchPage(supabase: Supabase, clientId: number, opp
   const agencyId = client.agency_id;
   const mine = `owner_agency_id.is.null,owner_agency_id.eq.${agencyId}`;
   const grant = row(
-    await supabase.from("grant_opportunities").select("id, title, funder_name, opportunity_number, assistance_listings, data_origin, source_key")
+    await supabase.from("grant_opportunities").select("id, title, funder_name, opportunity_number, assistance_listings, data_origin, source_key, owner_agency_id, official_url, additional_info_url, attachments")
       .eq("id", opportunityId).or(mine).maybeSingle(),
     "load the grant",
   );
@@ -834,6 +870,154 @@ export async function loadResearchPage(supabase: Supabase, clientId: number, opp
     operator,
     samKey: keySet(process.env.SAM_API_KEY),
   };
+}
+
+// ---------------------------------------------------------------- Phase 3 Task 26: the research profile, its review and approval
+
+export type ProfileCitation = { quote: string; page: number | null; title: string; url: string; retrievedAt: string | null };
+export type ProfileItemView = {
+  id: number;
+  part: ProfilePart;
+  claimType: ClaimType;
+  origin: string; // extract, code or infer (the worker's), or staff (added by your agency)
+  text: string;
+  citation: ProfileCitation | null; // a published statement's; none when its document's stored text no longer holds the quote
+  stale: boolean; // a published statement whose stored text no longer holds its quote (citationHolds)
+  checkAgain: boolean; // its document is past its freshness window (freshnessDays)
+  buildsOn: string[]; // an analysis: the statements it rests on, in their words
+  confidence: string | null;
+  m: number | null; // a pattern: the award records it was computed over
+  documentId: number | null; // the official document its quote is from
+};
+export type ProfileView = Awaited<ReturnType<typeof loadProfileView>>;
+
+const PROFILE_COLUMNS = "id, version, inputs_hash, sections_read, sections_total, dropped_unsupported, as_of, built_at, data_origin, source_version_ids, prompt_versions";
+const REVIEW_COLUMNS = "inputs_hash, removed_item_ids, removed_notes, licence_checked, reviewed_by, reviewed_at, approved_by, approved_at, changed_at";
+const CITED_COLUMNS =
+  "id, char_start, text, version:grant_knowledge_versions!grant_knowledge_sections_version_id_fkey(retrieved_at), item:grant_knowledge_items!grant_knowledge_sections_item_id_fkey(id, title, source_url, doc_type, scope, last_checked_at, last_check_code)";
+const DAY_MS = 86_400_000;
+
+// The later of the version's retrieval and a check since that found it unchanged: when the official page last said this.
+const confirmedAt = (retrievedAt: string | null, item: { last_checked_at: string | null; last_check_code: string | null }) =>
+  [retrievedAt, item.last_check_code === "ok" || item.last_check_code === "not_modified" ? item.last_checked_at : null]
+    .filter((d): d is string => d !== null).sort().at(-1) ?? null;
+
+/**
+ * The Funder research page's profile (spec §8.2, §8.3, §16.1) as the client's agency sees it (grant_profile_visible_items: its own
+ * statements, without those it removed or any resting on one), or `profile: null` before one is ready. `versions`: how many versions the grant
+ * has (none: "No research yet."). Each published statement with its quote, page, document, link and retrieval date while its document's stored
+ * text still holds the quote (citationHolds; otherwise no citation, marked stale), and whether that document is past its freshness window (a
+ * grant the client has an open application on is pursued); each analysis with the words of what it builds on; the statements the agency
+ * removed, with why; its review (saved, ticked, approved, changed since saved); the funder's own sentence on AI-written text when the research
+ * found one; and whether award records were retrieved after the day of the profile's award numbers (Refresh analysis, spec §8.3.5).
+ */
+export async function loadProfileView(supabase: Supabase, clientId: number, opportunityId: number, now = new Date()) {
+  const client = row(await supabase.from("clients").select("agency_id").eq("id", clientId).maybeSingle(), "load the client");
+  const [{ data: currentId, error }, built] = await Promise.all([
+    supabase.rpc("grant_profile_current", { p_opportunity_id: opportunityId }),
+    supabase.from("grant_funder_profiles").select("id", { count: "exact", head: true }).eq("opportunity_id", opportunityId),
+  ]);
+  if (error) throw new Error(`Could not read the grant's research (database error ${error.code ?? "unknown"})`);
+  if (built.error) throw new Error(`Could not count the grant's research (database error ${built.error.code ?? "unknown"})`);
+  const none = {
+    versions: built.count ?? 0, profile: null, published: [], patterns: [], analysis: [], removed: [], review: null, approved: false, aiRuleQuote: null, newerAwards: false,
+    refreshMicrocents: 0,
+  };
+  if (!client || !currentId) return none;
+  const profile = row(await supabase.from("grant_funder_profiles").select(PROFILE_COLUMNS).eq("id", currentId).maybeSingle(), "load the research");
+  if (!profile) return none;
+
+  const [items, review, applications] = await Promise.all([
+    allRows((from, to) => supabase.rpc("grant_profile_visible_items", { p_profile_id: profile.id }).range(from, to), "load the research's statements"),
+    supabase.from("grant_profile_reviews").select(REVIEW_COLUMNS).eq("profile_id", profile.id).eq("owner_agency_id", client.agency_id).maybeSingle()
+      .then((r) => row(r, "load the research's review")),
+    supabase.from("grant_applications").select("stage").eq("opportunity_id", opportunityId).eq("client_id", clientId).then((r) => rows(r, "load the grant's applications")),
+  ]);
+  const sectionIds = [...new Set(items.flatMap((i) => (i.section_id === null ? [] : [i.section_id])))];
+  const [sections, removedRows, newerAwards] = await Promise.all([
+    Promise.all(chunked(sectionIds).map((part) => supabase.from("grant_knowledge_sections").select(CITED_COLUMNS).in("id", part).then((r) => rows(r, "load the cited sections"))))
+      .then((r) => r.flat()),
+    Promise.all(chunked(review?.removed_item_ids ?? []).map((part) => supabase.from("grant_profile_items").select("id, text").in("id", part).then((r) => rows(r, "load the removed statements"))))
+      .then((r) => r.flat()),
+    profile.as_of
+      ? supabase.from("grant_awards").select("id, grant_award_links!inner(opportunity_id)", { count: "exact", head: true }).eq("grant_award_links.opportunity_id", opportunityId)
+          .gte("retrieved_at", new Date(Date.parse(profile.as_of) + DAY_MS).toISOString())
+          .then((r) => {
+            if (r.error) throw new Error(`Could not count the newer award records (database error ${r.error.code ?? "unknown"})`);
+            return (r.count ?? 0) > 0;
+          })
+      : false,
+  ]);
+  const pursued = applications.some((a) => !CLOSED_STAGES.has(a.stage));
+  const cited = new Map(sections.map((s) => [s.id, s]));
+  const textOf = new Map(items.map((i) => [i.id, i.text]));
+  const view = (i: (typeof items)[number]): ProfileItemView => {
+    const s = i.section_id === null ? undefined : cited.get(i.section_id);
+    const doc = one(s?.item);
+    const retrievedAt = one(s?.version)?.retrieved_at ?? null;
+    const holds = s?.text != null && i.quote !== null && i.char_start !== null && i.char_end !== null
+      && citationHolds({ text: s.text, char_start: s.char_start }, { quote: i.quote, char_start: i.char_start, char_end: i.char_end });
+    // a staff statement quoted from a document whose text is not stored stands on the person's own words (support staff)
+    const shown = Boolean(doc && i.quote !== null && (holds || (i.support === "staff" && s?.text == null)));
+    const days = doc ? freshnessDays(doc.doc_type, pursued, doc.scope) : null;
+    const confirmed = doc ? confirmedAt(retrievedAt, doc) : null;
+    return {
+      id: i.id, part: i.part as ProfilePart, claimType: i.claim_type as ClaimType, origin: i.origin, text: i.text,
+      citation: shown && doc ? { quote: i.quote!, page: i.page, title: doc.title, url: doc.source_url ?? "", retrievedAt } : null,
+      stale: i.claim_type === "official_requirement" && !shown,
+      checkAgain: shown && days !== null && confirmed !== null && now.getTime() - Date.parse(confirmed) > days * DAY_MS,
+      buildsOn: i.builds_on.flatMap((id) => textOf.get(id) ?? []), confidence: i.confidence,
+      m: i.claim_type === "historical_pattern" ? i.award_ids.length : null, documentId: doc?.id ?? null,
+    };
+  };
+  const all = items.map(view);
+  const notes = (review?.removed_notes ?? {}) as Record<string, string>;
+  const rule = all.find((i) => i.part === "ai_use_rule" && i.citation !== null);
+  const approved = review?.approved_at != null && review.inputs_hash === profile.inputs_hash;
+  return {
+    versions: none.versions,
+    profile: {
+      id: profile.id, version: profile.version, sectionsRead: profile.sections_read, sectionsTotal: profile.sections_total, removedCount: profile.dropped_unsupported,
+      asOf: profile.as_of, builtAt: profile.built_at, dataOrigin: profile.data_origin, sourceVersionIds: profile.source_version_ids,
+      analysed: typeof (profile.prompt_versions as { infer?: unknown } | null)?.infer === "string",
+    },
+    // the funder's words, and code's "publishes no" lines for the parts with none (a statement your agency added fills its part); the
+    // patterns; the analysis (the model's, its missing-evidence notes too)
+    published: all.filter((i) => i.claimType === "official_requirement"
+      || (i.claimType === "missing_evidence" && i.origin === "code" && !all.some((s) => s.part === i.part && s.claimType === "official_requirement"))),
+    patterns: all.filter((i) => i.claimType === "historical_pattern"),
+    analysis: all.filter((i) => i.origin === "infer"),
+    removed: removedRows.map((r) => ({ id: r.id, text: r.text, note: notes[String(r.id)] ?? "" })),
+    review: review && {
+      savedAt: review.reviewed_at, savedBy: review.reviewed_by, licenceChecked: review.licence_checked,
+      approvedAt: approved ? review.approved_at : null, approvedBy: approved ? review.approved_by : null,
+      // a statement added or removed after the save (or before any): the review is saved again before approval (GR033)
+      changed: review.changed_at !== null && (review.reviewed_at === null || review.changed_at > review.reviewed_at),
+    },
+    approved,
+    aiRuleQuote: rule?.documentId ? { documentId: rule.documentId, quote: rule.citation!.quote } : null,
+    newerAwards,
+    // Refresh analysis's most (Task 26 carry 6): one analysis call over these statements and patterns
+    // shortcut: the refreshed patterns are counted at this version's length; a sync that linked many more records writes a few more characters
+    refreshMicrocents: worstCaseMicrocents({
+      systemChars: INFER.SYSTEM.length,
+      inputChars: INFER.inferInput(all.filter((i) => i.origin === "extract").map((i, n) => ({ id: n + 1, part: i.part, text: i.text })), all.filter((i) => i.claimType === "historical_pattern").map((i, n) => ({ id: n + 1, text: i.text }))).length,
+      maxTokens: GRANT_RESEARCH_MAX_TOKENS.grant_infer,
+    }, AI_MODELS.grant_infer),
+  };
+}
+
+/** "Research reviewed on <date> by …" on a grant's page (spec §15.2): the agency's approval of the grant's current research, or null. */
+export async function loadResearchApproval(supabase: Supabase, opportunityId: number, agencyId: number): Promise<{ at: string; by: string | null } | null> {
+  const { data: currentId, error } = await supabase.rpc("grant_profile_current", { p_opportunity_id: opportunityId });
+  if (error) throw new Error(`Could not read the grant's research (database error ${error.code ?? "unknown"})`);
+  if (!currentId) return null;
+  const [profile, review] = await Promise.all([
+    supabase.from("grant_funder_profiles").select("inputs_hash").eq("id", currentId).maybeSingle().then((r) => row(r, "load the research")),
+    supabase.from("grant_profile_reviews").select("inputs_hash, approved_at, approved_by").eq("profile_id", currentId).eq("owner_agency_id", agencyId).maybeSingle()
+      .then((r) => row(r, "load the research's review")),
+  ]);
+  return review?.approved_at && review.inputs_hash === profile?.inputs_hash ? { at: review.approved_at, by: review.approved_by } : null;
 }
 
 // The Sources page (spec §16.1): every funder-level AI rule (any agency member reads them; none replaced), newest first; and, for the platform

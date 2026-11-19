@@ -17,14 +17,16 @@ export type RuleTarget = { opportunityId: number } | { funders: { id: number; na
 // rules are offered for it, and no sentence (spec §7.2 keeps none from it: Gate 3A I-1) and no disclosure wording are asked. The funder's
 // own disclosure words are asked for only with a disclosure rule. On Sources (`funders`), the platform owner names the funder first, and only that funder's documents (or those of a body above it) are
 // offered. `replacing`: the rule this one replaces (supersedeAiRule), with the reason; it is in force at once. Once saved, the page refreshes
-// with the rule waiting (or in force) and the words stay in a status line here.
-export function AiRuleForm({ clientId, target, documents, replacing, name, savedWords }: {
+// with the rule waiting (or in force) and the words stay in a status line here. `suggested` (Task 26, spec §8.4): the funder's own sentence on
+// AI-written text that the research found, with its document, filled in for the person to check.
+export function AiRuleForm({ clientId, target, documents, replacing, name, savedWords, suggested }: {
   clientId: number;
   target: RuleTarget;
   documents: readonly RuleDocument[];
   replacing?: number;
   name: string;
   savedWords: string;
+  suggested?: { documentId: number; quote: string };
 }) {
   const uid = useId();
   const id = (field: string) => `${uid}${field}`;
@@ -33,7 +35,7 @@ export function AiRuleForm({ clientId, target, documents, replacing, name, saved
   const [funderId, setFunderId] = useState(funders?.[0]?.id ?? 0);
   const chain = funders?.find((f) => f.id === funderId)?.chain ?? [];
   const offered = funders ? documents.filter((d) => d.funderId !== undefined && chain.includes(d.funderId)) : documents;
-  const [documentId, setDocumentId] = useState(0);
+  const [documentId, setDocumentId] = useState(suggested?.documentId ?? 0);
   const chosen = offered.find((d) => d.id === documentId) ?? offered[0] ?? null;
   const [rule, setRule] = useState<AiUseRule | "">("");
   const [done, setDone] = useState("");
@@ -106,6 +108,7 @@ export function AiRuleForm({ clientId, target, documents, replacing, name, saved
               label="The sentence that says it"
               id={id("quote")}
               maxLength={2000}
+              defaultValue={suggested?.quote}
               hint="Copy the whole sentence exactly as the document writes it: at least 4 words."
               error={err("quote")}
             />
