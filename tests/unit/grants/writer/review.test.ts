@@ -1,0 +1,333 @@
+// Grant writer Phase 4 Task 16 (spec §13.1, §13.3 to §13.5; W4): the reviewer's input holds only what §13.1 lists, so a string planted in
+// the plan notes, a run's output, an old version or the brief's analysis never reaches it; the internal practice score is points, never a
+// share; the compliance pass gives code findings; the no-gain streak.
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { parseWriterInput, type WriterInputV1 } from "@/lib/grants/writer/contract/packet-v1";
+import { refsOf } from "@/lib/grants/writer/contract/refs";
+import type { SectionBody } from "@/lib/grants/writer/draft/body";
+import { bannedIn } from "@/lib/grants/writer/draft/words";
+import { buildSkeleton } from "@/lib/grants/writer/plan/skeleton";
+import { compliance, type ComplianceState } from "@/lib/grants/writer/review/compliance";
+import { buildReviewInput } from "@/lib/grants/writer/review/input";
+import { NO_GAIN_ADVICE, noGainStreak, REVIEW_NO_GAIN_ROUNDS } from "@/lib/grants/writer/review/loop";
+import { practiceScore, weightsOf } from "@/lib/grants/writer/review/score";
+
+const load = (name: string): WriterInputV1 => {
+  const parsed = parseWriterInput(JSON.parse(readFileSync(`tests/fixtures/grants/writer/packets/${name}.json`, "utf8")));
+  if (!parsed.ok) throw new Error(parsed.issues.join("; "));
+  return parsed.input;
+};
+const clone = <T>(v: T): T => structuredClone(v);
+const body = (...sentences: { id: number; text: string; kind: "fact" | "plan" | "framing" | "gap"; cites?: string[] }[]): SectionBody => ({
+  paragraphs: [{ sentences: sentences.map((s) => ({ id: s.id, text: s.text, kind: s.kind, cites: s.cites ?? [] })) }],
+});
+const short = body({ id: 1, text: "This section answers the question.", kind: "framing" }); // 5 words
+
+describe("buildReviewInput (W4 seed cases)", () => {
+  const PLANTED = {
+    notes: "PLANTED-PLAN-NOTE-7f1",
+    run: "PLANTED-RUN-OUTPUT-2c9",
+    old: "PLANTED-OLD-VERSION-5b3",
+    brief: "PLANTED-BRIEF-ANALYSIS-9d4",
+    funder: "PLANTED-FUNDER-ANALYSIS-4e8",
+  };
+  const input = clone(load("nsf-rubric-full"));
+  const p = input.packet;
+  p.strategy.sections.weaknesses[0]!.text += ` ${PLANTED.brief}`; // claim:-1505, reasonable_analysis
+  p.funder.analysis[0]!.text += ` ${PLANTED.funder}`; // item:-1415
+  if (!p.rubric.published) throw new Error("fixture");
+  const criterion = p.rubric.criteria[0]!; // item:-1408, Intellectual Merit
+  const current = body(
+    { id: 1, text: "Lakeview Sensors builds low-cost soil moisture sensors.", kind: "fact", cites: ["fact:-1104"] },
+    // a staff sentence that cites the brief's analysis is flagged, not dropped: its cite still must not carry the analysis into the input
+    { id: 2, text: "The work plan names the field-test lead.", kind: "plan", cites: ["claim:-1505", "item:-1415"] },
+  );
+  // the state the review job reads from: each row carries more than the reviewer may see
+  const state = {
+    sections: [{
+      id: 41, title: "Project Description", body: current,
+      planNotes: { purpose: PLANTED.notes, answers: ["item:-1408"], evidence: [], carry: [], gaps: [], questions: [] },
+      versions: [{ id: 7, body: body({ id: 1, text: `An earlier draft. ${PLANTED.old}`, kind: "framing" }) }],
+      run: { id: 3, output: { text: PLANTED.run }, prompt: PLANTED.run },
+    }],
+    runs: [{ id: 3, output: PLANTED.run }],
+  };
+  const args = {
+    criterion,
+    instruction: null,
+    sections: state.sections, // passed as stored: extra fields must not leak
+    refs: refsOf(input),
+    guidance: [...p.funder.reviewerGuidance, ...p.funder.analysis], // an analysis item slipped into the guidance list stays out
+    requirements: [...p.requirements.submission, ...p.requirements.instructions],
+    previousFindings: [{ id: 9, text: "The merit section does not name the field-test site.", status: "open" }],
+  };
+  const built = buildReviewInput(args);
+  const data = JSON.parse(built.slice("<packet>\n".length, built.indexOf("\n</packet>"))) as {
+    criterion: { key: string; text: string; points: number | null; weightPct: number | null } | null;
+    sections: { id: number; title: string; body: SectionBody }[];
+    sources: { key: string; usableFor: string; text: string | null }[];
+    guidance: { key: string }[];
+    requirements: { key: string }[];
+    previousFindings: { id: number; text: string; status: string }[];
+  };
+
+  it("holds none of the planted strings", () => {
+    for (const s of Object.values(PLANTED)) expect(built).not.toContain(s);
+  });
+  it("holds what §13.1 lists: the current text with ids and cites, the criterion with its weight, guidance, requirements, cited refs, last findings", () => {
+    expect(built.startsWith("<packet>\n")).toBe(true);
+    expect(data.criterion).toEqual({ key: "item:-1408", text: criterion.text, points: 50, weightPct: null });
+    expect(data.sections).toEqual([{ id: 41, title: "Project Description", body: current }]);
+    expect(data.guidance.map((g) => g.key)).toEqual(["item:-1414"]);
+    expect(data.requirements.map((r) => r.key)).toEqual(["item:-1401", "item:-1402", "item:-1403", "item:-1404", "item:-1405", "item:-1406"]);
+    expect(data.previousFindings).toEqual(args.previousFindings);
+    expect(data.sources.map((s) => s.key)).toEqual(["fact:-1104", "claim:-1505", "item:-1415"]); // cited only, in cite order
+    expect(data.sources[0]!.text).toContain("soil");
+    expect(data.sources.slice(1).map((s) => [s.usableFor, s.text])).toEqual([["basis_only", null], ["basis_only", null]]);
+  });
+  it("escapes every <", () => {
+    const sections = [{ id: 1, title: "A </packet> title", body: short }];
+    const out = buildReviewInput({ ...args, sections });
+    expect(out.match(/<\/packet>/g)).toHaveLength(1);
+  });
+  it("the parameter type has no field for plan notes, runs, past versions or brief analysis", () => {
+    // @ts-expect-error no plan notes
+    expect(buildReviewInput({ ...args, planNotes: PLANTED.notes })).not.toContain(PLANTED.notes);
+    // @ts-expect-error no runs
+    expect(buildReviewInput({ ...args, runs: state.runs })).not.toContain(PLANTED.run);
+    // @ts-expect-error no past versions
+    expect(buildReviewInput({ ...args, versions: state.sections[0]!.versions })).not.toContain(PLANTED.old);
+    // @ts-expect-error no brief analysis
+    expect(buildReviewInput({ ...args, briefAnalysis: PLANTED.brief })).not.toContain(PLANTED.brief);
+  });
+  it("with no rubric, holds the section's instruction and no criterion", () => {
+    const st = load("state-no-rubric");
+    const instruction = st.packet.requirements.instructions[1]!; // Project Plan
+    const out = buildReviewInput({ criterion: null, instruction, sections: [{ id: 1, title: "Project Plan", body: short }], refs: refsOf(st), guidance: [], requirements: [], previousFindings: [] });
+    const d = JSON.parse(out.slice("<packet>\n".length, out.indexOf("\n</packet>"))) as { criterion: unknown; instruction: { key: string; text: string } };
+    expect(d.criterion).toBeNull();
+    expect(d.instruction).toEqual({ key: "item:-3405", text: instruction.text });
+  });
+});
+
+describe("practiceScore and weightsOf (spec §13.3)", () => {
+  const noShare = (v: unknown) => {
+    const json = JSON.stringify(v);
+    expect(json).not.toMatch(/%|share|pct|percent|ratio|rate/i);
+    for (const n of json.match(/-?\d+(?:\.\d+)?(?:e-?\d+)?/g) ?? []) expect(Number(n) > 0 && Number(n) < 1).toBe(false);
+  };
+
+  it("meets 30, partly 20, cannot_judge 15, does_not_meet 20: 40 of 70, 15 not judged", () => {
+    const s = practiceScore([
+      { weightPoints: 30, level: "meets" }, { weightPoints: 20, level: "partly" },
+      { weightPoints: 15, level: "cannot_judge" }, { weightPoints: 20, level: "does_not_meet" },
+    ]);
+    expect(s).toEqual({ points: 40, possible: 70, notJudged: 15 });
+    noShare(s);
+  });
+  it("half points round down to whole points", () => {
+    expect(practiceScore([{ weightPoints: 15, level: "partly" }, { weightPoints: 5, level: "partly" }])).toEqual({ points: 9, possible: 20, notJudged: 0 });
+    expect(practiceScore([])).toEqual({ points: 0, possible: 0, notJudged: 0 });
+  });
+  it("weightsOf: null when the rubric is not published", () => {
+    expect(weightsOf(load("state-no-rubric").packet.rubric)).toBeNull();
+  });
+  it("weightsOf: points as published", () => {
+    const w = weightsOf(load("nsf-rubric-full").packet.rubric);
+    expect(w).toEqual([{ refKey: "item:-1408", weightPoints: 50 }, { refKey: "item:-1409", weightPoints: 30 }, { refKey: "item:-1410", weightPoints: 20 }]);
+    noShare(w);
+  });
+  it("weightsOf: a published share as points out of 100, never a fraction", () => {
+    const r = clone(load("nsf-rubric-full").packet.rubric);
+    if (!r.published) throw new Error("fixture");
+    r.criteria = r.criteria.map((c, i) => ({ ...c, value: { ...c.value, points: null, weight_pct: [60, 25, 15][i]! } }));
+    const w = weightsOf(r);
+    expect(w?.map((x) => x.weightPoints)).toEqual([60, 25, 15]);
+    noShare(w);
+  });
+  it("weightsOf: a child whose parent carries the points is not counted twice; an unscored criterion carries none", () => {
+    const w = weightsOf(load("cost-share-indirect").packet.rubric);
+    expect(w?.map((x) => x.refKey)).toEqual(["item:-4408", "item:-4409", "item:-4410"]);
+    expect(w?.reduce((n, x) => n + x.weightPoints, 0)).toBe(100);
+    const r = clone(load("nsf-rubric-full").packet.rubric);
+    if (!r.published) throw new Error("fixture");
+    r.criteria[2] = { ...r.criteria[2]!, value: { ...r.criteria[2]!.value, scored: false } };
+    expect(weightsOf(r)?.map((x) => x.refKey)).toEqual(["item:-1408", "item:-1409"]);
+  });
+  it("weightsOf: children count when their parent states no points", () => {
+    const r = clone(load("cost-share-indirect").packet.rubric);
+    if (!r.published) throw new Error("fixture");
+    r.criteria = r.criteria.map((c) => (c.id === -4410 ? { ...c, value: { ...c.value, points: null } } : c));
+    expect(weightsOf(r)?.map((x) => x.refKey)).toEqual(["item:-4408", "item:-4409", "item:-4419"]);
+  });
+  it("weightsOf: null when a published rubric states no weights (no score)", () => {
+    expect(weightsOf(load("nih-review-only").packet.rubric)).toBeNull();
+  });
+});
+
+describe("compliance (spec §13.4)", () => {
+  const TODAY = "2026-11-18";
+  // every section of the skeleton with a short current version on this input: only the rule under test fails
+  const clean = (input: WriterInputV1, documents: ComplianceState["documents"] = []): ComplianceState => ({
+    today: TODAY,
+    inputId: 1,
+    sections: buildSkeleton(input).sections.map((s, i) => ({ id: i + 1, title: s.title, required: s.required, sourceRefKeys: s.sourceRefKeys, limit: s.limit, current: { body: short, inputId: 1 } })),
+    documents,
+  });
+  const checkWords = (findings: ReturnType<typeof compliance>) => {
+    for (const f of findings) {
+      expect(f.origin).toBe("code");
+      expect(["critical", "major"]).toContain(f.severity);
+      expect(Array.from(f.text).length).toBeLessThanOrEqual(600);
+      expect(Array.from(f.advice).length).toBeLessThanOrEqual(600);
+      expect(bannedIn(`${f.text} ${f.advice}`)).toBeNull();
+    }
+  };
+  const nsf = load("nsf-rubric-full");
+
+  it("a missing attachment gives one critical compliance finding", () => {
+    const f = compliance(nsf, clean(nsf, [{ kind: "business_plan", textStatus: "read", validUntil: null }]));
+    expect(f).toHaveLength(1);
+    expect(f[0]).toMatchObject({ severity: "critical", kind: "compliance", origin: "code", sectionId: null, evidenceRefKeys: ["item:-1403"] });
+    expect(f[0]!.text).toContain("Letter of support");
+    checkWords(f);
+  });
+  it("an attachment counts only when a document of its kind is read and not expired", () => {
+    const doc = (textStatus: string, validUntil: string | null) => [{ kind: "support_letter", textStatus, validUntil }];
+    expect(compliance(nsf, clean(nsf, doc("read", null)))).toEqual([]);
+    expect(compliance(nsf, clean(nsf, doc("read", TODAY)))).toEqual([]); // valid through its last day
+    expect(compliance(nsf, clean(nsf, doc("read", "2026-11-17")))[0]?.text).toMatch(/expired/);
+    expect(compliance(nsf, clean(nsf, doc("pending", null)))[0]?.text).toMatch(/been read/);
+  });
+  it("an attachment of no stated kind is a major hand check", () => {
+    const i = clone(nsf);
+    i.packet.requirements.submission[2]!.value.doc_kind = null;
+    const f = compliance(i, clean(i));
+    expect(f.map((x) => [x.severity, x.kind])).toEqual([["major", "compliance"]]);
+    checkWords(f);
+  });
+  it("a deadline with close_time_basis 'unknown' writes \"time unknown\"", () => {
+    const st = load("state-no-rubric");
+    const f = compliance(st, clean(st, [{ kind: "project_budget", textStatus: "read", validUntil: "2027-01-20" }]));
+    expect(f).toHaveLength(1);
+    expect(f[0]).toMatchObject({ severity: "major", kind: "compliance" });
+    expect(f[0]!.text).toContain("time unknown");
+    expect(f[0]!.text).toContain("Applications are reviewed as they arrive until funds run out.");
+    checkWords(f);
+  });
+  it("a deadline with no zone, and a grant record that disagrees with the research, are major findings", () => {
+    const noZone = clone(nsf);
+    noZone.opportunity.closeTz = null;
+    expect(compliance(noZone, clean(noZone, [{ kind: "support_letter", textStatus: "read", validUntil: null }])).map((x) => x.text)).toEqual([expect.stringMatching(/time zone unknown/)]);
+    const moved = clone(nsf);
+    moved.packet.requirements.deadline.closeAt = "2027-03-05T22:00:00+00:00";
+    const f = compliance(moved, clean(moved, [{ kind: "support_letter", textStatus: "read", validUntil: null }]));
+    expect(f.map((x) => x.severity)).toEqual(["major"]);
+    expect(f[0]!.text).toContain("Mar 4, 2027");
+    expect(f[0]!.text).toContain("Mar 5, 2027");
+    checkWords(f);
+  });
+  it("a required section with no text, or with text on earlier research, is critical", () => {
+    const s = clean(nsf, [{ kind: "support_letter", textStatus: "read", validUntil: null }]);
+    s.sections[0]!.current = null;
+    s.sections[1]!.current = { body: { paragraphs: [] }, inputId: 1 };
+    s.sections[2]!.current = { body: short, inputId: 0 };
+    const f = compliance(nsf, s);
+    expect(f.map((x) => [x.severity, x.kind, x.sectionId])).toEqual([["critical", "compliance", 1], ["critical", "compliance", 2], ["critical", "compliance", 3]]);
+    expect(f[2]!.text).toMatch(/earlier research/);
+    checkWords(f);
+  });
+  it("an optional section with no text is not a finding", () => {
+    const s = clean(nsf, [{ kind: "support_letter", textStatus: "read", validUntil: null }]);
+    s.sections[0] = { ...s.sections[0]!, required: false, current: null };
+    expect(compliance(nsf, s)).toEqual([]);
+  });
+  it("an instruction no section holds is a major finding", () => {
+    const np = load("no-parts");
+    const f = compliance(np, clean(np));
+    expect(f.map((x) => [x.severity, x.kind, x.evidenceRefKeys])).toEqual([
+      ["major", "compliance", ["item:-5404"]], ["major", "compliance", ["item:-5405"]], ["major", "compliance", ["item:-5406"]],
+    ]);
+    checkWords(f);
+  });
+  it("a count over the section's limit is a critical limit finding; a page limit is measured at export", () => {
+    const s = clean(nsf, [{ kind: "support_letter", textStatus: "read", validUntil: null }]);
+    s.sections[1]!.limit = { kind: "words", value: 3, refKey: "item:-1401" };
+    s.sections[0]!.limit = { kind: "pages", value: 1, refKey: "item:-1402" };
+    const f = compliance(nsf, s);
+    expect(f).toHaveLength(1);
+    expect(f[0]).toMatchObject({ severity: "critical", kind: "limit", sectionId: 2, evidenceRefKeys: ["item:-1401"] });
+    expect(f[0]!.text).toContain("5 words");
+    checkWords(f);
+  });
+  it("every gap sentence is listed as a critical finding on its sentence", () => {
+    const s = clean(nsf, [{ kind: "support_letter", textStatus: "read", validUntil: null }]);
+    s.sections[2]!.current = { body: body({ id: 1, text: "Intro.", kind: "framing" }, { id: 2, text: "Information needed: the pilot's start date.", kind: "gap" }), inputId: 1 };
+    const f = compliance(nsf, s);
+    expect(f).toHaveLength(1);
+    expect(f[0]).toMatchObject({ severity: "critical", kind: "missing_evidence", sectionId: 3, sentenceIds: [2] });
+    expect(f[0]!.text).toContain("Information needed: the pilot's start date.");
+  });
+  it("registrations against the eligibility findings", () => {
+    const cs = load("cost-share-indirect");
+    const disclosed = (i: WriterInputV1) => {
+      const s = clean(i);
+      s.sections[0]!.current = { body: body({ id: 1, text: i.packet.aiUse.disclosureText!, kind: "framing" }), inputId: 1 };
+      return s;
+    };
+    // a registration the funder lists with no registration finding at all: checked by hand
+    const f = compliance(cs, disclosed(cs));
+    expect(f.map((x) => [x.severity, x.kind, x.evidenceRefKeys])).toEqual([["major", "compliance", ["item:-4403"]]]);
+    // a registration requirement the check could not show as met is critical
+    const i = clone(cs);
+    i.packet.requirements.rules.push({ ...i.packet.requirements.rules[0]!, id: -4303, kind: "registration", rule: { name: "sam_gov" }, text: "The applicant is active in SAM.gov." });
+    i.packet.eligibility.findings.push({ ...i.packet.eligibility.findings[0]!, id: -4203, requirementId: -4303, kind: "registration", outcome: "unknown", text: "Active in SAM.gov: not on file." });
+    const g = compliance(i, disclosed(i));
+    expect(g.map((x) => [x.severity, x.evidenceRefKeys])).toEqual([["critical", ["requirement:-4303", "finding:-4203"]], ["major", ["item:-4403"]]]);
+    // once it is met, both pass
+    i.packet.eligibility.findings.at(-1)!.outcome = "met";
+    expect(compliance(i, disclosed(i))).toEqual([]);
+    checkWords([...f, ...g]);
+  });
+  it("the AI-use disclosure where the rule requires one", () => {
+    const cs = load("cost-share-indirect");
+    withSamRegistration(cs);
+    const f = compliance(cs, clean(cs));
+    expect(f.map((x) => [x.severity, x.kind])).toEqual([["major", "compliance"]]);
+    expect(f[0]!.text).toContain(cs.packet.aiUse.disclosureText!);
+    const s = clean(cs);
+    s.sections[2]!.current = { body: body({ id: 1, text: `Note:  ${cs.packet.aiUse.disclosureText!.toUpperCase()}`, kind: "framing" }), inputId: 1 };
+    expect(compliance(cs, s)).toEqual([]); // held in a section, case and spacing aside
+    const none = clone(cs);
+    none.packet.aiUse.disclosureText = null;
+    expect(compliance(none, clean(none)).map((x) => x.severity)).toEqual(["critical"]);
+    checkWords(f);
+  });
+  function withSamRegistration(i: WriterInputV1) {
+    i.packet.requirements.rules.push({ ...i.packet.requirements.rules[0]!, id: -4303, kind: "registration", rule: { name: "sam_gov" }, text: "The applicant is active in SAM.gov." });
+    i.packet.eligibility.findings.push({ ...i.packet.eligibility.findings[0]!, id: -4203, requirementId: -4303, kind: "registration", outcome: "met", text: "Active in SAM.gov: yes." });
+  }
+});
+
+describe("noGainStreak (spec §13.5)", () => {
+  const flat = { openCriticalMajor: 4, points: 40 };
+  it("counts two flat rounds as 2, and the advice shows at REVIEW_NO_GAIN_ROUNDS", () => {
+    expect(REVIEW_NO_GAIN_ROUNDS).toBe(2);
+    expect(noGainStreak([flat, flat, flat])).toBe(2);
+    expect(noGainStreak([flat, flat])).toBe(1);
+    expect(noGainStreak([flat])).toBe(0);
+    expect(noGainStreak([])).toBe(0);
+    expect(NO_GAIN_ADVICE).toBe("Two review rounds brought no gain. A person should decide what to change next.");
+  });
+  it("resets on a gain: fewer open critical and major findings, or more points", () => {
+    expect(noGainStreak([flat, flat, { openCriticalMajor: 3, points: 40 }])).toBe(0);
+    expect(noGainStreak([flat, flat, { openCriticalMajor: 4, points: 45 }])).toBe(0);
+    expect(noGainStreak([flat, { openCriticalMajor: 3, points: 40 }, { openCriticalMajor: 3, points: 40 }])).toBe(1);
+    expect(noGainStreak([flat, { openCriticalMajor: 5, points: 38 }])).toBe(1); // worse is no gain
+  });
+  it("with no score, only the findings count", () => {
+    expect(noGainStreak([{ openCriticalMajor: 2, points: null }, { openCriticalMajor: 2, points: null }, { openCriticalMajor: 2, points: null }])).toBe(2);
+    expect(noGainStreak([{ openCriticalMajor: 2, points: null }, { openCriticalMajor: 1, points: null }])).toBe(0);
+  });
+});

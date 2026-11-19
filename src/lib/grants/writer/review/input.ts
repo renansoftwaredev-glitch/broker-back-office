@@ -1,0 +1,54 @@
+// Grant writer Phase 4 Task 16 (spec §13.1; W4): the independent reviewer's input. It holds only the current version of each section mapped
+// to the criterion (text, sentence ids, cite keys), the criterion with its weight (or, with no rubric, the section's instruction), the
+// funder's reviewer guidance for it, the requirements and limits, the texts of the refs the sections cite, and the previous round's
+// findings with their status. Never the plan notes, the writer's prompts or answers, past versions, the brief's analysis or recommendation,
+// or any run output: the parameter type has no field for them, and every field below is picked by name, so a row passed with more on it
+// gives no more. A cited ref that may not support a sentence (an analysis item, a pattern, a gap, a document) comes in by key with no text.
+// Research is untrusted data: every "<" is escaped, so no text in it can close a tag. Pure.
+import type { CriterionView, ProfileItemView } from "../contract/packet-v1";
+import type { Ref } from "../contract/refs";
+import type { SectionBody } from "../draft/body";
+import { cut } from "../plan/prompt";
+
+export type ReviewInputArgs = {
+  criterion: CriterionView | null;
+  instruction: ProfileItemView | null;
+  sections: { id: number; title: string; body: SectionBody }[];
+  refs: Ref[];
+  guidance: ProfileItemView[];
+  requirements: ProfileItemView[];
+  previousFindings: { id: number; text: string; status: string }[];
+};
+
+const escaped = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
+// the funder's own published items only: an analysis or pattern item never comes in through these lists
+const official = (items: ProfileItemView[]) =>
+  items.filter((i) => i.claim_type === "official_requirement").map((i) => ({ key: `item:${i.id}`, text: i.text }));
+
+/** The data one review job judges, inside <packet> delimiters, every "<" escaped. */
+export function buildReviewInput(args: ReviewInputArgs): string {
+  const sections = args.sections.map((s) => ({
+    id: s.id,
+    title: s.title,
+    body: { paragraphs: s.body.paragraphs.map((p) => ({ sentences: p.sentences.map((x) => ({ id: x.id, text: x.text, kind: x.kind, cites: x.cites })) })) },
+  }));
+  const byKey = new Map(args.refs.map((r) => [r.key, r]));
+  const cited = [...new Set(sections.flatMap((s) => s.body.paragraphs.flatMap((p) => p.sentences.flatMap((x) => x.cites))))];
+  const c = args.criterion;
+  const data = {
+    task: c === null ? "Review the section against the funder's instructions for it." : "Review the sections against this criterion.",
+    criterion: c === null ? null : { key: `item:${c.id}`, text: c.text, points: c.value.points, weightPct: c.value.weight_pct },
+    instruction: args.instruction === null ? null : (official([args.instruction])[0] ?? null),
+    sections,
+    guidance: official(args.guidance),
+    requirements: official(args.requirements),
+    sources: cited.flatMap((key) => {
+      const r = byKey.get(key);
+      if (r === undefined) return []; // a budget line, or a key the input does not hold
+      const citable = r.usableFor === "fact" || r.usableFor === "plan";
+      return [{ key: r.key, kind: r.kind, label: r.claimType, usableFor: r.usableFor, text: citable ? cut(r.text) : null }];
+    }),
+    previousFindings: args.previousFindings.map((f) => ({ id: f.id, text: f.text, status: f.status })),
+  };
+  return `<packet>\n${escaped(data)}\n</packet>`;
+}
