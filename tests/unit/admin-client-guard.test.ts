@@ -172,7 +172,7 @@ const ALLOWED = [
   // row-level security, aal2), reads every row the package is made from, runs the checks and records the export (grant_export_create,
   // which checks the role and every release check again); only then is the service role handed to storeClientPackage for that one export
   // (pinned in GRANT_WORKER_DIRECT_CALLS), and the move runs with the member's own session again
-  "src/lib/actions/grant-writing.ts",
+  "src/lib/actions/grant-release.ts", // fix round 1 (M5): the release's own file only
   // Task R6b-2 (H17, EN428 C17): Start win-back. The member's own session checks the role first (requireClientAdmin: row-level security,
   // aal2); only then is that client reached through scopedDb (startWinback, which calls winback_start, service role only); pinned below
   "src/lib/actions/winback.ts",

@@ -17,7 +17,7 @@ export type ClientChecks = {
   aiDisclosure: string | null;
 };
 
-export function clientChecks(state: Pick<ExportRows, "input" | "sections" | "versions" | "budget">): ClientChecks {
+export function clientChecks(state: Pick<ExportRows, "input" | "sections" | "versions" | "budget" | "aiRule">): ClientChecks {
   const { input } = state;
   const sources = sourcesOf(state);
   const names = namesOf(input);
@@ -32,9 +32,11 @@ export function clientChecks(state: Pick<ExportRows, "input" | "sections" | "ver
   const lines = state.budget?.lines ?? [];
   const [request, share] = [sourceTotal(lines, "request"), sourceTotal(lines, "cost_share")];
 
-  const ai = input.packet.aiUse;
+  // fix round 1 (ruling T23-c): the funder's rule now decides the disclosure and its wording; the research's quote of the rule is printed
+  // only while it is a quote of that same rule
+  const ai = state.aiRule;
   // the rule's words print only whole and only where the licence and the section's word limit allow; else its source (T7 M1, P3 §7.2)
-  const c = ai.citation;
+  const c = ai.rule === input.packet.aiUse.rule ? input.packet.aiUse.citation : null;
   const words = c === null ? null : quoted(c, quoteLimitsOf(input));
   const rule = c === null ? "." : words !== null && words === c.quote.trim() ? `: "${words}"` : `. Its words are in ${c.title}${c.url ? `, ${c.url}` : ""}; read them there.`;
   const aiDisclosure = ai.rule === "disclosure_required" || ai.rule === "disclosure_encouraged"

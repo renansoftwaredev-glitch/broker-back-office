@@ -50,6 +50,7 @@ export type ExportRows = {
   signoffs: ExportSignoff[]; // the sign-offs the manifest names
   handChecks: { key: string; words: string }[]; // the proposal's "Check by hand" items; the export adds its own (exportHandChecks)
   documents: ComplianceState["documents"]; // the workspace's documents (documentsOf), for the attachments
+  aiRule: { rule: string; disclosureText: string | null }; // Task 23 fix round 1 (T23-c): the funder's AI rule now and its disclosure wording
   today: string; // YYYY-MM-DD: the manifest's day in the client's time zone
 };
 

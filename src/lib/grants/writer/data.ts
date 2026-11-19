@@ -138,7 +138,7 @@ export async function loadPacket(supabase: Supabase, inputId: number): Promise<W
 
 // Task 22 (spec §15.6): the rows an export's manifest names (export/manifest.ts), as plain data: the proposal's research state and its plan
 // as they are now, the manifest's input, versions and budget as stored, the proposal's current budget (currentBudgetId), its plan's "Check
-// by hand" items, the workspace's documents and (Task 23) the sign-offs the manifest names. Null when the proposal is not visible, or its
+// by hand" items, the workspace's documents, (Task 23) the sign-offs the manifest names and (fix round 1) the funder's AI rule now. Null when the proposal is not visible, or its
 // research or a named version's stored text no longer reads (an export of it cannot be made or rebuilt).
 const HAND_CHECK_WHY: Readonly<Record<string, string>> = {
   unknown_unit: "Its unit is not words, characters or pages, so the plan does not count it.",
@@ -147,12 +147,12 @@ const HAND_CHECK_WHY: Readonly<Record<string, string>> = {
 };
 export async function loadExportRows(supabase: Supabase, m: Manifest, timeZone: string): Promise<ExportRows | null> {
   const proposal = row(
-    await supabase.from("grant_proposals").select("id, workspace_id, input_id, data_origin, plan_hand_checks").eq("id", m.proposalId).maybeSingle(),
+    await supabase.from("grant_proposals").select("id, workspace_id, application_id, input_id, data_origin, plan_hand_checks").eq("id", m.proposalId).maybeSingle(),
     "load the proposal",
   );
   if (!proposal) return null;
   const w = proposal.workspace_id;
-  const [inputs, sections, versions, budgets, documents, signoffs] = await Promise.all([
+  const [inputs, sections, versions, budgets, documents, signoffs, scopes] = await Promise.all([
     supabase.from("grant_writer_inputs").select("id, packet, origin, superseded_at").in("id", [...new Set([m.inputId, proposal.input_id])]).eq("workspace_id", w),
     supabase.from("grant_proposal_sections").select("id, title, required, limit_kind, limit_value, limit_ref_key, current_version_id")
       .eq("proposal_id", proposal.id).eq("workspace_id", w).order("position").order("id"),
@@ -164,7 +164,12 @@ export async function loadExportRows(supabase: Supabase, m: Manifest, timeZone: 
     m.signoffIds.length === 0 ? Promise.resolve({ data: [], error: null })
       : supabase.from("grant_writer_signoffs").select("id, kind, person_name, person_role, covers, recorded_at").in("id", m.signoffIds)
         .eq("proposal_id", proposal.id).eq("workspace_id", w).order("id"),
+    // Task 23 fix round 1 (T23-c): the funder's AI rule now (the gate's own answer), for the disclosure the client is told to make
+    supabase.rpc("grant_ai_drafting_scope", { p_application_id: proposal.application_id }),
   ]);
+  const scope = rows(scopes, "read the funder's AI rule")[0];
+  const disclosure = scope?.rule_id == null ? null
+    : row(await supabase.from("grant_ai_use_rules").select("disclosure_text").eq("id", scope.rule_id).maybeSingle(), "read the funder's AI rule");
   const input = parseWriterInput(rows(inputs, "load the research").find((i) => i.id === m.inputId)?.packet);
   const own = rows(inputs, "load the research").find((i) => i.id === proposal.input_id);
   if (!input.ok || !own) return null;
@@ -211,6 +216,7 @@ export async function loadExportRows(supabase: Supabase, m: Manifest, timeZone: 
     })),
     documents: documentsOf(rows(documents, "load the documents").map((d) => ({ ...d, vault_documents: one(d.vault_documents) }))),
     today: localDate(new Date(m.createdAt), timeZone),
+    aiRule: { rule: scope?.rule ?? "not_stated", disclosureText: disclosure?.disclosure_text ?? null },
   };
 }
 

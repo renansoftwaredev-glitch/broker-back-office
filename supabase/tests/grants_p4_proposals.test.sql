@@ -90,9 +90,9 @@ select is(array(select privilege_type::text from information_schema.role_table_g
                 where table_schema = 'public' and table_name = 'grant_proposals' and grantee = 'service_role'), array['SELECT'],
   'the service role may only select');
 select is(has_function_privilege('anon', 'public.grant_writing_start(bigint)', 'execute')
-          or has_function_privilege('anon', 'public.grant_writing_stage_move(bigint, text, text)', 'execute'), false, 'anonymous executes neither function');
+          or has_function_privilege('anon', 'public.grant_writing_stage_move(bigint, text, text, bigint)', 'execute'), false, 'anonymous executes neither function');
 select is(has_function_privilege('authenticated', 'public.grant_writing_start(bigint)', 'execute')
-          and has_function_privilege('authenticated', 'public.grant_writing_stage_move(bigint, text, text)', 'execute'), true,
+          and has_function_privilege('authenticated', 'public.grant_writing_stage_move(bigint, text, text, bigint)', 'execute'), true,
   'members execute both');
 
 -- ---------------------------------------------------------------- who may start

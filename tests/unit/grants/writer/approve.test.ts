@@ -84,8 +84,9 @@ const bodies: Record<number, SectionBody> = {
 };
 const LINE = { position: 1, period: 1, quantityUnit: null, quantityHundredths: 100, basisKind: "staff_entry", basisRefKey: null, indirectBaseCategories: null,
   indirectRateBp: null, justification: null } as const;
-const rowsOf = (input: WriterInputV1, budget: ExportRows["budget"]): Pick<ExportRows, "input" | "sections" | "versions" | "budget"> => ({
+const rowsOf = (input: WriterInputV1, budget: ExportRows["budget"]): Pick<ExportRows, "input" | "sections" | "versions" | "budget" | "aiRule"> => ({
   input,
+  aiRule: { rule: input.packet.aiUse.rule, disclosureText: input.packet.aiUse.disclosureText }, // the funder's rule now: as frozen
   sections: [1, 2, 3].map((id) => ({ id, title: ["Project Summary", "Project Description", "Budget Narrative"][id - 1]!, required: true, limit: null, currentVersionId: 10 + id })),
   versions: [1, 2, 3].map((n) => ({ id: 10 + n, sectionId: n, inputId: 7, action: "manual_edit", body: bodies[n]!, bodyHash: bodyHashOf(bodies[n]!), flags: [] })),
   budget,
@@ -130,5 +131,16 @@ describe("clientChecks", () => {
     expect(clientChecks({ ...rowsOf(cs, null), sections: [], versions: [] }).aiDisclosure).toBe(
       `The funder requires a disclosure of AI use: "Applicants who use software that generates text must say so in the Project Narrative." The wording to use: "This application was prepared with the help of software that generates text."`,
     );
+  });
+
+  // fix round 1 (ruling T23-c): the disclosure is the funder's rule now, not the one frozen in the research
+  it("takes the disclosure from the funder's current rule: none once it allows AI, the new wording when it newly asks for one", () => {
+    const cs = load("cost-share-indirect");
+    expect(clientChecks({ ...rowsOf(cs, null), sections: [], versions: [], aiRule: { rule: "allowed", disclosureText: null } }).aiDisclosure).toBeNull();
+    // the frozen rule's quote is of another rule, so only the current wording is given
+    expect(clientChecks({ ...rowsOf(nsf, null), aiRule: { rule: "disclosure_required", disclosureText: "Say which parts used AI." } }).aiDisclosure)
+      .toBe('The funder requires a disclosure of AI use. The wording to use: "Say which parts used AI."');
+    expect(clientChecks({ ...rowsOf(nsf, null), aiRule: { rule: "disclosure_encouraged", disclosureText: null } }).aiDisclosure)
+      .toBe("The funder encourages a disclosure of AI use. The funder gives no wording for it.");
   });
 });

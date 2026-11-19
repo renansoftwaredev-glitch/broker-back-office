@@ -3,8 +3,7 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 import type { Json } from "@/lib/database.types";
-import { sha256Hex } from "@/lib/grants/research/split";
-import { type PointKey, POINT_WORDS } from "@/lib/grants/writer/approve/points";
+import { APPLICATION_NOT_FOUND, moveRefusal, NO_PROPOSAL as START_FIRST, OUTSIDE_PLATFORM } from "@/lib/grants/writer/approve/refusals";
 import { type BudgetCheck, budgetCheckOf } from "@/lib/grants/writer/budget/reconcile";
 import { inputCurrent } from "@/lib/grants/writer/contract/currency";
 import { parseWriterInput, type WriterInputV1 } from "@/lib/grants/writer/contract/packet-v1";
@@ -15,19 +14,10 @@ import { checkDraft, type Flag } from "@/lib/grants/writer/draft/check";
 import { rebaseBody } from "@/lib/grants/writer/draft/rebase";
 import { WRITE_ACTIONS, type WriteAction } from "@/lib/grants/writer/draft/prompts/write";
 import { bannedIn } from "@/lib/grants/writer/draft/words";
-import { loadComplianceState, loadExportRows } from "@/lib/grants/writer/data";
-import { failureWords } from "@/lib/grants/writer/export/integrity";
-import { type Manifest, RENDERER_VERSION } from "@/lib/grants/writer/export/manifest";
-import { buildExport } from "@/lib/grants/writer/export/package";
-import { storeClientPackage } from "@/lib/grants/writer/export/store";
 import { gapOk, NOTE_TEXT_MAX, type PlanGap } from "@/lib/grants/writer/plan/notes";
 import { buildSkeleton, type Limit, limitOf, wordBudgetOf } from "@/lib/grants/writer/plan/skeleton";
-import { compliance } from "@/lib/grants/writer/review/compliance";
 import { requireModule } from "@/lib/plans/entitlements";
-import { createAdminSupabase } from "@/lib/supabase/admin";
-import {
-  type ActionError, attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId, requireClientAdmin, requiredText, type Supabase,
-} from "./common";
+import { attempt, begin, CODE_MESSAGES, dbFailure, fail, recordId, requiredText, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
 // Grant writer Phase 4 Task 4 (spec §16.1; ruling P7): start the writing for an application, or send its text back to drafting. Anyone who
@@ -38,11 +28,11 @@ import type { ActionResult } from "./result";
 // model's text of a section (grant_section_write_request asks the AI gate first). Task 11 (spec §11): the guided edits through the same
 // request, and asking for missing information (a gap sentence saved by hand, which opens its request). Task 12 (spec §10.6): model work is
 // refused (GR101) while the research is not current, and taking the new research moves the writing and rebases each section onto it.
-// Task 23 (spec §5.5, §16): the moves to internal review and back to drafting, each refusal in its own words; sign-offs; and the release to
-// the client (owners and admins), which builds, checks and stores the client package and then moves the application to client review.
+// Task 23 (spec §16.1): the moves to internal review and back to drafting, each refusal in its own words (approve/refusals.ts); sign-offs
+// and the release to the client are src/lib/actions/grant-release.ts's (fix round 1, M5).
 
-const NOT_FOUND = "This grant application was not found. Open the workspace's applications again.";
-const OUTSIDE = "This application is prepared outside the platform.";
+const NOT_FOUND = APPLICATION_NOT_FOUND;
+const OUTSIDE = OUTSIDE_PLATFORM;
 
 // The application through row-level security, in the client the page names, with the grant desk on that client's plan.
 async function reachable(supabase: Supabase, clientId: number, applicationId: number): Promise<void> {
@@ -76,57 +66,21 @@ const moveSchema = z.object({
   note: z.string().trim().max(500, "Use 500 characters or fewer").transform((n) => n || null),
 });
 
-// Task 23 (Task 4 M1): each refusal of grant_writing_stage_move in its own words, read by its code and hint; a list the database names
-// (section ids, budget line ids, point or hand-check keys, in the detail) is said with the sections' titles or the points' words.
-const MOVE_WORDS: Record<string, string> = {
-  outside: OUTSIDE,
-  target: "Writing moves only to drafting, internal review or client review.",
-  not_writing: "This application is not at a writing stage, so its writing cannot move.",
-  stage: "This move is not allowed from the application's stage. Open the Writing page again.",
-  no_proposal: "Start the writing for this application first.",
-};
-const NOTE_WORDS: Record<string, string> = {
-  note: "Say why, in 10 to 500 characters",
-  note_long: "Use 500 characters or fewer",
-  note_sensitive: "Take the ID, card or tax number out of the note",
-};
-const GUARD_WORDS: Record<string, string> = {
-  "GR101:budget": "The budget is on earlier research. Start a new budget on the current research, then confirm it.",
-  "GR107:no_budget": "The funder states budget rules, so this application needs a confirmed budget. Build and confirm it on the Budget page.",
-  "GR107:not_confirmed": "Confirm the budget on the Budget page before this step.",
-  "GR110:human_judgement": "Note every finding that needs a person's judgement before this step.",
-};
-const SECTION_LISTS = new Set(["GR101", "GR104", "GR105", "GR106", "GR114"]);
-type MoveError = { code?: string; message?: string; hint?: string | null; details?: string | null };
-async function moveRefusal(supabase: Supabase, proposalId: number | null, error: MoveError): Promise<ActionError> {
-  if (error.code === "42501") return fail(NOT_FOUND);
-  const hint = error.hint ?? "";
-  if (error.code === "22023" && hint in NOTE_WORDS) return invalid({ note: NOTE_WORDS[hint]! });
-  if (error.code === "22023" && hint in MOVE_WORDS) return fail(MOVE_WORDS[hint]!);
-  const listed = (error.details ?? "").split(",").filter((x) => x !== "");
-  if (error.code === "GR107" && hint === "links")
-    return fail(`A budget line is no longer explained by the text (${listed.length} line${listed.length === 1 ? "" : "s"}). Link it again or note it, then confirm the budget again.`);
-  if (`${error.code}:${hint}` in GUARD_WORDS) return fail(GUARD_WORDS[`${error.code}:${hint}`]!);
-  if (error.code === "GR112" && listed.length > 0)
-    return fail(`${CODE_MESSAGES.GR112} Still to cover: ${listed.map((k) => POINT_WORDS[k as PointKey] ?? k).join(" ")}`);
-  if (error.code === "GR119" && listed.length > 0)
-    return fail(`${CODE_MESSAGES.GR119} ${listed.length} item${listed.length === 1 ? " is" : "s are"} not ticked.`);
-  if (error.code && SECTION_LISTS.has(error.code) && listed.length > 0 && proposalId !== null) {
-    const { data } = await supabase.from("grant_proposal_sections").select("id, title").eq("proposal_id", proposalId).in("id", listed.map(Number));
-    const titles = (data ?? []).map((s) => `"${s.title}"`);
-    return fail(titles.length === 0 ? CODE_MESSAGES[error.code]! : `${CODE_MESSAGES[error.code]} ${titles.length === 1 ? "Section" : "Sections"}: ${titles.join(", ")}.`);
-  }
-  return dbFailure(error, "move the grant writing stage");
-}
-
 // Moves the writing to internal review (spec §16.1: the plan confirmed, every required section with text, no flag, gap or limit breach,
 // the budget confirmed where one is needed, all on the current research), or sends it back to drafting from internal review or client
 // review with the reason. The owners and admins are told a release waits; going back tells the workspace's staff why. The release to the
-// client is releaseToClient's.
+// client is releaseToClient's (grant-release.ts). Fix round 1 (M9): research that is not current is refused (GR101) before the move to
+// internal review, as before every approval (spec §16.1, contract §8.2); SQL refuses superseded research again.
 export async function moveWritingStage(clientId: number, applicationId: number, toStage: string, note: string): Promise<ActionResult<{ application_id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(moveSchema, { client_id: clientId, application_id: applicationId, to_stage: toStage, note });
     await reachable(supabase, data.client_id, data.application_id);
+    if (data.to_stage === "internal_review") {
+      const { data: proposal, error: proposalError } = await supabase.from("grant_proposals").select("input_id").eq("application_id", data.application_id)
+        .eq("client_id", data.client_id).maybeSingle();
+      if (proposalError) throw dbFailure(proposalError, "read the proposal");
+      if (proposal) await requireCurrent(supabase, proposal.input_id); // none: the database says so (no_proposal)
+    }
     const { error } = await supabase.rpc("grant_writing_stage_move", {
       p_application_id: data.application_id, p_to_stage: data.to_stage, p_note: data.note as string, // null: no note (internal review only)
     });
@@ -141,7 +95,7 @@ export async function moveWritingStage(clientId: number, applicationId: number, 
 
 // ---------------------------------------------------------------- the plan (Task 6, spec §9)
 
-const NO_PROPOSAL = "Start the writing for this application first.";
+const NO_PROPOSAL = START_FIRST;
 const HAS_TEXT = "Some sections already have text, so the plan cannot be built again. Edit it instead.";
 const STALE = "This plan changed since the page was opened. Reload it and try again.";
 const UNPLACED = "Place each criterion not yet placed in a section, or say how the sections answer it.";
@@ -530,144 +484,5 @@ export async function takeNewResearch(clientId: number, applicationId: number)
     }
     refresh();
     return { ok: true, data: { input_id: inputId, rebased, refused } };
-  });
-}
-
-// ---------------------------------------------------------------- sign-offs and the release (Task 23, spec §5.5, §16)
-
-const SIGNOFF_STAGE = "Sign-offs are recorded while the application is at drafting or internal review, on the platform.";
-const SIGNOFF_CHANGED = "The points or the items to check changed since the page was opened. Open it again.";
-const SIGNOFF_KINDS = ["professional_reviewed", "professional_waived", "hand_checks_done"] as const;
-const signoffSchema = z.object({
-  client_id: recordId(),
-  application_id: recordId(),
-  kind: z.enum(SIGNOFF_KINDS, { error: "Choose a review, a waiver or the hand checks" }),
-  person_name: requiredText("Name the person", 200),
-  person_role: requiredText("Give their role or credential", 200),
-  covers: z.array(z.string().min(1).max(200)).min(1, "Choose what this covers").max(200),
-  note: requiredText("Say what was checked", 1000).refine((n) => n.length >= 10, "Use 10 characters or more"),
-});
-export type Signoff = { kind: (typeof SIGNOFF_KINDS)[number]; personName: string; personRole: string; covers: string[]; note: string };
-
-// Records a sign-off of the application's current text and budget (spec §5.5): a grant professional's review of the points it covers,
-// an owner's or admin's waiver acknowledging every point (GR113 for staff, GR112 for a waiver of fewer), or the "Check by hand" items
-// ticked. It counts until the text or the budget changes (grant_writer_signoff_add binds it; ruling T14-c).
-export async function recordSignoff(clientId: number, applicationId: number, signoff: Signoff): Promise<ActionResult<{ signoff_id: number }>> {
-  return attempt(async () => {
-    const { data, supabase } = await begin(signoffSchema, {
-      client_id: clientId, application_id: applicationId, kind: signoff.kind, person_name: signoff.personName, person_role: signoff.personRole,
-      covers: signoff.covers, note: signoff.note,
-    });
-    await reachable(supabase, data.client_id, data.application_id);
-    const { data: proposal, error: proposalError } = await supabase.from("grant_proposals").select("id").eq("application_id", data.application_id)
-      .eq("client_id", data.client_id).maybeSingle();
-    if (proposalError) throw dbFailure(proposalError, "read the proposal");
-    if (!proposal) throw fail(NO_PROPOSAL);
-    const { data: id, error } = await supabase.rpc("grant_writer_signoff_add", {
-      p_proposal_id: proposal.id,
-      p: { kind: data.kind, personName: data.person_name, personRole: data.person_role, covers: data.covers, note: data.note },
-    });
-    if (error?.code === "42501") throw fail(NOT_FOUND);
-    if (error?.code === "22023" && error.hint === "person") throw invalid({ person_name: "Name the person and their role, in 200 characters or fewer each" });
-    if (error?.code === "22023" && error.hint === "note") throw invalid({ note: "Use 10 to 1,000 characters" });
-    if (error?.code === "22023" && error.hint === "covers") throw fail(SIGNOFF_CHANGED);
-    if (error?.code === "22023" && error.hint === "outside") throw fail(OUTSIDE);
-    if (error?.code === "22023") throw fail(SIGNOFF_STAGE);
-    if (error) throw dbFailure(error, "record the sign-off");
-    refresh();
-    return { ok: true, data: { signoff_id: id } };
-  });
-}
-
-const NOT_RELEASABLE = "Only an application at internal review is released to the client. Open the Writing page again.";
-const UNREADABLE = "The client package cannot be made: the research or a section's stored text cannot be read.";
-const PACKAGE_CHANGED = "The text changed while the client package was made. Release it again.";
-const releaseSchema = z.object({
-  client_id: recordId(),
-  application_id: recordId(),
-  note: requiredText("Say what was checked before the release", 500).refine((n) => n.length >= 10, "Use 10 characters or more"),
-});
-const sameList = <T>(a: T[], b: T[]) => a.length === b.length && a.every((x, i) => x === b[i]);
-
-// "Release to the client" (spec §16.1, §15.1), owners and admins only. The client package is built here from the current versions, budget
-// and the sign-offs that count, after two checks of our own: the compliance pass again on the current text and documents, so a critical
-// code finding passes only when the newest round holds it rejected under the same rule and subject (ruling T17-a; rejecting a critical
-// finding is an owner's or admin's, GR113), and integrityReport (in buildExport) on every current version, review_suggestion ones too,
-// with the current budget's lines (T17-b), refusing on any failure. Then the export (grant_export_create runs every release check again,
-// T22-a), stored once (storeClientPackage, the vault's sealed store), and the move, which records internal_review_passed and
-// client_release_approved and tells the workspace's staff. The client approves and submits it in Phase 5; we never submit for them.
-export async function releaseToClient(clientId: number, applicationId: number, note: string): Promise<ActionResult<{ export_id: number }>> {
-  return attempt(async () => {
-    const { data, supabase, userId } = await begin(releaseSchema, { client_id: clientId, application_id: applicationId, note });
-    await reachable(supabase, data.client_id, data.application_id);
-    await requireClientAdmin(supabase, userId, data.client_id);
-    const { data: app, error: appError } = await supabase.from("grant_applications").select("*").eq("id", data.application_id).single();
-    if (appError) throw dbFailure(appError, "read the grant application");
-    if ((app as Record<string, unknown>).prep_track === "outside") throw fail(OUTSIDE); // Phase 5's column, read only when there (R-b)
-    if (app.stage !== "internal_review") throw fail(NOT_RELEASABLE);
-    const { data: proposal, error: proposalError } = await supabase.from("grant_proposals").select("id, input_id, data_origin, workspace_id")
-      .eq("application_id", app.id).eq("client_id", data.client_id).maybeSingle();
-    if (proposalError) throw dbFailure(proposalError, "read the proposal");
-    if (!proposal) throw fail(NO_PROPOSAL);
-    if (proposal.data_origin !== "live") throw fail(CODE_MESSAGES.GR102!); // before anything is built (spec §6.3)
-
-    const [client, sections, budget, signoffs, round] = await Promise.all([
-      supabase.from("clients").select("timezone").eq("id", data.client_id).single(),
-      supabase.from("grant_proposal_sections").select("current_version_id").eq("proposal_id", proposal.id),
-      supabase.from("grant_budgets").select("id, confirmed_at").eq("proposal_id", proposal.id).eq("current", true).maybeSingle(),
-      supabase.from("grant_writer_signoffs").select("id, kind, versions_hash, budget_id, budget_confirmed_at").eq("proposal_id", proposal.id),
-      supabase.from("grant_reviews").select("id").eq("proposal_id", proposal.id).order("round_no", { ascending: false }).limit(1).maybeSingle(),
-    ]);
-    for (const [result, what] of [[client, "read the client"], [sections, "read the sections"], [budget, "read the budget"], [signoffs, "read the sign-offs"],
-      [round, "read the review round"]] as const)
-      if (result.error) throw dbFailure(result.error, what);
-    const versionIds = sections.data!.flatMap((s) => s.current_version_id ?? []).sort((a, b) => a - b);
-    // T14-c: a sign-off counts on the current versions (private.grant_versions_hash's twin) and the current budget's current confirmation
-    const hash = sha256Hex(versionIds.join(","));
-    const counting = signoffs.data!.filter((s) => (SIGNOFF_KINDS as readonly string[]).includes(s.kind) && s.versions_hash === hash
-      && s.budget_id === (budget.data?.id ?? null) && s.budget_confirmed_at === (budget.data?.confirmed_at ?? null)).map((s) => s.id).sort((a, b) => a - b);
-
-    // T17-a: the compliance pass again
-    const input = await inputOf(supabase, proposal.input_id);
-    const critical = compliance(input, (await loadComplianceState(supabase, proposal, client.data!.timezone)).state).filter((f) => f.severity === "critical");
-    if (critical.length > 0) {
-      const { data: held, error: heldError } = round.data === null ? { data: [], error: null }
-        : await supabase.from("grant_review_findings").select("code_rule, kind, section_id, sentence_ids, evidence_ref_keys, text")
-          .eq("review_id", round.data.id).eq("origin", "code").eq("severity", "critical").eq("status", "rejected");
-      if (heldError) throw dbFailure(heldError, "read the review's findings");
-      const rejected = (f: (typeof critical)[number]) => held.some((o) => o.code_rule === f.rule && o.section_id === f.sectionId
-        && sameList(o.sentence_ids, f.sentenceIds) && sameList(o.evidence_ref_keys, f.evidenceRefKeys)
-        // as grant_review_request matches a subject: a gap, or a finding on no section and no source, by its words too
-        && (o.text === f.text.trim() || (o.kind !== "missing_evidence" && (o.section_id !== null || o.evidence_ref_keys.length > 0))));
-      if (!critical.every(rejected)) throw fail(CODE_MESSAGES.GR110!);
-    }
-
-    const m: Manifest = {
-      purpose: "client_package", format: "zip", proposalId: proposal.id, inputId: proposal.input_id, versionIds, budgetId: budget.data?.id ?? null,
-      signoffIds: counting, dataOrigin: proposal.data_origin as Manifest["dataOrigin"], createdAt: new Date().toISOString(), rendererVersion: RENDERER_VERSION,
-    };
-    const rows = await loadExportRows(supabase, m, client.data!.timezone);
-    if (!rows) throw fail(UNREADABLE);
-    const built = await buildExport(m, rows);
-    if (!built.ok) {
-      const titles = new Map(rows.sections.map((s) => [s.id, s.title]));
-      throw fail(`${CODE_MESSAGES[built.code] ?? CODE_MESSAGES.GR111} ${[...new Set(built.failures.map((f) => failureWords(titles, f)))].join(" ")}`.trim());
-    }
-
-    const { data: exportId, error: createError } = await supabase.rpc("grant_export_create", {
-      p_proposal_id: proposal.id, p_manifest: m as unknown as Json, p_content_hash: built.contentHash,
-    });
-    if (createError?.code === "22023" && createError.hint === "stage") throw fail(NOT_RELEASABLE);
-    if (createError?.code === "22023" || (createError?.code === "GR111" && createError.hint !== null)) throw fail(PACKAGE_CHANGED);
-    if (createError) throw await moveRefusal(supabase, proposal.id, createError);
-    try {
-      await storeClientPackage(createAdminSupabase(), exportId, built.bytes);
-    } catch (error) {
-      throw dbFailure({ code: (error as { code?: string }).code, message: "client package store" }, "store the client package");
-    }
-    const { error: moveError } = await supabase.rpc("grant_writing_stage_move", { p_application_id: app.id, p_to_stage: "client_review", p_note: data.note });
-    if (moveError) throw await moveRefusal(supabase, proposal.id, moveError);
-    refresh();
-    return { ok: true, data: { export_id: exportId } };
   });
 }

@@ -16,9 +16,21 @@ const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
 vi.mock("@/lib/grants/writer/contract/currency", () => ({ inputCurrent: async () => true }));
+// fix round 1 (M2): the compliance pass can be made to read other versions than the package names, as a save between the two reads would
+const race = vi.hoisted(() => ({ on: false }));
+vi.mock("@/lib/grants/writer/data", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/grants/writer/data")>();
+  return {
+    ...real,
+    loadComplianceState: async (...args: Parameters<typeof real.loadComplianceState>) => {
+      const read = await real.loadComplianceState(...args);
+      return race.on ? { ...read, versionIds: [...read.versionIds, 999_999_999] } : read;
+    },
+  };
+});
 
-import { ADMIN_ONLY, CODE_MESSAGES } from "@/lib/actions/common";
-import { recordSignoff, releaseToClient } from "@/lib/actions/grant-writing";
+import { CODE_MESSAGES } from "@/lib/actions/common";
+import { recordSignoff, releaseToClient } from "@/lib/actions/grant-release";
 import { professionalPoints } from "@/lib/grants/writer/approve/points";
 import { parseWriterInput, type WriterInputV1 } from "@/lib/grants/writer/contract/packet-v1";
 import { loadComplianceState, loadExportRows, loadPointsState } from "@/lib/grants/writer/data";
@@ -40,6 +52,8 @@ let input: WriterInputV1;
 const paths: string[] = [];
 const q = (s: string) => `'${s.replaceAll("'", "''")}'`;
 const sql1 = <T>(text: string) => superuserQuery(text)[0] as T;
+const exportsOf = (application: number) => sql1<{ n: number }>(`select count(*)::int as n from public.grant_exports e join public.grant_proposals p
+  on p.id = e.proposal_id where p.application_id = ${application}`).n;
 
 // the current state's manifest, as releaseToClient builds it (for the twin check)
 const currentRows = async (as: Member) => {
@@ -65,7 +79,11 @@ beforeAll(async () => {
   const raw = JSON.parse(readFileSync("tests/fixtures/grants/writer/packets/nsf-rubric-full.json", "utf8")) as Record<string, unknown> & { opportunity: Record<string, unknown> };
   const fixture = JSON.stringify(raw);
   for (const key of ["recorded", "fixture", "fixtureLabel"]) delete raw[key];
+  // fix round 1 (T23-c): the research froze the funder's rule as it is now (none recorded: not_stated), so the release does not refuse GR101
   Object.assign(raw, { origin: "phase3", dataOrigin: "live", opportunity: { ...raw.opportunity, dataOrigin: "live", title: `Live release test ${stamp}` } });
+  Object.assign((raw.packet as Record<string, unknown>), {
+    aiUse: { rule: "not_stated", ruleId: null, citation: null, scope: "strategy_outline_review_only", disclosureText: null },
+  });
   const parsed = parseWriterInput(raw);
   if (!parsed.ok) throw new Error(parsed.issues.join("; "));
   input = parsed.input;
@@ -160,11 +178,14 @@ it("staff record the hand checks and an owner waives every point through recordS
     covers: ["budget", "federal", "nih_nsf", "ai_rule", "hand_checks"], note: "The owner has read every listed point." })).toMatchObject({ ok: true });
 });
 
-it("staff cannot release; with no review round the owner is refused GR110 by the release's own compliance pass (T17-a)", async () => {
+it("staff cannot release, in GR113's words (fix round 1, M3)", async () => {
   session.client = staff.client;
-  expect(await releaseToClient(clientId, liveApp, "Released after the review")).toEqual({ ok: false, error: ADMIN_ONLY });
+  expect(await releaseToClient(clientId, liveApp, "Released after the review")).toEqual({ ok: false, error: CODE_MESSAGES.GR113 });
+});
+
+it("with no review round the owner is refused GR109 (fix round 1, M1), then GR110 by the release's own compliance pass (T17-a)", async () => {
   session.client = owner.client;
-  expect(await releaseToClient(clientId, liveApp, "Released after the review")).toEqual({ ok: false, error: CODE_MESSAGES.GR110 });
+  expect(await releaseToClient(clientId, liveApp, "Released after the review")).toEqual({ ok: false, error: CODE_MESSAGES.GR109 });
   // a round over the current text that skipped the code pass (grant_review_request with []): the critical findings are not held either
   superuserExec(`insert into public.grant_reviews (client_id, workspace_id, proposal_id, round_no, input_id, version_ids, versions_hash, scope, status,
       open_critical_major, done_at)
@@ -174,7 +195,7 @@ it("staff cannot release; with no review round the owner is refused GR110 by the
   expect(sql1<{ n: number }>(`select count(*)::int as n from public.grant_exports where proposal_id = ${proposalId}`).n).toBe(0); // nothing made
 });
 
-it("with each critical code finding rejected by an owner in the latest round, the owner releases it: built, checked, stored, moved, told", async () => {
+it("the newest round holds each critical code finding rejected by an owner", async () => {
   const proposal = sql1<{ id: number; input_id: number; workspace_id: number }>(`select id, input_id, workspace_id from public.grant_proposals where id = ${proposalId}`);
   const critical = compliance(input, (await loadComplianceState(owner.client as never, proposal, "America/Chicago")).state).filter((f) => f.severity === "critical");
   expect(critical.map((f) => f.rule)).toContain("attachment_missing"); // the letters of support are not in the workspace
@@ -185,16 +206,39 @@ it("with each critical code finding rejected by an owner in the latest round, th
              array[${f.evidenceRefKeys.map(q).join(", ")}]::text[], ${q(f.text)}, ${q(f.advice)}, 'code', ${q(f.rule)}, 'rejected',
              'The client sends the letters with the form.', '${owner.id}', now()
       from public.grant_reviews r where r.proposal_id = ${proposalId}`);
+});
 
+it("a note the move would refuse is refused before anything is built or stored (fix round 1, T23-a)", async () => {
+  session.client = owner.client;
+  expect(await releaseToClient(clientId, liveApp, "The SSN on file is 123-45-6789, checked.")).toMatchObject({ ok: false, fieldErrors: { note: expect.any(String) } });
+  expect(exportsOf(liveApp)).toBe(0);
+});
+
+it("a section saved between the compliance pass's read and the package's is refused, nothing stored (fix round 1, M2)", async () => {
+  session.client = owner.client;
+  race.on = true;
+  try {
+    expect(await releaseToClient(clientId, liveApp, "Released after the internal review.")).toEqual({ ok: false,
+      error: "The text changed while the client package was made. Release it again." });
+  } finally {
+    race.on = false;
+  }
+  expect(exportsOf(liveApp)).toBe(0);
+});
+
+it("the owner releases it: built, checked, stored, moved, marked consumed, told", async () => {
   session.client = owner.client;
   const released = await releaseToClient(clientId, liveApp, "Released after the internal review.");
   if (!released.ok) throw new Error(released.error);
-  const [made] = superuserQuery(`select e.purpose, e.data_origin, e.grant_document_id is not null as stored, e.manifest -> 'signoffIds' as signoffs, a.stage,
+  const [made] = superuserQuery(`select e.purpose, e.data_origin, e.grant_document_id is not null as stored, e.consumed_at is not null as consumed,
+      e.manifest -> 'signoffIds' as signoffs, a.stage,
       d.storage_path from public.grant_exports e join public.grant_applications a on a.id = ${liveApp}
       join public.grant_documents g on g.id = e.grant_document_id join public.vault_documents d on d.id = g.vault_document_id
-      where e.id = ${released.data.export_id}`) as { purpose: string; data_origin: string; stored: boolean; signoffs: number[]; stage: string; storage_path: string }[];
+      where e.id = ${released.data.export_id}`) as { purpose: string; data_origin: string; stored: boolean; consumed: boolean; signoffs: number[]; stage: string;
+      storage_path: string }[];
   paths.push(made!.storage_path);
-  expect(made).toMatchObject({ purpose: "client_package", data_origin: "live", stored: true, stage: "client_review" });
+  expect(made).toMatchObject({ purpose: "client_package", data_origin: "live", stored: true, consumed: true, stage: "client_review" }); // T23-a
+  expect(exportsOf(liveApp)).toBe(1);
   expect(made!.signoffs).toEqual(superuserQuery(`select id from public.grant_writer_signoffs where proposal_id = ${proposalId}
       and kind in ('professional_waived', 'hand_checks_done') order by id`).map((r) => (r as { id: number }).id)); // the sign-offs that count (T22-a)
   expect(superuserQuery(`select kind from public.grant_writer_signoffs where proposal_id = ${proposalId} and kind in ('internal_review_passed', 'client_release_approved')
@@ -204,8 +248,17 @@ it("with each critical code finding rejected by an owner in the latest round, th
 });
 
 it("test data is refused GR102 before anything is built, with every sign-off", async () => {
+  // fix round 1 (M6): every point waived and every item ticked on the fixture proposal first
+  const { id: fixtureProposal } = sql1<{ id: number }>(`select id from public.grant_proposals where application_id = ${fixtureApp}`);
+  const { points, checks } = sql1<{ points: string[]; checks: string[] }>(`select private.grant_writer_points(${fixtureProposal}) as points,
+    private.grant_writer_hand_checks(${fixtureProposal}) as checks`);
+  expect(points.length).toBeGreaterThan(0);
   session.client = owner.client;
+  expect(await recordSignoff(clientId, fixtureApp, { kind: "professional_waived", personName: "Olive Owner", personRole: "Owner", covers: points,
+    note: "The owner has read every listed point." })).toMatchObject({ ok: true });
+  if (checks.length > 0)
+    expect(await recordSignoff(clientId, fixtureApp, { kind: "hand_checks_done", personName: "Olive Owner", personRole: "Owner", covers: checks,
+      note: "Every item was checked by hand." })).toMatchObject({ ok: true });
   expect(await releaseToClient(clientId, fixtureApp, "Released after the review")).toEqual({ ok: false, error: CODE_MESSAGES.GR102 });
-  expect(sql1<{ n: number }>(`select count(*)::int as n from public.grant_exports e join public.grant_proposals p on p.id = e.proposal_id
-    where p.application_id = ${fixtureApp}`).n).toBe(0);
+  expect(exportsOf(fixtureApp)).toBe(0);
 });

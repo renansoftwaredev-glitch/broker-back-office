@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(98);
+select plan(108);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -59,11 +59,11 @@ insert into grant_writer_inputs (client_id, workspace_id, application_id, contra
   select a.client_id, a.workspace_id, a.id, 'writer-packet/1', v.origin, o.data_origin, '{}', v.packet::jsonb, repeat('a', 64), 'full_drafting', 'allowed', v.gone
   from grant_applications a join grant_opportunities o on o.id = a.opportunity_id
   join (values ('p4-app-live', 'phase3', now() - interval '1 day',
-                '{"opportunity": {"funderName": "Test Funder", "costSharing": true}, "packet": {"requirements": {"budgetRules": [{"id": -31, "value": {"kind": "cost_share", "amount_cents": null, "pct": 25}}], "submission": [{"id": -21, "value": {"kind": "format", "number": 12, "unit": "pt", "name": null, "doc_kind": null}}]}, "strategy": {"professionalReview": "recorded"}}}'),
+                '{"opportunity": {"funderName": "Test Funder", "costSharing": true}, "packet": {"requirements": {"budgetRules": [{"id": -31, "value": {"kind": "cost_share", "amount_cents": null, "pct": 25}}], "submission": [{"id": -21, "value": {"kind": "format", "number": 12, "unit": "pt", "name": null, "doc_kind": null}}]}, "aiUse": {"rule": "allowed", "disclosureText": null}, "strategy": {"professionalReview": "recorded"}}}'),
                ('p4-app-live', 'phase3', null,
-                '{"opportunity": {"funderName": "Test Funder", "costSharing": true}, "packet": {"requirements": {"budgetRules": [{"id": -31, "value": {"kind": "cost_share", "amount_cents": null, "pct": 25}}], "submission": [{"id": -21, "value": {"kind": "format", "number": 12, "unit": "pt", "name": null, "doc_kind": null}}]}, "strategy": {"professionalReview": "recorded"}}}'),
+                '{"opportunity": {"funderName": "Test Funder", "costSharing": true}, "packet": {"requirements": {"budgetRules": [{"id": -31, "value": {"kind": "cost_share", "amount_cents": null, "pct": 25}}], "submission": [{"id": -21, "value": {"kind": "format", "number": 12, "unit": "pt", "name": null, "doc_kind": null}}]}, "aiUse": {"rule": "allowed", "disclosureText": null}, "strategy": {"professionalReview": "recorded"}}}'),
                ('p4-app-fixture', 'fixture', null,
-                '{"opportunity": {"funderName": "Test Funder", "costSharing": null}, "packet": {"requirements": {"budgetRules": [], "submission": []}, "strategy": {"professionalReview": "waived"}}}'))
+                '{"opportunity": {"funderName": "Test Funder", "costSharing": null}, "packet": {"requirements": {"budgetRules": [], "submission": []}, "aiUse": {"rule": "allowed", "disclosureText": null}, "strategy": {"professionalReview": "waived"}}}'))
     v (source_id, origin, gone, packet) on v.source_id = o.source_id;
 select set_config('app.grants_seed', 'off', true);
 -- the funder's notice an AI rule cites: live, public domain, with stored text
@@ -131,12 +131,12 @@ create function pg_temp.supersede(p_rule text) returns void language sql as $$
   update public.grant_ai_use_rules set superseded_by = pg_temp.id('next'), superseded_at = now(), superseded_note = 'Changed in a test' where id = pg_temp.id('rule');
   insert into ids select 'rule', pg_temp.id('next');
 $$;
--- a move as the signed-in member, refused or not
-create function pg_temp.move(p_app bigint, p_to text, p_note text) returns text language sql as $$
-  select pg_temp.refusal(format('select grant_writing_stage_move(%s, %L, %L)', p_app, p_to, p_note))
+-- a move as the signed-in member, refused or not; p_export: the client package the release names (fix round 1, ruling T23-a)
+create function pg_temp.move(p_app bigint, p_to text, p_note text, p_export bigint default null) returns text language sql as $$
+  select pg_temp.refusal(format('select grant_writing_stage_move(%s, %L, %L, %s)', p_app, p_to, p_note, coalesce(p_export::text, 'null')))
 $$;
-create function pg_temp.move_detail(p_app bigint, p_to text, p_note text) returns text language sql as $$
-  select pg_temp.detail(format('select grant_writing_stage_move(%s, %L, %L)', p_app, p_to, p_note))
+create function pg_temp.move_detail(p_app bigint, p_to text, p_note text, p_export bigint default null) returns text language sql as $$
+  select pg_temp.detail(format('select grant_writing_stage_move(%s, %L, %L, %s)', p_app, p_to, p_note, coalesce(p_export::text, 'null')))
 $$;
 -- a sign-off as the signed-in member
 create function pg_temp.signoff(p_proposal bigint, p_kind text, p_covers text[], p_note text default 'Checked each listed point against the text.') returns text
@@ -144,7 +144,7 @@ language sql as $$
   select pg_temp.refusal(format('insert into ids select %L, grant_writer_signoff_add(%s, %L::jsonb)', p_kind, p_proposal,
     jsonb_build_object('kind', p_kind, 'personName', 'Pat Reviewer', 'personRole', 'Grant professional', 'covers', to_jsonb(p_covers), 'note', p_note)))
 $$;
-grant execute on function pg_temp.move(bigint, text, text), pg_temp.move_detail(bigint, text, text), pg_temp.signoff(bigint, text, text[], text)
+grant execute on function pg_temp.move(bigint, text, text, bigint), pg_temp.move_detail(bigint, text, text, bigint), pg_temp.signoff(bigint, text, text[], text)
   to authenticated, service_role;
 
 -- ---------------------------------------------------------------- the table and its functions
@@ -157,8 +157,8 @@ select is(array(select grantee || ':' || privilege_type from information_schema.
 select is(array[has_function_privilege('authenticated', 'public.grant_writer_signoff_add(bigint, jsonb)', 'execute'),
                 has_function_privilege('anon', 'public.grant_writer_signoff_add(bigint, jsonb)', 'execute'),
                 has_function_privilege('service_role', 'public.grant_writer_signoff_add(bigint, jsonb)', 'execute'),
-                has_function_privilege('authenticated', 'public.grant_writing_stage_move(bigint, text, text)', 'execute'),
-                has_function_privilege('anon', 'public.grant_writing_stage_move(bigint, text, text)', 'execute')],
+                has_function_privilege('authenticated', 'public.grant_writing_stage_move(bigint, text, text, bigint)', 'execute'),
+                has_function_privilege('anon', 'public.grant_writing_stage_move(bigint, text, text, bigint)', 'execute')],
   array[true, false, false, true, false], 'members record sign-offs and move stages; anonymous and the service role do neither');
 select is((select array_agg(p.proname::text order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname = 'private' and p.proname in ('grant_writer_points', 'grant_writer_hand_checks', 'grant_writer_binding', 'grant_writer_signoffs_counting',
@@ -447,7 +447,7 @@ select is(pg_temp.move_detail((select al from fx), 'client_review', 'Released af
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select is(pg_temp.signoff(pg_temp.id('pl'), 'hand_checks_done', array['pages:' || pg_temp.id('s2')]), 'none', 'the third is ticked');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
-select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review'), 'GR111 no hint', 'no stored client package: GR111');
+select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review'), 'GR111 package_other', 'no client package named: GR111');
 reset role;
 
 -- a client package needs the release checks and names the counting sign-offs (T22-a)
@@ -477,15 +477,39 @@ set local role service_role;
 do $$ begin perform pg_temp.stored(); end $$;
 reset role;
 
--- the AI rule is asked again at the release (contract §8.1, T10-c)
+-- the AI rule is asked again at the release (contract §8.1, T10-c); fix round 1 (T23-b): the budget's AI-derived lines too
+update grant_budget_lines set ai_derived = true where id = pg_temp.id('line'); -- as a line the model proposed and a person then priced
 do $$ begin perform pg_temp.supersede('no_substantial_ai'); end $$;
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review'), 'GR114 no hint',
   'an allowed rule superseded by no_substantial_ai while AI-derived text is current: GR114');
-select is(pg_temp.move_detail((select al from fx), 'client_review', 'Released after the review'), pg_temp.id('s1')::text, 'listing the AI-derived sections');
+select is(pg_temp.move_detail((select al from fx), 'client_review', 'Released after the review'), 'section:' || pg_temp.id('s1') || ',line:' || pg_temp.id('line'),
+  'listing the AI-derived sections and budget lines');
+reset role;
+-- fix round 1 (M4): with no rule recorded the gate's own GR046 stands, listing the same text
+update grant_ai_use_rules set approved_at = null where id = pg_temp.id('rule');
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review'), 'GR046 no hint', 'no rule recorded: GR046, in its own words');
+select is(pg_temp.move_detail((select al from fx), 'client_review', 'Released after the review'), 'section:' || pg_temp.id('s1') || ',line:' || pg_temp.id('line'),
+  'listing the same text');
+reset role;
+update grant_ai_use_rules set approved_at = now() where id = pg_temp.id('rule');
+do $$ begin perform pg_temp.supersede('allowed'); end $$;
+-- fix round 1 (T23-c): a rule, or its disclosure wording, changed since the research was taken: GR101
+do $$ begin perform pg_temp.supersede('disclosure_encouraged'); end $$;
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review'), 'GR101 ai_rule', 'a rule that changed since the research: GR101');
 reset role;
 do $$ begin perform pg_temp.supersede('allowed'); end $$;
+update grant_ai_use_rules set disclosure_text = 'Say which parts used AI.' where id = pg_temp.id('rule');
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review'), 'GR101 ai_rule', 'and a disclosure wording that changed: GR101');
+reset role;
+update grant_ai_use_rules set disclosure_text = null where id = pg_temp.id('rule');
 
 -- T14-c: a budget confirmed again needs new sign-offs
 update grant_budgets set confirmed_at = confirmed_at + interval '1 minute' where id = pg_temp.id('budget');
@@ -510,8 +534,10 @@ select is(pg_temp.signoff(pg_temp.id('pl'), 'professional_waived', array['budget
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select is(pg_temp.signoff(pg_temp.id('pl'), 'hand_checks_done', array['plan:item:-22', 'format:item:-21', 'pages:' || pg_temp.id('s2')]), 'none', 'and staff tick them again');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
-select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review'), 'GR111 no hint', 'the stored package was built before the last version: GR111');
+select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review', pg_temp.id('package')), 'GR111 no hint',
+  'the stored package was built before the last version: GR111');
 reset role;
+insert into ids select 'old_package', pg_temp.id('package');
 update mf set m = pg_temp.manifest(pg_temp.id('pl'));
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
@@ -521,12 +547,36 @@ set local role service_role;
 do $$ begin perform pg_temp.stored(); end $$;
 reset role;
 
+-- fix round 1 (T23-a): the move takes only the package this release just made
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review', pg_temp.id('old_package')), 'GR111 package_other',
+  'an earlier package, a newer one made since: GR111');
+reset role;
+update grant_exports set created_at = now() - interval '20 minutes' where id = pg_temp.id('package');
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review', pg_temp.id('package')), 'GR111 package_old',
+  'a stored package made more than 15 minutes ago: GR111');
+reset role;
+update grant_exports set created_at = now() where id = pg_temp.id('package');
+-- fix round 1 (M7): a simulated proposal is test data too
+update grant_proposals set data_origin = 'simulated' where id = pg_temp.id('pl');
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review', pg_temp.id('package')), 'GR102 no hint', 'a simulated proposal: GR102');
+reset role;
+update grant_proposals set data_origin = 'live' where id = pg_temp.id('pl');
+
 -- ---------------------------------------------------------------- the release
 
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
-select lives_ok($$select grant_writing_stage_move(al, 'client_review', 'Released after the review') from fx$$, 'an owner releases it to the client');
+select lives_ok($$select grant_writing_stage_move(al, 'client_review', 'Released after the review', pg_temp.id('package')) from fx$$, 'an owner releases it to the client');
 reset role;
+select is((select array_agg(e.id || ':' || (e.consumed_at is not null)::text order by e.id) from grant_exports e
+           where e.id in (pg_temp.id('old_package'), pg_temp.id('package'))),
+  array[pg_temp.id('old_package') || ':false', pg_temp.id('package') || ':true'], 'the released package is marked consumed, and only it');
 select is((select array[a.stage, e.from_stage, e.note] from grant_applications a
            join grant_application_events e on e.application_id = a.id and e.to_stage = 'client_review' where a.id = (select al from fx)),
   array['client_review', 'internal_review', 'Released after the review'], 'the stage and its event');
@@ -557,6 +607,14 @@ select is((select array[count(*)::text, max(a.after ->> 'stage')] from audit_log
 select is((select min(n.text) from notifications n where n.user_id = '44444444-4444-4444-4444-444444444444' and n.engine_key like 'grant_writing_back:%'),
   'A live grant went back to drafting: The client asked for a shorter summary.', 'the workspace''s staff are told why');
 select is((select count(*) from grant_writer_signoffs where proposal_id = pg_temp.id('pl')), 9::bigint, 'every sign-off stays recorded');
+-- fix round 1 (T23-a): the same package is never released twice
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select lives_ok($$select grant_writing_stage_move(al, 'internal_review', null) from fx$$, 'back at internal review, the text unchanged');
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review', pg_temp.id('package')), 'GR111 package_used',
+  'a second move with the same package: GR111');
+reset role;
 
 -- ---------------------------------------------------------------- test data never reaches the client (GR102, spec §6.3)
 

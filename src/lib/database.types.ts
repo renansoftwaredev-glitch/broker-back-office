@@ -2129,14 +2129,14 @@ isOneToOne: false
                   ]
                 },"grant_budget_lines": {
                   Row: {
-                    "amount_cents": number | null,"author_kind": string,"basis_kind": string,"basis_ref_key": string | null,"budget_id": number,"category": string,"client_id": number,"created_at": string,"created_by": string | null,"description": string,"funding_source": string,"id": number,"indirect_base_categories": (string)[] | null,"indirect_rate_bp": number | null,"justification": string | null,"period": number,"position": number,"quantity_hundredths": number | null,"quantity_unit": string | null,"run_id": number | null,"unit_cost_cents": number | null,"updated_at": string,"workspace_id": number
+                    "ai_derived": boolean,"amount_cents": number | null,"author_kind": string,"basis_kind": string,"basis_ref_key": string | null,"budget_id": number,"category": string,"client_id": number,"created_at": string,"created_by": string | null,"description": string,"funding_source": string,"id": number,"indirect_base_categories": (string)[] | null,"indirect_rate_bp": number | null,"justification": string | null,"period": number,"position": number,"quantity_hundredths": number | null,"quantity_unit": string | null,"run_id": number | null,"unit_cost_cents": number | null,"updated_at": string,"workspace_id": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "amount_cents"?: never,"author_kind"?: string,"basis_kind": string,"basis_ref_key"?: string | null,"budget_id": number,"category": string,"client_id": number,"created_at"?: string,"created_by"?: string | null,"description": string,"funding_source": string,"id"?: never,"indirect_base_categories"?: (string)[] | null,"indirect_rate_bp"?: number | null,"justification"?: string | null,"period": number,"position": number,"quantity_hundredths"?: number | null,"quantity_unit"?: string | null,"run_id"?: number | null,"unit_cost_cents"?: number | null,"updated_at"?: string,"workspace_id": number
+                    "ai_derived"?: boolean,"amount_cents"?: never,"author_kind"?: string,"basis_kind": string,"basis_ref_key"?: string | null,"budget_id": number,"category": string,"client_id": number,"created_at"?: string,"created_by"?: string | null,"description": string,"funding_source": string,"id"?: never,"indirect_base_categories"?: (string)[] | null,"indirect_rate_bp"?: number | null,"justification"?: string | null,"period": number,"position": number,"quantity_hundredths"?: number | null,"quantity_unit"?: string | null,"run_id"?: number | null,"unit_cost_cents"?: number | null,"updated_at"?: string,"workspace_id": number
                   }
                   Update: {
-                    "amount_cents"?: never,"author_kind"?: string,"basis_kind"?: string,"basis_ref_key"?: string | null,"budget_id"?: number,"category"?: string,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"description"?: string,"funding_source"?: string,"id"?: never,"indirect_base_categories"?: (string)[] | null,"indirect_rate_bp"?: number | null,"justification"?: string | null,"period"?: number,"position"?: number,"quantity_hundredths"?: number | null,"quantity_unit"?: string | null,"run_id"?: number | null,"unit_cost_cents"?: number | null,"updated_at"?: string,"workspace_id"?: number
+                    "ai_derived"?: boolean,"amount_cents"?: never,"author_kind"?: string,"basis_kind"?: string,"basis_ref_key"?: string | null,"budget_id"?: number,"category"?: string,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"description"?: string,"funding_source"?: string,"id"?: never,"indirect_base_categories"?: (string)[] | null,"indirect_rate_bp"?: number | null,"justification"?: string | null,"period"?: number,"position"?: number,"quantity_hundredths"?: number | null,"quantity_unit"?: string | null,"run_id"?: number | null,"unit_cost_cents"?: number | null,"updated_at"?: string,"workspace_id"?: number
                   }
                   Relationships: [
                     {
@@ -2321,14 +2321,14 @@ isOneToOne: false
                   ]
                 },"grant_exports": {
                   Row: {
-                    "begun_vault_document_id": number | null,"client_id": number,"content_hash": string,"created_at": string,"created_by": string | null,"data_origin": string,"format": string,"grant_document_id": number | null,"id": number,"manifest": NonNullable<Json>,"manifest_hash": string,"proposal_id": number,"purpose": string,"updated_at": string,"workspace_id": number
+                    "begun_vault_document_id": number | null,"client_id": number,"consumed_at": string | null,"content_hash": string,"created_at": string,"created_by": string | null,"data_origin": string,"format": string,"grant_document_id": number | null,"id": number,"manifest": NonNullable<Json>,"manifest_hash": string,"proposal_id": number,"purpose": string,"updated_at": string,"workspace_id": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "begun_vault_document_id"?: number | null,"client_id": number,"content_hash": string,"created_at"?: string,"created_by"?: string | null,"data_origin": string,"format": string,"grant_document_id"?: number | null,"id"?: never,"manifest": NonNullable<Json>,"manifest_hash": string,"proposal_id": number,"purpose": string,"updated_at"?: string,"workspace_id": number
+                    "begun_vault_document_id"?: number | null,"client_id": number,"consumed_at"?: string | null,"content_hash": string,"created_at"?: string,"created_by"?: string | null,"data_origin": string,"format": string,"grant_document_id"?: number | null,"id"?: never,"manifest": NonNullable<Json>,"manifest_hash": string,"proposal_id": number,"purpose": string,"updated_at"?: string,"workspace_id": number
                   }
                   Update: {
-                    "begun_vault_document_id"?: number | null,"client_id"?: number,"content_hash"?: string,"created_at"?: string,"created_by"?: string | null,"data_origin"?: string,"format"?: string,"grant_document_id"?: number | null,"id"?: never,"manifest"?: NonNullable<Json>,"manifest_hash"?: string,"proposal_id"?: number,"purpose"?: string,"updated_at"?: string,"workspace_id"?: number
+                    "begun_vault_document_id"?: number | null,"client_id"?: number,"consumed_at"?: string | null,"content_hash"?: string,"created_at"?: string,"created_by"?: string | null,"data_origin"?: string,"format"?: string,"grant_document_id"?: number | null,"id"?: never,"manifest"?: NonNullable<Json>,"manifest_hash"?: string,"proposal_id"?: number,"purpose"?: string,"updated_at"?: string,"workspace_id"?: number
                   }
                   Relationships: [
                     {
@@ -7433,7 +7433,7 @@ isOneToOne: false
 { Args: { "p": Json }; Returns: number
                            },
 "grant_writing_stage_move":
-{ Args: { "p_application_id": number,"p_note": string,"p_to_stage": string }; Returns: undefined
+{ Args: { "p_application_id": number,"p_export_id"?: number,"p_note": string,"p_to_stage": string }; Returns: undefined
                            },
 "grant_writing_start":
 { Args: { "p_application_id": number }; Returns: number

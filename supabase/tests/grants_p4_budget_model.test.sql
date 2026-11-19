@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(50);
+select plan(52);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -293,6 +293,12 @@ select is((select jsonb_agg(jsonb_build_array(l.author_kind, coalesce(l.run_id::
            from grant_budget_lines l where l.position in (2, 3, 7)),
   '[["staff", "none", "hours", 4680000], ["staff", "none", null, null], ["staff", "none", "miles", null]]'::jsonb,
   'each saved line is staff''s, of no run, with the unit given (trimmed) or none, and its amount worked out');
+-- Task 23 fix round 1 (ruling T23-b): a proposed line is AI-derived for good; only a line a person adds is not
+select is((select jsonb_agg(jsonb_build_array(l.position, l.ai_derived) order by l.position) from grant_budget_lines l where l.budget_id = (select b1 from fx)),
+  '[[1, true], [2, true], [3, true], [4, true], [5, true], [6, true], [7, false]]'::jsonb,
+  'a proposed line stays AI-derived through a person''s save; the line a person added is not');
+select throws_ok($$update grant_budget_lines set ai_derived = false, author_kind = 'model', run_id = (select r1 from rn) where position = 7$$, '23514', null,
+  'a model line is always AI-derived, the database owner''s write too');
 
 -- ---------------------------------------------------------------- a new budget, ended without a proposal
 

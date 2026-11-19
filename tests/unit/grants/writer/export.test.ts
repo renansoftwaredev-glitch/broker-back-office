@@ -119,6 +119,7 @@ const rowsOf = (input: WriterInputV1, over: Partial<ExportRows> = {}): ExportRow
   handChecks: [{ key: "plan:item:-1499", words: "Check by hand that the cover page follows the funder's form." }],
   documents: [{ kind: "support_letter", textStatus: "read", validUntil: null }],
   today: "2026-11-19",
+  aiRule: { rule: input.packet.aiUse.rule, disclosureText: input.packet.aiUse.disclosureText }, // Task 23 fix round 1: the rule now, as frozen
   ...over,
 });
 const manifestOf = (rows: ExportRows, over: Partial<Manifest> = {}): Manifest => ({

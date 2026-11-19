@@ -234,9 +234,10 @@ select is(pg_temp.refusal($$select grant_export_create((select pl from fx), pg_t
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select throws_ok($$select grant_export_create((select pf from fx), pg_temp.m(pf, inf, array[vf], bf, 'fixture', 'client_package', 'zip'), repeat('e', 64)) from fx$$,
   'GR102', 'Test data cannot be released to the client or exported as a client package.', 'a fixture proposal''s package: GR102, for an owner too');
--- Task 23 (T22-a): a package needs every release check (grants_p4_approvals.test.sql makes one through them); here no review round
-select is(pg_temp.refusal($$select grant_export_create((select pl from fx), pg_temp.package(), repeat('e', 64))$$), 'GR109 no hint',
-  'an owner''s client package of live data at internal review needs the release checks (here no review round: GR109)');
+-- Task 23 (T22-a): a package needs every release check (grants_p4_approvals.test.sql makes one through them); here the research froze no
+-- AI rule while the funder's is not_stated (Task 23 fix round 1, T23-c)
+select is(pg_temp.refusal($$select grant_export_create((select pl from fx), pg_temp.package(), repeat('e', 64))$$), 'GR101 ai_rule',
+  'an owner''s client package of live data at internal review needs the release checks (here the AI rule check: GR101)');
 select is(pg_temp.refusal($$select grant_export_create((select pl from fx), pg_temp.package('{"format": "pdf"}'), repeat('e', 64))$$), '22023 manifest',
   'a client package is always a ZIP');
 reset role;

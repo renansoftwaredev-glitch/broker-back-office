@@ -15,6 +15,10 @@
 --    The release records internal_review_passed and client_release_approved; each move writes its event, its audit row and its notice.
 --  * grant_export_create (re-created; the newest definition was 20261120002200's): a client package needs every release check and names the
 --    sign-offs that count (T22-a); its versions and budget are the current ones (GR111).
+--  * Fix round 1 (edited in place; nothing has merged this migration): grant_exports.consumed_at and the move's p_export_id (T23-a: only
+--    the package the release just made, once); grant_budget_lines.ai_derived, set by grant_budget_proposal_save (re-created, full body,
+--    as 20261120001510) and kept by every later save (T23-b), and listed by GR114; GR046 keeps its words at the release (M4); GR101 hint
+--    ai_rule when the funder's rule or its disclosure wording is not the one the research froze (T23-c).
 
 -- ---------------------------------------------------------------- the table
 
@@ -76,6 +80,153 @@ grant select on public.grant_writer_signoffs to authenticated, service_role;
 create policy grant_writer_signoffs_select on public.grant_writer_signoffs for select to authenticated
   using (workspace_id = any (array(select private.grant_workspace_ids())));
 -- No write policy and no write grant: the functions below (security definer) write.
+
+-- ---------------------------------------------------------------- fix round 1: a package is released once; AI-derived budget lines
+
+-- ruling T23-a: the release that took a stored client package (set by grant_writing_stage_move only; no role writes the table)
+alter table public.grant_exports
+  add column consumed_at timestamptz,
+  add constraint grant_exports_consumed_check check (consumed_at is null or grant_document_id is not null);
+
+-- ruling T23-b: a line the model proposed stays AI-derived through a person's edits (grant_budget_line_save replaces a line whole and never
+-- sets the column, so it keeps it); a line a person adds is not. A model line is always AI-derived, the database owner's write too.
+alter table public.grant_budget_lines add column ai_derived boolean not null default false;
+update public.grant_budget_lines set ai_derived = true where author_kind = 'model';
+alter table public.grant_budget_lines add constraint grant_budget_lines_ai_derived_check check (author_kind <> 'model' or ai_derived);
+
+-- As 20261120001510 (its comment there), and each proposed line is AI-derived (T23-b).
+create or replace function public.grant_budget_proposal_save(p_budget_id bigint, p_lines jsonb, p_run_id bigint) returns int
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_b public.grant_budgets;
+  v_p public.grant_proposals;
+  v_app jsonb;
+  v_n int;
+  v_key text;
+begin
+  select b.* into v_b from public.grant_budgets b where b.id = p_budget_id;
+  if not found then
+    raise exception 'budget not found' using errcode = 'P0002';
+  end if;
+  select p.* into v_p from public.grant_proposals p where p.id = v_b.proposal_id for update;
+  perform private.grant_ai_drafting_require(v_p.application_id);
+  if v_b.input_id <> v_p.input_id
+     or exists (select 1 from public.grant_writer_inputs i where i.id = v_p.input_id and i.superseded_at is not null) then
+    raise exception 'The research changed since this text was written. Take the new research before going on.' using errcode = 'GR101';
+  end if;
+  select to_jsonb(a) into v_app from public.grant_applications a where a.id = v_p.application_id;
+  if v_app ->> 'prep_track' = 'outside' or v_app ->> 'stage' is distinct from 'drafting' then
+    raise exception 'A budget changes only while the application is at drafting, on the platform.' using errcode = '22023';
+  end if;
+  select b.* into v_b from public.grant_budgets b where b.id = p_budget_id for update;
+  if not v_b.current or exists (select 1 from public.grant_budget_lines l where l.budget_id = v_b.id) then
+    raise exception 'This budget changed while its structure was being proposed.' using errcode = '40001';
+  end if;
+  if not exists (select 1 from public.grant_writing_runs r
+                 where r.id = p_run_id and r.workspace_id = v_b.workspace_id and r.proposal_id = v_p.id and r.workflow = 'budget' and r.outcome = 'ok')
+     or exists (select 1 from public.grant_budget_lines l where l.workspace_id = v_b.workspace_id and l.run_id = p_run_id) then
+    raise exception 'This is not an answered budget run of this proposal, or its lines are saved already.' using errcode = '22023';
+  end if;
+
+  -- the form: no amount or quantity of any kind, and every field as the answer schema has it
+  if jsonb_typeof(p_lines) is distinct from 'array' or jsonb_array_length(p_lines) not between 1 and 60
+     or exists (select 1 from jsonb_array_elements(p_lines) e
+                where case when jsonb_typeof(e) <> 'object' then true
+                           else array(select k from jsonb_object_keys(e) k order by k collate "C")
+                                  <> array['amountFrom', 'category', 'description', 'justification', 'links', 'period', 'quantityUnit']
+                                or jsonb_typeof(e -> 'category') <> 'string'
+                                or e ->> 'category' not in ('personnel', 'fringe', 'travel', 'equipment', 'supplies', 'contractual', 'construction',
+                                                            'other_direct', 'indirect')
+                                -- each cast only after its form is known (a case fixes the order the or chain leaves open)
+                                or case when jsonb_typeof(e -> 'period') = 'number' and (e ->> 'period') ~ '^[0-9]{1,2}$'
+                                        then (e ->> 'period')::int not between 1 and v_b.periods else true end
+                                or jsonb_typeof(e -> 'description') <> 'string' or char_length(btrim(e ->> 'description')) not between 1 and 300
+                                or case jsonb_typeof(e -> 'quantityUnit') when 'null' then false
+                                        when 'string' then char_length(btrim(e ->> 'quantityUnit')) not between 1 and 100 else true end
+                                or case jsonb_typeof(e -> 'justification') when 'null' then false
+                                        when 'string' then char_length(btrim(e ->> 'justification')) not between 1 and 1000 else true end
+                                or case when e -> 'amountFrom' = '"client_to_provide"' then false
+                                        when jsonb_typeof(e -> 'amountFrom') = 'object'
+                                        then array(select k from jsonb_object_keys(e -> 'amountFrom') k) <> array['factKey']
+                                             or jsonb_typeof(e #> '{amountFrom,factKey}') is distinct from 'string'
+                                        else true end
+                                or case when jsonb_typeof(e -> 'links') = 'array'
+                                        then jsonb_array_length(e -> 'links') > 10
+                                             or exists (select 1 from jsonb_array_elements(e -> 'links') k
+                                                        where case when jsonb_typeof(k) <> 'object' then true
+                                                                   else array(select x from jsonb_object_keys(k) x order by x collate "C") <> array['sectionId', 'sentenceId']
+                                                                        or jsonb_typeof(k -> 'sectionId') <> 'number' or jsonb_typeof(k -> 'sentenceId') <> 'number'
+                                                                        or (k ->> 'sectionId') !~ '^[0-9]{1,18}$' or (k ->> 'sentenceId') !~ '^[0-9]{1,15}$' end)
+                                        else true end
+                                -- a money amount in the words: the model writes none (checkProposal drops such a line first, with the same pattern,
+                                -- MONEY_IN_WORDS in prompt.ts)
+                                or concat_ws(' ', e ->> 'description', e ->> 'quantityUnit', e ->> 'justification')
+                                     ~* '[$€£][[:space:]]*[0-9]|[0-9][[:space:]]*(dollars|usd)([^[:alpha:]]|$)' end) then
+    raise exception 'These lines are not in the expected form.' using errcode = '22023';
+  end if;
+  perform private.grant_plan_refs_require(v_b.input_id, array(select e #>> '{amountFrom,factKey}' from jsonb_array_elements(p_lines) e
+                                                               where jsonb_typeof(e -> 'amountFrom') = 'object')); -- GR117
+  select k into v_key from (select e #>> '{amountFrom,factKey}' as k from jsonb_array_elements(p_lines) e where jsonb_typeof(e -> 'amountFrom') = 'object') x
+  where not exists (select 1 from public.grant_writer_refs r where r.input_id = v_b.input_id and r.ref_key = x.k and r.kind = 'fact')
+  limit 1;
+  if found then
+    raise exception 'An amount comes only from a confirmed client fact.' using errcode = '22023';
+  end if;
+  perform private.grant_writer_banned_refuse(array(select x from jsonb_array_elements(p_lines) e,
+                                                    unnest(array[e ->> 'description', e ->> 'quantityUnit', e ->> 'justification']) x
+                                                    where x is not null)); -- GR044
+
+  with proposed as (
+    select e.v, e.n, e.v #>> '{amountFrom,factKey}' as fact_key,
+           row_number() over (partition by e.v #>> '{amountFrom,factKey}' order by e.n) as nth
+    from jsonb_array_elements(p_lines) with ordinality e (v, n)
+  ),
+  -- the cents a line takes from its fact: a matching_funds fact of the input's packet with a whole value a unit cost can hold, first line
+  -- only; review M3: the cast only once the value's form is known, so any other value is not copied rather than failing the save
+  priced as (
+    select x.*, (select case when jsonb_typeof(f -> 'value') = 'number' and (f ->> 'value') ~ '^[0-9]{1,10}$'
+                             then case when (f ->> 'value')::bigint <= 1000000000 then (f ->> 'value')::bigint end end
+                 from public.grant_writer_inputs i, jsonb_array_elements(coalesce(i.packet #> '{packet,client,facts}', '[]')) f
+                 where i.id = v_b.input_id and x.nth = 1 and 'fact:' || (f ->> 'id') = x.fact_key and f ->> 'fieldKey' = 'matching_funds'
+                 limit 1) as cents
+    from proposed x
+  ),
+  saved as (
+    insert into public.grant_budget_lines (client_id, workspace_id, budget_id, position, period, category, description, quantity_unit, quantity_hundredths,
+                                           unit_cost_cents, funding_source, basis_kind, basis_ref_key, justification, author_kind, run_id, created_by, ai_derived)
+    select v_b.client_id, v_b.workspace_id, v_b.id, x.n, (x.v ->> 'period')::int, x.v ->> 'category', btrim(x.v ->> 'description'),
+           nullif(btrim(x.v ->> 'quantityUnit'), ''),
+           case when x.cents is not null then 100 end,
+           x.cents,
+           case when x.cents is not null then 'cost_share' else 'request' end,
+           case when x.cents is not null then 'fact' else 'client_to_provide' end,
+           case when x.cents is not null then x.fact_key end,
+           nullif(btrim(x.v ->> 'justification'), ''), 'model', p_run_id, v_b.proposal_requested_by, true
+    from priced x
+    order by x.n
+    returning id, position
+  )
+  insert into public.grant_budget_links (client_id, workspace_id, line_id, section_id, sentence_id)
+  select distinct v_b.client_id, v_b.workspace_id, s.id, (k ->> 'sectionId')::bigint, (k ->> 'sentenceId')::bigint
+  from saved s
+  join proposed x on x.n = s.position
+  cross join lateral jsonb_array_elements(x.v -> 'links') k
+  where exists (select 1 from public.grant_proposal_sections c join public.grant_section_versions v on v.id = c.current_version_id
+                where c.id = (k ->> 'sectionId')::bigint and c.proposal_id = v_p.id
+                  and exists (select 1 from jsonb_path_query(v.body, '$.paragraphs[*].sentences[*].id') i where i = k -> 'sentenceId'));
+  select count(*) into v_n from public.grant_budget_lines l where l.budget_id = v_b.id;
+
+  update public.grant_budgets b set proposal_requested_at = null, proposal_error = null where b.id = v_b.id;
+  perform private.grant_notify(v_b.client_id, array[v_b.proposal_requested_by],
+    'A budget structure is ready. Fill in the amounts marked for the client.',
+    '/clients/' || v_b.client_id || '/grants/applications/' || v_p.application_id || '/writing/budget',
+    'grant_budget_proposal:' || v_b.id);
+  return v_n;
+end;
+$$;
+revoke execute on function public.grant_budget_proposal_save(bigint, jsonb, bigint) from public, anon, authenticated;
+grant execute on function public.grant_budget_proposal_save(bigint, jsonb, bigint) to service_role;
 
 -- ---------------------------------------------------------------- what a sign-off is bound to, and the points
 
@@ -331,8 +482,10 @@ end;
 $$;
 
 -- internal_review -> client_review (spec §16.1), but the stored package (the move's): live data (GR102, first, whatever else holds);
--- everything grant_writer_ready_check asks; the funder's AI rule still allows every AI-derived current version (GR114, the gate asked
--- again, T10-c; detail the sections); the newest review round finished over the current versions (GR109); no open critical finding in it
+-- everything grant_writer_ready_check asks; the funder's AI rule still allows every AI-derived current version and every AI-derived line of
+-- the current budget (GR114, the gate asked again, T10-c, fix round 1 T23-b; detail section:<id> and line:<id>; a rule not recorded keeps
+-- the gate's own GR046, M4); the rule and its disclosure wording are the ones the research froze (GR101 hint ai_rule, fix round 1 T23-c:
+-- the client's list prints them); the newest review round finished over the current versions (GR109); no open critical finding in it
 -- (GR110 hint critical) and every human_judgement finding resolved (GR110 hint human_judgement); every point covered by a counting
 -- professional_reviewed or professional_waived (GR112, detail the points); every "Check by hand" item by a counting hand_checks_done
 -- (GR119, detail the items).
@@ -341,7 +494,8 @@ language plpgsql set search_path = ''
 as $$
 declare
   v_r public.grant_reviews;
-  v_ids bigint[];
+  v_text text[];
+  v_now record;
   v_missing text[];
 begin
   if p_p.data_origin <> 'live'
@@ -352,15 +506,27 @@ begin
   end if;
   perform private.grant_writer_ready_check(p_p);
 
-  v_ids := array(select s.id from public.grant_proposal_sections s join public.grant_section_versions v on v.id = s.current_version_id
-                 where s.proposal_id = p_p.id and v.ai_derived order by s.position, s.id);
-  if cardinality(v_ids) > 0 then
+  v_text := array(select 'section:' || s.id from public.grant_proposal_sections s join public.grant_section_versions v on v.id = s.current_version_id
+                  where s.proposal_id = p_p.id and v.ai_derived order by s.position, s.id)
+         || array(select 'line:' || l.id from public.grant_budget_lines l join public.grant_budgets b on b.id = l.budget_id
+                  where b.proposal_id = p_p.id and b.current and l.ai_derived order by l.position, l.id);
+  if cardinality(v_text) > 0 then
     begin
       perform private.grant_ai_drafting_require(p_p.application_id);
-    exception when sqlstate 'GR043' or sqlstate 'GR046' then
-      raise exception 'This funder''s rule does not allow AI-written text. Rewrite the marked sections by hand.'
-        using errcode = 'GR114', detail = array_to_string(v_ids, ',');
+    exception
+      when sqlstate 'GR043' then
+        raise exception 'This funder''s rule does not allow AI-written text. Rewrite the marked sections by hand.'
+          using errcode = 'GR114', detail = array_to_string(v_text, ',');
+      when sqlstate 'GR046' then
+        raise exception 'This funder''s rule on AI-written text has not been recorded. Find it in the funder''s documents and record it before drafting sections.'
+          using errcode = 'GR046', detail = array_to_string(v_text, ',');
     end;
+  end if;
+  select s.rule, (select r.disclosure_text from public.grant_ai_use_rules r where r.id = s.rule_id) as disclosure into v_now
+  from public.grant_ai_drafting_scope(p_p.application_id) s;
+  if exists (select 1 from public.grant_writer_inputs i where i.id = p_p.input_id
+             and (i.packet #>> '{packet,aiUse,rule}' is distinct from v_now.rule or i.packet #>> '{packet,aiUse,disclosureText}' is distinct from v_now.disclosure)) then
+    raise exception 'The research changed since this text was written. Take the new research before going on.' using errcode = 'GR101', hint = 'ai_rule';
   end if;
 
   select r.* into v_r from public.grant_reviews r where r.proposal_id = p_p.id order by r.round_no desc limit 1;
@@ -420,7 +586,12 @@ revoke execute on function private.grant_writer_ready_check(public.grant_proposa
 -- outside, target (anything but drafting, internal_review or client_review: ready_to_submit and later are Phase 5's), not_writing (an
 -- application at no stage of Phase 4's), stage (no such move from its stage), no_proposal, note, note_long, note_sensitive; then the codes
 -- of the guards. Audited (grant_writing.release for the release, grant_writing.stage_move for the rest).
-create or replace function public.grant_writing_stage_move(p_application_id bigint, p_to_stage text, p_note text) returns void
+-- Fix round 1 (ruling T23-a): the release names the package it just made (p_export_id), and the move takes only that one: a client package
+-- of this proposal, stored, not taken by a release yet (GR111 hint package_used), the newest such package not yet taken (hint
+-- package_other, also for none named), made by the caller within the last 15 minutes (hint package_old), and of the current text (GR111),
+-- then marks it consumed. So a package left over from a refused move is never released later around releaseToClient's own checks.
+drop function public.grant_writing_stage_move(bigint, text, text);
+create function public.grant_writing_stage_move(p_application_id bigint, p_to_stage text, p_note text, p_export_id bigint default null) returns void
 language plpgsql security definer set search_path = ''
 as $$
 declare
@@ -430,6 +601,7 @@ declare
   v_title text;
   v_writing text;
   v_export bigint;
+  v_e public.grant_exports;
   v_b record;
   v_name text;
   v_role text;
@@ -474,12 +646,24 @@ begin
       raise exception 'Only an owner or admin can do this.' using errcode = 'GR113';
     end if;
     perform private.grant_writer_release_check(v_p);
-    select e.id into v_export from public.grant_exports e
-    where e.proposal_id = v_p.id and e.purpose = 'client_package' and e.grant_document_id is not null and private.grant_writer_package_current(v_p, e.manifest)
-    order by e.id desc limit 1;
-    if not found then
+    select e.* into v_e from public.grant_exports e
+    where e.id = p_export_id and e.proposal_id = v_p.id and e.purpose = 'client_package' and e.grant_document_id is not null
+    for update;
+    if found and v_e.consumed_at is not null then
+      raise exception 'This client package was released already.' using errcode = 'GR111', hint = 'package_used';
+    end if;
+    if not found or exists (select 1 from public.grant_exports x where x.proposal_id = v_p.id and x.purpose = 'client_package' and x.consumed_at is null
+                                                                    and x.id > v_e.id) then
+      raise exception 'This is not the client package this release made.' using errcode = 'GR111', hint = 'package_other';
+    end if;
+    if v_e.created_by is distinct from v_me or v_e.created_at < now() - interval '15 minutes' then
+      raise exception 'This client package was made more than 15 minutes ago, or by someone else.' using errcode = 'GR111', hint = 'package_old';
+    end if;
+    if not private.grant_writer_package_current(v_p, v_e.manifest) then
       raise exception 'Build the client package from the current text, and let it pass every check, before releasing it to the client.' using errcode = 'GR111';
     end if;
+    v_export := v_e.id;
+    update public.grant_exports e set consumed_at = now() where e.id = v_e.id;
   elsif p_to_stage = 'internal_review' then
     perform private.grant_writer_ready_check(v_p);
   end if;
@@ -525,8 +709,8 @@ begin
     'grant_application', v_app.id::text, jsonb_build_object('stage', v_app.stage), jsonb_build_object('stage', p_to_stage, 'note', v_note), v_me);
 end;
 $$;
-revoke execute on function public.grant_writing_stage_move(bigint, text, text) from public, anon, service_role;
-grant execute on function public.grant_writing_stage_move(bigint, text, text) to authenticated;
+revoke execute on function public.grant_writing_stage_move(bigint, text, text, bigint) from public, anon, service_role;
+grant execute on function public.grant_writing_stage_move(bigint, text, text, bigint) to authenticated;
 
 -- ---------------------------------------------------------------- making an export (T22-a)
 
