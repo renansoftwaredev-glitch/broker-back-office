@@ -780,3 +780,39 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - L1 is pending owner approval (estimate above: at most about $13.75, likely $3-5).
   - The milestone review (gate-3b-review.md) is ready with fixes, all fixed in 28a, 28b and 28c.
 - Task 28: complete (gate; fixes in 28a, 28b, 28c)
+- Task 29: BASE fe1296ab; implementer aa4c2b66ba07d9fa6 (opus), with task-29-carries.md. Milestone 3C begins.
+- Task 29 implementer: 37e3e19c (DONE_WITH_CONCERNS).
+  - Tests: briefs pgTAP 87/87 (RED first; 7 mutants killed); full test:db 285 files, 14,998 tests PASS; unit 12,220 pass, 3 fail (2 P5 baselines, plus a guard-test timeout with test:db beside it, which passes alone); typecheck and lint clean.
+  - Concerns put to the reviewer, with proposed rulings:
+    - `needed_fact_key` is limited to ELIGIBILITY_KEYS; proposed: the full `grant_facts` field key list.
+    - GR033's words fit poorly; proposed: a new code GR050, "Approve this grant's funder research before building a strategy brief."
+    - A requirement reference needs an approved rule; proposed: `missing_evidence` may cite a pending rule, `official_requirement` may not.
+    - A removed claim's dependents stay; proposed: they are hidden or removed along the `builds_on` chain.
+    - `research_run_id` is a plain key; proposed: a key composite with client_id.
+- Task 29 review (opus): spec ❌ (I-1); quality needs fixes. 2 Important, 10 Minor (task-29-review.md).
+- Ruling T29-a, fix round 1 (the reviewer's concern rulings are adopted):
+  - I-1: `grant_claim_valid` checks an `official_requirement`'s section quote against the section with `grant_quote_clean`, the 30-character and 4-word minimum, `grant_ai_quote_in` and `grant_claim_numbers_in`, as `grant_profile_item_add` does.
+  - I-2: `grant_brief_fail(p_brief_id, p_code)` and a `fail_code` column move a building brief to `failed`, with its notice and pgTAP. `grant_brief_request` then starts a new brief.
+  - (a) `needed_fact_key` takes all `grant_facts` keys, equal to `FACT_CATALOGUE` by the parity test.
+  - (b) New GR050, "Approve this grant's funder research before building a strategy brief.", in CODE_MESSAGES, the error-codes test, spec §4.9 and global-constraints.
+  - (c) Pending rules stay closed: a requirement reference must be approved for the current version (spec §4.7). Code cites a pending finding's rule only through the finding; the plan's Task 35 line is amended.
+  - (d) Removing a claim removes every claim that cites it, directly or through a chain, with a fixed note and audit.
+  - (e) `(workspace_id, research_run_id)` points to `grant_research_runs (workspace_id, id)` through a named unique key, and `grant_research_runs.brief_id` is bound the same way.
+  - Also M-5: the needed_* fields only on `missing_evidence`.
+  - Also M-3: a live grant with simulated research gets GR050-family words. Decide in the round whether GR050 fits ("Approve this grant's funder research…") or whether it needs its own sentence. The default is the sentence "This grant's funder research is test data. Build briefs from live research only."
+- Carry to Task 34/35:
+  - M-9: carried-forward items are cited as `profile_item`, never as a direct `section`.
+  - M-1: a `verified_fact` rests on a finding of the current check, with a known outcome.
+  - M-2: `usableFacts` drops superseded facts.
+  - Parked: M-4, M-6, M-7, M-8 and M-10, for the final review.
+- Task 29 fix round 1: 3d6d5c6d (DONE). Briefs pgTAP 106/106 (RED first; 5 mutants killed); test:db 285 files, 15,017 tests PASS; unit 12,223 pass (2 P5 baselines); typecheck and lint clean. GR050 and GR051 were checked free, then added to CODE_MESSAGES, the spec and global-constraints. The fail notices follow §15.1: owners and admins are told too when the limit is reached.
+- Task 29 re-review (opus): all findings addressed; no new Critical or Important. Chained removal (d) removes exactly the claims that would fail. 5 Minors.
+- Ruling T29-b:
+  - N-1: fix round 2 adds `check (brief_id is null or workflow = 'strategy_brief')` on `grant_research_runs`, with pgTAP.
+  - N-2: fix round 2 tells owners and admins about every brief failure (`save_refused`, `job_failed`, `inputs_changed`, `cap_reached`), as spec §15.1 says ("on failure or cap").
+  - N-5: the controller fixes the docs. The plan's Task 29 line names GR050 and GR051, the Task 35 line names `grant_brief_fail`, and spec §4.7 lists `fail_code`.
+  - Carries:
+    - N-3 to Task 37: a staff claim that cites a requirement or a profile item is checked for numbers against that item's quote or the requirement's text.
+    - N-4 to Task 34: `checkBrief` drops a section quote under the 30-character, 4-word minimum before the save, so one short quote never refuses the whole save.
+- Task 29 fix round 2: 7198bc8b (DONE). 3 new pgTAP tests, RED first; briefs 109/109; test:db 285 files, 15,020 tests PASS; typecheck and lint clean. Controller re-review: 2920 adds `grant_research_runs_brief_check`, and re-creates `grant_brief_fail` with the wider audience, the same definer, `search_path ''`, revoke and grant. Addressed.
+- Task 29: complete (37e3e19c, 3d6d5c6d, 7198bc8b)
