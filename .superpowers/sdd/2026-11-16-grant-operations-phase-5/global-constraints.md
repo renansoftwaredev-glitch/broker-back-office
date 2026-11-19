@@ -64,3 +64,11 @@ The five inputs most likely to bite a person using this, each with its test in t
 - PF-3: client approval of a version not `internal_approved` raises GR518 ("Approve this version inside the agency first.").
 - PF-4: the "client approval waiting" reminder belongs to Task 7 (it re-creates `grant_ops_daily` with full body).
 - P5-8: only a full e2e run takes the machine lock; integration never runs beside another worktree's e2e run.
+- T1-a: readers (reminders, snapshot, board) treat a lead who is not in `private.grant_ops_reachable_users(workspace)` as no lead; an assignee must be in it (GR501).
+- T2-b: `private.grant_ops_deadline(p_application_id)` (migration 20261125000210) is the only source of "the funder's deadline" for every Phase 5 function: approved current-version review first, then `close_at`, then the close date.
+- T3-a: client document requests go through `public.grant_package_request(p_application_id, p_item_ids bigint[], p_expires_at, p_due_at) returns bigint` (creates the document link in SQL); the action issues the token with `issueDocumentLink`.
+- T3-b: checklist status takes dates: SQL `private.grant_package_item_status(i, p_deadline date, p_today date)`, TS `checklistStatus(item, deadline: string | null, today: string)`, `checklistCounts(items, deadline, today)`; callers pass `deadline_date` from `private.grant_ops_deadline` and today in the deadline's zone (America/New_York when none).
+- Every task runs the full unit suite (`npm test`) once before committing; known baselines may fail (demo-safety 2, sam-listings load timeout).
+- T5-a: deadline days are calendar days in the deadline's zone (America/New_York when none); `deadlineThreshold(closeAt, tz, now)`.
+- T5-b: pgTAP fixtures compute dates from `now()` and pass `p_now` relative to them; no file depends on a fixed calendar date.
+- P5-11: pgTAP runs need a stack without the e2e seed rows (the demo agency's protected grant documents abort the guard deletes). Order: `npx supabase db reset` → `npm run test:db` → `npm run demo:seed`, `npm run seed:grants`, `npm run seed:grants-ops` → e2e.
