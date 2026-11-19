@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(106);
+select plan(109);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -536,6 +536,9 @@ select is((select array[b.status, b.fail_code] from grant_strategy_briefs b wher
 select is((select text from notifications where engine_key = 'grant_brief_failed:' || (select failed from fb) || ':55555555-5555-5555-5555-555555555555'),
   'The strategy brief for A test grant could not be built: its facts or research changed while it was being built. Ask for it again.',
   'its requester is told, with the next step');
+-- fix round 2 (ruling T29-b, N-2): the owners and admins hear of every failure, not only the AI limit (spec §15.1)
+select is((select array_agg(n.user_id::text order by n.user_id) from notifications n where n.engine_key like 'grant_brief_failed:' || (select failed from fb) || ':%'),
+  array['22222222-2222-2222-2222-222222222222', '55555555-5555-5555-5555-555555555555'], 'fix round 2 (N-2): a failure on changed inputs reaches the owners and admins as well as the requester');
 set local role authenticated;
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select lives_ok($$select grant_brief_request(pg_temp.app('K1', 'b-fix'))$$, 'asking again after a failure');
@@ -551,6 +554,29 @@ select is((select array_agg(n.user_id::text || ' ' || n.text order by n.user_id)
   array['22222222-2222-2222-2222-222222222222 The strategy brief for A test grant could not be built. This client account has reached its monthly AI limit. An owner or admin can raise it in Settings.',
         '55555555-5555-5555-5555-555555555555 The strategy brief for A test grant could not be built. This client account has reached its monthly AI limit. An owner or admin can raise it in Settings.'],
   'over the AI limit the owners and admins are told as well as the requester');
+-- fix round 2 (N-2): versions 3 and 4 fail as system faults the requester cannot fix by asking again
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select grant_brief_request(pg_temp.app('K1', 'b-fix'));
+reset role;
+set local role service_role;
+select pg_temp.as_service();
+select grant_brief_fail(pg_temp.brief('K1', 'b-fix'), 'job_failed');
+reset role;
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select grant_brief_request(pg_temp.app('K1', 'b-fix'));
+reset role;
+set local role service_role;
+select pg_temp.as_service();
+select grant_brief_fail(pg_temp.brief('K1', 'b-fix'), 'save_refused');
+reset role;
+select is(
+  (select array_agg(b.fail_code || ' ' || (select array_agg(n.user_id::text order by n.user_id) from notifications n
+                                           where n.engine_key like 'grant_brief_failed:' || b.id || ':%')::text order by b.version)
+   from grant_strategy_briefs b where b.application_id = pg_temp.app('K1', 'b-fix') and b.version in (3, 4)),
+  array['job_failed {22222222-2222-2222-2222-222222222222,55555555-5555-5555-5555-555555555555}', 'save_refused {22222222-2222-2222-2222-222222222222,55555555-5555-5555-5555-555555555555}'],
+  'fix round 2 (N-2): a failed job and a refused save reach the owners and admins as well as the requester');
 
 -- ---------------------------------------------------------------- references: one target, each a real one (spec §4.7)
 
@@ -683,6 +709,9 @@ select throws_ok(format($$select grant_research_run_add(%L)$$, jsonb_build_objec
 select ok(grant_research_run_add(jsonb_build_object('client_id', (select id from clients where name = 'FA'), 'workspace_id', pg_temp.ws('K1'),
   'workflow', 'strategy_brief', 'step', 'brief', 'prompt_version', 'brief-1', 'outcome', 'ok', 'cost_microcents', 0, 'brief_id', (select first from rb))) is not null,
   'a run of the brief''s own workspace names it');
+select throws_ok(format($$select grant_research_run_add(%L)$$, jsonb_build_object('client_id', (select id from clients where name = 'FA'),
+  'workflow', 'source_extract', 'step', 'extract', 'prompt_version', 'extract-2', 'outcome', 'ok', 'cost_microcents', 0, 'brief_id', (select first from rb))),
+  '23514', null, 'fix round 2 (ruling T29-b, N-1): only a strategy-brief run names a brief (a public step''s run has no workspace for the key to check)');
 reset role;
 create temp table runs as
   select public.grant_research_run_add(jsonb_build_object('client_id', (select id from clients where name = 'FA'), 'workspace_id', pg_temp.ws('K2'),
