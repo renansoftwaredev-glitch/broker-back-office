@@ -6,14 +6,20 @@ import "server-only";
 //    its copy is queued AWARD_WAIT_MS later (grant_job_requeue: one transaction, the job's tries kept): no pattern is computed over half a
 //    set, no version written.
 //  * One assembly of a grant at a time (grant_infer_begin): while another has begun, the job ends with assembly_running and its copy waits
-//    BEGIN_WAIT_MS. A final or refresh that begins gives up its dedupe key, so one asked for while it runs is a job of its own, after it.
+//    BEGIN_WAIT_MS. Ruling G3B-d: a final also waits (documents_reading, READING_WAIT_MS) while an extract or support job of the grant is
+//    still queued or running, so with several documents read at once only the last final writes. A final or refresh that begins gives up its dedupe key, so one asked for while it runs is a job of its own, after it.
 //  * The published items are every section's stored answers, read through Task 23's helpers (carry 1) and sectionResult, of the grant's own
 //    documents and its funder chain's reviewed ones (T24-c). A funder document counts once its current version is wholly read for the grant;
 //    until then the version the grant read of it stands, and the new one is NOT_READ_YET (T24-d). A grant with no section read writes nothing.
+//  * Task 28a (G3B-a I-2): once the grant has a ready version, a batch's assembly (not final, not a refresh) writes nothing, so a re-read
+//    keeps or replaces the approved version in one step, at its final assembly. The first build still writes after each batch ("6 of 8").
+//  * Task 28a (G3B-a I-3): a statement read again whose part, quote and value are those of one of the current version keeps that one's
+//    sentence (keepWording), so the model rewording it voids no approval.
 //  * Patterns are computed at the first build and again only on a refresh (spec §8.3.5, T24-b): any other assembly keeps the current
-//    version's patterns, with or without its analysis (N-3). The analysis is computed until the current version's analysis step has run
-//    (prompt_versions.infer), and on refresh: true; otherwise it is carried forward unchanged. So an award sync or a new prompt version alone
-//    never voids an approval or makes a call nobody asked for.
+//    version's patterns, with or without its analysis (N-3); the save records the award records a computation read (patterns_computed,
+//    Task 28a). The analysis is computed until the current version's analysis step has run (prompt_versions.infer), and on refresh: true;
+//    otherwise it is carried forward unchanged. So an award sync or a new prompt version alone never voids an approval or makes a call nobody
+//    asked for.
 //  * When computed, the analysis is one grant_infer call over the published items and patterns, cached under their hashes (spec §6.6). A
 //    cached answer is used at no cost and whatever the limit (carry 7). Only a final or refresh job calls the model, in extract_section's
 //    order: the month's limit with the call's most, the no_time guard, the call, ai_usage_add, the run, then the answer cached. At the limit:
@@ -28,7 +34,7 @@ import { scopedDb } from "@/lib/sync/scoped-db";
 import { type ComputedPattern, computePatterns, type PatternValue } from "../awards/patterns";
 import { cacheKey, canonicalJson } from "../research/cache-key";
 import { GATING_PARTS, type InferItem, inferAnswerSchema } from "../research/claims";
-import { analysisRefs, assembleProfile, checkAnalysis, mergeDuplicates } from "../research/profile";
+import { analysisRefs, assembleProfile, checkAnalysis, keepWording, mergeDuplicates } from "../research/profile";
 import * as EXTRACT from "../research/prompts/extract";
 import * as INFER from "../research/prompts/infer";
 import * as SUPPORT from "../research/prompts/support";
@@ -40,6 +46,7 @@ import { type Admin, type GrantJobHandler, JobError } from "./queue";
 
 export const AWARD_WAIT_MS = 5 * 60_000; // [A] how long an assembly waits before it looks at the award sync again
 export const BEGIN_WAIT_MS = 60_000; // [A] how long an assembly waits for another assembly of the grant
+export const READING_WAIT_MS = 60_000; // [A] how long a final assembly waits for the grant's sections still being read (G3B-d)
 const BLIND_MAX = 3; // T7-j, as extract_section: a call with no answer is retried at most twice
 type InferOutput = { items: InferItem[] };
 
@@ -66,6 +73,17 @@ async function awardsSyncing(admin: Admin, listings: readonly string[]): Promise
     .in("payload->>listing", pending).limit(1);
   if (syncError) throw dbError("read a grant's award sync", syncError);
   return (syncing ?? []).length > 0;
+}
+
+/**
+ * Ruling G3B-d: whether a section of a document read for this grant (its own, or its funder's read for it) still waits to be read or checked:
+ * an extract or support job queued or running for the grant. A job that failed has ended, so no chain holds a final for ever.
+ */
+async function stillReading(admin: Admin, opportunityId: number): Promise<boolean> {
+  const { data, error } = await admin.from("grant_jobs").select("id").eq("kind", "extract_section").in("status", ["queued", "running"])
+    .eq("payload->>opportunity_id", String(opportunityId)).limit(1);
+  if (error) throw dbError("read the grant's sections being read", error);
+  return (data ?? []).length > 0;
 }
 
 /**
@@ -159,6 +177,7 @@ async function readDocuments(admin: Admin, grant: { id: number; owner_agency_id:
     out.read += read;
     if (read > 0) out.versions.push({ id: ctx.version.id, text_hash: ctx.version.text_hash, title: ctx.doc.title, live: ctx.origin === "live" });
   }
+  out.extracted = keepWording(out.extracted, current?.rows ?? []); // G3B-a I-3: an unchanged statement keeps its approved sentence
   return out;
 }
 
@@ -265,11 +284,15 @@ export const inferProfile: GrantJobHandler = async (job, { admin, deadline }) =>
     if (error) throw dbError("queue an assembly again", error);
   };
   if (await awardsSyncing(admin, grant.assistance_listings)) return await requeue("awards_pending", AWARD_WAIT_MS);
+  // G3B-d: a final waits while another document of the grant is still being read, keeping its dedupe key, so that document's own final joins
+  // it and only the last one writes: two documents re-read at once give one version
+  if (p.final && (await stillReading(admin, grant.id))) return await requeue("documents_reading", READING_WAIT_MS);
   const { data: begun, error: beginError } = await admin.rpc("grant_infer_begin", { p_id: job.id });
   if (beginError) throw dbError("begin an assembly", beginError);
   if (!begun) return await requeue("assembly_running", BEGIN_WAIT_MS);
 
   const current = await currentVersion(admin, grant.id);
+  if (current && !p.final && !p.refresh) return; // G3B-a I-2: a re-read writes one version, at its final assembly
   const docs = await readDocuments(admin, grant, current);
   if (docs.read === 0) return; // nothing read yet: no statement can be written
   // T24-b, N-3: patterns are computed at the first build and on a refresh; any other assembly keeps the current version's, apart from its
@@ -398,7 +421,7 @@ export const inferProfile: GrantJobHandler = async (job, { admin, deadline }) =>
       prompt_versions: { extract: EXTRACT.PROMPT_VERSION, support: SUPPORT.PROMPT_VERSION, ...(inferVersion ? { infer: inferVersion } : {}) },
       sections_read: docs.read, sections_total: docs.total, as_of: asOf, published_count: built.published_count, inferred_count: built.inferred_count,
       dropped_unsupported: docs.dropped_unsupported + analysis.dropped, dropped_unclear: docs.unclear.length, unclear_items: docs.unclear,
-      client_id: clientId, requested_by: p.requested_by,
+      patterns_computed: !keepPatterns, client_id: clientId, requested_by: p.requested_by,
     } as unknown as Json,
   });
   if (saveError) throw dbError("save a grant's research", saveError);

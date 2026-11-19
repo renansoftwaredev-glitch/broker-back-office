@@ -630,6 +630,7 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/infer-profile.ts: from grant_funder_profiles", // Task 26 carry 5: the grant's versions, for the build a carried analysis came from
   "src/lib/grants/jobs/infer-profile.ts: from grant_jobs", // a listing's award sync still queued or running (awardsSyncing)
   "src/lib/grants/jobs/infer-profile.ts: from grant_jobs", // the job's own row: when it was queued (queuedAt)
+  "src/lib/grants/jobs/infer-profile.ts: from grant_jobs", // ruling G3B-d: the grant's extract and support jobs still queued or running, which a final waits for (stillReading)
   "src/lib/grants/jobs/infer-profile.ts: from grant_knowledge_items", // the grant's own documents and their current versions (researchVersions)
   "src/lib/grants/jobs/infer-profile.ts: from grant_knowledge_items", // its funder chain's reviewed documents (researchVersions, T24-c)
   "src/lib/grants/jobs/infer-profile.ts: from grant_knowledge_sections", // fix round 2 (T24-d): the sections of a funder document's version this grant read (keepRead)
@@ -652,6 +653,7 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/infer-profile.ts: handed to readDocuments",
   "src/lib/grants/jobs/infer-profile.ts: handed to researchVersions", // readDocuments
   "src/lib/grants/jobs/infer-profile.ts: handed to sectionOutputs",
+  "src/lib/grants/jobs/infer-profile.ts: handed to stillReading", // ruling G3B-d: its one read is pinned above
   "src/lib/grants/jobs/infer-profile.ts: handed to versionContext",
   "src/lib/grants/jobs/infer-profile.ts: rpc grant_funder_chain", // the funder and every funder above it (researchVersions)
   "src/lib/grants/jobs/infer-profile.ts: rpc grant_funder_of",

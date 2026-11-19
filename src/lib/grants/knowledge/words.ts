@@ -3,6 +3,7 @@
 // failed (the codes fetchOfficial in fetch.ts returns with status failed or too_large) reads "Could not re-check on <date>" once a version
 // exists and "Could not fetch on <date>" before one does (fix round 1, M-5); blocked_terms, save_failed and the parse codes of
 // fetch-official-document.ts have their own words.
+import { type LicenceFields, licenceAllows, neverFetched } from "./licence";
 
 export const LICENCE_WORDS: Readonly<Record<string, { label: string; tip: string }>> = {
   public_domain_us_gov: {
@@ -146,6 +147,27 @@ export function fetchReason(code: string): string {
   if (isFetchFailure(code)) return named?.[1] ?? (/^http_5\d\d$/.test(code) ? "the site had a server error" : `the site answered ${code.slice(5)}`);
   if (named) return named[1].replace(/^Not fetched: /, "").replace(/^./, (c) => c.toLowerCase());
   return UNREADABLE.test(code) ? "the file could not be read" : code;
+}
+
+/**
+ * Task 28a (T26 N-4): why a document's current version can never be read for research, for "Cannot be read: <reason>" on the Funder research
+ * page, or null when it can be (or is still being fetched). The same tests as the worker's versionContext: a licence that allows linking only,
+ * one that allows storing but not reading for research, one ended or withdrawn; then the version's own text status.
+ */
+export function cannotReadReason(
+  item: LicenceFields & { doc_type: string | null },
+  version: { text_status: string; text_stored: boolean },
+  today: string,
+): string | null {
+  if (item.licence_status === "excluded") return "it is excluded from research";
+  if (neverFetched(item.licence_status, item.doc_type, item.licence_scope)) return "its licence lets us link to it only";
+  if (!licenceAllows(item, "model_processing", today)) {
+    return licenceAllows(item, "store", today) ? "its licence lets us store it but not read it for research" : "its licence or permission has ended";
+  }
+  if (version.text_status === "no_text") return "no readable text was found in it";
+  if (version.text_status === "too_large") return "it is longer than 400 pages or 1,500,000 characters";
+  if (version.text_status === "failed") return "the file could not be read";
+  return null;
 }
 
 /**

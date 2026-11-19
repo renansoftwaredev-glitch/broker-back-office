@@ -118,6 +118,13 @@ const handlers = { extract_section: held, infer_profile: counted, fetch_official
 const work = async () => {
   for (let i = 0; i < 40; i++) if ((await runGrantWorker({ admin, handlers })).processed === 0) return;
 };
+// ruling G3B-d: a final that found another document of the grant still being read waits READING_WAIT_MS; its copy is made due at once
+const settle = async (opportunityId: number) => {
+  for (let i = 0; i < 4; i++) {
+    await work();
+    superuserExec(`update public.grant_jobs set run_after = now() where client_id = ${clientId} and status = 'queued' and kind = 'infer_profile' and payload ->> 'opportunity_id' = '${opportunityId}'`);
+  }
+};
 const sha = (v: string) => createHash("sha256").update(v).digest("hex");
 const usage = (microcents: number) =>
   superuserExec(`insert into public.ai_usage (client_id, month, cost_microcents, calls) values (${clientId}, private.usage_month(${clientId}), ${microcents}, 1)
@@ -524,7 +531,7 @@ it("a funder document's new version counts only once read for the grant: the gra
   expect((await itemsOf(after.id)).some((i) => i.text.startsWith("Not found"))).toBe(false);
   // a person's "Research this funder" reads the new version, and it counts
   await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { opportunity_id: fundedId, requested_by: owner.id }, clientId, dedupeKey: `fetch_docs:${fundedId}` });
-  await work();
+  await settle(fundedId); // since Task 28a it reads the grant's own NOFO again too, so the guide's final waits for the NOFO's batch 1 (G3B-d)
   const read = await readyOf();
   expect(read.source_version_ids).toContain(newGuide);
   expect(read).toMatchObject({ sections_read: 9, sections_total: 9 });
@@ -609,6 +616,115 @@ it("a version that carries the analysis forward still counts the analysis the ch
   expect(after.version).toBe(built.version + 1);
   expect(inferCalls()).toBe(calls);
   expect(after).toMatchObject({ published_count: built.published_count + 1, inferred_count: 1, dropped_unsupported: 2 });
+});
+
+// ---------------------------------------------------------------- Task 28a (rulings G3B-a, G3B-b): one version per re-read, approved sentences kept
+let multiId = 0;
+let multiItem = 0;
+const multiReady = async () => (await profiles(multiId)).find((p) => p.status === "ready")!;
+// the footer's date line on Section A (batch 0) and Section H (batch 1), so a footer-only change touches both batches
+const footed = (revised: string, tag = `multi${RUN}`) => nofo(tag).map((p) => (p.startsWith("Section A.") || p.startsWith("Section H.") ? `${p} Page footer: issued ${revised}.` : p));
+
+it("a footer-only change spread over two batches writes no version and keeps the approval: only the re-read's final assembly writes (G3B-a I-2)", async () => {
+  multiId = ok(await admin.rpc("grant_opportunity_upsert", {
+    p: {
+      source_key: "grants_gov", source_id: `t24-${RUN}-multi`, data_origin: "live", retrieved_from: "https://api.grants.gov", record_type: "opportunity", title: `Multi ${RUN}`,
+      official_url: `https://www.grants.gov/search-results-detail/t24-${RUN}-multi`, instruments: ["grant"], source_status: "posted", close_time_basis: "unknown", detail: true, attachments: [],
+    } as Json,
+  }), "write the grant")[0]!.id;
+  multiItem = await itemFor("multi-nofo.html", multiId);
+  expect(await batch(await saveVersion(multiItem, footed("May 1")), 0, multiId)).toBe("queued");
+  await work();
+  const first = await multiReady();
+  expect(first).toMatchObject({ sections_read: 8, sections_total: 8 });
+  ok(await owner.client.rpc("grant_profile_review_save", { p_profile_id: first.id, p: { licence_checked: true } as Json }), "save the review");
+  await owner.client.rpc("grant_profile_review_approve", { p_profile_id: first.id }).then((r) => expect(r.error).toBeNull());
+  const before = await profiles(multiId);
+
+  const calls = record.calls.length;
+  const v = await saveVersion(multiItem, footed("June 1"));
+  expect(await batch(v, 0, multiId)).toBe("queued");
+  await work();
+  expect(record.calls.slice(calls).map((c) => c.kind)).toEqual(["grant_extract", "grant_extract"]); // A in batch 0, H in batch 1
+  expect((await profiles(multiId)).map((p) => [p.id, p.version])).toEqual(before.map((p) => [p.id, p.version])); // no partial version, no new one
+  const after = await multiReady();
+  expect(after).toMatchObject({ id: first.id, sections_read: 8, sections_total: 8 });
+  expect(after.source_version_ids).toEqual([v]);
+  expect(await approved(after.id)).toBe(true);
+});
+
+it("a re-read where the model rewords an unchanged statement keeps the approved sentence, so the approval stands (G3B-a I-3, spec §8.3.5)", async () => {
+  const before = await multiReady();
+  const REWORDED = "The program pays for rural water systems in small towns.";
+  claude.reply = (body) => (/Section: Section A\./.test(contentOf(body))
+    ? message(body, { items: [{ part: "program_purpose", text: REWORDED, quote: PURPOSE, value_json: null }] })
+    : standard(body));
+  try {
+    expect(await batch(await saveVersion(multiItem, footed("July 1")), 0, multiId)).toBe("queued");
+    await work();
+  } finally {
+    claude.reply = standard;
+  }
+  const after = await multiReady();
+  expect(after).toMatchObject({ id: before.id, version: before.version });
+  expect((await itemsOf(after.id)).find((i) => i.part === "program_purpose")).toMatchObject({ text: PURPOSE, quote: PURPOSE });
+  expect(await approved(after.id)).toBe(true);
+});
+
+it("two own documents with footer-only changes, read at the same time, write no version and keep the approval: a final waits while another is read (G3B-d)", async () => {
+  const pair = ok(await admin.rpc("grant_opportunity_upsert", {
+    p: {
+      source_key: "grants_gov", source_id: `t24-${RUN}-pair`, data_origin: "live", retrieved_from: "https://api.grants.gov", record_type: "opportunity", title: `Pair ${RUN}`,
+      official_url: `https://www.grants.gov/search-results-detail/t24-${RUN}-pair`, instruments: ["grant"], source_status: "posted", close_time_basis: "unknown", detail: true, attachments: [],
+    } as Json,
+  }), "write the grant")[0]!.id;
+  const readyOf = async () => (await profiles(pair)).find((p) => p.status === "ready")!;
+  const finals = async () => (await jobsOf("infer_profile")).filter((j) => j.dedupe_key === `infer:${pair}:final`);
+  // a guide of four sections (one batch, its footer on Section A) and a NOFO of eight (two batches, its footer on Sections A and H)
+  const guide = (revised: string) => footed(revised, `guide${RUN}`).slice(0, 4);
+  const guideItem = await itemFor("pair-guide.html", pair);
+  const nofoItem = await itemFor("pair-nofo.html", pair);
+  expect(await batch(await saveVersion(guideItem, guide("May 1")), 0, pair)).toBe("queued");
+  expect(await batch(await saveVersion(nofoItem, footed("May 1", `pair${RUN}`)), 0, pair)).toBe("queued");
+  await settle(pair);
+  const first = await readyOf();
+  expect(first).toMatchObject({ sections_read: 12, sections_total: 12 });
+  ok(await owner.client.rpc("grant_profile_review_save", { p_profile_id: first.id, p: { licence_checked: true } as Json }), "save the review");
+  await owner.client.rpc("grant_profile_review_approve", { p_profile_id: first.id }).then((r) => expect(r.error).toBeNull());
+  const before = await profiles(pair);
+  const earlier = new Set((await finals()).map((j) => j.id));
+
+  // both footers change; the guide's final comes up while the NOFO's batch 1 is still to be read, so it waits instead of writing
+  const v1 = await saveVersion(guideItem, guide("June 1"));
+  const v2 = await saveVersion(nofoItem, footed("June 1", `pair${RUN}`));
+  expect(await batch(v1, 0, pair)).toBe("queued");
+  expect(await batch(v2, 0, pair)).toBe("queued");
+  await work();
+  const waited = (await finals()).filter((j) => !earlier.has(j.id));
+  expect(waited.map((j) => [j.status, j.last_error_code])).toEqual([["done", "documents_reading"], ["queued", null]]); // the NOFO's final joined the waiting copy
+  expect((await profiles(pair)).map((p) => [p.id, p.version])).toEqual(before.map((p) => [p.id, p.version]));
+  await settle(pair);
+  expect((await profiles(pair)).map((p) => [p.id, p.version])).toEqual(before.map((p) => [p.id, p.version])); // no partial version, no new one
+  const after = await readyOf();
+  expect(after).toMatchObject({ id: first.id, sections_read: 12, sections_total: 12 });
+  expect([...after.source_version_ids].sort((a, b) => a - b)).toEqual([v1, v2].sort((a, b) => a - b));
+  expect(await approved(after.id)).toBe(true);
+});
+
+it("Research this funder reads every readable document of the grant, one added outside the grant record too (T26 concern 2)", async () => {
+  const added = ok(await admin.rpc("grant_opportunity_upsert", {
+    p: {
+      source_key: "grants_gov", source_id: `t24-${RUN}-added`, data_origin: "live", retrieved_from: "https://api.grants.gov", record_type: "opportunity", title: `Added ${RUN}`,
+      official_url: `https://www.grants.gov/search-results-detail/t24-${RUN}-added`, instruments: ["grant"], source_status: "posted", close_time_basis: "unknown", detail: true, attachments: [],
+    } as Json,
+  }), "write the grant")[0]!.id;
+  // a program-scope document a member added on the Knowledge page: its address is in no field of the grant record, and nothing queued it
+  const version = await saveVersion(await itemFor("added-guide.html", added), nofo(`added${RUN}`));
+  await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { opportunity_id: added, requested_by: owner.id }, clientId, dedupeKey: `fetch_docs:${added}` });
+  await work();
+  const ready = (await profiles(added)).find((p) => p.status === "ready");
+  expect(ready).toMatchObject({ sections_read: 8, sections_total: 8 });
+  expect(ready!.source_version_ids).toEqual([version]);
 });
 
 it("no log line holds section text, a quote or model output", () => {

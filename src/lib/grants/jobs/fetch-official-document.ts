@@ -4,7 +4,8 @@ import "server-only";
 //    body's host is public domain, any other link only), each fetched by its own job (dedupe key fetch_doc:<item_id>). An address the
 //    knowledge tables would refuse has no item to record on: every other address is registered and queued first, then the registration
 //    fails once with bad_url (its job's code, and grant_job_failed tells owners and admins), never retried. Task 24 fix round 1 (T24-c):
-//    the grant's funder chain's reviewed documents are read for its research too, batch 0 each, paid by the client that asked.
+//    the grant's funder chain's reviewed documents are read for its research too, batch 0 each, paid by the client that asked; Task 28a: and
+//    so is each document of the grant's own that its record does not name (added on the Knowledge page).
 //  * { item_id }: the item's address fetched (fetchOfficial, conditional on the current version's ETag and Last-Modified only when that
 //    version was read and its stored text matches the licence: Task 8 fix round 1, I-1), read (PDF and DOCX through the parse worker with
 //    the official limits, HTML through sourceText), normalized and split, and saved as a version with its sections
@@ -141,6 +142,7 @@ async function registerDocuments(admin: Admin, opportunityId: number, clientId: 
   if (error) throw dbError("read a grant record", error);
   if (!grant) return;
   let skipped = 0;
+  const registered = new Set<number>(); // fetched by their own jobs, which start their batches
   for (const source of reviewSources(grant)) {
     const url = source.url === null ? null : officialUrl(source.url);
     if (!url) {
@@ -151,13 +153,16 @@ async function registerDocuments(admin: Admin, opportunityId: number, clientId: 
       p: { opportunity_id: opportunityId, source_url: url, title: source.name.slice(0, 1000), ...docsOrigin(url) } as Json,
     });
     if (autoError) throw dbError("register a grant document", autoError);
+    registered.add(itemId);
     const payload = requestedBy === null ? { item_id: itemId } : { item_id: itemId, requested_by: requestedBy };
     await enqueueGrantJob(admin, { kind: "fetch_official_document", payload, clientId, dedupeKey: `fetch_doc:${itemId}` });
   }
-  // T24-c: the funder chain's reviewed documents are read for this grant too (each one's own fetch is the schedule's, with no client to pay)
+  // T24-c: the funder chain's reviewed documents are read for this grant too (each one's own fetch is the schedule's, with no client to pay);
+  // Task 28a (T26 concern 2): so is every document of the grant's own that is not in its record (a program-scope one a member added), whose
+  // current version nothing else queues. A version the model may not read queues nothing (queueExtractBatch).
   if (clientId !== null) {
-    for (const { versionId, funderLevel } of await researchVersions(admin, { id: opportunityId, owner_agency_id: grant.owner_agency_id })) {
-      if (funderLevel) await queueExtractBatch(admin, { versionId, opportunityId, batch: 0, clientId, requestedBy });
+    for (const { itemId, versionId, funderLevel } of await researchVersions(admin, { id: opportunityId, owner_agency_id: grant.owner_agency_id })) {
+      if (funderLevel || !registered.has(itemId)) await queueExtractBatch(admin, { versionId, opportunityId, batch: 0, clientId, requestedBy });
     }
   }
   if (skipped > 0) {

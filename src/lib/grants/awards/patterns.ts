@@ -21,14 +21,17 @@ export type PatternValue = {
 export type ComputedPattern = { value: PatternValue; award_ids: number[]; text: string };
 
 /**
- * Task 26 fix round 1 (I-4, spec §8.3.5): whether Refresh analysis has anything new to compute. A version's patterns are computed over the
- * whole linked set, so it is offered when the award records linked now are not the set behind them (one linked or unlinked since); a re-read
- * of the same records (a new retrieval date) offers nothing. With no pattern in the version, only once the linked records are enough for one.
+ * Task 26 fix round 1 (I-4, spec §8.3.5): whether Refresh analysis has anything new to compute. It is offered when the award records linked
+ * now are not the set the version's patterns were computed over (`computedOver`, its pattern_award_ids: one linked or unlinked since); a
+ * re-read of the same records (a new retrieval date) offers nothing. Task 28a (T26 N-1): the set is recorded whether or not it gave a pattern,
+ * so a refresh that computed none (every row masked) is not offered again for the same set, and while both sets are too few for a pattern
+ * nothing is offered. A version from before the set was recorded (null): only once the linked records are enough for a pattern.
  */
-export function refreshOffered(linked: readonly number[], patternAwardIds: readonly (readonly number[])[]): boolean {
-  if (patternAwardIds.length === 0) return linked.length >= PATTERN_MIN_AWARDS;
-  const behind = new Set(patternAwardIds.flat());
-  return behind.size !== new Set(linked).size || linked.some((id) => !behind.has(id));
+export function refreshOffered(linked: readonly number[], computedOver: readonly number[] | null): boolean {
+  if (computedOver === null) return linked.length >= PATTERN_MIN_AWARDS;
+  const behind = new Set(computedOver);
+  const changed = behind.size !== new Set(linked).size || linked.some((id) => !behind.has(id));
+  return changed && Math.max(linked.length, behind.size) >= PATTERN_MIN_AWARDS;
 }
 
 // A count is a number of rows: never below 0, never above m (amount_range's numbers are cents and may be negative).

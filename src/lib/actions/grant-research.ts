@@ -224,19 +224,14 @@ function reviewFailure(error: { code?: string; message: string }, what: string):
 
 const reviewSchema = z.strictObject({ client_id: recordId(), profile_id: recordId(), licence_checked: z.boolean() });
 
-// "Save review" (spec §8.3 step 2): any member. The agency's removals so far (each with its note, made by Remove) are kept, so saving says the
-// review is done as it stands, with whether each source is the funder's own document. Saving again clears an approval.
-// shortcut: the removals are read, then sent back whole, so one another member makes between the two is dropped; save from SQL if two people review one grant at once
+// "Save review" (spec §8.3 step 2): any member. The agency's removals so far (each with its note, made by Remove) are kept by the database,
+// which merges them under its lock (Task 28a), so saving says the review is done as it stands, with whether each source is the funder's own
+// document, and never drops a removal another member made meanwhile. Saving again clears an approval.
 export async function saveProfileReview(input: z.input<typeof reviewSchema>): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(reviewSchema, input);
-    const agencyId = await clientAgency(supabase, data.client_id);
-    const { data: review, error: readError } = await supabase.from("grant_profile_reviews").select("removed_item_ids, removed_notes")
-      .eq("profile_id", data.profile_id).eq("owner_agency_id", agencyId).maybeSingle();
-    if (readError) throw dbFailure(readError, "read the review");
-    const notes = (review?.removed_notes ?? {}) as Record<string, string>;
-    const removed = (review?.removed_item_ids ?? []).map((id) => ({ item_id: id, note: notes[String(id)] ?? "" }));
-    const { data: id, error } = await supabase.rpc("grant_profile_review_save", { p_profile_id: data.profile_id, p: { removed, licence_checked: data.licence_checked } });
+    await clientAgency(supabase, data.client_id);
+    const { data: id, error } = await supabase.rpc("grant_profile_review_save", { p_profile_id: data.profile_id, p: { licence_checked: data.licence_checked } });
     if (error) reviewFailure(error, "save the review");
     refresh();
     return { ok: true, data: { id: id! } };

@@ -13,6 +13,7 @@ import type { FailedJobRow } from "./sources";
 import { type DocumentRecord, type LinkCandidate, offerable, type UnscannedPolicy } from "./documents";
 import type { FactRow } from "./facts";
 import { freshnessDays } from "./knowledge/licence";
+import { cannotReadReason } from "./knowledge/words";
 import { type AiUseRule, strictest } from "./research/ai-rule";
 import type { ClaimType, ProfilePart } from "./research/claims";
 import * as INFER from "./research/prompts/infer";
@@ -785,6 +786,7 @@ export type ResearchSource = {
   dataOrigin: string;
   citable: "text" | "link_only" | null; // what an AI rule may cite it for: its stored text, a quote its recorder confirms (link only), or nothing yet
   currentVersionId: number | null; // Task 26 (T24-d): a funder document whose current version the research has not read shows so
+  cannotRead: string | null; // Task 28a (T26 N-4): why its current version can never be read for research (cannotReadReason), or null
 };
 export type AwardRow = {
   id: number;
@@ -805,11 +807,12 @@ export type AwardGroup = { level: "exact" | "program"; total: number; rows: Awar
 export const AWARDS_SHOWN = 20;
 const AWARD_COLUMNS = "id, recipient_name, title, amount_obligated_cents, fiscal_year, recipient_state, recipient_classes, official_url, retrieved_at, data_origin, enriched_from";
 const SOURCE_COLUMNS =
-  "id, title, version_label, doc_type, scope, funder_id, source_url, licence_status, licence_scope, licence_expires_on, reviewed_at, revoked_at, superseded_by, evidence_label, last_checked_at, last_check_code, data_origin, current_version_id, version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(retrieved_at, text_stored)";
+  "id, title, version_label, doc_type, scope, funder_id, source_url, licence_status, licence_scope, licence_expires_on, reviewed_at, revoked_at, superseded_by, evidence_label, last_checked_at, last_check_code, data_origin, current_version_id, version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(retrieved_at, text_stored, text_status)";
 type SourceRow = {
   id: number; title: string; version_label: string | null; doc_type: string; scope: string; funder_id: number | null; source_url: string | null; licence_status: string;
   licence_scope: string[] | null; licence_expires_on: string | null; reviewed_at: string | null; revoked_at: string | null; superseded_by: number | null; evidence_label: string; last_checked_at: string | null; last_check_code: string | null;
-  data_origin: string; current_version_id: number | null; version: { retrieved_at: string; text_stored: boolean } | { retrieved_at: string; text_stored: boolean }[] | null;
+  data_origin: string; current_version_id: number | null;
+  version: { retrieved_at: string; text_stored: boolean; text_status: string } | { retrieved_at: string; text_stored: boolean; text_status: string }[] | null;
 };
 // what a rule may cite it for: citableAs, the writer's own rule (fix round 1, M1: never a document whose licence forbids quoting)
 const sourceView = (i: SourceRow, today = new Date().toISOString().slice(0, 10)): ResearchSource => {
@@ -818,6 +821,7 @@ const sourceView = (i: SourceRow, today = new Date().toISOString().slice(0, 10))
     id: i.id, title: i.title, versionLabel: i.version_label, docType: i.doc_type, funderLevel: i.scope !== "program", sourceUrl: i.source_url ?? "", licenceStatus: i.licence_status,
     licenceScope: i.licence_scope, reviewed: i.reviewed_at !== null, retrievedAt: version?.retrieved_at ?? null, lastCheckedAt: i.last_checked_at, lastCheckCode: i.last_check_code, dataOrigin: i.data_origin,
     citable: citableAs({ ...i, text_stored: version?.text_stored ?? false }, today), currentVersionId: i.current_version_id,
+    cannotRead: version ? cannotReadReason(i, version, today) : null,
   };
 };
 
@@ -907,7 +911,7 @@ export type ProfileItemView = {
 export type UnclearItemView = { part: ProfilePart; text: string; quote: string; title: string | null; url: string | null; page: number | null };
 export type ProfileView = Awaited<ReturnType<typeof loadProfileView>>;
 
-const PROFILE_COLUMNS = "id, version, inputs_hash, sections_read, sections_total, dropped_unsupported, as_of, built_at, data_origin, source_version_ids, prompt_versions, unclear_items";
+const PROFILE_COLUMNS = "id, version, inputs_hash, sections_read, sections_total, dropped_unsupported, as_of, built_at, data_origin, source_version_ids, prompt_versions, unclear_items, pattern_award_ids";
 const REVIEW_COLUMNS = "inputs_hash, removed_item_ids, removed_notes, licence_checked, reviewed_by, reviewed_at, approved_by, approved_at, changed_at";
 const CITED_COLUMNS =
   "id, char_start, page_from, text, version:grant_knowledge_versions!grant_knowledge_sections_version_id_fkey(retrieved_at), item:grant_knowledge_items!grant_knowledge_sections_item_id_fkey(id, title, source_url, doc_type, scope, last_checked_at, last_check_code)";
@@ -926,7 +930,8 @@ const confirmedAt = (retrievedAt: string | null, item: { last_checked_at: string
  * grant the client has an open application on is pursued); each analysis with the words of what it builds on; the statements the agency
  * removed, with why; its review (saved, ticked, approved, changed since saved); the funder's own sentence on AI-written text when the research
  * found one; and whether award records were linked or unlinked since the version's patterns were computed (Refresh analysis, spec §8.3.5;
- * fix round 1, I-4: refreshOffered, never a retrieval date). Fix round 1 (I-5): the gating statements the support check did not confirm.
+ * fix round 1, I-4: refreshOffered, over the version's pattern_award_ids since Task 28a; never a retrieval date). Fix round 1 (I-5): the
+ * gating statements the support check did not confirm.
  */
 export async function loadProfileView(supabase: Supabase, clientId: number, opportunityId: number, now = new Date()) {
   const client = row(await supabase.from("clients").select("agency_id").eq("id", clientId).maybeSingle(), "load the client");
@@ -1012,7 +1017,7 @@ export async function loadProfileView(supabase: Supabase, clientId: number, oppo
       return { part: u.part, text: u.text, quote: u.quote, title: doc?.title ?? null, url: doc?.source_url ?? null, page: s?.page_from ?? null };
     }),
     aiRuleQuote: rule?.documentId ? { documentId: rule.documentId, quote: rule.citation!.quote } : null,
-    newerAwards: refreshOffered(linked.map((l) => l.award_id), items.filter((i) => i.claim_type === "historical_pattern").map((i) => i.award_ids)),
+    newerAwards: refreshOffered(linked.map((l) => l.award_id), profile.pattern_award_ids),
     // Refresh analysis's most (Task 26 carry 6): one analysis call over these statements and patterns
     // shortcut: the refreshed patterns are counted at this version's length; a sync that linked many more records writes a few more characters
     refreshMicrocents: worstCaseMicrocents({

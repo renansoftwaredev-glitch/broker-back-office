@@ -328,12 +328,13 @@ select is((select review_state || ' ' || (approved_hash is null) from grant_requ
   'the approved rule whose statement changed waits for a person again');
 select is((select review_state || ': ' || review_note from grant_requirements where id = pg_temp.rule(1, 1)),
   'rejected: The funder research changed. Check this rule again.', 'the rejected rule whose statement changed stays rejected, with the note');
+-- Task 28a (G3B-a I-1): the save of version 2 noted every agency's rules whose statement it dropped; none of agency B's was approved
 select results_eq($$select review_state, count(*)::int, count(review_note)::int from grant_requirements
                     where owner_agency_id = pg_temp.agency('agency-b') group by 1$$,
-  $$values ('pending'::text, 5, 0)$$, 'agency B''s rules are untouched by agency A''s approval');
+  $$values ('pending'::text, 5, 2)$$, 'agency B''s rules keep their state: its two whose statement version 2 dropped carry the note from the save');
 select is((select count(*)::int from notifications where engine_key like 'grant_review:drafted_rules:' || pg_temp.profile(2) || ':%'), 1,
   'agency A''s owner is told the rules wait again');
--- a statement staff remove after the approval clears it (T22); the next approval resets its rule
+-- a statement staff remove after the approval clears it (T22), and resets its approved rule at once (Task 28a, G3B-a I-1)
 set local role authenticated;
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select lives_ok($$select public.grant_profile_item_remove(pg_temp.item(pg_temp.profile(2), 2), 'Community support is not a rule of this program.')$$,
@@ -347,12 +348,15 @@ select lives_ok($$select public.grant_profile_review_approve(pg_temp.profile(2))
 reset role;
 select is((select review_state || ': ' || review_note from grant_requirements where id = pg_temp.rule(1, 2)),
   'pending: The funder research changed. Check this rule again.', 'the removed statement''s approved rule is pending again');
--- ruling T25-b (N-4): an approval that only resets rules says so
+-- ruling T25-b (N-4): a reset says so. Task 28a: the save of version 2 and the removal reset the rules, each telling agency A's owners and admins
+-- (the same notice, asked again); the staff member removing is neither
 select results_eq($$select n.user_id::text, c.name, n.text, n.link from notifications n join clients c on c.id = n.client_id
-                    where n.engine_key like 'grant_review:drafted_rules_reset:' || pg_temp.profile(2) || ':%'$$,
-  $$values ('33333333-3333-3333-3333-333333333333'::text, 'FA'::text, 'Some drafted rules need checking again: the funder research changed.'::text,
+                    where n.engine_key like 'grant_review:drafted_rules_reset:' || pg_temp.profile(2) || ':%' order by n.user_id$$,
+  $$values ('22222222-2222-2222-2222-222222222222'::text, 'FA'::text, 'Some drafted rules need checking again: the funder research changed.'::text,
+            '/clients/' || pg_temp.client('FA') || '/grants/' || pg_temp.grant_id() || '/requirements'),
+           ('33333333-3333-3333-3333-333333333333'::text, 'FA'::text, 'Some drafted rules need checking again: the funder research changed.'::text,
             '/clients/' || pg_temp.client('FA') || '/grants/' || pg_temp.grant_id() || '/requirements')$$,
-  'the approval that drafted nothing and reset a rule tells agency A''s owner that rules need checking again');
+  'the resets tell agency A''s owner and admin that rules need checking again');
 select is((select count(*)::int from notifications where engine_key like 'grant_review:drafted_rules:' || pg_temp.profile(2) || ':%'), 1,
   'and sends no second "drafted" notice');
 

@@ -13,6 +13,7 @@ vi.mock("next/cache", () => ({ refresh: () => undefined }));
 
 import { startApplication } from "@/lib/actions/grant-applications";
 import { addManualGrant, reviewManualGrant } from "@/lib/actions/grant-opportunities";
+import { removeProfileItem } from "@/lib/actions/grant-research";
 import { approveRequirementReview, decideRule, type RequirementReviewInput, saveRequirementReview } from "@/lib/actions/grant-reviews";
 import type { Json } from "@/lib/database.types";
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
@@ -215,39 +216,45 @@ it("a rejected rule keeps its note for its author and reopens its sentence; once
   expect(ok(await admin.from("grant_applications").select("eligibility_decision").eq("id", applicationId).single(), "read the application").eligibility_decision).toBe("eligible");
 });
 
+// The grant's NOFO (made by the Task 25 test below), as the fetch job stores it (superuser: no request leaves the machine): each text is a new
+// current version, and the worker's research of it, one location rule; approved by the owner unless `approve` is false. Its profile's id.
+const NOFO_URL = `https://example.org/grants/${STAMP}/nofo`;
+async function research(text: string, states: string[], approve = true): Promise<number> {
+  const grant = ok(await admin.from("grant_opportunities").select("data_origin").eq("id", grantId).single(), "read the grant");
+  const hash = `md5('${text}') || md5('${text}')`;
+  superuserExec(`with v as (insert into public.grant_knowledge_versions (item_id, owner_agency_id, text_hash, text_status, text_stored, page_starts, retrieved_from, data_origin)
+                   select id, owner_agency_id, ${hash}, 'read', true, '{0}', 'https://example.org', data_origin from public.grant_knowledge_items where source_url = '${NOFO_URL}'
+                   returning id, item_id, owner_agency_id),
+                 s as (insert into public.grant_knowledge_sections (version_id, item_id, owner_agency_id, section_no, heading, char_start, char_end, section_hash, text)
+                   select id, item_id, owner_agency_id, 1, 'Eligibility', 0, ${text.length}, ${hash}, '${text}' from v returning version_id)
+                 update public.grant_knowledge_items set current_version_id = (select version_id from s) where source_url = '${NOFO_URL}'`);
+  const item = ok(await admin.from("grant_knowledge_items").select("current_version_id").eq("source_url", NOFO_URL).single(), "read the document");
+  const section = ok(await admin.from("grant_knowledge_sections").select("id").eq("version_id", item.current_version_id!).single(), "read the section");
+  const profileId = ok(await admin.rpc("grant_profile_save", {
+    p: { opportunity_id: grantId, data_origin: grant.data_origin, source_version_ids: [item.current_version_id], sections_read: 1, sections_total: 1,
+         // the worker's location rule, its basis defaulted (research/claims.ts itemValue)
+         items: [{ position: 0, origin: "extract", part: "eligibility", claim_type: "official_requirement", text, quote: text, value: { kind: "location", rule: { states, basis: "state" } },
+                   section_id: section.id, char_start: 0, char_end: text.length, page: 1, occurrences: 1, support: "code" }] } as Json,
+  }), "save the research");
+  if (approve) {
+    ok(await owner.client.rpc("grant_profile_review_save", { p_profile_id: profileId, p: { licence_checked: true } as Json }), "save the research review");
+    await owner.client.rpc("grant_profile_review_approve", { p_profile_id: profileId }).then((r) => expect(r.error).toBeNull());
+  }
+  return profileId;
+}
+const drafted = async () =>
+  ok(await admin.from("grant_requirements").select("id, requirement_text, review_state, review_note").eq("opportunity_id", grantId).eq("origin", "document_extract").order("id"), "read the drafted rules");
+const decision = async () => {
+  await drain();
+  return ok(await admin.from("grant_applications").select("eligibility_decision").eq("id", applicationId).single(), "read the application").eligibility_decision;
+};
+
 it("a drafted rule whose statement the next approved research changed goes back to pending: the re-check is NEEDS VERIFICATION, not INELIGIBLE (Task 25 fix round 1, I-2)", async () => {
   const OK = "Applicants must be located in Oklahoma.";
   const OK_TX = "Applicants must be located in Oklahoma or Texas.";
-  const url = `https://example.org/grants/${STAMP}/nofo`;
   const grant = ok(await admin.from("grant_opportunities").select("data_origin").eq("id", grantId).single(), "read the grant");
-  // the grant's NOFO, as the fetch job stores it (superuser: no request leaves the machine); each text is a new current version
   superuserExec(`insert into public.grant_knowledge_items (owner_agency_id, scope, opportunity_id, doc_type, title, source_url, licence_status, licence_basis, evidence_label, data_origin, retrieved_from)
-                 values (${fx.agencyId}, 'program', ${grantId}, 'nofo', 'Harbor NOFO', '${url}', 'public_domain_us_gov', '17 U.S.C. 105', 'verified', '${grant.data_origin}', 'https://example.org')`);
-  const research = async (text: string, states: string[]) => {
-    const hash = `md5('${text}') || md5('${text}')`;
-    superuserExec(`with v as (insert into public.grant_knowledge_versions (item_id, owner_agency_id, text_hash, text_status, text_stored, page_starts, retrieved_from, data_origin)
-                     select id, owner_agency_id, ${hash}, 'read', true, '{0}', 'https://example.org', data_origin from public.grant_knowledge_items where source_url = '${url}'
-                     returning id, item_id, owner_agency_id),
-                   s as (insert into public.grant_knowledge_sections (version_id, item_id, owner_agency_id, section_no, heading, char_start, char_end, section_hash, text)
-                     select id, item_id, owner_agency_id, 1, 'Eligibility', 0, ${text.length}, ${hash}, '${text}' from v returning version_id)
-                   update public.grant_knowledge_items set current_version_id = (select version_id from s) where source_url = '${url}'`);
-    const item = ok(await admin.from("grant_knowledge_items").select("current_version_id").eq("source_url", url).single(), "read the document");
-    const section = ok(await admin.from("grant_knowledge_sections").select("id").eq("version_id", item.current_version_id!).single(), "read the section");
-    const profileId = ok(await admin.rpc("grant_profile_save", {
-      p: { opportunity_id: grantId, data_origin: grant.data_origin, source_version_ids: [item.current_version_id], sections_read: 1, sections_total: 1,
-           // the worker's location rule, its basis defaulted (research/claims.ts itemValue)
-           items: [{ position: 0, origin: "extract", part: "eligibility", claim_type: "official_requirement", text, quote: text, value: { kind: "location", rule: { states, basis: "state" } },
-                     section_id: section.id, char_start: 0, char_end: text.length, page: 1, occurrences: 1, support: "code" }] } as Json,
-    }), "save the research");
-    ok(await owner.client.rpc("grant_profile_review_save", { p_profile_id: profileId, p: { licence_checked: true } as Json }), "save the research review");
-    await owner.client.rpc("grant_profile_review_approve", { p_profile_id: profileId }).then((r) => expect(r.error).toBeNull());
-  };
-  const drafted = async () =>
-    ok(await admin.from("grant_requirements").select("id, requirement_text, review_state, review_note").eq("opportunity_id", grantId).eq("origin", "document_extract").order("id"), "read the drafted rules");
-  const decision = async () => {
-    await drain();
-    return ok(await admin.from("grant_applications").select("eligibility_decision").eq("id", applicationId).single(), "read the application").eligibility_decision;
-  };
+                 values (${fx.agencyId}, 'program', ${grantId}, 'nofo', 'Harbor NOFO', '${NOFO_URL}', 'public_domain_us_gov', '17 U.S.C. 105', 'verified', '${grant.data_origin}', 'https://example.org')`);
 
   // the approved research says Oklahoma only, and the owner approves its drafted rule: the customer, in Texas, is not eligible
   await research(OK, ["OK"]);
@@ -274,6 +281,30 @@ it("a drafted rule whose statement the next approved research changed goes back 
   expect(await staffRules()).toEqual([]);
   expect(await saveRequirementReview(review(["read", "read"], { sentences: [], extra: [extra("TX")] }))).toMatchObject({ ok: true, data: { review_id: expect.any(Number) } });
   expect(await staffRules()).toEqual([{ rule: { states: ["TX"], basis: "state" } }]);
+});
+
+it("a drafted rule goes back to pending as soon as its statement leaves the research, before any approval: staff remove it, or a new version drops it; the re-check is NEEDS VERIFICATION, not INELIGIBLE (Task 28a, G3B-a I-1)", async () => {
+  const OK_ONLY = "Applicants must be located in the state of Oklahoma.";
+  const profileId = await research(OK_ONLY, ["OK"]);
+  const rule = (await drafted()).find((r) => r.requirement_text === OK_ONLY)!;
+  as(owner);
+  expect(await decideRule({ client_id: clientId, rule_id: rule.id, approve: true, note: "" })).toEqual({ ok: true, data: { rule_id: rule.id } });
+  expect(await decision()).toBe("ineligible"); // an approved rule the customer, in Texas, does not meet
+
+  // staff remove its statement as wrong: the rule waits for a person at once, with no approval of the research needed
+  as(staff);
+  const statement = ok(await admin.from("grant_profile_items").select("id").eq("profile_id", profileId).eq("quote", OK_ONLY).single(), "read the statement");
+  expect(await removeProfileItem({ client_id: clientId, item_id: statement.id, note: "The page names two states." })).toEqual({ ok: true, data: { id: statement.id } });
+  expect((await drafted()).find((r) => r.id === rule.id)).toMatchObject({ review_state: "pending", review_note: "The funder research changed. Check this rule again." });
+  expect(await decision()).toBe("needs_verification");
+
+  // approved again, then the worker saves a new version that no longer states it: pending again before anyone looks at the new research
+  as(owner);
+  expect(await decideRule({ client_id: clientId, rule_id: rule.id, approve: true, note: "" })).toEqual({ ok: true, data: { rule_id: rule.id } });
+  expect(await decision()).toBe("ineligible");
+  await research("Applicants must be located in Oklahoma or in Texas.", ["OK", "TX"], false);
+  expect((await drafted()).find((r) => r.id === rule.id)).toMatchObject({ review_state: "pending", review_note: "The funder research changed. Check this rule again." });
+  expect(await decision()).toBe("needs_verification");
 });
 
 it("a grant rejected in review can be entered again, corrected (review 1, I-2); a sentence's lost second rule is restored by saving again (Minor 1)", async () => {

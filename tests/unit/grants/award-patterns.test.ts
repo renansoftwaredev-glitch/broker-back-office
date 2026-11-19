@@ -241,17 +241,29 @@ describe("few records and Review Focus 2", () => {
 
 // Task 26 fix round 1 (I-4, ruling T26-b): Refresh analysis is a paid choice that voids every approval, so it is offered only when the award
 // records linked to the grant are not the set the version's patterns were computed over. A re-sync that re-reads the same records offers nothing.
+// Task 28a (T26 N-1): the version records that set whether or not it gave a pattern (pattern_award_ids), so a refresh that computed none
+// from three or more records is not offered again until the set changes.
 describe("refreshOffered", () => {
-  it("offers nothing when the linked set is the set behind the patterns, whatever was re-read", () => {
-    expect(refreshOffered([3, 1, 2], [[1, 2, 3], [1, 2, 3]])).toBe(false);
+  it("offers nothing when the linked set is the set the patterns were computed over, whatever was re-read", () => {
+    expect(refreshOffered([3, 1, 2], [1, 2, 3])).toBe(false);
   });
   it("offers a refresh when a record was linked or unlinked since the patterns were computed", () => {
-    expect(refreshOffered([1, 2, 3, 4], [[1, 2, 3]])).toBe(true);
-    expect(refreshOffered([1, 2], [[1, 2, 3]])).toBe(true);
+    expect(refreshOffered([1, 2, 3, 4], [1, 2, 3])).toBe(true);
+    expect(refreshOffered([1, 2], [1, 2, 3])).toBe(true);
+    expect(refreshOffered([1, 2, 4], [1, 2, 3])).toBe(true);
   });
-  it("with no pattern in the version, offers one only once there are enough records for a pattern", () => {
-    expect(refreshOffered([1, 2], [])).toBe(false);
-    expect(refreshOffered([], [])).toBe(false);
-    expect(refreshOffered([1, 2, 3], [])).toBe(true);
+  it("after a refresh that computed no pattern from three records (every row masked), offers none again until the set changes", () => {
+    expect(refreshOffered([1, 2, 3], [1, 2, 3])).toBe(false);
+    expect(refreshOffered([1, 2, 3, 4], [1, 2, 3])).toBe(true);
+  });
+  it("a first build under three records offers one once a third is linked, and none while both sets are too few for a pattern", () => {
+    expect(refreshOffered([1, 2], [1, 2])).toBe(false);
+    expect(refreshOffered([1, 2, 3], [1, 2])).toBe(true);
+    expect(refreshOffered([1, 3], [1, 2])).toBe(false);
+  });
+  it("a version from before the set was recorded offers one only once there are enough records for a pattern", () => {
+    expect(refreshOffered([1, 2], null)).toBe(false);
+    expect(refreshOffered([], null)).toBe(false);
+    expect(refreshOffered([1, 2, 3], null)).toBe(true);
   });
 });

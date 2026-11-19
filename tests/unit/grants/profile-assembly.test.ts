@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { type ComputedPattern, type PatternValue, patternSentence } from "@/lib/grants/awards/patterns";
 import type { ExtractedItem } from "@/lib/grants/jobs/extract-section";
 import { bannedWords, type InferItem } from "@/lib/grants/research/claims";
-import { analysisRefs, assembleProfile, checkAnalysis, criteriaPoints, mergeDuplicates, publishedMissing } from "@/lib/grants/research/profile";
+import { analysisRefs, assembleProfile, checkAnalysis, criteriaPoints, keepWording, mergeDuplicates, publishedMissing } from "@/lib/grants/research/profile";
 
 const item = (over: Partial<ExtractedItem>): ExtractedItem => ({
   section_id: 10, part: "eligibility", text: "Counties, cities and tribes may apply.", quote: "Counties, cities and tribes may apply.", value: null,
@@ -328,5 +328,41 @@ describe("criteria linked to their parents (carry 2)", () => {
     const guidance = item({ part: "reviewer_guidance", text: "Reviewers read the plan.", quote: "2. Reviewers will read the design plan closely.", section_id: 30, char_start: 3000, char_end: 3047, value: { criterion_item_id: null }, support: "code" });
     const drafts = linked([parent, guidance]);
     expect((drafts[1]!.value as { criterion_item_id: number }).criterion_item_id).toBe(drafts[0]!.position);
+  });
+});
+
+// Task 28a (ruling G3B-a I-3, spec §8.3.5: the approval covers one inputs_hash, which changes only when an item, its quote or its value
+// changes): a statement read again whose part, quote and value are those of a published statement of the current version keeps that
+// statement's sentence, the one the approver saw, so a model rewording it voids nothing.
+describe("keepWording", () => {
+  const stored = (i: ExtractedItem, over: { origin?: string; text?: string; value?: unknown } = {}) => ({ origin: "extract", part: i.part, text: i.text, quote: i.quote, value: i.value, ...over });
+  const draftText = (extracted: ExtractedItem[]) => assembleProfile({ extracted, unclear: [], patterns: [], analysis: [], documents: ["NOFO"] }).items[0]!.text;
+
+  it("gives a reworded statement with the same quote and value the current version's sentence, so the draft says the same", () => {
+    const reworded = item({ text: "Only counties, cities and tribes are eligible." });
+    expect(draftText(keepWording([reworded], [stored(ELIGIBILITY)]))).toBe(ELIGIBILITY.text);
+    expect(draftText([reworded])).not.toBe(ELIGIBILITY.text); // without it, the model's new words would change inputs_hash
+  });
+
+  it("keeps the new sentence when the quote or the value changed, or the stored one is not the worker's", () => {
+    const reworded = item({ text: "Only counties, cities and tribes are eligible." });
+    expect(keepWording([reworded], [stored(ELIGIBILITY, { value: { kind: "applicant_type", rule: { codes: ["01"] } } })])[0]!.text).toBe(reworded.text);
+    expect(keepWording([item({ text: reworded.text, quote: "Counties and cities may apply for this award." })], [stored(ELIGIBILITY)])[0]!.text).toBe(reworded.text);
+    expect(keepWording([reworded], [stored(ELIGIBILITY, { origin: "staff" })])[0]!.text).toBe(reworded.text);
+  });
+
+  it("compares a value without the links code sets (a stored link is an id, the model's a number of its own)", () => {
+    const sub = item({ part: "criterion", text: "Design is worth 10 points.", quote: "2.a The design plan is worth 10 points.", value: { points: 10, weight_pct: null, parent_item_id: 3, scored: true } });
+    const was = stored(sub, { text: "The design plan scores 10 points.", value: { points: 10, weight_pct: null, parent_item_id: 98765, scored: true } });
+    expect(keepWording([sub], [was])[0]!.text).toBe("The design plan scores 10 points.");
+    const guidance = item({ part: "reviewer_guidance", text: "Reviewers read the plan.", quote: "Reviewers will read the design plan closely.", value: { criterion_item_id: null } });
+    expect(keepWording([guidance], [stored(guidance, { text: "The plan is read closely.", value: null })])[0]!.text).toBe("The plan is read closely.");
+  });
+
+  it("gives two statements of one quote each a sentence of their own: the one worded as before keeps its own", () => {
+    const a = item({ text: "Counties may apply." });
+    const b = item({ text: "Cities and tribes may apply." });
+    const out = keepWording([item({ text: "Cities or tribes can apply." }), a], [stored(a), stored(b)]);
+    expect(out.map((i) => i.text)).toEqual(["Cities and tribes may apply.", "Counties may apply."]);
   });
 });

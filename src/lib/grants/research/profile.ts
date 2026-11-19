@@ -225,6 +225,33 @@ export function analysisRefs(extracted: readonly ExtractedItem[], patterns: read
 
 // ---------------------------------------------------------------- the profile
 
+const LINKS = ["parent_item_id", "criterion_item_id"];
+// a value as the funder's words set it: without the links code sets (a stored one is an id, the model's a number of its own); none when nothing else is left
+const unlinked = (value: unknown): unknown => {
+  if (value === null || value === undefined || typeof value !== "object" || Array.isArray(value)) return value ?? null;
+  const rest = Object.fromEntries(Object.entries(value).filter(([k]) => !LINKS.includes(k)));
+  return Object.keys(rest).length > 0 ? rest : null;
+};
+
+/**
+ * Task 28a (ruling G3B-a I-3, spec §8.3.5): each statement read again whose part, quote and value are those of a published statement of the
+ * current version (`current`, its stored rows) takes that statement's sentence, the one its approver saw, so a model rewording the same words
+ * changes no inputs_hash and voids no approval. A statement worded as before keeps its own first, so two statements of one quote never take one
+ * sentence.
+ */
+export function keepWording(extracted: readonly ExtractedItem[], current: readonly { origin: string; part: string; text: string; quote: string | null; value: unknown }[]): ExtractedItem[] {
+  const key = (i: { part: string; quote: string | null; value: unknown }) => canonicalJson([i.part, i.quote, unlinked(i.value)]);
+  const sentences = new Map<string, string[]>(); // each key's sentences in the current version, not yet taken
+  for (const r of current) if (r.origin === "extract") sentences.set(key(r), [...(sentences.get(key(r)) ?? []), r.text]);
+  const own = extracted.map((i) => {
+    const left = sentences.get(key(i));
+    const at = left?.indexOf(i.text) ?? -1;
+    if (at >= 0) left!.splice(at, 1);
+    return at >= 0;
+  });
+  return extracted.map((i, n) => (own[n] ? i : { ...i, text: sentences.get(key(i))?.shift() ?? i.text }));
+}
+
 /**
  * The drafts of one version, in this order: the published items (merged, criteria linked), one "publishes no X" item for each part with
  * nothing published (a part whose items the support check did not confirm is not called unpublished), the patterns, then the analysis
