@@ -222,12 +222,14 @@ test.describe.serial("drafted rules", () => {
       await expect(item).toContainText(`“${quote}”`);
       await expect(item.getByRole("link", { name: `${NOFO}, page 1` })).toHaveAttribute("href", NOFO_URL);
       await expect(item.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
-      await expect(item.getByRole("button", { name: "Reject" })).toBeVisible();
+      await expect(item.locator("summary", { hasText: "Reject" })).toBeVisible(); // Task 28c fix round 1: its note is offered only there
     }
     await expect(rules.getByRole("listitem").filter({ hasText: WHERE_RULE }).filter({ hasText: GRANT })).toContainText(RESET);
     // item 2: the page's total is the menu's count (read together; other specs running beside this one can move both, so it is read again)
     await expect.poll(() => reviewCounts(ownerPage), { timeout: 30_000 }).toBe("equal");
     await expect(ownerPage.getByRole("main").getByText(/^\d+ items waiting$/)).toHaveText(/^([3-9]|\d\d+) items waiting$/); // this spec's two rules and its review at least
+    // Task 28c fix round 1 (ruling T28c-a): Review is lists of equal decisions, so none of its buttons is styled as the page's primary action
+    await expect(ownerPage.getByRole("main").locator("[data-slot=button].bg-primary")).toHaveCount(0);
     await axe(ownerPage);
     await shot(rules.getByRole("listitem").filter({ hasText: WHERE_RULE }).filter({ hasText: GRANT }), "review-drafted-rule");
     await context.close();
@@ -238,16 +240,24 @@ test.describe.serial("drafted rules", () => {
     await loginWithMfa(page, owner);
     await open(page, `${base}/${grantId}/requirements`);
     const decisions = page.getByRole("main").getByRole("region", { name: "Your decisions" });
+    // Task 28c fix round 1 (ruling T28c-a): one primary action, the next step: with rules waiting beside the saved review, the first rule's Approve
+    const primary = page.getByRole("main").locator("[data-slot=button].bg-primary");
+    await expect(primary).toHaveCount(1);
+    await expect(primary).toHaveText("Approve");
     await decisions.getByRole("button", { name: "Approve the review" }).click();
     await expect(decisions.getByRole("alert")).toHaveText(GR012);
 
     const rule = (words: string) => decisions.getByRole("listitem").filter({ hasText: words });
     await rule(WHO_RULE).getByRole("button", { name: "Approve", exact: true }).click();
     await expect(decisions.getByRole("status").first()).toContainText(`Approved the rule: ${WHO_RULE}.`);
-    // no person wrote a drafted rule, so its rejection note is kept with the rule and nobody is said to read it
-    await expect(rule(WHERE_RULE).getByLabel("Note (needed to reject)")).toHaveAccessibleDescription(/Kept with the rule/);
-    await rule(WHERE_RULE).getByLabel("Note (needed to reject)").fill("The NOFO names Ohio only (synthetic).");
-    await rule(WHERE_RULE).getByRole("button", { name: "Reject" }).click();
+    // no person wrote a drafted rule, so its rejection note is kept with the rule and nobody is said to read it; the note is offered only with
+    // the rejection (Task 28c fix round 1: Approve offers none, so none is dropped)
+    await expect(rule(WHERE_RULE).getByRole("textbox")).toHaveCount(0);
+    await rule(WHERE_RULE).locator("summary", { hasText: "Reject" }).click();
+    const reject = rule(WHERE_RULE).getByRole("form", { name: `Reject: ${WHERE_RULE}` });
+    await expect(reject.getByLabel("Why it is rejected (required)")).toHaveAccessibleDescription(/Kept with the rule/);
+    await reject.getByLabel("Why it is rejected (required)").fill("The NOFO names Ohio only (synthetic).");
+    await reject.getByRole("button", { name: "Reject the rule" }).click();
     await expect(decisions.getByRole("status").first()).toHaveText(`Rejected the rule: ${WHERE_RULE}.`);
     expect(drafted()).toEqual([{ kind: "applicant_type", review_state: "approved" }, { kind: "location", review_state: "rejected" }]);
     await expect(page.getByRole("main").getByRole("region", { name: "Rules drafted from the funder research" }).getByRole("listitem").filter({ hasText: WHERE_RULE }))
@@ -258,6 +268,9 @@ test.describe.serial("drafted rules", () => {
     // save, without GR012 or GR013, and the grant worker checks Birch again
     const summary = page.getByRole("main").getByRole("region", { name: "This version's review" });
     await expect(summary).toContainText("Complete: every source read and every sentence resolved.");
+    // every rule decided: the one primary action is now the review's approval
+    await expect(primary).toHaveCount(1);
+    await expect(primary).toHaveText("Approve the review");
     await work(page);
     const before = checks().length;
     await decisions.getByRole("button", { name: "Approve the review" }).click();

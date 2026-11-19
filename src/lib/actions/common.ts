@@ -448,6 +448,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   GR047: "This check cannot be saved as Eligible without an approved, complete review of the grant as it is now. Check eligibility again.",
   // Phase 3 Task 15 fix round 1 (ruling T15-h): an allowed or disclosure rule cited from a link_only document, whose text is never stored
   GR048: "This document's text is not stored, so the quote cannot be checked. Only a rule that limits AI can be recorded from it.",
+  // Phase 3 Task 28c fix round 1 (ruling T28c-a): grant_profile_review_approve, for a review saved without the licence tick (spec §8.3 step 3)
+  GR049: "Tick that each source is the funder's own document, then save the review before approving.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

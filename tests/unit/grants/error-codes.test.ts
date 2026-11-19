@@ -53,7 +53,9 @@ test("Phase 3's codes say exactly what the Phase 3 global constraints say", () =
     GR046: "This funder's rule on AI-written text has not been recorded. Find it in the funder's documents and record it before drafting sections.",
     GR047: "This check cannot be saved as Eligible without an approved, complete review of the grant as it is now. Check eligibility again.",
     GR048: "This document's text is not stored, so the quote cannot be checked. Only a rule that limits AI can be recorded from it.", // T15-h
+    GR049: "Tick that each source is the funder's own document, then save the review before approving.", // Task 28c fix round 1 (T28c-a)
   };
   for (const [code, text] of Object.entries(words)) expect(CODE_MESSAGES[code], code).toBe(text);
   expect(raised).toContain("GR048"); // T15-h: the AI-rule writers raise it for a link-only document
+  expect(raised).toContain("GR049"); // T28c-a: grant_profile_review_approve raises it for a review saved without the licence tick
 });

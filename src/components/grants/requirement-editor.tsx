@@ -2,10 +2,11 @@
 
 import { type FormEvent, type ReactNode, useId, useState } from "react";
 import { AppLink } from "@/components/app-link";
+import { Collapsible } from "@/components/collapsible";
 import { Section } from "@/components/contact-sections";
 import { FocusedError } from "@/components/focused-error";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
-import { useSubmit } from "@/components/use-submit";
+import { stopEnterSubmit, useSubmit } from "@/components/use-submit";
 import { Button } from "@/components/ui/button";
 import { approveRequirementReview, decideRule, saveRequirementReview } from "@/lib/actions/grant-reviews";
 import { APPLICANT_CODES } from "@/lib/grants/codes";
@@ -457,8 +458,9 @@ export function DraftedRules({ items }: { items: DraftedItem[] }) {
 // The staff and drafted rules waiting for a decision (ruling T13-l), each approved or rejected on its own; a rejection needs its note, which a
 // staff rule's author reads on the requirement review (T22-a). The notice of the last decision stays above the list. Task 28c (task-26b-review.md
 // M-3, M-8): a drafted rule with no secure citation says so, not a bare section; Approve and Reject are equal choices, neither the page's
-// primary action.
-export function RuleQueue({ clientId, items, showGrant = true }: { clientId: number; items: RuleItem[]; showGrant?: boolean }) {
+// primary action, except with `primary`: then the first rule's Approve is the page's one (fix round 1, ruling T28c-a: rules waiting beside
+// a saved review, so deciding them is the next step).
+export function RuleQueue({ clientId, items, showGrant = true, primary = false }: { clientId: number; items: RuleItem[]; showGrant?: boolean; primary?: boolean }) {
   const [done, setDone] = useState("");
   return (
     <>
@@ -467,7 +469,7 @@ export function RuleQueue({ clientId, items, showGrant = true }: { clientId: num
         <p className="text-sm text-muted-foreground">No rule waits for a decision.</p>
       ) : (
         <ul className="flex flex-col">
-          {items.map((r) => (
+          {items.map((r, index) => (
             <li key={r.id} className="flex min-w-0 flex-col gap-2 border-b py-4 first:pt-0 last:border-b-0 last:pb-0">
               {showGrant && <AppLink href={r.grantHref} className="w-fit text-sm [overflow-wrap:anywhere]">{r.grantTitle}</AppLink>}
               {showGrant && r.testData && <TestDataTag />}
@@ -484,7 +486,7 @@ export function RuleQueue({ clientId, items, showGrant = true }: { clientId: num
                 {r.again && " · approved for an earlier version of the grant: decide it again"}
               </p>
               {r.note && <p className="max-w-[75ch] text-sm font-medium [overflow-wrap:anywhere]">{r.note}</p>}
-              <RuleDecision clientId={clientId} rule={r} onDone={setDone} />
+              <RuleDecision clientId={clientId} rule={r} onDone={setDone} primary={primary && index === 0} />
             </li>
           ))}
         </ul>
@@ -493,26 +495,46 @@ export function RuleQueue({ clientId, items, showGrant = true }: { clientId: num
   );
 }
 
-function RuleDecision({ clientId, rule, onDone }: { clientId: number; rule: RuleItem; onDone: (notice: string) => void }) {
+// Fix round 1 (ruling T28c-a, 26b M-2): a note is a rejection's, so Approve offers none and no typed note is dropped by an approval; the note
+// field and its Reject the rule button are in the Reject disclosure.
+function RuleDecision({ clientId, rule, onDone, primary }: { clientId: number; rule: RuleItem; onDone: (notice: string) => void; primary: boolean }) {
   const uid = useId();
-  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
-  async function decide(approve: boolean) {
-    if (busy || !formRef.current) return;
-    const note = String(new FormData(formRef.current).get(`${uid}note`) ?? "");
-    if ((await submit(() => decideRule({ client_id: clientId, rule_id: rule.id, approve, note }))) === null) return;
+  const approval = useSubmit();
+  const { formRef, busy: rejecting, error: rejectError, fieldErrors, submit: submitRejection } = useSubmit(); // destructured: react-hooks/refs refuses reading a ref off the object in render
+  const busy = approval.busy || rejecting;
+  async function approve() {
+    if (busy) return;
+    if ((await approval.submit(() => decideRule({ client_id: clientId, rule_id: rule.id, approve: true, note: "" }))) === null) return;
+    onDone(`Approved the rule: ${rule.summary}.`);
+  }
+  async function reject(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const note = String(new FormData(event.currentTarget).get(`${uid}note`) ?? "");
+    if ((await submitRejection(() => decideRule({ client_id: clientId, rule_id: rule.id, approve: false, note }))) === null) return;
     // no person wrote a drafted rule, so nobody is told of its rejection: the note stays with the rule
-    onDone(approve ? `Approved the rule: ${rule.summary}.` : `Rejected the rule: ${rule.summary}.${rule.drafted ? "" : " Its author reads your note."}`);
+    onDone(`Rejected the rule: ${rule.summary}.${rule.drafted ? "" : " Its author reads your note."}`);
   }
   return (
-    <form ref={formRef} method="post" onSubmit={(event) => event.preventDefault()} noValidate className="flex min-w-0 flex-col gap-2">
-      <TextAreaField label="Note (needed to reject)" id={`${uid}note`} maxLength={2000} error={fieldErrors.note}
-        hint={`${rule.drafted ? "Kept with the rule" : "Its author reads it"}, such as: the page says Oklahoma, not Texas.`} />
-      <FocusedError id={`${uid}error`} message={Object.keys(fieldErrors).length > 0 ? null : error} />
-      <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" variant="outline" focusableWhenDisabled disabled={busy} onClick={() => void decide(true)}>Approve</Button>
-        <Button type="button" size="sm" variant="outline" focusableWhenDisabled disabled={busy} onClick={() => void decide(false)}>Reject</Button>
+    <div className="flex min-w-0 flex-col gap-2">
+      <FocusedError id={`${uid}error`} message={approval.error} />
+      <div>
+        <Button type="button" size="sm" variant={primary ? "default" : "outline"} focusableWhenDisabled disabled={busy} onClick={() => void approve()}>
+          Approve
+        </Button>
       </div>
-    </form>
+      <Collapsible title="Reject" label={`Reject: ${rule.summary}`} flat>
+        <form ref={formRef} aria-label={`Reject: ${rule.summary}`} onSubmit={(event) => void reject(event)} onKeyDown={stopEnterSubmit} noValidate
+          className="flex min-w-0 flex-col gap-2">
+          <TextAreaField label="Why it is rejected (required)" id={`${uid}note`} maxLength={2000} error={fieldErrors.note}
+            hint={`${rule.drafted ? "Kept with the rule" : "Its author reads it"}, such as: the page says Oklahoma, not Texas.`} />
+          <FocusedError id={`${uid}reject-error`} message={Object.keys(fieldErrors).length > 0 ? null : rejectError} />
+          <Button type="submit" size="sm" variant="outline" className="w-fit" focusableWhenDisabled disabled={busy}>
+            {rejecting ? "Rejecting…" : "Reject the rule"}
+          </Button>
+        </form>
+      </Collapsible>
+    </div>
   );
 }
 

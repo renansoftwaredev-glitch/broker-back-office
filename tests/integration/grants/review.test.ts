@@ -13,7 +13,7 @@ vi.mock("next/cache", () => ({ refresh: () => undefined }));
 
 import { startApplication } from "@/lib/actions/grant-applications";
 import { addManualGrant, reviewManualGrant } from "@/lib/actions/grant-opportunities";
-import { refreshAnalysis, removeProfileItem } from "@/lib/actions/grant-research";
+import { approveProfileReview, refreshAnalysis, removeProfileItem } from "@/lib/actions/grant-research";
 import { approveRequirementReview, decideRule, type RequirementReviewInput, saveRequirementReview } from "@/lib/actions/grant-reviews";
 import type { Json } from "@/lib/database.types";
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
@@ -391,6 +391,20 @@ it("Refresh analysis queues the asking client's own job: its dedupe key names th
   } finally {
     superuserExec(`delete from public.grant_jobs where kind = 'infer_profile' and client_id = ${clientId}`); // no model runs in this file
   }
+});
+
+// Task 28c fix round 1 (ruling T28c-a, spec §8.3 step 3): approval counts as the licence review, so the database refuses research whose
+// saved review lacks the licence tick (GR049), whatever page sent it, and the action says it in GR049's words
+it("approving research whose saved review lacks the licence tick is refused in GR049's words (Task 28c fix round 1, T28c-a)", async () => {
+  const KS = "Applicants must be located in the state of Kansas.";
+  const profileId = await research(KS, ["KS"], false);
+  ok(await owner.client.rpc("grant_profile_review_save", { p_profile_id: profileId, p: { licence_checked: false } as Json }), "save the review without the tick");
+  as(owner);
+  expect(await approveProfileReview({ client_id: clientId, profile_id: profileId })).toEqual({
+    ok: false, error: "Tick that each source is the funder's own document, then save the review before approving.",
+  });
+  expect(ok(await admin.from("grant_profile_reviews").select("approved_at").eq("profile_id", profileId).single(), "read the review").approved_at).toBeNull();
+  expect((await drafted()).filter((r) => r.requirement_text === KS)).toEqual([]); // nothing drafted
 });
 
 // Ruling T23b-a: nine grant keys are checked at commit since Task 23b. No member writer lets a request reach one (each checks the rows it

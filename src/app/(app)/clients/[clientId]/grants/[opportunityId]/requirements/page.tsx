@@ -14,7 +14,7 @@ import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data
 import { dayIn, plural } from "@/lib/format";
 import { type AgencyRule, loadRequirementReview } from "@/lib/grants/data";
 import { queueDetailFetch } from "@/lib/grants/detail-fetch";
-import { ruleSummary } from "@/lib/grants/rule-form";
+import { decisionPrimary, ruleSummary } from "@/lib/grants/rule-form";
 import { detailDue, httpsUrl, plainText, sourceName } from "@/lib/grants/search";
 import { eligibilityTooLong, reviewSentences, reviewSources } from "@/lib/grants/sentences";
 import { zonedParts } from "@/lib/grants/time";
@@ -148,6 +148,9 @@ export default async function RequirementReviewPage({ params }: PageProps<"/clie
       }]
     : [];
 
+  // Task 28c (T26b M-8; fix round 1, T28c-a): exactly one primary action in each state, the next step (decisionPrimary)
+  const primary = decisionPrimary({ admin, rulesWaiting: waitingRules.length > 0, reviewWaiting: waitingReview.length > 0 });
+
   return (
     <div className="flex min-w-0 flex-col gap-6">
       {header}
@@ -178,13 +181,12 @@ export default async function RequirementReviewPage({ params }: PageProps<"/clie
         <Section id="decisions" title="Your decisions">
           <div className="flex flex-col gap-2">
             <h3 className="text-sm font-medium">Rules waiting for a decision</h3>
-            <RuleQueue clientId={client.id} items={waitingRules} showGrant={false} />
+            <RuleQueue clientId={client.id} items={waitingRules} showGrant={false} primary={primary === "rules"} />
           </div>
           {waitingReview.length > 0 && (
             <div className="flex flex-col gap-2 border-t pt-4">
               <h3 className="text-sm font-medium">The review</h3>
-              {/* Task 28c (T26b M-8): the state's one primary action, once no rule waits (GR012 refuses it before) */}
-              <ReviewQueue clientId={client.id} items={waitingReview} showGrant={false} primary={waitingRules.length === 0} />
+              <ReviewQueue clientId={client.id} items={waitingReview} showGrant={false} primary={primary === "review"} />
             </div>
           )}
         </Section>
@@ -213,7 +215,7 @@ export default async function RequirementReviewPage({ params }: PageProps<"/clie
         deadline={deadline}
         outcomeNote={review?.outcome_note ?? ""}
         today={localDate(new Date(), client.timezone)}
-        primary={!(admin && waitingReview.length > 0)} // Task 28c (T26b M-8): one primary a state; the owner's is then Approve the review
+        primary={primary === "save"}
       />
     </div>
   );

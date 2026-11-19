@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(41);
+select plan(45);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -263,6 +263,16 @@ select is((select array[array_to_string(removed_item_ids, ','), removed_notes ->
   array[pg_temp.item(pg_temp.profile(3), 0) || ',' || pg_temp.item(pg_temp.profile(3), 1), 'The page limit is not a rule here.',
         'Community support is not asked for.', 'false'],
   'keeps both removals with their notes, and takes the save''s licence answer');
+-- Task 28c fix round 1 (ruling T28c-a): approval counts as the licence review (spec §8.3 step 3), so a review saved without the tick is
+-- refused by the database too, not only by the page's disabled button
+set local role authenticated;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select throws_ok($$select public.grant_profile_review_approve(pg_temp.profile(3))$$, 'GR049',
+  'Tick that each source is the funder''s own document, then save the review before approving.',
+  'an admin cannot approve a review saved without the licence tick (GR049)');
+reset role;
+select is((select approved_at from grant_profile_reviews where owner_agency_id = pg_temp.agency('agency-a') and profile_id = pg_temp.profile(3)),
+  null::timestamptz, '... and the review stays unapproved');
 
 -- ---------------------------------------------------------------- superseding the current version resets the rules (ruling T28a-a, Minor)
 
@@ -327,6 +337,12 @@ select is((select array_agg(f || ' ' || r order by f, r)
   array['public.grant_profile_item_remove(bigint, text) authenticated', 'public.grant_profile_review_save(bigint, jsonb) authenticated',
         'public.grant_profile_save(jsonb) service_role'],
   'the worker saves, members review and remove, and no API role calls the helper');
+-- Task 28c fix round 1: grant_profile_review_approve, re-created whole, keeps its security, search_path and grants
+select is((select p.prosecdef || ' ' || array_to_string(p.proconfig, ',') from pg_proc p where p.oid = 'public.grant_profile_review_approve(bigint)'::regprocedure),
+  'true search_path=""', 'grant_profile_review_approve is security definer with an empty search_path');
+select is((select array_agg(r order by r) from unnest(array['anon', 'authenticated', 'service_role']) r
+           where has_function_privilege(r, 'public.grant_profile_review_approve(bigint)', 'execute')),
+  array['authenticated'], '... and only members call it');
 
 select * from finish();
 rollback;

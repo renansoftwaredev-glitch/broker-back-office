@@ -23,6 +23,7 @@ For whoever merges branch `claude/grant-intelligence-8d6ac1` into the shared lin
   - A key reachable from a vault document delete must join the sweep's `set constraints` list.
   - plpgsql that catches `foreign_key_violation` from these keys no longer catches it, because the refusal now comes at commit. Callers through PostgREST still receive 23503.
   - The comments at `20261114002000_grants_applications.sql:57` and `:711-713` describe the old RESTRICT key.
+  - Task 28c added a tenth, `grant_documents_client_id_company_id_vault_document_id_fkey` (`20261115002870`). SQL that ALTERs `vault_documents` or `grant_documents` after writing document links (or changing a linked document's company) in the same transaction needs `set constraints ... immediate` first, or it fails with "pending trigger events".
 
 - **The shared quote matcher (Task 28b).** `private.grant_quote_at` uses `regexp_instr`, which needs Postgres 15 or later; check the hosted version. Its `[[:alnum:]]` word edges depend on the collation and join the hosted-DB text-rule check above. Extract answers cached before 28b keep the old "publishes no" wording until their section is read again; only local test data holds such a cache.
 
