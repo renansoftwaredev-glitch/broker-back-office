@@ -816,3 +816,21 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
     - N-4 to Task 34: `checkBrief` drops a section quote under the 30-character, 4-word minimum before the save, so one short quote never refuses the whole save.
 - Task 29 fix round 2: 7198bc8b (DONE). 3 new pgTAP tests, RED first; briefs 109/109; test:db 285 files, 15,020 tests PASS; typecheck and lint clean. Controller re-review: 2920 adds `grant_research_runs_brief_check`, and re-creates `grant_brief_fail` with the wider audience, the same definer, `search_path ''`, revoke and grant. Addressed.
 - Task 29: complete (37e3e19c, 3d6d5c6d, 7198bc8b)
+- Task 30: BASE 99c6d9ec; implementer ae69bf7df2c1338f9 (sonnet; pure, with exact values). Carry: purpose points count a sub-criterion only through its parent (T24 criteriaPoints).
+- Task 30 implementer: 16cc9e29 (DONE_WITH_CONCERNS). Tests 22/22 (RED 22 first); unit only the 2 P5 baselines, plus an outreach DuckDB timeout under load that passes alone; typecheck and lint clean. Added `match_decision` to Assessment, and an optional `parentItemId` on criteria. Gap: `packageWords` lacks the spec's "only the first two groups count before a profile is approved" words.
+- Task 30 review (opus): spec ❌; quality needs fixes. 4 Important (task-30-review.md).
+- Ruling T30-a: fix round 1 takes all four.
+  - I-1: the award-size-pattern reason drops "percentile" and states the middle 80% range in dollars without a percent sign: "Most of the award records retrieved were between $X and $Y." The no-odds test then generates every reason string.
+  - I-2: a `package_scope` field on Assessment. Before the profile is approved, `packageWords` adds: "Only customer facts and registrations count until the funder research is approved."
+  - I-3: `assess()` nulls the band when either test-data flag is set. Test it with the two flags disagreeing.
+  - I-4: `matchScore` marks purpose "not assessed" when a sub-criterion's parent is missing, or when a parent without points has sub-criteria with points. It takes a `criteriaClear` input. Carry to Task 31: compute `criteriaClear` from the profile's links.
+- Task 30 fix round 1: 20e8a678 (DONE). RED 7/28; GREEN 28/28 (the controller reran it); unit only the 2 P5 baselines; typecheck and lint clean.
+  - Controller re-review:
+    - No "percent", "chance", "odds" or "winning" in any output string; the only hit is a comment in match.ts:5.
+    - The package scope words are exact (index.ts:51).
+    - Unclear criteria are not assessed (match.ts:66-69).
+    - The award-size words name a dollar range.
+    - Either test-data flag nulls the band and forces `research_confidence` to `test_data`.
+    - Addressed.
+- Carry to Task 31: set `criteriaClear` from the profile's criterion links, and pass one combined test-data flag to both the match and the confidence inputs.
+- Task 30: complete (16cc9e29, 20e8a678)
