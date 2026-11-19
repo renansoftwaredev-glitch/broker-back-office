@@ -70,6 +70,10 @@ describe("components", () => {
     expect(r(60, 40, 1)).toMatchObject({ points: 0, possible: 15 });
     expect(r(60, 9, 5)).toMatchObject({ assessed: false, points: null });
     expect(r(500, 100, 50)).toMatchObject({ assessed: false, points: null });
+    // Task 31: the customer's type is not confirmed (or maps to no class), so its share cannot be counted: not assessed, never 0 of 15
+    expect(comp(base({ awards: { m: 60, k: 40, likeCustomer: null, p10Cents: null, p90Cents: null } }), "recipient_pattern")).toMatchObject({
+      assessed: false, points: null, possible: null, reason: "Not assessed: the customer's organisation type is not confirmed.",
+    });
     expect(r(60, 40, 12).reason).toBe(
       "Historical pattern: 12 of 40 award records with a known recipient type went to organisations like this one (60 retrieved; 20 with no type recorded).",
     );

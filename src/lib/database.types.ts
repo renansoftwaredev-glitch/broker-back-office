@@ -2025,14 +2025,14 @@ isOneToOne: false
                   ]
                 },"grant_applications": {
                   Row: {
-                    "client_id": number,"created_at": string,"created_by": string | null,"eligibility_decision": string | null,"id": number,"latest_check_id": number | null,"missing_task_id": number | null,"opportunity_id": number,"prep_days": number,"stage": string,"updated_at": string,"workspace_id": number
+                    "client_id": number,"created_at": string,"created_by": string | null,"eligibility_decision": string | null,"id": number,"latest_assessment_id": number | null,"latest_check_id": number | null,"missing_task_id": number | null,"opportunity_id": number,"prep_days": number,"stage": string,"updated_at": string,"workspace_id": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"created_at"?: string,"created_by"?: string | null,"eligibility_decision"?: string | null,"id"?: never,"latest_check_id"?: number | null,"missing_task_id"?: number | null,"opportunity_id": number,"prep_days"?: number,"stage"?: string,"updated_at"?: string,"workspace_id": number
+                    "client_id": number,"created_at"?: string,"created_by"?: string | null,"eligibility_decision"?: string | null,"id"?: never,"latest_assessment_id"?: number | null,"latest_check_id"?: number | null,"missing_task_id"?: number | null,"opportunity_id": number,"prep_days"?: number,"stage"?: string,"updated_at"?: string,"workspace_id": number
                   }
                   Update: {
-                    "client_id"?: number,"created_at"?: string,"created_by"?: string | null,"eligibility_decision"?: string | null,"id"?: never,"latest_check_id"?: number | null,"missing_task_id"?: number | null,"opportunity_id"?: number,"prep_days"?: number,"stage"?: string,"updated_at"?: string,"workspace_id"?: number
+                    "client_id"?: number,"created_at"?: string,"created_by"?: string | null,"eligibility_decision"?: string | null,"id"?: never,"latest_assessment_id"?: number | null,"latest_check_id"?: number | null,"missing_task_id"?: number | null,"opportunity_id"?: number,"prep_days"?: number,"stage"?: string,"updated_at"?: string,"workspace_id"?: number
                   }
                   Relationships: [
                     {
@@ -2048,6 +2048,12 @@ isOneToOne: false
       referencedRelation: "grant_workspaces"
       referencedColumns: ["client_id","id"]
     },{
+      foreignKeyName: "grant_applications_latest_assessment_fkey"
+      columns: ["workspace_id","latest_assessment_id"]
+isOneToOne: false
+      referencedRelation: "grant_assessments"
+      referencedColumns: ["workspace_id","id"]
+    },{
       foreignKeyName: "grant_applications_latest_check_fkey"
       columns: ["latest_check_id"]
 isOneToOne: false
@@ -2059,6 +2065,44 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "grant_opportunities"
       referencedColumns: ["id"]
+    }
+                  ]
+                },"grant_assessments": {
+                  Row: {
+                    "application_id": number,"brief_id": number | null,"client_id": number,"components": NonNullable<Json>,"computed_at": string,"created_at": string,"eligibility_check_id": number,"engine_version": string,"id": number,"inputs_hash": string,"match_band": string | null,"match_hidden_reason": string | null,"match_points": number | null,"match_possible": number | null,"package_in_hand": number,"package_total": number,"research_confidence": string,"updated_at": string,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "application_id": number,"brief_id"?: number | null,"client_id": number,"components": NonNullable<Json>,"computed_at": string,"created_at"?: string,"eligibility_check_id": number,"engine_version": string,"id"?: never,"inputs_hash": string,"match_band"?: string | null,"match_hidden_reason"?: string | null,"match_points"?: number | null,"match_possible"?: number | null,"package_in_hand": number,"package_total": number,"research_confidence": string,"updated_at"?: string,"workspace_id": number
+                  }
+                  Update: {
+                    "application_id"?: number,"brief_id"?: number | null,"client_id"?: number,"components"?: NonNullable<Json>,"computed_at"?: string,"created_at"?: string,"eligibility_check_id"?: number,"engine_version"?: string,"id"?: never,"inputs_hash"?: string,"match_band"?: string | null,"match_hidden_reason"?: string | null,"match_points"?: number | null,"match_possible"?: number | null,"package_in_hand"?: number,"package_total"?: number,"research_confidence"?: string,"updated_at"?: string,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_assessments_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_assessments_workspace_id_application_id_fkey"
+      columns: ["workspace_id","application_id"]
+isOneToOne: false
+      referencedRelation: "grant_applications"
+      referencedColumns: ["workspace_id","id"]
+    },{
+      foreignKeyName: "grant_assessments_workspace_id_brief_id_fkey"
+      columns: ["workspace_id","brief_id"]
+isOneToOne: false
+      referencedRelation: "grant_strategy_briefs"
+      referencedColumns: ["workspace_id","id"]
+    },{
+      foreignKeyName: "grant_assessments_workspace_id_eligibility_check_id_fkey"
+      columns: ["workspace_id","eligibility_check_id"]
+isOneToOne: false
+      referencedRelation: "grant_eligibility_checks"
+      referencedColumns: ["workspace_id","id"]
     }
                   ]
                 },"grant_award_links": {
@@ -6743,6 +6787,9 @@ isOneToOne: false
                            },
 "grant_application_withdraw":
 { Args: { "p_application_id": number,"p_note": string }; Returns: undefined
+                           },
+"grant_assessment_save":
+{ Args: { "p": Json,"p_application_id": number }; Returns: number
                            },
 "grant_award_enrich":
 { Args: { "p": Json }; Returns: boolean

@@ -145,11 +145,13 @@ export const evidenceGone = (fact: { document_id: number | null; quote: string |
 
 /** The only source of facts for a brief's inputs, the assessments and the Phase 4 packet: confirmed facts on or before their last day
  * (today: "YYYY-MM-DD"), split into those with their evidence (usable) and those whose document was disposed of (a claim with no evidence
- * left). Unconfirmed, rejected and expired facts are in neither. */
-export function usableFacts<T extends Pick<FactRecord, "id" | "state" | "valid_until" | "document_id" | "quote">>(
+ * left). Unconfirmed, rejected and expired facts are in neither, nor is one an edit replaced (Task 31: the edit leaves the old row
+ * confirmed, so `facts` must hold the whole workspace for its edits to be seen). */
+export function usableFacts<T extends Pick<FactRecord, "id" | "state" | "valid_until" | "document_id" | "quote" | "supersedes_id">>(
   facts: readonly T[],
   today: string,
 ): { usable: T[]; evidenceGone: T[] } {
-  const current = facts.filter((f) => f.state === "confirmed" && (f.valid_until === null || f.valid_until >= today));
+  const replaced = new Set(facts.map((f) => f.supersedes_id));
+  const current = facts.filter((f) => f.state === "confirmed" && (f.valid_until === null || f.valid_until >= today) && !replaced.has(f.id));
   return { usable: current.filter((f) => !evidenceGone(f)), evidenceGone: current.filter(evidenceGone) };
 }

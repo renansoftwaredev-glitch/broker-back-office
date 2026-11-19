@@ -33,7 +33,8 @@ export type MatchInput = {
   /** `parentItemId` set: a sub-criterion, counted only through its parent (never twice). */
   criteria: { itemId: number; points: number | null; support: Support; parentItemId?: number | null }[];
   priorities: { itemId: number; support: Support }[];
-  awards: { m: number; k: number; likeCustomer: number; p10Cents: number | null; p90Cents: number | null };
+  /** likeCustomer null: the customer's own recipient class is not known (no confirmed type, or one with no class) */
+  awards: { m: number; k: number; likeCustomer: number | null; p10Cents: number | null; p90Cents: number | null };
   grant: { floorCents: number | null; ceilingCents: number | null; locations: string[] | null; costSharing: boolean | null; requiredShareCents: number | null };
   customer: { desiredAmountCents: number | null; state: string | null; matchingFundsCents: number | null };
 };
@@ -85,6 +86,7 @@ function recipientPattern(i: MatchInput): Component {
   const { m, k, likeCustomer: n } = i.awards;
   const inputs = { m, k, likeCustomer: n };
   if (k < 10 || k < m / 2) return notAssessed("recipient_pattern", `Not assessed: ${k} of ${m} award records retrieved have a known recipient type.`, inputs);
+  if (n === null) return notAssessed("recipient_pattern", "Not assessed: the customer's organisation type is not confirmed.", inputs);
   const points = n * 4 >= k ? 15 : n * 20 >= k ? 8 : 0; // 25% or more, 5% to under 25%, under 5%
   return scored("recipient_pattern", points, WEIGHT.recipient,
     `Historical pattern: ${n} of ${k} award records with a known recipient type went to organisations like this one (${m} retrieved; ${m - k} with no type recorded).`, inputs);

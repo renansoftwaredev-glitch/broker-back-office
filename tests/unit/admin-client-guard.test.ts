@@ -544,6 +544,30 @@ test("the statement worker calls the service-role client directly only for the c
 // Grants Task 5: the grant job worker's service-role uses. The route hands the client to runGrantWorker; the queue's own definers (service
 // role only) and each claimed job's handler get it. Each task that adds a handler adds that handler's own lines.
 const GRANT_WORKER_DIRECT_CALLS = [
+  // Phase 3 Task 31: the re-check's assessment of one application (runAssessment): that application, its client's agency and time zone, its
+  // latest check and findings, its workspace's facts and documents, its own briefs, claims and references; the grant's record, rules, award
+  // records and research as the agency sees it (grant_profile_visible_items and grant_profile_approved_for name the agency); the agency's own
+  // review. One write, through grant_assessment_save.
+  "src/lib/grants/assess/run.ts: from clients",
+  "src/lib/grants/assess/run.ts: from grant_applications",
+  "src/lib/grants/assess/run.ts: from grant_award_links", // whether a linked award record is test data
+  "src/lib/grants/assess/run.ts: from grant_brief_claim_refs",
+  "src/lib/grants/assess/run.ts: from grant_brief_claims",
+  "src/lib/grants/assess/run.ts: from grant_documents", // the workspace's documents (attachments in hand), never a vault listing
+  "src/lib/grants/assess/run.ts: from grant_eligibility_checks",
+  "src/lib/grants/assess/run.ts: from grant_eligibility_findings",
+  "src/lib/grants/assess/run.ts: from grant_facts",
+  "src/lib/grants/assess/run.ts: from grant_funder_profiles",
+  "src/lib/grants/assess/run.ts: from grant_knowledge_versions", // the versions the research read: origin and freshness
+  "src/lib/grants/assess/run.ts: from grant_opportunities",
+  "src/lib/grants/assess/run.ts: from grant_requirement_reviews",
+  "src/lib/grants/assess/run.ts: from grant_requirements",
+  "src/lib/grants/assess/run.ts: from grant_strategy_briefs",
+  "src/lib/grants/assess/run.ts: handed to patternNumbers", // grant_award_pattern_numbers over the grant's links (public numbers)
+  "src/lib/grants/assess/run.ts: rpc grant_assessment_save",
+  "src/lib/grants/assess/run.ts: rpc grant_profile_approved_for",
+  "src/lib/grants/assess/run.ts: rpc grant_profile_current",
+  "src/lib/grants/assess/run.ts: rpc grant_profile_visible_items",
   // Task 21: a grant page's detail fetch, once per record per DETAIL_MAX_AGE_HOURS (public records only: the job's key and the record id)
   "src/lib/grants/detail-fetch.ts: from grant_jobs",
   "src/lib/grants/detail-fetch.ts: handed to enqueueGrantJob",
@@ -667,6 +691,7 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/queue.ts: rpc grant_job_enqueue", // enqueueGrantJob, for the server code that queues a job
   // Task 20: one application's re-check (runCheck reads that application's own rows and the public record, and saves through
   // grant_check_save), or a changed record's fan-out to its open applications (one job each, for its own client)
+  "src/lib/grants/jobs/recheck.ts: handed to runAssessment", // Phase 3 Task 31: then the same application's assessment
   "src/lib/grants/jobs/recheck.ts: handed to runCheck",
   "src/lib/grants/jobs/recheck.ts: rpc grant_recheck_fanout",
   // Phase 3 Task 13: public award records only (no client's data). Awards, their funders and listings are written through the service role's

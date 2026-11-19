@@ -51,9 +51,11 @@ const PUBLISHED_PARTS: Partial<Record<ProfilePart, string>> = {
 const TEXT_MAX = 600;
 const TITLE_MAX = 120;
 
+/** How a "publishes none" statement opens (Task 31 reads an approved one as the criteria reviewed: spec §11.3). */
+export const PUBLISHES_NO = "This funder publishes no";
 /** "This funder publishes no <part> in the documents read (<titles>).", the titles cut so the sentence fits its 600 characters. */
 function missingSentence(noun: string, documents: readonly string[]): string {
-  const head = `This funder publishes no ${noun} in the documents read (`;
+  const head = `${PUBLISHES_NO} ${noun} in the documents read (`;
   const room = TEXT_MAX - head.length - ").".length - ` and ${documents.length} more`.length;
   const titles = documents.map((t) => (t.length > TITLE_MAX ? `${t.slice(0, TITLE_MAX - 1)}…` : t));
   const kept: string[] = [];

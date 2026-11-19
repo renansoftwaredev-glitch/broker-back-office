@@ -140,3 +140,16 @@ test("usableFacts: confirmed and unexpired facts whose evidence is there; a conf
   expect(gone.map((f) => f.id)).toEqual([6]);
   expect(usable[0]).toBe(list[0]); // the rows given, not copies
 });
+
+test("usableFacts: a confirmed fact replaced by an edit is not usable, and its edit is (task-31-carries.md note 3)", () => {
+  const confirmed = { state: "confirmed" as const, confirmed_by: S1, confirmed_at: "2026-11-14T16:00:00Z", confirm_note: "seen" };
+  const list = [
+    fact({ id: 1, ...confirmed }), // replaced by 2: the edit leaves this row as it was, confirmed
+    fact({ id: 2, ...confirmed, supersedes_id: 1, value: "OK", claim: "State: OK" }),
+    fact({ id: 3, ...confirmed, source: "document", document_id: 70, location: "page 3", quote: DISPOSED_QUOTE }), // replaced by 4: in neither
+    fact({ id: 4, ...confirmed, supersedes_id: 3, document_id: 70, quote: "We are in Oklahoma." }),
+  ];
+  const { usable, evidenceGone: gone } = usableFacts(list, "2026-11-14");
+  expect(usable.map((f) => f.id)).toEqual([2, 4]);
+  expect(gone).toEqual([]);
+});

@@ -120,11 +120,16 @@ export function patternSentence(value: PatternValue): string {
   return value.capped && !mostRecent(value) ? `${text} ${CAPPED_NOTE}` : text;
 }
 
-/** The patterns of one grant, from the numbers SQL computed over every award linked to it. Empty when fewer than PATTERN_MIN_AWARDS are linked. */
-export async function computePatterns(db: SupabaseClient<Database>, opportunityId: number): Promise<ComputedPattern[]> {
+/** The numbers SQL computed over every award linked to one grant, checked (computePatterns' and the Grant Match's, Task 31). */
+export async function patternNumbers(db: SupabaseClient<Database>, opportunityId: number): Promise<z.infer<typeof Answer>> {
   const { data, error } = await db.rpc("grant_award_pattern_numbers", { p_opportunity_id: opportunityId });
   if (error) throw new Error(`Could not compute the award patterns: ${error.message}`);
-  const a = Answer.parse(data);
+  return Answer.parse(data);
+}
+
+/** The patterns of one grant, from the numbers SQL computed over every award linked to it. Empty when fewer than PATTERN_MIN_AWARDS are linked. */
+export async function computePatterns(db: SupabaseClient<Database>, opportunityId: number): Promise<ComputedPattern[]> {
+  const a = await patternNumbers(db, opportunityId);
   if (a.m < PATTERN_MIN_AWARDS) return [];
 
   const { kinds } = a;
