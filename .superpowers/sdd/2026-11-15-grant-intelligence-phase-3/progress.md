@@ -961,3 +961,15 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - Controller re-review: the claim text carries no day count (brief.ts:388), REFUSED holds CR020, and datesIn validates ranges. brief-assembly reran 43/43. Addressed.
 - Carry to Task 37: beside the time-left risk, the page shows the days left at view time, or "This date has passed" (today is not in the brief key).
 - Task 35: complete (4672b3d7, 6d9b8c45, 9da09385, 64400437)
+- Task 36: BASE 3a6a0091; implementer aa3b991f39a09de95 (sonnet; pure, words exact from spec §13 and §16.4). Notes: packetBlock order follows PacketBlock; no decision makes eligibility the current step; a closed grant's decide step says only Decline.
+- Task 36 implementer: 29bdd54a (DONE_WITH_CONCERNS). 23/23 (RED first); unit 12,400 (2 P5 baselines); typecheck and lint clean.
+- Ruling T36-a: the spec §16.4 client line "We do not guarantee any award." stays word for word. It is our own disclaimer, a negation, and the spec fixes it. The banned-word test exempts exactly that string, and only in words.ts. If wrong, one exact sentence is exempt from a check meant for claims.
+- Task 36 review (sonnet): spec ✅; quality needs fixes. 1 Important: clientQuestions builds questions from raw fact keys. 4 Minor.
+- Ruling T36-b, fix round 1:
+  - clientQuestions uses `FACT_CATALOGUE`'s plain `label` for every key, with a test over every key: no key appears, and no snake_case.
+  - Minor: every action href points at a real app route (`APP_ROUTES` in src/lib/monitoring/app-routes.ts), with a test that each href matches a route. Snapshot carries `clientId` if needed.
+  - Minor: a closed grant shows "Only Decline is possible now." on every step after eligibility that offers an action.
+  - The T36-a exemption carries forward: any later runtime scan of CLIENT_LINES keeps the same exact-string exemption.
+  - Term tooltips are attached in Task 37.
+- Task 36 fix round 1: b6e5cdbd (DONE). RED 3 first; 24/24; unit 12,401 (2 P5 baselines); typecheck and lint clean. Controller re-review: questions read "Please tell us: <label>." from FACT_CATALOGUE; hrefs come from ids and are matched against APP_ROUTES across 12 states; a closed grant says "Only Decline is possible now." The controller reran the tests. Addressed.
+- Task 36: complete (29bdd54a, b6e5cdbd)
