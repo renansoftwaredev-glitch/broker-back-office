@@ -10,6 +10,7 @@ import type { SectionBody } from "@/lib/grants/writer/draft/body";
 import { bannedIn } from "@/lib/grants/writer/draft/words";
 import { bodyHashOf } from "@/lib/grants/writer/export/integrity";
 import type { ExportRows } from "@/lib/grants/writer/export/manifest";
+import { countsNow, versionsHashOf } from "@/lib/grants/writer/data";
 
 const load = (name: string): WriterInputV1 => {
   const parsed = parseWriterInput(JSON.parse(readFileSync(`tests/fixtures/grants/writer/packets/${name}.json`, "utf8")));
@@ -142,5 +143,18 @@ describe("clientChecks", () => {
       .toBe('The funder requires a disclosure of AI use. The wording to use: "Say which parts used AI."');
     expect(clientChecks({ ...rowsOf(nsf, null), aiRule: { rule: "disclosure_encouraged", disclosureText: null } }).aiDisclosure)
       .toBe("The funder encourages a disclosure of AI use. The funder gives no wording for it.");
+  });
+});
+
+// Fix wave FW-e M3: countsNow, the twin of private.grant_writer_signoffs_counting, also binds a sign-off to the plan as confirmed
+describe("countsNow", () => {
+  const budget = { id: 9, confirmed_at: "2026-11-19T12:00:00Z" };
+  const given = { versions_hash: versionsHashOf([3, 1]), budget_id: 9, budget_confirmed_at: "2026-11-19T12:00:00Z", plan_hash: "d".repeat(64) };
+  it("counts on the same versions, budget confirmation and plan only", () => {
+    expect(countsNow(given, versionsHashOf([1, 3]), budget, "d".repeat(64))).toBe(true);
+    expect(countsNow(given, versionsHashOf([1, 3]), budget, "e".repeat(64))).toBe(false); // the plan confirmed again with another hash
+    expect(countsNow(given, versionsHashOf([1, 3]), budget, null)).toBe(false); // the plan no longer confirmed
+    expect(countsNow({ ...given, plan_hash: null }, versionsHashOf([1, 3]), budget, null)).toBe(true);
+    expect(countsNow(given, versionsHashOf([1, 4]), budget, "d".repeat(64))).toBe(false);
   });
 });

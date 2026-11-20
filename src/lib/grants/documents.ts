@@ -112,9 +112,11 @@ export function documentView(doc: DocumentRecord, { policy, archived, timeZone }
   if (doc.vault_status !== "stored") return ended({ words: "Upload not finished", tone: "neutral" }, "The file has not arrived. If the upload stopped, upload it again.");
   if (doc.scan_status === "infected" || doc.scan_status === "scan_failed") return ended(BLOCKED, "It is never read or opened.");
   // Phase 4 (grant writer Task 24, ruling T22-b): the client package a release stored is our own file, never evidence, so it is never read:
-  // no Try again, no Read it anyway
+  // no Try again, no Read it anyway. Phase 4 fix wave FW-e M7: a release whose move then failed stores one too, so the tab never says
+  // released (this row does not tell); the Release page does
   if (doc.kind === PLATFORM_EXPORT_KIND) {
-    return { ...base, kind: "Client package", status: { words: "Package made here", tone: "neutral" }, detail: "Made on the Release page. It is never read for facts.", actions: [], canOpen: true };
+    return { ...base, kind: "Client package", status: { words: "Package made here", tone: "neutral" },
+      detail: "Made on the Release page, which says whether it was released to the client. It is never read for facts.", actions: [], canOpen: true };
   }
 
   const unscanned = doc.scan_status === "unscanned";

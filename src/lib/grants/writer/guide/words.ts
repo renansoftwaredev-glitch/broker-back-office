@@ -58,6 +58,9 @@ export const WRITER_WORDS = {
   outside: "This application is prepared outside the platform.",
   withdrawn: "This application was withdrawn, so nothing more is written for it.",
   running: "A review round is running. You are told when it is done.",
+  // fix wave FW-b: at internal review the text, the plan and the budget do not change; the Review, section, budget and plan pages say it too
+  toDrafting: "The text changes only at drafting. Send it back to drafting to fix it.",
+  criticalAtReview: "Fixing a critical finding changes the text, which happens at drafting. Send it back to drafting, or ask an owner or admin to reject the finding with a note.",
   // step 20: the client's approval comes next, outside these pages (contract §12: named, never linked)
   takesOver:
     "Next is the client's approval of this package. Nothing is sent from here: download the client package under Files and share it with the client, who approves it, signs it and submits it through the funder's system.",

@@ -6,6 +6,7 @@ import type { Json } from "@/lib/database.types";
 import { stripBidi } from "@/lib/bidi";
 import { findSensitive } from "@/lib/funding/sensitive";
 import { APPLICATION_NOT_FOUND, moveRefusal, NO_PROPOSAL, NOTE_WORDS, OUTSIDE_PLATFORM } from "@/lib/grants/writer/approve/refusals";
+import { inputCurrent } from "@/lib/grants/writer/contract/currency";
 import { parseWriterInput } from "@/lib/grants/writer/contract/packet-v1";
 import { countsNow, loadComplianceState, loadExportRows, PACKAGE_SIGNOFF_KINDS, versionsHashOf } from "@/lib/grants/writer/data";
 import { failureWords } from "@/lib/grants/writer/export/integrity";
@@ -47,7 +48,9 @@ export type Signoff = { kind: (typeof SIGNOFF_KINDS)[number]; personName: string
 
 // Records a sign-off of the application's current text and budget (spec §5.5): a grant professional's review of the points it covers,
 // an owner's or admin's waiver acknowledging every point (GR113 for staff, GR112 for a waiver of fewer), or the "Check by hand" items
-// ticked. It counts until the text or the budget changes (grant_writer_signoff_add binds it; ruling T14-c).
+// ticked. It counts until the text or the budget changes (grant_writer_signoff_add binds it; ruling T14-c), or (fix wave FW-e M3) the plan.
+// Fix wave FW-c: a grant professional's review is recorded by an owner or admin, as a waiver is (GR113 for staff). Fix wave FW-e M4
+// (contract §8.2): refused while the research is not current (GR101), as every approval is.
 export async function recordSignoff(clientId: number, applicationId: number, signoff: Signoff): Promise<ActionResult<{ signoff_id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(signoffSchema, {
@@ -55,10 +58,13 @@ export async function recordSignoff(clientId: number, applicationId: number, sig
       covers: signoff.covers, note: signoff.note,
     });
     await reachable(supabase, data.client_id, data.application_id);
-    const { data: proposal, error: proposalError } = await supabase.from("grant_proposals").select("id").eq("application_id", data.application_id)
+    const { data: proposal, error: proposalError } = await supabase.from("grant_proposals").select("id, input_id").eq("application_id", data.application_id)
       .eq("client_id", data.client_id).maybeSingle();
     if (proposalError) throw dbFailure(proposalError, "read the proposal");
     if (!proposal) throw fail(NO_PROPOSAL);
+    const { data: research, error: researchError } = await supabase.from("grant_writer_inputs").select("origin, superseded_at").eq("id", proposal.input_id).single();
+    if (researchError) throw dbFailure(researchError, "read the research");
+    if (!(await inputCurrent(supabase, research))) throw fail(CODE_MESSAGES.GR101!);
     const { data: id, error } = await supabase.rpc("grant_writer_signoff_add", {
       p_proposal_id: proposal.id,
       p: { kind: data.kind, personName: data.person_name, personRole: data.person_role, covers: data.covers, note: data.note },
@@ -99,7 +105,8 @@ const btrim = (s: string) => s.replace(/^ +| +$/g, "");
 const first200 = (s: string) => [...s].slice(0, 200).join("");
 function releaseName(user: { email?: string | null; user_metadata?: Record<string, unknown> } | null): string {
   const raw = user?.user_metadata?.full_name;
-  const full = btrim(typeof raw === "string" ? raw : raw == null ? "" : JSON.stringify(raw));
+  // fix wave FW-e S-Low L6: the bidi controls out first, as the move takes them out before it records the name
+  const full = btrim(stripBidi(typeof raw === "string" ? raw : raw == null ? "" : JSON.stringify(raw)));
   return full !== "" ? first200(full) : user?.email ? first200(user.email) : "An owner or admin";
 }
 
@@ -127,7 +134,7 @@ export async function releaseToClient(clientId: number, applicationId: number, n
     if (appError) throw dbFailure(appError, "read the grant application");
     if ((app as Record<string, unknown>).prep_track === "outside") throw fail(OUTSIDE_PLATFORM); // Phase 5's column, read only when there (R-b)
     if (app.stage !== "internal_review") throw fail(NOT_RELEASABLE);
-    const { data: proposal, error: proposalError } = await supabase.from("grant_proposals").select("id, input_id, data_origin, workspace_id")
+    const { data: proposal, error: proposalError } = await supabase.from("grant_proposals").select("id, input_id, data_origin, workspace_id, plan_hash")
       .eq("application_id", app.id).eq("client_id", data.client_id).maybeSingle();
     if (proposalError) throw dbFailure(proposalError, "read the proposal");
     if (!proposal) throw fail(NO_PROPOSAL);
@@ -137,8 +144,8 @@ export async function releaseToClient(clientId: number, applicationId: number, n
       supabase.from("clients").select("timezone").eq("id", data.client_id).single(),
       supabase.from("grant_proposal_sections").select("current_version_id").eq("proposal_id", proposal.id),
       supabase.from("grant_budgets").select("id, confirmed_at").eq("proposal_id", proposal.id).eq("current", true).maybeSingle(),
-      supabase.from("grant_writer_signoffs").select("id, kind, versions_hash, budget_id, budget_confirmed_at").eq("proposal_id", proposal.id),
-      supabase.from("grant_reviews").select("id, status, versions_hash").eq("proposal_id", proposal.id).order("round_no", { ascending: false }).limit(1).maybeSingle(),
+      supabase.from("grant_writer_signoffs").select("id, kind, versions_hash, budget_id, budget_confirmed_at, plan_hash").eq("proposal_id", proposal.id),
+      supabase.from("grant_reviews").select("id, status, versions_hash, plan_hash").eq("proposal_id", proposal.id).order("round_no", { ascending: false }).limit(1).maybeSingle(),
       supabase.from("grant_writer_inputs").select("packet").eq("id", proposal.input_id).single(),
     ]);
     for (const [result, what] of [[client, "read the client"], [sections, "read the sections"], [budget, "read the budget"], [signoffs, "read the sign-offs"],
@@ -146,10 +153,11 @@ export async function releaseToClient(clientId: number, applicationId: number, n
       if (result.error) throw dbFailure(result.error, what);
     const versionIds = sections.data!.flatMap((s) => s.current_version_id ?? []).sort((a, b) => a - b);
     const hash = versionsHashOf(versionIds); // private.grant_versions_hash's twin
-    // M1: the round comes first, as SQL asks it (GR109) before the findings (GR110)
-    if (round.data?.status !== "done" || round.data.versions_hash !== hash) throw fail(CODE_MESSAGES.GR109!);
-    // T14-c: a sign-off counts on the current versions and the current budget's current confirmation (Task 24: the Release page's rule too)
-    const counting = signoffs.data!.filter((s) => PACKAGE_SIGNOFF_KINDS.includes(s.kind) && countsNow(s, hash, budget.data))
+    // M1: the round comes first, as SQL asks it (GR109) before the findings (GR110); fix wave FW-e M3: on the plan as confirmed now too
+    if (round.data?.status !== "done" || round.data.versions_hash !== hash || round.data.plan_hash !== proposal.plan_hash) throw fail(CODE_MESSAGES.GR109!);
+    // T14-c: a sign-off counts on the current versions and the current budget's current confirmation (Task 24: the Release page's rule too),
+    // and (FW-e M3) the plan as confirmed now
+    const counting = signoffs.data!.filter((s) => PACKAGE_SIGNOFF_KINDS.includes(s.kind) && countsNow(s, hash, budget.data, proposal.plan_hash))
       .map((s) => s.id).sort((a, b) => a - b);
 
     // T17-a: the compliance pass again, on the versions the package names (M2)

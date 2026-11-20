@@ -41,6 +41,8 @@ test("a platform_export row reads \"Package made here\" and offers neither Try a
         created_at: "2026-11-19T15:00:00Z", file_name: "client-package.zip", vault_status: "stored", facts: 0,
       }, { policy, archived: false, timeZone: "America/Chicago" });
       expect(view, `${text_status} ${policy}`).toMatchObject({ kind: "Client package", status: { words: "Package made here" }, actions: [], canOpen: true });
+      // fix wave FW-e M7: a package whose release then failed is stored too, so the tab never says it was released; the Release page says which
+      expect(view.detail).toBe("Made on the Release page, which says whether it was released to the client. It is never read for facts.");
     }
   }
 });

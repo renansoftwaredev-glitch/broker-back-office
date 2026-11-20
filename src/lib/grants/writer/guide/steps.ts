@@ -3,7 +3,8 @@
 // out, each with its title, why it matters, its state, who acts, one action and what stops it, in WRITER_WORDS' words.
 // States: the first step not done is `current` (exactly one, until Phase 5's stages move past client review); its `blockedBy`, when set,
 // says what has to happen first (no research yet, research that changed, a review running, test data at the release, the client's
-// approval at step 20). A later step that can never be done on this application is `blocked` (test data: the release and the client's
+// approval at step 20, and (fix wave FW-b) at internal review a change only drafting allows). A later step that can never be done on
+// this application is `blocked` (test data: the release and the client's
 // approval); any other later step is `done` when its own condition holds already (a sign-off given early), else `upcoming`.
 // An action's href is a page of this application; one that ends in #start, #take-research, #send-to-review or #send-back is a control on
 // the Writing page itself, which the page draws as a button.
@@ -41,6 +42,8 @@ export type WriterSnapshot = {
 const W = WRITER_WORDS;
 const AFTER_RELEASE = new Set(["client_review", "ready_to_submit", "submitted", "awarded", "declined"]);
 const PHASE_5 = new Set(["ready_to_submit", "submitted", "awarded", "declined"]);
+/** Where the text can go back to drafting (spec §16.1, contract §12 R-a): the Writing page, and (fix wave FW-b) the pages that say to fix text. */
+export const BACK_STAGES: ReadonlySet<string> = new Set(["internal_review", "client_review"]);
 
 export function writerGuide(s: WriterSnapshot): GuideStepView[] {
   const writing = `${s.base}/writing`;
@@ -93,6 +96,10 @@ export function writerGuide(s: WriterSnapshot): GuideStepView[] {
       words: W.researchChanged,
       way: s.stage === "drafting" ? act(W.actions.takeResearch, `${writing}#take-research`) : act(W.actions.sendBack, `${writing}#send-back`),
     }
+    // fix wave FW-b: at internal review nothing a step needs changed can change; the way is back to drafting
+    : s.stage === "internal_review" && (at === 13 || at === 14 || at === 15) ? { words: W.toDrafting, way: act(W.actions.sendBack, `${writing}#send-back`) }
+    : s.stage === "internal_review" && at === 16 && r.state === "done" && r.openCritical > 0
+      ? { words: W.criticalAtReview, way: act(W.actions.sendBack, `${writing}#send-back`) }
     : at === 16 && r.state === "running" ? { words: W.running }
     : at === 19 && s.testData ? { words: W.testData, way: null } // never released: no action that cannot succeed
     : at === 20 ? { words: W.takesOver }

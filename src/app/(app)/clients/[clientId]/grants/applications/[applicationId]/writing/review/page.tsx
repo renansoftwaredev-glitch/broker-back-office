@@ -17,11 +17,13 @@ import { formatCount, formatDateTime } from "@/lib/format";
 import { plainText } from "@/lib/grants/search";
 import { SectionBodySchema } from "@/lib/grants/writer/draft/body";
 import { getWriting, loadAiScope, loadPacket, loadReviews, loadVersionTexts } from "@/lib/grants/writer/data";
+import { WRITER_WORDS } from "@/lib/grants/writer/guide/words";
 import { NO_GAIN_ADVICE, noGainStreak, REVIEW_NO_GAIN_ROUNDS } from "@/lib/grants/writer/review/loop";
 import { SCORE_RULE, scoreLine, scoreSentence } from "@/lib/grants/writer/review/score";
 import { sourceViews } from "@/lib/grants/writer/sources";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { SendBack } from "../stage-moves";
 import { FindingActions, RequestReview } from "./findings";
 
 type Props = PageProps<"/clients/[clientId]/grants/applications/[applicationId]/writing/review">;
@@ -129,7 +131,9 @@ export default async function ReviewPage({ params }: Props) {
   const researchCurrent = input.superseded_at === null; // no newer research waits to be taken
   const running = latest?.status === "running";
   const anyText = sections.some((s) => s.current_version_id !== null && sentencesOf(current.get(s.current_version_id)?.body).length > 0);
-  const changed = shown !== null && sections.some((s) => s.current_version_id !== null && !shown.version_ids.includes(s.current_version_id));
+  // fix wave FW-e M3: a plan confirmed again since the round (other titles, order or sections) is a change too
+  const changed = shown !== null && (sections.some((s) => s.current_version_id !== null && !shown.version_ids.includes(s.current_version_id))
+    || shown.plan_hash !== proposal.plan_hash);
   const streak = noGainStreak(rounds.filter((r) => r.status === "done").toReversed()
     .map((r) => ({ openCriticalMajor: r.open_critical_major ?? 0, points: r.points })));
   const advice = streak >= REVIEW_NO_GAIN_ROUNDS ? NO_GAIN_ADVICE : null;
@@ -190,6 +194,12 @@ export default async function ReviewPage({ params }: Props) {
       {failed && note(<p>{failed}</p>)}
       {advice && !running && note(advice)}
       {changed && !running && note(`The text changed since round ${shown.round_no}. Its findings stay below; ask for a new review to check the current text.`, "info")}
+      {/* fix wave FW-b: at internal review a finding is fixed in the text, which changes only at drafting; the way back is here, with its note */}
+      {app.stage === "internal_review" && (app as Record<string, unknown>).prep_track !== "outside" && openOf("critical") + openOf("major") > 0 && note(
+        <>
+          <p>{WRITER_WORDS.toDrafting}</p>
+          <SendBack clientId={client.id} applicationId={app.id} />
+        </>, "info")}
 
       <Section id="status" title="Where it stands">
         <p className="text-sm font-medium">Next step: {next}</p>

@@ -20,10 +20,12 @@ import { reconcile } from "@/lib/grants/writer/budget/reconcile";
 import { itemsOf, refsOf } from "@/lib/grants/writer/contract/refs";
 import { type SectionBody, SectionBodySchema } from "@/lib/grants/writer/draft/body";
 import { getWriting, loadAiScope, loadBudget, loadPacket } from "@/lib/grants/writer/data";
+import { BACK_STAGES } from "@/lib/grants/writer/guide/steps";
 import { sourceViews } from "@/lib/grants/writer/sources";
 import { namedFew } from "@/lib/grants/writer/status";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { SendBack } from "../stage-moves";
 import { AddLine, ConfirmBudget, LineItem, type LineView, ProposalRequest, type SentenceOption, StartBudget } from "./budget-table";
 
 type Props = PageProps<"/clients/[clientId]/grants/applications/[applicationId]/writing/budget">;
@@ -208,7 +210,11 @@ export default async function BudgetPage({ params }: Props) {
     <div className="flex min-w-0 flex-col gap-6">
       {header(ids && editable && rows.length > 0 && !confirmed ? <ConfirmBudget {...ids} unexplained={views.filter((v) => !v.explained).map((v) => ({ id: v.id, description: v.description }))} /> : undefined)}
       <TestDataNote dataOrigin={input.data_origin} source="the grant research" />
-      {!drafting && note(NOT_DRAFTING, "info")}
+      {/* fix wave FW-b: where the text can go back to drafting, the way back is here, with its note */}
+      {!drafting && note(<>
+        <p>{NOT_DRAFTING}</p>
+        {BACK_STAGES.has(app.stage) && (app as Record<string, unknown>).prep_track !== "outside" && <SendBack clientId={client.id} applicationId={app.id} />}
+      </>, "info")}
       {drafting && !proposalCurrent && note(<p>{CHANGED} <AppLink href={writing}>Open the writing</AppLink></p>)}
       {/* fix round 1 (M1): no new budget while this one's proposal request is open (build-budget.ts finds a request's runs by time) */}
       {drafting && proposalCurrent && oldResearch && note(<><p>{OLD_RESEARCH}</p>{requested ? <p>{PROPOSING_OLD}</p> : <StartBudget clientId={client.id} applicationId={app.id} again />}</>)}

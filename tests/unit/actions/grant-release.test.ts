@@ -9,7 +9,8 @@ vi.mock("@/lib/supabase/server", async () => {
 });
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
 
-import { releaseToClient } from "@/lib/actions/grant-release";
+import { CODE_MESSAGES } from "@/lib/actions/common";
+import { recordSignoff, releaseToClient, type Signoff } from "@/lib/actions/grant-release";
 import { FakeSupabase, fake } from "./fake-supabase";
 
 const NAME = "The release records your name, and the name on your account holds a number that looks like an ID, card or tax number. Change your name in your account settings, then release it again.";
@@ -56,4 +57,23 @@ test("the name the release records is checked before anything is built", async (
   expect(await releaseToClient(7, 5, "Released after the internal review.")).not.toEqual({ ok: false, error: NAME });
   user({ full_name: "Olive Owner" });
   expect(await releaseToClient(7, 5, "Released after the internal review.")).toEqual({ ok: false, error: "Only an application at internal review is released to the client. Open the Writing page again." });
+});
+
+// Fix wave FW-e S-Low L6: the name is checked as the move records it, its bidi controls taken out first
+test("a number hidden by bidi controls in the account's name is found before anything is built", async () => {
+  user({ full_name: "Olive 123-45‮-6789‏" });
+  expect(await releaseToClient(7, 5, "Released after the internal review.")).toEqual({ ok: false, error: NAME });
+  expect(built()).toEqual([]);
+});
+
+// Fix wave FW-e M4 (contract §8.2): every approval asks whether the research is current; a sign-off is one
+test("recordSignoff: refused while the research is not current (GR101), before anything is recorded", async () => {
+  fake.ok("grant_proposals.select", { id: 11, input_id: 21 });
+  fake.ok("grant_writer_inputs.select", { origin: "phase3", superseded_at: null }); // no phase3 input is current before Task 26
+  const signoff: Signoff = { kind: "hand_checks_done", personName: "Sam Staff", personRole: "Staff", covers: ["plan:item:-1"], note: "Checked every listed item." };
+  expect(await recordSignoff(7, 5, signoff)).toEqual({ ok: false, error: CODE_MESSAGES.GR101 });
+  expect(fake.all("rpc.grant_writer_signoff_add")).toEqual([]);
+  fake.ok("grant_writer_inputs.select", { origin: "fixture", superseded_at: null });
+  fake.ok("rpc.grant_writer_signoff_add", 41);
+  expect(await recordSignoff(7, 5, signoff)).toEqual({ ok: true, data: { signoff_id: 41 } });
 });

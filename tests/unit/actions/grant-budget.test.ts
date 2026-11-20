@@ -24,9 +24,10 @@ beforeEach(() => {
   fake.reset();
   vi.spyOn(console, "error").mockImplementation(() => {});
   fake.allModulesOn(7);
-  fake.ok("grant_budgets.select", { id: 9 });
+  fake.ok("grant_budgets.select", { id: 9, proposal_id: 3 });
   fake.ok("grant_budget_lines.select", { id: 11 });
-  fake.ok("grant_proposals.select", { id: 3 });
+  fake.ok("grant_proposals.select", { id: 3, input_id: 4 });
+  fake.ok("grant_writer_inputs.select", { origin: "fixture", superseded_at: null });
   fake.ok("rpc.grant_budget_line_save", 11);
 });
 
@@ -113,4 +114,14 @@ test("every hint the budget migrations raise has words, and no words are left ov
   for (const m of sql.matchAll(/private\.grant_budget_int\(p -> '[a-zA-Z]+', \d+, '([a-zA-Z]+)'\)/g)) hints.add(m[1]!);
   expect([...hints].sort()).toEqual(Object.keys(BUDGET_REFUSALS).sort());
   for (const r of Object.values(BUDGET_REFUSALS)) expect(r.words).toMatch(/^[A-Z].*\.$/);
+});
+
+// Fix wave FW-e M4 (contract §8.2): every approval asks whether the research is current; confirming the budget is one
+test("confirmBudget: refused while the proposal's research is not current (GR101), before anything is confirmed", async () => {
+  fake.ok("grant_writer_inputs.select", { origin: "fixture", superseded_at: "2026-11-19T12:00:00Z" }); // newer research waits to be taken
+  expect(await confirmBudget(7, 9, [])).toEqual({ ok: false, error: CODE_MESSAGES.GR101 });
+  expect(fake.all("rpc.grant_budget_confirm")).toEqual([]);
+  fake.ok("grant_writer_inputs.select", { origin: "fixture", superseded_at: null });
+  fake.ok("rpc.grant_budget_confirm", null);
+  expect(await confirmBudget(7, 9, [])).toEqual({ ok: true, data: { budget_id: 9 } });
 });

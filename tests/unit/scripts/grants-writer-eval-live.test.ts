@@ -4,7 +4,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AI_MODELS, GRANT_WRITER_MAX_TOKENS } from "@/lib/ai/step";
+import { AI_MODELS, AiError, GRANT_WRITER_MAX_TOKENS } from "@/lib/ai/step";
 import { worstCaseMicrocents } from "@/lib/grants/research/reserve";
 import { guardLiveRun, main, plannedCalls, planWriterRun, RECORDED } from "../../../scripts/grants-writer-eval-live";
 
@@ -164,6 +164,19 @@ describe("main", () => {
     expect(await main(["--run", "WL1", "--budget", String(budget)], h.deps)).toBe(1);
     expect(h.call).toHaveBeenCalledTimes(1);
     expect(readdirSync(join(h.out, "live-2026-11-19"))).toHaveLength(1);
+  });
+
+  // fix wave FW-e (security review L7): the dated folder is made at the first answer, so a run stopped before any (no key) leaves nothing
+  // that would stop a second run the same day
+  it("a run stopped for no key before any answer makes no folder, and a second run the same day goes on", async () => {
+    const h = harness(LIVE);
+    const budget = String(planWriterRun("WL1").estimateCents);
+    h.call.mockRejectedValueOnce(new AiError("AI_NOT_CONFIGURED"));
+    expect(await main(["--run", "WL1", "--budget", budget], h.deps)).toBe(1);
+    expect(h.lines).toContain("WL1 stopped: no key.");
+    expect(readdirSync(h.out)).toEqual([]);
+    expect(await main(["--run", "WL1", "--budget", budget], h.deps)).toBe(0);
+    expect(readdirSync(join(h.out, "live-2026-11-19"))).toHaveLength(planWriterRun("WL1").calls);
   });
 
   it("writes into the repository's recorded folder, whatever the current folder, never beside the hand-written model answers", () => {

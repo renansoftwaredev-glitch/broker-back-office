@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(112);
+select plan(123);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -298,10 +298,17 @@ insert into ids select 'v', pg_temp.put(pg_temp.id('s2'), pg_temp.b('good'));
 insert into ids select 'v', pg_temp.put(pg_temp.id('s1'), pg_temp.b('good'), p_over => true, p_model => true);
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select is(pg_temp.move((select al from fx), 'internal_review', null), 'GR104 no hint', 'a section over its limit: GR104');
-select is(pg_temp.move_detail((select al from fx), 'internal_review', null), pg_temp.id('s1')::text, 'listing it');
+-- fix wave FW-a (WB-I1): the limit is counted now, against the version's own counts, never by the over_limit it stored when it was saved
+select is(pg_temp.move((select al from fx), 'internal_review', null), 'GR107 no_budget', 'a stored over_limit within the limit now does not decide (FW-a)');
 reset role;
 insert into ids select 'v', pg_temp.put(pg_temp.id('s1'), pg_temp.b('good'), p_model => true);
+update grant_proposal_sections set limit_value = 5 where id = pg_temp.id('s1');
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select is(pg_temp.move((select al from fx), 'internal_review', null), 'GR104 no hint', 'a limit lowered under the current text: GR104 (FW-a)');
+select is(pg_temp.move_detail((select al from fx), 'internal_review', null), pg_temp.id('s1')::text, 'listing it');
+reset role;
+update grant_proposal_sections set limit_value = 50 where id = pg_temp.id('s1');
 insert into ids select 'v', pg_temp.put(pg_temp.id('s2'), pg_temp.b('good'), p_input => (select i0 from fx));
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
@@ -377,22 +384,27 @@ select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select is(pg_temp.signoff(pg_temp.id('pl'), 'professional_waived', array['budget', 'federal', 'cost_share', 'hand_checks']), 'GR113 no hint', 'a staff waiver is refused: GR113');
 select is(pg_temp.signoff(pg_temp.id('pl'), 'internal_review_passed', array['budget']), '22023 kind', 'internal_review_passed is the release''s own');
 select is(pg_temp.signoff(pg_temp.id('pl'), 'client_release_approved', array['budget']), '22023 kind', 'and client_release_approved');
-select is(pg_temp.signoff(pg_temp.id('pl'), 'professional_reviewed', array['budget', 'nih_nsf']), '22023 covers', 'a point this proposal does not have is refused');
-select is(pg_temp.signoff(pg_temp.id('pl'), 'hand_checks_done', array['plan:item:-99']), '22023 covers', 'and a hand check it does not have');
-select is(pg_temp.signoff(pg_temp.id('pl'), 'professional_reviewed', array['budget'], 'Fine.'), '22023 note', 'a note under 10 characters is refused');
+select is(pg_temp.signoff(pg_temp.id('pl'), 'hand_checks_done', array['plan:item:-99']), '22023 covers', 'a hand check this proposal does not have is refused');
+select is(pg_temp.signoff(pg_temp.id('pl'), 'hand_checks_done', array['plan:item:-22'], 'Fine.'), '22023 note', 'a note under 10 characters is refused');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select is(pg_temp.signoff(pg_temp.id('pl'), 'professional_reviewed', array['budget', 'nih_nsf']), '22023 covers', 'and a point it does not have');
 select is(pg_temp.signoff(pg_temp.id('pl'), 'professional_waived', array['budget', 'federal']), 'GR112 no hint', 'a waiver must acknowledge every point: GR112');
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select is(pg_temp.signoff(pg_temp.id('pl'), 'professional_reviewed', array['budget', 'federal', 'cost_share', 'hand_checks']), 'GR113 no hint',
+  'staff cannot record a grant professional''s review: GR113 (FW-c)');
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select is(pg_temp.signoff(pg_temp.id('pl'), 'professional_reviewed', array['budget', 'federal', 'cost_share', 'hand_checks']), 'none',
-  'assigned staff record a grant professional''s review');
+  'an owner records that the named grant professional reviewed the points (FW-c)');
 reset role;
 select is((select array[s.kind, s.person_name, s.person_role, s.covers::text, s.recorded_by::text, (s.budget_id = pg_temp.id('budget'))::text,
                         (s.budget_confirmed_at = b.confirmed_at)::text,
                         (s.versions_hash = private.grant_versions_hash(private.grant_proposal_versions(s.proposal_id)))::text]
            from grant_writer_signoffs s join grant_budgets b on b.id = s.budget_id where s.id = pg_temp.id('professional_reviewed')),
-  array['professional_reviewed', 'Pat Reviewer', 'Grant professional', '["budget", "federal", "cost_share", "hand_checks"]', '44444444-4444-4444-4444-444444444444',
+  array['professional_reviewed', 'Pat Reviewer', 'Grant professional', '["budget", "federal", "cost_share", "hand_checks"]', '11111111-1111-1111-1111-111111111111',
         'true', 'true', 'true'],
   'the sign-off is bound to the current versions and to the budget by its id and its confirmation (T14-c)');
+select is((select s.plan_hash from grant_writer_signoffs s where s.id = pg_temp.id('professional_reviewed')), repeat('d', 64),
+  'and to the plan as confirmed when it was given (FW-e M3)');
 select is((select count(*) from audit_log where action = 'grant_writer_signoff.add' and object_id = pg_temp.id('professional_reviewed')::text), 1::bigint,
   'one audit row');
 
@@ -414,16 +426,27 @@ insert into ids select 'round', pg_temp.round(pg_temp.id('pl'));
 insert into grant_review_findings (client_id, workspace_id, review_id, severity, kind, section_id, text, advice, origin, code_rule)
   select client_id, workspace_id, id, 'critical', 'compliance', pg_temp.id('s1'), 'A required part is missing.', 'Add it.', 'code', 'section_missing'
   from grant_reviews where id = pg_temp.id('round');
+-- fix wave FW-e M6: an open critical finding of the code pass is the release action's, which runs the pass again and refuses one it still
+-- raises (T17-a), so SQL goes on to the next guard (here: the hand checks)
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
-select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review'), 'GR110 critical', 'an open critical finding: GR110');
+select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review'), 'GR119 no hint',
+  'an open critical finding of the code pass is left to the release action (FW-e M6)');
+reset role;
+insert into grant_writing_runs (client_id, workspace_id, application_id, proposal_id, review_id, workflow, prompt_version, outcome)
+  select r.client_id, r.workspace_id, p.application_id, p.id, r.id, 'review', 'review-1', 'ok'
+  from grant_reviews r join grant_proposals p on p.id = r.proposal_id where r.id = pg_temp.id('round');
+insert into grant_review_findings (client_id, workspace_id, review_id, severity, kind, section_id, text, advice, origin, run_id)
+  select r.client_id, r.workspace_id, r.id, 'critical', 'alignment', pg_temp.id('s1'), 'The work plan contradicts the timeline.', 'Make them agree.',
+         'model', (select max(w.id) from grant_writing_runs w where w.review_id = r.id)
+  from grant_reviews r where r.id = pg_temp.id('round');
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review'), 'GR110 critical', 'an open critical finding of the reviewer''s: GR110');
 reset role;
 update grant_review_findings set status = 'rejected', status_note = 'The part is in the form itself.', status_by = '11111111-1111-1111-1111-111111111111', status_at = now()
   where review_id = pg_temp.id('round');
 -- a finding of the model's that needs a person's judgement: open, and a point for a grant professional while it exists
-insert into grant_writing_runs (client_id, workspace_id, application_id, proposal_id, review_id, workflow, prompt_version, outcome)
-  select r.client_id, r.workspace_id, p.application_id, p.id, r.id, 'review', 'review-1', 'ok'
-  from grant_reviews r join grant_proposals p on p.id = r.proposal_id where r.id = pg_temp.id('round');
 insert into grant_review_findings (client_id, workspace_id, review_id, severity, kind, section_id, text, advice, origin, run_id)
   select r.client_id, r.workspace_id, r.id, 'human_judgement', 'alignment', pg_temp.id('s2'), 'Whether this fits the priority is a judgement.', 'Decide it.',
          'model', (select max(w.id) from grant_writing_runs w where w.review_id = r.id)
@@ -438,8 +461,8 @@ set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review'), 'GR112 no hint', 'one point no review or waiver covers: GR112');
 select is(pg_temp.move_detail((select al from fx), 'client_review', 'Released after the review'), 'human_judgement', 'listing it');
-select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select is(pg_temp.signoff(pg_temp.id('pl'), 'professional_reviewed', array['human_judgement']), 'none', 'a second review covers it');
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select is(pg_temp.signoff(pg_temp.id('pl'), 'hand_checks_done', array['plan:item:-22', 'format:item:-21']), 'none', 'two of the three hand checks are ticked');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review'), 'GR119 no hint', 'an unticked hand check: GR119');
@@ -518,6 +541,33 @@ select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review'), 'GR112 no hint', 'sign-offs of the earlier confirmation stop counting');
 reset role;
 update grant_budgets set confirmed_at = confirmed_at - interval '1 minute' where id = pg_temp.id('budget');
+
+-- fix wave FW-e M3: the plan confirmed again with other titles, order or sections: the round and the sign-offs on the earlier plan stop counting
+update grant_proposals set plan_hash = repeat('e', 64) where id = pg_temp.id('pl');
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review'), 'GR109 no hint', 'a round on the earlier plan: GR109 (FW-e M3)');
+reset role;
+select is((select count(*) from private.grant_writer_signoffs_counting(pg_temp.id('pl'))), 0::bigint, 'and no sign-off of the earlier plan counts (FW-e M3)');
+update grant_proposals set plan_hash = repeat('d', 64) where id = pg_temp.id('pl');
+
+-- fix wave FW-e M5: whether the grant is closed, for the compliance pass's deadline_passed (private.grant_application_closed)
+select is(array[has_function_privilege('authenticated', 'public.grant_writer_grant_closed(bigint)', 'execute'),
+                has_function_privilege('anon', 'public.grant_writer_grant_closed(bigint)', 'execute'),
+                has_function_privilege('service_role', 'public.grant_writer_grant_closed(bigint)', 'execute')],
+  array[true, false, false], 'members read whether the grant is closed; anonymous and the service role do not (FW-e M5)');
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select is(grant_writer_grant_closed(pg_temp.id('pl')), false, 'a posted grant with no deadline is not closed');
+reset role;
+update grant_opportunities set close_date = current_date - 3 where source_id = 'p4-app-live';
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select is(grant_writer_grant_closed(pg_temp.id('pl')), true, 'past its closing date it is closed (FW-e M5)');
+select pg_temp.as_user('77777777-7777-7777-7777-777777777777');
+select is(grant_writer_grant_closed(pg_temp.id('pl')), null, 'a proposal the caller does not reach reads as nothing');
+reset role;
+update grant_opportunities set close_date = null where source_id = 'p4-app-live';
 
 -- a waiver recorded before a new version stops counting
 set local role authenticated;
@@ -598,6 +648,8 @@ select set_config('app.grants_seed', 'off', true);
 
 -- ---------------------------------------------------------------- the release
 
+-- fix wave FW-e S-Low L6: the account's name, with bidi controls in it, as a person can type it into their profile
+update auth.users set raw_user_meta_data = jsonb_build_object('full_name', U&' Olive \202EOwner\200F ') where id = '11111111-1111-1111-1111-111111111111';
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select lives_ok($$select grant_writing_stage_move(al, 'client_review', 'Released after the review', pg_temp.id('package')) from fx$$, 'an owner releases it to the client');
@@ -614,6 +666,9 @@ select is((select array_agg(s.kind || ':' || s.recorded_by || ':' || s.person_ro
   array['client_release_approved:11111111-1111-1111-1111-111111111111:Owner:Released after the review:true',
         'internal_review_passed:11111111-1111-1111-1111-111111111111:Owner:Released after the review:true'],
   'the same call records internal_review_passed and client_release_approved, bound to the released text');
+select is((select array_agg(distinct s.person_name) from grant_writer_signoffs s where s.proposal_id = pg_temp.id('pl')
+           and s.kind in ('internal_review_passed', 'client_release_approved')),
+  array['Olive Owner'], 'they record the account''s name with its bidi controls taken out (FW-e S-Low L6)');
 select is((select array[count(*)::text, min(a.after ->> 'export_id')] from audit_log a where a.action = 'grant_writing.release' and a.object_id = (select al from fx)::text),
   array['1', pg_temp.id('package')::text], 'one audit row naming the released package');
 select is((select array[count(*)::text, min(n.text)] from notifications n where n.user_id = '44444444-4444-4444-4444-444444444444'

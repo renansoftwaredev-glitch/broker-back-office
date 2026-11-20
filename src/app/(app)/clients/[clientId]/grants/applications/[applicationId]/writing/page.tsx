@@ -14,7 +14,7 @@ import { dayIn, formatCount, formatDateTime, humanize } from "@/lib/format";
 import { getWorkspace } from "@/lib/grants/data";
 import { plainText } from "@/lib/grants/search";
 import { getWriting, loadWriterSnapshot, type Release } from "@/lib/grants/writer/data";
-import { sectionsLead, writerGuide } from "@/lib/grants/writer/guide/steps";
+import { BACK_STAGES, sectionsLead, writerGuide } from "@/lib/grants/writer/guide/steps";
 import { WRITER_WORDS } from "@/lib/grants/writer/guide/words";
 import { type SectionStatus, sectionStatus } from "@/lib/grants/writer/status";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -53,7 +53,6 @@ const CHANGED = WRITER_WORDS.researchChanged; // global constraints, fixed words
 // Task 13 (spec §11): where each section stands (sectionStatus), as a chip of words and tone
 const STATE_TONE: Readonly<Record<SectionStatus, ChipTone>> = { "Not started": "neutral", Draft: "info", Flagged: "warning", "Over limit": "danger", Done: "success" };
 const NOT_RECORDED = "No AI rule is recorded for this funder yet."; // fix round 1 (M2): the live rule, not_stated
-const BACK_STAGES = new Set(["internal_review", "client_review"]); // where the text can go back to drafting (spec §16.1, contract §12 R-a)
 
 // Task 24 (spec §16.5): the sign-offs in words; a waiver says "Not reviewed by a grant professional" here and on the checklist
 function signoffWords(release: Release | null, released: boolean, timeZone: string) {
@@ -156,7 +155,7 @@ export default async function WritingPage({ params }: Props) {
       {input && <TestDataNote dataOrigin={input.data_origin} source="the grant research" />}
       <WritingGuide steps={steps} control={control}
         after={sendBack && (
-          <div className="border-t pt-3">
+          <div id="send-back" className="scroll-mt-24 border-t pt-3">
             <SendBack clientId={client.id} applicationId={app.id} />
           </div>
         )} />

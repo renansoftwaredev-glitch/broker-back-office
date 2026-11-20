@@ -261,6 +261,7 @@ describe("compliance (spec §13.4)", () => {
     inputId: 1,
     sections: buildSkeleton(input).sections.map((s, i) => ({ id: i + 1, title: s.title, required: s.required, sourceRefKeys: s.sourceRefKeys, limit: s.limit, current: { body: short, inputId: 1 } })),
     documents,
+    closed: false,
   });
   const checkWords = (findings: ReturnType<typeof compliance>) => {
     for (const f of findings) {
@@ -279,6 +280,14 @@ describe("compliance (spec §13.4)", () => {
     expect(f).toHaveLength(1);
     expect(f[0]).toMatchObject({ severity: "critical", kind: "compliance", origin: "code", sectionId: null, evidenceRefKeys: ["item:-1403"] });
     expect(f[0]!.text).toContain("Letter of support");
+    checkWords(f);
+  });
+  // fix wave FW-e M5: a grant that is closed (private.grant_application_closed, read through grant_writer_grant_closed) is a critical finding
+  it("a closed grant, its deadline passed, gives one critical code finding: deadline_passed", () => {
+    const docs = [{ kind: "support_letter", textStatus: "read", validUntil: null }];
+    expect(compliance(nsf, clean(nsf, docs))).toEqual([]);
+    const f = compliance(nsf, { ...clean(nsf, docs), closed: true });
+    expect(f).toEqual([expect.objectContaining({ rule: "deadline_passed", severity: "critical", kind: "compliance", origin: "code", sectionId: null, evidenceRefKeys: [] })]);
     checkWords(f);
   });
   it("an attachment counts only when a document of its kind is read and not expired", () => {

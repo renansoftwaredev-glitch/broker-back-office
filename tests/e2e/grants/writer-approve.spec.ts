@@ -156,6 +156,16 @@ test.describe.serial("grant writer guide and release", () => {
     await axe(page);
     await shots(page, "writing-guide-internal-review");
 
+    // fix wave FW-b: at internal review, each page that says the text changes only at drafting offers the way back there, with its note
+    const firstSection = localQuery<{ id: number }>(`select min(s.id)::int as id from grant_proposal_sections s where s.proposal_id = ${proposal()}`)[0]!.id;
+    for (const path of [`${writing()}/sections/${firstSection}`, `${writing()}/plan`, `${writing()}/budget`]) {
+      await open(page, path);
+      await expect(page.getByRole("main"), path).toContainText("only while the application is at drafting");
+      await expect(page.locator("summary", { hasText: "Send back to drafting" }), path).toBeVisible();
+      await axe(page);
+    }
+    await open(page, writing());
+
     // step 17 on the Release page: O waives every point, acknowledging each one
     await now.getByRole("link", { name: "Record the review or waive it" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Release and files" })).toBeVisible({ timeout: PAGE_LOAD_MS });

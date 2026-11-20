@@ -53,7 +53,10 @@ const PURPOSE: Readonly<Record<string, string>> = { internal_draft: "Draft", cli
 // GR100's words around the page they name (Phase 3's Strategy page, /applications/[applicationId]/strategy, its Task 37), kept word for word
 const STRATEGY = "Open the Strategy page";
 const gr100 = CODE_MESSAGES.GR100!.split(STRATEGY) as [string, string];
-const BOUND = "A sign-off counts for the text and the budget as they are now. If either changes, record it again.";
+const BOUND = "A sign-off counts for the text, the budget and the plan as they are now. If any of them changes, record it again."; // FW-e M3: the plan too
+const NOT_RELEASED = "Package made here, not released"; // fix wave FW-e M7: stored by a release whose move was then refused
+// fix wave FW-c: staff see who records the review and the waiver
+const STAFF_POINTS = "An owner or admin records the grant professional's review, or waives it.";
 
 const note = (children: ReactNode, tone: "info" | "warning" = "info") => (
   <p role="note" className={`max-w-[70ch] rounded-lg px-4 py-3 text-sm ${tone === "info" ? "bg-info-soft text-info" : "bg-warning-soft text-warning"}`}>{children}</p>
@@ -99,7 +102,7 @@ export default async function ApprovePage({ params }: Props) {
   const supabase = await createServerSupabase();
   const [{ snapshot, release }, exports, team] = await Promise.all([
     loadWriterSnapshot(supabase, found, base, client.timezone),
-    supabase.from("grant_exports").select("id, purpose, format, data_origin, grant_document_id, created_by, created_at")
+    supabase.from("grant_exports").select("id, purpose, format, data_origin, grant_document_id, consumed_at, created_by, created_at")
       .eq("proposal_id", proposal.id).eq("workspace_id", app.workspace_id).order("created_at", { ascending: false }).order("id", { ascending: false }),
     getClientTeam(client.id),
   ]);
@@ -114,7 +117,8 @@ export default async function ApprovePage({ params }: Props) {
   // the current step's form, else Make a draft file (null). Task 25: step 20 is the normal wait after the release, said in the release
   // section, never a stop
   const stopped = at?.blockedBy && at.action && at.n !== 20 ? at : null;
-  const primary = at?.blockedBy !== null ? null : at.n === 17 || at.n === 18 ? at.n : at.n === 19 && admin ? 19 : null;
+  // fix wave FW-c: a grant professional's review is recorded by an owner or admin, as the waiver and the release are
+  const primary = at?.blockedBy !== null ? null : at.n === 18 || ((at.n === 17 || at.n === 19) && admin) ? at.n : null;
 
   // the checks a client package of the current text would fail now (page counts are measured when it is made)
   const report = release ? integrityReport(release.m, release.rows) : null;
@@ -135,7 +139,7 @@ export default async function ApprovePage({ params }: Props) {
   const openPoints = points.filter((p) => p.by === null);
   const openChecks = checks.filter((c) => c.by === null);
   // the current step's form is the list itself (covered items show who signed, open ones a checkbox), so nothing is listed twice
-  const reviewInline = canSign && openPoints.length > 0 && primary === 17;
+  const reviewInline = canSign && openPoints.length > 0 && primary === 17; // primary 17 is an owner's or admin's only (FW-c)
   const checksInline = canSign && openChecks.length > 0 && primary === 18;
 
   return (
@@ -173,7 +177,7 @@ export default async function ApprovePage({ params }: Props) {
               </ul>
             )}
             {points.some((p) => p.by?.kind === "professional_waived") && note(`${WRITER_WORDS.waived}. The checklist in the client package says so too.`, "warning")}
-            {canSign && openPoints.length > 0 && !reviewInline && (
+            {canSign && openPoints.length > 0 && !reviewInline && admin && (
               <Collapsible flat title="Record a grant professional's review">
                 <SignoffForm clientId={client.id} applicationId={app.id} kind="professional_reviewed" items={openPoints.map(asItem)} primary={false} />
               </Collapsible>
@@ -185,7 +189,7 @@ export default async function ApprovePage({ params }: Props) {
                 </p>
                 <SignoffForm clientId={client.id} applicationId={app.id} kind="professional_waived" items={points.map(asItem)} primary={false} />
               </Collapsible>
-            ) : <p className="meta">Only an owner or admin can waive the review.</p>)}
+            ) : <p className="meta">{STAFF_POINTS}</p>)}
           </Section>
 
           <Section id="hand-checks" title="Checks by hand">
@@ -303,7 +307,9 @@ export default async function ApprovePage({ params }: Props) {
                   <div className="flex min-w-0 flex-col gap-1">
                     <p className="flex flex-wrap items-center gap-2 font-medium">
                       {kind}
-                      {f.purpose === "client_package" && f.grant_document_id !== null && <Chip tone="success">Stored for the client</Chip>}
+                      {/* fix wave FW-e M7: a package whose release then failed is kept, and never reads as released */}
+                      {f.purpose === "client_package" && f.grant_document_id !== null && (f.consumed_at !== null
+                        ? <Chip tone="success">Stored for the client</Chip> : <Chip tone="warning">{NOT_RELEASED}</Chip>)}
                     </p>
                     <p className="meta [overflow-wrap:anywhere]">Made on {when} by {who}</p>
                     {f.data_origin !== "live" && <p className="meta">Test data: every page is marked not for submission.</p>}

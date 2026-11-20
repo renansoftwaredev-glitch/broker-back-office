@@ -1,7 +1,7 @@
 // Grant writer Phase 4 Task 16 (spec §13.4): the compliance pass, code only, run with every review. Every required section has text on the
 // proposal's research; every instruction is held by a section; counts within limits; every gap listed; every attachment against the
-// workspace's documents of its kind (read, not expired); registrations against the eligibility findings; the deadline with its time and zone
-// (F2); the AI-use disclosure where the rule requires one. Each failure is a critical or major finding with origin "code"; what code cannot
+// workspace's documents of its kind (read, not expired); registrations against the eligibility findings; a grant that is closed (fix wave
+// FW-e M5); the deadline with its time and zone (F2); the AI-use disclosure where the rule requires one. Each failure is a critical or major finding with origin "code"; what code cannot
 // decide is major, a check by hand. The texts quote the funder, the grant record and the current text only, never the brief: a finding's
 // text goes back to the reviewer with the next round (§13.1). Pure.
 import { DOC_KIND_LABELS } from "@/lib/grants/documents";
@@ -33,6 +33,7 @@ export type ComplianceState = {
   // the proposal's sections, each with its current version (null: none yet)
   sections: (Pick<SkeletonSection, "title" | "required" | "sourceRefKeys" | "limit"> & { id: number; current: { body: SectionBody; inputId: number } | null })[];
   documents: { kind: string; textStatus: string; validUntil: string | null }[]; // the workspace's grant_documents, none disposed (documentsOf)
+  closed: boolean; // fix wave FW-e M5: the grant is certainly closed now (private.grant_application_closed, through grant_writer_grant_closed)
 };
 
 /** The workspace's grant_documents rows as the compliance state takes them, with their vault document's status: a disposed document (or one
@@ -134,6 +135,12 @@ export function compliance(input: WriterInputV1, state: ComplianceState): Findin
       add("registration_unlisted", "major", "compliance", `The funder asks for ${q(name)}, and the eligibility check shows no met registration that names it.`,
         "Check by hand that the client holds it.", { refs: [`item:${r.id}`] });
   }
+
+  // fix wave FW-e M5: past its deadline (or closed by the funder or archived) the grant takes no application; an owner or admin may
+  // reject the finding with a note when the funder says otherwise
+  if (state.closed)
+    add("deadline_passed", "critical", "compliance", "The grant is closed: its deadline has passed, or the funder closed it or archived it.",
+      "Check with the funder whether it still takes this application before going on.");
 
   // F2 (contract §3): the grant record gives the deadline line, as the checklist shows it, and is checked against the research
   const o = input.opportunity;

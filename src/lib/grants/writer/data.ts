@@ -37,7 +37,7 @@ export async function loadWriting(supabase: Supabase, clientId: number, applicat
   );
   if (!app) return null;
   const proposal = row(
-    await supabase.from("grant_proposals").select("id, input_id, data_origin, plan_confirmed_at, plan_confirmed_by, plan_unplaced, plan_hand_checks")
+    await supabase.from("grant_proposals").select("id, input_id, data_origin, plan_confirmed_at, plan_confirmed_by, plan_hash, plan_unplaced, plan_hand_checks")
       .eq("application_id", app.id).eq("workspace_id", app.workspace_id).maybeSingle(),
     "load the proposal",
   );
@@ -99,7 +99,7 @@ export async function loadBudget(supabase: Supabase, workspaceId: number, propos
 
 // Task 18: the proposal's review rounds, newest first, and for the newest finished round (`shown`, null before one) its results and
 // findings in order. A running or failed round has nothing to show of its own.
-const ROUND_COLUMNS = "id, round_no, status, error, scope, input_id, version_ids, points, points_possible, not_judged_points, open_critical_major, done_at, created_at";
+const ROUND_COLUMNS = "id, round_no, status, error, scope, input_id, version_ids, plan_hash, points, points_possible, not_judged_points, open_critical_major, done_at, created_at";
 const FINDING_COLUMNS =
   "id, severity, kind, section_id, sentence_ids, evidence_ref_keys, text, advice, suggested_text, origin, status, fixed_version_id, status_note, status_by, status_at";
 export async function loadReviews(supabase: Supabase, workspaceId: number, proposalId: number) {
@@ -120,7 +120,7 @@ export async function loadReviews(supabase: Supabase, workspaceId: number, propo
 // findings (nothing else is read).
 export async function loadReviewStatus(supabase: Supabase, workspaceId: number, proposalId: number) {
   const round = row(
-    await supabase.from("grant_reviews").select("id, round_no, status, versions_hash").eq("proposal_id", proposalId).eq("workspace_id", workspaceId)
+    await supabase.from("grant_reviews").select("id, round_no, status, versions_hash, plan_hash").eq("proposal_id", proposalId).eq("workspace_id", workspaceId)
       .order("round_no", { ascending: false }).limit(1).maybeSingle(),
     "load the latest review round",
   );
@@ -128,8 +128,8 @@ export async function loadReviewStatus(supabase: Supabase, workspaceId: number, 
     await supabase.from("grant_review_findings").select("severity").eq("review_id", round.id).eq("workspace_id", workspaceId).eq("status", "open"),
     "load the review's open findings",
   );
-  // Task 24: the text the round read (GR109 compares it with the current versions' hash)
-  return round && { roundNo: round.round_no, status: round.status, versionsHash: round.versions_hash, open: open.map((f) => f.severity) };
+  // Task 24: the text the round read (GR109 compares it with the current versions' hash); fix wave FW-e M3: and the plan it read
+  return round && { roundNo: round.round_no, status: round.status, versionsHash: round.versions_hash, planHash: round.plan_hash, open: open.map((f) => f.severity) };
 }
 
 // The page and its metadata of one render share the read.
@@ -228,7 +228,8 @@ export async function loadExportRows(supabase: Supabase, m: Manifest, timeZone: 
 
 // Task 17's compliance pass reads (spec §13.4), shared by the review request and the release's own pass (Task 23, ruling T17-a), so both
 // work out the same findings: the proposal's sections with their current text, the workspace's documents (none disposed), today in the
-// client's time zone. versionIds: the current version ids the pass read, sorted. A failed read ends the action in words (dbFailure).
+// client's time zone, and (fix wave FW-e M5) whether the grant is closed. versionIds: the current version ids the pass read, sorted. A
+// failed read ends the action in words (dbFailure).
 export async function loadComplianceState(supabase: Supabase, proposal: { id: number; input_id: number; workspace_id: number }, timeZone: string)
   : Promise<{ state: ComplianceState; versionIds: number[] }> {
   const { data: sections, error: sectionsError } = await supabase.from("grant_proposal_sections")
@@ -241,6 +242,9 @@ export async function loadComplianceState(supabase: Supabase, proposal: { id: nu
   const { data: documents, error: documentsError } = await supabase.from("grant_documents").select("kind, text_status, valid_until, vault_documents(status)")
     .eq("workspace_id", proposal.workspace_id);
   if (documentsError) throw dbFailure(documentsError, "read the documents");
+  // fix wave FW-e M5: whether the grant is closed now, as private.grant_application_closed says
+  const { data: closed, error: closedError } = await supabase.rpc("grant_writer_grant_closed", { p_proposal_id: proposal.id });
+  if (closedError) throw dbFailure(closedError, "read whether the grant is closed");
   return {
     state: {
       today: localDate(new Date(), timeZone),
@@ -252,6 +256,7 @@ export async function loadComplianceState(supabase: Supabase, proposal: { id: nu
         return { id: s.id, title: s.title, required: s.required, sourceRefKeys: s.source_ref_keys, limit, current: v && body.success ? { body: body.data, inputId: v.input_id } : null };
       }),
       documents: documentsOf(documents.map((d) => ({ ...d, vault_documents: one(d.vault_documents) }))),
+      closed: closed !== false, // a proposal the caller does not reach reads as nothing: closed (fail closed)
     },
     versionIds: [...ids].sort((a, b) => a - b),
   };
@@ -286,12 +291,12 @@ export async function loadPointsState(supabase: Supabase, applicationId: number,
 // ---------------------------------------------------------------- Task 24: the release as it stands, and the writing guide's snapshot
 
 /** What a sign-off is bound to (private.grant_writer_binding's twin): the current versions' hash, as private.grant_versions_hash makes it
- *  (the sorted ids joined by commas), and the current budget with its confirmation. A sign-off counts while all three are the ones it was
- *  given on (grant_writer_signoffs_counting). */
+ *  (the sorted ids joined by commas), the current budget with its confirmation and (fix wave FW-e M3) the proposal's confirmed plan hash.
+ *  A sign-off counts while all four are the ones it was given on (grant_writer_signoffs_counting). */
 export const versionsHashOf = (ids: number[]) => sha256Hex([...ids].sort((a, b) => a - b).join(","));
-type Bound = { versions_hash: string; budget_id: number | null; budget_confirmed_at: string | null };
-export const countsNow = (s: Bound, hash: string, budget: { id: number; confirmed_at: string | null } | null) =>
-  s.versions_hash === hash && s.budget_id === (budget?.id ?? null) && s.budget_confirmed_at === (budget?.confirmed_at ?? null);
+type Bound = { versions_hash: string; budget_id: number | null; budget_confirmed_at: string | null; plan_hash: string | null };
+export const countsNow = (s: Bound, hash: string, budget: { id: number; confirmed_at: string | null } | null, planHash: string | null) =>
+  s.versions_hash === hash && s.budget_id === (budget?.id ?? null) && s.budget_confirmed_at === (budget?.confirmed_at ?? null) && s.plan_hash === planHash;
 /** The sign-offs a client package names (private.grant_writer_package_current reads these kinds only). */
 export const PACKAGE_SIGNOFF_KINDS: readonly string[] = ["professional_reviewed", "professional_waived", "hand_checks_done"];
 
@@ -299,9 +304,9 @@ export const PACKAGE_SIGNOFF_KINDS: readonly string[] = ["professional_reviewed"
 // budget and counting sign-offs (as releaseToClient builds it) and its rows; the professional points (professionalPoints over
 // loadPointsState, so the page shows what SQL counts) and every "Check by hand" item, each with the counting sign-off that covers it; and
 // the newest release recorded (null before one). Null when the research or a stored text no longer reads.
-const SIGNOFF_COLUMNS = "id, kind, person_name, person_role, covers, note, versions_hash, budget_id, budget_confirmed_at, recorded_at";
-export async function loadRelease(supabase: Supabase, applicationId: number, proposal: { id: number; input_id: number; data_origin: string; workspace_id: number },
-  timeZone: string) {
+const SIGNOFF_COLUMNS = "id, kind, person_name, person_role, covers, note, versions_hash, budget_id, budget_confirmed_at, plan_hash, recorded_at";
+export async function loadRelease(supabase: Supabase, applicationId: number,
+  proposal: { id: number; input_id: number; data_origin: string; workspace_id: number; plan_hash: string | null }, timeZone: string) {
   const w = proposal.workspace_id;
   const [sections, budget, signoffs] = await Promise.all([
     supabase.from("grant_proposal_sections").select("current_version_id").eq("proposal_id", proposal.id).eq("workspace_id", w),
@@ -312,7 +317,7 @@ export async function loadRelease(supabase: Supabase, applicationId: number, pro
   const hash = versionsHashOf(versionIds);
   const now = row(budget, "load the budget");
   const all = rows(signoffs, "load the sign-offs").map((s) => ({ ...s, covers: s.covers as string[] }));
-  const counting = all.filter((s) => PACKAGE_SIGNOFF_KINDS.includes(s.kind) && countsNow(s, hash, now));
+  const counting = all.filter((s) => PACKAGE_SIGNOFF_KINDS.includes(s.kind) && countsNow(s, hash, now, proposal.plan_hash));
   const m: Manifest = {
     purpose: "client_package", format: "zip", proposalId: proposal.id, inputId: proposal.input_id, versionIds, budgetId: now?.id ?? null,
     signoffIds: counting.map((s) => s.id), dataOrigin: proposal.data_origin as DataOrigin, createdAt: new Date().toISOString(), rendererVersion: RENDERER_VERSION,
@@ -371,7 +376,7 @@ export async function loadWriterSnapshot(supabase: Supabase, found: Writing, bas
     review: {
       state: (review?.status ?? "none") as WriterSnapshot["review"]["state"],
       roundNo: review?.roundNo ?? 0,
-      onCurrentText: review !== null && release !== null && review.versionsHash === release.versionsHash,
+      onCurrentText: review !== null && release !== null && review.versionsHash === release.versionsHash && review.planHash === proposal?.plan_hash,
       openCritical: open("critical"),
       openJudgement: open("human_judgement"),
     },

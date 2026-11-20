@@ -20,9 +20,10 @@
 // Each call is costed as the writer jobs' cap check costs it (reserve.ts worstCaseMicrocents: every character a token in, the kind's
 // max_tokens out); in the plan, an input that will carry live drafts adds each draft's most (grant_write's max_tokens) to it.
 // A live run writes each answer to tests/grants/evals/writer/v1/recorded/live-<date>/<call>.json marked "live <date>": a new folder each
-// time (a second run the same day stops before any request), each file created new, never beside the hand-written model answers. Only
+// time, made at the first answer (a second run the same day stops before any request), each file created new, never beside the
+// hand-written model answers. Only
 // call names, codes, counts and costs are printed, never a prompt or an answer.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -208,13 +209,11 @@ function keptDraft(input: WriterInputV1, answer: WriteAnswer): SectionBody | nul
 async function runWL1(budgetCents: number, d: Deps): Promise<number> {
   const date = d.now().toISOString().slice(0, 10);
   const dir = join(d.out, `live-${date}`);
-  mkdirSync(d.out, { recursive: true });
-  try {
-    mkdirSync(dir); // a new folder each run: an earlier run's answers are never written over
-  } catch {
+  if (existsSync(dir)) { // a new folder each run: an earlier run's answers are never written over
     d.log(`WL1 not run: live-${date} already exists.`);
     return 1;
   }
+  let made = false; // fix wave FW-e (security review L7): the folder is made at the first answer, so a run stopped before one leaves none
   let spent = 0;
   const ask = async (c: PlannedCall): Promise<unknown> => {
     const most = callMost(c);
@@ -230,6 +229,11 @@ async function runWL1(budgetCents: number, d: Deps): Promise<number> {
       const cost = caught.usage?.costMicrocents ?? (caught.code === "AI_NO_ANSWER" ? most : 0); // no answer may still be billed, at its most (the jobs)
       spent += cost;
       record = { error: caught.code, costMicrocents: cost };
+    }
+    if (!made) {
+      mkdirSync(d.out, { recursive: true });
+      mkdirSync(dir); // throws if another run made it since: its answers are never written over
+      made = true;
     }
     writeFileSync(join(dir, `${c.name}.json`), `${JSON.stringify({ recorded: `live ${date}`, label: LABEL, run: "WL1", call: c.name, kind: c.kind, ...record }, null, 2)}\n`, { flag: "wx" });
     d.log(`${c.name}: ${"error" in record ? String(record.error) : "ok"}`);

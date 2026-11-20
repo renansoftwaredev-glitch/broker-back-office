@@ -18,10 +18,12 @@ import { recordSignoff, releaseToClient, type Signoff } from "@/lib/actions/gran
 // by: the counting sign-off that covers it already, in words (shown in place of its checkbox), when the form is also the page's list
 type Item = { key: string; words: string; by?: { words: string; tone: ChipTone } | null };
 // fix round 1 (M7): the note's label says what each kind records; its hint the length
-const KIND_WORDS: Record<Signoff["kind"], { legend: string; tick: string; name: string; role: string; note: string; hint: string; submit: string }> = {
+// fix wave FW-c: an owner or admin records a grant professional's review, saying that the person named here reviewed each point ticked
+const KIND_WORDS: Record<Signoff["kind"], { legend: string; tick: string; name: string; role: string; note: string; hint: string; submit: string; attest?: string }> = {
   professional_reviewed: {
     legend: "Points the grant professional reviewed", tick: "", name: "Their name", role: "Their role or credential",
     note: "What they checked", hint: "In 10 to 1,000 characters.", submit: "Record the review",
+    attest: "You record that the grant professional named below reviewed each point you tick. Your name is kept with the record.",
   },
   professional_waived: {
     legend: "Tick each point to acknowledge it is not reviewed", tick: "I acknowledge: ", name: "Your name", role: "Your role",
@@ -53,6 +55,7 @@ export function SignoffForm({ clientId, applicationId, kind, items, primary }: {
   }
   return (
     <form ref={formRef} aria-label={words.submit} onSubmit={(event) => void onSubmit(event)} onKeyDown={stopEnterSubmit} className="flex min-w-0 max-w-2xl flex-col gap-3">
+      {words.attest && <p className="max-w-[70ch] text-sm">{words.attest}</p>}
       <fieldset className="flex min-w-0 flex-col gap-2" aria-describedby={fieldErrors.covers ? `${id}-covers-error` : undefined}>
         <legend className="mb-1 text-sm font-medium">{words.legend}</legend>
         {items.map((item) => (item.by ? (

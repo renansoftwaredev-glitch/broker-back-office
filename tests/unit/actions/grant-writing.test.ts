@@ -1,4 +1,5 @@
 // Grant writer Phase 4 Task 4: startWriting and moveWritingStage say each database refusal in the house words, read by code.
+import { readFileSync } from "node:fs";
 import { beforeEach, expect, test, vi } from "vitest";
 
 vi.mock("@/lib/supabase/server", async () => {
@@ -8,7 +9,7 @@ vi.mock("@/lib/supabase/server", async () => {
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
-import { moveWritingStage, startWriting } from "@/lib/actions/grant-writing";
+import { confirmPlan, moveWritingStage, startWriting } from "@/lib/actions/grant-writing";
 import { failure, fake } from "./fake-supabase";
 
 beforeEach(() => {
@@ -18,6 +19,7 @@ beforeEach(() => {
   fake.ok("grant_applications.select", { client_id: 7 });
   fake.ok("grant_proposals.select", { id: 11, input_id: 21 });
   fake.ok("grant_writer_inputs.select", { origin: "fixture", superseded_at: null });
+  fake.ok("grant_proposal_sections.select", []); // no section has text yet (FW-a reads them before the move into internal review)
 });
 
 test("startWriting: returns the proposal; GR100 in its words, 42501 not found, 22023 outside the platform", async () => {
@@ -69,6 +71,31 @@ test("moveWritingStage: to internal review only on current research (GR101); bac
   expect(await moveWritingStage(7, 5, "drafting", "Needs another pass")).toEqual({ ok: true, data: { application_id: 5 } });
 });
 
+// Fix wave FW-a (whole-branch review I1, security review M3): the full sentence check runs again before the move into internal review, on
+// every current version on the proposal's research, with the current budget, whatever flags each version stored when it was saved
+test("moveWritingStage: to internal review only when the sentence check passes on the current text and budget (GR105, the flags in words)", async () => {
+  const packet = JSON.parse(readFileSync("tests/fixtures/grants/writer/packets/nsf-rubric-full.json", "utf8"));
+  fake.ok("grant_writer_inputs.select", { origin: "fixture", superseded_at: null, packet });
+  fake.ok("grant_proposal_sections.select", [{ id: 3, title: "Project Summary", current_version_id: 30 }, { id: 4, title: "Budget Narrative", current_version_id: null }]);
+  fake.ok("grant_section_versions.select", [{ id: 30, body: { paragraphs: [{ sentences: [
+    { id: 1, text: "The company has 41 employees.", kind: "fact", cites: ["fact:-1105"] }, // rule 3: the fact says 14
+    { id: 2, text: "We request $50,000 for outreach staff.", kind: "fact", cites: ["budget:71"] }, // a line of a budget since rebuilt
+  ] }] } }]);
+  const moved = await moveWritingStage(7, 5, "internal_review", "");
+  expect(moved).toMatchObject({ ok: false, error: expect.stringContaining(CODE_MESSAGES.GR105!) });
+  expect((moved as { error: string }).error).toMatch(/"Project Summary": .*41/);
+  expect((moved as { error: string }).error).toContain("budget:71");
+  expect(fake.all("rpc.grant_writing_stage_move")).toEqual([]); // nothing moved
+  // the current budget holds the line: the amount traces, the number still does not
+  fake.ok("grant_budgets.select", { id: 61 });
+  fake.ok("grant_budget_lines.select", [{ id: 71, period: 1, category: "personnel", funding_source: "request", amount_cents: 5_000_000 }]);
+  expect((await moveWritingStage(7, 5, "internal_review", "") as { error: string }).error).not.toContain("budget:71");
+  // a version on other research is SQL's to refuse (GR101); text with nothing flagged moves
+  fake.ok("grant_section_versions.select", []);
+  fake.ok("rpc.grant_writing_stage_move", null);
+  expect(await moveWritingStage(7, 5, "internal_review", "")).toEqual({ ok: true, data: { application_id: 5 } });
+});
+
 test("moveWritingStage: the guards name the sections, the points and the items", async () => {
   fake.ok("grant_proposal_sections.select", [{ id: 3, title: "Project Summary" }, { id: 4, title: "Budget Narrative" }]);
   fake.fail("rpc.grant_writing_stage_move", refused("GR105", "missing", "3,4"));
@@ -99,4 +126,15 @@ test("moveWritingStage: the guards name the sections, the points and the items",
     fake.fail("rpc.grant_writing_stage_move", refused("GR111", hint));
     expect(await moveWritingStage(7, 5, "internal_review", ""), hint).toMatchObject({ ok: false, error: expect.stringContaining("Release it again") });
   }
+});
+
+// Fix wave FW-e M4 (contract §8.2): every approval asks whether the research is current; confirming the plan is one
+test("confirmPlan: refused while the research is not current (GR101), before anything is confirmed", async () => {
+  fake.ok("grant_applications.select", { client_id: 7, stage: "drafting" });
+  fake.ok("grant_writer_inputs.select", { origin: "phase3", superseded_at: null }); // no phase3 input is current before Task 26
+  expect(await confirmPlan(7, 5)).toEqual({ ok: false, error: CODE_MESSAGES.GR101 });
+  expect(fake.all("rpc.grant_plan_confirm")).toEqual([]);
+  fake.ok("grant_writer_inputs.select", { origin: "fixture", superseded_at: null });
+  fake.ok("rpc.grant_plan_confirm", null);
+  expect(await confirmPlan(7, 5)).toEqual({ ok: true, data: { proposal_id: 11 } });
 });

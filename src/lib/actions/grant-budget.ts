@@ -8,8 +8,9 @@ import {
   LINE_JUSTIFICATION_MAX, QUANTITY_HUNDREDTHS_MAX, UNIT_COST_CENTS_MAX,
 } from "@/lib/grants/writer/budget/lines";
 import { BUDGET_REFUSALS } from "@/lib/grants/writer/budget/refusals";
+import { inputCurrent } from "@/lib/grants/writer/contract/currency";
 import { requireModule } from "@/lib/plans/entitlements";
-import { attempt, begin, dbFailure, fail, invalid, recordId, requiredText, type Supabase } from "./common";
+import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId, requiredText, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
 // Grant writer Phase 4 Task 14 (spec §5.3, §12): the budget's writers. Anyone who reaches the workspace may (row-level security here, and
@@ -171,13 +172,26 @@ const confirmSchema = z.object({
     .max(BUDGET_LINES_MAX),
 });
 
+// Fix wave FW-e M4 (contract §8.2): before an approval, the research of the budget's proposal is current (GR101's words); the database
+// refuses research a newer input replaced again.
+async function requireCurrent(supabase: Supabase, budgetId: number): Promise<void> {
+  const { data: budget, error } = await supabase.from("grant_budgets").select("proposal_id").eq("id", budgetId).single();
+  if (error) throw dbFailure(error, "read the budget");
+  const { data: proposal, error: proposalError } = await supabase.from("grant_proposals").select("input_id").eq("id", budget.proposal_id).single();
+  if (proposalError) throw dbFailure(proposalError, "read the proposal");
+  const { data: input, error: inputError } = await supabase.from("grant_writer_inputs").select("origin, superseded_at").eq("id", proposal.input_id).single();
+  if (inputError) throw dbFailure(inputError, "read the research");
+  if (!(await inputCurrent(supabase, input))) throw fail(CODE_MESSAGES.GR101!);
+}
+
 // Confirms the budget (spec §12.5): refused while a line has no amount or is for the client to provide (GR107), or the request is outside
 // the award range the funder states (GR108). Each line no narrative sentence describes needs a note: "explained in the budget justification
-// only". The workspace's staff are told.
+// only". The workspace's staff are told. Fix wave FW-e M4: refused while the research is not current (GR101).
 export async function confirmBudget(clientId: number, budgetId: number, unlinkedNotes: { lineId: number; note: string }[]): Promise<ActionResult<{ budget_id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(confirmSchema, { client_id: clientId, budget_id: budgetId, unlinked_notes: unlinkedNotes });
     const id = await budgetOf(supabase, data.client_id, data.budget_id);
+    await requireCurrent(supabase, id);
     const { error } = await supabase.rpc("grant_budget_confirm", { p_budget_id: id, p_unlinked_notes: data.unlinked_notes as unknown as Json });
     refused(error, "confirm the budget");
     refresh();

@@ -14,6 +14,7 @@ import { checkDraft, type Flag } from "@/lib/grants/writer/draft/check";
 import { rebaseBody } from "@/lib/grants/writer/draft/rebase";
 import { WRITE_ACTIONS, type WriteAction } from "@/lib/grants/writer/draft/prompts/write";
 import { bannedIn } from "@/lib/grants/writer/draft/words";
+import { failureWords } from "@/lib/grants/writer/export/integrity";
 import { gapOk, NOTE_TEXT_MAX, type PlanGap } from "@/lib/grants/writer/plan/notes";
 import { buildSkeleton, type Limit, limitOf, wordBudgetOf } from "@/lib/grants/writer/plan/skeleton";
 import { requireModule } from "@/lib/plans/entitlements";
@@ -70,16 +71,20 @@ const moveSchema = z.object({
 // the budget confirmed where one is needed, all on the current research), or sends it back to drafting from internal review or client
 // review with the reason. The owners and admins are told a release waits; going back tells the workspace's staff why. The release to the
 // client is releaseToClient's (grant-release.ts). Fix round 1 (M9): research that is not current is refused (GR101) before the move to
-// internal review, as before every approval (spec §16.1, contract §8.2); SQL refuses superseded research again.
+// internal review, as before every approval (spec §16.1, contract §8.2); SQL refuses superseded research again. Fix wave FW-a: then the
+// full sentence check on the current text and budget (requireTraced, GR105).
 export async function moveWritingStage(clientId: number, applicationId: number, toStage: string, note: string): Promise<ActionResult<{ application_id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(moveSchema, { client_id: clientId, application_id: applicationId, to_stage: toStage, note });
     await reachable(supabase, data.client_id, data.application_id);
     if (data.to_stage === "internal_review") {
-      const { data: proposal, error: proposalError } = await supabase.from("grant_proposals").select("input_id").eq("application_id", data.application_id)
+      const { data: proposal, error: proposalError } = await supabase.from("grant_proposals").select("id, input_id").eq("application_id", data.application_id)
         .eq("client_id", data.client_id).maybeSingle();
       if (proposalError) throw dbFailure(proposalError, "read the proposal");
-      if (proposal) await requireCurrent(supabase, proposal.input_id); // none: the database says so (no_proposal)
+      if (proposal) { // none: the database says so (no_proposal)
+        await requireCurrent(supabase, proposal.input_id);
+        await requireTraced(supabase, proposal);
+      }
     }
     const { error } = await supabase.rpc("grant_writing_stage_move", {
       p_application_id: data.application_id, p_to_stage: data.to_stage, p_note: data.note as string, // null: no note (internal review only)
@@ -236,10 +241,12 @@ export async function savePlan(clientId: number, applicationId: number, plan: Pl
 }
 
 // Confirms the plan (spec §9.4). GR118 when the funder's documents gave no section; refused while a criterion not yet placed has no note.
+// Fix wave FW-e M4 (contract §8.2): refused while the research is not current (GR101), as every approval is.
 export async function confirmPlan(clientId: number, applicationId: number): Promise<ActionResult<{ proposal_id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(appSchema, { client_id: clientId, application_id: applicationId });
     const proposal = await proposalOf(supabase, data.client_id, data.application_id);
+    await requireCurrent(supabase, proposal.input_id);
     const { error } = await supabase.rpc("grant_plan_confirm", { p_proposal_id: proposal.id });
     if (error?.code === "42501") throw fail(NOT_FOUND);
     if (error?.code === "22023") throw fail(UNPLACED);
@@ -300,6 +307,34 @@ async function currentBudget(supabase: Supabase, proposalId: number): Promise<Bu
 function traceFlags(body: SectionBody, input: WriterInputV1, budget: BudgetCheck): Flag[] {
   const { flags } = checkDraft(body, refsOf(input), { mode: "staff", names: namesOf(input), ...budget, maxQuoteWords: quoteLimitsOf(input) });
   return flags.filter((f) => f.rule === "number_untraced" || f.rule === "name_untraced");
+}
+
+// Fix wave FW-a (whole-branch review I1, security review M3): before the move into internal review, the full sentence check (checkDraft in
+// staff mode, rules 3 and 4 with it) runs again on every current version on the proposal's research, with the current budget's lines, so
+// a budget rebuilt under a cite, or trace flags a direct call left out, stop the move here (GR105, each flag in words) and not only at the
+// release. SQL counts the limits again itself (GR104); a version on other research is SQL's (GR101). Residual: a direct call of the move
+// skips this, and the release's integrityReport runs it again (T17-b).
+async function requireTraced(supabase: Supabase, proposal: { id: number; input_id: number }): Promise<void> {
+  const { data: sections, error } = await supabase.from("grant_proposal_sections").select("id, title, current_version_id").eq("proposal_id", proposal.id)
+    .order("position").order("id");
+  if (error) throw dbFailure(error, "read the sections");
+  const ids = sections.flatMap((s) => s.current_version_id ?? []);
+  if (ids.length === 0) return;
+  const { data: versions, error: versionsError } = await supabase.from("grant_section_versions").select("id, body").in("id", ids).eq("input_id", proposal.input_id);
+  if (versionsError) throw dbFailure(versionsError, "read the sections' text");
+  if (versions.length === 0) return;
+  const input = await inputOf(supabase, proposal.input_id);
+  const ctx = { mode: "staff" as const, names: namesOf(input), maxQuoteWords: quoteLimitsOf(input), ...(await currentBudget(supabase, proposal.id)) };
+  const refs = refsOf(input);
+  const titles = new Map(sections.map((s) => [s.id, s.title]));
+  const words = sections.flatMap((s) => {
+    const v = versions.find((x) => x.id === s.current_version_id);
+    if (!v) return [];
+    const body = SectionBodySchema.safeParse(v.body);
+    if (!body.success) throw fail(CODE_MESSAGES.GR105!); // stored bodies were checked on save: one that no longer reads is never passed
+    return checkDraft(body.data, refs, ctx).flags.map((f) => failureWords(titles, { rule: f.rule, sectionId: s.id, detail: f.detail }));
+  });
+  if (words.length > 0) throw fail(`${CODE_MESSAGES.GR105} ${[...new Set(words)].join(" ")}`);
 }
 
 async function saveVersion(supabase: Supabase, sectionId: number, body: SectionBody | null, action: "manual_edit" | "revert", parentVersionId: number | null,

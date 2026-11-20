@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(92);
+select plan(95);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -123,6 +123,13 @@ select is(array[has_function_privilege('authenticated', 'public.grant_plan_build
                 has_function_privilege('anon', 'public.grant_plan_notes_request(bigint, bigint[])', 'execute'),
                 has_function_privilege('service_role', 'public.grant_plan_build(bigint, jsonb)', 'execute')],
   array[true, true, true, true, false, false, false], 'members execute the four plan writers; anonymous and the service role do not');
+-- fix wave FW-e (security review L1): the five member writers are the members' only
+select is(array[has_function_privilege('service_role', 'public.grant_writing_start(bigint)', 'execute'),
+                has_function_privilege('service_role', 'public.grant_plan_build(bigint, jsonb)', 'execute'),
+                has_function_privilege('service_role', 'public.grant_plan_save(bigint, jsonb, jsonb)', 'execute'),
+                has_function_privilege('service_role', 'public.grant_plan_confirm(bigint)', 'execute'),
+                has_function_privilege('service_role', 'public.grant_plan_notes_request(bigint, bigint[])', 'execute')],
+  array[false, false, false, false, false], 'the service role executes none of the five member writers (FW-e S-Low L1)');
 
 -- ---------------------------------------------------------------- build
 
@@ -409,6 +416,18 @@ select throws_ok($$select grant_plan_confirm(px) from fx$$, '22023',
 select throws_ok($$select grant_plan_notes_request(px, array(select id from grant_proposal_sections where proposal_id = px)) from fx$$, '22023',
   'The plan can be changed only while the application is at drafting.', 'a notes request off drafting: 22023');
 reset role;
+-- fix wave FW-e M8: a notes job that ends after the application left drafting saves no notes
+update grant_proposal_sections set plan_notes = null where proposal_id = (select px from fx) and position = 1;
+set local role service_role;
+create temp table late as
+  select s.id as section_id, grant_writing_run_add(jsonb_build_object('client_id', s.client_id, 'workspace_id', s.workspace_id, 'proposal_id', s.proposal_id,
+           'section_id', s.id, 'workflow', 'plan', 'outcome', 'ok')) as run_id
+  from grant_proposal_sections s where s.proposal_id = (select px from fx) and s.position = 1;
+select lives_ok($$select grant_plan_notes_save(section_id, (select j from sk where name = 'notes'), run_id) from late$$,
+  'a notes job ending off drafting is taken without an error');
+reset role;
+select is((select array[(s.plan_notes is null)::text, s.notes_error] from grant_proposal_sections s where s.proposal_id = (select px from fx) and s.position = 1),
+  array['true', 'not_saved'], 'and saves no notes: the request ends not saved (FW-e M8)');
 alter table grant_applications add column prep_track text; -- Phase 5's column, added here for the test only (rolled back)
 update grant_applications set stage = 'drafting', prep_track = 'outside' where id = (select ax from fx);
 set local role authenticated;

@@ -25,10 +25,12 @@ import { diffBodies } from "@/lib/grants/writer/draft/diff";
 import { getWriting, loadAiScope, loadBudget, loadPacket, loadVersionsOf, loadVersionTexts } from "@/lib/grants/writer/data";
 import type { PlanNotes } from "@/lib/grants/writer/plan/notes";
 import { type SourceView, sourceViews } from "@/lib/grants/writer/sources";
+import { BACK_STAGES } from "@/lib/grants/writer/guide/steps";
 import { aiTextKept } from "@/lib/grants/writer/status";
 import { positiveInt } from "@/lib/ids";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { SendBack } from "../../stage-moves";
 import { type NeedOption, SectionEditor, StartOver, TakeResearch, UnsavedChanges } from "./editor";
 import { History } from "./history";
 
@@ -170,7 +172,11 @@ export default async function SectionPage({ params, searchParams }: Props) {
     <div className="flex min-w-0 flex-col gap-6">
       {header}
       <TestDataNote dataOrigin={input.data_origin} source="the grant research" />
-      {!drafting && note("The text can be changed only while the application is at drafting.", "info")}
+      {/* fix wave FW-b: where the text can go back to drafting, the way back is here, with its note */}
+      {!drafting && note(<>
+        <p>The text can be changed only while the application is at drafting.</p>
+        {BACK_STAGES.has(app.stage) && (app as Record<string, unknown>).prep_track !== "outside" && <SendBack clientId={client.id} applicationId={app.id} />}
+      </>, "info")}
       {drafting && !confirmed && note(<>{CODE_MESSAGES.GR103} <AppLink href={`${writing}/plan`}>Open the plan</AppLink></>)}
       {/* fix round 1 (I1): AI-drafted text the take could not move (GR043, GR046) goes on only by starting over; taking again cannot help */}
       {!researchCurrent && (locked && leftBehind

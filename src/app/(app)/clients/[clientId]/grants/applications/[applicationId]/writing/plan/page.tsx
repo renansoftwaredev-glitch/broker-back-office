@@ -17,11 +17,13 @@ import { getClientTeam } from "@/lib/data/team";
 import { formatCount, formatDateTime } from "@/lib/format";
 import { plainText } from "@/lib/grants/search";
 import { getWriting, loadPacket } from "@/lib/grants/writer/data";
+import { BACK_STAGES } from "@/lib/grants/writer/guide/steps";
 import type { PlanNotes } from "@/lib/grants/writer/plan/notes";
 import { buildSkeleton, limitOf } from "@/lib/grants/writer/plan/skeleton";
 import { type SourceView, sourceViews } from "@/lib/grants/writer/sources";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { SendBack } from "../stage-moves";
 import { BuildPlanButton, ConfirmPlanButton, type LimitOption, MoveButtons, NotesForm, type PlanSection, SectionForm, UnplacedForm, WriteNotesButton } from "./plan-form";
 
 type Props = PageProps<"/clients/[clientId]/grants/applications/[applicationId]/writing/plan">;
@@ -149,6 +151,8 @@ export default async function PlanPage({ params }: Props) {
           {/* the plan's hash (grant_plan_save) covers the sections' order, titles, sources, criteria and limits and the unplaced notes */}
           {editable ? "Changing a section's title, order, criteria or limit, or where a criterion is answered, means confirming the plan again." : NOT_DRAFTING}
         </p>
+        {/* fix wave FW-b: where the text can go back to drafting, the way back is here, with its note */}
+        {BACK_STAGES.has(app.stage) && (app as Record<string, unknown>).prep_track !== "outside" && <SendBack {...ids} />}
         {editable && (
           <div className="flex flex-col gap-2 border-t pt-3">
             <p className="max-w-[70ch] text-sm text-muted-foreground">

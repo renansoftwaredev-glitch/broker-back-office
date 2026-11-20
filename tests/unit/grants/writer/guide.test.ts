@@ -123,6 +123,22 @@ describe("writerGuide (spec §17)", () => {
     }
   });
 
+  // fix wave FW-b (whole-branch review I2): at internal review the text, the plan and the budget do not change, so a step that needs them
+  // changed says so and its way is "Send back to drafting"; a finding for a person to judge is noted there, with no text change
+  it("at internal review, a step that needs the text changed is stopped, and its way is Send back to drafting", () => {
+    const back = { label: "Send back to drafting", href: `${base}/writing#send-back` };
+    expect(current(writerGuide({ ...IN_REVIEW, sections: sections("Flagged") }))[0]).toMatchObject({ n: 14, blockedBy: WRITER_WORDS.toDrafting, action: back });
+    expect(current(writerGuide({ ...IN_REVIEW, budget: { ...IN_REVIEW.budget, earlierResearch: true } }))[0])
+      .toMatchObject({ n: 15, blockedBy: WRITER_WORDS.toDrafting, action: back });
+    expect(current(writerGuide({ ...IN_REVIEW, review: { ...IN_REVIEW.review, openCritical: 1 } }))[0])
+      .toMatchObject({ n: 16, blockedBy: WRITER_WORDS.criticalAtReview, action: back });
+    expect(current(writerGuide({ ...IN_REVIEW, review: { ...IN_REVIEW.review, openJudgement: 1 } }))[0])
+      .toMatchObject({ n: 16, blockedBy: null, action: { label: "Open the review", href: `${base}/writing/review` } });
+    // at drafting the same states keep their own actions
+    expect(current(writerGuide(FLAGS))[0]).toMatchObject({ n: 14, blockedBy: null });
+    expect(current(writerGuide(CRITICAL))[0]).toMatchObject({ n: 16, blockedBy: null });
+  });
+
   it("research that changed stops the current step: take it at drafting, send the text back from internal review", () => {
     expect(current(writerGuide({ ...PLANNED, input: { current: false } }))[0])
       .toMatchObject({ n: 14, blockedBy: WRITER_WORDS.researchChanged, action: { label: "Take the new research", href: `${base}/writing#take-research` } });
