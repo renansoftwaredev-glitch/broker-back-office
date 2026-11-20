@@ -981,3 +981,51 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - new: the strategy/ page folder, and the components assessments-row, brief-approve-form, brief-sections, claim-form, claim-row, guide-steps, how-calculated, signoff-form and strategy-actions.
   - Its tests have not passed, and it has had no review.
 - To resume: resume the implementer, or start a fresh one with task-37-brief.md and task-37-carries.md and tell it the tree holds partial work to check. Then follow the review loop. Last commit: 55532558. Paused until Renan says go.
+- Resume (2026-11-19, the parent session relaying Renan: "continue"). Docker was restarted. Memory is tight: run only our own stack, use few workers, and stop the stack when it is idle. Task 37 resumes on the partial work in the tree.
+- Owner ruling on release (2026-11-19, relayed by the parent, quoted: "Show me first (Recommended)"): Phase 3 reaches the live app only after Renan has seen screenshots and a short walk-through, and said yes. Building goes on, with no push, merge or deploy.
+  - Carry to the end of Phase 3, before finishing-a-development-branch: one screenshot of each main screen at 1440 px and 390 px, on fixture data, light theme:
+    - Funder research (research page);
+    - the Review page with research and drafted rules waiting;
+    - the requirement review with drafted rules;
+    - the application page with the guide and the assessments;
+    - the Strategy page;
+    - Knowledge;
+    - Sources, with the cost section;
+    - the Coverage report;
+    - the program verification queue;
+    - the AI-rule panel.
+  - Also a one-page walk-through for a non-expert (docs/grants/walkthrough-phase-3.md), linked from the owner report.
+- Task 37 implementer: DONE_WITH_CONCERNS, commit 54d80282. The new e2e passed 11/11 twice. The new pgTAP passed 10/10, briefs 109/109 and the full test:db 15,179. Integration gave 178/179; T11-h passes alone 6/6. Unit gave 12,402/12,405: the 2 demo-safety baselines, plus an outreach DuckDB timeout that passes alone 23/23. Typecheck was clean with an 8 GB heap; lint was clean.
+- Controller check (2026-11-19): a clean `npx supabase db reset` applied every migration. Then grants_p3_claim_numbers and grants_p3_briefs passed 119/119.
+- Task 37 review (opus): spec ❌, quality needs fixes; 0 Critical, 4 Important, 8 Minor (task-37-review.md).
+- Ruling T37-a: a staff claim's numbers must appear in at least one cited source (fact claim, finding requirement_text, cited claim text, rule text or statement quote), the same rule as `checkBrief`. Why: spec §10.4 says staff claims follow the same rules. Cost if wrong: one migration body to adjust.
+- Ruling T37-b: one definition of an open missing item, from `loadGuideSnapshot`, used by the Still-open list, the Missing-items list and the guide count. Why: the page and the guide disagreed on the main Investigate path. Cost if wrong: small.
+- Ruling T37-c: an approved Investigate brief on an open application with an approved profile offers Build the brief again. Why: otherwise the page names a control that does not exist. Cost if wrong: one button.
+- Parked: M-7's repeated reads in data.ts (loadStrategyPage and loadGuideSnapshot read the same rows twice per request). Why: performance only, no wrong result. Cost: a few extra queries per page load. Fix at the final review if it is still there.
+- Parked: M-8, the dev-server ECONNRESET lines while pages close in e2e. They are environment noise; every test passed.
+- Task 37 fix round 1: dispatched to the same implementer with task-37-fix1.md (I-1 to I-4, M-1 to M-6, M-7 in part).
+- Task 37 fix round 1: DONE_WITH_CONCERNS, commit 87546f1d.
+  - Results: e2e 12/12. The touched pgTAP files pass: claim numbers 12/12, brief rebuild 10/10, briefs 109/109, stage moves 65/65.
+  - After a clean `npx supabase db reset`, the full test:db gave 15,190/15,191. The one miss, grants_p3_staleness #8, passes alone 3/3.
+  - Unit: 12,412/12,427. That is the 2 baselines plus 7 files that timed out under load; those pass alone 237/237.
+  - Integration grants: 178/179; T11-h is slow. Typecheck and lint are clean.
+  - The reset cleared the seeds and the source approvals. The implementer re-ran `demo:seed` and `seed:grants`, and an e2e run restored the approvals; until then, integration fails with GR029.
+- Note: documents.test.ts T11-h takes about 26 s against its 30 s limit on this machine and times out even alone. Carry to Gate 3C: raise its timeout or speed it up. It is outside the grant pages.
+- Note: grants_p3_staleness #8 (Task 32) failed once in the full run, on which application a notice links to (78 against 79), and passed alone 3/3. Carry to Gate 3C: check it for an ordering dependence.
+- Task 37 re-review of fix round 1: dispatched (opus), package 54d80282..87546f1d.
+- Task 37 re-review of fix round 1 (opus): not approved, with 2 Minors open; I-1 to I-4, M-1 to M-5 and the M-7 part are fixed (task-37-rereview.md). Concern 3 was ruled acceptable: the month and proper-name checks stay on the model's output only.
+- Ruling T37-d: the controller fixes M-6 itself in fix round 2. `startStrategy` skips `startFunderResearch` while a profile of the grant is building, and a new e2e test pins it (RED on the old code first). Why: it is a two-line change, and resuming the implementer would cost another full run cycle. Cost if wrong: the same research could be read twice.
+- Parked N-1, for the final review: the SQL number rule reads an award at its exact cents and fiscal year, and also reads a finding's rule text for staff verified facts, where `checkBrief` does not. Why parked: the Add a statement form cannot cite awards or findings, so neither path is reachable. Cost: a staff claim could later be judged differently from a model claim if the form grows those citations.
+- Parked, for the final review: a staff claim may name a month with no day that its source does not write. The model's month check is not copied into SQL; see concern 3.
+- Task 37 fix round 2 (controller, ruling T37-d): commit a3501ce1. `startStrategy` now counts a building profile as research.
+  - RED: the new e2e test, run on the old code, found 2 queued jobs where it expected 0.
+  - GREEN: the whole grants-strategy e2e file passed 13/13 at `--workers=1` on mock ports 4792 and 4788. Typecheck (8 GB heap) and lint of the changed files were clean.
+  - `next dev` stopped twice on its upgrade notice and passed on the retry. The upgrade was not run.
+- Note: after Start strategy research succeeds, the page refreshes, and the button leaves the page with its status line. The words of what happened are lost. The test reads the outcome from the database. Carry to Gate 3C: keep the result words on the page after an action whose button leaves, for example in a page-level status.
+- Task 37 re-review of fix round 2: dispatched (sonnet), package 87546f1d..a3501ce1.
+- Task 37 re-review of fix round 2 (sonnet): approved (task-37-rereview-2.md). Parked Minors, for Gate 3C:
+  - T37-m6-a: the stage move commits before the building read. If that read fails, Start is gone, but the Funder research page can still start research.
+  - T37-m6-b: a profile stuck in building is recovered only from the Funder research page.
+  - The lost status line, as noted above.
+- Task 37: complete (54d80282, 87546f1d, a3501ce1).
+- Pause (2026-11-20, the parent relaying Renan: "whenever they finish this last thing their working on lets get a handoff"). No new task was started after Task 37. Next: Task 38. The handoff is in C:\Users\Renan\Desktop\AI CRM Platform Handoff\grant-phase-3-handoff.md.
