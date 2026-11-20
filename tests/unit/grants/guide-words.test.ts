@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import * as words from "@/lib/grants/guide/words";
 import { bannedWords } from "@/lib/grants/research/claims";
+import { FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
 import { GUIDE_STEP_KEYS } from "@/lib/grants/guide/steps";
 
 const strings = (v: unknown): string[] => (typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(strings) : []);
@@ -61,11 +62,14 @@ describe("banned words", () => {
 });
 
 describe("clientQuestions", () => {
-  it("turns a missing fact key into one plain question without the key", () => {
-    const q = words.clientQuestions(["annual_revenue"], []);
-    expect(q).toHaveLength(1);
-    expect(q[0]!).not.toContain("annual_revenue");
-    expect(q[0]!.endsWith("?")).toBe(true);
+  it("builds each question from the plain label, never the key or an underscore", () => {
+    for (const key of Object.keys(FACT_CATALOGUE)) {
+      const q = words.clientQuestions([key], []);
+      expect(q, key).toHaveLength(1);
+      expect(q[0], key).toContain(FACT_CATALOGUE[key as FactKey].label);
+      expect(q[0], key).not.toContain(key);
+      expect(q[0], key).not.toContain("_");
+    }
   });
   it("adds the ask_client claims as written and drops repeats", () => {
     expect(words.clientQuestions([], ["Confirm the budget.", "Confirm the budget.", "Send the lease."])).toEqual(["Confirm the budget.", "Send the lease."]);

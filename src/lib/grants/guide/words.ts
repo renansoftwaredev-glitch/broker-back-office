@@ -1,5 +1,6 @@
 // Phase 3 Task 36 (spec §13.2, §16.4): every word the guided mode shows, in one place so one test can scan them all. Pure.
 // No promise, no odds, no AI vendor or model name. CLIENT_LINES[4] is spec §16.4's own line, which denies a guarantee.
+import { FACT_CATALOGUE } from "@/lib/grants/facts";
 import type { PacketBlock } from "@/lib/grants/handoff/types";
 import type { GuideStepKey } from "./steps";
 
@@ -28,7 +29,7 @@ export const INELIGIBLE_STEP = {
   why: "A hard rule of this grant is not met, so the application cannot go on. Withdraw it and tell the client.",
 };
 
-export const CLOSED_DECIDE_NOTE = "This grant is closed, so only Decline is possible.";
+export const CLOSED_DECIDE_NOTE = "Only Decline is possible now.";
 export const BLOCKED_BY_ELIGIBILITY = "Check eligibility first. Strategy work cannot start without a decision.";
 
 export const ACTION_LABELS: Record<GuideStepKey, string> = {
@@ -67,7 +68,7 @@ export const TERM_TOOLTIPS = {
   "Assistance Listing": "The federal catalogue number for a grant program. One program can have many notices.",
 } as const;
 
-const QUESTION_FOR = (key: string) => `What is the business's ${key.replace(/_/g, " ")}?`;
+const QUESTION_FOR = (key: string) => `Please tell us: ${(FACT_CATALOGUE as Record<string, { label: string }>)[key]?.label ?? "more about the business"}.`;
 
 /** Plain questions to copy into an email: one per missing fact, then the claims marked ask_client, as written. Repeats are dropped. */
 export function clientQuestions(missingFactKeys: readonly string[], askClientClaims: readonly string[]): string[] {

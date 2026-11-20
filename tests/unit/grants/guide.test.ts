@@ -1,10 +1,11 @@
 // Phase 3 Task 36 (spec §13): guideFor, nextStep and packetBlock over one application's stored state. Pure.
 import { describe, expect, it } from "vitest";
+import { APP_ROUTES } from "@/lib/monitoring/app-routes";
 import { guideFor, nextStep, packetBlock, type GuideSnapshot } from "@/lib/grants/guide/steps";
 
 const BASE = "/clients/7/grants/applications/42";
 const ready: GuideSnapshot = {
-  base: BASE, applicationId: 42, opportunityId: 9, workspaceId: 3, stage: "strategy_in_progress", decision: "eligible", closed: false, missingFactKeys: [],
+  base: BASE, clientId: 7, applicationId: 42, opportunityId: 9, workspaceId: 3, stage: "strategy_in_progress", decision: "eligible", closed: false, missingFactKeys: [],
   unconfirmedRuleFacts: 0, reviewApproved: true, mayCoverServices: true, disclosureReviewed: true, profileState: "approved",
   brief: { state: "approved", recommendation: "proceed" }, signoffs: { objectives: true, budget: true, professional: "reviewed" }, openEvidence: 0,
   professionalPoints: [{ key: "cost_share", text: "The grant requires cost share." }], testData: false,
@@ -87,10 +88,25 @@ describe("guideFor", () => {
     expect(nextStep(s)?.key).toBe("writing");
     expect(nextStep(s)?.blockedBy).toBeTruthy();
   });
-  it("starts every action link with the base", () => {
-    for (const c of [{}, { missingFactKeys: ["a"] }, { decision: null }, { decision: "ineligible" as const }, { brief: { state: "stale" as const, recommendation: null } }]) {
-      for (const x of guideFor(snap(c))) if (x.action) expect(x.action.href.startsWith(BASE)).toBe(true);
-    }
+  it("points every action at a real app route", () => {
+    const patterns = APP_ROUTES.map((r) => new RegExp(`^${r.replace(/\[[^\]]+\]/g, "[^/]+")}$`));
+    const cases: Partial<GuideSnapshot>[] = [
+      {}, { missingFactKeys: ["a"] }, { unconfirmedRuleFacts: 1 }, { reviewApproved: false }, { decision: null }, { decision: "ineligible" }, { disclosureReviewed: false },
+      { profileState: "ready" }, { brief: { state: "stale", recommendation: null } }, { openEvidence: 1 }, { signoffs: { objectives: true, budget: true, professional: "none" } },
+      { closed: true, brief: { state: "ready", recommendation: "decline" } },
+    ];
+    let n = 0;
+    for (const c of cases) for (const x of guideFor(snap(c))) if (x.action) { n++; expect(patterns.some((p) => p.test(x.action!.href)), x.action.href).toBe(true); }
+    expect(n).toBeGreaterThan(20);
+    expect(step(snap({ reviewApproved: false }), "rules").action?.href).toBe("/clients/7/grants/9/requirements");
+    expect(step(snap({ profileState: "ready" }), "research").action?.href).toBe("/clients/7/grants/9/research");
+  });
+  it("states on every actionable step after eligibility that only Decline is possible when the grant is closed", () => {
+    const g = guideFor(snap({ closed: true, signoffs: { objectives: false, budget: false, professional: "none" } }));
+    const after = g.slice(g.findIndex((x) => x.key === "eligibility") + 1).filter((x) => x.action);
+    expect(after.length).toBeGreaterThan(5);
+    for (const x of after) expect(x.why, x.key).toContain("Only Decline is possible now.");
+    for (const x of guideFor(snap())) expect(x.why).not.toContain("Only Decline");
   });
 });
 

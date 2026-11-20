@@ -14,7 +14,7 @@ export type GuideStep = {
 };
 
 export type GuideSnapshot = {
-  base: string; applicationId: number; opportunityId: number; workspaceId: number; stage: string;
+  base: string; clientId: number; applicationId: number; opportunityId: number; workspaceId: number; stage: string;
   decision: "eligible" | "ineligible" | "needs_verification" | null; closed: boolean; missingFactKeys: string[]; unconfirmedRuleFacts: number;
   reviewApproved: boolean; mayCoverServices: boolean; disclosureReviewed: boolean; profileState: "none" | "building" | "ready" | "approved";
   brief: { state: "none" | "building" | "ready" | "stale" | "approved"; recommendation: "proceed" | "investigate" | "decline" | null };
@@ -42,15 +42,16 @@ const WHO: Record<GuideStepKey, GuideStep["who"]> = {
   profile: "you", documents: "you", rules: "you", eligibility: "you", disclosure: "ask_client", research: "you", brief: "you",
   ask_client: "ask_client", professional: "grant_professional", decide: "owner_or_admin", writing: null,
 };
-const PATH: Record<GuideStepKey, string> = {
-  profile: "profile", documents: "documents", rules: "rules", eligibility: "eligibility", disclosure: "disclosure", research: "research",
-  brief: "strategy", ask_client: "strategy", professional: "strategy", decide: "strategy", writing: "strategy",
-};
-
 export function guideFor(s: GuideSnapshot): GuideStep[] {
-  const href = (key: string) => `${s.base}/${key}`;
+  const grants = `/clients/${s.clientId}/grants`;
+  const app = `${grants}/applications/${s.applicationId}`;
+  // only routes that exist (APP_ROUTES): the rules and research pages belong to the grant, the profile and documents to the customer
+  const HREF: Record<GuideStepKey, string> = {
+    profile: `${grants}/customers/${s.workspaceId}`, documents: `${grants}/customers/${s.workspaceId}/documents`, rules: `${grants}/${s.opportunityId}/requirements`,
+    eligibility: app, disclosure: app, research: `${grants}/${s.opportunityId}/research`, brief: app, ask_client: app, professional: app, decide: app, writing: app,
+  };
   if (s.decision === "ineligible") {
-    return [{ key: "eligibility", ...INELIGIBLE_STEP, state: "current", who: "you", action: { label: WITHDRAW_LABEL, href: href("withdraw") }, blockedBy: null }];
+    return [{ key: "eligibility", ...INELIGIBLE_STEP, state: "current", who: "you", action: { label: WITHDRAW_LABEL, href: app }, blockedBy: null }];
   }
   const done: Record<GuideStepKey, boolean> = {
     profile: s.missingFactKeys.length === 0,
@@ -74,10 +75,11 @@ export function guideFor(s: GuideSnapshot): GuideStep[] {
     let blockedBy: string | null = null;
     if (key === "professional") why = [why, ...s.professionalPoints.map((p) => p.text)].join(" ");
     if (key === "brief") label = s.brief.state === "stale" ? BRIEF_AGAIN_LABEL : s.brief.state === "building" ? BRIEF_BUILDING_LABEL : label;
-    if (key === "decide" && s.closed) { why = `${why} ${CLOSED_DECIDE_NOTE}`; label = DECLINE_LABEL; }
+    if (s.closed && i > keys.indexOf("eligibility") && key !== "writing") why = `${why} ${CLOSED_DECIDE_NOTE}`;
+    if (key === "decide" && s.closed) label = DECLINE_LABEL;
     if (state === "upcoming" && s.decision === null && (key === "research" || key === "brief")) { state = "blocked"; blockedBy = BLOCKED_BY_ELIGIBILITY; }
     if (key === "writing" && state === "current") { const b = packetBlock(s); blockedBy = b && PACKET_BLOCK_WORDS[b]; }
-    return { key, title: GUIDE_WORDS[key].title, why, state, who: WHO[key], action: key === "writing" ? null : { label, href: href(PATH[key]) }, blockedBy };
+    return { key, title: GUIDE_WORDS[key].title, why, state, who: WHO[key], action: key === "writing" ? null : { label, href: HREF[key] }, blockedBy };
   });
 }
 
