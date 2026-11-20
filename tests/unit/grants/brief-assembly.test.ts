@@ -170,12 +170,17 @@ describe("codeClaims", () => {
     const near = ofSection(codeClaims(inputs({ items: [...inputs().items, due], risks: { ...inputs().risks, today: "2026-02-20" } })), "risks")
       .filter((c) => c.refs.some((r) => r.kind === "profile_item"));
     expect(near).toEqual([expect.objectContaining({
-      claim_type: "official_requirement", origin: "code", text: "The application deadline in the funder's statement is March 15, 2026. 23 days remain.",
+      claim_type: "official_requirement", origin: "code", text: "The earliest deadline in the funder's statement is March 15, 2026. 23 days remain.",
       refs: [{ kind: "profile_item", id: 36, quote: null }],
     })]);
     const far = ofSection(codeClaims(inputs({ items: [...inputs().items, due], risks: { ...inputs().risks, today: "2026-01-01" } })), "risks")
       .filter((c) => c.refs.some((r) => r.kind === "profile_item"));
-    expect(far.map((c) => c.text)).toEqual(["The application deadline in the funder's statement is March 15, 2026."]);
+    expect(far.map((c) => c.text)).toEqual(["The earliest deadline in the funder's statement is March 15, 2026."]);
+    // fix round 2: a statement with a letter-of-intent date first names that date as the earliest, never as the application deadline
+    const loi = item({ id: 36, part: "submission_rule", text: "Letters of intent are due March 1, 2026; applications are due April 15, 2026.", citation: null });
+    const first = ofSection(codeClaims(inputs({ items: [...inputs().items, loi], risks: { ...inputs().risks, today: "2026-01-01" } })), "risks")
+      .filter((c) => c.refs.some((r) => r.kind === "profile_item"));
+    expect(first.map((c) => c.text)).toEqual(["The earliest deadline in the funder's statement is March 1, 2026."]);
   });
 
   it("writes no time-left risk without a deadline statement: a submission rule with no date, or a dated statement of another part, is none", () => {
@@ -183,7 +188,7 @@ describe("codeClaims", () => {
     const dated = item({ id: 38, part: "program_purpose", text: "The program began on March 15, 2026.", citation: cite(41, "The program began on March 15, 2026.") });
     const noted = item({ id: 39, part: "submission_rule", claim_type: "missing_evidence", text: "No deadline was found by March 15, 2026.", citation: null });
     for (const items of [inputs().items, [...inputs().items, limit], [...inputs().items, dated], [...inputs().items, noted]]) {
-      expect(ofSection(codeClaims(inputs({ items })), "risks").some((c) => c.text.startsWith("The application deadline"))).toBe(false);
+      expect(ofSection(codeClaims(inputs({ items })), "risks").some((c) => c.text.startsWith("The earliest deadline"))).toBe(false);
     }
   });
 

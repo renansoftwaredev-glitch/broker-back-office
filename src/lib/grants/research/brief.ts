@@ -386,7 +386,7 @@ export function codeClaims(i: BriefInputs): ProposedClaim[] {
     if (!due) continue;
     const left = Math.round((Date.parse(due) - Date.parse(i.risks.today)) / DAY_MS);
     const days = left >= 0 && left <= DAYS_SHOWN ? ` ${left} ${left === 1 ? "day remains" : "days remain"}.` : "";
-    out.push(codeClaim(`code.risks.deadline.i${item.id}`, "risks", "official_requirement", `The application deadline in the funder's statement is ${longDate(due)}.${days}`,
+    out.push(codeClaim(`code.risks.deadline.i${item.id}`, "risks", "official_requirement", `The earliest deadline in the funder's statement is ${longDate(due)}.${days}`,
       [["profile_item", item.id]]));
   }
   for (const f of i.unconfirmed) {
