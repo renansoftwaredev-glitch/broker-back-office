@@ -1,9 +1,8 @@
 {
-  "recorded": "hand-written 2026-11-19 to briefAnswerSchema (src/lib/grants/research/claims.ts), not recorded from a real model call: no test calls the real model or a paid API. It answers call 3 (budget, risks, recommendation): a budget analysis on the award ceiling rule, a missing project budget, and the recommendation to investigate, resting on its own claim and on call 1's missing revenue. A negative id is a placeholder that tests/integration/grants/brief-build.test.ts resolves against the request it answers: \"item|fact|claim <words>\" is the [item N], [fact N] or [claim N] line holding those words, \"own <k>\" the model's own claim k (from \"Your first claim is number N.\"), and \"known <name>\" an id the test made.",
+  "recorded": "hand-written 2026-11-19 to briefAnswerSchema (src/lib/grants/research/claims.ts), not recorded from a real model call: no test calls the real model or a paid API. It answers call 3 (budget, risks, recommendation): a budget analysis on the award ceiling rule, a missing project budget, and the recommendation to investigate, whose grounds are its recommendation claim (resting on call 1's missing revenue); recommendation_refs stays empty, as the prompt asks (fix round 1). A negative id is a placeholder that tests/integration/grants/brief-build.test.ts resolves against the request it answers: \"item|fact|claim <words>\" is the [item N], [fact N] or [claim N] line holding those words, \"own <k>\" the model's own claim k (from \"Your first claim is number N.\"), and \"known <name>\" an id the test made.",
   "placeholders": {
     "-1": "item Awards of up to $50,000 are made to each small business selected.",
-    "-2": "claim Confirm the customer's annual revenue against a document.",
-    "-3": "own 2"
+    "-2": "claim Confirm the customer's annual revenue against a document."
   },
   "answer": {
     "claims": [
@@ -57,9 +56,6 @@
       }
     ],
     "recommendation": "investigate",
-    "recommendation_refs": [
-      -3,
-      -2
-    ]
+    "recommendation_refs": []
   }
 }

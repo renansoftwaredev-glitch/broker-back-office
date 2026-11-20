@@ -57,9 +57,9 @@ export const SYSTEM = [
     "text: one plain sentence of at most 600 characters, in our own words.",
     `At most ${BRIEF_MAX_CLAIMS_PER_SECTION} claims a section, the most useful first. When the input gives no ground for a claim, write ` +
       "nothing: an empty section is better than an unsupported claim.",
-    'recommendation: only when "recommendation" is among the sections to write: "proceed", "investigate" or "decline", and ' +
-      "recommendation_refs, the numbers of the claims it rests on. It is advice on whether the work is worth doing, never a prediction of the " +
-      "funder's decision. Otherwise recommendation is null and recommendation_refs is empty.",
+    'recommendation: only when "recommendation" is among the sections to write: "proceed", "investigate" or "decline", with at least one ' +
+      "claim in the recommendation section saying why. It is advice on whether the work is worth doing, never a prediction of the funder's " +
+      "decision. Otherwise recommendation is null. recommendation_refs is always empty.",
   ].map((rule, i) => `${i + 1}. ${rule}`),
 ].join("\n");
 

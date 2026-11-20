@@ -53,7 +53,8 @@ function yearsIn(quote: string): Set<number> {
   }
   return out;
 }
-function datesIn(quote: string): Set<string> {
+/** The dates a text writes, as YYYY-MM-DD (ISO, US numeric month first, and month names). */
+export function datesIn(quote: string): Set<string> {
   const text = quote.replace(/\s+/g, " ");
   const out = new Set<string>();
   const add = (y: string, m: string | number, d: string) => out.add(`${y}-${String(m).padStart(2, "0")}-${d.padStart(2, "0")}`);

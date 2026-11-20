@@ -47,6 +47,7 @@ let fx: Fixture;
 let clientId = 0;
 let workspaceId = 0;
 let staff: Member;
+let owner: Member;
 const known: Record<string, number> = {}; // fact ids by name
 const logged: string[] = [];
 const perJob: { brief: number; call: number; calls: number }[] = [];
@@ -202,7 +203,7 @@ beforeAll(async () => {
   clientId = (await fx.client(`Grant brief ${RUN}`, { connect: false })).id;
   ok(await admin.from("clients").update({ pack_key: "funding", timezone: "UTC" }).eq("id", clientId).select("id"), "put the client on the funding pack");
   await fx.ownAccount(clientId);
-  const owner = await fx.owner();
+  owner = await fx.owner();
   staff = await fx.member("staff", [clientId]);
   const company = ok(await admin.from("companies").insert({ client_id: clientId, name: `Harbor Rural Co ${RUN}` }).select("id").single(), "make the company").id;
   const contact = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ines", company_id: company }).select("id").single(), "make the contact").id;
@@ -317,9 +318,10 @@ it("keeps the claims that fit, with code's own, and offers each call the claims 
   expect(claims.filter((c) => c.section === "criteria" && c.origin === "code").map((c) => c.text)).toEqual([CRITERION]);
   const patterns = claims.filter((c) => c.claim_type === "historical_pattern");
   expect(patterns.length).toBeGreaterThan(0);
-  for (const p of patterns) expect(p).toMatchObject({ origin: "code", section: "comparable_awards" });
+  for (const p of patterns) expect(p).toMatchObject({ origin: "code" });
   expect(claims.filter((c) => c.section === "budget").every((c) => c.needs === "grant_professional")).toBe(true);
-  expect(claims.filter((c) => c.section === "budget" && c.origin === "code")).toHaveLength(1);
+  // fix round 1 (M-1): the request as a verified fact, the amount range as code's pattern, each on its own sources
+  expect(claims.filter((c) => c.section === "budget" && c.origin === "code").map((c) => c.claim_type)).toEqual(["verified_fact", "historical_pattern"]);
   // the unconfirmed fact appears only in missing-evidence claims, by its key, and its words in none
   const onRevenue = new Set(refs.filter((r) => r.fact_id === known.revenue).map((r) => r.claim_id));
   expect(onRevenue.size).toBeGreaterThan(0);
@@ -387,9 +389,11 @@ it("over the monthly AI limit, call 0 makes no call, records cap_reached and end
   expect(brief).toMatchObject({ status: "failed", fail_code: "cap_reached" });
   const runs = ok(await admin.from("grant_research_runs").select("outcome, error_code, model, cost_microcents, workflow").eq("brief_id", id), "read the runs");
   expect(runs).toEqual([{ outcome: "cap_reached", error_code: "cap_reached", model: null, cost_microcents: 0, workflow: "strategy_brief" }]);
-  // its requester, the owners and the admins are told (carry 6)
-  const told = ok(await admin.from("notifications").select("id").eq("client_id", clientId).like("engine_key", `grant_brief_failed:${id}:%`), "read the notices");
-  expect(told.length).toBeGreaterThan(0);
+  // its requester, the owners and the admins are told once each, in the brief's words (carry 6); no research notice (fix round 1, I-2)
+  const told = ok(await admin.from("notifications").select("user_id, engine_key, repeats").eq("client_id", clientId)
+    .or(`engine_key.like.grant_brief_failed:${id}:*,engine_key.like.grant_research:*`), "read the notices");
+  expect(told.every((n) => (n.engine_key ?? "").startsWith(`grant_brief_failed:${id}:`) && n.repeats === 1)).toBe(true);
+  expect(told.map((n) => n.user_id).sort()).toEqual([owner.id, staff.id].sort());
 });
 
 it("marks a brief on a fixture grant test data, with the cap investigate", async () => {

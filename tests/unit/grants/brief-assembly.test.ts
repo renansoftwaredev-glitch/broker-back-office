@@ -8,11 +8,12 @@ import type { FactRecord } from "@/lib/grants/data";
 import { DISPOSED_QUOTE } from "@/lib/grants/evidence";
 import type { Citation, ProfileItemView } from "@/lib/grants/handoff/types";
 import {
-  assembleBrief, type BriefInputs, briefContext, briefInputsHash, briefKeyOf, checkCall, codeClaims, readDraft, toDraft,
+  assembleBrief, type BriefInputs, briefContext, briefInputsHash, briefKeyOf, checkCall, codeClaimFault, codeClaims, readDraft, toDraft,
 } from "@/lib/grants/research/brief";
 import { cacheKey } from "@/lib/grants/research/cache-key";
 import type { ProposedClaim } from "@/lib/grants/research/check-brief";
-import { BRIEF_SECTIONS, briefAnswerSchema, CLAIM_LABELS, CLAIM_TYPES } from "@/lib/grants/research/claims";
+import { holdsId } from "@/lib/grants/extract/quote-check";
+import { bannedWords, BRIEF_SECTIONS, briefAnswerSchema, CLAIM_LABELS, CLAIM_TYPES } from "@/lib/grants/research/claims";
 import { BRIEF_CALLS, briefInput, EFFORT, KIND, PROMPT_VERSION, SCHEMA_VERSION, SYSTEM } from "@/lib/grants/research/prompts/brief";
 
 const NOW = "2026-11-19T00:00:00.000Z";
@@ -63,7 +64,7 @@ function inputs(over: Partial<BriefInputs> = {}): BriefInputs {
     awards: [{ id: 101, text: "Award record: Acme Rural Co (TX), $45,000 obligated, awarded 2025-03-01." }],
     sections: [{ id: 41, versionId: 51, text: "Applications are scored on the project narrative and the budget. Reviewers score the experience of the team.", char_start: 0, pageStarts: [0], maxQuoteWords: null, quoteAllowed: true }],
     needs: { unclearGating: false, costShareRequired: false, budgetRuleApplies: true, federalAward: true, funderKeys: ["us:usda"], aiRule: "allowed", hasOtherRule: false, servicesFederal: false },
-    risks: { closed: false, fundsLimited: false, stale: [], confidence: "high", confidenceReasons: [] },
+    risks: { closed: false, fundsLimited: false, stale: [], confidence: "high", confidenceReasons: [], today: "2026-11-19" },
     ...over,
   };
 }
@@ -100,15 +101,20 @@ describe("codeClaims", () => {
     expect(listed[0]!.text).toContain("Acme Rural Co");
   });
 
-  it("sets the request beside the whole-set amount range in the budget claim, and cites no comparable", () => {
+  it("sets the request beside the whole-set amount range in the budget: the request a verified fact on its fact, the range code's pattern on every award record (fix round 1, M-1)", () => {
     const all = codeClaims(inputs());
-    const [budget, ...more] = ofSection(all, "budget");
+    const [request, range, ...more] = ofSection(all, "budget");
     expect(more).toHaveLength(0);
-    expect(budget!.text).toContain(formatDollars(4_000_000));
-    expect(budget!.text).toContain(AMOUNT.text);
-    const amountKey = all.find((c) => c.computed === AMOUNT.value)!.key;
-    expect(budget!.refs).toEqual([{ kind: "fact", id: 2, quote: null }, { kind: "claim", id: amountKey, quote: null }]);
-    expect(budget!.refs.some((r) => r.kind === "award")).toBe(false);
+    expect(request).toMatchObject({ claim_type: "verified_fact", origin: "code", computed: null });
+    expect(request!.text).toContain(formatDollars(4_000_000));
+    expect(request!.text).not.toContain(AMOUNT.text);
+    expect(request!.refs).toEqual([{ kind: "fact", id: 2, quote: null }]);
+    // neither label borrows from the other: the range cites the records its numbers come from, all of them, never as the comparables
+    expect(range).toMatchObject({ claim_type: "historical_pattern", origin: "code", text: AMOUNT.text, computed: AMOUNT.value });
+    expect(refsOf(range!)).toEqual(AMOUNT.award_ids.map((id) => `award:${id}`));
+    expect(range!.refs.some((r) => r.kind === "claim" || r.kind === "fact")).toBe(false);
+    const listed = ofSection(all, "comparable_awards").find((c) => c.computed === AMOUNT.value)!;
+    expect(range!.key).not.toBe(listed.key);
   });
 
   it("asks again for a fact whose document was disposed of, citing the fact", () => {
@@ -122,10 +128,10 @@ describe("codeClaims", () => {
     for (const c of missing) expect(c).toMatchObject({ origin: "code", claim_type: "missing_evidence" });
   });
 
-  it("writes no pattern claim (and so no budget claim) over fewer than 3 award records", () => {
+  it("writes no pattern claim over fewer than 3 award records: the budget then holds the request alone", () => {
     const few = codeClaims(inputs({ patterns: [pattern("amount_range", [101, 102], 2, { p10_cents: 1, median_cents: 2, p90_cents: 3 })] }));
     expect(few.some((c) => c.claim_type === "historical_pattern")).toBe(false);
-    expect(ofSection(few, "budget")).toHaveLength(0);
+    expect(ofSection(few, "budget").map((c) => [c.claim_type, refsOf(c)])).toEqual([["verified_fact", ["fact:2"]]]);
   });
 
   it("writes one risks claim each for a funds-limited program, a stale source, an AI rule other than allowed and low research confidence", () => {
@@ -133,7 +139,7 @@ describe("codeClaims", () => {
     // the unconfirmed fact is a risk in any case, by its fact key
     expect(base.map((c) => [c.claim_type, refsOf(c), c.needed_fact_key])).toEqual([["missing_evidence", ["fact:3"], "annual_revenue"]]);
     const extra = (over: Partial<BriefInputs>) => ofSection(codeClaims(inputs(over)), "risks").filter((c) => !base.some((b) => b.key === c.key));
-    const risks = { closed: false, fundsLimited: false, stale: [], confidence: "high" as const, confidenceReasons: [] };
+    const risks = { closed: false, fundsLimited: false, stale: [], confidence: "high" as const, confidenceReasons: [], today: "2026-11-19" };
     expect(extra({ risks: { ...risks, fundsLimited: true } })).toHaveLength(1);
     const stale = extra({ risks: { ...risks, stale: [{ versionId: 51, title: "Rural Business NOFO" }] } });
     expect(stale.map(refsOf)).toEqual([["section:41"]]);
@@ -156,6 +162,103 @@ describe("codeClaims", () => {
     expect(new Set(keys).size).toBe(keys.length);
     const fewer = codeClaims(inputs({ findings: inputs().findings.slice(1) })).map((c) => c.key);
     expect(fewer.filter((k) => !keys.includes(k))).toEqual([]);
+  });
+
+  // fix round 1 (ruling T35-a): the time left to the funder's stated deadline (spec §10.1 row 11)
+  it("writes a time-left risk citing the funder's deadline statement, with the days left when they are 30 or fewer", () => {
+    const due = item({ id: 36, part: "submission_rule", text: "Applications are due March 15, 2026.", citation: cite(41, "Applications must be received by March 15, 2026.") });
+    const near = ofSection(codeClaims(inputs({ items: [...inputs().items, due], risks: { ...inputs().risks, today: "2026-02-20" } })), "risks")
+      .filter((c) => c.refs.some((r) => r.kind === "profile_item"));
+    expect(near).toEqual([expect.objectContaining({
+      claim_type: "official_requirement", origin: "code", text: "The application deadline in the funder's statement is March 15, 2026. 23 days remain.",
+      refs: [{ kind: "profile_item", id: 36, quote: null }],
+    })]);
+    const far = ofSection(codeClaims(inputs({ items: [...inputs().items, due], risks: { ...inputs().risks, today: "2026-01-01" } })), "risks")
+      .filter((c) => c.refs.some((r) => r.kind === "profile_item"));
+    expect(far.map((c) => c.text)).toEqual(["The application deadline in the funder's statement is March 15, 2026."]);
+  });
+
+  it("writes no time-left risk without a deadline statement: a submission rule with no date, or a dated statement of another part, is none", () => {
+    const limit = item({ id: 37, part: "submission_rule", text: "The narrative must not exceed 12 pages.", citation: cite(41, "The narrative must not exceed 12 pages in total.") });
+    const dated = item({ id: 38, part: "program_purpose", text: "The program began on March 15, 2026.", citation: cite(41, "The program began on March 15, 2026.") });
+    const noted = item({ id: 39, part: "submission_rule", claim_type: "missing_evidence", text: "No deadline was found by March 15, 2026.", citation: null });
+    for (const items of [inputs().items, [...inputs().items, limit], [...inputs().items, dated], [...inputs().items, noted]]) {
+      expect(ofSection(codeClaims(inputs({ items })), "risks").some((c) => c.text.startsWith("The application deadline"))).toBe(false);
+    }
+  });
+
+  it("never prints an unconfirmed fact's value in an unknown finding's claims (the engine writes it beside 'not confirmed yet')", () => {
+    const finding = { ...inputs().findings[1]!, text: "Annual revenue of $900,000 in 2025 meets the $100,000 minimum (not confirmed yet)" };
+    const claims = codeClaims(inputs({ findings: [inputs().findings[0]!, finding] })).filter((c) => c.refs.some((r) => r.kind === "finding" && r.id === 12));
+    expect(claims.map((c) => c.section)).toEqual(["eligibility", "missing_evidence"]);
+    for (const c of claims) {
+      expect(c.text).not.toContain("900,000");
+      expect(c.text).toBe("Not yet known: see the finding cited.");
+      expect(refsOf(c)).toEqual(["finding:12"]);
+    }
+  });
+});
+
+// ---------------------------------------------------------------- the ban on our own words (fix round 1, I-1)
+
+describe("codeClaims: official and record words that trip the ban", () => {
+  const clean = (c: ProposedClaim) => bannedWords(c.text) === null && bannedWords(c.needed_other ?? "") === null && !holdsId(c.text) && !holdsId(c.needed_other ?? "");
+
+  it("writes a finding's claims in fixed words that point at the finding, keeping its refs, when its words trip the ban", () => {
+    const met = { ...inputs().findings[0]!, text: "Applicants funded under the Second Chance Act may apply" };
+    const notMet = { ...inputs().findings[0]!, id: 14, outcome: "not_met" as const, text: "Only federally guaranteed loans count" };
+    const unknown = { ...inputs().findings[2]!, text: "Owners must guarantee the loan", missing: "A personal guarantee from the owner" };
+    const claims = codeClaims(inputs({ findings: [met, notMet, unknown] }));
+    const byKey = (key: string) => claims.find((c) => c.key === key)!;
+    expect(byKey("code.eligibility.f11")).toMatchObject({ text: "Rule met: see the finding cited." });
+    expect(refsOf(byKey("code.eligibility.f11"))).toEqual(["finding:11", "fact:1", "requirement:21"]);
+    expect(byKey("code.eligibility.f14").text).toBe("Rule not met: see the finding cited.");
+    expect(byKey("code.eligibility.f13").text).toBe("Not yet known: see the finding cited.");
+    expect(byKey("code.missing.finding.f13")).toMatchObject({ text: "Not yet known: see the finding cited.", needed_fact_key: null, needed_other: "A person's check of this rule" });
+    expect(refsOf(byKey("code.missing.finding.f13"))).toEqual(["finding:13"]);
+    for (const c of claims) expect(clean(c)).toBe(true);
+  });
+
+  it("writes a comparable named SECOND CHANCE INC as a pointer to its award record", () => {
+    const awards = [{ id: 101, text: "Award record: SECOND CHANCE INC (OH), $45,000 obligated, awarded 2025-03-01." }];
+    const listed = codeClaims(inputs({ awards })).find((c) => c.key === "code.award.a101")!;
+    expect(listed).toMatchObject({ text: "See the award record cited.", claim_type: "verified_fact" });
+    expect(refsOf(listed)).toEqual(["award:101"]);
+  });
+
+  it("writes a stale Loan Guarantee Program Guide as a pointer to the document, in its text and in what it asks for", () => {
+    const stale = codeClaims(inputs({ risks: { ...inputs().risks, stale: [{ versionId: 51, title: "Loan Guarantee Program Guide" }] } })).find((c) => c.key === "code.risks.stale.v51")!;
+    expect(stale).toMatchObject({ text: "A source document is past its check date; see the document cited.", needed_other: "A fresh read of the cited document" });
+    expect(refsOf(stale)).toEqual(["section:41"]);
+    expect(clean(stale)).toBe(true);
+  });
+
+  it("writes a criterion that trips the ban as a pointer to the funder's statement", () => {
+    const items = [item({ id: 31, text: "Projects that guarantee new jobs score higher." })];
+    const criterion = codeClaims(inputs({ items })).find((c) => c.key === "code.criteria.i31")!;
+    expect(criterion).toMatchObject({ text: "See the funder's statement cited.", claim_type: "official_requirement" });
+    expect(refsOf(criterion)).toEqual(["profile_item:31"]);
+  });
+
+  it("writes a finding holding an 8-digit run as a pointer too (the sensitive-text guard would refuse the save)", () => {
+    const met = { ...inputs().findings[0]!, text: "Registered under number 12345678 with the state" };
+    const claim = codeClaims(inputs({ findings: [met] })).find((c) => c.key === "code.eligibility.f11")!;
+    expect(claim.text).toBe("Rule met: see the finding cited.");
+    expect(holdsId(claim.text)).toBe(false);
+  });
+
+  it("keeps the official words when they pass", () => {
+    expect(codeClaims(inputs()).find((c) => c.key === "code.eligibility.f11")!.text).toBe("Rule met: Small businesses may apply; the customer is An LLC");
+  });
+
+  it("finds what refuses a save before any spend: banned words, an ID number, a text over 600 characters (codeClaimFault)", () => {
+    const one = codeClaims(inputs())[0]!;
+    expect(codeClaimFault(codeClaims(inputs()))).toBeNull();
+    expect(codeClaimFault([{ ...one, text: "We guarantee an award." }])).toBe("banned_words");
+    expect(codeClaimFault([{ ...one, needed_other: "The odds of an award" }])).toBe("banned_words");
+    expect(codeClaimFault([{ ...one, text: "Number 12345678 on file." }])).toBe("holds_id");
+    expect(codeClaimFault([{ ...one, text: "x".repeat(601) }])).toBe("text_length");
+    expect(codeClaimFault([{ ...one, text: " " }])).toBe("text_length");
   });
 });
 
@@ -292,17 +395,17 @@ describe("checkCall", () => {
     expect(out.reasons).toMatchObject({ section_full: 2 });
   });
 
-  it("keeps only the recommendation's references to claims that survived, as keys (carry 2)", () => {
+  it("takes the recommendation from the last call, with no list of references (fix round 1, concern 5)", () => {
     const out = checkCall(3, answer([
       { section: "recommendation", claim_type: "reasonable_analysis", text: "Investigate further until the revenue is confirmed.", refs: [{ kind: "claim", id: n(criterion.key), quote: null }] },
       { section: "risks", claim_type: "verified_fact", text: "The customer has 40 employees.", refs: [{ kind: "fact", id: 1, quote: null }] },
-    ], { recommendation: "investigate", recommendation_refs: [codes.length + 1, codes.length + 2, n(criterion.key), 999] }), inputs(), codes);
+    ], { recommendation: "investigate" }), inputs(), codes);
     expect(out.recommendation).toBe("investigate");
-    expect(out.recommendation_refs).toEqual(["m3.0", criterion.key]);
+    expect(out).not.toHaveProperty("recommendation_refs"); // fix round 1 (concern 5): the recommendation section's claims carry its grounds
   });
 
   it("ignores a recommendation offered before the last call", () => {
-    expect(checkCall(1, answer([], { recommendation: "proceed", recommendation_refs: [1] }), inputs(), codes)).toMatchObject({ recommendation: null, recommendation_refs: [] });
+    expect(checkCall(1, answer([], { recommendation: "proceed", recommendation_refs: [1] }), inputs(), codes)).toMatchObject({ recommendation: null });
   });
 
   it("checks claims against the context the inputs give (carry 1): usable facts, the current findings, the sections' licences", () => {
@@ -320,10 +423,10 @@ describe("checkCall", () => {
   });
 
   it("stores a call as a draft it reads back whole", () => {
-    const out = checkCall(3, answer([{ section: "budget", claim_type: "reasonable_analysis", text: "Keep the request within the ceiling.", refs: [{ kind: "profile_item", id: 33, quote: null }] }], { recommendation: "decline", recommendation_refs: [] }), inputs(), codes);
+    const out = checkCall(3, answer([{ section: "budget", claim_type: "reasonable_analysis", text: "Keep the request within the ceiling.", refs: [{ kind: "profile_item", id: 33, quote: null }] }], { recommendation: "decline" }), inputs(), codes);
     const draft = toDraft(out);
     expect(readDraft(JSON.parse(JSON.stringify(draft.claims)), draft.dropped)).toEqual({
-      claims: out.kept, dropped: out.dropped, proposed: out.proposed, recommendation: "decline", recommendation_refs: [],
+      claims: out.kept, dropped: out.dropped, proposed: out.proposed, recommendation: "decline",
     });
   });
 });
@@ -338,7 +441,7 @@ describe("assembleBrief", () => {
     const c0 = checkCall(0, answer([analysis("mission_fit"), analysis("strengths")]), i, codes);
     const c1 = checkCall(1, answer([analysis("weaknesses"), analysis("missing_evidence", "A promise: this will win.")]), i, [...codes, ...c0.kept]);
     const c2 = checkCall(2, answer([{ ...analysis("objectives"), text: "We guarantee the objectives." }, analysis("positioning")]), i, [...codes, ...c0.kept, ...c1.kept]);
-    const c3 = checkCall(3, answer([analysis("budget"), analysis("recommendation")], { recommendation: "proceed", recommendation_refs: [] }), i, [...codes, ...c0.kept, ...c1.kept, ...c2.kept]);
+    const c3 = checkCall(3, answer([analysis("budget"), analysis("recommendation")], { recommendation: "proceed" }), i, [...codes, ...c0.kept, ...c1.kept, ...c2.kept]);
     return [c0, c1, c2, c3].map((c) => { const d = toDraft(c); return readDraft(d.claims, d.dropped); });
   };
 
@@ -357,6 +460,19 @@ describe("assembleBrief", () => {
     expect(p.awards_used).toEqual([{ award_id: 101, rule: "same program, amount near the request" }]);
     expect(p.professional_points).toEqual(["budget_rule", "federal_award"]);
     expect(p).toMatchObject({ recommendation_proposed: "proceed", recommendation_cap: "investigate", prompt_version: PROMPT_VERSION, schema_version: SCHEMA_VERSION });
+  });
+
+  it("proposes no recommendation when no claim of the recommendation section survived (fix round 1, concern 5)", () => {
+    expect(assembleBrief(inputs(), drafts()).recommendation_proposed).toBe("proceed");
+    const d = drafts();
+    d[3] = { ...d[3]!, claims: d[3]!.claims.filter((c) => c.section !== "recommendation") };
+    const p = assembleBrief(inputs(), d);
+    expect(p.recommendation_proposed).toBeNull();
+    expect(p.section_notes).toMatchObject({ recommendation: "all_claims_dropped" });
+    // nor when the claim was kept by its call and then lost what it built on
+    const o = drafts();
+    o[3] = { ...o[3]!, claims: o[3]!.claims.map((c) => (c.section === "recommendation" ? { ...c, refs: [{ kind: "claim" as const, id: "code.gone", quote: null }] } : c)) };
+    expect(assembleBrief(inputs(), o).recommendation_proposed).toBeNull();
   });
 
   it("says no_supported_claims for a section the model wrote nothing in", () => {

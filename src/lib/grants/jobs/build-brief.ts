@@ -4,7 +4,8 @@ import "server-only";
 // client_id is the account that pays. Each job reads the brief's inputs again (gatherBriefInputs):
 //  * Call 0 first holds them to the request's own record (the research, the grant's version, the check) and asks grant_brief_reuse: a
 //    ready or approved brief of the same application built from the same inputs is the answer, and this one is gone. Otherwise the hash is
-//    stored and the most the four calls can cost is checked against the monthly limit once (spec §6.7).
+//    stored, code's claims are held to what the save refuses (fix round 1: else save_refused, before any spend), and the most the four
+//    calls can cost is checked against the monthly limit once (spec §6.7).
 //  * Every later job whose inputs hash differs from the stored one ends the brief failed with inputs_changed and queues nothing.
 //  * A call already in the brief's drafts makes no model call (a job run again after its lock expired). Otherwise extract_section's order:
 //    the month's limit with this call's most, the no_time guard, the call, ai_usage_add, the check (checkCall), the run row with its dropped
@@ -19,7 +20,7 @@ import type { Json } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
 import { runAssessment } from "../assess/run";
-import { assembleBrief, type BriefAnswer, type BriefInputs, briefInputsHash, checkCall, codeClaims, gatherBriefInputs, readDraft, toDraft } from "../research/brief";
+import { assembleBrief, type BriefAnswer, type BriefInputs, briefInputsHash, checkCall, codeClaimFault, codeClaims, gatherBriefInputs, readDraft, toDraft } from "../research/brief";
 import type { ProposedClaim } from "../research/check-brief";
 import { briefAnswerSchema } from "../research/claims";
 import * as BRIEF from "../research/prompts/brief";
@@ -107,6 +108,12 @@ export const buildBrief: GrantJobHandler = async (job, { admin, deadline }) => {
     if (!Object.hasOwn(drafts, String(p.call))) {
       const codes = codeClaims(inputs);
       if (p.call === 0) {
+        // fix round 1 (I-1): a code claim the save would refuse ends the brief before any spend, not after four paid calls
+        const fault = codeClaimFault(codes);
+        if (fault !== null) {
+          console.error("grant brief code claim refused", { briefId: brief.id, code: fault });
+          return await fail("save_refused");
+        }
         // the four calls at their most, once (spec §6.7): at the limit no call is made
         const reserve = batchReserve(CALLS.map((c) => callSize(c, inputs, codes, keptMost(c))), AI_MODELS.grant_brief);
         if (!(await allows(reserve))) {
