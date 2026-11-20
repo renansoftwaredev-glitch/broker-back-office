@@ -7,7 +7,8 @@ import { OFF_LINK_STATUSES } from "./offers";
 export const PHASES = ["apply", "documents", "review", "lenders", "offers", "funded"] as const;
 export type Phase = (typeof PHASES)[number];
 export const PHASE_NAMES: Record<Phase, string> = { apply: "Apply", documents: "Documents", review: "Review", lenders: "Lenders", offers: "Offers", funded: "Funded" };
-// F2-K (C586) and F2-L (C587): on the deal page the sixth phase reads Closing until Mark funded (`funded`), then Funded
+// F2-K (C586) and F2-L (C587): on the deal page the sixth phase reads Closing until `funded`, then Funded. The phase's own name, route
+// and move button pass "Mark funded is done, or the file is lost" (F2-M); the header's whereWords pass Mark funded only.
 export const phaseName = (phase: Phase, funded: boolean): string => (phase === "funded" && !funded ? "Closing" : PHASE_NAMES[phase]);
 
 // Every open or won stage is in exactly one phase; lost stages (three per pipeline, and Did not finish) are in none (M4).
@@ -89,7 +90,8 @@ export function fileStagePhase(pipeline: string, key: string, kind: string, orde
 // Lenders', the move once the client chose (step 6) is Closing's. A step of no phase (a call, an email, an ask) is the route's phase now
 // (`current`). When the stage already sits at or past that phase, the button moves to the stage right after its own (`next`). F2-L
 // (C587): before the client chose (`chosen`), never to a Closing stage, as the headline asks for that move only after a choice. F2-M
-// (EN956 1): nor to Offer Accepted, whose record (the choice) is not there either; recording the choice moves the stage itself.
+// (EN956 1, EN958): nor to Offer Accepted or any stage after it, whose record (the choice) is not there either. A choice moves the route
+// to Closing, not the stage, so the button then offers Closing; Offer Accepted is reached by hand through the Move form.
 const STEP_PHASES: Partial<Record<string, Phase>> = {
   application: "apply", documents: "documents", review: "review", lenders: "lenders", offers: "offers", move: "funded", mark_funded: "funded",
 };
@@ -99,7 +101,9 @@ export function moveTarget<S extends { key: string; kind: string }>(
   const phase = (step !== undefined && Object.hasOwn(STEP_PHASES, step) ? STEP_PHASES[step] : undefined) ?? current;
   const from = order.findIndex((s) => s.key === stage);
   const target = phase === null ? next : (order.find((s, i) => i > from && s.kind === "open" && fileStagePhase(pipeline, s.key, s.kind, order) === phase) ?? next);
-  return target && !chosen && (target.key === "offer_accepted" || fileStagePhase(pipeline, target.key, target.kind, order) === "funded") ? null : target;
+  const accepted = order.findIndex((s) => s.key === "offer_accepted");
+  const atOrAfterAccepted = (t: S) => accepted >= 0 && order.findIndex((s) => s.key === t.key) >= accepted;
+  return target && !chosen && (atOrAfterAccepted(target) || fileStagePhase(pipeline, target.key, target.kind, order) === "funded") ? null : target;
 }
 
 // The board's columns under the route (UI-1, EN858): the stages in order, in runs of one phase each (fileStagePhase, so a stage a client
@@ -117,7 +121,7 @@ export function phaseGroups<S extends { key: string; kind: string }>(pipeline: s
 }
 
 // Where a file sits in words (UI-1): the phase first, the stage as its detail ("Apply · New Application"); a stage named as its phase once
-// ("Funded", fix round 1, EN860 M3); a lost stage by its own name. `funded`: Mark funded is done (phaseName).
+// ("Funded", fix round 1, EN860 M3); a lost stage by its own name. `funded`: as phaseName's (the move button passes "Mark funded is done, or the file is lost", F2-M).
 export const stageWords = (phase: Phase | null, stage: string, funded: boolean): string => {
   if (phase === null) return stage;
   const name = phaseName(phase, funded);

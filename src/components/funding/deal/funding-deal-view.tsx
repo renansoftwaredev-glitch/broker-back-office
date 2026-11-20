@@ -712,7 +712,7 @@ export function FundingDealView(p: {
       ),
     },
     funded: {
-      title: phaseName("funded", sixthFunded), // C587: Closing until Mark funded
+      title: phaseName("funded", sixthFunded), // C587, F2-M: Closing until Mark funded or the file is lost
       status: f.fundedOn ? (
         <Status tone="ok" icon={<CircleCheck aria-hidden="true" />}>{lines.funded.stop}</Status>
       ) : p.watch && fundedWith(p.watch) ? (
