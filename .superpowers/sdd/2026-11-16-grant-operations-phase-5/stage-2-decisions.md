@@ -99,3 +99,14 @@ Commits 7b6b8d69 (database rules), 85845103 (pages and actions), ba722d19 (tests
 The journey hang (W3's blocker) had a found cause: after "Choose lead" is saved, the lead button's colour transition runs inside a `<details>` that then closes; the transition reads `finished` while its `finished` promise never settles, and the shared axe helper awaited that promise forever. A probe named the transitions (background, border and text colour on "Change the lead", state finished, promise unsettled). Fix in `tests/e2e/helpers.ts`: read the state again every 50 ms for at most 10 s. No page change: a person sees nothing wrong.
 
 Not run: the full e2e suite after the shared helper change (the change only stops a wait sooner; the next full gate runs it). The action's P0002 mapping has no unit test (one line; the SQL side is covered by pgTAP).
+
+### Stage 2 full e2e gate (2026-11-20)
+
+`MAILPIT_URL=http://127.0.0.1:60324 npm run test:e2e -- --workers=1` under the machine-wide lock (taken 02:23:12Z, freed when the run ended), at HEAD fe8669f0 after `db reset` and the three seeds. The first start stopped on the Next.js upgrade notice; the second ran 2.8 h: **686 passed, 4 failed, 42 did not run, 1 skipped.**
+
+| Failure | Classification |
+|---|---|
+| `design.spec.ts:375`, `loading.spec.ts:100`, `navigation.spec.ts:47` | Baseline: the Next.js dev overlay's security notice (Phase 3 Gate 3A has the same three); the 31 tests after them in the same serial files did not run |
+| `grants-journey.spec.ts:219`: `listen EADDRINUSE: address already in use 127.0.0.1:4692` | Port clash with another process during the run (the port was free afterwards); the 11 tests after it in the serial file did not run. The file rerun alone at 1 worker: 12 passed. Not a Phase 5 file |
+
+Every Phase 5 spec passed, and so did demo-funding. The stack was stopped after the rerun.
