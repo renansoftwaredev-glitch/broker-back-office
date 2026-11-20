@@ -928,3 +928,36 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - Known limit, accepted, for the final review: a funding rate with the noun first ("Of the 400 applications, 10% were funded") is not banned. The prompts forbid odds, and the eval sets can catch it. If wrong, one such sentence could reach a brief as analysis.
 - Task 34 re-review (sonnet): all findings addressed; no new Critical or Important. check-brief and brief-sql-lists 52/52. Minor, parked for the final review: a one-word made-up name at the start of a sentence ("Globex received $180,000.") passes the first-word exemption.
 - Task 34: complete (7302ec45, 0b3d2e6f, ee6b18a7)
+- Task 35: BASE 8d7d5bcd; carries in task-35-carries.md.
+- Task 35 implementer: 4672b3d7 (DONE_WITH_CONCERNS).
+  - Tests: unit 29/29 and integration 11/11 (RED 28/29 and 11/11 first; 22 mutants killed); integration grants 179/179; test:db 15,162 PASS; unit 12,359 (2 P5 baselines); typecheck and lint clean.
+  - Concerns put to the reviewer:
+    - extra BriefInputs fields;
+    - no time-left risk;
+    - two notices at the limit;
+    - "Second Chance Act" in official wording trips the "chance" ban, so the save is refused for every brief on such a grant;
+    - recommendation_refs have no storage;
+    - pattern claims cite every award record (thousands of rows);
+    - the reserve is about $2.30.
+- Task 35 review (opus): spec ✅; quality needs fixes. 2 Important, 11 Minor (task-35-review.md).
+- Ruling T35-a, fix round 1 (the reviewer's answers are adopted):
+  - I-1, TS only: when copied text in `codeClaims` trips `bannedWords` or `holdsId`, the claim is written with fixed words that point to its cited source ("Rule met: see the finding cited.", and similar per kind). The refs are unchanged and the ban stays whole. A pre-spend check at call 0 requires every code claim to pass `bannedWords`, `holdsId` and the 600-character limit. Unit tests: a "Second Chance Act" finding, a "SECOND CHANCE INC" comparable, and a "Loan Guarantee Program Guide" stale source.
+  - I-2: migration 20261115003500_grants_brief_cap_notice.sql re-creates `grant_research_run_add` whole and sends no research notice for `workflow = 'strategy_brief'`; the run row is still recorded. pgTAP checks it. The integration cap test asserts exactly one notice per person.
+  - Concern 5: `recommendation_refs` is dropped as dead data. `recommendation_proposed` is set to null when none of the recommendation section's claims survived.
+  - M-1: the budget claim splits in two. A `verified_fact` states the request and cites its fact; a code `historical_pattern` states the range and cites its awards with `computed`. Neither label borrows from the other.
+  - Time-left risk (spec §10.1 row 11): written when the approved research has a deadline statement (`submission_rule` with a date), citing that profile item. With no such statement, none is written.
+  - An unknown finding's explanation never prints the unconfirmed value: a unit test, with a fix if it fails.
+- Carry to Task 37: a pattern's sources show as "N award records", not a row per record.
+- Task 35 fix round 1: 6d9b8c45 (DONE). RED first: unit 13/40, integration 2/11, pgTAP 1/7. Touched files 40/40, 11/11, 7/7; integration grants 179/179; test:db 289 files, 15,169 tests PASS; unit 12,371 (2 P5 baselines); typecheck and lint clean; 9 mutants killed. Item 6 found a real bug: an unknown finding's code claim printed the unconfirmed revenue value. Fixed.
+- Ruling T35-b: the time-left words become "The earliest deadline in the funder's statement is <date>.", because the earliest date can be a letter of intent. Round 2 is wording only.
+- Task 35 fix round 2: 9da09385 (DONE). RED 1 first; brief-assembly 40/40; typecheck and lint clean. A letter-of-intent case was added.
+- Task 35 re-review (opus): I-1, I-2, concern 5, M-1, the time-left ruling and the unknown-finding value are addressed. New Important N-1: the time-left risk takes dates from any submission_rule (page limits, a posted date, an expiration date), and its stored "N days remain" goes stale while reuse serves it.
+- Ruling T35-c, fix round 3:
+  - The time-left risk reads dates only from the item's own text, never from the quote. It skips statements with a typed kind (page limit, attachment, format, registration). It takes the earliest date on or after today, and writes nothing if there is none. It stores no day count: the claim says "The earliest deadline in the funder's statement is <date>.", and Task 37's page shows the days left at view time.
+  - N-2: `datesIn` rejects out-of-range months and days.
+  - `REFUSED` gains CR020, so a save refused by the sensitive-text trigger ends `save_refused`.
+- Carry to Task 37: show the days left beside the time-left risk, worked out when the page is viewed.
+- Task 35 fix round 3: 64400437 (DONE). RED 6/75 first; brief-assembly and quote-check 75/75; 6 mutants killed; integration grants 179/179; unit 12,377 (2 P5 baselines); typecheck and lint clean.
+  - Controller re-review: the claim text carries no day count (brief.ts:388), REFUSED holds CR020, and datesIn validates ranges. brief-assembly reran 43/43. Addressed.
+- Carry to Task 37: beside the time-left risk, the page shows the days left at view time, or "This date has passed" (today is not in the brief key).
+- Task 35: complete (4672b3d7, 6d9b8c45, 9da09385, 64400437)
