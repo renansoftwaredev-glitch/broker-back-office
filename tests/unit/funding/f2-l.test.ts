@@ -108,12 +108,28 @@ describe("C587: the sixth phase reads Closing until Mark funded", () => {
     // Offers, the stage already at its last stage: the stage right after is Closing's, which only a choice opens
     expect(moveTarget("call", "offers", "business_funding", "offer_accepted", stages, after("offer_accepted"), false)).toBeNull();
     expect(moveTarget("offers", "offers", "business_funding", "offer_accepted", stages, after("offer_accepted"), false)).toBeNull();
-    // F2-M (EN956 1): nor Offer Accepted, whose record (the client's choice) is not there; recording the choice moves the stage itself
+    // F2-M (EN956 1): nor Offer Accepted, whose record (the client's choice) is not there; a choice moves the route to Closing, not the stage
     expect(moveTarget("call", "offers", "business_funding", "decisions_in", stages, after("decisions_in"), false)).toBeNull();
     expect(moveTarget("offers", "offers", "business_funding", "decisions_in", stages, after("decisions_in"), false)).toBeNull();
     expect(moveTarget("call", "offers", "business_funding", "decisions_in", stages, after("decisions_in"), true)?.key).toBe("offer_accepted");
     // once the client chose, the headline's move goes to Closing
     expect(moveTarget("move", "funded", "business_funding", "offer_accepted", stages, after("offer_accepted"), true)?.key).toBe("closing");
+  });
+
+  test("before the client chose, nor a stage the client added after Offer Accepted (EN958, review M2)", () => {
+    // a file moved to Offer Accepted by hand, with an open stage the client added after it (in Offers by fileStagePhase)
+    const added = [
+      { key: "decisions_in", kind: "open" }, { key: "offer_accepted", kind: "open" }, { key: "bank_review", kind: "open" },
+      { key: "closing", kind: "open" }, { key: "funded", kind: "won" },
+    ];
+    const next = added[2]!;
+    expect(moveTarget("call", "offers", "business_funding", "offer_accepted", added, next, false)).toBeNull();
+    expect(moveTarget("offers", "offers", "business_funding", "offer_accepted", added, next, false)).toBeNull();
+    // after a choice it is offered as before
+    expect(moveTarget("call", "offers", "business_funding", "offer_accepted", added, next, true)?.key).toBe("bank_review");
+    // a stage the client added before Offer Accepted is still offered before a choice
+    const early = [{ key: "decisions_in", kind: "open" }, { key: "bank_review", kind: "open" }, ...stages.slice(1)];
+    expect(moveTarget("call", "offers", "business_funding", "decisions_in", early, early[1]!, false)?.key).toBe("bank_review");
   });
 
   const lines = Object.fromEntries(PHASES.map((p) => [p, { stop: `${p} line`, folded: `${p} folded`, opens: null, passed: null }])) as never;
