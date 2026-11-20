@@ -7,6 +7,8 @@ import { SourceLink } from "./source-line";
 import { TermTip } from "./term-tip";
 
 export const NOT_RECORDED = "We have not recorded this funder's rule on AI-written text. Find it in the funder's documents and record it.";
+/** Task 37 (carry 3): a rule that opens drafting whose source changed, or whose licence term ended, is never shown as in force. */
+export const NEEDS_CHECKING = "Needs checking: its source document changed";
 const host = (url: string) => (URL.canParse(url) ? new URL(url).hostname : url);
 const tone = (rule: AiUseRule | "not_stated") => (rule === "not_stated" ? "warning" : scopeOf(rule) === "full_drafting" ? "success" : "neutral");
 
@@ -37,6 +39,7 @@ export function AiRuleList({ rules, title, clientId, timeZone, may, replace }: L
           <li key={r.id} className="flex min-w-0 flex-col gap-1.5 border-b py-3 first:pt-0 last:border-b-0 last:pb-0">
             <div className="flex flex-wrap items-center gap-2">
               <RuleChip rule={r.rule} />
+              {r.approvedAt && r.needsChecking && <span className="text-sm font-medium text-warning">{NEEDS_CHECKING}</span>}
               <span className="text-sm text-muted-foreground">
                 {r.level === "funder" ? `${r.funder ?? "The funder"}'s rule, for all its grants` : "Recorded by your agency for this grant"}
               </span>
@@ -79,7 +82,7 @@ export function AiRuleList({ rules, title, clientId, timeZone, may, replace }: L
 export function AiRulePanel({ clientId, opportunityId, rules, documents, admin, operator, timeZone, suggestion = null }: {
   clientId: number;
   opportunityId: number;
-  rules: { inForce: AiRuleView[]; waiting: AiRuleView[]; effective: AiUseRule | "not_stated" };
+  rules: { inForce: AiRuleView[]; waiting: AiRuleView[]; effective: AiUseRule | "not_stated"; stale: boolean };
   documents: readonly RuleDocument[];
   admin: boolean;
   operator: boolean;
@@ -94,10 +97,12 @@ export function AiRulePanel({ clientId, opportunityId, rules, documents, admin, 
     <>
       {rules.effective === "not_stated" ? (
         <p className="text-sm font-medium">{NOT_RECORDED}</p>
+      ) : rules.stale ? (
+        <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-warning"><TermTip term={RULE_WORDS[rules.effective].label} tip={RULE_WORDS[rules.effective].tip} tone="warning" /> {NEEDS_CHECKING}. Check the funder&apos;s document, then record the rule again.</p>
       ) : (
         <p className="flex flex-wrap items-center gap-2 text-sm font-medium">In force for this grant: <RuleChip rule={rules.effective} /></p>
       )}
-      <p className="text-sm text-muted-foreground">{SCOPE_WORDS[scopeOf(rules.effective)]}</p>
+      <p className="text-sm text-muted-foreground">{SCOPE_WORDS[scopeOf(rules.stale ? "not_stated" : rules.effective)]}</p>
       <AiRuleList rules={rules.inForce} title="In force" clientId={clientId} timeZone={timeZone} may={mayReplace} replace={{ target, documents }} />
       <AiRuleList rules={rules.waiting} title="Waiting for approval" clientId={clientId} timeZone={timeZone} may={mayApprove} />
       {offered && (

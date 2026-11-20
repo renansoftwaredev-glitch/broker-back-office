@@ -54,6 +54,13 @@ export const PACKET_BLOCK_WORDS: Record<PacketBlock, string> = {
   test_data: "This grant's records are test data.",
 };
 
+/** Task 37 (spec §10.4): each recommendation, and what the Strategy page says once a brief is approved with it. */
+export const RECOMMENDATION_WORDS = {
+  proceed: { label: "Proceed", then: "Ready for writing: everything the writer needs is stored." },
+  investigate: { label: "Investigate further", then: "Investigate further: the page lists what is still open." },
+  decline: { label: "Decline", then: "Declined: Withdraw is offered, to end the application." },
+} as const;
+
 export const CLIENT_LINES = [
   "We check official program pages and record the date we last confirmed each one.",
   "Coverage differs by state and by type of program. The coverage report shows what we watch.",

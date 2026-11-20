@@ -42,7 +42,7 @@ export function matchWords(a: Assessment): string {
     return "No match shown: this customer does not meet a hard rule of this grant";
   }
   const base = `Match: ${a.match_points} of ${a.match_possible} points assessed. ${TOTAL_POINTS - a.match_possible} points not assessed yet.`;
-  return [base, a.match_decision === "needs_verification" && "Provisional: eligibility is not confirmed", a.research_confidence === "test_data" && "Test data"]
+  return [base, a.match_decision === "needs_verification" && "Provisional: eligibility is not confirmed.", a.research_confidence === "test_data" && "Test data."]
     .filter(Boolean).join(" ");
 }
 

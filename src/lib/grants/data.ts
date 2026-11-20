@@ -1,27 +1,35 @@
 import "server-only";
+import { notFound } from "next/navigation";
 import { cache } from "react";
 import type { Supabase } from "@/lib/actions/common";
 import { contactName } from "@/lib/contacts/phone";
 import { allRows, one, row, rows } from "@/lib/data/load";
 import { AI_MODELS, GRANT_RESEARCH_MAX_TOKENS } from "@/lib/ai/step";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { localDate } from "@/lib/time";
 import { CLASS_LABELS, GRANT_UPLOAD_TYPES, type VaultClass } from "@/lib/vault/files";
+import { ASSESS_VERSION, type Assessment, type Component, type ConfidenceReason } from "./assess";
+import { assessmentShown } from "./assess/run";
 import { computePatterns, refreshOffered } from "./awards/patterns";
 import { chunked } from "./bulk";
 import { loadMonthCosts, loadResearchCosts, monthKey } from "./costs";
 import type { FailedJobRow } from "./sources";
 import { type DocumentRecord, type LinkCandidate, offerable, type UnscannedPolicy } from "./documents";
-import type { FactRow } from "./facts";
+import { usableFacts } from "./evidence";
+import { FACT_CATALOGUE, type FactKey, type FactRow } from "./facts";
+import type { GuideSnapshot } from "./guide/steps";
 import { isStale } from "./knowledge/licence";
 import { cannotReadReason } from "./knowledge/words";
-import { type AiUseRule, strictest } from "./research/ai-rule";
-import type { ClaimType, ProfilePart } from "./research/claims";
+import { type AiUseRule, scopeOf, strictest } from "./research/ai-rule";
+import type { BriefSectionKey, ClaimType, ProfilePart } from "./research/claims";
+import { pointText } from "./research/needs";
 import * as INFER from "./research/prompts/infer";
 import { worstCaseMicrocents } from "./research/reserve";
 import { citableAs } from "./research/rule-quote";
 import { citationHolds } from "./research/verify-quotes";
 import type { RetentionRow } from "./retention";
-import { ENDED_STAGES } from "./status";
+import { httpsUrl } from "./search";
+import { closedOn, ENDED_STAGES, grantStatus, type StatusInput } from "./status";
 
 // Grant intelligence Task 9: the server reads of the grant customer pages, all through row-level security (private.grant_workspace_ids()):
 // owners and admins read every workspace of their agency's clients, staff only the ones they are assigned to. A workspace the caller does
@@ -532,7 +540,7 @@ export async function loadApplications(supabase: Supabase, workspaceId: number) 
 // rules (Task 23b, ruling T23-e).
 export async function loadApplication(supabase: Supabase, applicationId: number, agencyId: number) {
   const app = row(
-    await supabase.from("grant_applications").select("id, client_id, workspace_id, opportunity_id, stage, eligibility_decision, latest_check_id, prep_days, missing_task_id, created_at")
+    await supabase.from("grant_applications").select("id, client_id, workspace_id, opportunity_id, stage, eligibility_decision, latest_check_id, latest_assessment_id, prep_days, missing_task_id, created_at")
       .eq("id", applicationId).maybeSingle(),
     "load the grant application",
   );
@@ -732,21 +740,33 @@ export type AiRuleView = {
   disclosureText: string | null;
   recordedAt: string;
   approvedAt: string | null;
+  /** Task 37 (carry 3): a rule that opens drafting whose source changed or whose cited item's licence term ended, as the gate reads it */
+  needsChecking: boolean;
 };
-const RULE_COLUMNS = "id, funder_id, rule, quote, attested, source_url, disclosure_text, recorded_at, approved_at, funder:grant_funders(name)";
+const RULE_COLUMNS =
+  "id, funder_id, rule, quote, attested, source_url, disclosure_text, recorded_at, approved_at, source_changed_at, funder:grant_funders(name), item:grant_knowledge_items!grant_ai_use_rules_item_id_fkey(licence_expires_on)";
 type RuleRow = {
   id: number; funder_id: number | null; rule: string; quote: string | null; attested: boolean; source_url: string; disclosure_text: string | null; recorded_at: string;
-  approved_at: string | null; funder: { name: string } | { name: string }[] | null;
+  approved_at: string | null; source_changed_at: string | null; funder: { name: string } | { name: string }[] | null;
+  item: { licence_expires_on: string | null } | { licence_expires_on: string | null }[] | null;
 };
-const ruleView = (r: RuleRow): AiRuleView => ({
-  id: r.id, level: r.funder_id === null ? "grant" : "funder", funderId: r.funder_id, funder: one(r.funder)?.name ?? null, rule: r.rule as AiUseRule, quote: r.quote, attested: r.attested,
-  sourceUrl: r.source_url, disclosureText: r.disclosure_text, recordedAt: r.recorded_at, approvedAt: r.approved_at,
-});
+// as public.grant_ai_drafting_scope (20261115003210): a strict rule only limits, so it never needs checking; one that opens drafting does once its
+// source stopped holding it or its cited item's licence ended (an item the caller cannot read counts as ended: it fails closed, as the gate)
+const ruleView = (r: RuleRow, today = new Date().toISOString().slice(0, 10)): AiRuleView => {
+  const item = one(r.item);
+  const opens = scopeOf(r.rule as AiUseRule) === "full_drafting";
+  return {
+    id: r.id, level: r.funder_id === null ? "grant" : "funder", funderId: r.funder_id, funder: one(r.funder)?.name ?? null, rule: r.rule as AiUseRule, quote: r.quote, attested: r.attested,
+    sourceUrl: r.source_url, disclosureText: r.disclosure_text, recordedAt: r.recorded_at, approvedAt: r.approved_at,
+    needsChecking: opens && (r.source_changed_at !== null || item === null || (item.licence_expires_on !== null && item.licence_expires_on < today)),
+  };
+};
 
 // The AI rules that bind one grant for one agency (spec §4.4.1, §8.4): every funder-level rule of its funder and the funders above it, and the
 // agency's own grant-level rules (the gate's own filter, written here too, so a member of two agencies never sees the other's), none replaced;
 // those in force (approved) and those waiting, newest first, and the strictest in force (rule check is the table's own list). Display only:
-// grant_ai_drafting_scope decides.
+// grant_ai_drafting_scope decides. Task 37 (carry 3): `stale` when the strictest in force is one that needs checking (a fresh rule of the same
+// kind wins the tie, as the gate ranks them): it is then shown as needing checking, never as in force.
 export async function loadAiRules(supabase: Supabase, opportunityId: number, agencyId: number, funderChain: readonly number[]) {
   const targets = [`and(opportunity_id.eq.${opportunityId},owner_agency_id.eq.${agencyId})`, ...(funderChain.length > 0 ? [`funder_id.in.(${funderChain.join(",")})`] : [])];
   const found = rows(
@@ -755,7 +775,9 @@ export async function loadAiRules(supabase: Supabase, opportunityId: number, age
     "load the AI rules",
   ).map((r) => ruleView(r as RuleRow));
   const inForce = found.filter((r) => r.approvedAt !== null);
-  return { inForce, waiting: found.filter((r) => r.approvedAt === null), effective: strictest(inForce.map((r) => r.rule)) };
+  const effective = strictest(inForce.map((r) => r.rule));
+  const stale = effective !== "not_stated" && inForce.filter((r) => r.rule === effective).every((r) => r.needsChecking);
+  return { inForce, waiting: found.filter((r) => r.approvedAt === null), effective, stale };
 }
 
 // The grant's funder and every funder above it, nearest first (none when no funder code maps it); grant_funder_of and grant_funder_chain read
@@ -769,9 +791,11 @@ async function funderChainOf(supabase: Supabase, opportunityId: number): Promise
   return chain ?? [];
 }
 
-// "Rule on AI-written text" on a grant's page (spec §15.10: the rule shows there too), for the client's agency.
+// "Rule on AI-written text" on a grant's page (spec §15.10: the rule shows there too), for the client's agency. Task 37 (carry 3): a strictest
+// rule that needs checking reads as not recorded, as the gate gives it, never as in force.
 export async function loadGrantAiRule(supabase: Supabase, opportunityId: number, agencyId: number) {
-  return (await loadAiRules(supabase, opportunityId, agencyId, await funderChainOf(supabase, opportunityId))).effective;
+  const rules = await loadAiRules(supabase, opportunityId, agencyId, await funderChainOf(supabase, opportunityId));
+  return rules.stale ? "not_stated" : rules.effective;
 }
 
 export type ResearchSource = {
@@ -1074,3 +1098,274 @@ export async function loadFunderAiRules(supabase: Supabase) {
   };
   return { rules, funders: funders.map((f) => ({ id: f.id, name: f.name, chain: chainOf(f.id) })), documents };
 }
+
+// ---------------------------------------------------------------- Phase 3 Task 37: the guide, the assessments and the Strategy page
+
+const BRIEF_COLUMNS =
+  "id, version, status, built_at, stale_reason, fail_code, dropped, section_notes, recommendation_proposed, recommendation_cap, recommendation, recommendation_note, professional_review, professional_points, awards_used, test_data, submitted_at, approved_by, approved_at";
+const SIGNOFF_COLUMNS = "id, step_key, kind, person_name, person_role, note, points_acknowledged, recorded_by, recorded_at";
+const SNAPSHOT_FACTS = "id, field_key, value, state, created_at, valid_until, supersedes_id, document_id, quote";
+const BUILT = new Set(["ready", "approved", "stale"]);
+/** The brief a page reads: the newest built one (ready, approved or stale), and a newer one still building or that failed. */
+function currentBriefs<T extends { version: number; status: string }>(briefs: readonly T[]) {
+  const sorted = [...briefs].sort((a, b) => b.version - a.version);
+  const built = sorted.find((b) => BUILT.has(b.status)) ?? null;
+  const pending = sorted[0] && (sorted[0].status === "building" || sorted[0].status === "failed") ? sorted[0] : null;
+  return { built, pending };
+}
+type Signoff = { kind: string; points_acknowledged: unknown };
+/** A professional review, else an owner's or admin's waiver, recorded since the brief was built and covering every point it lists. */
+export function professionalOf(signoffs: readonly Signoff[], points: readonly string[]): "reviewed" | "waived" | "none" {
+  const covers = (s: Signoff) => points.every((p) => Array.isArray(s.points_acknowledged) && s.points_acknowledged.includes(p));
+  if (signoffs.some((s) => s.kind === "professional_reviewed" && covers(s))) return "reviewed";
+  return signoffs.some((s) => s.kind === "professional_waived" && covers(s)) ? "waived" : "none";
+}
+const keyOfLabel = (label: string | null) => (Object.keys(FACT_CATALOGUE) as FactKey[]).find((k) => FACT_CATALOGUE[k].label === label) ?? null;
+
+/**
+ * One application's guided-mode state (spec §13; guideFor reads it), through row-level security; the house 404 when the caller does not reach
+ * the application or it is not this client's. Read as stored now: the latest check's findings (a key not on file, a fact still to confirm),
+ * the agency's complete review of the grant's current version, the research (building, ready or approved by the agency), the newest built
+ * brief with the sign-offs recorded since it was built, and each of its missing items still open: neither accepted with a note
+ * (evidence:<claim id>) nor fixed (its fact now usable, or a document of its kind read). No grant may cover our services until Task 47.
+ */
+export async function loadGuideSnapshot(supabase: Supabase, clientId: number, applicationId: number): Promise<GuideSnapshot> {
+  const app = row(await supabase.from("grant_applications").select("id, workspace_id, opportunity_id, stage, eligibility_decision, latest_check_id")
+    .eq("id", applicationId).eq("client_id", clientId).maybeSingle(), "load the grant application");
+  const client = row(await supabase.from("clients").select("agency_id, timezone").eq("id", clientId).maybeSingle(), "load the client");
+  if (!app || !client) notFound();
+  const [record, findings, briefs, profileId, building, facts, documents] = await Promise.all([
+    supabase.from("grant_opportunities").select(APPLICATION_RECORD).eq("id", app.opportunity_id).maybeSingle().then((r) => row(r, "load the grant")),
+    app.latest_check_id === null ? [] : supabase.from("grant_eligibility_findings").select("fact_id, outcome, missing").eq("check_id", app.latest_check_id)
+      .eq("workspace_id", app.workspace_id).then((r) => rows(r, "load the findings")),
+    supabase.from("grant_strategy_briefs").select("id, version, status, built_at, recommendation, professional_points, test_data").eq("application_id", app.id)
+      .then((r) => rows(r, "load the strategy briefs")),
+    supabase.rpc("grant_profile_current", { p_opportunity_id: app.opportunity_id }).then(({ data, error }) => {
+      if (error) throw new Error(`Could not read the grant's research (database error ${error.code ?? "unknown"})`);
+      return data;
+    }),
+    supabase.from("grant_funder_profiles").select("id", { count: "exact", head: true }).eq("opportunity_id", app.opportunity_id).eq("status", "building")
+      .then(({ count, error }) => {
+        if (error) throw new Error(`Could not read the grant's research (database error ${error.code ?? "unknown"})`);
+        return (count ?? 0) > 0;
+      }),
+    allRows((from, to) => supabase.from("grant_facts").select(SNAPSHOT_FACTS).eq("workspace_id", app.workspace_id).order("id").range(from, to), "load the grant facts"),
+    supabase.from("grant_documents").select("kind, text_status, valid_until").eq("workspace_id", app.workspace_id).then((r) => rows(r, "load the grant documents")),
+  ]);
+  if (!record) notFound();
+  const { built, pending } = currentBriefs(briefs);
+  const [reviews, approval, signoffs, gaps] = await Promise.all([
+    supabase.from("grant_requirement_reviews").select("deadline_at, deadline_tz, outcome").eq("opportunity_id", record.id).eq("owner_agency_id", client.agency_id)
+      .eq("content_hash", record.content_hash).not("approved_at", "is", null).then((r) => rows(r, "load the grant's requirement review")),
+    profileId ? loadResearchApproval(supabase, record.id, client.agency_id) : null,
+    built ? supabase.from("grant_step_signoffs").select(SIGNOFF_COLUMNS).eq("application_id", app.id).gte("recorded_at", built.built_at!).then((r) => rows(r, "load the sign-offs")) : [],
+    built ? supabase.from("grant_brief_claims").select("id, needed_fact_key, needed_doc_kind").eq("brief_id", built.id).eq("claim_type", "missing_evidence").is("removed_at", null)
+      .then((r) => rows(r, "load the brief's missing items")) : [],
+  ]);
+  const now = new Date();
+  const today = localDate(now, client.timezone);
+  const review = reviews[0] ?? null;
+  const input = { ...record, reviewed_deadline: review?.deadline_at && review.deadline_tz ? { at: review.deadline_at, tz: review.deadline_tz } : null } as unknown as StatusInput;
+  const state = new Map(facts.map((f) => [f.id, f.state]));
+  const usableKeys = new Set(usableFacts(facts as (FactRow & { document_id: number | null; quote: string | null })[], today).usable.map((f) => f.field_key));
+  const confirmed = new Set(signoffs.filter((s) => s.kind === "client_confirmed").map((s) => s.step_key));
+  const points = (built?.professional_points ?? []) as string[];
+  const fixed = (g: (typeof gaps)[number]) => g.needed_fact_key !== null ? usableKeys.has(g.needed_fact_key as FactKey)
+    : g.needed_doc_kind !== null && documents.some((d) => d.kind === g.needed_doc_kind && d.text_status === "read" && (d.valid_until === null || d.valid_until >= today));
+  return {
+    base: `/clients/${clientId}/grants/applications/${app.id}`, clientId, applicationId: app.id, opportunityId: record.id, workspaceId: app.workspace_id, stage: app.stage,
+    decision: app.eligibility_decision as GuideSnapshot["decision"],
+    closed: closedOn(input, grantStatus(input, now), now).closed,
+    missingFactKeys: [...new Set(findings.flatMap((f) => (f.outcome === "unknown" && f.fact_id === null ? [keyOfLabel(f.missing)] : [])).filter((k): k is FactKey => k !== null))],
+    unconfirmedRuleFacts: new Set(findings.flatMap((f) => (f.fact_id !== null && state.get(f.fact_id) === "unconfirmed" ? [f.fact_id] : []))).size,
+    reviewApproved: reviews.some((r) => r.outcome === "complete"),
+    mayCoverServices: false, // shortcut: Task 47 sets it from private.grant_may_cover_services, as brief.ts's servicesFederal
+    disclosureReviewed: false,
+    profileState: approval?.approval ? "approved" : profileId ? "ready" : building ? "building" : "none",
+    brief: {
+      state: pending?.status === "building" ? "building" : ((built?.status ?? "none") as GuideSnapshot["brief"]["state"]),
+      recommendation: (built?.status === "approved" ? built.recommendation : null) as GuideSnapshot["brief"]["recommendation"],
+    },
+    signoffs: { objectives: confirmed.has("objectives"), budget: confirmed.has("budget"), professional: professionalOf(signoffs, points) },
+    openEvidence: gaps.filter((g) => !confirmed.has(`evidence:${g.id}`) && !fixed(g)).length,
+    professionalPoints: points.map((key) => ({ key, text: pointText(key) ?? key })),
+    testData: record.data_origin !== "live" || (built?.test_data ?? false),
+  };
+}
+
+export type AssessmentShown = {
+  shown: "show" | "recalculating" | "none";
+  assessment: Assessment | null;
+  packageMissing: { label: string; href: string }[];
+  byHand: string[];
+  reasons: ConfidenceReason[];
+};
+type AssessmentComponents = {
+  match?: Component[]; match_decision?: Assessment["match_decision"]; package_scope?: Assessment["package_scope"];
+  package_missing?: { label: string; href: string }[]; by_hand?: string[]; confidence_reasons?: ConfidenceReason[];
+};
+/** The application's assessments as its row shows them (spec §4.7, §11): the one shown only when computed under its latest check
+ *  (assessmentShown), "Being recalculated" while an older one waits for the re-check, none before the first. */
+export async function loadAssessment(supabase: Supabase, app: { id: number; latest_check_id: number | null; latest_assessment_id: number | null }): Promise<AssessmentShown> {
+  const query = supabase.from("grant_assessments")
+    .select("id, eligibility_check_id, match_points, match_possible, match_band, match_hidden_reason, package_in_hand, package_total, research_confidence, components");
+  const found = row(await (app.latest_assessment_id !== null ? query.eq("id", app.latest_assessment_id) : query.eq("application_id", app.id).order("id", { ascending: false }).limit(1))
+    .maybeSingle(), "load the assessment");
+  const shown = assessmentShown(app, found);
+  if (shown !== "show" || !found) return { shown, assessment: null, packageMissing: [], byHand: [], reasons: [] };
+  const c = (found.components ?? {}) as AssessmentComponents;
+  return {
+    shown,
+    assessment: {
+      match_points: found.match_points, match_possible: found.match_possible, match_band: found.match_band as Assessment["match_band"],
+      match_hidden_reason: found.match_hidden_reason as Assessment["match_hidden_reason"], match_decision: c.match_decision ?? "needs_verification",
+      package_scope: c.package_scope ?? "full", package_in_hand: found.package_in_hand, package_total: found.package_total,
+      research_confidence: found.research_confidence as Assessment["research_confidence"], components: c.match ?? [], engine_version: ASSESS_VERSION,
+    },
+    packageMissing: c.package_missing ?? [], byHand: c.by_hand ?? [], reasons: c.confidence_reasons ?? [],
+  };
+}
+
+export type ClaimSource =
+  | { kind: "fact"; claim: string; quote: string | null; location: string | null; file: string | null; confirmedAt: string | null }
+  | { kind: "finding"; text: string; explanation: string | null; url: string | null }
+  | { kind: "requirement"; text: string; url: string | null; section: string | null }
+  | { kind: "statement"; text: string; analysis: boolean; quote: string | null; page: number | null; title: string | null; url: string | null; retrievedAt: string | null }
+  | { kind: "section"; quote: string | null; page: number | null; title: string | null; url: string | null; retrievedAt: string | null }
+  | { kind: "award"; award: AwardRow }
+  | { kind: "claim"; text: string; claimType: ClaimType };
+export type ClaimView = {
+  id: number; section: BriefSectionKey; claimType: ClaimType; text: string; origin: string; needs: string;
+  neededFactKey: string | null; neededDocKind: string | null; neededOther: string | null;
+  removed: { note: string; at: string } | null;
+  /** a pattern: how many award records it was computed over (its sources are those records, never listed one by one: carry 1) */
+  awardCount: number | null;
+  sources: ClaimSource[];
+};
+const CLAIM_COLUMNS = "id, section, position, claim_type, text, origin, needs, needed_fact_key, needed_doc_kind, needed_other, removed_at, remove_note";
+const REF_COLUMNS = "claim_id, kind, fact_id, finding_id, requirement_id, profile_item_id, award_id, section_id, ref_claim_id, quote";
+const SECTION_COLUMNS =
+  "id, page_from, version:grant_knowledge_versions!grant_knowledge_sections_version_id_fkey(retrieved_at), item:grant_knowledge_items!grant_knowledge_sections_item_id_fkey(title, source_url)";
+const byIds = async <T>(ids: number[], load: (part: number[]) => PromiseLike<T[]>): Promise<T[]> =>
+  ids.length === 0 ? [] : (await Promise.all(chunked([...new Set(ids)]).map(load))).flat();
+
+/**
+ * The Strategy page (spec §10, §15.3, §16.1), or null when the caller does not reach the application or it is not this client's: the
+ * application and its grant; the newest built brief with every claim in its order and the sources each cites, opened in place (a fact with its
+ * document's words and file, a rule, a statement of the research with its quote, page, document and retrieval date, an award record, the
+ * claims an analysis builds on; a pattern's award records counted, never listed); a newer brief building or failed; how many award records
+ * were retrieved for the grant; the sign-offs recorded since the brief was built; the research's statements and the customer's usable facts a
+ * staff claim may cite; and the AI rule as the gate reads it.
+ */
+export async function loadStrategyPage(supabase: Supabase, clientId: number, applicationId: number) {
+  const app = row(await supabase.from("grant_applications")
+    .select("id, client_id, workspace_id, opportunity_id, stage, eligibility_decision, latest_check_id, latest_assessment_id, created_at")
+    .eq("id", applicationId).eq("client_id", clientId).maybeSingle(), "load the grant application");
+  if (!app) return null;
+  const client = row(await supabase.from("clients").select("agency_id, timezone").eq("id", clientId).maybeSingle(), "load the client");
+  const [record, briefs, linked, profileId, chain] = await Promise.all([
+    supabase.from("grant_opportunities").select(APPLICATION_RECORD).eq("id", app.opportunity_id).maybeSingle().then((r) => row(r, "load the grant")),
+    supabase.from("grant_strategy_briefs").select(BRIEF_COLUMNS).eq("application_id", app.id).then((r) => rows(r, "load the strategy briefs")),
+    supabase.from("grant_award_links").select("award_id", { count: "exact", head: true }).eq("opportunity_id", app.opportunity_id).then(({ count, error }) => {
+      if (error) throw new Error(`Could not count the award records (database error ${error.code ?? "unknown"})`);
+      return count ?? 0;
+    }),
+    supabase.rpc("grant_profile_current", { p_opportunity_id: app.opportunity_id }).then(({ data, error }) => {
+      if (error) throw new Error(`Could not read the grant's research (database error ${error.code ?? "unknown"})`);
+      return data;
+    }),
+    funderChainOf(supabase, app.opportunity_id),
+  ]);
+  if (!record || !client) return null;
+  const { built, pending } = currentBriefs(briefs);
+  const today = localDate(new Date(), client.timezone);
+  const [claims, refs, signoffs, aiRule, statements, facts] = await Promise.all([
+    built ? allRows((from, to) => supabase.from("grant_brief_claims").select(CLAIM_COLUMNS).eq("brief_id", built.id).order("position").order("id").range(from, to), "load the brief's claims") : [],
+    built ? allRows((from, to) => supabase.from("grant_brief_claim_refs").select(REF_COLUMNS).eq("brief_id", built.id).order("id").range(from, to), "load the brief's sources") : [],
+    built ? supabase.from("grant_step_signoffs").select(SIGNOFF_COLUMNS).eq("application_id", app.id).gte("recorded_at", built.built_at!).order("recorded_at", { ascending: false })
+      .then((r) => rows(r, "load the sign-offs")) : [],
+    loadAiRules(supabase, app.opportunity_id, client.agency_id, chain),
+    profileId ? allRows((from, to) => supabase.rpc("grant_profile_visible_items", { p_profile_id: profileId }).range(from, to), "load the research's statements") : [],
+    allRows((from, to) => supabase.from("grant_facts").select(`${SNAPSHOT_FACTS}, claim`).eq("workspace_id", app.workspace_id).order("id").range(from, to), "load the grant facts"),
+  ]);
+
+  // what the claims cite, one read per kind (a pattern's award records are counted, never read)
+  const patterns = new Set(claims.filter((c) => c.claim_type === "historical_pattern").map((c) => c.id));
+  const ids = (key: "fact_id" | "finding_id" | "requirement_id" | "profile_item_id" | "section_id" | "award_id") =>
+    refs.flatMap((r) => (r[key] === null || (key === "award_id" && patterns.has(r.claim_id)) ? [] : [r[key] as number]));
+  const [citedFacts, findings, requirements, items, awards] = await Promise.all([
+    byIds(ids("fact_id"), (part) => supabase.from("grant_facts").select("id, claim, source, quote, location, document_id, confirmed_at").eq("workspace_id", app.workspace_id)
+      .in("id", part).then((r) => rows(r, "load the facts the brief cites"))),
+    byIds(ids("finding_id"), (part) => supabase.from("grant_eligibility_findings").select("id, requirement_text, explanation, citation_url").eq("workspace_id", app.workspace_id)
+      .in("id", part).then((r) => rows(r, "load the findings the brief cites"))),
+    byIds(ids("requirement_id"), (part) => supabase.from("grant_requirements").select("id, requirement_text, citation_url, citation_section").in("id", part)
+      .then((r) => rows(r, "load the rules the brief cites"))),
+    byIds(ids("profile_item_id"), (part) => supabase.from("grant_profile_items").select("id, text, quote, page, claim_type, section_id").in("id", part)
+      .then((r) => rows(r, "load the statements the brief cites"))),
+    byIds(ids("award_id"), (part) => supabase.from("grant_awards").select(AWARD_COLUMNS).in("id", part).then((r) => rows(r, "load the award records the brief cites"))),
+  ]);
+  const [sections, files] = await Promise.all([
+    byIds([...ids("section_id"), ...items.flatMap((i) => (i.section_id === null ? [] : [i.section_id]))], (part) =>
+      supabase.from("grant_knowledge_sections").select(SECTION_COLUMNS).in("id", part).then((r) => rows(r, "load the documents the brief cites"))),
+    // the file names of the vault documents the cited facts quote: metadata of rows the facts name, as loadFactRecords reads them
+    byIds(citedFacts.flatMap((f) => (f.document_id === null ? [] : [f.document_id])), (part) =>
+      supabase.from("vault_documents").select("id, file_name").in("id", part).then((r) => rows(r, "load the documents the facts cite"))),
+  ]);
+  const by = <T extends { id: number }>(list: readonly T[]) => new Map(list.map((x) => [x.id, x]));
+  const [factBy, findingBy, ruleBy, itemBy, awardBy, sectionBy, fileBy, claimBy] = [by(citedFacts), by(findings), by(requirements), by(items), by(awards), by(sections), by(files), by(claims)];
+  const doc = (sectionId: number | null) => {
+    const s = sectionId === null ? undefined : sectionBy.get(sectionId);
+    const item = one(s?.item);
+    return { page: s?.page_from ?? null, title: item?.title ?? null, url: httpsUrl(item?.source_url ?? null), retrievedAt: one(s?.version)?.retrieved_at ?? null };
+  };
+  const source = (r: (typeof refs)[number]): ClaimSource[] => {
+    if (r.fact_id !== null) {
+      const f = factBy.get(r.fact_id);
+      return f ? [{ kind: "fact", claim: f.claim, quote: f.source === "document" ? f.quote : null, location: f.location, confirmedAt: f.confirmed_at,
+        file: f.document_id === null ? null : (fileBy.get(f.document_id)?.file_name ?? null) }] : [];
+    }
+    if (r.finding_id !== null) {
+      const f = findingBy.get(r.finding_id);
+      return f ? [{ kind: "finding", text: f.requirement_text, explanation: f.explanation, url: httpsUrl(f.citation_url) }] : [];
+    }
+    if (r.requirement_id !== null) {
+      const q = ruleBy.get(r.requirement_id);
+      return q ? [{ kind: "requirement", text: q.requirement_text, url: httpsUrl(q.citation_url), section: q.citation_section }] : [];
+    }
+    if (r.profile_item_id !== null) {
+      const i = itemBy.get(r.profile_item_id);
+      return i ? [{ kind: "statement", text: i.text, analysis: i.claim_type !== "official_requirement", quote: i.quote, ...doc(i.section_id) }] : [];
+    }
+    if (r.section_id !== null) return [{ kind: "section", quote: r.quote, ...doc(r.section_id) }];
+    if (r.award_id !== null) {
+      const a = awardBy.get(r.award_id);
+      return a ? [{ kind: "award", award: {
+        id: a.id, recipient: a.recipient_name, title: a.title, amountCents: a.amount_obligated_cents, fiscalYear: a.fiscal_year, state: a.recipient_state,
+        classes: a.recipient_classes, officialUrl: a.official_url, retrievedAt: a.retrieved_at, dataOrigin: a.data_origin, enrichedFrom: a.enriched_from,
+      } }] : [];
+    }
+    const c = r.ref_claim_id === null ? undefined : claimBy.get(r.ref_claim_id);
+    return c ? [{ kind: "claim", text: c.text, claimType: c.claim_type as ClaimType }] : [];
+  };
+  const views = claims.map((c): ClaimView => {
+    const own = refs.filter((r) => r.claim_id === c.id);
+    const pattern = patterns.has(c.id) && own.some((r) => r.award_id !== null);
+    return {
+      id: c.id, section: c.section as BriefSectionKey, claimType: c.claim_type as ClaimType, text: c.text, origin: c.origin, needs: c.needs,
+      neededFactKey: c.needed_fact_key, neededDocKind: c.needed_doc_kind, neededOther: c.needed_other,
+      removed: c.removed_at && c.remove_note ? { note: c.remove_note, at: c.removed_at } : null,
+      awardCount: pattern ? own.filter((r) => r.award_id !== null).length : null,
+      sources: own.filter((r) => !(pattern && r.award_id !== null)).flatMap(source),
+    };
+  });
+  const usable = usableFacts(facts as (FactRow & { document_id: number | null; quote: string | null; claim: string })[], today).usable;
+  return {
+    app, record, agencyId: client.agency_id, timeZone: client.timezone, today, brief: built, pending, claims: views, awardsRetrieved: linked, signoffs, aiRule,
+    // what a staff claim may cite (spec §10.4): the research's published statements and the customer's usable facts, beside the brief's claims
+    options: {
+      items: statements.filter((i) => i.claim_type === "official_requirement").map((i) => ({ id: i.id, text: i.text })),
+      facts: usable.map((f) => ({ id: f.id, text: f.claim })),
+    },
+  };
+}
+export type StrategyPage = NonNullable<Awaited<ReturnType<typeof loadStrategyPage>>>;

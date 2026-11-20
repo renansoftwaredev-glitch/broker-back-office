@@ -45,10 +45,13 @@ const WHO: Record<GuideStepKey, GuideStep["who"]> = {
 export function guideFor(s: GuideSnapshot): GuideStep[] {
   const grants = `/clients/${s.clientId}/grants`;
   const app = `${grants}/applications/${s.applicationId}`;
-  // only routes that exist (APP_ROUTES): the rules and research pages belong to the grant, the profile and documents to the customer
+  // only routes that exist (APP_ROUTES): the rules and research pages belong to the grant, the profile and documents to the customer, and
+  // the brief's steps to the application's Strategy page (Task 37)
+  const strategy = `${app}/strategy`;
   const HREF: Record<GuideStepKey, string> = {
     profile: `${grants}/customers/${s.workspaceId}`, documents: `${grants}/customers/${s.workspaceId}/documents`, rules: `${grants}/${s.opportunityId}/requirements`,
-    eligibility: app, disclosure: app, research: `${grants}/${s.opportunityId}/research`, brief: app, ask_client: app, professional: app, decide: app, writing: app,
+    eligibility: app, disclosure: app, research: `${grants}/${s.opportunityId}/research`, brief: strategy, ask_client: strategy, professional: strategy, decide: strategy,
+    writing: app,
   };
   if (s.decision === "ineligible") {
     return [{ key: "eligibility", ...INELIGIBLE_STEP, state: "current", who: "you", action: { label: WITHDRAW_LABEL, href: app }, blockedBy: null }];

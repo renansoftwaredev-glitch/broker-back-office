@@ -1,0 +1,121 @@
+begin;
+create extension if not exists pgtap with schema extensions;
+-- the access helpers need the token's session alive (auth.sessions), as in grants_p3_briefs.test.sql. Rolled back with the file.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
+select plan(10);
+
+do $$ begin
+  if statement_timestamp() = transaction_timestamp() then
+    raise exception 'run inside the test file''s transaction';
+  end if;
+  delete from public.agencies;
+end $$;
+
+-- Phase 3 Task 37 (task-37-carries.md note 5; ruling T29-b N-3): a staff claim that cites a rule or a research statement writes no number that
+-- the rule's text or the statement's quote does not write. private.grant_claim_valid refuses it (staff_numbers) and grant_brief_claim_add says
+-- so with GR031's words. Code's and the model's claims are not held to it (they have checkBrief), nor is a staff claim citing only a fact.
+-- Fixtures (superuser; rolled back): agency A with AA (admin) and AS (staff, on workspace W1 of the funding client FA); one live grant with its
+-- NOFO section, research approved by A (one budget statement quoting the ceiling), an approved rule stating the range, and W1's application
+-- with a ready brief and one confirmed fact.
+
+insert into auth.users (id) values ('22222222-2222-2222-2222-222222222222'), ('55555555-5555-5555-5555-555555555555');
+insert into agencies (name) values ('agency-a');
+insert into agency_members (agency_id, user_id, role)
+  select a.id, v.u::uuid, v.r from agencies a
+  cross join (values ('22222222-2222-2222-2222-222222222222', 'admin'), ('55555555-5555-5555-5555-555555555555', 'staff')) v (u, r);
+insert into clients (agency_id, name, pack_key) select id, 'FA', 'funding' from agencies;
+insert into client_assignments (agency_id, client_id, user_id) select agency_id, id, '55555555-5555-5555-5555-555555555555' from clients;
+insert into companies (client_id, name) select id, 'K1' from clients;
+insert into grant_workspaces (client_id, company_id) select client_id, id from companies;
+insert into grant_workspace_staff (client_id, workspace_id, user_id) select client_id, id, '55555555-5555-5555-5555-555555555555' from grant_workspaces;
+
+create function pg_temp.as_user(p_id text) returns void language sql as $$
+  select set_config('request.jwt.claims', jsonb_build_object('sub', p_id, 'session_id', p_id, 'aal', 'aal2')::text, true);
+$$;
+create temp table ids (name text, id bigint);
+grant select on ids to authenticated;
+create function pg_temp.id(p_name text) returns bigint language sql stable as $$ select id from ids where name = p_name $$;
+-- a staff claim as the Strategy page sends it, citing one source
+create function pg_temp.claim(p_type text, p_text text, p_kind text, p_id bigint) returns jsonb language sql stable as $$
+  select jsonb_build_object('section', 'budget', 'claim_type', p_type, 'text', p_text, 'refs', jsonb_build_array(jsonb_build_object('kind', p_kind, 'id', p_id))) $$;
+
+do $$
+declare
+  v_text text := 'Awards of up to $50,000 are made to each small business selected. Projects must serve rural communities in the region.';
+  v_grant bigint; v_item bigint; v_version bigint; v_section bigint; v_profile bigint; v_app bigint; v_req bigint;
+begin
+  insert into grant_opportunities (source_key, source_id, data_origin, retrieved_from, title, official_url, source_status, content_hash)
+  values ('grants_gov', 'g-num', 'live', 'https://api.grants.gov', 'Rural Business Grant', 'https://grants.gov/search-results-detail/g-num', 'posted', 'h-g-num')
+  returning id into v_grant;
+  insert into grant_knowledge_items (scope, opportunity_id, doc_type, title, source_url, licence_status, licence_basis, evidence_label, data_origin, retrieved_from)
+  values ('program', v_grant, 'nofo', 'Num NOFO', 'https://grants.gov/g-num/nofo', 'public_domain_us_gov', '17 U.S.C. 105', 'verified', 'live', 'https://grants.gov')
+  returning id into v_item;
+  insert into grant_knowledge_versions (item_id, text_hash, text_status, text_stored, page_starts, retrieved_from, data_origin)
+  values (v_item, encode(sha256(convert_to(v_text, 'UTF8')), 'hex'), 'read', true, '{0}', 'https://grants.gov', 'live')
+  returning id into v_version;
+  insert into grant_knowledge_sections (version_id, item_id, section_no, heading, char_start, char_end, section_hash, text)
+  values (v_version, v_item, 1, 'Award Information', 0, char_length(v_text), encode(sha256(convert_to(v_text, 'UTF8')), 'hex'), v_text)
+  returning id into v_section;
+  update grant_knowledge_items set current_version_id = v_version where id = v_item;
+  insert into grant_funder_profiles (opportunity_id, version, status, inputs_hash, source_version_ids, data_origin)
+  values (v_grant, 1, 'ready', repeat('a', 64), array[v_version], 'live')
+  returning id into v_profile;
+  insert into grant_profile_items (profile_id, position, origin, part, claim_type, text, section_id, quote, char_start, char_end, page, value)
+  values (v_profile, 0, 'extract', 'budget_rule', 'official_requirement', 'Awards are at most $50,000.', v_section,
+          'Awards of up to $50,000 are made to each small business selected.', 0, 66, 1, '{"kind": "award_ceiling", "amount_cents": 5000000, "pct": null}')
+  returning id into v_item;
+  insert into ids values ('item', v_item);
+  insert into grant_profile_reviews (owner_agency_id, profile_id, inputs_hash, licence_checked, reviewed_at, approved_at)
+  select id, v_profile, repeat('a', 64), true, now(), now() from agencies;
+  insert into grant_requirements (opportunity_id, kind, requirement_text, citation_url, origin, review_state, derived_from_hash)
+  values (v_grant, 'applicant_type', 'Applicants may request between $10,000 and $50,000.', 'https://grants.gov/g-num', 'source_field', 'approved', 'h-g-num')
+  returning id into v_req;
+  insert into ids values ('req', v_req);
+  insert into grant_applications (client_id, workspace_id, opportunity_id, stage, eligibility_decision)
+  select client_id, id, v_grant, 'strategy_in_progress', 'needs_verification' from grant_workspaces
+  returning id into v_app;
+  insert into grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version, status, inputs_hash, built_at, recommendation_cap)
+  select client_id, workspace_id, id, opportunity_id, 1, 'ready', repeat('b', 64), now(), 'investigate' from grant_applications where id = v_app;
+  insert into ids select 'brief', id from grant_strategy_briefs where application_id = v_app;
+  insert into grant_facts (client_id, workspace_id, field_key, claim, value, source, state, confirmed_by, confirmed_at, confirm_note)
+  select client_id, id, 'state', 'Based in Texas', '"TX"', 'staff_entry', 'confirmed', '22222222-2222-2222-2222-222222222222', now(), 'Seen on the filing'
+  from grant_workspaces;
+  insert into ids select 'fact', id from grant_facts;
+end $$;
+
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select ok(grant_brief_claim_add(pg_temp.id('brief'), pg_temp.claim('official_requirement', 'Awards go up to $50,000 for each small business.', 'profile_item', pg_temp.id('item'))) > 0,
+  'a staff claim whose number its statement''s quote writes is added');
+select throws_ok(format($$select grant_brief_claim_add(%s, %L)$$, pg_temp.id('brief'),
+    pg_temp.claim('official_requirement', 'Awards go up to $500,000 for each small business.', 'profile_item', pg_temp.id('item'))),
+  'GR031', 'These words were not found in the official document. Copy the sentence exactly as it is written.',
+  'a staff claim whose amount its statement''s quote does not write is refused with GR031''s words');
+select throws_ok(format($$select grant_brief_claim_add(%s, %L)$$, pg_temp.id('brief'),
+    pg_temp.claim('reasonable_analysis', 'The ceiling leaves room for a request of $80,000.', 'profile_item', pg_temp.id('item'))),
+  'GR031', null, 'an analysis citing a statement is held to it too');
+select throws_ok(format($$select grant_brief_claim_add(%s, %L)$$, pg_temp.id('brief'),
+    pg_temp.claim('reasonable_analysis', 'Two parts of the budget rest on this ceiling.', 'profile_item', pg_temp.id('item'))),
+  'GR031', null, 'a number word its quote does not write is refused as well');
+select ok(grant_brief_claim_add(pg_temp.id('brief'), pg_temp.claim('official_requirement', 'Requests may be from $10,000 to $50,000.', 'requirement', pg_temp.id('req'))) > 0,
+  'a staff claim whose numbers its rule''s text writes is added');
+select throws_ok(format($$select grant_brief_claim_add(%s, %L)$$, pg_temp.id('brief'),
+    pg_temp.claim('official_requirement', 'Requests may reach $75,000.', 'requirement', pg_temp.id('req'))),
+  'GR031', null, 'a staff claim whose amount its rule''s text does not write is refused');
+select ok(grant_brief_claim_add(pg_temp.id('brief'), pg_temp.claim('verified_fact', 'The customer has been in Texas for 12 years.', 'fact', pg_temp.id('fact'))) > 0,
+  'a staff claim citing only a fact is not held to a rule''s numbers');
+select throws_ok(format($$select grant_brief_claim_add(%s, %L)$$, pg_temp.id('brief'), jsonb_build_object('section', 'budget', 'claim_type', 'verified_fact',
+    'text', 'Based in Texas, the customer asks for $40,000 under the $50,000 ceiling.',
+    'refs', jsonb_build_array(jsonb_build_object('kind', 'fact', 'id', pg_temp.id('fact')), jsonb_build_object('kind', 'profile_item', 'id', pg_temp.id('item'))))),
+  'GR031', null, 'with a statement cited, every number is read in the statement''s quote or the rule''s text (carry 5 as written)');
+reset role;
+select is((select count(*)::int from grant_brief_claims where brief_id = pg_temp.id('brief')), 3, 'only the three claims that passed were written');
+select is(private.grant_claim_valid(jsonb_build_object('brief_id', pg_temp.id('brief'), 'claim_type', 'reasonable_analysis', 'origin', 'model',
+    'text', 'The ceiling leaves room for a request of $80,000.'), jsonb_build_array(jsonb_build_object('kind', 'profile_item', 'profile_item_id', pg_temp.id('item'))),
+    (select id from agencies)),
+  null, 'a model claim is not held to this rule (checkBrief holds it before the save)');
+
+select * from finish();
+rollback;

@@ -31,3 +31,21 @@ export function TermTip({ term, tip, tone }: { term: string; tip: string; tone?:
     </>
   );
 }
+
+// Task 37 (carry 4): words that name a term of art ("NOFO", "cost share", "Assistance Listing", TERM_TOOLTIPS) with each term's first use
+// as a TermTip, so the meaning is a hover or a tab away wherever the term appears in our words or a claim's.
+export function Termed({ text, terms }: { text: string; terms: Readonly<Record<string, string>> }) {
+  const names = Object.keys(terms);
+  // the terms are plain words (letters and spaces), so they go into the pattern as they are
+  const found = names.length === 0 ? null : new RegExp(`\\b(${names.join("|")})\\b`, "i").exec(text);
+  if (!found) return <>{text}</>;
+  const term = names.find((n) => n.toLowerCase() === found[1]!.toLowerCase())!;
+  const rest = text.slice(found.index + found[0].length);
+  return (
+    <>
+      {text.slice(0, found.index)}
+      <TermTip term={found[0]} tip={terms[term]!} />
+      <Termed text={rest} terms={Object.fromEntries(Object.entries(terms).filter(([n]) => n !== term))} />
+    </>
+  );
+}

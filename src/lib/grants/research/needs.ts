@@ -38,6 +38,9 @@ const POINTS: Record<ProfessionalTrigger, { applies: (c: NeedsContext) => boolea
   services_federal: { applies: (c) => c.servicesFederal, text: "This grant may pay for our services under a federal award." },
 };
 
+/** A stored point's words (grant_strategy_briefs.professional_points holds the keys); null for a key no longer in the list. */
+export const pointText = (key: string): string | null => (Object.hasOwn(POINTS, key) ? POINTS[key as ProfessionalTrigger].text : null);
+
 /** Every point that applies, in the order of PROFESSIONAL_TRIGGERS. */
 export function professionalPoints(ctx: NeedsContext): { key: ProfessionalTrigger; text: string }[] {
   return PROFESSIONAL_TRIGGERS.filter((key) => POINTS[key].applies(ctx)).map((key) => ({ key, text: POINTS[key].text }));
