@@ -600,4 +600,25 @@ test.describe.serial("grant strategy", () => {
     await open(page, `/clients/${clientId}/grants/${grantId}`);
     await expect(page.getByRole("main")).toContainText("Needs checking: its source document changed");
   });
+
+  test("re-review M-6: research still building is never started again; Start strategy research only moves the application", async ({ page }) => {
+    const opportunity = one<{ id: number }>(`select opportunity_id as id from grant_applications where id = ${unresearchedApp}`).id;
+    superuser(`delete from public.grant_jobs where client_id = ${clientId}`);
+    superuser(`do $$ begin
+        perform set_config('app.grants_seed', 'on', true);
+        insert into public.grant_funder_profiles (opportunity_id, version, status, inputs_hash, source_version_ids, data_origin, sections_read, sections_total)
+        values (${opportunity}, 1, 'building', repeat('e', 64), '{}', 'fixture', 0, 1);
+      end $$`);
+    await loginWithMfa(page, owner);
+    await open(page, strategy(unresearchedApp));
+    await page.getByRole("button", { name: "Start strategy research" }).click();
+    const dialog = page.getByRole("dialog", { name: "Start strategy research?" });
+    await expect(dialog).toContainText("The funder research already exists, so nothing more is read now.");
+    await dialog.getByRole("button", { name: "Start" }).click();
+    // the move refreshes the page, and Start strategy research (with its status line) leaves it, so the outcome is read from the database
+    await expect.poll(() => one<{ stage: string }>(`select stage from grant_applications where id = ${unresearchedApp}`).stage).toBe("strategy_in_progress");
+    await expect(page.getByRole("main")).toContainText("Stage: Strategy in progress");
+    await expect(page.getByRole("main")).not.toContainText("Research started");
+    expect(one<{ n: number }>(`select count(*)::int as n from grant_jobs where client_id = ${clientId}`).n).toBe(0); // nothing queued
+  });
 });

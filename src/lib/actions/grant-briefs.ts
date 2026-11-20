@@ -65,7 +65,11 @@ export async function startStrategy(input: z.input<typeof applicationSchema>): P
     if (error) throw dbFailure(error, "start strategy work"); // GR034, GR006 in their own words
     const { data: current, error: currentError } = await supabase.rpc("grant_profile_current", { p_opportunity_id: app.opportunity_id });
     if (currentError) throw dbFailure(currentError, "read the grant's research");
-    const research = current ? null : await startFunderResearch({ clientId: app.client_id, opportunityId: app.opportunity_id });
+    // Fix round 2 (re-review M-6): research still building counts as research, as the dialog says, so nothing is read again
+    const { count: building, error: buildingError } = current ? { count: 0, error: null }
+      : await supabase.from("grant_funder_profiles").select("id", { count: "exact", head: true }).eq("opportunity_id", app.opportunity_id).eq("status", "building");
+    if (buildingError) throw dbFailure(buildingError, "read the grant's research");
+    const research = current || building ? null : await startFunderResearch({ clientId: app.client_id, opportunityId: app.opportunity_id });
     refresh();
     return { ok: true, data: { research } };
   });
