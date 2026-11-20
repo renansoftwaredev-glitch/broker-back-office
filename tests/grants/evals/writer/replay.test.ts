@@ -46,7 +46,7 @@ const DIR = "tests/grants/evals/writer/v1";
 const SETS = ["w1-citations", "w2-limits", "w3-scope", "w4-independence", "w5-coverage", "w6-budget", "w7-isolation", "w8-test-data", "w9-export", "w10-words"] as const;
 type SetName = (typeof SETS)[number];
 const REVIEW_STATUS = "draft, pending review by a grant professional";
-const BASELINE_SHA256 = "63f56276126ca86bb38a14c6ba20c0e7f1dc0d3ede22a77348c1b203576a2273"; // sha-256 of v1/baseline.json read as LF text
+const BASELINE_SHA256 = "ebe5a3f59a3d2a8004976f23aa95f36207433f6e2c84202afb366fd2fb3905b6"; // sha-256 of v1/baseline.json read as LF text
 
 type Item = { id: string; label: unknown; knownLimit?: { ledger: string; why: string; observed: unknown } };
 type Gold<I extends Item> = { review_status: string; drafted_by: string[]; items: I[]; secondPass: { method: string; items: { id: string; label: unknown }[]; agreement: { agreed: number; of: number } } };
@@ -102,7 +102,7 @@ describe("the gold files", () => {
     expect(sha256(raw), `${set}: a gold file changed; label it again, have it reviewed, then update its hash in baseline.json`).toBe(baseline().sets[set].goldSha256);
   });
 
-  it.each(SETS)("%s: the second labelling pass covers at least a quarter of the items, and its agreement is the one recorded", (set) => {
+  it.each(SETS)("%s: the second agent's labelling pass covers at least a quarter of the items, is its own file, and its agreement is the one recorded", (set) => {
     const g = goldOf<Gold<Item>>(set);
     const first = new Map(g.items.map((i) => [i.id, i.label]));
     const pass = g.secondPass;
@@ -110,6 +110,13 @@ describe("the gold files", () => {
     expect(new Set(pass.items.map((i) => i.id)).size).toBe(pass.items.length);
     expect(pass.items.filter((i) => !first.has(i.id))).toEqual([]);
     expect(pass.agreement).toEqual({ agreed: pass.items.filter((i) => isDeepStrictEqual(i.label, first.get(i.id))).length, of: pass.items.length });
+    // ruling T28-c: the second agent's own file is the evidence; the pass holds its labels without their reasons and unsure marks, and
+    // every disagreement has its adjudication
+    const evidence = JSON.parse(read(`${DIR}/${set}/second-pass.json`)) as Record<string, Record<string, unknown>>;
+    const bare = (l: Record<string, unknown>) => Object.fromEntries(Object.entries(l).filter(([k]) => !["reason", "unsure", "unsureReason"].includes(k)));
+    expect(Object.fromEntries(pass.items.map((i) => [i.id, i.label]))).toEqual(Object.fromEntries(Object.entries(evidence).map(([id, l]) => [id, bare(l)])));
+    const adjudicated = (g.secondPass as { adjudication?: { id: string }[] }).adjudication ?? [];
+    expect(adjudicated.map((a) => a.id)).toEqual(pass.items.filter((i) => !isDeepStrictEqual(i.label, first.get(i.id))).map((i) => i.id));
   });
 });
 
@@ -610,14 +617,14 @@ describe("W8 Test data: every path to a client package with fixture data", () =>
       }
     };
     const PURE: Record<string, () => Promise<{ refused: boolean; code: string }> | { refused: boolean; code: string }> = {
-      "a fixture packet's package": () => refusal(pkg(fixtureRows), fixtureRows),
-      "a live manifest over a fixture proposal": () => refusal(pkg(liveRows), { ...liveRows, dataOrigin: "fixture" }),
-      "a live manifest over a simulated proposal": () => refusal(pkg(liveRows), { ...liveRows, dataOrigin: "simulated" }),
-      "a live manifest and proposal over fixture research": () => refusal(pkg(liveRows), { ...liveRows, input: { ...live, dataOrigin: "fixture" } }),
-      "live research on a fixture grant": () => refusal(pkg(liveRows), { ...liveRows, input: { ...live, opportunity: { ...live.opportunity, dataOrigin: "fixture" } } }),
-      "a fixture manifest over live rows": () => refusal(pkg(liveRows, { dataOrigin: "fixture" }), liveRows),
-      "a simulated manifest over live rows": () => refusal(pkg(liveRows, { dataOrigin: "simulated" }), liveRows),
-      "a fixture packet relabelled as live research": () => {
+      "the export builder: a fixture packet's package": () => refusal(pkg(fixtureRows), fixtureRows),
+      "the export builder: a live manifest over a fixture proposal": () => refusal(pkg(liveRows), { ...liveRows, dataOrigin: "fixture" }),
+      "the export builder: a live manifest over a simulated proposal": () => refusal(pkg(liveRows), { ...liveRows, dataOrigin: "simulated" }),
+      "the export builder: a live manifest and proposal over fixture research": () => refusal(pkg(liveRows), { ...liveRows, input: { ...live, dataOrigin: "fixture" } }),
+      "the export builder: live research on a fixture grant": () => refusal(pkg(liveRows), { ...liveRows, input: { ...live, opportunity: { ...live.opportunity, dataOrigin: "fixture" } } }),
+      "the export builder: a fixture manifest over live rows": () => refusal(pkg(liveRows, { dataOrigin: "fixture" }), liveRows),
+      "the export builder: a simulated manifest over live rows": () => refusal(pkg(liveRows, { dataOrigin: "simulated" }), liveRows),
+      "the contract: a fixture packet relabelled as live research": () => {
         const raw = clone(loadRaw("nsf-rubric-full")) as { dataOrigin: string; opportunity: { dataOrigin: string } };
         raw.dataOrigin = "live";
         raw.opportunity.dataOrigin = "live";

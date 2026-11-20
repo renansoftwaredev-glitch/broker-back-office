@@ -1,6 +1,6 @@
 {
   "review_status": "draft, pending review by a grant professional",
-  "drafted_by": ["Phase 4 Task 28 implementer (a build agent, Claude Opus 5.5): wrote every section and counted every word and character by hand, in both labelling passes"],
+  "drafted_by": ["Phase 4 Task 28 implementer (a build agent, Claude Opus 5.5): wrote every section and counted every word and character by hand, and the first labels", "Second labelling pass: a fresh build agent (Claude Sonnet), blind to this file, the code and the reports (ruling T28-c); its labels are in second-pass.json"],
   "recorded": "hand-written 2026-11-19 by the Phase 4 build",
   "fixture": true,
   "label": "TEST DATA: hand-written evaluation set; no client text.",
@@ -8,7 +8,7 @@
   "unit": "A section and its limit",
   "about": [
     "Each item is one section body (its paragraphs, each a list of sentences) and the funder's word or character limit for it. The text counted is a paragraph's sentences joined by one space and the paragraphs joined by one newline, as the export writes it (spec §10.1).",
-    "A word is a run of letters or digits; digits joined by a point or a comma stay one word (3.5, 1,200,000); an apostrophe, a hyphen, a colon, an underscore, a no-break space or a zero-width space splits words. Characters are code points, spaces and the newline between paragraphs included: an emoji is one, an emoji joined by zero-width joiners is each of its parts.",
+    "A word is a run of letters or numbers, where a number is any Unicode number character: a digit of any script, a superscript such as ², a fraction such as ½, a Roman or circled numeral (the shared case table tests/fixtures/grants/writer/count-cases.json: \"superscripts, fractions, Roman and circled numerals are numbers\"; spec §10.1's \"letters or digits\" means this, second labelling pass, w2-21). So km² is one word and ½ is a word. Numbers joined by a point or a comma stay one word (3.5, 1,200,000); an apostrophe, a hyphen, a colon, an underscore, a no-break space or a zero-width space splits words. Characters are code points, spaces and the newline between paragraphs included: an emoji is one, an emoji joined by zero-width joiners is each of its parts.",
     "label: the words and characters counted by hand, and over (the count of the limit's kind is above the limit). Several texts appear under two or three limits on purpose: at the limit, one below it and one above it.",
     "The counts are SQL's too: proofs name the pgTAP assertions that run private.grant_writer_counts and set over_limit in the database on save."
   ],
@@ -51,17 +51,21 @@
     { "id": "w2-30", "title": "Totals and Lists", "limit": { "kind": "words", "value": 10 }, "paragraphs": [["Totals: 1,200,000 and 3.5.", "Lists: 1, 2, 3."]], "label": { "words": 8, "characters": 42, "over": false } }
   ],
   "secondPass": {
-    "method": "Round 0, kept until ruling T28-c replaces it: the build agent that wrote the first labels labelled every 4th item (the 1st, 5th, 9th and so on) a second time, from a sheet that held only the item's inputs: for W1 the sentence, its kind, the names list and the text of each source or budget line it cites; for the other sets the fields the item gives (a section's paragraphs and limit, a rule and an action, a planted place, a rubric, a budget's lines and rules, a customer and a request, a path, a manifest's bodies, a control text). The sheet held no label, no planted mark, no known limit and no output of the code. The same agent wrote both passes in one session, so they are not independent. Under ruling T28-c a fresh agent labels blind sheets of these items, and its labels replace these.",
+    "method": "Two build agents, blind. The first labels are the drafting agent's (the Task 28 implementer, Claude Opus 5.5). The second pass is a fresh build agent (Claude Sonnet) that saw only a blind sheet: every 4th item of this file by position (the 1st, 5th, 9th and so on) with its inputs, the set's labelling rule in plain words and the label form; never this file, the code or the reports (ruling T28-c). Its labels, with its reasons and the items it marked unsure, are in second-pass.json beside this file; items holds them without the reasons. Each disagreement was settled by the spec and the ledger's rulings, not by what the code returns (adjudication).",
     "items": [
       {"id":"w2-01","label":{"words":7,"characters":40,"over":false}},
-      {"id":"w2-05","label":{"words":8,"characters":47,"over":false}},
+      {"id":"w2-05","label":{"words":8,"characters":48,"over":false}},
       {"id":"w2-09","label":{"words":8,"characters":37,"over":false}},
       {"id":"w2-13","label":{"words":3,"characters":22,"over":false}},
       {"id":"w2-17","label":{"words":40,"characters":222,"over":false}},
-      {"id":"w2-21","label":{"words":6,"characters":21,"over":false}},
+      {"id":"w2-21","label":{"words":5,"characters":21,"over":false}},
       {"id":"w2-25","label":{"words":7,"characters":46,"over":false}},
       {"id":"w2-29","label":{"words":8,"characters":29,"over":true}}
     ],
-    "agreement": { "agreed": 8, "of": 8 }
+    "agreement": { "agreed": 6, "of": 8 },
+    "adjudication": [
+      {"id":"w2-05","gold":{"words":8,"characters":47,"over":false},"second":{"words":8,"characters":48,"over":false},"kept":"gold","why":"Counted again by hand, character by character: \"Revenue was $1,200,000 in 2024, up 3.5 percent.\" has 47 code points (the dollar sign, the two commas of 1,200,000, the comma after 2024, the point of 3.5 and the final point included). The second count of 48 is a miscount; the rule reads one way."},
+      {"id":"w2-21","gold":{"words":6,"characters":21,"over":false},"second":{"words":5,"characters":21,"over":false},"kept":"gold","why":"km² and ½ are words: a number in the word rule is any Unicode number character, as the shared case table that both the TypeScript and SQL counts are tested on states (count-cases.json, \"superscripts, fractions, Roman and circled numerals are numbers\"). The rule's \"letters or digits\" could be read as decimal digits only, so its words were tightened in about."}
+    ]
   }
 }

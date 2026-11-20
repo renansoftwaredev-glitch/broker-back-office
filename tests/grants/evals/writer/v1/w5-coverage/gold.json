@@ -1,6 +1,6 @@
 {
   "review_status": "draft, pending review by a grant professional",
-  "drafted_by": ["Phase 4 Task 28 implementer (a build agent, Claude Opus 5.5): wrote the six rubrics, placed and weighted every criterion by hand, and both labelling passes"],
+  "drafted_by": ["Phase 4 Task 28 implementer (a build agent, Claude Opus 5.5): wrote the six rubrics, placed and weighted every criterion by hand, and the first labels", "Second labelling pass: a fresh build agent (Claude Sonnet), blind to this file, the code and the reports (ruling T28-c); its labels are in second-pass.json"],
   "recorded": "hand-written 2026-11-19 by the Phase 4 build",
   "fixture": true,
   "label": "TEST DATA: hand-written evaluation set; every rubric is made up and stands in the nsf-rubric-full fixture packet in place of its own.",
@@ -160,7 +160,7 @@
     { "id": "w5-r6-6", "rubric": "r6", "criterion": -6256, "label": { "section": null, "weightPoints": null } }
   ],
   "secondPass": {
-    "method": "Round 0, kept until ruling T28-c replaces it: the build agent that wrote the first labels labelled every 4th item (the 1st, 5th, 9th and so on) a second time, from a sheet that held only the item's inputs: for W1 the sentence, its kind, the names list and the text of each source or budget line it cites; for the other sets the fields the item gives (a section's paragraphs and limit, a rule and an action, a planted place, a rubric, a budget's lines and rules, a customer and a request, a path, a manifest's bodies, a control text). The sheet held no label, no planted mark, no known limit and no output of the code. The same agent wrote both passes in one session, so they are not independent. Under ruling T28-c a fresh agent labels blind sheets of these items, and its labels replace these.",
+    "method": "Two build agents, blind. The first labels are the drafting agent's (the Task 28 implementer, Claude Opus 5.5). The second pass is a fresh build agent (Claude Sonnet) that saw only a blind sheet: every 4th item of this file by position (the 1st, 5th, 9th and so on) with its inputs, the set's labelling rule in plain words and the label form; never this file, the code or the reports (ruling T28-c). Its labels, with its reasons and the items it marked unsure, are in second-pass.json beside this file; items holds them without the reasons. Each disagreement was settled by the spec and the ledger's rulings, not by what the code returns (adjudication).",
     "items": [
       {"id":"w5-r1-1","label":{"section":"Project Narrative","weightPoints":20}},
       {"id":"w5-r1-5","label":{"section":"Organizational Capacity","weightPoints":15}},
@@ -173,6 +173,7 @@
       {"id":"w5-r5-6","label":{"section":null,"weightPoints":null}},
       {"id":"w5-r6-3","label":{"section":"Plan","weightPoints":null}}
     ],
-    "agreement": { "agreed": 10, "of": 10 }
+    "agreement": { "agreed": 10, "of": 10 },
+    "adjudication": []
   }
 }

@@ -1,0 +1,52 @@
+{
+  "w5-r1-1": {
+    "section": "Project Narrative",
+    "weightPoints": 20,
+    "reason": "only Project Narrative text holds 'need'; points"
+  },
+  "w5-r1-5": {
+    "section": "Organizational Capacity",
+    "weightPoints": 15,
+    "reason": "only Organizational Capacity text holds 'Capacity'"
+  },
+  "w5-r2-3": {
+    "section": "Program Design",
+    "weightPoints": 10,
+    "reason": "only Program Design text holds 'timeline'; share 10 of 100"
+  },
+  "w5-r2-7": {
+    "section": null,
+    "weightPoints": 5,
+    "reason": "no instruction text holds 'Cost'; share 5"
+  },
+  "w5-r3-4": {
+    "section": "Team",
+    "weightPoints": 30,
+    "reason": "title equals Team"
+  },
+  "w5-r3-8": {
+    "section": "Impact",
+    "weightPoints": null,
+    "reason": "child of Impact; parent carries weight so null"
+  },
+  "w5-r4-4": {
+    "section": "Evaluation",
+    "weightPoints": 20,
+    "reason": "no instruction names a part, own section; unscored Letters excluded"
+  },
+  "w5-r5-2": {
+    "section": "Goals and Outcomes",
+    "weightPoints": 20,
+    "reason": "only that instruction's text holds 'outcomes'"
+  },
+  "w5-r5-6": {
+    "section": null,
+    "weightPoints": null,
+    "reason": "no instruction holds 'Equity'; weight 0 gives null"
+  },
+  "w5-r6-3": {
+    "section": "Plan",
+    "weightPoints": null,
+    "reason": "child of Plan; points and shares mix so null"
+  }
+}

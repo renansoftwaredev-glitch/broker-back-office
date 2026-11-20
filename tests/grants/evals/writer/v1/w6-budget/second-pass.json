@@ -1,0 +1,129 @@
+{
+  "w6-01": {
+    "amounts": [
+      3000000,
+      100000
+    ],
+    "request": 3100000,
+    "costShare": 0,
+    "totals": [
+      {
+        "period": 1,
+        "category": "personnel",
+        "fundingSource": "request",
+        "amountCents": 3000000
+      },
+      {
+        "period": 1,
+        "category": "travel",
+        "fundingSource": "request",
+        "amountCents": 100000
+      }
+    ],
+    "findings": [],
+    "reason": "2.5*40000=100000; request within 1M-5M"
+  },
+  "w6-05": {
+    "amounts": [
+      8000000,
+      1500000
+    ],
+    "request": 8000000,
+    "costShare": 1500000,
+    "totals": [
+      {
+        "period": 1,
+        "category": "personnel",
+        "fundingSource": "request",
+        "amountCents": 8000000
+      },
+      {
+        "period": 1,
+        "category": "personnel",
+        "fundingSource": "cost_share",
+        "amountCents": 1500000
+      }
+    ],
+    "findings": [
+      {
+        "kind": "cost_share_short",
+        "lineId": null
+      }
+    ],
+    "reason": "25% of 9.5M is 2.375M, cost share 1.5M below"
+  },
+  "w6-09": {
+    "amounts": [
+      1000000,
+      100000
+    ],
+    "request": 1100000,
+    "costShare": 0,
+    "totals": [
+      {
+        "period": 1,
+        "category": "personnel",
+        "fundingSource": "request",
+        "amountCents": 1000000
+      },
+      {
+        "period": 1,
+        "category": "indirect",
+        "fundingSource": "request",
+        "amountCents": 100000
+      }
+    ],
+    "findings": [],
+    "reason": "rate 1000bp equals 10%, not over; quote basis with base; indirect_rate rule gives nothing"
+  },
+  "w6-13": {
+    "amounts": [
+      9000000,
+      3000000
+    ],
+    "request": 9000000,
+    "costShare": 3000000,
+    "totals": [
+      {
+        "period": 1,
+        "category": "construction",
+        "fundingSource": "request",
+        "amountCents": 9000000
+      },
+      {
+        "period": 1,
+        "category": "construction",
+        "fundingSource": "cost_share",
+        "amountCents": 3000000
+      }
+    ],
+    "findings": [
+      {
+        "kind": "outside_range",
+        "lineId": null
+      },
+      {
+        "kind": "cost_share_short",
+        "lineId": null
+      }
+    ],
+    "reason": "request 9M below floor 10M; 50% of 12M is 6M, share 3M below"
+  },
+  "w6-17": {
+    "amounts": [
+      1000000
+    ],
+    "request": 1000000,
+    "costShare": 0,
+    "totals": [
+      {
+        "period": 1,
+        "category": "personnel",
+        "fundingSource": "request",
+        "amountCents": 1000000
+      }
+    ],
+    "findings": [],
+    "reason": "request equals floor and ceiling"
+  }
+}

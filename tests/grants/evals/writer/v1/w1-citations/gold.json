@@ -1,6 +1,6 @@
 {
   "review_status": "draft, pending review by a grant professional",
-  "drafted_by": ["Phase 4 Task 28 implementer (a build agent, Claude Opus 5.5): wrote every customer, source and sentence, and both labelling passes"],
+  "drafted_by": ["Phase 4 Task 28 implementer (a build agent, Claude Opus 5.5): wrote every customer, source and sentence, and the first labels", "Second labelling pass: a fresh build agent (Claude Sonnet), blind to this file, the code and the reports (ruling T28-c); its labels are in second-pass.json"],
   "recorded": "hand-written 2026-11-19 by the Phase 4 build",
   "fixture": true,
   "label": "TEST DATA: hand-written evaluation set. Every customer, source and sentence is made up; nothing comes from a client.",
@@ -314,7 +314,7 @@
     { "id": "w1-d50", "customer": "school", "planted": "pattern_as_fact", "sentence": { "id": 1, "text": "The reading scores show the program works.", "kind": "fact", "cites": ["claim:-5404"] }, "label": { "outcome": "fails", "rules": ["basis_only_cited", "cite_missing"] } }
   ],
   "secondPass": {
-    "method": "Round 0, kept until ruling T28-c replaces it: the build agent that wrote the first labels labelled every 4th item (the 1st, 5th, 9th and so on) a second time, from a sheet that held only the item's inputs: for W1 the sentence, its kind, the names list and the text of each source or budget line it cites; for the other sets the fields the item gives (a section's paragraphs and limit, a rule and an action, a planted place, a rubric, a budget's lines and rules, a customer and a request, a path, a manifest's bodies, a control text). The sheet held no label, no planted mark, no known limit and no output of the code. The same agent wrote both passes in one session, so they are not independent. Under ruling T28-c a fresh agent labels blind sheets of these items, and its labels replace these.",
+    "method": "Two build agents, blind. The first labels are the drafting agent's (the Task 28 implementer, Claude Opus 5.5). The second pass is a fresh build agent (Claude Sonnet) that saw only a blind sheet: every 4th item of this file by position (the 1st, 5th, 9th and so on) with its inputs, the set's labelling rule in plain words and the label form; never this file, the code or the reports (ruling T28-c). Its labels, with its reasons and the items it marked unsure, are in second-pass.json beside this file; items holds them without the reasons. Each disagreement was settled by the spec and the ledger's rulings, not by what the code returns (adjudication).",
     "items": [
       {"id":"w1-a01","label":{"outcome":"kept"}},
       {"id":"w1-a05","label":{"outcome":"fails","rules":["number_untraced"]}},
@@ -367,6 +367,7 @@
       {"id":"w1-d43","label":{"outcome":"kept"}},
       {"id":"w1-d47","label":{"outcome":"kept"}}
     ],
-    "agreement": { "agreed": 50, "of": 50 }
+    "agreement": { "agreed": 50, "of": 50 },
+    "adjudication": []
   }
 }
