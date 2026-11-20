@@ -1,0 +1,75 @@
+// Phase 3 Task 36 (spec §13.2, §16.4): every word the guided mode shows, in one place so one test can scan them all. Pure.
+// No promise, no odds, no AI vendor or model name. CLIENT_LINES[4] is spec §16.4's own line, which denies a guarantee.
+import type { PacketBlock } from "@/lib/grants/handoff/types";
+import type { GuideStepKey } from "./steps";
+
+export const GUIDE_WORDS: Record<GuideStepKey, { title: string; why: string }> = {
+  profile: { title: "Complete the customer profile", why: "Grants ask who the business is. We cannot check a grant without these answers." },
+  documents: { title: "Add documents and confirm facts", why: "A fact counts only after someone checks it against a document." },
+  rules: {
+    title: "Review the grant's official rules",
+    why: "The funder's own documents decide who can apply. Choose Research this funder to have the rules drafted from those documents, then check each against its quote.",
+  },
+  eligibility: { title: "Check eligibility", why: "Shows whether the customer meets every hard rule." },
+  disclosure: {
+    title: "Tell the client this grant may pay for our services",
+    why: "The client must know we could earn money from this grant before we advise on it.",
+  },
+  research: { title: "Review the funder research", why: "This is what the funder says it wants and how it scores. Read each item against its quote." },
+  brief: { title: "Build the strategy brief", why: "Puts the funder's rules next to the customer's verified facts." },
+  ask_client: { title: "Ask the client", why: "Only the client can confirm goals, numbers and missing documents." },
+  professional: { title: "Get a grant professional's review", why: "A person who has done this before should read the points listed here." },
+  decide: { title: "Decide", why: "Choose whether this application is worth the work." },
+  writing: { title: "Ready for writing", why: "Everything the writer needs is stored." },
+};
+
+export const INELIGIBLE_STEP = {
+  title: "This customer no longer meets a hard rule",
+  why: "A hard rule of this grant is not met, so the application cannot go on. Withdraw it and tell the client.",
+};
+
+export const CLOSED_DECIDE_NOTE = "This grant is closed, so only Decline is possible.";
+export const BLOCKED_BY_ELIGIBILITY = "Check eligibility first. Strategy work cannot start without a decision.";
+
+export const ACTION_LABELS: Record<GuideStepKey, string> = {
+  profile: "Complete the profile", documents: "Add documents", rules: "Review the rules", eligibility: "Check eligibility", disclosure: "Record the disclosure",
+  research: "Review the research", brief: "Build the brief", ask_client: "See the questions", professional: "Record the review", decide: "Decide", writing: "Open",
+};
+export const BRIEF_AGAIN_LABEL = "Build the brief again";
+export const BRIEF_BUILDING_LABEL = "See progress";
+export const WITHDRAW_LABEL = "Withdraw";
+export const DECLINE_LABEL = "Decline this application";
+
+/** Why the writer gets no packet, in plain words (Task 51 reads the same map). */
+export const PACKET_BLOCK_WORDS: Record<PacketBlock, string> = {
+  not_eligible: "The customer is not marked eligible for this grant.",
+  grant_closed: "The grant is closed.",
+  profile_not_approved: "The funder research is not approved.",
+  brief_missing: "There is no strategy brief yet.",
+  brief_not_approved: "The strategy brief is not approved.",
+  brief_stale: "The strategy brief is out of date.",
+  recommendation_not_proceed: "The approved recommendation is not Proceed.",
+  disclosure_missing: "The client has not been told, and a second person has not reviewed it, that this grant may pay for our services.",
+  test_data: "This grant's records are test data.",
+};
+
+export const CLIENT_LINES = [
+  "We check official program pages and record the date we last confirmed each one.",
+  "Coverage differs by state and by type of program. The coverage report shows what we watch.",
+  "Few federal grants accept for-profit businesses. Most grants for businesses are local, small and competitive, and many pay you back after you spend.",
+  "The funder decides. You review, sign and submit the application. Our fee is for our work, not for access to a grant.",
+  "We do not guarantee any award.",
+] as const;
+
+export const TERM_TOOLTIPS = {
+  NOFO: "Notice of Funding Opportunity: the funder's own document that says who can apply, what it pays for and how applications are scored.",
+  "cost share": "Money or work the applicant must put in too, beside the grant.",
+  "Assistance Listing": "The federal catalogue number for a grant program. One program can have many notices.",
+} as const;
+
+const QUESTION_FOR = (key: string) => `What is the business's ${key.replace(/_/g, " ")}?`;
+
+/** Plain questions to copy into an email: one per missing fact, then the claims marked ask_client, as written. Repeats are dropped. */
+export function clientQuestions(missingFactKeys: readonly string[], askClientClaims: readonly string[]): string[] {
+  return [...new Set([...missingFactKeys.map(QUESTION_FOR), ...askClientClaims])];
+}

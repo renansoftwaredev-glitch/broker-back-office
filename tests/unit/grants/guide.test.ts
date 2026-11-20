@@ -1,0 +1,121 @@
+// Phase 3 Task 36 (spec §13): guideFor, nextStep and packetBlock over one application's stored state. Pure.
+import { describe, expect, it } from "vitest";
+import { guideFor, nextStep, packetBlock, type GuideSnapshot } from "@/lib/grants/guide/steps";
+
+const BASE = "/clients/7/grants/applications/42";
+const ready: GuideSnapshot = {
+  base: BASE, applicationId: 42, opportunityId: 9, workspaceId: 3, stage: "strategy_in_progress", decision: "eligible", closed: false, missingFactKeys: [],
+  unconfirmedRuleFacts: 0, reviewApproved: true, mayCoverServices: true, disclosureReviewed: true, profileState: "approved",
+  brief: { state: "approved", recommendation: "proceed" }, signoffs: { objectives: true, budget: true, professional: "reviewed" }, openEvidence: 0,
+  professionalPoints: [{ key: "cost_share", text: "The grant requires cost share." }], testData: false,
+};
+const snap = (o: Partial<GuideSnapshot> = {}): GuideSnapshot => ({ ...ready, ...o });
+const keys = (s: GuideSnapshot) => guideFor(s).map((x) => x.key);
+const cur = (s: GuideSnapshot) => guideFor(s).filter((x) => x.state === "current");
+const step = (s: GuideSnapshot, key: string) => guideFor(s).find((x) => x.key === key)!;
+
+describe("guideFor", () => {
+  it("is all done, with no current step, when everything is stored", () => {
+    expect(guideFor(ready).every((x) => x.state === "done")).toBe(true);
+    expect(nextStep(ready)).toBeNull();
+  });
+  it("lists the eleven steps in order", () => {
+    expect(keys(ready)).toEqual(["profile", "documents", "rules", "eligibility", "disclosure", "research", "brief", "ask_client", "professional", "decide", "writing"]);
+  });
+  it("missing fact keys make profile current and everything after it upcoming or blocked", () => {
+    const g = guideFor(snap({ missingFactKeys: ["annual_revenue"] }));
+    expect(g[0]!.state).toBe("current");
+    expect(g.slice(1).every((x) => x.state === "upcoming")).toBe(true);
+  });
+  it("has exactly one current step in each partial state", () => {
+    const cases: Partial<GuideSnapshot>[] = [
+      { missingFactKeys: ["a"] }, { unconfirmedRuleFacts: 2 }, { reviewApproved: false }, { decision: null }, { disclosureReviewed: false },
+      { profileState: "ready" }, { brief: { state: "none", recommendation: null } }, { brief: { state: "stale", recommendation: "proceed" } },
+      { signoffs: { objectives: true, budget: false, professional: "none" } }, { openEvidence: 1 }, { signoffs: { objectives: true, budget: true, professional: "none" } },
+      { brief: { state: "ready", recommendation: "proceed" } }, { brief: { state: "approved", recommendation: "investigate" } }, { testData: true },
+    ];
+    for (const c of cases) expect(cur(snap(c)), JSON.stringify(c)).toHaveLength(1);
+  });
+  it("leaves disclosure out when the grant may not cover our services", () => {
+    expect(keys(snap({ mayCoverServices: false }))).not.toContain("disclosure");
+  });
+  it("gives one step only for an INELIGIBLE decision, with Withdraw", () => {
+    const g = guideFor(snap({ decision: "ineligible" }));
+    expect(g).toHaveLength(1);
+    expect(g[0]!.title).toBe("This customer no longer meets a hard rule");
+    expect(g[0]!.state).toBe("current");
+    expect(g[0]!.action?.label).toBe("Withdraw");
+  });
+  it("makes eligibility current with no decision, and blocks research and brief", () => {
+    const s = snap({ decision: null, profileState: "none", brief: { state: "none", recommendation: null } });
+    expect(nextStep(s)?.key).toBe("eligibility");
+    expect(step(s, "research").state).toBe("blocked");
+    expect(step(s, "brief").state).toBe("blocked");
+    expect(step(s, "research").blockedBy).toBeTruthy();
+  });
+  it("makes brief current with Build the brief again when stale", () => {
+    const s = snap({ brief: { state: "stale", recommendation: "proceed" } });
+    expect(nextStep(s)?.key).toBe("brief");
+    expect(nextStep(s)?.action?.label).toBe("Build the brief again");
+  });
+  it("marks ask_client done only with both sign-offs and no open evidence", () => {
+    expect(step(snap(), "ask_client").state).toBe("done");
+    expect(nextStep(snap({ openEvidence: 1 }))?.key).toBe("ask_client");
+    expect(nextStep(snap({ signoffs: { objectives: true, budget: false, professional: "reviewed" } }))?.key).toBe("ask_client");
+    expect(nextStep(snap({ signoffs: { objectives: false, budget: true, professional: "reviewed" } }))?.key).toBe("ask_client");
+  });
+  it("lists every professional point in the professional step", () => {
+    const pts = [{ key: "a", text: "Point one." }, { key: "b", text: "Point two." }];
+    const s = snap({ professionalPoints: pts, signoffs: { objectives: true, budget: true, professional: "none" } });
+    const p = step(s, "professional");
+    expect(p.state).toBe("current");
+    expect(p.who).toBe("grant_professional");
+    for (const x of pts) expect(p.why).toContain(x.text);
+    expect(step(snap({ signoffs: { objectives: true, budget: true, professional: "waived" } }), "professional").state).toBe("done");
+  });
+  it("gives decide to an owner or admin, and says only Decline is possible on a closed grant", () => {
+    const s = snap({ closed: true, brief: { state: "ready", recommendation: "decline" } });
+    expect(step(s, "decide").who).toBe("owner_or_admin");
+    expect(step(s, "decide").why + (step(s, "decide").action?.label ?? "")).toMatch(/only Decline/i);
+    expect(step(snap(), "decide").why).not.toMatch(/only Decline/i);
+  });
+  it("gives writing no one to act, done only when the packet has no block", () => {
+    expect(step(ready, "writing").who).toBeNull();
+    expect(step(ready, "writing").state).toBe("done");
+    const s = snap({ brief: { state: "approved", recommendation: "decline" } });
+    expect(packetBlock(s)).toBe("recommendation_not_proceed");
+    expect(nextStep(s)?.key).toBe("writing");
+    expect(nextStep(s)?.blockedBy).toBeTruthy();
+  });
+  it("starts every action link with the base", () => {
+    for (const c of [{}, { missingFactKeys: ["a"] }, { decision: null }, { decision: "ineligible" as const }, { brief: { state: "stale" as const, recommendation: null } }]) {
+      for (const x of guideFor(snap(c))) if (x.action) expect(x.action.href.startsWith(BASE)).toBe(true);
+    }
+  });
+});
+
+describe("packetBlock", () => {
+  it("returns each of the nine values for the state that causes it", () => {
+    const b = (o: Partial<GuideSnapshot>) => packetBlock(snap(o));
+    expect(packetBlock(ready)).toBeNull();
+    expect(b({ decision: "ineligible" })).toBe("not_eligible");
+    expect(b({ decision: null })).toBe("not_eligible");
+    expect(b({ decision: "needs_verification" })).toBe("not_eligible");
+    expect(b({ closed: true })).toBe("grant_closed");
+    expect(b({ profileState: "ready" })).toBe("profile_not_approved");
+    expect(b({ brief: { state: "none", recommendation: null } })).toBe("brief_missing");
+    expect(b({ brief: { state: "ready", recommendation: "proceed" } })).toBe("brief_not_approved");
+    expect(b({ brief: { state: "stale", recommendation: "proceed" } })).toBe("brief_stale");
+    expect(b({ brief: { state: "approved", recommendation: "investigate" } })).toBe("recommendation_not_proceed");
+    expect(b({ disclosureReviewed: false })).toBe("disclosure_missing");
+    expect(b({ testData: true })).toBe("test_data");
+  });
+  it("needs no disclosure when the grant may not cover our services", () => {
+    expect(packetBlock(snap({ mayCoverServices: false, disclosureReviewed: false }))).toBeNull();
+  });
+  it("takes the first failing condition in type order, test_data last", () => {
+    expect(packetBlock(snap({ decision: "ineligible", closed: true, testData: true }))).toBe("not_eligible");
+    expect(packetBlock(snap({ closed: true, profileState: "none" }))).toBe("grant_closed");
+    expect(packetBlock(snap({ disclosureReviewed: false, testData: true }))).toBe("disclosure_missing");
+  });
+});

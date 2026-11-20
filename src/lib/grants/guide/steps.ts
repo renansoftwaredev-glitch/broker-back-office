@@ -1,0 +1,84 @@
+// Phase 3 Task 36 (spec §13): the guided mode over one application's stored state. Pure; nothing here is stored but the sign-offs.
+import type { PacketBlock } from "@/lib/grants/handoff/types";
+import {
+  ACTION_LABELS, BLOCKED_BY_ELIGIBILITY, BRIEF_AGAIN_LABEL, BRIEF_BUILDING_LABEL, CLOSED_DECIDE_NOTE, DECLINE_LABEL, GUIDE_WORDS, INELIGIBLE_STEP,
+  PACKET_BLOCK_WORDS, WITHDRAW_LABEL,
+} from "./words";
+
+export const GUIDE_STEP_KEYS = ["profile", "documents", "rules", "eligibility", "disclosure", "research", "brief", "ask_client", "professional", "decide", "writing"] as const;
+export type GuideStepKey = (typeof GUIDE_STEP_KEYS)[number];
+
+export type GuideStep = {
+  key: GuideStepKey; title: string; why: string; state: "done" | "current" | "blocked" | "upcoming";
+  who: "you" | "ask_client" | "grant_professional" | "owner_or_admin" | null; action: { label: string; href: string } | null; blockedBy: string | null;
+};
+
+export type GuideSnapshot = {
+  base: string; applicationId: number; opportunityId: number; workspaceId: number; stage: string;
+  decision: "eligible" | "ineligible" | "needs_verification" | null; closed: boolean; missingFactKeys: string[]; unconfirmedRuleFacts: number;
+  reviewApproved: boolean; mayCoverServices: boolean; disclosureReviewed: boolean; profileState: "none" | "building" | "ready" | "approved";
+  brief: { state: "none" | "building" | "ready" | "stale" | "approved"; recommendation: "proceed" | "investigate" | "decline" | null };
+  signoffs: { objectives: boolean; budget: boolean; professional: "none" | "reviewed" | "waived" };
+  /** The brief's missing_evidence claims whose fact is still not usable and that have no evidence:<claim_id> sign-off. */
+  openEvidence: number; professionalPoints: { key: string; text: string }[]; testData: boolean;
+};
+
+type PacketInput = Pick<GuideSnapshot, "decision" | "closed" | "profileState" | "brief" | "mayCoverServices" | "disclosureReviewed" | "testData">;
+
+/** The first failing condition, in the order of the PacketBlock type; test_data last. Task 51's packet uses the same function. */
+export function packetBlock(s: PacketInput): PacketBlock | null {
+  if (s.decision !== "eligible") return "not_eligible";
+  if (s.closed) return "grant_closed";
+  if (s.profileState !== "approved") return "profile_not_approved";
+  if (s.brief.state === "none" || s.brief.state === "building") return "brief_missing";
+  if (s.brief.state === "ready") return "brief_not_approved";
+  if (s.brief.state === "stale") return "brief_stale";
+  if (s.brief.recommendation !== "proceed") return "recommendation_not_proceed";
+  if (s.mayCoverServices && !s.disclosureReviewed) return "disclosure_missing";
+  return s.testData ? "test_data" : null;
+}
+
+const WHO: Record<GuideStepKey, GuideStep["who"]> = {
+  profile: "you", documents: "you", rules: "you", eligibility: "you", disclosure: "ask_client", research: "you", brief: "you",
+  ask_client: "ask_client", professional: "grant_professional", decide: "owner_or_admin", writing: null,
+};
+const PATH: Record<GuideStepKey, string> = {
+  profile: "profile", documents: "documents", rules: "rules", eligibility: "eligibility", disclosure: "disclosure", research: "research",
+  brief: "strategy", ask_client: "strategy", professional: "strategy", decide: "strategy", writing: "strategy",
+};
+
+export function guideFor(s: GuideSnapshot): GuideStep[] {
+  const href = (key: string) => `${s.base}/${key}`;
+  if (s.decision === "ineligible") {
+    return [{ key: "eligibility", ...INELIGIBLE_STEP, state: "current", who: "you", action: { label: WITHDRAW_LABEL, href: href("withdraw") }, blockedBy: null }];
+  }
+  const done: Record<GuideStepKey, boolean> = {
+    profile: s.missingFactKeys.length === 0,
+    documents: s.unconfirmedRuleFacts === 0,
+    rules: s.reviewApproved,
+    eligibility: s.decision !== null,
+    disclosure: s.disclosureReviewed,
+    research: s.profileState === "approved",
+    brief: s.brief.state === "ready" || s.brief.state === "approved",
+    ask_client: s.signoffs.objectives && s.signoffs.budget && s.openEvidence === 0,
+    professional: s.professionalPoints.length === 0 || s.signoffs.professional !== "none",
+    decide: s.brief.state === "approved",
+    writing: packetBlock(s) === null,
+  };
+  const keys = GUIDE_STEP_KEYS.filter((k) => k !== "disclosure" || s.mayCoverServices);
+  const currentAt = keys.findIndex((k) => !done[k]);
+  return keys.map((key, i): GuideStep => {
+    let { why } = GUIDE_WORDS[key];
+    let label = ACTION_LABELS[key];
+    let state: GuideStep["state"] = i < currentAt || currentAt === -1 ? "done" : i === currentAt ? "current" : "upcoming";
+    let blockedBy: string | null = null;
+    if (key === "professional") why = [why, ...s.professionalPoints.map((p) => p.text)].join(" ");
+    if (key === "brief") label = s.brief.state === "stale" ? BRIEF_AGAIN_LABEL : s.brief.state === "building" ? BRIEF_BUILDING_LABEL : label;
+    if (key === "decide" && s.closed) { why = `${why} ${CLOSED_DECIDE_NOTE}`; label = DECLINE_LABEL; }
+    if (state === "upcoming" && s.decision === null && (key === "research" || key === "brief")) { state = "blocked"; blockedBy = BLOCKED_BY_ELIGIBILITY; }
+    if (key === "writing" && state === "current") { const b = packetBlock(s); blockedBy = b && PACKET_BLOCK_WORDS[b]; }
+    return { key, title: GUIDE_WORDS[key].title, why, state, who: WHO[key], action: key === "writing" ? null : { label, href: href(PATH[key]) }, blockedBy };
+  });
+}
+
+export const nextStep = (s: GuideSnapshot): GuideStep | null => guideFor(s).find((x) => x.state === "current") ?? null;
