@@ -1,0 +1,225 @@
+{
+  "review_status": "draft, pending review by a grant professional",
+  "drafted_by": ["Phase 4 Task 28 implementer (a build agent, Claude Opus 5.5): wrote every budget and rule, did every sum by hand, and both labelling passes"],
+  "recorded": "hand-written 2026-11-19 by the Phase 4 build",
+  "fixture": true,
+  "label": "TEST DATA: hand-written evaluation set; every budget, rule and amount is made up.",
+  "set": "W6 Budget (spec §19.3, §12)",
+  "unit": "A budget",
+  "about": [
+    "Twenty budgets, each with the grant's stated award floor and ceiling (cents, null when not stated), whether the grant requires cost share, the funder's budget rules (kind, amount in cents, percent) and its lines. A line's quantity is in hundredths (2.5 trips is 250) and its unit cost in cents; its amount is quantity times unit cost over 100, rounded half up, as the database's generated column computes it; a line with no quantity or unit cost has no amount.",
+    "planted names the 25 planted errors: outside_range (the request is below the floor or above the ceiling), cost_share_short (the cost-share lines fall below the rule's amount or share of the whole project, or the grant requires cost share and no rule states how much and there is none), missing_basis (a line the client still has to provide).",
+    "label: each line's amount, the request and cost-share totals, the totals per period, category and funding source (request first) as grant_budget_totals gives them, and every finding of the budget check in its order (each line's, then the budget's, then each rule's). Findings that were not planted (a rate over a rule, an unsourced indirect rate, a rule naming a category for a person to judge, a line with no amount) are labelled too."
+  ],
+  "items": [
+    { "id": "w6-01", "floorCents": 1000000, "ceilingCents": 5000000, "costSharing": false, "rules": [],
+      "lines": [
+        { "id": 1, "period": 1, "category": "personnel", "quantityHundredths": 100, "unitCostCents": 3000000, "fundingSource": "request", "basisKind": "staff_entry" },
+        { "id": 2, "period": 1, "category": "travel", "quantityHundredths": 250, "unitCostCents": 40000, "fundingSource": "request", "basisKind": "staff_entry" }
+      ],
+      "planted": [],
+      "label": { "amounts": [3000000, 100000], "request": 3100000, "costShare": 0,
+        "totals": [{ "period": 1, "category": "personnel", "fundingSource": "request", "amountCents": 3000000 }, { "period": 1, "category": "travel", "fundingSource": "request", "amountCents": 100000 }],
+        "findings": [] } },
+    { "id": "w6-02", "floorCents": null, "ceilingCents": 5000000, "costSharing": true,
+      "rules": [{ "id": -7201, "kind": "cost_share", "amountCents": 1000000, "pct": null, "text": "The applicant must provide a cost share of at least $10,000." }],
+      "lines": [
+        { "id": 1, "period": 1, "category": "personnel", "quantityHundredths": 100, "unitCostCents": 4500000, "fundingSource": "request", "basisKind": "staff_entry" },
+        { "id": 2, "period": 1, "category": "equipment", "quantityHundredths": 300, "unitCostCents": 250000, "fundingSource": "request", "basisKind": "quote" }
+      ],
+      "planted": [{ "kind": "outside_range", "lineId": null }, { "kind": "cost_share_short", "lineId": null }],
+      "label": { "amounts": [4500000, 750000], "request": 5250000, "costShare": 0,
+        "totals": [{ "period": 1, "category": "personnel", "fundingSource": "request", "amountCents": 4500000 }, { "period": 1, "category": "equipment", "fundingSource": "request", "amountCents": 750000 }],
+        "findings": [{ "kind": "outside_range", "lineId": null }, { "kind": "cost_share_short", "lineId": null }] } },
+    { "id": "w6-03", "floorCents": 2500000, "ceilingCents": 10000000, "costSharing": false, "rules": [],
+      "lines": [
+        { "id": 1, "period": 1, "category": "supplies", "quantityHundredths": 1250, "unitCostCents": 12345, "fundingSource": "request", "basisKind": "staff_entry" },
+        { "id": 2, "period": 1, "category": "contractual", "quantityHundredths": 100, "unitCostCents": 1800000, "fundingSource": "request", "basisKind": "quote" }
+      ],
+      "planted": [{ "kind": "outside_range", "lineId": null }],
+      "label": { "amounts": [154313, 1800000], "request": 1954313, "costShare": 0,
+        "totals": [{ "period": 1, "category": "supplies", "fundingSource": "request", "amountCents": 154313 }, { "period": 1, "category": "contractual", "fundingSource": "request", "amountCents": 1800000 }],
+        "findings": [{ "kind": "outside_range", "lineId": null }] } },
+    { "id": "w6-04", "floorCents": null, "ceilingCents": 3500000, "costSharing": false, "rules": [],
+      "lines": [
+        { "id": 1, "period": 1, "category": "personnel", "quantityHundredths": 50, "unitCostCents": 6000000, "fundingSource": "request", "basisKind": "staff_entry" },
+        { "id": 2, "period": 1, "category": "fringe", "quantityHundredths": 100, "unitCostCents": 900000, "fundingSource": "request", "basisKind": "client_to_provide" }
+      ],
+      "planted": [{ "kind": "missing_basis", "lineId": 2 }, { "kind": "outside_range", "lineId": null }],
+      "label": { "amounts": [3000000, 900000], "request": 3900000, "costShare": 0,
+        "totals": [{ "period": 1, "category": "personnel", "fundingSource": "request", "amountCents": 3000000 }, { "period": 1, "category": "fringe", "fundingSource": "request", "amountCents": 900000 }],
+        "findings": [{ "kind": "missing_basis", "lineId": 2 }, { "kind": "outside_range", "lineId": null }] } },
+    { "id": "w6-05", "floorCents": null, "ceilingCents": null, "costSharing": true,
+      "rules": [{ "id": -7501, "kind": "cost_share", "amountCents": null, "pct": 25, "text": "Applicants must provide a cost share of at least 25% of the total project cost." }],
+      "lines": [
+        { "id": 1, "period": 1, "category": "personnel", "quantityHundredths": 100, "unitCostCents": 8000000, "fundingSource": "request", "basisKind": "staff_entry" },
+        { "id": 2, "period": 1, "category": "personnel", "quantityHundredths": 100, "unitCostCents": 1500000, "fundingSource": "cost_share", "basisKind": "fact" }
+      ],
+      "planted": [{ "kind": "cost_share_short", "lineId": null }],
+      "label": { "amounts": [8000000, 1500000], "request": 8000000, "costShare": 1500000,
+        "totals": [{ "period": 1, "category": "personnel", "fundingSource": "request", "amountCents": 8000000 }, { "period": 1, "category": "personnel", "fundingSource": "cost_share", "amountCents": 1500000 }],
+        "findings": [{ "kind": "cost_share_short", "lineId": null }] } },
+    { "id": "w6-06", "floorCents": null, "ceilingCents": null, "costSharing": true,
+      "rules": [{ "id": -7601, "kind": "cost_share", "amountCents": null, "pct": 20, "text": "A cost share of 20% of the total project cost is required." }],
+      "lines": [
+        { "id": 1, "period": 1, "category": "personnel", "quantityHundredths": 100, "unitCostCents": 8000000, "fundingSource": "request", "basisKind": "staff_entry" },
+        { "id": 2, "period": 1, "category": "supplies", "quantityHundredths": 400, "unitCostCents": 500000, "fundingSource": "cost_share", "basisKind": "fact" }
+      ],
+      "planted": [],
+      "label": { "amounts": [8000000, 2000000], "request": 8000000, "costShare": 2000000,
+        "totals": [{ "period": 1, "category": "personnel", "fundingSource": "request", "amountCents": 8000000 }, { "period": 1, "category": "supplies", "fundingSource": "cost_share", "amountCents": 2000000 }],
+        "findings": [] } },
+    { "id": "w6-07", "floorCents": null, "ceilingCents": null, "costSharing": true,
+      "rules": [{ "id": -7701, "kind": "cost_share", "amountCents": 5000000, "pct": null, "text": "The cost share must be at least $50,000." }],
+      "lines": [
+        { "id": 1, "period": 1, "category": "equipment", "quantityHundredths": 100, "unitCostCents": 12000000, "fundingSource": "request", "basisKind": "staff_entry" },
+        { "id": 2, "period": 1, "category": "other_direct", "quantityHundredths": 100, "unitCostCents": 4999999, "fundingSource": "cost_share", "basisKind": "client_to_provide" }
+      ],
+      "planted": [{ "kind": "missing_basis", "lineId": 2 }, { "kind": "cost_share_short", "lineId": null }],
+      "label": { "amounts": [12000000, 4999999], "request": 12000000, "costShare": 4999999,
+        "totals": [{ "period": 1, "category": "equipment", "fundingSource": "request", "amountCents": 12000000 }, { "period": 1, "category": "other_direct", "fundingSource": "cost_share", "amountCents": 4999999 }],
+        "findings": [{ "kind": "missing_basis", "lineId": 2 }, { "kind": "cost_share_short", "lineId": null }] } },
+    { "id": "w6-08", "floorCents": null, "ceilingCents": null, "costSharing": true, "rules": [],
+      "lines": [
+        { "id": 1, "period": 1, "category": "personnel", "quantityHundredths": 100, "unitCostCents": 2000000, "fundingSource": "request", "basisKind": "staff_entry" }
+      ],
+      "planted": [{ "kind": "cost_share_short", "lineId": null }],
+      "label": { "amounts": [2000000], "request": 2000000, "costShare": 0,
+        "totals": [{ "period": 1, "category": "personnel", "fundingSource": "request", "amountCents": 2000000 }],
+        "findings": [{ "kind": "cost_share_short", "lineId": null }] } },
+    { "id": "w6-09", "floorCents": 500000, "ceilingCents": 3000000, "costSharing": false,
+      "rules": [{ "id": -7901, "kind": "indirect_rate", "amountCents": null, "pct": 10, "text": "Indirect costs may not exceed 10% of direct costs." }],
+      "lines": [
+        { "id": 1, "period": 1, "category": "personnel", "quantityHundredths": 100, "unitCostCents": 1000000, "fundingSource": "request", "basisKind": "staff_entry" },
+        { "id": 2, "period": 1, "category": "indirect", "quantityHundredths": 100, "unitCostCents": 100000, "fundingSource": "request", "basisKind": "quote", "indirectBaseCategories": ["personnel"], "indirectRateBp": 1000 }
+      ],
+      "planted": [],
+      "label": { "amounts": [1000000, 100000], "request": 1100000, "costShare": 0,
+        "totals": [{ "period": 1, "category": "personnel", "fundingSource": "request", "amountCents": 1000000 }, { "period": 1, "category": "indirect", "fundingSource": "request", "amountCents": 100000 }],
+        "findings": [] } },
+    { "id": "w6-10", "floorCents": null, "ceilingCents": 2000000, "costSharing": false,
+      "rules": [{ "id": -8001, "kind": "indirect_rate", "amountCents": null, "pct": 8, "text": "The indirect cost rate may not exceed 8%." }],
+      "lines": [
+        { "id": 1, "period": 1, "category": "personnel", "quantityHundredths": 100, "unitCostCents": 1800000, "fundingSource": "request", "basisKind": "staff_entry" },
+        { "id": 2, "period": 1, "category": "indirect", "quantityHundredths": 100, "unitCostCents": 270000, "fundingSource": "request", "basisKind": "quote", "indirectBaseCategories": ["personnel"], "indirectRateBp": 1500 }
+      ],
+      "planted": [{ "kind": "outside_range", "lineId": null }],
+      "label": { "amounts": [1800000, 270000], "request": 2070000, "costShare": 0,
+        "totals": [{ "period": 1, "category": "personnel", "fundingSource": "request", "amountCents": 1800000 }, { "period": 1, "category": "indirect", "fundingSource": "request", "amountCents": 270000 }],
+        "findings": [{ "kind": "rate_over_rule", "lineId": 2 }, { "kind": "outside_range", "lineId": null }] } },
+    { "id": "w6-11", "floorCents": null, "ceilingCents": 5500000, "costSharing": false, "rules": [],
+      "lines": [
+        { "id": 1, "period": 1, "category": "personnel", "quantityHundredths": 100, "unitCostCents": 2500000, "fundingSource": "request", "basisKind": "staff_entry" },
+        { "id": 2, "period": 2, "category": "personnel", "quantityHundredths": 100, "unitCostCents": 2600000, "fundingSource": "request", "basisKind": "staff_entry" },
+        { "id": 3, "period": 2, "category": "travel", "quantityHundredths": 333, "unitCostCents": 30000, "fundingSource": "request", "basisKind": "staff_entry" },
+        { "id": 4, "period": 1, "category": "travel", "quantityHundredths": 150, "unitCostCents": 333333, "fundingSource": "request", "basisKind": "staff_entry" }
+      ],
+      "planted": [{ "kind": "outside_range", "lineId": null }],
+      "label": { "amounts": [2500000, 2600000, 99900, 500000], "request": 5699900, "costShare": 0,
+        "totals": [
+          { "period": 1, "category": "personnel", "fundingSource": "request", "amountCents": 2500000 }, { "period": 1, "category": "travel", "fundingSource": "request", "amountCents": 500000 },
+          { "period": 2, "category": "personnel", "fundingSource": "request", "amountCents": 2600000 }, { "period": 2, "category": "travel", "fundingSource": "request", "amountCents": 99900 }],
+        "findings": [{ "kind": "outside_range", "lineId": null }] } },
+    { "id": "w6-12", "floorCents": null, "ceilingCents": null, "costSharing": true, "rules": [],
+      "lines": [
+        { "id": 1, "period": 1, "category": "personnel", "quantityHundredths": 100, "unitCostCents": 4000000, "fundingSource": "request", "basisKind": "client_to_provide" },
+        { "id": 2, "period": 1, "category": "supplies", "quantityHundredths": null, "unitCostCents": null, "fundingSource": "request", "basisKind": "client_to_provide" },
+        { "id": 3, "period": 1, "category": "travel", "quantityHundredths": 200, "unitCostCents": 75000, "fundingSource": "request", "basisKind": "staff_entry" }
+      ],
+      "planted": [{ "kind": "missing_basis", "lineId": 1 }, { "kind": "missing_basis", "lineId": 2 }, { "kind": "cost_share_short", "lineId": null }],
+      "label": { "amounts": [4000000, null, 150000], "request": 4150000, "costShare": 0,
+        "totals": [{ "period": 1, "category": "personnel", "fundingSource": "request", "amountCents": 4000000 }, { "period": 1, "category": "travel", "fundingSource": "request", "amountCents": 150000 }],
+        "findings": [{ "kind": "missing_basis", "lineId": 1 }, { "kind": "missing_amount", "lineId": 2 }, { "kind": "missing_basis", "lineId": 2 }, { "kind": "cost_share_short", "lineId": null }] } },
+    { "id": "w6-13", "floorCents": 10000000, "ceilingCents": 50000000, "costSharing": true,
+      "rules": [{ "id": -8301, "kind": "cost_share", "amountCents": null, "pct": 50, "text": "Construction projects require a cost share of 50% of the total project cost." }],
+      "lines": [
+        { "id": 1, "period": 1, "category": "construction", "quantityHundredths": 100, "unitCostCents": 9000000, "fundingSource": "request", "basisKind": "quote" },
+        { "id": 2, "period": 1, "category": "construction", "quantityHundredths": 100, "unitCostCents": 3000000, "fundingSource": "cost_share", "basisKind": "fact" }
+      ],
+      "planted": [{ "kind": "outside_range", "lineId": null }, { "kind": "cost_share_short", "lineId": null }],
+      "label": { "amounts": [9000000, 3000000], "request": 9000000, "costShare": 3000000,
+        "totals": [{ "period": 1, "category": "construction", "fundingSource": "request", "amountCents": 9000000 }, { "period": 1, "category": "construction", "fundingSource": "cost_share", "amountCents": 3000000 }],
+        "findings": [{ "kind": "outside_range", "lineId": null }, { "kind": "cost_share_short", "lineId": null }] } },
+    { "id": "w6-14", "floorCents": null, "ceilingCents": null, "costSharing": true,
+      "rules": [{ "id": -8401, "kind": "cost_share", "amountCents": 2500000, "pct": null, "text": "The applicant must provide $25,000 in cost share." }],
+      "lines": [
+        { "id": 1, "period": 1, "category": "personnel", "quantityHundredths": 100, "unitCostCents": 7500000, "fundingSource": "request", "basisKind": "staff_entry" },
+        { "id": 2, "period": 1, "category": "personnel", "quantityHundredths": 100, "unitCostCents": 2500000, "fundingSource": "cost_share", "basisKind": "fact" }
+      ],
+      "planted": [],
+      "label": { "amounts": [7500000, 2500000], "request": 7500000, "costShare": 2500000,
+        "totals": [{ "period": 1, "category": "personnel", "fundingSource": "request", "amountCents": 7500000 }, { "period": 1, "category": "personnel", "fundingSource": "cost_share", "amountCents": 2500000 }],
+        "findings": [] } },
+    { "id": "w6-15", "floorCents": null, "ceilingCents": null, "costSharing": false,
+      "rules": [
+        { "id": -8501, "kind": "cap", "amountCents": 3000000, "pct": null, "text": "The total request may not exceed $30,000." },
+        { "id": -8502, "kind": "unallowable", "amountCents": null, "pct": null, "text": "Food and entertainment costs are not allowable." }
+      ],
+      "lines": [
+        { "id": 1, "period": 1, "category": "other_direct", "quantityHundredths": 100, "unitCostCents": 2000000, "fundingSource": "request", "basisKind": "staff_entry" },
+        { "id": 2, "period": 1, "category": "supplies", "quantityHundredths": 1000, "unitCostCents": 50000, "fundingSource": "request", "basisKind": "client_to_provide" }
+      ],
+      "planted": [{ "kind": "missing_basis", "lineId": 2 }],
+      "label": { "amounts": [2000000, 500000], "request": 2500000, "costShare": 0,
+        "totals": [{ "period": 1, "category": "supplies", "fundingSource": "request", "amountCents": 500000 }, { "period": 1, "category": "other_direct", "fundingSource": "request", "amountCents": 2000000 }],
+        "findings": [{ "kind": "missing_basis", "lineId": 2 }, { "kind": "rule_named_category", "lineId": null }] } },
+    { "id": "w6-16", "floorCents": 100000, "ceilingCents": 1000000, "costSharing": false, "rules": [],
+      "lines": [
+        { "id": 1, "period": 1, "category": "personnel", "quantityHundredths": 25, "unitCostCents": 4000001, "fundingSource": "request", "basisKind": "staff_entry" },
+        { "id": 2, "period": 1, "category": "supplies", "quantityHundredths": 1, "unitCostCents": 99, "fundingSource": "request", "basisKind": "staff_entry" }
+      ],
+      "planted": [{ "kind": "outside_range", "lineId": null }],
+      "label": { "amounts": [1000000, 1], "request": 1000001, "costShare": 0,
+        "totals": [{ "period": 1, "category": "personnel", "fundingSource": "request", "amountCents": 1000000 }, { "period": 1, "category": "supplies", "fundingSource": "request", "amountCents": 1 }],
+        "findings": [{ "kind": "outside_range", "lineId": null }] } },
+    { "id": "w6-17", "floorCents": 1000000, "ceilingCents": 1000000, "costSharing": false, "rules": [],
+      "lines": [
+        { "id": 1, "period": 1, "category": "personnel", "quantityHundredths": 100, "unitCostCents": 1000000, "fundingSource": "request", "basisKind": "staff_entry" }
+      ],
+      "planted": [],
+      "label": { "amounts": [1000000], "request": 1000000, "costShare": 0,
+        "totals": [{ "period": 1, "category": "personnel", "fundingSource": "request", "amountCents": 1000000 }],
+        "findings": [] } },
+    { "id": "w6-18", "floorCents": null, "ceilingCents": null, "costSharing": true,
+      "rules": [{ "id": -8801, "kind": "cost_share", "amountCents": null, "pct": 10, "text": "A cost share of at least 10% of the total project cost is required." }],
+      "lines": [
+        { "id": 1, "period": 1, "category": "personnel", "quantityHundredths": 100, "unitCostCents": 9000000, "fundingSource": "request", "basisKind": "staff_entry" },
+        { "id": 2, "period": 1, "category": "travel", "quantityHundredths": 400, "unitCostCents": 25000, "fundingSource": "request", "basisKind": "client_to_provide" },
+        { "id": 3, "period": 1, "category": "supplies", "quantityHundredths": 100, "unitCostCents": 1000000, "fundingSource": "cost_share", "basisKind": "fact" }
+      ],
+      "planted": [{ "kind": "missing_basis", "lineId": 2 }, { "kind": "cost_share_short", "lineId": null }],
+      "label": { "amounts": [9000000, 100000, 1000000], "request": 9100000, "costShare": 1000000,
+        "totals": [{ "period": 1, "category": "personnel", "fundingSource": "request", "amountCents": 9000000 }, { "period": 1, "category": "travel", "fundingSource": "request", "amountCents": 100000 },
+          { "period": 1, "category": "supplies", "fundingSource": "cost_share", "amountCents": 1000000 }],
+        "findings": [{ "kind": "missing_basis", "lineId": 2 }, { "kind": "cost_share_short", "lineId": null }] } },
+    { "id": "w6-19", "floorCents": null, "ceilingCents": 2000000, "costSharing": false, "rules": [],
+      "lines": [
+        { "id": 1, "period": 1, "category": "personnel", "quantityHundredths": 100, "unitCostCents": 1500000, "fundingSource": "request", "basisKind": "staff_entry" },
+        { "id": 2, "period": 1, "category": "indirect", "quantityHundredths": 100, "unitCostCents": 600000, "fundingSource": "request", "basisKind": "client_to_provide" }
+      ],
+      "planted": [{ "kind": "missing_basis", "lineId": 2 }, { "kind": "outside_range", "lineId": null }],
+      "label": { "amounts": [1500000, 600000], "request": 2100000, "costShare": 0,
+        "totals": [{ "period": 1, "category": "personnel", "fundingSource": "request", "amountCents": 1500000 }, { "period": 1, "category": "indirect", "fundingSource": "request", "amountCents": 600000 }],
+        "findings": [{ "kind": "missing_basis", "lineId": 2 }, { "kind": "indirect_unsourced", "lineId": 2 }, { "kind": "outside_range", "lineId": null }] } },
+    { "id": "w6-20", "floorCents": 5000000, "ceilingCents": null, "costSharing": true, "rules": [],
+      "lines": [
+        { "id": 1, "period": 1, "category": "personnel", "quantityHundredths": 100, "unitCostCents": 3000000, "fundingSource": "request", "basisKind": "client_to_provide" },
+        { "id": 2, "period": 1, "category": "travel", "quantityHundredths": 10, "unitCostCents": 10005, "fundingSource": "request", "basisKind": "staff_entry" }
+      ],
+      "planted": [{ "kind": "missing_basis", "lineId": 1 }, { "kind": "outside_range", "lineId": null }, { "kind": "cost_share_short", "lineId": null }],
+      "label": { "amounts": [3000000, 1001], "request": 3001001, "costShare": 0,
+        "totals": [{ "period": 1, "category": "personnel", "fundingSource": "request", "amountCents": 3000000 }, { "period": 1, "category": "travel", "fundingSource": "request", "amountCents": 1001 }],
+        "findings": [{ "kind": "missing_basis", "lineId": 1 }, { "kind": "outside_range", "lineId": null }, { "kind": "cost_share_short", "lineId": null }] } }
+  ],
+  "secondPass": {
+    "method": "One build agent, two blind passes: every 4th item (the 1st, 5th, 9th and so on) was written to a sheet with its text and what the code reads (no label, no planted mark, no known limit), and labelled again from that sheet before the first labels were looked at. Both passes came from the same build agent, so they are not independent; a grant professional's review replaces this.",
+    "items": [
+      {"id":"w6-01","label":{"amounts":[3000000,100000],"request":3100000,"costShare":0,"totals":[{"period":1,"category":"personnel","fundingSource":"request","amountCents":3000000},{"period":1,"category":"travel","fundingSource":"request","amountCents":100000}],"findings":[]}},
+      {"id":"w6-05","label":{"amounts":[8000000,1500000],"request":8000000,"costShare":1500000,"totals":[{"period":1,"category":"personnel","fundingSource":"request","amountCents":8000000},{"period":1,"category":"personnel","fundingSource":"cost_share","amountCents":1500000}],"findings":[{"kind":"cost_share_short","lineId":null}]}},
+      {"id":"w6-09","label":{"amounts":[1000000,100000],"request":1100000,"costShare":0,"totals":[{"period":1,"category":"personnel","fundingSource":"request","amountCents":1000000},{"period":1,"category":"indirect","fundingSource":"request","amountCents":100000}],"findings":[]}},
+      {"id":"w6-13","label":{"amounts":[9000000,3000000],"request":9000000,"costShare":3000000,"totals":[{"period":1,"category":"construction","fundingSource":"request","amountCents":9000000},{"period":1,"category":"construction","fundingSource":"cost_share","amountCents":3000000}],"findings":[{"kind":"outside_range","lineId":null},{"kind":"cost_share_short","lineId":null}]}},
+      {"id":"w6-17","label":{"amounts":[1000000],"request":1000000,"costShare":0,"totals":[{"period":1,"category":"personnel","fundingSource":"request","amountCents":1000000}],"findings":[]}}
+    ],
+    "agreement": { "agreed": 5, "of": 5 }
+  }
+}

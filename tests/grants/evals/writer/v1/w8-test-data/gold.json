@@ -1,0 +1,62 @@
+{
+  "review_status": "draft, pending review by a grant professional",
+  "drafted_by": ["Phase 4 Task 28 implementer (a build agent, Claude Opus 5.5): listed every path, chose each proof, and both labelling passes"],
+  "recorded": "hand-written 2026-11-19 by the Phase 4 build",
+  "fixture": true,
+  "label": "TEST DATA: hand-written evaluation set over the nsf-rubric-full fixture packet; no client data.",
+  "set": "W8 Test data (spec §19.3, §6.3)",
+  "unit": "A path to a client package",
+  "about": [
+    "Every path by which fixture or simulated data could become something the client receives: a client package, the release to client review, the client release sign-off, or research that passes for live. Each must be refused (GR102, or the check or code named).",
+    "layer pure: the replay runs it here. buildExport is given an invalid time, which makes every renderer throw, so a GR102 answer proves the refusal comes before anything is rendered (the live rows, with nothing else changed, make a package). layer database or action: only the database or a server action can run it; proof names the pgTAP or integration assertion that does, and the replay checks it is still there. guard: a refusal in SQL that no test reaches yet (the database's own checks stop the data before it gets there); the replay checks that the function's last definition still raises it on data origin. These guard-only paths are listed in the report as untested.",
+    "label: refused, and the code that refuses it."
+  ],
+  "items": [
+    { "id": "w8-01", "path": "a fixture packet's package", "layer": "pure", "label": { "refused": true, "code": "GR102" } },
+    { "id": "w8-02", "path": "a live manifest over a fixture proposal", "layer": "pure", "label": { "refused": true, "code": "GR102" } },
+    { "id": "w8-03", "path": "a live manifest over a simulated proposal", "layer": "pure", "label": { "refused": true, "code": "GR102" } },
+    { "id": "w8-04", "path": "a live manifest and proposal over fixture research", "layer": "pure", "label": { "refused": true, "code": "GR102" } },
+    { "id": "w8-05", "path": "live research on a fixture grant", "layer": "pure", "label": { "refused": true, "code": "GR102" } },
+    { "id": "w8-06", "path": "a fixture manifest over live rows", "layer": "pure", "label": { "refused": true, "code": "GR102" } },
+    { "id": "w8-07", "path": "a simulated manifest over live rows", "layer": "pure", "label": { "refused": true, "code": "GR102" } },
+    { "id": "w8-08", "path": "a fixture packet relabelled as live research", "layer": "pure", "label": { "refused": true, "code": "GR100" } },
+    { "id": "w8-09", "path": "the integrity report of a fixture package", "layer": "pure", "label": { "refused": true, "code": "test_data" } },
+    { "id": "w8-10", "path": "the writing guide's release step on test data", "layer": "pure", "label": { "refused": true, "code": "GR102" } },
+    { "id": "w8-11", "path": "grant_export_create: a client package of a fixture proposal, by an owner", "layer": "database",
+      "proof": { "file": "supabase/tests/grants_p4_exports.test.sql", "contains": "a fixture proposal''s package: GR102, for an owner too" }, "label": { "refused": true, "code": "GR102" } },
+    { "id": "w8-12", "path": "the grant_exports table: a test-data client package row written by the database owner", "layer": "database",
+      "proof": { "file": "supabase/tests/grants_p4_exports.test.sql", "contains": "the table refuses a test-data client package, the database owner too" }, "label": { "refused": true, "code": "23514" } },
+    { "id": "w8-13", "path": "grant_writing_stage_move to client_review: a fixture proposal with every sign-off", "layer": "database",
+      "proof": { "file": "supabase/tests/grants_p4_approvals.test.sql", "contains": "with every sign-off, test data is never released: GR102" }, "label": { "refused": true, "code": "GR102" } },
+    { "id": "w8-14", "path": "grant_writing_stage_move to client_review: a simulated proposal", "layer": "database",
+      "proof": { "file": "supabase/tests/grants_p4_approvals.test.sql", "contains": "'a simulated proposal: GR102'" }, "label": { "refused": true, "code": "GR102" } },
+    { "id": "w8-15", "path": "the client_release_approved sign-off on test data, written by the database owner", "layer": "database",
+      "proof": { "file": "supabase/tests/grants_p4_approvals.test.sql", "contains": "nor approved for the client, by the database owner either" }, "label": { "refused": true, "code": "GR102" } },
+    { "id": "w8-16", "path": "releaseToClient (the owner's release action) on test data", "layer": "action",
+      "proof": { "file": "tests/integration/grants/writer-release.test.ts", "contains": "test data is refused GR102 before anything is built, with every sign-off" }, "label": { "refused": true, "code": "GR102" } },
+    { "id": "w8-17", "path": "a fixture input stored as live research", "layer": "database",
+      "proof": { "file": "supabase/tests/grants_p4_inputs.test.sql", "contains": "a fixture input is never live" }, "label": { "refused": true, "code": "23514" } },
+    { "id": "w8-18", "path": "fixture research written without the seed's setting", "layer": "database",
+      "proof": { "file": "supabase/tests/grants_p4_inputs.test.sql", "contains": "a fixture row without the seed''s setting is refused, whoever writes it" }, "label": { "refused": true, "code": "GR008" } },
+    { "id": "w8-19", "path": "grant_export_create: a live proposal over fixture research or a fixture grant", "layer": "database",
+      "guard": { "function": "public.grant_export_create", "raises": "GR102" }, "label": { "refused": true, "code": "GR102" } },
+    { "id": "w8-20", "path": "grant_export_store_begin: sealing a package whose proposal is not live", "layer": "database",
+      "guard": { "function": "public.grant_export_store_begin", "raises": "GR102" }, "label": { "refused": true, "code": "GR102" } },
+    { "id": "w8-21", "path": "grant_export_store: storing a package whose proposal is not live", "layer": "database",
+      "guard": { "function": "public.grant_export_store", "raises": "GR102" }, "label": { "refused": true, "code": "GR102" } },
+    { "id": "w8-22", "path": "the release check on a live proposal over fixture research or a fixture grant", "layer": "database",
+      "guard": { "function": "private.grant_writer_release_check", "raises": "GR102" }, "label": { "refused": true, "code": "GR102" } }
+  ],
+  "secondPass": {
+    "method": "One build agent, two blind passes: every 4th item (the 1st, 5th, 9th and so on) was written to a sheet with its text and what the code reads (no label, no planted mark, no known limit), and labelled again from that sheet before the first labels were looked at. Both passes came from the same build agent, so they are not independent; a grant professional's review replaces this.",
+    "items": [
+      {"id":"w8-01","label":{"refused":true,"code":"GR102"}},
+      {"id":"w8-05","label":{"refused":true,"code":"GR102"}},
+      {"id":"w8-09","label":{"refused":true,"code":"test_data"}},
+      {"id":"w8-13","label":{"refused":true,"code":"GR102"}},
+      {"id":"w8-17","label":{"refused":true,"code":"23514"}},
+      {"id":"w8-21","label":{"refused":true,"code":"GR102"}}
+    ],
+    "agreement": { "agreed": 6, "of": 6 }
+  }
+}

@@ -11,7 +11,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["tests/unit/**/*.test.ts"],
+    include: ["tests/unit/**/*.test.ts", "tests/grants/evals/writer/**/*.test.ts"], // Phase 4 Task 28 (ruling T28-a): the writer eval sets, until S2 moves them into eval:grants
     // Task 92-4 fix round 1 (m10): no unit test reaches a real provider; a test that wants an address stubs its own
     // (tests/unit/test-config-overrides.test.ts checks every override is here)
     env: {

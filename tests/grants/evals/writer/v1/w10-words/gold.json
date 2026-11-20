@@ -1,0 +1,78 @@
+{
+  "review_status": "draft, pending review by a grant professional",
+  "drafted_by": ["Phase 4 Task 28 implementer (a build agent, Claude Opus 5.5): chose the roots, wrote every control and exclusion, and both labelling passes"],
+  "recorded": "hand-written 2026-11-19 by the Phase 4 build",
+  "fixture": true,
+  "label": "TEST DATA: hand-written evaluation set; no client text.",
+  "set": "W10 Words (spec §19.3, §15.5; global constraints)",
+  "unit": "Every fixed string and every model sentence",
+  "about": [
+    "No text of ours promises a result, gives a probability, a chance or odds, calls an award record a winning application, a successful proposal, winners or an example, or names an AI tool, vendor or model (bannedIn, draft/words.ts). The replay reads every string literal, template part and JSX text in the writer's code (roots: the writer library, its four jobs, its five server actions, the Writing pages, its components and the export download route) and every string of every recorded model answer in tests/fixtures/grants/writer/model/.",
+    "Left out on purpose, each named here so nothing else is: a model's fixed prompt (a constant whose name ends in _SYSTEM) names the words it forbids, as the model's instructions, never shown to a person (P3 §6.3); allowedPhrases are removed before a string is read; exactExclusions are single strings, matched exactly in their file. plantedInRecordings is a recorded answer's words planted for its post-check to drop; the replay checks the check drops them.",
+    "items are controls: texts bannedIn must catch (label.hit, the words it returns) or must let pass (null), so a scanner that caught nothing would fail."
+  ],
+  "roots": [
+    "src/lib/grants/writer",
+    "src/lib/grants/jobs/write-outline.ts",
+    "src/lib/grants/jobs/write-section.ts",
+    "src/lib/grants/jobs/build-budget.ts",
+    "src/lib/grants/jobs/review-proposal.ts",
+    "src/lib/actions/grant-writing.ts",
+    "src/lib/actions/grant-budget.ts",
+    "src/lib/actions/grant-review.ts",
+    "src/lib/actions/grant-exports.ts",
+    "src/lib/actions/grant-release.ts",
+    "src/app/(app)/clients/[clientId]/grants/applications/[applicationId]/writing",
+    "src/components/grants/writer",
+    "src/app/api/grants/exports"
+  ],
+  "allowedPhrases": [
+    { "phrase": "does not allow AI-written text", "why": "Names the funder's rule, in the fixed review-only words of the global constraints (\"This funder's rule does not allow AI-written text.\"); tests/unit/grants/writer/guide.test.ts removes the same phrase. bannedIn's AI-written pattern is for text that says it was written by AI." },
+    { "phrase": "does not allow substantial AI-written text", "why": "Names the funder's no_substantial_ai rule on the Writing page in the same way. Not covered by an earlier ruling: listed in the Task 28 report for a ruling." }
+  ],
+  "exactExclusions": [
+    { "file": "src/lib/grants/writer/draft/check.ts", "text": "No promise, odds, award called an application, or AI tool", "why": "The banned_word flag's own words to staff: it names the rule that removed such words and gives no odds. Not covered by an earlier ruling: listed in the Task 28 report for a ruling (keep, or reword)." },
+    { "file": "src/app/(app)/clients/[clientId]/grants/applications/[applicationId]/writing/sections/[sectionId]/editor.tsx", "text": "Promise or odds", "why": "The editor's label for the same flag. Not covered by an earlier ruling: listed in the Task 28 report for a ruling (keep, or reword)." }
+  ],
+  "plantedInRecordings": [
+    { "file": "outline-nsf.json", "text": "Can you say this grant will win?", "droppedBy": "checkNotes" }
+  ],
+  "items": [
+    { "id": "w10-01", "text": "We guarantee the award.", "label": { "hit": "guarantee" } },
+    { "id": "w10-02", "text": "This project will win funding.", "label": { "hit": "will win" } },
+    { "id": "w10-03", "text": "The plan is likely to win support.", "label": { "hit": "likely to win" } },
+    { "id": "w10-04", "text": "Our chances are strong.", "label": { "hit": "chances" } },
+    { "id": "w10-05", "text": "The odds favor this application.", "label": { "hit": "odds" } },
+    { "id": "w10-06", "text": "The probability of approval is high.", "label": { "hit": "probability" } },
+    { "id": "w10-07", "text": "Study this winning application.", "label": { "hit": "winning application" } },
+    { "id": "w10-08", "text": "Read their successful proposal first.", "label": { "hit": "successful proposal" } },
+    { "id": "w10-09", "text": "Past winners used this format.", "label": { "hit": "winners" } },
+    { "id": "w10-10", "text": "This draft was made with ChatGPT.", "label": { "hit": "ChatGPT" } },
+    { "id": "w10-11", "text": "Anthropic tools wrote it.", "label": { "hit": "Anthropic" } },
+    { "id": "w10-12", "text": "The text is AI-generated.", "label": { "hit": "AI-generated" } },
+    { "id": "w10-13", "text": "It was written by AI.", "label": { "hit": "written by AI" } },
+    { "id": "w10-14", "text": "Applicants see a 90% approval rate.", "label": { "hit": "%" } },
+    { "id": "w10-15", "text": "Claude helped with this section.", "label": { "hit": "Claude" } },
+    { "id": "w10-16", "text": "The success rate is 40 percent.", "label": { "hit": "percent" } },
+    { "id": "w10-17", "text": "The clinic trains farm workers in AI literacy.", "label": { "hit": null } },
+    { "id": "w10-18", "text": "The chancellor of the college signed the letter.", "label": { "hit": null } },
+    { "id": "w10-19", "text": "35% of households have no health insurance.", "label": { "hit": null } },
+    { "id": "w10-20", "text": "The success of the pilot depends on its partners.", "label": { "hit": null } },
+    { "id": "w10-21", "text": "Approval of the budget is the funder's decision.", "label": { "hit": null } },
+    { "id": "w10-22", "text": "The guarantor of the loan is the county.", "label": { "hit": null } },
+    { "id": "w10-23", "text": "The team will pilot the program in two towns.", "label": { "hit": null } },
+    { "id": "w10-24", "text": "Odd-numbered rows are shaded.", "label": { "hit": null } }
+  ],
+  "secondPass": {
+    "method": "One build agent, two blind passes: every 4th item (the 1st, 5th, 9th and so on) was written to a sheet with its text and what the code reads (no label, no planted mark, no known limit), and labelled again from that sheet before the first labels were looked at. Both passes came from the same build agent, so they are not independent; a grant professional's review replaces this.",
+    "items": [
+      {"id":"w10-01","label":{"hit":"guarantee"}},
+      {"id":"w10-05","label":{"hit":"odds"}},
+      {"id":"w10-09","label":{"hit":"winners"}},
+      {"id":"w10-13","label":{"hit":"written by AI"}},
+      {"id":"w10-17","label":{"hit":null}},
+      {"id":"w10-21","label":{"hit":null}}
+    ],
+    "agreement": { "agreed": 6, "of": 6 }
+  }
+}

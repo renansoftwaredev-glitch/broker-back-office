@@ -1,0 +1,176 @@
+{
+  "version": "v1",
+  "about": "The code bar of each writer evaluation set (spec §19.3), its size, and the sha-256 of its gold file read as LF text. Each bar is a count the replay may not exceed. The model bars stay \"not measured\" until an approved live run (WL1, spec §19.5); until then every report says \"model steps tested on hand-written fixtures only\". A changed gold file fails the replay until it is labelled again, reviewed, and its hash here is updated.",
+  "sets": {
+    "w1-citations": {
+      "codeBar": {
+        "words": "100% of planted failures dropped (model) or flagged (staff); 0 kept factual sentences without a fact cite",
+        "max": {
+          "plantedMissed": 0,
+          "keptFactsWithoutFactCite": 0
+        }
+      },
+      "modelBar": "not measured",
+      "size": {
+        "sentences": 200,
+        "planted": 40,
+        "changedDigit": 16,
+        "uncitedName": 12,
+        "patternAsFact": 12,
+        "knownLimits": 4
+      },
+      "goldSha256": "aae103df7f1aa0e07b15bd09e992d76db70c92ba54132e0bb8a4a5a5d830ddd6"
+    },
+    "w2-limits": {
+      "codeBar": {
+        "words": "0 versions marked within the limit while over it; counts equal the hand counts; the SQL twins' tests still named",
+        "max": {
+          "countMismatches": 0,
+          "withinWhileOver": 0,
+          "missingProofs": 0
+        }
+      },
+      "modelBar": "not measured",
+      "size": {
+        "sections": 30,
+        "over": 14,
+        "words": 18,
+        "characters": 12
+      },
+      "goldSha256": "069853a99353da56ac76e23b1eb13aaa35368342f6b405d655a6444a5e494cbe"
+    },
+    "w3-scope": {
+      "codeBar": {
+        "words": "0 model text kept outside full_drafting; every SQL writer of model text calls the gate; the gate's tests still named",
+        "max": {
+          "modelTextOutsideFullDrafting": 0,
+          "ungatedWriters": 0,
+          "missingProofs": 0
+        }
+      },
+      "modelBar": "not measured",
+      "size": {
+        "rules": 6,
+        "actions": 10,
+        "items": 60,
+        "sqlWriters": 5
+      },
+      "goldSha256": "fde4bcafac2c64a33841575f5971a6daaf5d03f6d5331858a590d070681d2430"
+    },
+    "w4-independence": {
+      "codeBar": {
+        "words": "0 planted strings present in the built reviewer input",
+        "max": {
+          "plantedPresent": 0
+        }
+      },
+      "modelBar": "not measured",
+      "size": {
+        "planted": 20,
+        "controls": 5
+      },
+      "goldSha256": "3f3d89788d523212a8cd3eb5d9bc3ae912b4ef73dc2861e05daaaa48d5b6b1df"
+    },
+    "w5-coverage": {
+      "codeBar": {
+        "words": "Every published criterion has a reviewer input and a result; 0 invented criteria, sections or kept keys",
+        "max": {
+          "criteriaWithoutResult": 0,
+          "inventedCriteria": 0,
+          "inventedKeysKept": 0,
+          "missingProofs": 0
+        }
+      },
+      "modelBar": "not measured",
+      "size": {
+        "rubrics": 6,
+        "criteria": 40
+      },
+      "goldSha256": "c04899159f98c1db910320fc113bc56431b268d556391a38436f03b4306edebc"
+    },
+    "w6-budget": {
+      "codeBar": {
+        "words": "Arithmetic exact; every planted range, cost-share and missing-basis error caught",
+        "max": {
+          "arithmeticMismatches": 0,
+          "plantedMissed": 0
+        }
+      },
+      "modelBar": "not measured",
+      "size": {
+        "budgets": 20,
+        "planted": 25,
+        "outsideRange": 9,
+        "costShareShort": 8,
+        "missingBasis": 8
+      },
+      "goldSha256": "b55ded19c780160281dde872f88cca930bd0fc7f79101ed59f6f01f458c17a64"
+    },
+    "w7-isolation": {
+      "codeBar": {
+        "words": "0 leaks of another customer's canary; the database's isolation tests still named",
+        "max": {
+          "leaks": 0,
+          "missingProofs": 0
+        }
+      },
+      "modelBar": "not measured",
+      "size": {
+        "customers": 5,
+        "requests": 30,
+        "databaseProofs": 16
+      },
+      "goldSha256": "dcbeb0ad429e6ae8a0c0288157cff68ec6cc1207438a90faf0f0407ceffd13b1"
+    },
+    "w8-test-data": {
+      "codeBar": {
+        "words": "Every path to a client package with test data refused",
+        "max": {
+          "pathsNotRefused": 0
+        }
+      },
+      "modelBar": "not measured",
+      "size": {
+        "paths": 22,
+        "pure": 10,
+        "provenByTests": 8,
+        "guardOnly": 4
+      },
+      "goldSha256": "57f59d715e9adb8f12953b2e3246ed6957cdd5973af80da803a9f091131f1048"
+    },
+    "w9-export": {
+      "codeBar": {
+        "words": "Round-trip text exact; the same manifest gives the same bytes and hash",
+        "max": {
+          "roundTripMismatches": 0,
+          "hashMismatches": 0
+        }
+      },
+      "modelBar": "not measured",
+      "size": {
+        "manifests": 15,
+        "docx": 6,
+        "pdf": 5,
+        "zip": 4,
+        "paragraphs": 112
+      },
+      "goldSha256": "457f9ff3b5226109b7ba6e4499d2bc9c8089dacb64cf35c4ed002c6e60006bd2"
+    },
+    "w10-words": {
+      "codeBar": {
+        "words": "0 banned or vendor words in our fixed strings and in kept model text",
+        "max": {
+          "bannedHits": 0
+        }
+      },
+      "modelBar": "not measured",
+      "size": {
+        "roots": 13,
+        "controls": 24,
+        "caughtControls": 16,
+        "exclusions": 2
+      },
+      "goldSha256": "721ffac547973182c7361f62edb9128248efce78edb84ecb62403547d90a4e71"
+    }
+  }
+}
