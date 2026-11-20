@@ -1,0 +1,84 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "w5-r5.review.c-6242",
+  "kind": "grant_review",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 3144,
+    "output": 1852
+  },
+  "costMicrocents": 4961600,
+  "answer": {
+    "level": "partly",
+    "reason": "The section names one measurable outcome, twenty field-tested sensor units by the end of the project, and it matches its source. It gives no dates or milestones, no technical targets for the sensors, no test sites and no measures of benefit to farms. The section itself flags these as open gaps, so the criterion is only partly answered.",
+    "findings": [
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          6
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 6 shows there are no project dates and no due month for each goal and outcome. The single outcome is tied only to the end of the project, so reviewers cannot check progress against milestones.",
+        "advice": "Add the project start and end dates and a due month for each outcome and interim milestone, such as units built, deployed and tested. Then replace the placeholder.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          4,
+          7
+        ],
+        "evidenceRefKeys": [
+          "fact:-1107"
+        ],
+        "text": "The only outcome, in sentence 4, is a count of units tested. The section states no performance targets, such as power use, battery life or moisture-reading accuracy, and no pass criterion for field testing, so the outcome measures activity rather than results. Sentence 7 is still a placeholder.",
+        "advice": "State quantified technical targets and how field testing will confirm them, for example the accuracy threshold a unit must meet to count as tested. Supply sources for each target.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          9
+        ],
+        "evidenceRefKeys": [],
+        "text": "The stated goal is to tell small farms when to irrigate. However, no outcome measures any effect for farms, such as irrigation timing or water use, and sentence 9 is still a placeholder.",
+        "advice": "If the client expects farm-level outcomes, add them with a baseline, a target, a measurement method and a timeframe. If not, remove the placeholder.",
+        "suggestedText": null
+      },
+      {
+        "severity": "human_judgement",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          8
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 8 shows that the field test sites and the number of participating farms are not given. Only the client knows these facts.",
+        "advice": "The client should confirm which farms or sites will host the tests and how many will take part. Add these with a source and remove the placeholder.",
+        "suggestedText": null
+      },
+      {
+        "severity": "minor",
+        "kind": "unsupported_claim",
+        "sectionId": 1,
+        "sentenceIds": [
+          4
+        ],
+        "evidenceRefKeys": [
+          "fact:-1107"
+        ],
+        "text": "Sentence 4 calls this the main expected outcome. The cited source lists it as the expected outcome and does not rank it above any others.",
+        "advice": "Remove the word that ranks this outcome, unless sourced outcomes are added that support it.",
+        "suggestedText": "The expected outcome is twenty sensor units that have been tested in the field by the end of the project."
+      }
+    ]
+  }
+}

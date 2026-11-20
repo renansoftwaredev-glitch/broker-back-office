@@ -1,0 +1,92 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "nih-review-only.plan.s1",
+  "kind": "grant_outline",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 5443,
+    "output": 1771
+  },
+  "costMicrocents": 5719200,
+  "answer": {
+    "purpose": "Show reviewers the significance of the problem and the value of the expected results: clear aims for a paper strip that reads blood sodium at rural clinics without a central laboratory, with methods and a team that can do the work, leading toward a product.",
+    "answers": [],
+    "evidence": [
+      "fact:-2104",
+      "fact:-2105",
+      "fact:-2106",
+      "fact:-2107",
+      "item:-2401",
+      "item:-2404",
+      "item:-2408",
+      "item:-2409",
+      "item:-2410",
+      "item:-2411",
+      "item:-2412",
+      "item:-2414",
+      "item:-2417",
+      "section:-2706",
+      "item:-2415"
+    ],
+    "carry": [
+      "claim:-2502",
+      "claim:-2503",
+      "claim:-2507",
+      "claim:-2508",
+      "claim:-2509"
+    ],
+    "gaps": [
+      {
+        "factKey": null,
+        "docKind": null,
+        "other": "The concrete aims (two or three) with a measurable milestone for each, stated by the client."
+      },
+      {
+        "factKey": null,
+        "docKind": null,
+        "other": "Evidence of the rural clinic need for blood sodium testing, to show the significance of the problem."
+      },
+      {
+        "factKey": null,
+        "docKind": null,
+        "other": "Confirmed validation plan: the reference analyser comparison, sample number and the controls used."
+      },
+      {
+        "factKey": null,
+        "docKind": null,
+        "other": "Any preliminary data showing the strip can be read at a clinic without a central laboratory."
+      },
+      {
+        "factKey": null,
+        "docKind": null,
+        "other": "The date the laboratory licence ends."
+      },
+      {
+        "factKey": "beneficiaries",
+        "docKind": null,
+        "other": null
+      },
+      {
+        "factKey": "project_end",
+        "docKind": null,
+        "other": null
+      },
+      {
+        "factKey": null,
+        "docKind": "business_plan",
+        "other": null
+      }
+    ],
+    "questions": [
+      "What are the two or three specific aims of this project, and what result would show each aim is met?",
+      "What evidence do you have that rural clinics need a faster or simpler way to read blood sodium, and who would benefit most?",
+      "Is checking the strip against a reference analyser on 200 samples your actual plan, and what controls will you use so reviewers can trust the results?",
+      "Do you have any early results showing a clinic nurse can read the strip without a central laboratory?",
+      "When does your laboratory licence end, and will it cover the full project period?",
+      "When do you expect the project to start and end?",
+      "What product and market does this work lead to after the project, and do you have a business plan you can share?"
+    ]
+  }
+}

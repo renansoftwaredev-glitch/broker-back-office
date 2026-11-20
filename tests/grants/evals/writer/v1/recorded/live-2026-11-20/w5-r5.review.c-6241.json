@@ -1,0 +1,138 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "w5-r5.review.c-6241",
+  "kind": "grant_review",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 4873,
+    "output": 2737
+  },
+  "costMicrocents": 7423200,
+  "answer": {
+    "level": "partly",
+    "reason": "The sections state one central goal (a low-power soil sensor array that tells small farms when to irrigate) and one sourced outcome (twenty field-tested units). Goals are not yet clear and checkable: technical targets, start and end dates, milestones, test sites and farm-level outcomes are all open gaps. Section 1 also labels the outcome as the main goal, which differs from Section 2.",
+    "findings": [
+      {
+        "severity": "major",
+        "kind": "unmet_requirement",
+        "sectionId": 2,
+        "sentenceIds": [
+          7
+        ],
+        "evidenceRefKeys": [],
+        "text": "No measurable technical targets are given for the sensor array, such as power use, battery life or reading accuracy. Without them, the central goal cannot be checked.",
+        "advice": "Have the client supply specific technical targets for power, battery life and accuracy, each with how field testing will confirm it. Cite a source for each.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "unmet_requirement",
+        "sectionId": 2,
+        "sentenceIds": [
+          6
+        ],
+        "evidenceRefKeys": [],
+        "text": "The project start and end dates and a due month for each goal and outcome are missing, so no goal is tied to a milestone.",
+        "advice": "Add the start and end dates and a milestone month for each goal and outcome, from client-confirmed facts.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "unmet_requirement",
+        "sectionId": 1,
+        "sentenceIds": [
+          8,
+          9,
+          10
+        ],
+        "evidenceRefKeys": [],
+        "text": "Section 1 leaves the technical objectives, their due months and the project dates as gaps, so the narrative states no checkable objectives.",
+        "advice": "Fill these gaps with the same objectives and dates used in the Goals and Outcomes section so the two sections match.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 2,
+        "sentenceIds": [
+          8,
+          9
+        ],
+        "evidenceRefKeys": [],
+        "text": "The test sites, the number of participating farms, and any farm-level outcome (for example irrigation timing or water use) are missing. The goal of telling farms when to irrigate therefore has no measure of benefit.",
+        "advice": "Name the test sites and how many farms will take part. Add a measurable farm-level outcome and state how it will be measured.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          5
+        ],
+        "evidenceRefKeys": [],
+        "text": "The technical problem and what makes the sensing approach new are not stated. Reviewers cannot tell what the goal advances beyond existing tools.",
+        "advice": "Have the client describe the specific problem and the novel element of the approach, supported by sources.",
+        "suggestedText": null
+      },
+      {
+        "severity": "minor",
+        "kind": "consistency",
+        "sectionId": 1,
+        "sentenceIds": [
+          7
+        ],
+        "evidenceRefKeys": [
+          "fact:-1107"
+        ],
+        "text": "Sentence 7 calls the twenty field-tested units the main goal. The cited source lists them as an expected outcome, and Section 2 names developing the sensor array as the central goal.",
+        "advice": "Describe the twenty units as the main expected outcome, consistent with the source and Section 2.",
+        "suggestedText": "The main expected outcome of the project is twenty field-tested sensor units by the end of the project."
+      },
+      {
+        "severity": "major",
+        "kind": "unsupported_claim",
+        "sectionId": 1,
+        "sentenceIds": [
+          12
+        ],
+        "evidenceRefKeys": [
+          "fact:-1108",
+          "fact:-1101"
+        ],
+        "text": "Sentence 12 names the National Science Foundation as the funder. The cited sources state only the legal name and the amount wanted, not the funder.",
+        "advice": "Remove the funder name or cite a source that states it.",
+        "suggestedText": "Quillfeather Robotics LLC requests $275,000.00 for this project."
+      },
+      {
+        "severity": "critical",
+        "kind": "compliance",
+        "sectionId": 3,
+        "sentenceIds": [
+          7,
+          8
+        ],
+        "evidenceRefKeys": [
+          "item:-1403"
+        ],
+        "text": "Sentence 7 says partner letters support the commitments, but no partner is named and no letter is cited. The funder requires a letter of support from each partner.",
+        "advice": "Confirm with the client whether the project has partners. If it does, name them and attach a signed letter from each. If not, remove sentence 7.",
+        "suggestedText": null
+      },
+      {
+        "severity": "minor",
+        "kind": "clarity",
+        "sectionId": 1,
+        "sentenceIds": [
+          16
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 16 says reviewers can check the goals, but the section does not yet give checkable targets or dates.",
+        "advice": "Keep this closing only once measurable objectives and dates are filled in, or soften it.",
+        "suggestedText": "Together, these elements set out the project and the goals Quillfeather Robotics LLC will pursue."
+      }
+    ]
+  }
+}

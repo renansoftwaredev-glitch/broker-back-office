@@ -1,0 +1,98 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "w5-r4.review.c-6233",
+  "kind": "grant_review",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 3586,
+    "output": 1943
+  },
+  "costMicrocents": 5320400,
+  "answer": {
+    "level": "does_not_meet",
+    "reason": "The section never says who does the work. It gives verified company facts: the legal form, the state, the field of work, 14 employees and the twenty-unit outcome. But the Principal Investigator, key staff, their roles and time, relevant experience, track record, partners and facilities are all left as information-needed placeholders (sentences 7–13). A reviewer cannot judge the team's capacity from this text.",
+    "findings": [
+      {
+        "severity": "critical",
+        "kind": "unmet_requirement",
+        "sectionId": 1,
+        "sentenceIds": [
+          7,
+          8
+        ],
+        "evidenceRefKeys": [],
+        "text": "The section names no Principal Investigator. It gives no name, title or qualifications, and it does not say whether that person will be primarily employed by the company during the project. For a criterion about who does the work, this leaves the core question unanswered.",
+        "advice": "Ask the client for the PI's name, title, degrees and relevant qualifications, and confirm the PI's primary employment during the project. Replace sentences 7 and 8 with that confirmed information.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          9
+        ],
+        "evidenceRefKeys": [],
+        "text": "No other key staff are identified, and no roles or time commitments are given. Reviewers cannot see how the 14-person company will staff the work.",
+        "advice": "List each key person with their role on the project and expected time commitment, using information the client confirms.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          10,
+          11
+        ],
+        "evidenceRefKeys": [],
+        "text": "The section gives no evidence of the team's experience in sensor design, low-power electronics, field testing or agricultural deployment. It also gives no results from earlier products or projects that show it can deliver field-ready hardware.",
+        "advice": "Add specific, sourced experience and past results, such as prior sensor products, deployments or test outcomes, tied to the named people.",
+        "suggestedText": null
+      },
+      {
+        "severity": "human_judgement",
+        "kind": "compliance",
+        "sectionId": 1,
+        "sentenceIds": [
+          12
+        ],
+        "evidenceRefKeys": [
+          "item:-1403"
+        ],
+        "text": "It is not stated whether consultants, subcontractors or university partners are involved. If any partner is named, the funder requires a letter of support from each partner.",
+        "advice": "Confirm with the client whether any partners will contribute. If so, describe each one's role and make sure a letter of support from each partner is attached.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          13
+        ],
+        "evidenceRefKeys": [],
+        "text": "No facilities, equipment or test sites are described. The section therefore does not show how the team will build and field-test the twenty units promised in sentence 5.",
+        "advice": "Describe the build and test facilities, key equipment and field test sites available to the team, as confirmed by the client.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "unsupported_claim",
+        "sectionId": 1,
+        "sentenceIds": [
+          4
+        ],
+        "evidenceRefKeys": [
+          "fact:-1104",
+          "fact:-1106"
+        ],
+        "text": "The cited sources say what the project is and that the company designs and builds agricultural field sensors. They do not state that the project builds directly on the company's existing work.",
+        "advice": "State the two facts without the unsupported link, or add a source describing the specific prior work the project extends.",
+        "suggestedText": "The proposed project is a low-power soil sensor array that tells small farms when to irrigate, and the company designs and builds field sensors for agriculture."
+      }
+    ]
+  }
+}

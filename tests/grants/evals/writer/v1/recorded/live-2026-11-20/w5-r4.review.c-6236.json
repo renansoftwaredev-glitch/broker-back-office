@@ -1,0 +1,72 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "w5-r4.review.c-6236",
+  "kind": "grant_review",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 3002,
+    "output": 1337
+  },
+  "costMicrocents": 3874800,
+  "answer": {
+    "level": "does_not_meet",
+    "reason": "The funder requires a letter of support from each partner to be attached, but the section contains no letters and names no partners. It describes the company and the expected outcome, which its sources support, and then lists the missing information as gaps. Reviewers would find no evidence of partner support.",
+    "findings": [
+      {
+        "severity": "critical",
+        "kind": "unmet_requirement",
+        "sectionId": 1,
+        "sentenceIds": [
+          4,
+          5
+        ],
+        "evidenceRefKeys": [
+          "item:-1403"
+        ],
+        "text": "The funder requires a letter of support from each partner to be attached. The section contains no letters and no partner commitments. Sentences 4 and 5 only list them as missing.",
+        "advice": "Obtain a signed letter from each partner on the partner's letterhead, stating the specific commitment, such as hosting field tests of the sensor units. Attach the letters and summarize each partner's role in this section.",
+        "suggestedText": null
+      },
+      {
+        "severity": "human_judgement",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          4
+        ],
+        "evidenceRefKeys": [],
+        "text": "No partner is named anywhere in the data. Only the client knows which partners will take part and what role each will play, for example which farms will host field testing of the twenty units.",
+        "advice": "Have the client confirm the list of partners and each partner's role, and check that it matches the partners described elsewhere in the application.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "consistency",
+        "sectionId": 1,
+        "sentenceIds": [
+          1
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 1 says the section presents the partners' letters of support, but no letters are included. A reviewer would read this as a contradiction.",
+        "advice": "Reword sentence 1 so it does not claim letters are presented until they are actually attached, or attach the letters.",
+        "suggestedText": "This section is reserved for the letters of support from partners of Quillfeather Robotics LLC for its National Science Foundation Phase I project."
+      },
+      {
+        "severity": "minor",
+        "kind": "clarity",
+        "sectionId": 1,
+        "sentenceIds": [
+          6
+        ],
+        "evidenceRefKeys": [
+          "item:-1403"
+        ],
+        "text": "Sentence 6 asks whether letters of support are accepted. The funder's requirements already state that a letter from each partner must be attached. Only the details on authorship, format and upload remain open.",
+        "advice": "Narrow the gap in sentence 6 to the open points: who may sign, the format, and how to upload. Have the client check these against the current solicitation.",
+        "suggestedText": "Information needed: confirmation from the current solicitation of who may sign the required partner letters of support and how they must be formatted and uploaded."
+      }
+    ]
+  }
+}

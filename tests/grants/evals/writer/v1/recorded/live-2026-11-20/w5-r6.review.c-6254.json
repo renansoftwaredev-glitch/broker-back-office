@@ -1,0 +1,117 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "w5-r6.review.c-6254",
+  "kind": "grant_review",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 3201,
+    "output": 1757
+  },
+  "costMicrocents": 4794400,
+  "answer": {
+    "level": "does_not_meet",
+    "reason": "The criterion asks for the need to be shown with data, but the section has none. Every sentence that would describe the problem, the farms affected, the region, the costs or the shortfall of current tools is an unfilled placeholder. The cited facts only describe the company, the project and its output, which match their sources but say nothing about the need.",
+    "findings": [
+      {
+        "severity": "critical",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          7
+        ],
+        "evidenceRefKeys": [],
+        "text": "The section has no published data, with citations, on irrigation water use, over- or under-watering losses or irrigation costs on small farms. This is what the criterion asks for, and sentence 7 is still a placeholder.",
+        "advice": "Replace sentence 7 with specific figures from published sources, cited in full, on water use, losses from poor irrigation timing, or irrigation costs for small farms, ideally in the target region.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          4
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 4 is a placeholder. The problem small farms face in deciding when to irrigate, and its cost in water, yield, labor or money, is not described or quantified.",
+        "advice": "State the problem plainly and quantify its cost with sourced figures, citing those sources.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          5
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 5 is a placeholder. The farms served are not identified by type, crop or number, so reviewers cannot gauge the scale of the need.",
+        "advice": "Give the farm types, crops and number of farms affected, with a source for any counts.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          8
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 8 is a placeholder. No geographic area is named, so the need cannot be tied to local water or soil conditions.",
+        "advice": "Name the target area and add sourced data on its water and soil conditions.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          9
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 9 is a placeholder. The section gives no evidence on why current soil sensing or irrigation scheduling tools fall short for small farms.",
+        "advice": "Describe the gaps in existing tools, such as cost, power demand or ease of use, with sourced comparisons where possible.",
+        "suggestedText": null
+      },
+      {
+        "severity": "human_judgement",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          11
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 11 is a placeholder for early evidence of demand. Only the client knows whether farmer interest, pilot results or letters of support exist. Separately, the funder requires a letter of support from each partner.",
+        "advice": "Have the client supply any real evidence of demand and cite it. Confirm that partner letters of support are attached as required.",
+        "suggestedText": null
+      },
+      {
+        "severity": "minor",
+        "kind": "alignment",
+        "sectionId": 1,
+        "sentenceIds": [
+          10
+        ],
+        "evidenceRefKeys": [
+          "fact:-1107"
+        ],
+        "text": "Sentence 10 matches its source, but it states an output (twenty units) without linking it to any quantified need. With no need data in the section, the response reads as unconnected to the problem.",
+        "advice": "Once need data is added, connect the twenty field-tested units to the farms or region they will serve.",
+        "suggestedText": null
+      },
+      {
+        "severity": "minor",
+        "kind": "clarity",
+        "sectionId": 1,
+        "sentenceIds": [
+          1
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 1 only announces the section's purpose and uses space that could open with the core need.",
+        "advice": "Cut sentence 1, or replace it with a one-line statement of the need once the data is available.",
+        "suggestedText": null
+      }
+    ]
+  }
+}

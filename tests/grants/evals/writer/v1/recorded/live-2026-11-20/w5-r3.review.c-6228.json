@@ -1,0 +1,84 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "w5-r3.review.c-6228",
+  "kind": "grant_review",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 3171,
+    "output": 1790
+  },
+  "costMicrocents": 4848400,
+  "answer": {
+    "level": "does_not_meet",
+    "reason": "The criterion asks how many people benefit. The section names small farms as the users but gives no number of farms or people reached, during or after the project. Those counts, a description of the farms and support letters are left as information-needed placeholders. The only figure is twenty sensor units, which counts devices, not beneficiaries.",
+    "findings": [
+      {
+        "severity": "critical",
+        "kind": "unmet_requirement",
+        "sectionId": 1,
+        "sentenceIds": [
+          10,
+          11
+        ],
+        "evidenceRefKeys": [],
+        "text": "The section never states how many farms or people benefit, which is the core of the Reach criterion. Sentences 10 and 11 are placeholders for the count during the project and the estimated adoption afterward, so the criterion is unanswered.",
+        "advice": "Have the client supply the number of farms (and, if known, people such as farmers and workers) that will use the field-tested units during the project. Add an estimate of how many small farms could adopt the array afterward, with how that estimate was made and its source.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          7
+        ],
+        "evidenceRefKeys": [],
+        "text": "The beneficiary group is described only as small farms. Sentence 7 is a placeholder for their region, crops and current irrigation practice, so reviewers cannot judge the size or relevance of the population reached.",
+        "advice": "Add a sourced description of the target farms: region, crop types, typical farm size and how they irrigate now. Where available, add a figure for how many such farms exist in the target area.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "weak_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          4
+        ],
+        "evidenceRefKeys": [
+          "fact:-1107"
+        ],
+        "text": "Sentence 4 is accurate to its source, but twenty sensor units is a count of devices, not of beneficiaries. Without stating how many farms host those units, it does not show reach.",
+        "advice": "Link the twenty units to the farms or sites that will host them and the people who will use them, once the client confirms those numbers.",
+        "suggestedText": null
+      },
+      {
+        "severity": "human_judgement",
+        "kind": "compliance",
+        "sectionId": 1,
+        "sentenceIds": [
+          12
+        ],
+        "evidenceRefKeys": [
+          "item:-1403"
+        ],
+        "text": "Sentence 12 is a placeholder for letters from farms or farm groups. The funder requires a letter of support from each partner. If host farms are formal partners, their letters are mandatory, not optional evidence of interest.",
+        "advice": "Have the client decide whether host farms or farm groups are project partners. If they are, obtain and attach a letter from each one. In either case, cite the letters in this section as evidence of the farms reached.",
+        "suggestedText": null
+      },
+      {
+        "severity": "minor",
+        "kind": "alignment",
+        "sectionId": 1,
+        "sentenceIds": [
+          8
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 8 asks for effects on water use, costs or yields. That speaks to depth of benefit rather than how many benefit, so it adds little under this criterion unless tied to the number of farms affected.",
+        "advice": "When filling this gap, express effects in terms of reach where possible, for example how many farms are expected to see the stated change, using sourced figures only.",
+        "suggestedText": null
+      }
+    ]
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "cost-share-indirect.review.c-4409",
+  "kind": "grant_review",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 3313,
+    "output": 1906
+  },
+  "costMicrocents": 5137200,
+  "answer": {
+    "level": "does_not_meet",
+    "reason": "The Management Plan does not yet show whether the team can run the demonstration on time. The project director, key staff and their experience, the start and end dates, and the milestone schedule are all open placeholders. The verified content covers only the company, its headcount, the request and the matching cash. These do not show who will manage the work or by when.",
+    "findings": [
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          4
+        ],
+        "evidenceRefKeys": [],
+        "text": "No project director is named. Reviewers cannot judge who will oversee the demonstration or whether that person has the authority and experience to keep it on schedule.",
+        "advice": "Have the client give the project director's name, title, time commitment and duties, plus a brief note on relevant experience managing similar field or equipment projects.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          5
+        ],
+        "evidenceRefKeys": [],
+        "text": "Key staff, their project roles and their experience with water treatment or field demonstrations are not given. Team capacity is central to this criterion.",
+        "advice": "List each key staff member with role, share of time and relevant water treatment or demonstration experience. Note any outside partners, such as host water systems or testing labs, and what they will do.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          6,
+          7,
+          8
+        ],
+        "evidenceRefKeys": [],
+        "text": "The section has no start date, no end date and no milestone schedule. Without them, reviewers cannot judge on-time delivery, which is the core of this criterion.",
+        "advice": "Add the planned start and end dates. Add a milestone schedule for skid build, site installation, testing and reporting, with target dates and a named responsible person for each. A short table can save characters.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "unsupported_claim",
+        "sectionId": 1,
+        "sentenceIds": [
+          3
+        ],
+        "evidenceRefKeys": [
+          "fact:-4105"
+        ],
+        "text": "The cited source supports the headcount of 22 as of October 2026. It does not state that the project team will come from this staff.",
+        "advice": "Keep only the headcount, or have the client confirm the staffing approach and add a source that supports it.",
+        "suggestedText": "The company had 22 employees on its payroll as of October 2026."
+      },
+      {
+        "severity": "minor",
+        "kind": "weak_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          10
+        ],
+        "evidenceRefKeys": [
+          "fact:-4107",
+          "fact:-4108"
+        ],
+        "text": "Sentence 10 says matching cash and grant spending will be tracked together. It does not say who tracks them, how, or how often, so it adds little evidence of management control.",
+        "advice": "Name the person responsible for financial tracking and the review cadence. Tie the tracking to the milestone schedule once it exists.",
+        "suggestedText": null
+      },
+      {
+        "severity": "minor",
+        "kind": "limit",
+        "sectionId": 1,
+        "sentenceIds": [],
+        "evidenceRefKeys": [
+          "item:-4402"
+        ],
+        "text": "The Management Plan is capped at 2,000 characters. Filling the five placeholders with staff details and a milestone schedule could push the section over this limit.",
+        "advice": "After adding the missing content, count characters. Keep staff descriptions brief and use a compact milestone list so the section stays within 2,000 characters.",
+        "suggestedText": null
+      }
+    ]
+  }
+}

@@ -1,0 +1,113 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "no-parts.draft.s3",
+  "kind": "grant_write",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 2837,
+    "output": 1345
+  },
+  "costMicrocents": 3824800,
+  "answer": {
+    "paragraphs": [
+      {
+        "sentences": [
+          {
+            "text": "The Department of Education asks whether the Lanternfly Learning Studio LLC team can deliver the product it proposes.",
+            "kind": "framing",
+            "cites": [],
+            "gap": null
+          },
+          {
+            "text": "Lanternfly Learning Studio LLC is an LLC developing a reading-practice app that listens to early readers and identifies the words they have difficulty with.",
+            "kind": "fact",
+            "cites": [
+              "fact:-5101",
+              "fact:-5102",
+              "fact:-5104"
+            ],
+            "gap": null
+          },
+          {
+            "text": "The app serves students in first and second grade.",
+            "kind": "fact",
+            "cites": [
+              "fact:-5107"
+            ],
+            "gap": null
+          },
+          {
+            "text": "The team has already put the app in front of real users: in 2025 it ran a pilot in 6 classrooms with 140 students.",
+            "kind": "fact",
+            "cites": [
+              "fact:-5106"
+            ],
+            "gap": null
+          }
+        ]
+      },
+      {
+        "sentences": [
+          {
+            "text": "The sections below describe the people who will carry the product from pilot to classroom use and the experience they bring.",
+            "kind": "framing",
+            "cites": [],
+            "gap": null
+          },
+          {
+            "text": "Information needed: the names, roles, and relevant qualifications of the key team members, such as product lead, engineering, reading or early-literacy expertise, and classroom or teacher-facing experience.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": "staff_experience",
+              "docKind": null,
+              "other": null
+            }
+          },
+          {
+            "text": "Information needed: the team's track record of delivering comparable products or projects, including any results from the pilot beyond classroom and student counts.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": "prior_outcomes",
+              "docKind": null,
+              "other": null
+            }
+          },
+          {
+            "text": "Information needed: the development, technical, and partner resources the team will rely on to deliver the product, such as contractors, school partners, or advisors.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": "resources",
+              "docKind": null,
+              "other": null
+            }
+          },
+          {
+            "text": "Information needed: how responsibilities will be divided among team members across the project period, and who will manage delivery.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": null,
+              "other": "Who does what on the project and who is accountable for delivering the product on schedule."
+            }
+          },
+          {
+            "text": "Information needed: any letters from pilot schools, teachers, or partners that speak to the team's ability to deliver.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": "support_letter",
+              "other": null
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

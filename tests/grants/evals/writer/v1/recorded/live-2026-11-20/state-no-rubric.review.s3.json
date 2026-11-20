@@ -1,0 +1,75 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "state-no-rubric.review.s3",
+  "kind": "grant_review",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 2518,
+    "output": 1375
+  },
+  "costMicrocents": 3757200,
+  "answer": {
+    "level": "does_not_meet",
+    "reason": "The funder asks this section to explain how the work helps the downtown district. Neither sentence does that. Sentence 1 is framing only. Sentence 2 cites the project summary (new front windows and an accessible entrance for a downtown bookshop) but does not say what the project is or how it benefits the district. The section is well under the 1,500-character limit, so there is room to answer.",
+    "findings": [
+      {
+        "severity": "critical",
+        "kind": "unmet_requirement",
+        "sectionId": 1,
+        "sentenceIds": [
+          1,
+          2
+        ],
+        "evidenceRefKeys": [
+          "item:-3406"
+        ],
+        "text": "The funder's instruction for this section is to explain how the work helps the downtown district. No sentence names any benefit to the district, any group in the district who would gain, or how they would gain.",
+        "advice": "Add sentences that state how the new front windows and accessible entrance help the downtown district. Examples could include who gains access and what changes for visitors or neighbouring businesses. Base each claim on facts the client can confirm and cite, and stay within 1,500 characters.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "weak_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          2
+        ],
+        "evidenceRefKeys": [
+          "fact:-3104"
+        ],
+        "text": "Sentence 2 cites the project summary but does not state what it says. The reader learns nothing about the work. The cited source also does not say the description is in the client's own words.",
+        "advice": "Replace sentence 2 with a plain statement of the project as the source gives it: new front windows and an accessible entrance for a downtown bookshop. Drop the remark about the client's own words.",
+        "suggestedText": null
+      },
+      {
+        "severity": "human_judgement",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          2
+        ],
+        "evidenceRefKeys": [
+          "fact:-3104",
+          "item:-3406"
+        ],
+        "text": "The sources do not say how the district benefits. They give no figures on visitors, accessibility needs, the shopfront's condition, or effects on nearby businesses. Only the client knows which benefits are real and can be supported.",
+        "advice": "Ask the client which district benefits the project delivers and what facts support them. Add those facts as sources before writing the benefit sentences.",
+        "suggestedText": null
+      },
+      {
+        "severity": "minor",
+        "kind": "clarity",
+        "sectionId": 1,
+        "sentenceIds": [
+          1
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 1 only says the section answers the funder's question. It uses space without adding content.",
+        "advice": "Remove sentence 1, or replace it with an opening sentence that states the main benefit to the downtown district.",
+        "suggestedText": null
+      }
+    ]
+  }
+}

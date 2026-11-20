@@ -1,0 +1,173 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "nsf-rubric-full.draft.s1",
+  "kind": "grant_write",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 2990,
+    "output": 2139
+  },
+  "costMicrocents": 5474000,
+  "answer": {
+    "paragraphs": [
+      {
+        "sentences": [
+          {
+            "text": "Overview: Quillfeather Robotics LLC is a limited liability company based in Kansas (KS) that designs and builds field sensors for agriculture.",
+            "kind": "fact",
+            "cites": [
+              "fact:-1101",
+              "fact:-1102",
+              "fact:-1103",
+              "fact:-1106"
+            ],
+            "gap": null
+          },
+          {
+            "text": "The proposed project is a low-power soil sensor array that tells small farms when to irrigate.",
+            "kind": "fact",
+            "cites": [
+              "fact:-1104"
+            ],
+            "gap": null
+          },
+          {
+            "text": "The company had 14 employees on its payroll as of October 2026.",
+            "kind": "fact",
+            "cites": [
+              "fact:-1105"
+            ],
+            "gap": null
+          },
+          {
+            "text": "Quillfeather Robotics LLC requests $275,000.00 from the National Science Foundation for this Phase I project.",
+            "kind": "fact",
+            "cites": [
+              "fact:-1108",
+              "fact:-1101"
+            ],
+            "gap": null
+          },
+          {
+            "text": "By the end of the project, the company plans to have twenty field-tested units of the soil sensor array.",
+            "kind": "plan",
+            "cites": [
+              "fact:-1107",
+              "fact:-1104"
+            ],
+            "gap": null
+          },
+          {
+            "text": "Information needed: the project start and end dates for the Phase I period.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": "project_start",
+              "docKind": null,
+              "other": null
+            }
+          }
+        ]
+      },
+      {
+        "sentences": [
+          {
+            "text": "Intellectual Merit: this part describes what is technically new about the work and why it advances knowledge in sensing.",
+            "kind": "framing",
+            "cites": [],
+            "gap": null
+          },
+          {
+            "text": "The work will center on designing, building and field-testing units of the low-power soil sensor array so that each unit can signal when a small farm should irrigate.",
+            "kind": "plan",
+            "cites": [
+              "fact:-1104",
+              "fact:-1107"
+            ],
+            "gap": null
+          },
+          {
+            "text": "Information needed: the technical innovation behind the low-power sensor array, including what makes it different from current soil moisture sensing approaches.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": null,
+              "other": "Technical innovation of the low-power soil sensor array and how it differs from current soil sensing approaches"
+            }
+          },
+          {
+            "text": "Information needed: the Phase I technical objectives, each stated as a checkable result with the month it is due.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": null,
+              "other": "Phase I technical objectives, each as a checkable result with its due month"
+            }
+          },
+          {
+            "text": "Information needed: the key technical risks and the research questions Phase I will answer.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": null,
+              "other": "Key technical risks and research questions the Phase I work will answer"
+            }
+          }
+        ]
+      },
+      {
+        "sentences": [
+          {
+            "text": "Broader Impacts: this part explains who benefits from the work and how it serves society and the market.",
+            "kind": "framing",
+            "cites": [],
+            "gap": null
+          },
+          {
+            "text": "The project aims to give small farms a practical signal for when to irrigate, supporting better timing of water use in the field.",
+            "kind": "plan",
+            "cites": [
+              "fact:-1104"
+            ],
+            "gap": null
+          },
+          {
+            "text": "Information needed: a description of the small farms and other groups who would benefit, including their number and location if known.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": "beneficiaries",
+              "docKind": null,
+              "other": null
+            }
+          },
+          {
+            "text": "Information needed: the expected societal, environmental and economic impact, such as water or cost savings for growers.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": "impact",
+              "docKind": null,
+              "other": null
+            }
+          },
+          {
+            "text": "Information needed: the commercial opportunity, including target customers, market size and the path to selling the sensor array.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": null,
+              "other": "Commercial opportunity: target customers, market size and path to market for the sensor array"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}
