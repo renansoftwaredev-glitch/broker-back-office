@@ -88,7 +88,8 @@ export function fileStagePhase(pipeline: string, key: string, kind: string, orde
 // phase of the headline's step (its first open stage after the file's own): Send the application is Apply's, Package for a lender is
 // Lenders', the move once the client chose (step 6) is Closing's. A step of no phase (a call, an email, an ask) is the route's phase now
 // (`current`). When the stage already sits at or past that phase, the button moves to the stage right after its own (`next`). F2-L
-// (C587): before the client chose (`chosen`), never to a Closing stage, as the headline asks for that move only after a choice.
+// (C587): before the client chose (`chosen`), never to a Closing stage, as the headline asks for that move only after a choice. F2-M
+// (EN956 1): nor to Offer Accepted, whose record (the choice) is not there either; recording the choice moves the stage itself.
 const STEP_PHASES: Partial<Record<string, Phase>> = {
   application: "apply", documents: "documents", review: "review", lenders: "lenders", offers: "offers", move: "funded", mark_funded: "funded",
 };
@@ -98,7 +99,7 @@ export function moveTarget<S extends { key: string; kind: string }>(
   const phase = (step !== undefined && Object.hasOwn(STEP_PHASES, step) ? STEP_PHASES[step] : undefined) ?? current;
   const from = order.findIndex((s) => s.key === stage);
   const target = phase === null ? next : (order.find((s, i) => i > from && s.kind === "open" && fileStagePhase(pipeline, s.key, s.kind, order) === phase) ?? next);
-  return target && !chosen && fileStagePhase(pipeline, target.key, target.kind, order) === "funded" ? null : target;
+  return target && !chosen && (target.key === "offer_accepted" || fileStagePhase(pipeline, target.key, target.kind, order) === "funded") ? null : target;
 }
 
 // The board's columns under the route (UI-1, EN858): the stages in order, in runs of one phase each (fileStagePhase, so a stage a client

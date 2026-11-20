@@ -6,8 +6,8 @@ import { type Phase, PHASES, phaseName, type StopState } from "@/lib/funding/pha
 // ("Phase 3 of 6, Review, needs you") and its line. Six across while the card is 42rem wide or more (a container query: a phone, and 200%
 // text, get the vertical list), with a line between the stops. The current stop and one that needs you also say so in words on their
 // line ("Now", "Needs you"; EN654 (b)). `lines`: each stop's line, a passed stop's already the one that says how it passed.
-// `current`: the current phase (null: a lost file, which marks none). `funded`: Mark funded is done, so the sixth stop reads Funded, not
-// Closing (C587).
+// `current`: the current phase (null: a lost file, which marks none). `funded`: Mark funded is done, or the file is lost (F2-M), so the
+// sixth stop reads Funded, not Closing (C587).
 export function Route({ stops, current, funded, lines }: { stops: { phase: Phase; state: StopState }[]; current: Phase | null; funded: boolean; lines: Record<Phase, string> }) {
   const label = current === null ? "The file's route: closed" : `The file's route, phase ${PHASES.indexOf(current) + 1} of 6`;
   return (

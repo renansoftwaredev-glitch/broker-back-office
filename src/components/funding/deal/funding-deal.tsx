@@ -17,7 +17,7 @@ export function FundingDeal({ header, headline, hrefs, move = null, missing, cur
   move?: ReactNode; // F2-J (ruling EN941, 5): the headline's move, the header's own stage button (one rule, moveTarget)
   missing: ReactNode; // F1-6b: the Missing band, while the file still needs items (§17.1 item 3)
   current: Phase | null;
-  funded: boolean; // Mark funded is done: the sixth phase reads Funded, before it Closing (C587)
+  funded: boolean; // the sixth phase reads Funded: Mark funded is done, or the file is lost (F2-M); else Closing (C587)
   stops: { phase: Phase; state: StopState; open: boolean }[];
   lines: ReturnType<typeof phaseLines>;
   phases: Record<Phase, PhaseView>;

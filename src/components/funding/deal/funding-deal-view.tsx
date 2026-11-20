@@ -295,6 +295,9 @@ export function FundingDealView(p: {
     smsConsent: p.sms.consent,
     smsDnd: p.sms.dnd,
   });
+  // F2-M (EN956 2): only an open, unfunded file's sixth phase reads Closing; a funded file's reads Funded, and a lost file's too, as a stop
+  // it did not reach (phaseName)
+  const sixthFunded = records.markedFunded || records.lost;
   // F2-G (spec §11): the growth card, on a lost or funded business funding file with the lender hub, from the rows the page loaded. Fix
   // round 1 (EN887, I2): the months in business from the day the business started when the deal has it, so an old file's date does not drift
   const today = localDate(p.now, timeZone);
@@ -709,7 +712,7 @@ export function FundingDealView(p: {
       ),
     },
     funded: {
-      title: phaseName("funded", records.markedFunded), // C587: Closing until Mark funded
+      title: phaseName("funded", sixthFunded), // C587: Closing until Mark funded
       status: f.fundedOn ? (
         <Status tone="ok" icon={<CircleCheck aria-hidden="true" />}>{lines.funded.stop}</Status>
       ) : p.watch && fundedWith(p.watch) ? (
@@ -824,7 +827,7 @@ export function FundingDealView(p: {
   const where = p.stage ? whereWords(current, fromStage, p.stage.name, records.markedFunded) : { phase: null, detail: "No stage" };
   const moveTo = moveTarget(top.actions[0]?.key, current, p.pipeline.key, p.stage?.key ?? null, p.stageOrder, p.next, records.accepted);
   const nextPhase = moveTo && fileStagePhase(p.pipeline.key, moveTo.key, moveTo.kind, p.stageOrder);
-  const next = moveTo && { id: moveTo.id, name: nextPhase === current ? moveTo.name : stageWords(nextPhase, moveTo.name, records.markedFunded) };
+  const next = moveTo && { id: moveTo.id, name: nextPhase === current ? moveTo.name : stageWords(nextPhase, moveTo.name, sixthFunded) };
   return (
     <FundingDeal
       header={
@@ -906,7 +909,7 @@ export function FundingDealView(p: {
         )
       }
       current={current}
-      funded={records.markedFunded}
+      funded={sixthFunded}
       stops={stops}
       lines={lines}
       phases={phases}
