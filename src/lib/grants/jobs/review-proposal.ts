@@ -29,6 +29,7 @@ import { parseWriterInput } from "../writer/contract/packet-v1";
 import { refsOf } from "../writer/contract/refs";
 import { SectionBodySchema } from "../writer/draft/body";
 import { buildReviewInput } from "../writer/review/input";
+import { sectionsToJudge } from "../writer/review/sections";
 import { checkReview, previousFindingsOf, REVIEW_PROMPT_VERSION, REVIEW_SYSTEM, reviewAnswerSchema } from "../writer/review/prompt";
 import { weightsOf } from "../writer/review/score";
 import { JOB_MAX_ATTEMPTS } from "./backoff";
@@ -51,19 +52,7 @@ type RunRow = { id: number; outcome: string; error_code: string | null; cost_mic
 type ReviewRow = { workspace_id: number; proposal_id: number; round_no: number; input_id: number; version_ids: number[]; scope: string; status: string };
 type SectionRow = { id: number; title: string; criterion_ref_keys: string[]; source_ref_keys: string[] };
 
-/**
- * The sections one job judges, from every section of the plan and those with words in the round (Task 28 fix round 1, M9: taken out of
- * the handler as it was, for eval W5). With no published rubric (criterionRefKey null), the one section. Else the sections mapped to the
- * criterion; a criterion no section maps to is judged against the whole text; "not_judged" when every section mapped to it has no words
- * yet (Task 18, carried from the Task 17 re-review): it is never judged against the other sections' text, and no call is made.
- */
-export function sectionsToJudge<S extends { id: number; criterion_ref_keys: string[] }>(
-  all: { criterion_ref_keys: string[] }[], reviewed: S[], criterionRefKey: string | null, sectionId: number | null,
-): S[] | "not_judged" {
-  const mapped = criterionRefKey === null ? reviewed.filter((s) => s.id === sectionId) : reviewed.filter((s) => s.criterion_ref_keys.includes(criterionRefKey));
-  if (criterionRefKey !== null && mapped.length === 0 && all.some((s) => s.criterion_ref_keys.includes(criterionRefKey))) return "not_judged";
-  return mapped.length > 0 || criterionRefKey === null ? mapped : reviewed;
-}
+export { sectionsToJudge }; // lives in writer/review/sections.ts (pure, usable by scripts)
 
 export const reviewProposal: GrantJobHandler = async (job, { admin, deadline }) => {
   const reviewId = id(job.payload.reviewId);

@@ -18,6 +18,7 @@
     "seed:packs": "tsx scripts/seed-packs.ts",
     "seed:grants": "tsx scripts/seed-grants-fixtures.ts",
     "seed:grant-writer": "tsx scripts/seed-grant-writer.ts",
+    "eval:grants-writer:live": "tsx --conditions=react-server scripts/grants-writer-eval-live.ts",
     "add-member": "tsx scripts/add-member.ts",
     "reset-mfa": "tsx scripts/reset-mfa.ts",
     "demo:seed": "tsx scripts/seed-demo.ts",
