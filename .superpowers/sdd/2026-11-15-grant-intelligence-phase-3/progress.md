@@ -973,3 +973,11 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - Term tooltips are attached in Task 37.
 - Task 36 fix round 1: b6e5cdbd (DONE). RED 3 first; 24/24; unit 12,401 (2 P5 baselines); typecheck and lint clean. Controller re-review: questions read "Please tell us: <label>." from FACT_CATALOGUE; hrefs come from ids and are matched against APP_ROUTES across 12 states; a closed grant says "Only Decline is possible now." The controller reran the tests. Addressed.
 - Task 36: complete (29bdd54a, b6e5cdbd)
+- Task 37: BASE 55532558; carries in task-37-carries.md.
+- Owner instruction (2026-11-19, in chat): "take a break afterthis one". Finish Task 37 (build, review, fixes, complete), then pause and start no new task until Renan says go. The next task would be 38.
+- Owner instruction (2026-11-19, in chat): "stop now". The Task 37 implementer (a696aea1d1ede01e5) was stopped mid-build, before any commit. Its e2e processes (Playwright and next dev, started by this session's agent in this worktree) were stopped; no node process of this worktree is left, and no lock is held.
+- State on stop: Task 37 is NOT complete. Its uncommitted work is left in the tree and not reverted:
+  - modified: the application page, ai-rule-panel.tsx, term-tip.tsx, assess/index.ts, data.ts, guide/steps.ts, guide/words.ts, research/needs.ts, app-routes.ts;
+  - new: the strategy/ page folder, and the components assessments-row, brief-approve-form, brief-sections, claim-form, claim-row, guide-steps, how-calculated, signoff-form and strategy-actions.
+  - Its tests have not passed, and it has had no review.
+- To resume: resume the implementer, or start a fresh one with task-37-brief.md and task-37-carries.md and tell it the tree holds partial work to check. Then follow the review loop. Last commit: 55532558. Paused until Renan says go.
