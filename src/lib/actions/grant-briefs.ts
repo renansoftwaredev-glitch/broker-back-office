@@ -21,6 +21,9 @@ const BRIEF_NOT_FOUND = "This strategy brief was not found. Open the Strategy pa
 const ARCHIVED = "This grant workspace is archived. An owner or admin can restore it.";
 const NO_DECISION = "Check eligibility before starting strategy work.";
 const NOT_IN_STRATEGY = "Start strategy research on this application before building its brief.";
+const NOTHING_TO_REBUILD = "This brief waits for its decision. It is built again only once it is out of date or approved as Investigate further.";
+// GR031 from a staff claim (fix round 1, T37-a): the claim may cite a fact, a finding or another statement, so the words name no document
+const NOT_IN_SOURCES = "This number is not in the sources you cited. Write each number as a cited source writes it.";
 
 // The application through row-level security, with the grant desk on its client's plan.
 async function reachable(supabase: Supabase, applicationId: number) {
@@ -68,24 +71,18 @@ export async function startStrategy(input: z.input<typeof applicationSchema>): P
   });
 }
 
-// "Build the strategy brief" (spec §10.2), after a yes in its dialog: a building brief and its first build_brief job. A brief waiting for
-// approval that went stale is rebuilt from strategy work, so the application moves back first (strategy_approval to strategy_in_progress, the
-// move the database allows for this). Refusals (carry 6): no decision yet ("Check eligibility before starting strategy work."), not in
-// strategy work, and the request's own codes in their words: GR050 (research not approved), GR051 (test research on a live grant), GR034,
-// GR006.
+// "Build the strategy brief" (spec §10.2), after a yes in its dialog: a building brief and its first build_brief job. Fix round 1 (T37-c, M-1):
+// a brief waiting at strategy_approval that is out of date, or was approved as Investigate further, is built again by the database itself,
+// which moves the application back to strategy work in the same transaction once every guard passed, so a refused request moves nothing.
+// Refusals (carry 6): no decision yet ("Check eligibility before starting strategy work."), not in strategy work or nothing to build again,
+// and the request's own codes in their words: GR050 (research not approved), GR051 (test research on a live grant), GR034, GR006.
 export async function requestBrief(input: z.input<typeof applicationSchema>): Promise<ActionResult<{ brief_id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(applicationSchema, input);
     const app = await reachable(supabase, data.application_id);
     if (app.eligibility_decision === null) throw fail(NO_DECISION);
-    if (app.stage === "strategy_approval") {
-      const { error } = await supabase.rpc("grant_application_stage_move", { p_application_id: app.id, p_to_stage: "strategy_in_progress", p_note: "Building the strategy brief again" });
-      if (error) throw dbFailure(error, "move the application back to strategy work");
-    } else if (app.stage !== "strategy_in_progress") {
-      throw fail(NOT_IN_STRATEGY);
-    }
     const { data: id, error } = await supabase.rpc("grant_brief_request", { p_application_id: app.id });
-    if (error?.code === "22023") throw fail(NOT_IN_STRATEGY);
+    if (error?.code === "22023") throw fail(app.stage === "strategy_approval" ? NOTHING_TO_REBUILD : NOT_IN_STRATEGY);
     if (error) throw dbFailure(error, "ask for the strategy brief"); // GR050, GR051, GR034, GR006
     refresh();
     return { ok: true, data: { brief_id: id! } };
@@ -105,8 +102,8 @@ const claimSchema = z.strictObject({
 });
 
 // "Add a statement": a staff claim on a ready brief, with what it rests on, held to its label by the database (private.grant_claim_valid).
-// A missing-evidence statement names what is missing in words. GR044 (a promise or odds) and GR031 (a number its rule or statement does not
-// write, carry 5) on the statement's field; sources that do not fit the label (23514) on the sources.
+// A missing-evidence statement names what is missing in words. GR044 (a promise or odds) and GR031 (a number its cited sources do not write,
+// carry 5; ruling T37-a) on the statement's field; sources that do not fit the label (23514) on the sources.
 export async function addClaim(input: z.input<typeof claimSchema>): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(claimSchema, input);
@@ -118,7 +115,7 @@ export async function addClaim(input: z.input<typeof claimSchema>): Promise<Acti
       p: { section: data.section, claim_type: data.claim_type, text: data.text, refs: data.refs, ...(data.claim_type === "missing_evidence" ? { needed_other: data.needed_other } : {}) },
     });
     if (error?.code === "GR044") throw invalid({ text: CODE_MESSAGES.GR044! });
-    if (error?.code === "GR031") throw invalid({ text: CODE_MESSAGES.GR031! });
+    if (error?.code === "GR031") throw invalid({ text: NOT_IN_SOURCES });
     if (error?.code === "23514") throw invalid({ refs: "What it rests on does not fit this label. A verified fact rests on a confirmed fact; an official requirement on the funder's statement; an analysis on another statement." });
     if (error?.code === "22023") throw fail("Statements are added to a ready brief, before it is approved.");
     if (error) throw dbFailure(error, "add the statement"); // CR020 in its own words

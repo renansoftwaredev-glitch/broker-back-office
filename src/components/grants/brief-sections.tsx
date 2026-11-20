@@ -57,6 +57,7 @@ function Comparables({ n, m, children }: { n: number; m: number; children: React
           </ol>
         </>
       )}
+      {n === 0 && <p className="max-w-[75ch] text-sm">Too few comparable award records (0 found).</p>}
       {n > 0 && n < 3 && (
         <p className="max-w-[75ch] text-sm">
           {n === 1 ? "1 comparable award record is listed." : `${n} comparable award records are listed.`} This counts the rows shown here; it is not a pattern.

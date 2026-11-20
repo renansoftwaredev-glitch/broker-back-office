@@ -1,13 +1,23 @@
--- Grant intelligence Phase 3 Task 37 (task-37-carries.md note 5; ruling T29-b N-3): numbers in staff claims. Each function re-created here
--- carries its full body from its last migration with only the change named in its comment, its security settings, revokes and grants.
---  * private.grant_claim_valid (from 20261115002910): a staff claim that cites a rule or a research statement writes no number or number word
---    that one of them does not write (the rule's text; the statement's quote, or its own words when it has none, as a pattern's). Reason
---    staff_numbers. Code's and the model's claims are unchanged (checkBrief holds them before the save), and so is a staff claim citing neither.
---  * public.grant_brief_claim_add (from 20261115002900): staff_numbers is refused with GR031's words, every other reason as before (23514).
+-- Grant intelligence Phase 3 Task 37 (task-37-carries.md note 5; ruling T29-b N-3; fix round 1, rulings T37-a and T37-c): numbers in staff
+-- claims, and a brief built again from strategy_approval. Each function re-created here carries its full body from its last migration with
+-- only the change named in its comment, its security settings, revokes and grants.
+--  * private.grant_claim_valid (from 20261115002910): a staff claim writes no number or number word that its cited sources do not write, read
+--    label by label as checkBrief (src/lib/grants/research/check-brief.ts) reads the model's claims: a verified fact from its cited facts,
+--    findings and award records; an official requirement from one cited rule, statement or section quote; an analysis or a missing item from
+--    every source it cites (an analysis on a pattern writes no number at all). Reason staff_numbers. Code's and the model's claims are unchanged
+--    (checkBrief holds them before the save).
+--  * public.grant_brief_claim_add (from 20261115002900): staff_numbers is refused with GR031, in words that fit every kind of source; every
+--    other reason as before (23514).
+--  * public.grant_brief_request (from 20261115002910): at strategy_approval, a brief that is out of date or was approved as Investigate further
+--    is built again, and the application moves back to strategy_in_progress in the same transaction, after every guard passed, so a refused
+--    request leaves the stage where it was.
 
 -- ---------------------------------------------------------------- the label rules
 
--- As 20261115002910; new (Task 37, carry 5): staff_numbers, checked last, once the claim fits its label. Otherwise as 2910: null when the claim
+-- As 20261115002910; new (Task 37, carry 5; fix round 1, T37-a): staff_numbers, checked last, once the claim fits its label, with the sources
+-- of each label as checkBrief reads them (the months and proper names checkBrief also holds a model's claim to stay its own). Each cited
+-- source's words: a fact's claim and quote, a finding's rule and explanation, a rule's text, a statement's words and quote, a claim's words, a
+-- section reference's quote, and an award record's recipient, state, fiscal year and amount in whole dollars. Otherwise as 2910: null when the claim
 -- fits its label, otherwise the reason (a code). p_claim is a claim row as jsonb (brief_id, claim_type, origin, computed, needed_*; id when
 -- stored); p_refs its references as rows (kind and the one target column, quote). Read as p_agency_id sees the research: a statement or a
 -- section counts only from research of the brief's grant that the agency approved (private.grant_profile_approved), a statement only as the
@@ -28,6 +38,7 @@ declare
   v_type text := p_claim ->> 'claim_type';
   v_awards bigint[];
   v_bad text;
+  v_numbers_ok boolean;
 begin
   select b.* into v_brief from public.grant_strategy_briefs b where b.id = (p_claim ->> 'brief_id')::bigint;
   if not found then
@@ -148,18 +159,40 @@ begin
   else
     return 'unknown_label';
   end if;
-  -- Task 37 (carry 5): a staff claim citing a rule or a research statement writes no number that none of them writes
-  if p_claim ->> 'origin' = 'staff'
-     and exists (select 1 from jsonb_array_elements(v_refs) r where r ->> 'kind' in ('requirement', 'profile_item'))
-     and exists (
-       select c.v from private.grant_numbers_of(coalesce(p_claim ->> 'text', '')) c (v)
-       except
-       select s.v from jsonb_array_elements(v_refs) r
-       left join public.grant_requirements q on r ->> 'kind' = 'requirement' and q.id = (r ->> 'requirement_id')::bigint
-       left join public.grant_profile_items i on r ->> 'kind' = 'profile_item' and i.id = (r ->> 'profile_item_id')::bigint
-       cross join lateral private.grant_numbers_of(private.grant_quote_clean(coalesce(q.requirement_text, i.quote, i.text, ''))) s (v)
-       where r ->> 'kind' in ('requirement', 'profile_item')) then
-    return 'staff_numbers';
+  -- Task 37 (carry 5; fix round 1, T37-a): a staff claim's numbers, from the cited sources its label reads (checkBrief's rule)
+  if p_claim ->> 'origin' = 'staff' then
+    with src as (
+      select r ->> 'kind' as kind, coalesce(c.claim_type, i.claim_type) as claim_type,
+             private.grant_quote_clean(concat_ws(' ', f.claim, f.quote, g.requirement_text, g.explanation, q.requirement_text, i.text, i.quote, c.text,
+               case when r ->> 'kind' = 'section' then r ->> 'quote' end, a.recipient_name, a.recipient_state, a.fiscal_year::text,
+               trim_scale(a.amount_obligated_cents / 100.0)::text)) as words
+      from jsonb_array_elements(v_refs) r
+      left join public.grant_facts f on r ->> 'kind' = 'fact' and f.id = (r ->> 'fact_id')::bigint
+      left join public.grant_eligibility_findings g on r ->> 'kind' = 'finding' and g.id = (r ->> 'finding_id')::bigint
+      left join public.grant_requirements q on r ->> 'kind' = 'requirement' and q.id = (r ->> 'requirement_id')::bigint
+      left join public.grant_profile_items i on r ->> 'kind' = 'profile_item' and i.id = (r ->> 'profile_item_id')::bigint
+      left join public.grant_brief_claims c on r ->> 'kind' = 'claim' and c.id = (r ->> 'ref_claim_id')::bigint
+      left join public.grant_awards a on r ->> 'kind' = 'award' and a.id = (r ->> 'award_id')::bigint
+    ), said as (
+      select n.v from private.grant_numbers_of(coalesce(p_claim ->> 'text', '')) n (v)
+    )
+    select case
+      -- a verified fact: from its facts, findings and award records, never from a rule
+      when v_type = 'verified_fact' then not exists (
+        select s.v from said s except
+        select x.v from src cross join lateral private.grant_numbers_of(src.words) x (v) where src.kind in ('fact', 'finding', 'award'))
+      -- an official requirement: one rule, official statement or section quote writes every number
+      when v_type = 'official_requirement' then not exists (select 1 from said) or exists (
+        select 1 from src
+        where (src.kind in ('requirement', 'section') or (src.kind = 'profile_item' and src.claim_type = 'official_requirement'))
+          and not exists (select s.v from said s except select x.v from private.grant_numbers_of(src.words) x (v)))
+      -- an analysis built on a pattern writes no number; any other analysis and a missing item, from every cited source
+      when v_type = 'reasonable_analysis' and exists (select 1 from src where src.claim_type = 'historical_pattern') then not exists (select 1 from said)
+      else not exists (select s.v from said s except select x.v from src cross join lateral private.grant_numbers_of(src.words) x (v))
+    end into v_numbers_ok;
+    if not v_numbers_ok then
+      return 'staff_numbers';
+    end if;
   end if;
   return null;
 end;
@@ -168,7 +201,8 @@ revoke execute on function private.grant_claim_valid(jsonb, jsonb, bigint) from 
 
 -- ---------------------------------------------------------------- the staff writer
 
--- As 20261115002900; new (Task 37, carry 5): GR031 for staff_numbers. Otherwise as 2900: a staff member's claim on a ready brief (spec §10.4),
+-- As 20261115002900; new (Task 37, carry 5; fix round 1, T37-a): GR031 for staff_numbers, in words that fit every kind of source the claim
+-- may cite. Otherwise as 2900: a staff member's claim on a ready brief (spec §10.4),
 -- with its references, held to its label by private.grant_claim_valid. p: section, claim_type, text, confidence, needed_fact_key,
 -- needed_doc_kind, needed_other and refs (each { kind, id, quote, char_start, char_end }; a claim reference names a claim of the same brief by
 -- its id). It goes last in its section; needs is set by its section (spec §10.1). Staff write no computed numbers, so no pattern. 42501 for a
@@ -226,7 +260,7 @@ begin
   v_bad := private.grant_claim_valid((select to_jsonb(c) from public.grant_brief_claims c where c.id = v_id),
              coalesce((select jsonb_agg(to_jsonb(r) order by r.id) from public.grant_brief_claim_refs r where r.claim_id = v_id), '[]'), v_agency);
   if v_bad = 'staff_numbers' then
-    raise exception 'These words were not found in the official document. Copy the sentence exactly as it is written.' using errcode = 'GR031';
+    raise exception 'This number is not in the sources you cited. Write each number as a cited source writes it.' using errcode = 'GR031';
   end if;
   if v_bad is not null then
     raise exception 'This statement''s sources do not fit its label (%).', v_bad using errcode = '23514';
@@ -238,3 +272,86 @@ end;
 $$;
 revoke execute on function public.grant_brief_claim_add(bigint, jsonb) from public, anon, service_role;
 grant execute on function public.grant_brief_claim_add(bigint, jsonb) to authenticated;
+
+-- ---------------------------------------------------------------- building a brief again
+
+-- As 20261115002910; new (fix round 1, rulings T37-c and M-1): at strategy_approval, when the application's newest built brief is out of date
+-- or was approved as Investigate further, the brief is built again: once every guard below has passed, the application moves back to
+-- strategy_in_progress with its event (written as grant_application_stage_move writes it) in this transaction, so a refused request leaves
+-- the stage where it was; the audit row says it moved back. A ready brief waiting for its decision, and one approved as Proceed or Decline,
+-- are not built again from there (22023). Otherwise as 2910: asks for a brief of an application (spec §10.2): a building brief on the grant's
+-- current research, and its first build_brief job. Any member who reaches the workspace. 42501 for an application the caller does not reach;
+-- 22023 for an archived workspace or an application not at strategy_in_progress; GR034 when the decision is INELIGIBLE; GR006 when the grant
+-- is Closed; GR050 when the agency has not approved the grant's current research; GR051 when a live grant's approved research is test data. A
+-- brief already building is returned as it is; a failed one is not, so asking again starts the next version. Audited. Returns the brief's id.
+create or replace function public.grant_brief_request(p_application_id bigint) returns bigint
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_app public.grant_applications;
+  v_grant public.grant_opportunities;
+  v_prof public.grant_funder_profiles;
+  v_agency bigint;
+  v_id bigint;
+  v_back boolean;
+  v_me uuid := (select auth.uid());
+begin
+  select a.* into v_app from public.grant_applications a
+  where a.id = p_application_id and a.workspace_id in (select private.grant_workspace_ids())
+  for update;
+  if not found then
+    raise exception 'application not found' using errcode = '42501';
+  end if;
+  if (select w.status from public.grant_workspaces w where w.id = v_app.workspace_id) <> 'active' then
+    raise exception 'This grant workspace is archived.' using errcode = '22023';
+  end if;
+  -- fix round 1 (T37-c, M-1): from strategy_approval only when the newest built brief is out of date or was approved as Investigate further
+  v_back := v_app.stage = 'strategy_approval' and exists (
+    select 1 from (select b.status, b.recommendation from public.grant_strategy_briefs b
+                   where b.application_id = v_app.id and b.status in ('ready', 'approved', 'stale') order by b.version desc limit 1) n
+    where n.status = 'stale' or (n.status = 'approved' and n.recommendation = 'investigate'));
+  if v_app.stage <> 'strategy_in_progress' and not v_back then
+    raise exception 'Start strategy work on this application before building its brief.' using errcode = '22023';
+  end if;
+  if v_app.eligibility_decision = 'ineligible' then
+    raise exception 'This customer is not eligible for this grant, so strategy work cannot start.' using errcode = 'GR034';
+  end if;
+  v_agency := (select c.agency_id from public.clients c where c.id = v_app.client_id);
+  if private.grant_opportunity_closed(v_app.opportunity_id, v_agency, now()) then
+    raise exception 'This grant is closed.' using errcode = 'GR006';
+  end if;
+  select o.* into v_grant from public.grant_opportunities o where o.id = v_app.opportunity_id;
+  select f.* into v_prof from public.grant_funder_profiles f
+  where f.opportunity_id = v_grant.id and f.status = 'ready' order by f.version desc, f.id desc limit 1;
+  if v_prof.id is null or not private.grant_profile_approved(v_prof.id, v_agency) then
+    raise exception 'Approve this grant''s funder research before building a strategy brief.' using errcode = 'GR050';
+  end if;
+  if v_grant.data_origin = 'live' and v_prof.data_origin <> 'live' then
+    raise exception 'This grant''s funder research is test data. Build briefs from live research only.' using errcode = 'GR051';
+  end if;
+
+  -- every guard passed: the move back to strategy work, with its event, in this same transaction (as grant_application_stage_move writes it)
+  if v_back then
+    update public.grant_applications a set stage = 'strategy_in_progress' where a.id = v_app.id;
+    insert into public.grant_application_events (client_id, workspace_id, application_id, actor, from_stage, to_stage, note)
+    values (v_app.client_id, v_app.workspace_id, v_app.id, v_me, 'strategy_approval', 'strategy_in_progress', 'Building the strategy brief again');
+  end if;
+
+  select b.id into v_id from public.grant_strategy_briefs b where b.application_id = v_app.id and b.status = 'building';
+  if v_id is not null then
+    return v_id;
+  end if;
+  insert into public.grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version, opportunity_hash, profile_id,
+                                            profile_inputs_hash, eligibility_check_id, test_data, requested_by)
+  values (v_app.client_id, v_app.workspace_id, v_app.id, v_grant.id,
+          coalesce((select max(b.version) from public.grant_strategy_briefs b where b.application_id = v_app.id), 0) + 1, v_grant.content_hash,
+          v_prof.id, v_prof.inputs_hash, v_app.latest_check_id, v_grant.data_origin <> 'live' or v_prof.data_origin <> 'live', v_me)
+  returning id into v_id;
+  perform private.grant_job_enqueue('build_brief', jsonb_build_object('brief_id', v_id, 'call', 0), v_app.client_id, 'brief:' || v_id || ':0', now());
+  perform private.audit(v_agency, v_app.client_id, 'grant_brief.request', 'grant_strategy_brief', v_id::text, null,
+    jsonb_build_object('application_id', v_app.id, 'opportunity_id', v_grant.id, 'profile_id', v_prof.id, 'moved_back', v_back), v_me);
+  return v_id;
+end;
+$$;
+revoke execute on function public.grant_brief_request(bigint) from public, anon, service_role;
+grant execute on function public.grant_brief_request(bigint) to authenticated;

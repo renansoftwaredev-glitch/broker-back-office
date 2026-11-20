@@ -66,13 +66,16 @@ async function said<T>(result: Promise<ActionResult<T>>, words: (data: T) => str
 }
 
 // "Start strategy research": the application moves into strategy work; with no research on the grant yet, funder research starts under the
-// same yes (`researched`: the grant already has research, so nothing is read and no AI is spent).
-export function StartStrategy({ applicationId, role, researched, primary }: { applicationId: number; role: "owner" | "admin" | "staff"; researched: boolean; primary: boolean }) {
+// same yes (`researched`: the grant already has research, ready or still building, so nothing is read and no AI is spent). Fix round 1 (I-4,
+// spec §15.1): owners and admins read the most the first research may cost (`reserveCents`, as Research this funder shows it); staff no figure.
+export function StartStrategy({ applicationId, role, researched, reserveCents, primary }: {
+  applicationId: number; role: "owner" | "admin" | "staff"; researched: boolean; reserveCents: number | null; primary: boolean;
+}) {
   return (
     <YesDialog name="Start strategy research" title="Start strategy research?" yes="Start" primary={primary}
         what={researched
           ? ["We move this application into strategy work. The funder research already exists, so nothing more is read now.", "Continue?"]
-          : ["We move this application into strategy work and start reading the funder's official documents and award records. Reading the documents uses AI.", spendWords(role, null)]}
+          : ["We move this application into strategy work and start reading the funder's official documents and award records. Reading the documents uses AI.", spendWords(role, reserveCents)]}
         run={() => said(startStrategy({ application_id: applicationId }), (d) => {
           if (!d.research) return "Strategy work started.";
           return d.research.ok ? `Strategy work started. ${startedWords(d.research.data)}` : `Strategy work started, but the research did not: ${d.research.error}`;
@@ -80,10 +83,11 @@ export function StartStrategy({ applicationId, role, researched, primary }: { ap
   );
 }
 
-// "Build the strategy brief": a building brief, built in the background; the requester is told when it is ready.
-export function RequestBrief({ applicationId, role, primary }: { applicationId: number; role: "owner" | "admin" | "staff"; primary: boolean }) {
+// "Build the strategy brief": a building brief, built in the background; the requester is told when it is ready. `again`: after Investigate
+// further, "Build the brief again" (fix round 1, T37-c).
+export function RequestBrief({ applicationId, role, again = false, primary }: { applicationId: number; role: "owner" | "admin" | "staff"; again?: boolean; primary: boolean }) {
   return (
-    <YesDialog name="Build the strategy brief" title="Build the strategy brief?" yes="Build the brief" primary={primary}
+    <YesDialog name={again ? "Build the brief again" : "Build the strategy brief"} title="Build the strategy brief?" yes="Build the brief" primary={primary}
         what={["We put the funder's rules next to the customer's verified facts, section by section. Building the brief uses AI.", spendWords(role, null)]}
         run={() => said(requestBrief({ application_id: applicationId }), () => "The brief is being built. This page shows it once it is ready, and you are told.")} />
   );

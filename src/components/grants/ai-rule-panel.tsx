@@ -38,8 +38,9 @@ export function AiRuleList({ rules, title, clientId, timeZone, may, replace }: L
         {rules.map((r) => (
           <li key={r.id} className="flex min-w-0 flex-col gap-1.5 border-b py-3 first:pt-0 last:border-b-0 last:pb-0">
             <div className="flex flex-wrap items-center gap-2">
-              <RuleChip rule={r.rule} />
-              {r.approvedAt && r.needsChecking && <span className="text-sm font-medium text-warning">{NEEDS_CHECKING}</span>}
+              {r.approvedAt && r.needsChecking
+                ? <span className="text-sm font-medium text-warning">Recorded as {RULE_WORDS[r.rule].label}. {NEEDS_CHECKING}</span>
+                : <RuleChip rule={r.rule} />}
               <span className="text-sm text-muted-foreground">
                 {r.level === "funder" ? `${r.funder ?? "The funder"}'s rule, for all its grants` : "Recorded by your agency for this grant"}
               </span>
@@ -98,7 +99,7 @@ export function AiRulePanel({ clientId, opportunityId, rules, documents, admin, 
       {rules.effective === "not_stated" ? (
         <p className="text-sm font-medium">{NOT_RECORDED}</p>
       ) : rules.stale ? (
-        <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-warning"><TermTip term={RULE_WORDS[rules.effective].label} tip={RULE_WORDS[rules.effective].tip} tone="warning" /> {NEEDS_CHECKING}. Check the funder&apos;s document, then record the rule again.</p>
+        <p className="text-sm font-medium text-warning">Recorded as {RULE_WORDS[rules.effective].label}. {NEEDS_CHECKING}. Check the funder&apos;s document, then record the rule again.</p>
       ) : (
         <p className="flex flex-wrap items-center gap-2 text-sm font-medium">In force for this grant: <RuleChip rule={rules.effective} /></p>
       )}

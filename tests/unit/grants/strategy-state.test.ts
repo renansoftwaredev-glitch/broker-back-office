@@ -1,0 +1,119 @@
+// Phase 3 Task 37 fix round 1 (task-37-review.md I-2, I-3, M-6, M-7; rulings T37-b, T37-c): the Strategy page's state as one pure function, and
+// the one definition of an open missing item that the guide's count, the "Missing items" list and the "Still open" list all read.
+import { describe, expect, it } from "vitest";
+import { openGapIds, type StrategyInput, strategyState } from "@/lib/grants/strategy-state";
+
+const TODAY = "2026-11-20";
+describe("openGapIds", () => {
+  const gaps = [
+    { id: 1, neededFactKey: "employees", neededDocKind: null },
+    { id: 2, neededFactKey: null, neededDocKind: "support_letter" },
+    { id: 3, neededFactKey: null, neededDocKind: null },
+    { id: 4, neededFactKey: "matching_funds", neededDocKind: null },
+    { id: 5, neededFactKey: null, neededDocKind: "project_budget" },
+  ];
+  const none = { usableKeys: new Set<string>(), documents: [], accepted: new Set<string>(), today: TODAY };
+  it("leaves every gap open with nothing fixed or accepted", () => {
+    expect(openGapIds(gaps, none)).toEqual([1, 2, 3, 4, 5]);
+  });
+  it("closes a gap fixed by a usable fact of its key", () => {
+    expect(openGapIds(gaps, { ...none, usableKeys: new Set(["employees"]) })).toEqual([2, 3, 4, 5]);
+  });
+  it("closes a gap fixed by a read document of its kind, and not by an unread or out-of-date one", () => {
+    const documents = [
+      { kind: "support_letter", text_status: "read", valid_until: null },
+      { kind: "project_budget", text_status: "read", valid_until: "2026-11-19" }, // past its last day
+      { kind: "project_budget", text_status: "pending", valid_until: null },
+    ];
+    expect(openGapIds(gaps, { ...none, documents })).toEqual([1, 3, 4, 5]);
+  });
+  it("closes a gap the client accepted with a note (evidence:<id>)", () => {
+    expect(openGapIds(gaps, { ...none, accepted: new Set(["evidence:3", "objectives"]) })).toEqual([1, 2, 4, 5]);
+  });
+});
+
+const ready: StrategyInput = {
+  stage: "strategy_in_progress", decision: "needs_verification", ended: false, archived: false, closed: false, profileState: "approved", admin: false,
+  brief: { status: "ready", recommendation: null, cap: "investigate", testData: false, professionalReview: null },
+  pending: null, gaps: [{ id: 7, text: "Ask for a letter of support." }, { id: 8, text: "Confirm the payroll count." }], openGapIds: [8],
+  confirmed: new Set(), points: ["cost_share"], professional: "none",
+};
+const state = (o: Partial<StrategyInput> = {}) => strategyState({ ...ready, ...o });
+const brief = (o: Partial<NonNullable<StrategyInput["brief"]>>) => ({ ...ready.brief!, ...o });
+
+describe("strategyState: the one primary action of each state", () => {
+  it("starts strategy work before it has started, only with a decision and an open grant", () => {
+    expect(state({ stage: "client_information_needed", brief: null }).primary).toBe("start");
+    expect(state({ stage: "eligibility_review", brief: null, decision: null }).primary).toBeNull();
+    expect(state({ stage: "eligibility_review", brief: null, closed: true }).primary).toBeNull();
+  });
+  it("offers nothing on an INELIGIBLE, ended or archived application", () => {
+    for (const o of [{ decision: "ineligible" as const }, { ended: true }, { archived: true }]) {
+      expect(state(o).open).toBe(false);
+      expect(state(o).primary).toBeNull();
+    }
+  });
+  it("builds the brief in strategy work once the research is approved, and waits while one builds", () => {
+    expect(state({ brief: null }).primary).toBe("build");
+    expect(state({ brief: null, profileState: "ready" }).primary).toBeNull();
+    expect(state({ brief: null, pending: "building" }).primary).toBeNull();
+    expect(state({ brief: null, pending: "failed" }).primary).toBe("build");
+  });
+  it("submits a ready brief, and only an owner or admin approves one waiting for approval", () => {
+    expect(state().primary).toBe("submit");
+    expect(state({ stage: "strategy_approval" }).primary).toBeNull();
+    expect(state({ stage: "strategy_approval", admin: true }).primary).toBe("approve");
+  });
+  it("builds a stale brief again", () => {
+    expect(state({ stage: "strategy_approval", brief: brief({ status: "stale" }) }).primary).toBe("build");
+  });
+  it("T37-c: builds again after Investigate further, never after Proceed or Decline, and only on approved research", () => {
+    const approved = (rec: "proceed" | "investigate" | "decline", o: Partial<StrategyInput> = {}) =>
+      state({ stage: "strategy_approval", brief: brief({ status: "approved", recommendation: rec }), ...o }).primary;
+    expect(approved("investigate")).toBe("rebuild");
+    expect(approved("investigate", { profileState: "ready" })).toBeNull();
+    expect(approved("investigate", { closed: true })).toBeNull();
+    expect(approved("proceed")).toBeNull();
+    expect(approved("decline")).toBeNull();
+  });
+  it("M-6: research still building counts as research, so it is never started again", () => {
+    expect(state({ profileState: "building" }).researched).toBe(true);
+    expect(state({ profileState: "ready" }).researched).toBe(true);
+    expect(state({ profileState: "none" }).researched).toBe(false);
+  });
+});
+
+describe("strategyState: the approval form's choices (carry 7)", () => {
+  it("offers at most the cap, and says why the rest is not offered", () => {
+    const s = state({ brief: brief({ cap: "investigate" }) });
+    expect(s.allowed).toEqual(["investigate", "decline"]);
+    expect(s.notOffered).toEqual([{ recommendation: "proceed", why: "the most this brief allows is Investigate further." }]);
+  });
+  it("never offers Proceed on test data", () => {
+    const s = state({ brief: brief({ cap: "proceed", testData: true }) });
+    expect(s.allowed).toEqual(["investigate", "decline"]);
+    expect(s.notOffered).toEqual([{ recommendation: "proceed", why: "this brief is built from test data." }]);
+  });
+  it("offers only Decline on a closed grant", () => {
+    const s = state({ closed: true, brief: brief({ cap: "proceed" }) });
+    expect(s.allowed).toEqual(["decline"]);
+    expect(s.notOffered.map((n) => n.why)).toEqual(["the grant is closed.", "the grant is closed."]);
+  });
+});
+
+describe("strategyState: what is still open, and the waived review", () => {
+  it("T37-b: lists the open gaps by id, then the confirmations and the review still missing", () => {
+    expect(state().openItems).toEqual([
+      "Confirm the payroll count.", "The client's confirmation of the objectives", "The client's confirmation of the budget",
+      "A grant professional's review of the points listed",
+    ]);
+    expect(state({ openGapIds: [], confirmed: new Set(["objectives", "budget"]), professional: "waived" }).openItems).toEqual([]);
+    expect(state({ points: [] }).openItems).not.toContain("A grant professional's review of the points listed");
+  });
+  it("is waived when the approval recorded a waiver, or before approval when a waiver covers every point", () => {
+    expect(state({ brief: brief({ professionalReview: "waived" }) }).waived).toBe(true);
+    expect(state({ professional: "waived" }).waived).toBe(true);
+    expect(state({ professional: "waived", brief: brief({ professionalReview: "recorded" }) }).waived).toBe(false);
+    expect(state({ professional: "reviewed" }).waived).toBe(false);
+  });
+});

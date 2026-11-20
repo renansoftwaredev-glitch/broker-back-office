@@ -7,17 +7,15 @@ import { FormError, SelectField, TextAreaField, TextField } from "@/components/t
 import { Button } from "@/components/ui/button";
 import { stopEnterSubmit, useSubmit } from "@/components/use-submit";
 import { addClaim, removeClaim } from "@/lib/actions/grant-briefs";
-import type { RefKind } from "@/lib/grants/research/claims";
+import { CLAIM_LABELS, type RefKind } from "@/lib/grants/research/claims";
 
 type Option = { kind: RefKind; id: number; text: string };
-const LABELS = [
-  ["verified_fact", "Verified fact"], ["official_requirement", "Official requirement"], ["reasonable_analysis", "Analysis, not a published rule"],
-  ["missing_evidence", "Missing evidence"],
-] as const;
+// staff write no pattern: only code computes one
+const LABELS = ["verified_fact", "official_requirement", "reasonable_analysis", "missing_evidence"] as const;
 
 // "Add a statement" (spec §10.4): staff add a statement to a ready brief, with its section, its label and what it rests on (up to 10: the
 // funder's statements, the customer's confirmed facts, the brief's own statements). The database holds it to its label and to the numbers
-// of the rule or statement it cites (GR031), and refuses a promise or odds (GR044); each refusal shows on its field. A missing-evidence
+// its cited sources write, label by label as checkBrief (GR031), and refuses a promise or odds (GR044); each refusal shows on its field. A missing-evidence
 // statement says what is missing. Only code writes a pattern, so that label is not offered.
 export function ClaimForm({ briefId, sections, groups }: {
   briefId: number;
@@ -54,10 +52,10 @@ export function ClaimForm({ briefId, sections, groups }: {
       </SelectField>
       <SelectField label="Label" id={`${id}-label`} value={label} onChange={(event) => setLabel(event.target.value)} error={fieldErrors.claim_type}
         hint="A verified fact rests on a confirmed fact; an official requirement on the funder's statement; an analysis on another statement.">
-        {LABELS.map(([value, words]) => <option key={value} value={value}>{words}</option>)}
+        {LABELS.map((value) => <option key={value} value={value}>{CLAIM_LABELS[value]}</option>)}
       </SelectField>
       <TextAreaField label="Statement (required)" id={`${id}-text`} maxLength={600} error={fieldErrors.text}
-        hint="Plain words. Write a number only as the rule or statement it rests on writes it. No promise of an award." />
+        hint="Plain words. Write a number only as a source you tick writes it. No promise of an award." />
       {label === "missing_evidence" && <TextField label="What is missing (required)" id={`${id}-needed`} maxLength={300} error={fieldErrors.needed_other} />}
       <fieldset className="flex min-w-0 flex-col gap-2" aria-describedby={fieldErrors.refs ? `${id}-refs-error` : undefined}>
         <legend className="text-sm font-medium">What it rests on (up to 10)</legend>

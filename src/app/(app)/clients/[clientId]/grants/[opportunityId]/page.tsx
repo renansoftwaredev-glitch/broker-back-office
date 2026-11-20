@@ -20,6 +20,7 @@ import { loadGrant, loadGrantAiRule, loadResearchApproval, loadWorkspaceNames } 
 import { queueDetailFetch } from "@/lib/grants/detail-fetch";
 import { awardWords, deadlineSourceWords, detailDue, httpsUrl, INSTRUMENT_WORDS, type Instrument, originWords, plainText, requirementState, sourceName, sourceText } from "@/lib/grants/search";
 import { effectiveDeadline, grantStatus, type StatusInput } from "@/lib/grants/status";
+import { NEEDS_CHECKING } from "@/components/grants/ai-rule-panel";
 import { RULE_WORDS } from "@/lib/grants/research/ai-rule";
 import { dateWords } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -165,8 +166,11 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
         />
         {/* Phase 3 Task 16 (spec §15.10): the strictest AI rule in force for this agency's work on the grant; Funder research records it */}
         <p className="text-sm">
-          Rule on AI-written text: {RULE_WORDS[aiRule].label}
-          {aiRule === "not_stated" && <span className="text-muted-foreground"> (record it on Funder research before any section is drafted)</span>}
+          Rule on AI-written text:{" "}
+          {aiRule.stale && aiRule.effective !== "not_stated"
+            ? <span className="font-medium text-warning">Recorded as {RULE_WORDS[aiRule.effective].label}. {NEEDS_CHECKING}. Check it on Funder research.</span>
+            : RULE_WORDS[aiRule.effective].label}
+          {aiRule.effective === "not_stated" && <span className="text-muted-foreground"> (record it on Funder research before any section is drafted)</span>}
         </p>
         {/* Phase 3 Task 26 (spec §15.2): the agency's approval of the grant's current funder research; Task 28c (M-10): none yet, when none */}
         <p className="text-sm">

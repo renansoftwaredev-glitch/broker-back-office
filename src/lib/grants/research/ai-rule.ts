@@ -28,3 +28,13 @@ export const SCOPE_WORDS: Readonly<Record<DraftingScope, string>> = {
 };
 /** A link-only document stores no text, so only a rule that limits AI can be recorded from it (GR048, ruling T15-e). */
 export const LINK_ONLY_RULES: readonly AiUseRule[] = ["prohibited", "no_substantial_ai"];
+
+/**
+ * Task 37 (carry 3): whether a recorded rule needs checking, as public.grant_ai_drafting_scope (20261115003210) reads a rule's freshness. A
+ * strict rule only limits, so it never does. One that opens drafting does once its source stopped holding it (`sourceChangedAt` set), its
+ * cited item's licence term ended before `today` ("YYYY-MM-DD"), or the item cannot be read (null: it fails closed, as the gate).
+ */
+export function ruleNeedsChecking(rule: AiUseRule, sourceChangedAt: string | null, item: { licence_expires_on: string | null } | null, today: string): boolean {
+  if (scopeOf(rule) !== "full_drafting") return false;
+  return sourceChangedAt !== null || item === null || (item.licence_expires_on !== null && item.licence_expires_on < today);
+}

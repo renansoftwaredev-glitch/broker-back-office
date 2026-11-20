@@ -3,7 +3,7 @@ import { cache } from "react";
 import { AppLink } from "@/components/app-link";
 import { Collapsible } from "@/components/collapsible";
 import { Section } from "@/components/contact-sections";
-import { AiLimitNotice, aiLimitWords } from "@/components/grants/ai-limit-notice";
+import { AiLimitNotice, aiLimitWords, reserveCents } from "@/components/grants/ai-limit-notice";
 import { NEEDS_CHECKING, RuleChip } from "@/components/grants/ai-rule-panel";
 import { AssessmentsRow } from "@/components/grants/assessments-row";
 import { BriefApproveForm, type Recommendation } from "@/components/grants/brief-approve-form";
@@ -11,20 +11,22 @@ import { BriefSections } from "@/components/grants/brief-sections";
 import { GuideSteps, NOT_REVIEWED } from "@/components/grants/guide-steps";
 import { SignoffForm } from "@/components/grants/signoff-form";
 import { RequestBrief, StartStrategy, SubmitBrief } from "@/components/grants/strategy-actions";
-import { Termed, TermTip } from "@/components/grants/term-tip";
+import { Termed } from "@/components/grants/term-tip";
 import { TestDataNote } from "@/components/grants/test-data-note";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
 import { CODE_MESSAGES } from "@/lib/actions/common";
-import { canManageBilling, getAgencyRole, getClient, getMemberRoles, parseId } from "@/lib/data/load";
+import { canManageBilling, getAgencyRole, getClient, getMemberRoles, parseId, row } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { dayIn, humanize } from "@/lib/format";
 import { getWorkspace, loadAssessment, loadGuideSnapshot, loadStrategyPage, professionalOf } from "@/lib/grants/data";
 import { guideFor } from "@/lib/grants/guide/steps";
-import { clientQuestions, RECOMMENDATION_WORDS, TERM_TOOLTIPS } from "@/lib/grants/guide/words";
+import { clientQuestions, TERM_TOOLTIPS } from "@/lib/grants/guide/words";
+import { loadResearchProgress } from "@/lib/grants/progress";
 import { RULE_WORDS, SCOPE_WORDS, scopeOf } from "@/lib/grants/research/ai-rule";
 import { plainText, sourceName } from "@/lib/grants/search";
 import { ENDED_STAGES } from "@/lib/grants/status";
+import { strategyState } from "@/lib/grants/strategy-state";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -39,7 +41,6 @@ export async function generateMetadata({ params }: PageProps<"/clients/[clientId
 
 // Fixed words (spec §10.3, §13.3, §16.2; global constraints)
 const SUBMISSION = "The client reviews, signs and submits. We never submit or certify for them.";
-const RANK: readonly Recommendation[] = ["decline", "investigate", "proceed"];
 const ENDED = new Set<string>(ENDED_STAGES);
 const reasonWords = (reason: string) => reason.replace(/\.$/, "").replace(/^./, (c) => c.toLowerCase());
 const FAILED: Readonly<Record<string, string>> = {
@@ -48,9 +49,20 @@ const FAILED: Readonly<Record<string, string>> = {
   job_failed: "The brief could not be built. Build it again.",
 };
 
+// Fix round 1 (task-37-review.md I-4; spec §15.1): before a grant has any research, the most its first research may cost, for owners and
+// admins, as Research this funder reads it (loadResearchProgress), in whole cents; null when it cannot be worked out.
+async function startReserve(clientId: number, opportunityId: number): Promise<number | null> {
+  const grant = row(await (await createServerSupabase()).from("grant_opportunities").select("id, owner_agency_id, official_url, additional_info_url, attachments")
+    .eq("id", opportunityId).maybeSingle(), "load the grant");
+  if (!grant) return null;
+  const { reserveMicrocents } = await loadResearchProgress(clientId, grant, { complete: false, figure: true, analysed: false });
+  return reserveMicrocents === null ? null : reserveCents(reserveMicrocents);
+}
+
 // The Strategy page of one application (spec §10, §13, §15.3, §16.1; Task 37): what to do next, the three assessments, the strategy brief's
 // twelve sections with their labels and sources, the client's confirmations and the professional review, and the decision. One primary
-// action per state: Start strategy research, Build the strategy brief, Submit for approval, or Approve (owners and admins). A stale brief
+// action per state (strategyState): Start strategy research, Build the strategy brief, Submit for approval, Approve (owners and admins), or,
+// after Investigate further, Build the brief again (fix round 1, T37-c). A stale brief
 // keeps its words and loses its standing: it says why, and cannot be approved. Test data says so (F4). Funding clients only (404 otherwise),
 // the locked page without the grant desk; an application the caller does not reach is the house 404.
 export default async function StrategyPage({ params }: PageProps<"/clients/[clientId]/grants/applications/[applicationId]/strategy">) {
@@ -76,41 +88,29 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
   const here = `${appHref}/strategy`;
   const withdraw = `${appHref}#application-actions`;
 
-  // the state, and its one primary action
+  // the state: its one primary action, the approval choices and what is still open (strategyState, pure and tested); a missing item is open by
+  // the snapshot's one definition (openGapIds, ruling T37-b), the same the guide counts
   const ended = ENDED.has(app.stage) ? `This application has ended: ${humanize(app.stage)}.` : null;
-  const open = ended === null && !workspace.archived && app.eligibility_decision !== "ineligible";
-  const researched = snapshot.profileState === "ready" || snapshot.profileState === "approved";
   const building = pending?.status === "building";
   const failed = pending?.status === "failed" ? pending : null;
   const status = brief?.status ?? null;
-  const primary =
-    !open ? null
-      : app.stage === "eligibility_review" || app.stage === "client_information_needed" ? (app.eligibility_decision !== null && !snapshot.closed ? "start" : null)
-      : building ? null
-      : status === "ready" ? (app.stage === "strategy_in_progress" ? "submit" : admin ? "approve" : null)
-      : (status === "stale" || (app.stage === "strategy_in_progress" && status !== "approved")) && snapshot.profileState === "approved" && !snapshot.closed ? "build"
-      : null;
-
-  // the approval form offers only what this brief allows (carry 7)
-  const cap = (brief?.recommendation_cap ?? "decline") as Recommendation;
-  const why = (rec: Recommendation) => snapshot.closed && rec !== "decline" ? "the grant is closed."
-    : rec === "proceed" && brief?.test_data ? "this brief is built from test data."
-    : RANK.indexOf(rec) > RANK.indexOf(cap) ? `the most this brief allows is ${RECOMMENDATION_WORDS[cap].label}.` : null;
-  const choices = [...RANK].reverse();
-  const allowed = choices.filter((rec) => why(rec) === null);
-
-  // the sign-offs of this build of the brief
   const points = snapshot.professionalPoints;
   const professional = professionalOf(signoffs, points.map((p) => p.key));
   const latest = (step: string) => signoffs.find((s) => s.step_key === step && s.kind === "client_confirmed") ?? null;
   const gaps = claims.filter((c) => c.claimType === "missing_evidence" && !c.removed);
-  const waived = brief?.professional_review === "waived" || (brief?.professional_review == null && professional === "waived");
-  const openItems = [
-    ...gaps.filter((c) => !latest(`evidence:${c.id}`)).map((c) => c.text),
-    ...(!latest("objectives") ? ["The client's confirmation of the objectives"] : []),
-    ...(!latest("budget") ? ["The client's confirmation of the budget"] : []),
-    ...(points.length > 0 && professional === "none" ? ["A grant professional's review of the points listed"] : []),
-  ];
+  const openGaps = new Set(snapshot.openGapIds);
+  const state = strategyState({
+    stage: app.stage, decision: snapshot.decision, ended: ended !== null, archived: workspace.archived, closed: snapshot.closed, profileState: snapshot.profileState, admin,
+    brief: brief && {
+      status: brief.status, recommendation: brief.recommendation as Recommendation | null, cap: brief.recommendation_cap as Recommendation | null, testData: brief.test_data,
+      professionalReview: brief.professional_review,
+    },
+    pending: pending ? (pending.status as "building" | "failed") : null,
+    gaps: gaps.map((c) => ({ id: c.id, text: c.text })), openGapIds: snapshot.openGapIds,
+    confirmed: new Set(signoffs.filter((s) => s.kind === "client_confirmed").map((s) => s.step_key)), points: points.map((p) => p.key), professional,
+  });
+  const { open, primary, waived, openItems } = state;
+  const reserve = primary === "start" && !state.researched && role !== "staff" ? await startReserve(client.id, r.id) : null;
   const questions = clientQuestions(snapshot.missingFactKeys, claims.filter((c) => c.needs === "ask_client" && !c.removed).map((c) => c.text));
   const signable = open && (status === "ready" || status === "approved");
   const rule = page.aiRule;
@@ -123,8 +123,8 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
         intro="Puts the funder's rules next to the customer's verified facts, so you can decide whether this application is worth the work."
         meta={[workspace.company, plainText(r.funder_name), `Stage: ${humanize(app.stage)}`].filter(Boolean).join(" · ")}
         actions={
-          primary === "start" ? <StartStrategy applicationId={app.id} role={role} researched={researched} primary />
-            : primary === "build" ? <RequestBrief applicationId={app.id} role={role} primary />
+          primary === "start" ? <StartStrategy applicationId={app.id} role={role} researched={state.researched} reserveCents={reserve} primary />
+            : primary === "build" || primary === "rebuild" ? <RequestBrief applicationId={app.id} role={role} again={primary === "rebuild"} primary />
             : primary === "submit" && brief ? <SubmitBrief briefId={brief.id} />
             : undefined
         }
@@ -171,7 +171,7 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
               Submitted for approval{brief!.submitted_at ? ` on ${day(brief!.submitted_at)}` : ""}. The owners and admins are told it waits for them.
             </p>
             {open && admin ? (
-              <BriefApproveForm briefId={brief!.id} allowed={allowed} notOffered={choices.flatMap((rec) => { const w = why(rec); return w ? [{ recommendation: rec, why: w }] : []; })} />
+              <BriefApproveForm briefId={brief!.id} allowed={state.allowed} notOffered={state.notOffered} />
             ) : (
               <p className="text-sm text-muted-foreground">An owner or admin approves it, choosing whether the work goes ahead.</p>
             )}
@@ -190,7 +190,7 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
                 <p className="font-medium">Still open</p>
                 <ul aria-label="Still open" className="flex list-disc flex-col gap-0.5 pl-5">{openItems.map((t) => <li key={t} className="[overflow-wrap:anywhere]">{t}</li>)}</ul>
               </>
-            ) : <p>Nothing listed is still open. Build the brief again to check the rest.</p>)}
+            ) : <p>Nothing listed is still open.{primary === "rebuild" && " Build the brief again to check the rest."}</p>)}
             {brief.recommendation === "decline" && open && (
               <p>The work stops here. <AppLink href={withdraw}>Withdraw</AppLink> the application and tell the client.</p>
             )}
@@ -200,7 +200,7 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
         <p className="flex flex-wrap items-center gap-2 text-sm">
           Rule on AI-written text:{" "}
           {rule.effective !== "not_stated" && rule.stale
-            ? <><TermTip term={RULE_WORDS[rule.effective].label} tip={RULE_WORDS[rule.effective].tip} tone="warning" /> <span className="font-medium text-warning">{NEEDS_CHECKING}.</span></>
+            ? <span className="font-medium text-warning">Recorded as {RULE_WORDS[rule.effective].label}. {NEEDS_CHECKING}.</span>
             : <RuleChip rule={rule.effective} />}
           <span className="text-muted-foreground">{SCOPE_WORDS[scopeOf(rule.stale ? "not_stated" : rule.effective)]}</span>
         </p>
@@ -244,6 +244,7 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
                     <li key={c.id} className="flex min-w-0 flex-col gap-1 border-b py-2 last:border-b-0">
                       <p className="text-sm [overflow-wrap:anywhere]"><Termed text={c.text} terms={TERM_TOOLTIPS} /></p>
                       {s ? <p className="text-sm text-muted-foreground">Accepted by {s.person_name} ({s.person_role}), {day(s.recorded_at)}: {s.note}</p>
+                        : !openGaps.has(c.id) ? <p className="text-sm text-muted-foreground">Fixed: what it asks for is now on file.</p>
                         : signable && <Collapsible title="Record that the client accepts it" label={`Accept: ${c.text}`} flat>
                           <SignoffForm applicationId={app.id} stepKey={`evidence:${c.id}`} name={`Accept: ${c.text}`} />
                         </Collapsible>}

@@ -40,7 +40,7 @@ const PACKAGE_TIP = "How much of what this application needs is in hand. Time le
 const NOT_PREDICTION = "This is not a prediction of the funder's decision.";
 const SUBMISSION = "The client reviews, signs and submits. We never submit or certify for them.";
 const GR044 = "Remove the promise or the odds. We never promise an award or state a chance of winning.";
-const GR031 = "These words were not found in the official document. Copy the sentence exactly as it is written.";
+const NOT_IN_SOURCES = "This number is not in the sources you cited. Write each number as a cited source writes it."; // GR031, fix round 1 (T37-a)
 const POINTS = ["The grant requires cost share or a match.", "This is a federal award, so the federal grant rules (2 CFR 200) apply."];
 const SECTIONS = [
   "Why the client is eligible", "How closely the project fits the funder's mission", "What the evaluation criteria actually require",
@@ -55,6 +55,7 @@ let grantId = 0;
 let cedarApp = 0; // W1, on the grant, NEEDS VERIFICATION, at strategy_in_progress
 let ineligibleApp = 0; // W1, on the other grant, INELIGIBLE
 let birchApp = 0; // W2, on the grant, at strategy_approval
+let unresearchedApp = 0; // W2, on the other grant (no research yet), NEEDS VERIFICATION, before strategy work
 
 async function open(page: Page, path: string) {
   await page.goto(path);
@@ -313,14 +314,19 @@ test.describe.serial("grant strategy", () => {
         insert into grant_brief_claim_refs (client_id, workspace_id, brief_id, claim_id, kind, award_id)
         select ${clientId}, v_birch, v_brief, c.id, 'award', a.id from grant_brief_claims c join grant_awards a on a.source_id = 'e2e-strategy-aw-' || c.position
         where c.brief_id = v_brief;
+
+        -- Birch on the other grant, which has no research yet: NEEDS VERIFICATION, so strategy work can start (fix round 1, I-4)
+        insert into grant_applications (client_id, workspace_id, opportunity_id, stage) values (${clientId}, v_birch, v_other, 'eligibility_review') returning id into v_app;
+        perform ${on(check("needs_verification", []), "v_app", "v_other")};
       end $$`);
     // no job of this client runs in this spec (nothing here is built by the worker)
     superuser(`delete from public.grant_jobs where client_id = ${clientId}`);
     const apps = localQuery<{ id: number; title: string; company: string }>(`select a.id, o.title, k.name as company from grant_applications a join grant_opportunities o on o.id = a.opportunity_id
       join grant_workspaces w on w.id = a.workspace_id join companies k on k.id = w.company_id where a.client_id = ${clientId}`);
     cedarApp = apps.find((a) => a.title === GRANT && a.company.startsWith("Cedar"))!.id;
-    ineligibleApp = apps.find((a) => a.title === OTHER)!.id;
-    birchApp = apps.find((a) => a.company.startsWith("Birch"))!.id;
+    ineligibleApp = apps.find((a) => a.title === OTHER && a.company.startsWith("Cedar"))!.id;
+    birchApp = apps.find((a) => a.title === GRANT && a.company.startsWith("Birch"))!.id;
+    unresearchedApp = apps.find((a) => a.title === OTHER && a.company.startsWith("Birch"))!.id;
   });
   test.afterAll(async () => {
     await removeAll();
@@ -416,6 +422,7 @@ test.describe.serial("grant strategy", () => {
     await expect(page.getByRole("main")).toContainText(SUBMISSION);
     // carry 3: the AI rule whose source changed is never shown as in force
     await expect(page.getByRole("main")).toContainText("Needs checking: its source document changed");
+    await expect(page.getByRole("main")).toContainText("Recorded as Allowed"); // M-3: never a bare label chip
     // carry 4: the terms of art carry their tooltips
     await expect(page.getByRole("button", { name: "Assistance Listing" }).first()).toHaveAccessibleDescription(/federal catalogue number/);
     await expect(page.getByRole("button", { name: "Submit for approval" })).toBeVisible(); // the one primary action
@@ -438,7 +445,7 @@ test.describe.serial("grant strategy", () => {
     await add("Analysis, not a published rule", "With this ceiling the award is guaranteed.");
     await expect(form).toContainText(GR044);
     await add("Official requirement", "Awards go up to $500,000 for each small business.");
-    await expect(form).toContainText(GR031);
+    await expect(form).toContainText(NOT_IN_SOURCES);
     await add("Analysis, not a published rule", "The narrative should open with the ceiling the funder states.");
     await expect(claim(page, "The narrative should open with the ceiling the funder states.")).toContainText("Added by your agency");
   });
@@ -514,6 +521,22 @@ test.describe.serial("grant strategy", () => {
     await expect(status).toContainText("Investigate further");
     await expect(status).toContainText(EMPLOYEES); // the open item
     await expect(admin.getByRole("form", { name: "Approve the brief" })).toHaveCount(0);
+    // T37-c: once nothing is open, Investigate further leads on: the brief is built again from here, after a yes
+    const accept = admin.getByRole("list", { name: "Missing items" }).getByRole("listitem").filter({ hasText: EMPLOYEES });
+    await accept.locator("summary").click();
+    const acceptForm = admin.getByRole("form", { name: `Accept: ${EMPLOYEES}` });
+    await acceptForm.getByLabel("Who confirmed it").fill("Cora Synthetic");
+    await acceptForm.getByLabel("Their role").fill("Owner of the business");
+    await acceptForm.getByLabel("How it was confirmed (required)").fill("The owner will send the payroll count with the application.");
+    await acceptForm.getByRole("button", { name: "Record it" }).click();
+    await expect(status).toContainText("Nothing listed is still open.");
+    await expect(status).not.toContainText(EMPLOYEES);
+    await admin.getByRole("button", { name: "Build the brief again" }).click();
+    await admin.getByRole("dialog", { name: "Build the strategy brief?" }).getByRole("button", { name: "Build the brief" }).click();
+    await expect(admin.getByRole("status").filter({ hasText: "The brief is being built" })).toBeVisible();
+    expect(one<{ stage: string }>(`select stage from grant_applications where id = ${cedarApp}`).stage).toBe("strategy_in_progress");
+    expect(one<{ n: number }>(`select count(*)::int as n from grant_strategy_briefs where application_id = ${cedarApp} and status = 'building'`).n).toBe(1);
+    superuser(`delete from public.grant_jobs where client_id = ${clientId}`);
   });
 
   test("an admin approving a second brief as Decline sees Declined with Withdraw offered; under two comparables the line counts rows", async ({ page }) => {
@@ -532,9 +555,9 @@ test.describe.serial("grant strategy", () => {
   });
 
   test("a stale brief says why, offers no Approve, and Build the strategy brief asks for a yes before it starts", async ({ page }) => {
-    superuser(`select public.grant_briefs_mark_stale(array(select id from public.grant_strategy_briefs where application_id = ${cedarApp}), 'The customer''s facts changed.')`);
+    superuser(`select public.grant_briefs_mark_stale(array(select id from public.grant_strategy_briefs where application_id = ${birchApp}), 'The customer''s facts changed.')`);
     await loginWithMfa(page, owner);
-    await open(page, strategy(cedarApp));
+    await open(page, strategy(birchApp));
     await expect(page.getByRole("main")).toContainText("This brief is out of date: the customer's facts changed. Build it again.");
     await expect(page.getByRole("button", { name: "Approve" })).toHaveCount(0);
     await page.getByRole("button", { name: "Build the strategy brief" }).click();
@@ -542,10 +565,28 @@ test.describe.serial("grant strategy", () => {
     await expect(dialog).toContainText("AI allowance");
     await dialog.getByRole("button", { name: "Build the brief" }).click();
     await expect(page.getByRole("status").filter({ hasText: "The brief is being built" })).toBeVisible();
-    expect(one<{ n: number }>(`select count(*)::int as n from grant_strategy_briefs where application_id = ${cedarApp} and status = 'building'`).n).toBe(1);
-    expect(one<{ stage: string }>(`select stage from grant_applications where id = ${cedarApp}`).stage).toBe("strategy_in_progress");
+    expect(one<{ n: number }>(`select count(*)::int as n from grant_strategy_briefs where application_id = ${birchApp} and status = 'building'`).n).toBe(1);
+    expect(one<{ stage: string }>(`select stage from grant_applications where id = ${birchApp}`).stage).toBe("strategy_in_progress");
     superuser(`delete from public.grant_jobs where client_id = ${clientId}`);
     await axe(page);
+  });
+
+  test("I-4: Start strategy research shows owners and admins the most the first research may cost; staff are not shown a figure", async ({ browser, page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, strategy(unresearchedApp));
+    await page.getByRole("button", { name: "Start strategy research" }).click();
+    const dialog = page.getByRole("dialog", { name: "Start strategy research?" });
+    await expect(dialog).toContainText(/Up to \$[\d,.]+ to read the documents|Nothing new to read in the documents as we last stored them/);
+    await expect(dialog).not.toContainText("This will use part of this month's AI allowance");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    const staff = await signIn(browser, s1);
+    await open(staff, strategy(unresearchedApp));
+    await staff.getByRole("button", { name: "Start strategy research" }).click();
+    const asked = staff.getByRole("dialog", { name: "Start strategy research?" });
+    await expect(asked).toContainText("This will use part of this month's AI allowance. Continue?");
+    await expect(asked).not.toContainText("$");
+    await asked.getByRole("button", { name: "Cancel" }).click();
+    expect(one<{ stage: string }>(`select stage from grant_applications where id = ${unresearchedApp}`).stage).toBe("client_information_needed"); // nothing started
   });
 
   test("the Funder research page shows the rule whose source changed as needing checking, not in force", async ({ page }) => {
@@ -553,6 +594,10 @@ test.describe.serial("grant strategy", () => {
     await open(page, `/clients/${clientId}/grants/${grantId}/research`);
     const panel = page.getByRole("region", { name: "Rule on AI-written text" });
     await expect(panel).toContainText("Needs checking: its source document changed");
+    await expect(panel).toContainText("Recorded as Allowed"); // M-3
     await expect(panel).not.toContainText("In force for this grant");
+    // M-2: the grant page says the same, never "not recorded"
+    await open(page, `/clients/${clientId}/grants/${grantId}`);
+    await expect(page.getByRole("main")).toContainText("Needs checking: its source document changed");
   });
 });

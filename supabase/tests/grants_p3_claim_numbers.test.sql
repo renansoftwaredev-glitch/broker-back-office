@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(10);
+select plan(12);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -13,12 +13,14 @@ do $$ begin
   delete from public.agencies;
 end $$;
 
--- Phase 3 Task 37 (task-37-carries.md note 5; ruling T29-b N-3): a staff claim that cites a rule or a research statement writes no number that
--- the rule's text or the statement's quote does not write. private.grant_claim_valid refuses it (staff_numbers) and grant_brief_claim_add says
--- so with GR031's words. Code's and the model's claims are not held to it (they have checkBrief), nor is a staff claim citing only a fact.
+-- Phase 3 Task 37 (task-37-carries.md note 5; ruling T29-b N-3; fix round 1, ruling T37-a): a staff claim writes no number or number word
+-- that its cited sources do not write, read label by label as checkBrief reads the model's: a verified fact from the cited facts, findings
+-- and award records; an official requirement from one cited rule, statement or section quote; an analysis or a missing item from any cited
+-- source (an analysis on a pattern writes none). private.grant_claim_valid refuses it (staff_numbers) and grant_brief_claim_add raises GR031,
+-- in words that fit every kind of source. Code's and the model's claims are not held to it here (checkBrief holds them before the save).
 -- Fixtures (superuser; rolled back): agency A with AA (admin) and AS (staff, on workspace W1 of the funding client FA); one live grant with its
 -- NOFO section, research approved by A (one budget statement quoting the ceiling), an approved rule stating the range, and W1's application
--- with a ready brief and one confirmed fact.
+-- with a ready brief and two confirmed facts (its state, and the amount it wants).
 
 insert into auth.users (id) values ('22222222-2222-2222-2222-222222222222'), ('55555555-5555-5555-5555-555555555555');
 insert into agencies (name) values ('agency-a');
@@ -80,9 +82,10 @@ begin
   select client_id, workspace_id, id, opportunity_id, 1, 'ready', repeat('b', 64), now(), 'investigate' from grant_applications where id = v_app;
   insert into ids select 'brief', id from grant_strategy_briefs where application_id = v_app;
   insert into grant_facts (client_id, workspace_id, field_key, claim, value, source, state, confirmed_by, confirmed_at, confirm_note)
-  select client_id, id, 'state', 'Based in Texas', '"TX"', 'staff_entry', 'confirmed', '22222222-2222-2222-2222-222222222222', now(), 'Seen on the filing'
-  from grant_workspaces;
-  insert into ids select 'fact', id from grant_facts;
+  select client_id, id, f.k, f.claim, f.v::jsonb, 'staff_entry', 'confirmed', '22222222-2222-2222-2222-222222222222', now(), 'Seen on the filing'
+  from grant_workspaces cross join (values ('state', 'Based in Texas', '"TX"'), ('desired_amount', 'Wants $40,000', '4000000')) f (k, claim, v);
+  insert into ids select 'fact', id from grant_facts where field_key = 'state';
+  insert into ids select 'amount', id from grant_facts where field_key = 'desired_amount';
 end $$;
 
 set local role authenticated;
@@ -91,8 +94,8 @@ select ok(grant_brief_claim_add(pg_temp.id('brief'), pg_temp.claim('official_req
   'a staff claim whose number its statement''s quote writes is added');
 select throws_ok(format($$select grant_brief_claim_add(%s, %L)$$, pg_temp.id('brief'),
     pg_temp.claim('official_requirement', 'Awards go up to $500,000 for each small business.', 'profile_item', pg_temp.id('item'))),
-  'GR031', 'These words were not found in the official document. Copy the sentence exactly as it is written.',
-  'a staff claim whose amount its statement''s quote does not write is refused with GR031''s words');
+  'GR031', 'This number is not in the sources you cited. Write each number as a cited source writes it.',
+  'a staff claim whose amount its statement''s quote does not write is refused (GR031), in words that fit any source');
 select throws_ok(format($$select grant_brief_claim_add(%s, %L)$$, pg_temp.id('brief'),
     pg_temp.claim('reasonable_analysis', 'The ceiling leaves room for a request of $80,000.', 'profile_item', pg_temp.id('item'))),
   'GR031', null, 'an analysis citing a statement is held to it too');
@@ -104,14 +107,22 @@ select ok(grant_brief_claim_add(pg_temp.id('brief'), pg_temp.claim('official_req
 select throws_ok(format($$select grant_brief_claim_add(%s, %L)$$, pg_temp.id('brief'),
     pg_temp.claim('official_requirement', 'Requests may reach $75,000.', 'requirement', pg_temp.id('req'))),
   'GR031', null, 'a staff claim whose amount its rule''s text does not write is refused');
-select ok(grant_brief_claim_add(pg_temp.id('brief'), pg_temp.claim('verified_fact', 'The customer has been in Texas for 12 years.', 'fact', pg_temp.id('fact'))) > 0,
-  'a staff claim citing only a fact is not held to a rule''s numbers');
+select throws_ok(format($$select grant_brief_claim_add(%s, %L)$$, pg_temp.id('brief'),
+    pg_temp.claim('verified_fact', 'The customer has been in Texas for 12 years.', 'fact', pg_temp.id('fact'))),
+  'GR031', null, 'a number no cited source writes is refused, when only a fact is cited too');
+select ok(grant_brief_claim_add(pg_temp.id('brief'), jsonb_build_object('section', 'budget', 'claim_type', 'verified_fact', 'text', 'The customer asks for $40,000.',
+    'refs', jsonb_build_array(jsonb_build_object('kind', 'fact', 'id', pg_temp.id('amount')), jsonb_build_object('kind', 'profile_item', 'id', pg_temp.id('item'))))) > 0,
+  'a number only the cited fact writes is accepted (ruling T37-a)');
 select throws_ok(format($$select grant_brief_claim_add(%s, %L)$$, pg_temp.id('brief'), jsonb_build_object('section', 'budget', 'claim_type', 'verified_fact',
-    'text', 'Based in Texas, the customer asks for $40,000 under the $50,000 ceiling.',
-    'refs', jsonb_build_array(jsonb_build_object('kind', 'fact', 'id', pg_temp.id('fact')), jsonb_build_object('kind', 'profile_item', 'id', pg_temp.id('item'))))),
-  'GR031', null, 'with a statement cited, every number is read in the statement''s quote or the rule''s text (carry 5 as written)');
+    'text', 'The customer asks for $50,000.',
+    'refs', jsonb_build_array(jsonb_build_object('kind', 'fact', 'id', pg_temp.id('amount')), jsonb_build_object('kind', 'profile_item', 'id', pg_temp.id('item'))))),
+  'GR031', null, 'a verified fact takes its numbers from the cited facts, never from a cited rule (as checkBrief)');
+select ok(grant_brief_claim_add(pg_temp.id('brief'), jsonb_build_object('section', 'budget', 'claim_type', 'reasonable_analysis',
+    'text', 'The request of $40,000 sits under the $50,000 ceiling.',
+    'refs', jsonb_build_array(jsonb_build_object('kind', 'fact', 'id', pg_temp.id('amount')), jsonb_build_object('kind', 'profile_item', 'id', pg_temp.id('item'))))) > 0,
+  'an analysis takes its numbers from every source it cites, a fact and a statement together');
 reset role;
-select is((select count(*)::int from grant_brief_claims where brief_id = pg_temp.id('brief')), 3, 'only the three claims that passed were written');
+select is((select count(*)::int from grant_brief_claims where brief_id = pg_temp.id('brief')), 4, 'only the four claims that passed were written');
 select is(private.grant_claim_valid(jsonb_build_object('brief_id', pg_temp.id('brief'), 'claim_type', 'reasonable_analysis', 'origin', 'model',
     'text', 'The ceiling leaves room for a request of $80,000.'), jsonb_build_array(jsonb_build_object('kind', 'profile_item', 'profile_item_id', pg_temp.id('item'))),
     (select id from agencies)),

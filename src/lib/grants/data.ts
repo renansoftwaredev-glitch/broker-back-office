@@ -20,7 +20,7 @@ import { FACT_CATALOGUE, type FactKey, type FactRow } from "./facts";
 import type { GuideSnapshot } from "./guide/steps";
 import { isStale } from "./knowledge/licence";
 import { cannotReadReason } from "./knowledge/words";
-import { type AiUseRule, scopeOf, strictest } from "./research/ai-rule";
+import { type AiUseRule, ruleNeedsChecking, strictest } from "./research/ai-rule";
 import type { BriefSectionKey, ClaimType, ProfilePart } from "./research/claims";
 import { pointText } from "./research/needs";
 import * as INFER from "./research/prompts/infer";
@@ -30,6 +30,7 @@ import { citationHolds } from "./research/verify-quotes";
 import type { RetentionRow } from "./retention";
 import { httpsUrl } from "./search";
 import { closedOn, ENDED_STAGES, grantStatus, type StatusInput } from "./status";
+import { openGapIds } from "./strategy-state";
 
 // Grant intelligence Task 9: the server reads of the grant customer pages, all through row-level security (private.grant_workspace_ids()):
 // owners and admins read every workspace of their agency's clients, staff only the ones they are assigned to. A workspace the caller does
@@ -752,15 +753,11 @@ type RuleRow = {
 };
 // as public.grant_ai_drafting_scope (20261115003210): a strict rule only limits, so it never needs checking; one that opens drafting does once its
 // source stopped holding it or its cited item's licence ended (an item the caller cannot read counts as ended: it fails closed, as the gate)
-const ruleView = (r: RuleRow, today = new Date().toISOString().slice(0, 10)): AiRuleView => {
-  const item = one(r.item);
-  const opens = scopeOf(r.rule as AiUseRule) === "full_drafting";
-  return {
-    id: r.id, level: r.funder_id === null ? "grant" : "funder", funderId: r.funder_id, funder: one(r.funder)?.name ?? null, rule: r.rule as AiUseRule, quote: r.quote, attested: r.attested,
-    sourceUrl: r.source_url, disclosureText: r.disclosure_text, recordedAt: r.recorded_at, approvedAt: r.approved_at,
-    needsChecking: opens && (r.source_changed_at !== null || item === null || (item.licence_expires_on !== null && item.licence_expires_on < today)),
-  };
-};
+const ruleView = (r: RuleRow, today = new Date().toISOString().slice(0, 10)): AiRuleView => ({
+  id: r.id, level: r.funder_id === null ? "grant" : "funder", funderId: r.funder_id, funder: one(r.funder)?.name ?? null, rule: r.rule as AiUseRule, quote: r.quote, attested: r.attested,
+  sourceUrl: r.source_url, disclosureText: r.disclosure_text, recordedAt: r.recorded_at, approvedAt: r.approved_at,
+  needsChecking: ruleNeedsChecking(r.rule as AiUseRule, r.source_changed_at, one(r.item), today),
+});
 
 // The AI rules that bind one grant for one agency (spec §4.4.1, §8.4): every funder-level rule of its funder and the funders above it, and the
 // agency's own grant-level rules (the gate's own filter, written here too, so a member of two agencies never sees the other's), none replaced;
@@ -791,11 +788,11 @@ async function funderChainOf(supabase: Supabase, opportunityId: number): Promise
   return chain ?? [];
 }
 
-// "Rule on AI-written text" on a grant's page (spec §15.10: the rule shows there too), for the client's agency. Task 37 (carry 3): a strictest
-// rule that needs checking reads as not recorded, as the gate gives it, never as in force.
+// "Rule on AI-written text" on a grant's page (spec §15.10: the rule shows there too), for the client's agency: the strictest rule in force,
+// and (Task 37 carry 3; fix round 1, M-2) whether it needs checking, so it is shown as recorded and needing checking, never as in force.
 export async function loadGrantAiRule(supabase: Supabase, opportunityId: number, agencyId: number) {
-  const rules = await loadAiRules(supabase, opportunityId, agencyId, await funderChainOf(supabase, opportunityId));
-  return rules.stale ? "not_stated" : rules.effective;
+  const { effective, stale } = await loadAiRules(supabase, opportunityId, agencyId, await funderChainOf(supabase, opportunityId));
+  return { effective, stale };
 }
 
 export type ResearchSource = {
@@ -1126,10 +1123,11 @@ const keyOfLabel = (label: string | null) => (Object.keys(FACT_CATALOGUE) as Fac
  * One application's guided-mode state (spec §13; guideFor reads it), through row-level security; the house 404 when the caller does not reach
  * the application or it is not this client's. Read as stored now: the latest check's findings (a key not on file, a fact still to confirm),
  * the agency's complete review of the grant's current version, the research (building, ready or approved by the agency), the newest built
- * brief with the sign-offs recorded since it was built, and each of its missing items still open: neither accepted with a note
- * (evidence:<claim id>) nor fixed (its fact now usable, or a document of its kind read). No grant may cover our services until Task 47.
+ * brief with the sign-offs recorded since it was built, and each of its missing items still open (openGapIds, the one definition: neither
+ * accepted with a note nor fixed). Fix round 1 (ruling T37-b): `openGapIds` lists them, so the Strategy page's lists read the same items as
+ * the guide's count. No grant may cover our services until Task 47.
  */
-export async function loadGuideSnapshot(supabase: Supabase, clientId: number, applicationId: number): Promise<GuideSnapshot> {
+export async function loadGuideSnapshot(supabase: Supabase, clientId: number, applicationId: number): Promise<GuideSnapshot & { openGapIds: number[] }> {
   const app = row(await supabase.from("grant_applications").select("id, workspace_id, opportunity_id, stage, eligibility_decision, latest_check_id")
     .eq("id", applicationId).eq("client_id", clientId).maybeSingle(), "load the grant application");
   const client = row(await supabase.from("clients").select("agency_id, timezone").eq("id", clientId).maybeSingle(), "load the client");
@@ -1167,11 +1165,11 @@ export async function loadGuideSnapshot(supabase: Supabase, clientId: number, ap
   const review = reviews[0] ?? null;
   const input = { ...record, reviewed_deadline: review?.deadline_at && review.deadline_tz ? { at: review.deadline_at, tz: review.deadline_tz } : null } as unknown as StatusInput;
   const state = new Map(facts.map((f) => [f.id, f.state]));
-  const usableKeys = new Set(usableFacts(facts as (FactRow & { document_id: number | null; quote: string | null })[], today).usable.map((f) => f.field_key));
+  const usableKeys = new Set(usableFacts(facts as (FactRow & { document_id: number | null; quote: string | null })[], today).usable.flatMap((f) => f.field_key ?? []));
   const confirmed = new Set(signoffs.filter((s) => s.kind === "client_confirmed").map((s) => s.step_key));
   const points = (built?.professional_points ?? []) as string[];
-  const fixed = (g: (typeof gaps)[number]) => g.needed_fact_key !== null ? usableKeys.has(g.needed_fact_key as FactKey)
-    : g.needed_doc_kind !== null && documents.some((d) => d.kind === g.needed_doc_kind && d.text_status === "read" && (d.valid_until === null || d.valid_until >= today));
+  const open = openGapIds(gaps.map((g) => ({ id: g.id, neededFactKey: g.needed_fact_key, neededDocKind: g.needed_doc_kind })),
+    { usableKeys, documents, accepted: confirmed, today });
   return {
     base: `/clients/${clientId}/grants/applications/${app.id}`, clientId, applicationId: app.id, opportunityId: record.id, workspaceId: app.workspace_id, stage: app.stage,
     decision: app.eligibility_decision as GuideSnapshot["decision"],
@@ -1187,7 +1185,8 @@ export async function loadGuideSnapshot(supabase: Supabase, clientId: number, ap
       recommendation: (built?.status === "approved" ? built.recommendation : null) as GuideSnapshot["brief"]["recommendation"],
     },
     signoffs: { objectives: confirmed.has("objectives"), budget: confirmed.has("budget"), professional: professionalOf(signoffs, points) },
-    openEvidence: gaps.filter((g) => !confirmed.has(`evidence:${g.id}`) && !fixed(g)).length,
+    openEvidence: open.length,
+    openGapIds: open,
     professionalPoints: points.map((key) => ({ key, text: pointText(key) ?? key })),
     testData: record.data_origin !== "live" || (built?.test_data ?? false),
   };
