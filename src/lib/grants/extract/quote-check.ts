@@ -57,7 +57,12 @@ function yearsIn(quote: string): Set<number> {
 export function datesIn(quote: string): Set<string> {
   const text = quote.replace(/\s+/g, " ");
   const out = new Set<string>();
-  const add = (y: string, m: string | number, d: string) => out.add(`${y}-${String(m).padStart(2, "0")}-${d.padStart(2, "0")}`);
+  const add = (y: string, m: string | number, d: string) => {
+    // Task 35 fix round 3 (N-2): a month outside 1 to 12, a day outside 1 to 31 or a day the month lacks (Feb 30) is no date
+    const at = new Date(Date.UTC(Number(y), Number(m) - 1, Number(d)));
+    if (Number(m) < 1 || at.getUTCMonth() !== Number(m) - 1 || at.getUTCDate() !== Number(d)) return;
+    out.add(`${y}-${String(m).padStart(2, "0")}-${d.padStart(2, "0")}`);
+  };
   const month = (name: string) => MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1;
   for (const m of text.matchAll(/(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)/g)) add(m[1]!, m[2]!, m[3]!);
   for (const m of text.matchAll(/(?<!\d)(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?!\d)/g)) add(m[3]!, m[1]!, m[2]!);

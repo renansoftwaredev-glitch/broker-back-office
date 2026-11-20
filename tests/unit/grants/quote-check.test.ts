@@ -2,7 +2,7 @@
 // case are folded; the page is where the quote starts, never the model's word. A bad typed value becomes a free claim. A fact holding an ID
 // number is withheld (spec §4.2.1). Pure: no model.
 import { describe, expect, it } from "vitest";
-import { checkQuotes, holdsId, literalIn } from "@/lib/grants/extract/quote-check";
+import { checkQuotes, datesIn, holdsId, literalIn } from "@/lib/grants/extract/quote-check";
 import { verifyQuotes } from "@/lib/grants/research/verify-quotes";
 
 type Proposed = Parameters<typeof checkQuotes>[0][number];
@@ -239,5 +239,23 @@ describe("L4 follow-up", () => {
     expect(lit("average_annual_receipts", v([2000, 2010]), "averaged $500K 1990-2024")).toBe(false);
     expect(lit("average_annual_receipts", v([2023]), "averaged $500K 555-2024")).toBe(false);
     expect(lit("average_annual_receipts", v([2023]), "averaged $500K 2024-2022")).toBe(false);
+  });
+});
+
+// Phase 3 Task 35 fix round 3 (N-2, ruling T35-c): only a date that exists is read
+describe("datesIn reads real dates only", () => {
+  it("reads one date in its ISO, US numeric and month-name forms", () => {
+    expect([...datesIn("Due 2026-03-15, or 3/15/2026, or March 15, 2026, or 15 March 2026.")]).toEqual(["2026-03-15"]);
+    expect([...datesIn("Feb 29, 2024")]).toEqual(["2024-02-29"]);
+  });
+
+  it("rejects a month outside 1 to 12, a day outside 1 to 31 and a date that does not exist", () => {
+    for (const text of ["13/45/2026", "2026-13-01", "2026-00-10", "0/10/2026", "1/0/2026", "1/32/2026", "2026-04-31", "02/30/2026", "February 30, 2026", "Feb 29, 2025", "31 June 2026"]) {
+      expect([...datesIn(text)], text).toEqual([]);
+    }
+  });
+
+  it("keeps the real dates beside a false one", () => {
+    expect([...datesIn("13/45/2026 and 2026-03-15")]).toEqual(["2026-03-15"]);
   });
 });

@@ -65,7 +65,7 @@ export type BriefInputs = {
     fundsLimited: boolean;
     /** the research's documents past their freshness window */
     stale: { versionId: number; title: string }[];
-    /** the client's date, for the days left to a stated deadline */
+    /** the client's date: a stated deadline before it is passed over */
     today: string;
     /** the newest assessment under the current check; null before one */
     confidence: ConfidenceLevel | null;
@@ -312,8 +312,6 @@ const needed = (key: string | null, otherwise: string) => (isFactKey(key) ? { ne
 // the source the claim cites. The refs stay, the ban stays whole, and the official words still show when the source opens in place.
 const passes = (text: string) => bannedWords(text) === null && !holdsId(text);
 const say = (text: string, fixed: string, max = TEXT_MAX) => (passes(cut(text, max)) ? cut(text, max) : fixed);
-const DAY_MS = 86_400_000;
-const DAYS_SHOWN = 30; // the days left are written when they are this many or fewer
 const longDate = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" });
 
 /** Why a save would refuse code's claims (fix round 1, I-1), checked at call 0 before any spend; null when none would. */
@@ -378,15 +376,16 @@ export function codeClaims(i: BriefInputs): ProposedClaim[] {
   if (request) out.push(codeClaim("code.budget.request", "budget", "verified_fact", `The customer's request is ${formatDollars(request.value as number)}.`, [["fact", request.id]]));
   if (range) out.push(codeClaim("code.budget.range", "budget", "historical_pattern", range.text, range.award_ids.map((id): Ref => ["award", id]), { computed: range.value }));
   // 11. risks: the time left to a stated deadline, unconfirmed facts, stale sources, a funds-limited program, the AI rule, low confidence.
-  // Fix round 1 (ruling T35-a): the time left only from a deadline statement of the approved research (a submission rule that writes a
-  // date), citing it; its earliest date when it writes more than one.
+  // Fix rounds 1 and 3 (rulings T35-a, T35-c): the time left only from a deadline statement of the approved research, citing it: a submission
+  // rule with no typed kind (a page limit, attachment, format or registration is no deadline, whatever date it writes) whose own words write
+  // a date on or after today (never its quote, which can hold a posted date). The earliest such date; no day count is stored, since it would
+  // go stale (the Strategy page works out the days left when it is viewed, Task 37).
   for (const item of i.items) {
     if (item.part !== "submission_rule" || item.claim_type !== "official_requirement") continue;
-    const due = [...datesIn(`${item.text} ${item.citation?.quote ?? ""}`)].sort()[0];
+    if (typeof (item.value as { kind?: unknown } | null)?.kind === "string") continue;
+    const due = [...datesIn(item.text)].filter((d) => d >= i.risks.today).sort()[0];
     if (!due) continue;
-    const left = Math.round((Date.parse(due) - Date.parse(i.risks.today)) / DAY_MS);
-    const days = left >= 0 && left <= DAYS_SHOWN ? ` ${left} ${left === 1 ? "day remains" : "days remain"}.` : "";
-    out.push(codeClaim(`code.risks.deadline.i${item.id}`, "risks", "official_requirement", `The earliest deadline in the funder's statement is ${longDate(due)}.${days}`,
+    out.push(codeClaim(`code.risks.deadline.i${item.id}`, "risks", "official_requirement", `The earliest deadline in the funder's statement is ${longDate(due)}.`,
       [["profile_item", item.id]]));
   }
   for (const f of i.unconfirmed) {

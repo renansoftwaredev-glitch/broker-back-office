@@ -13,6 +13,7 @@ import {
 import { cacheKey } from "@/lib/grants/research/cache-key";
 import type { ProposedClaim } from "@/lib/grants/research/check-brief";
 import { holdsId } from "@/lib/grants/extract/quote-check";
+import { REFUSED } from "@/lib/grants/jobs/build-brief";
 import { bannedWords, BRIEF_SECTIONS, briefAnswerSchema, CLAIM_LABELS, CLAIM_TYPES } from "@/lib/grants/research/claims";
 import { BRIEF_CALLS, briefInput, EFFORT, KIND, PROMPT_VERSION, SCHEMA_VERSION, SYSTEM } from "@/lib/grants/research/prompts/brief";
 
@@ -165,22 +166,42 @@ describe("codeClaims", () => {
   });
 
   // fix round 1 (ruling T35-a): the time left to the funder's stated deadline (spec §10.1 row 11)
-  it("writes a time-left risk citing the funder's deadline statement, with the days left when they are 30 or fewer", () => {
+  // the deadline claims an extra statement gives on a day (fix round 3, ruling T35-c)
+  const deadlines = (extra: ProfileItemView, today: string) =>
+    ofSection(codeClaims(inputs({ items: [...inputs().items, extra], risks: { ...inputs().risks, today } })), "risks").filter((c) => c.key.startsWith("code.risks.deadline."));
+
+  it("writes a time-left risk citing the funder's deadline statement: its earliest date on or after today, and no day count", () => {
     const due = item({ id: 36, part: "submission_rule", text: "Applications are due March 15, 2026.", citation: cite(41, "Applications must be received by March 15, 2026.") });
-    const near = ofSection(codeClaims(inputs({ items: [...inputs().items, due], risks: { ...inputs().risks, today: "2026-02-20" } })), "risks")
-      .filter((c) => c.refs.some((r) => r.kind === "profile_item"));
-    expect(near).toEqual([expect.objectContaining({
-      claim_type: "official_requirement", origin: "code", text: "The earliest deadline in the funder's statement is March 15, 2026. 23 days remain.",
+    expect(deadlines(due, "2026-02-20")).toEqual([expect.objectContaining({
+      claim_type: "official_requirement", origin: "code", text: "The earliest deadline in the funder's statement is March 15, 2026.",
       refs: [{ kind: "profile_item", id: 36, quote: null }],
     })]);
-    const far = ofSection(codeClaims(inputs({ items: [...inputs().items, due], risks: { ...inputs().risks, today: "2026-01-01" } })), "risks")
-      .filter((c) => c.refs.some((r) => r.kind === "profile_item"));
-    expect(far.map((c) => c.text)).toEqual(["The earliest deadline in the funder's statement is March 15, 2026."]);
+    // the stored words never hold a count that goes stale: the same words close to the date, far from it, and on the day
+    for (const today of ["2026-01-01", "2026-03-14", "2026-03-15"]) {
+      expect(deadlines(due, today).map((c) => c.text)).toEqual(["The earliest deadline in the funder's statement is March 15, 2026."]);
+    }
     // fix round 2: a statement with a letter-of-intent date first names that date as the earliest, never as the application deadline
     const loi = item({ id: 36, part: "submission_rule", text: "Letters of intent are due March 1, 2026; applications are due April 15, 2026.", citation: null });
-    const first = ofSection(codeClaims(inputs({ items: [...inputs().items, loi], risks: { ...inputs().risks, today: "2026-01-01" } })), "risks")
-      .filter((c) => c.refs.some((r) => r.kind === "profile_item"));
-    expect(first.map((c) => c.text)).toEqual(["The earliest deadline in the funder's statement is March 1, 2026."]);
+    expect(deadlines(loi, "2026-01-01").map((c) => c.text)).toEqual(["The earliest deadline in the funder's statement is March 1, 2026."]);
+  });
+
+  it("passes over a date already past for the next one, and writes nothing when every date is past", () => {
+    const window = item({ id: 36, part: "submission_rule", text: "Applications are accepted from January 5, 2026 through March 15, 2026.", citation: null });
+    expect(deadlines(window, "2026-02-01").map((c) => c.text)).toEqual(["The earliest deadline in the funder's statement is March 15, 2026."]);
+    expect(deadlines(window, "2026-03-16")).toEqual([]);
+  });
+
+  it("reads the date from the statement's own words, never its quote, and never from a page limit, attachment, format or registration", () => {
+    const quoted = item({ id: 36, part: "submission_rule", text: "Applications are due on the date the notice gives.", citation: cite(41, "Posted Date: Dec 1, 2025. Close Date: March 15, 2026.") });
+    expect(deadlines(quoted, "2025-11-01")).toEqual([]);
+    const shapes = [
+      { kind: "page_limit", number: 12, unit: "pages", name: null, doc_kind: null }, { kind: "attachment", number: null, unit: null, name: "Letter of support", doc_kind: "support_letter" },
+      { kind: "format", number: null, unit: null, name: "PDF", doc_kind: null }, { kind: "registration", number: null, unit: null, name: "SAM.gov", doc_kind: "registration" },
+    ];
+    for (const value of shapes) {
+      const typed = item({ id: 36, part: "submission_rule", value, text: "Posted March 1, 2026: see this rule of the notice.", citation: cite(41, "Posted March 1, 2026.") });
+      expect(deadlines(typed, "2026-01-01")).toEqual([]);
+    }
   });
 
   it("writes no time-left risk without a deadline statement: a submission rule with no date, or a dated statement of another part, is none", () => {
@@ -188,7 +209,7 @@ describe("codeClaims", () => {
     const dated = item({ id: 38, part: "program_purpose", text: "The program began on March 15, 2026.", citation: cite(41, "The program began on March 15, 2026.") });
     const noted = item({ id: 39, part: "submission_rule", claim_type: "missing_evidence", text: "No deadline was found by March 15, 2026.", citation: null });
     for (const items of [inputs().items, [...inputs().items, limit], [...inputs().items, dated], [...inputs().items, noted]]) {
-      expect(ofSection(codeClaims(inputs({ items })), "risks").some((c) => c.text.startsWith("The earliest deadline"))).toBe(false);
+      expect(ofSection(codeClaims(inputs({ items })), "risks").some((c) => c.key.startsWith("code.risks.deadline."))).toBe(false);
     }
   });
 
@@ -529,5 +550,14 @@ describe("the hand-written brief answers", () => {
       const ids = [...parsed.claims.flatMap((c) => c.refs.map((r) => r.id)), ...parsed.recommendation_refs].filter((id) => id < 0);
       for (const id of ids) expect(f.placeholders[String(id)]).toBeDefined();
     }
+  });
+});
+
+// ---------------------------------------------------------------- the save's refusals (fix round 3)
+
+describe("a refused save", () => {
+  it("ends the brief save_refused for every refusal of grant_brief_save, the sensitive-text guard's CR020 among them", () => {
+    // 22023 a malformed save, 23503 a reference key at commit, 23514 a claim that does not fit its label, GR044 the ban, CR020 an ID number
+    expect([...REFUSED].sort()).toEqual(["22023", "23503", "23514", "CR020", "GR044"]);
   });
 });

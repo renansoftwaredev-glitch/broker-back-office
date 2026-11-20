@@ -34,8 +34,9 @@ const BLIND_MAX = 3; // T7-j, as extract_section: a call with no answer is retri
 // shortcut: a later call's claims so far are counted at their most, each at a claim's 600 characters with its tags; count the real ones
 // if the reserve proves too high
 const CLAIM_LINE_MAX = 700;
-// grant_brief_save's refusals, and a reference key's at commit: this brief cannot be saved as it is, however often it is tried
-const REFUSED = new Set(["22023", "23503", "23514", "GR044"]);
+// grant_brief_save's refusals, a reference key's at commit, and the sensitive-text guard's (CR020, fix round 3): this brief cannot be saved
+// as it is, however often it is tried
+export const REFUSED: ReadonlySet<string> = new Set(["22023", "23503", "23514", "CR020", "GR044"]);
 
 const dbError = (what: string, error: { code?: string }) => new Error(`Could not ${what} (database error ${error.code ?? "unknown"})`);
 const isId = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
