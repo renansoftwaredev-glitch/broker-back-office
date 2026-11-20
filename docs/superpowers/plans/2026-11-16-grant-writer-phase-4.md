@@ -6,7 +6,7 @@
 
 **Architecture:** Everything lives in the workspace layer. Phase 4 reads Phase 3 only through the contract (`writer-packet/1`): a frozen snapshot of Phase 3's §18 packet, indexed as refs, that every sentence cites. Code decides sections, limits, arithmetic, scores, staleness and gates; the model plans, writes cited sentences and reviews; people approve. Until Phase 3's handoff lands, labelled fixtures stand in, and the database refuses any submission built on them.
 
-**Tech Stack:** Next.js 16.4.2 (App Router, server actions, one Route Handler), React 19.3, Supabase (Postgres, RLS), zod 4.6.7, `@anthropic-ai/sdk` 0.129.0 through `src/lib/ai/step.ts`, `@pdfme/pdf-lib` 6.2.1 (installed), `node:zlib` (`deflateRawSync`, `crc32`; Node 26), `yauzl` and `extract/docx-text.ts` for round-trip tests, Vitest 5, pgTAP, Playwright 1.64 with `@axe-core/playwright`. No new npm dependency.
+**Tech Stack:** Next.js 16.4.2 (App Router, server actions, one Route Handler), React 19.3, Supabase (Postgres, RLS), zod 4.6.7, `@anthropic-ai/sdk` 0.129.0 through `src/lib/ai/step.ts`, `@pdfme/pdf-lib` 6.2.1 (installed), `node:zlib` (`crc32`; Node 26; ZIP entries stored uncompressed, ruling T19-a), `yauzl` and `extract/docx-text.ts` for round-trip tests, Vitest 5, pgTAP, Playwright 1.64 with `@axe-core/playwright`. No new npm dependency.
 
 **Spec:** `docs/superpowers/specs/2026-11-16-grant-writer-phase-4-design.md`, cited as "spec §n". **Contract:** `docs/superpowers/specs/2026-11-16-grant-writer-phase-4-contract.md`, cited as "contract §n". Both bind; read the sections your task cites. Phase 3 spec (`2026-11-15-grant-intelligence-phase-3-design.md`) is cited as "P3 §n". Ledger: `.superpowers/sdd/2026-11-16-grant-writer-phase-4/progress.md`.
 
@@ -225,7 +225,7 @@ Used by the sync tasks below. The controller runs it; no implementer merges.
 - Produces:
   - Table `grant_proposals` (spec §5.2).
   - `public.grant_writing_start(p_application_id bigint) returns bigint` (assigned staff): requires stage `strategy_approval` and a current input (GR100 otherwise); refuses `to_jsonb(a) ->> 'prep_track' = 'outside'` with 22023; creates the proposal with the input's `data_origin`; moves the stage to `drafting`; writes `grant_application_events`; tells the workspace's assigned staff "Writing started for <grant>". Idempotent: a second call returns the same proposal.
-  - `public.grant_writing_stage_move(p_application_id bigint, p_to_stage text, p_note text) returns void`: this task allows only moves back to `drafting` (with a note of at least 10 characters) and refuses every other target with 22023; Task 23 re-creates it with every guard. It refuses any stage outside Phase 4's four.
+  - `public.grant_writing_stage_move(p_application_id bigint, p_to_stage text, p_note text) returns void`: this task allows only moves back to `drafting` (with a note of at least 10 characters) and refuses every other target with 22023; Task 23 re-creates it with every guard and a fourth argument, `p_export_id bigint default null` (the client package the release just made, ruling T23-a), dropping this 3-argument form. It refuses any stage outside Phase 4's four.
   - Server actions `startWriting(clientId, applicationId)` and `moveWritingStage(clientId, applicationId, toStage, note)` in `grant-writing.ts`.
   - Audit labels `grant_writing.start`, `grant_writing.stage_move`.
 
@@ -568,7 +568,7 @@ Run the Sync procedure for Phase 3 Task 15 (AI-use rules and the drafting gate) 
 
 **Interfaces:**
 - Produces:
-  - `zip(entries: { name: string; data: Uint8Array }[], mtime: Date): Uint8Array` (local headers, central directory, end record; DEFLATE through `zlib.deflateRawSync`, CRC through `zlib.crc32`; fixed `mtime`; names ASCII only).
+  - `zip(entries: { name: string; data: Uint8Array }[], mtime: Date): Uint8Array` (local headers, central directory, end record; entries stored uncompressed, method 0, ruling T19-a; CRC through `zlib.crc32`; fixed `mtime`; names ASCII only).
   - `type DocBlock = { kind: "heading"; level: 1 | 2; text: string } | { kind: "paragraph"; text: string; highlight?: boolean } | { kind: "table"; header: string[]; rows: string[][] }`.
   - `docx(doc: { title: string; watermark: string | null; blocks: DocBlock[] }, createdAt: Date): Uint8Array` (spec §15.2 parts; every text node XML-escaped; the watermark in the page header).
 
@@ -632,7 +632,7 @@ Run the Sync procedure for Phase 3 Task 15 (AI-use rules and the drafting gate) 
   - Trigger `grant_writer_export_never_read` (before update of `text_status` on `grant_documents`): refuses any change for a `platform_export` row with 22023 "A package made here is never read for facts."
   - `storeClientPackage(admin, exportId, bytes)` in `grant-exports.ts`: seals and stores the bytes through the vault's server-side store that signing uses for signed PDFs (read `src/lib/actions/signing.ts` and `src/lib/vault/server.ts` first; no new store), then `grant_export_store`.
   - Action `createExport(clientId, proposalId, format)` for internal drafts: loads rows, builds once to get the hash, creates the row.
-  - Route `GET /api/grants/exports/[exportId]`: member session; reads the row under RLS (404 when not visible); rebuilds; GR115 on a hash mismatch; headers `Content-Type` per format, `Content-Disposition: attachment; filename="<name>"`, `Cache-Control: no-store`; audit `grant_export.download`.
+  - Route `GET /api/grants/exports/[exportId]`: member session; reads the row under RLS (404 when not visible); an internal draft is rebuilt, GR115 on a hash mismatch; a client package is never rebuilt (ruling T19-b): its stored bytes are opened through the vault with the member's session and hash-checked; headers `Content-Type` per format, `Content-Disposition: attachment; filename="<name>"`, `Cache-Control: no-store`; audit `grant_export.download`.
   - Audit labels `grant_export.create`, `grant_export.download`.
 
 - [ ] **Step 1: Write the failing tests.** pgTAP: five-role read; a staff `client_package` gets GR113; a fixture proposal's package gets GR102 for an owner too; after `grant_export_store`, `grant_document_retry` and `grant_document_read_unscanned` on that row fail (the trigger) and the upload-finish trigger queues no `extract_document` job. Integration: a stored package decrypts back to bytes whose hash equals `content_hash`. Integration: download returns the same bytes as creation; changing a stored version's body by superuser makes the download return GR115; staff of another workspace get 404 and no audit row; the response has `no-store`. E2E: create an internal draft of a fixture proposal, download it, read it back and find both marks on page 1; axe on the files section.

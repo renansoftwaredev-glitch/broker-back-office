@@ -41,7 +41,7 @@ The fixed rules of P12 §1 and P3 §1 still hold. Phase 4 adds these:
 | P4-3 | DIR4 | During development, Phase 3 outputs come from labelled fixtures. A fixture snapshot can be written only by the seed path (GR008), and the database refuses submission approval and submission packages on non-live data (GR102). |
 | P4-4 | P3-2, P3-12 | Every model call uses `claude-opus-5-5` through `runAiStructured`, one call per job, with its own kind, `max_tokens` and timeout (§8). No tools, no web access. |
 | P4-5 | P3 §4.4.1, §18.3 | Every SQL function that saves model-written text calls `private.grant_ai_drafting_require(application_id)` (GR043, GR046). Under `strategy_outline_review_only`, review findings carry advice and never replacement text, and the budget model step does not run. |
-| P4-6 | Ponytail, P3 house rule | No new npm dependency. DOCX is written by a small OOXML writer with a ZIP writer on `node:zlib` (`deflateRawSync`, `crc32`). PDF uses the installed `@pdfme/pdf-lib` with standard fonts; a character the fonts cannot show is refused with a list, never replaced by "?" (§15.3, owner question Q1). |
+| P4-6 | Ponytail, P3 house rule | No new npm dependency. DOCX is written by a small OOXML writer with a ZIP writer on `node:zlib` (`crc32`; entries stored uncompressed, ruling T19-a). PDF uses the installed `@pdfme/pdf-lib` with standard fonts; a character the fonts cannot show is refused with a list, never replaced by "?" (§15.3, owner question Q1). |
 | P4-7 | P12 §1, P3 §13.3, Phase 5 C-1 | No function submits, signs or certifies for a client. Phase 4 ends at `client_review` with the client package stored. The client's approval (`client_review` ↔ `ready_to_submit`), submission records and outcomes are Phase 5's. |
 | P4-8 | P3 §1, §11.1 | The reviewer's score is an "Internal practice score": points over the funder's published criteria only, never a percentage, a probability or a prediction. With no published rubric there is no score. |
 | P4-9 | Ponytail, Phase 5 C-1 | The application's existing `stage` is the proposal's status. No second status column. Phase 4 owns `strategy_approval` → `drafting` → `internal_review` → `client_review` on the platform track, and the moves back to `drafting` (§16). |
@@ -490,7 +490,7 @@ Fixture data adds "TEST DATA. NOT FOR SUBMISSION." to every page of every file a
 
 ### 15.2 DOCX (`export/docx.ts`, `export/zip.ts`)
 
-A minimal Office Open XML document: `[Content_Types].xml`, `_rels/.rels`, `word/document.xml`, `word/styles.xml`, `word/_rels/document.xml.rels`, `docProps/core.xml`. Headings, paragraphs, a table for the budget, a header with the watermark text. Text is XML-escaped; nothing from the input becomes markup. The ZIP writer is about a hundred lines on `node:zlib` (`deflateRawSync`, `crc32`, both in Node 26). The round-trip test reads each file back with `yauzl` and the existing `extract/docx-text.ts` and expects the stored text exactly.
+A minimal Office Open XML document: `[Content_Types].xml`, `_rels/.rels`, `word/document.xml`, `word/styles.xml`, `word/_rels/document.xml.rels`, `docProps/core.xml`. Headings, paragraphs, a table for the budget, a header with the watermark text. Text is XML-escaped; nothing from the input becomes markup. The ZIP writer is about a hundred lines on `node:zlib` (`crc32`, in Node 26); its entries are stored uncompressed (method 0, ruling T19-a), so the same document always gives the same bytes. The round-trip test reads each file back with `yauzl` and the existing `extract/docx-text.ts` and expects the stored text exactly.
 
 ### 15.3 PDF (`export/pdf.ts`)
 
@@ -508,7 +508,7 @@ No exported file names an AI tool, vendor or model, promises an award, or states
 
 ### 15.6 Download
 
-`GET /api/grants/exports/[exportId]` (a Route Handler; the implementer reads the Next.js 16 route handler guide first). It reads the export row under the member's session (RLS), rebuilds the bytes from the manifest, compares their hash with `content_hash`, and refuses a mismatch with GR115 ("This export can no longer be rebuilt exactly. Create a new export."). It sends `Content-Disposition: attachment`, `Cache-Control: no-store`, and writes an audit row `grant_export.download`. Internal drafts are never stored.
+`GET /api/grants/exports/[exportId]` (a Route Handler; the implementer reads the Next.js 16 route handler guide first). It reads the export row under the member's session (RLS). An internal draft is rebuilt from its manifest, its hash compared with `content_hash`, and a mismatch refused with GR115 ("This export can no longer be rebuilt exactly. Create a new export."). A client package is never rebuilt (ruling T19-b): its stored bytes are opened through the vault with the member's session and their hash compared with `content_hash`; a sealed file that no longer opens or matches is recorded as tampered and refused. It sends `Content-Disposition: attachment`, `Cache-Control: no-store`, and writes an audit row `grant_export.download`. Internal drafts are never stored.
 
 **The stored client package.** It is written once through the vault's server-side sealed store (the one signing uses for signed PDFs), bound to the company (R1), as a `grant_documents` row of kind `platform_export` with `text_status = 'no_text'`. A Phase 4 trigger refuses any later change of that row's `text_status`, so no extraction path (upload finish, Read it anyway, Try again) can ever queue it: our own draft must never become evidence for itself. Retention and disposal treat it like any grant document. CONTRACT §8 asks Phase 3 to list `platform_export` beside `reviewer_feedback` in its never-read rule too.
 
@@ -516,7 +516,7 @@ No exported file names an AI tool, vendor or model, promises an award, or states
 
 ### 16.1 Stage moves
 
-`grant_writing_stage_move(p_application_id, p_to_stage, p_note)` is the only way in, out and between Phase 4's stages. Phase 3's `grant_application_stage_move` does not reach them (P3 §13.3), and Phase 4's function does not reach Phase 3's.
+`grant_writing_stage_move(p_application_id, p_to_stage, p_note, p_export_id)` is the only way in, out and between Phase 4's stages. `p_export_id` (default null) is used by the release only: it names the client package the release just made, and the move takes only that one, once (ruling T23-a; the 3-argument form was dropped). Phase 3's `grant_application_stage_move` does not reach them (P3 §13.3), and Phase 4's function does not reach Phase 3's.
 
 | Move | Who | Refused unless |
 |---|---|---|
@@ -544,7 +544,7 @@ The client confirms the application by approving the client package in Phase 5 (
 
 ### 16.5 Professional points
 
-Set by code, like P3 §13.2, never by the operator. A proposal carries a point for a grant professional when: any budget exists (always, P3 §13.2); the award is federal; cost share is required; an indirect line exists; the funder is NIH or NSF; the AI rule is anything but `allowed`; a `human_judgement` finding exists; a "Check by hand" item exists; the strategy's professional review was waived. `professional_reviewed` must cover every point, or an owner's or admin's `professional_waived` must acknowledge each one. A waiver prints "Not reviewed by a grant professional" on the checklist and on the Writing page.
+Set by code, like P3 §13.2, never by the operator. A proposal carries a point for a grant professional when: any budget exists (always, P3 §13.2); the award is federal; cost share is required; an indirect line exists; the funder is NIH or NSF; the AI rule is anything but `allowed`; a `human_judgement` finding exists; a "Check by hand" item exists; the strategy's professional review was waived. `professional_reviewed` must cover every point, or an owner's or admin's `professional_waived` must acknowledge each one. An owner or admin records `professional_reviewed` too, attesting that the named professional reviewed the points (ruling FW-c); staff record `hand_checks_done`. A waiver prints "Not reviewed by a grant professional" on the checklist and on the Writing page.
 
 ### 16.6 Error codes
 
