@@ -30,6 +30,8 @@ const SENTENCES = ["Applicants must be located in Texas.", "Applicants must have
 const WHO = "Arts businesses of any size may apply (synthetic).";
 const WHO_RULE = "Applicants: For-profits other than small businesses (22); Small businesses (23)";
 const GR007 = "This review cannot be approved while official documents are missing.";
+const KNOWLEDGE = "Harbor Arts grant guidance (synthetic e2e review)";
+const KNOWLEDGE_URL = "https://example.org/grants/e2e-harbor-arts/guidance";
 const SHOTS = ".superpowers/sdd/2026-11-13-grant-intelligence/screens";
 const today = localDate(new Date(), "America/Chicago");
 const closes = addDays(today, 60);
@@ -70,6 +72,7 @@ async function removeAll() {
   superuser(`delete from public.grant_applications where opportunity_id in (${mine})`);
   await deleteClientsNamed(CLIENT);
   superuser(`delete from public.grant_opportunities where id in (${mine})`);
+  superuser(`delete from public.grant_knowledge_items where source_url = '${KNOWLEDGE_URL}'`);
 }
 
 test.describe.serial("grant review", () => {
@@ -338,5 +341,38 @@ test.describe.serial("grant review", () => {
     await shots(page, "review-judgements");
     await link.click();
     await expect(page).toHaveURL(new RegExp(`/grants/applications/${app!.id}#judge-${rule!.id}$`));
+  });
+
+  // Task 38 (spec §14, §16.1; ruling T38-f; carries 26b, 28c): Cedar's brief submitted for approval (its application at strategy_approval, the
+  // brief ready, written as grant_brief_submit leaves them) and a document the agency added that nobody has checked the licence of are listed on
+  // Review, each linking to where it is decided, and the menu's count still equals the page's total.
+  test("Task 38: a brief waiting for approval and a knowledge item waiting for licence review are on Review, and the menu counts them", async ({ page }) => {
+    const [app] = localQuery<{ id: number }>(`select id from grant_applications where opportunity_id = ${grantId} and workspace_id = ${workspaceId}`);
+    superuser(`do $$ begin
+      perform set_config('app.grants_seed', 'on', true);
+      update grant_applications set stage = 'strategy_approval' where id = ${app!.id};
+      insert into grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version, status, inputs_hash, built_at, submitted_at)
+      values (${clientId}, ${workspaceId}, ${app!.id}, ${grantId}, 1, 'ready', repeat('b', 64), now() - interval '1 minute', now());
+      insert into grant_knowledge_items (owner_agency_id, scope, doc_type, title, source_url, licence_status, evidence_label, data_origin, retrieved_from)
+      select agency_id, 'global', 'guidance_page', '${KNOWLEDGE}', '${KNOWLEDGE_URL}', 'link_only', 'verified', 'live', 'https://example.org'
+      from clients where id = ${clientId};
+    end $$`);
+    const [item] = localQuery<{ id: number }>(`select id from grant_knowledge_items where source_url = '${KNOWLEDGE_URL}'`);
+    await loginWithMfa(page, owner);
+    await open(page, `${base}/review`);
+    const briefs = page.getByRole("region", { name: /^Briefs waiting for approval \(\d+\)$/ });
+    const brief = briefs.getByRole("listitem").filter({ hasText: TITLE });
+    await expect(brief.getByRole("link", { name: TITLE })).toHaveAttribute("href", `${base}/applications/${app!.id}/strategy`);
+    await expect(brief).toContainText(CEDAR);
+    const knowledge = page.getByRole("region", { name: /^Knowledge items waiting for licence review \(\d+\)$/ });
+    await expect(knowledge.getByRole("link", { name: KNOWLEDGE })).toHaveAttribute("href", `${base}/knowledge#knowledge-item-${item!.id}`);
+    // Task 26b: the menu's count is the page's total, the two new lists included
+    const menu = page.getByRole("navigation", { name: "Main" }).locator(`a[href="${base}/review"]`);
+    await expect(menu).toHaveAccessibleName(/^Review \(\d+ waiting\)$/);
+    const counted = Number(/\((\d+) waiting\)/.exec((await menu.textContent()) ?? "")?.[1]);
+    const total = Number(/^(\d+) items? waiting$/.exec(((await page.getByRole("main").getByText(/^\d+ items? waiting$/).textContent()) ?? "").trim())?.[1]);
+    expect(counted).toBe(total);
+    await axe(page);
+    await shots(page, "review-briefs-knowledge");
   });
 });

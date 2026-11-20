@@ -9,9 +9,9 @@ import { TermTip } from "./term-tip";
 
 // Fixed words (spec §11; global constraints): Application Readiness is the `package` identifier's name, never "readiness" (P3-7)
 export const PACKAGE_TIP = "How much of what this application needs is in hand. Time left is shown separately as Preparation time.";
-const MATCH_TIP = "Points for how well this grant fits the customer, counted only on what could be checked. It never says what the funder will decide.";
-const CONFIDENCE_TIP = "How complete and current the research behind this application is: a level with reasons, not a number.";
-const LEVEL: Readonly<Record<string, string>> = { high: "High", medium: "Medium", low: "Low", insufficient: "Insufficient", test_data: "Test data" };
+export const MATCH_TIP = "Points for how well this grant fits the customer, counted only on what could be checked. It never says what the funder will decide.";
+export const CONFIDENCE_TIP = "How complete and current the research behind this application is: a level with reasons, not a number.";
+export const CONFIDENCE_LEVELS: Readonly<Record<string, string>> = { high: "High", medium: "Medium", low: "Low", insufficient: "Insufficient", test_data: "Test data" };
 const BAND: Readonly<Record<string, string>> = { strong: "Strong fit", moderate: "Moderate fit", weak: "Weak fit" };
 
 // The three assessments (spec §11), in their own row under the three results: Grant Match (points out of the points assessed, never a
@@ -43,7 +43,7 @@ export function AssessmentsRow({ data }: { data: AssessmentShown }) {
             <HowCalculated kind="package" assessment={a} missing={data.packageMissing} byHand={data.byHand} />
           </Measure>
           <Measure term={<TermTip term="Research Confidence" tip={CONFIDENCE_TIP} />}>
-            <p className="text-sm font-medium">{LEVEL[a.research_confidence] ?? a.research_confidence}</p>
+            <p className="text-sm font-medium">{CONFIDENCE_LEVELS[a.research_confidence] ?? a.research_confidence}</p>
             {data.reasons.length > 0 && (
               <ul aria-label="Why" className="flex flex-col gap-1 text-sm">
                 {data.reasons.map((r) => <li key={r.text}>{r.text} <span className="text-muted-foreground">{r.fix}</span></li>)}

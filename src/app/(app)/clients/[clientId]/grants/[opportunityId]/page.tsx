@@ -7,6 +7,7 @@ import { Details, Section } from "@/components/contact-sections";
 import { CheckForCustomer } from "@/components/grants/check-for-customer";
 import { DeadlineCitation, SourceLine, SourceLink } from "@/components/grants/source-line";
 import { StatusBadge } from "@/components/grants/status-badge";
+import { Termed } from "@/components/grants/term-tip";
 import { TestDataNote } from "@/components/grants/test-data-note";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
@@ -18,6 +19,7 @@ import { whatChanged } from "@/lib/grants/check-service";
 import { APPLICANT_CODES } from "@/lib/grants/codes";
 import { loadGrant, loadGrantAiRule, loadResearchApproval, loadWorkspaceNames } from "@/lib/grants/data";
 import { queueDetailFetch } from "@/lib/grants/detail-fetch";
+import { TERM_TOOLTIPS } from "@/lib/grants/guide/words";
 import { awardWords, deadlineSourceWords, detailDue, httpsUrl, INSTRUMENT_WORDS, type Instrument, originWords, plainText, requirementState, sourceName, sourceText } from "@/lib/grants/search";
 import { effectiveDeadline, grantStatus, type StatusInput } from "@/lib/grants/status";
 import { NEEDS_CHECKING } from "@/components/grants/ai-rule-panel";
@@ -37,6 +39,8 @@ export async function generateMetadata({ params }: PageProps<"/clients/[clientId
 }
 
 const DECISION: Readonly<Record<string, string>> = { eligible: "Eligible", ineligible: "Ineligible", needs_verification: "Needs verification" };
+const GRANT_PURPOSE =
+  "Check a customer against this grant using what its record states (who may apply, the award, cost share and its Assistance Listing) before Funder research reads its NOFO.";
 const yesNo = (v: boolean | null, yes: string, no: string) => (v === null ? "Not stated" : v ? yes : no);
 
 // A grant's page (grant spec §6, §9.4, §10; F2, F4, R1, R3; rulings T13-j, T15 Minor 7, T21-c, T21-d): its status with the reason, its
@@ -81,6 +85,7 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
   });
   const description = sourceText(r.description);
   const eligibility = sourceText(r.eligibility_text);
+  const identity = [plainText(r.funder_name), r.opportunity_number && `Opportunity ${r.opportunity_number}`].filter(Boolean).join(" · ");
   const companyOf = new Map(workspaces.map((w) => [w.id, w.company]));
   const choices = workspaces.filter((w) => !w.archived);
   const base = `/clients/${client.id}/grants`;
@@ -90,8 +95,14 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
       <PageHeader
         back={{ href: base, label: "Grant Finder" }}
         title={plainText(r.title)}
-        intro={[plainText(r.funder_name), r.opportunity_number && `Opportunity ${r.opportunity_number}`].filter(Boolean).join(" · ") || undefined}
-        meta={<SourceLine sourceKey={r.source_key} dataOrigin={r.data_origin} retrievedAt={r.retrieved_at} lastVerifiedAt={r.last_verified_at} timeZone={client.timezone} />}
+        // Task 38 (spec §13.1): what the screen is for, with the first use of each term of art explained; the funder and number go to the meta line
+        intro={<Termed text={GRANT_PURPOSE} terms={TERM_TOOLTIPS} />}
+        meta={
+          <span className="flex flex-col gap-0.5">
+            {identity && <span>{identity}</span>}
+            <span><SourceLine sourceKey={r.source_key} dataOrigin={r.data_origin} retrievedAt={r.retrieved_at} lastVerifiedAt={r.last_verified_at} timeZone={client.timezone} /></span>
+          </span>
+        }
         // Phase 3 Task 16: the funder's documents, its AI rule and its past awards (spec §16.1)
         actions={<Link href={`${base}/${r.id}/research`} className={buttonVariants({ variant: "outline" })}>Funder research</Link>}
       />

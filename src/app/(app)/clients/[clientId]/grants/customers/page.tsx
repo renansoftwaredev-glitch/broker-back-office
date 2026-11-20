@@ -2,7 +2,9 @@ import { Briefcase, Plus } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
+import { Section } from "@/components/contact-sections";
 import { EmptyState } from "@/components/empty-state";
+import { WHO } from "@/components/grants/guide-steps";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
 import { RowLink } from "@/components/row-link";
@@ -12,7 +14,7 @@ import { DataList } from "@/components/ui/data-list";
 import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { plural } from "@/lib/format";
-import { loadJudgementsWaiting, loadWorkspaces } from "@/lib/grants/data";
+import { loadJudgementsWaiting, loadNextSteps, loadWorkspaces } from "@/lib/grants/data";
 import { ELIGIBILITY_KEYS } from "@/lib/grants/facts";
 import { buildProfile, completeness, factsToReview, reviewWords } from "@/lib/grants/profile";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -24,8 +26,9 @@ export const metadata = { title: "Grant customers" };
 // Grant customers (grant spec §10): the workspaces the viewer reaches (owners and admins: every one of the client; staff: the ones they are
 // assigned to, by row-level security), each with its staff, how much of what eligibility checks need is confirmed, and the facts waiting
 // for review (facts, and staff judgements waiting for an owner or admin: fix round 1, M-1), and its open applications (Task 23b: not submitted, awarded, declined or withdrawn; counted through the same row-level security,
-// so staff see only their workspaces' counts, R1). Funding clients only (404 otherwise); without the grant desk on the plan, the locked
-// page. Owners and admins add customers.
+// so staff see only their workspaces' counts, R1). Task 38 (spec §13.1): above the list, the customers with a step waiting on you, each with
+// the grant, the step and its action (loadNextSteps, one set of reads for all). Funding clients only (404 otherwise); without the grant desk
+// on the plan, the locked page. Owners and admins add customers.
 export default async function GrantCustomersPage({ params }: PageProps<"/clients/[clientId]/grants/customers">) {
   const client = await getClient(parseId((await params).clientId));
   if (client.pack_key !== "funding") notFound();
@@ -40,6 +43,12 @@ export default async function GrantCustomersPage({ params }: PageProps<"/clients
     const { have, unconfirmed } = completeness(buildProfile(w.facts, today), ELIGIBILITY_KEYS);
     // fix round 1 (M-1): the judgements waiting for an owner or admin count with the facts to review
     return { ...w, have: have.length, unconfirmed: unconfirmed.length, toReview: reviewWords(factsToReview(w.facts), waiting.filter((j) => j.workspace_id === w.id).length) };
+  });
+  // Task 38 (ruling T38-c): the active customers whose next step has an action, in the list's order
+  const steps = await loadNextSteps(supabase, client.id, list.filter((w) => !w.archived).map((w) => w.id));
+  const yours = list.flatMap((w) => {
+    const step = steps.get(w.id);
+    return step?.action ? [{ w, step, action: step.action }] : [];
   });
 
   return (
@@ -65,6 +74,22 @@ export default async function GrantCustomersPage({ params }: PageProps<"/clients
           )
         }
       />
+      {yours.length > 0 && (
+        <Section id="waiting" title={`${plural(yours.length, "customer")} ${yours.length === 1 ? "has" : "have"} a step waiting on you`}>
+          <ul className="flex flex-col" aria-label="Customers with a step waiting">
+            {yours.map(({ w, step, action }) => (
+              <li key={w.id} className="flex min-w-0 flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
+                <AppLink href={`${base}/${w.id}`} className="w-fit font-medium [overflow-wrap:anywhere]">{w.company}</AppLink>
+                <span className="text-sm [overflow-wrap:anywhere]">
+                  {step.grantTitle || "A grant"}: {step.title}
+                  {step.who && <span className="text-muted-foreground"> · {WHO[step.who]}</span>}
+                </span>
+                <AppLink href={action.href} className="w-fit text-sm" aria-label={`${action.label}: ${w.company}`}>{action.label}</AppLink>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
       {list.length > 0 ? (
         <DataList
           caption="Grant customers"

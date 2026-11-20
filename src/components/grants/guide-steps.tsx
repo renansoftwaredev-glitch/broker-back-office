@@ -13,7 +13,7 @@ const STATE: Readonly<Record<GuideStep["state"], { words: string; Icon: LucideIc
   blocked: { words: "Blocked", Icon: Lock, tone: "text-warning" },
   upcoming: { words: "Later", Icon: CircleDashed, tone: "text-muted-foreground" },
 };
-const WHO: Readonly<Record<NonNullable<GuideStep["who"]>, string>> = {
+export const WHO: Readonly<Record<NonNullable<GuideStep["who"]>, string>> = {
   you: "You", ask_client: "Ask the client", grant_professional: "A grant professional", owner_or_admin: "An owner or admin",
 };
 export const NOT_REVIEWED = "Not reviewed by a grant professional";

@@ -1,6 +1,8 @@
 import { AppLink } from "@/components/app-link";
 import { Collapsible } from "@/components/collapsible";
 import type { Assessment, Component, ConfidenceReason } from "@/lib/grants/assess";
+import { TERM_TOOLTIPS } from "@/lib/grants/guide/words";
+import { Termed } from "./term-tip";
 
 const PART: Readonly<Record<Component["key"], string>> = {
   purpose: "Purpose fit", recipient_pattern: "Recipient pattern", award_size_stated: "Award size, against the stated floor and ceiling",
@@ -27,8 +29,8 @@ export function HowCalculated(props:
         {props.kind === "match" && (
           <>
             <p className="text-muted-foreground">
-              Points count only for what could be assessed: purpose fit 45, recipient pattern 15, award size 15 (10 and 5), place 10 and cost share 15.
-              A part with missing inputs leaves out both its points and the points possible. A band shows only once 60 points are assessed.
+              {/* Task 38 (carry 4): "cost share" with its meaning */}
+              <Termed terms={TERM_TOOLTIPS} text="Points count only for what could be assessed: purpose fit 45, recipient pattern 15, award size 15 (10 and 5), place 10 and cost share 15. A part with missing inputs leaves out both its points and the points possible. A band shows only once 60 points are assessed." />
             </p>
             <p className="text-muted-foreground">Support is judged in the strategy brief and checked by a person at approval.</p>
             <ul aria-label="Grant Match parts" className="flex flex-col">

@@ -6,6 +6,7 @@ import { EmptyState } from "@/components/empty-state";
 import { FinderFilters } from "@/components/grants/finder-filters";
 import { SourceLine } from "@/components/grants/source-line";
 import { StatusBadge } from "@/components/grants/status-badge";
+import { Termed } from "@/components/grants/term-tip";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
 import { RowLink } from "@/components/row-link";
@@ -15,6 +16,7 @@ import { DataList } from "@/components/ui/data-list";
 import { canManageBilling, getClient, getMemberRoles, parseId, rows } from "@/lib/data/load";
 import { formatCount, plural } from "@/lib/format";
 import { APPLICANT_CODES } from "@/lib/grants/codes";
+import { TERM_TOOLTIPS } from "@/lib/grants/guide/words";
 import { detailFiltered, FINDER_PAGE, FINDER_STATUSES, INSTRUMENT_WORDS, INSTRUMENTS, parseFinderQuery, searchOpportunities, SOURCE_NAMES, sourceName } from "@/lib/grants/search";
 import { STATUS_WORDS } from "@/lib/grants/status";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -66,7 +68,8 @@ export default async function GrantFinderPage({ params, searchParams }: PageProp
     <div className="flex min-w-0 flex-col gap-5">
       <PageHeader
         title="Grant Finder"
-        intro="Federal grants from Grants.gov and SAM.gov. Each shows its status from its last check against the source, its deadline as the funder states it, and where it comes from."
+        // Task 38 (spec §13.1): what the screen is for, with the first use of each term of art explained
+        intro={<Termed text="Find grants for your customers by their words, funder, Assistance Listing or cost share, then open one to check a customer against its rules." terms={TERM_TOOLTIPS} />}
         meta={total > 0 ? plural(total, query.other_types ? "record" : "grant") : undefined}
         actions={
           // Task 22 (spec §9.7): a grant the federal sources do not carry, entered by any member and reviewed by an owner or admin

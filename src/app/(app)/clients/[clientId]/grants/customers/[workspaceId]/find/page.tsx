@@ -44,14 +44,18 @@ export default async function FindGrantsPage({ params, searchParams }: PageProps
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
+      {/* Task 38 (spec §13.1): what the screen is for */}
+      <p className="max-w-[65ch] text-sm text-muted-foreground">
+        Checks every open and upcoming grant against {workspace.company}&apos;s facts at once, so you can save the ones worth pursuing.
+      </p>
       {workspace.archived ? (
         <p className="max-w-[65ch] text-sm text-muted-foreground">This workspace is archived, so no application can start. An owner or admin can restore it.</p>
       ) : (
         <Form action={`${wsBase}/find`} className="card flex min-w-0 flex-col gap-3 p-5 max-md:p-4">
           <input type="hidden" name="check" value="1" />
           <p className="max-w-[70ch] text-sm text-muted-foreground">
-            Checks the open and upcoming grants against {workspace.company}&apos;s facts, up to {formatCount(BULK_MAX)}, closing soonest first. Only
-            grants whose listed applicant types certainly leave out its confirmed type of organization are skipped. Nothing is saved until you choose Save, which starts the application in Applications.
+            Up to {formatCount(BULK_MAX)} are checked, closing soonest first. Only grants whose listed applicant types certainly leave out its confirmed
+            type of organization are skipped. Nothing is saved until you choose Save, which starts the application in Applications.
           </p>
           <div>
             <Button type="submit">{run ? "Check all open and upcoming grants again" : "Check all open and upcoming grants"}</Button>

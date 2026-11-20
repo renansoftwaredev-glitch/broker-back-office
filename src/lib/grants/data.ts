@@ -17,7 +17,7 @@ import type { FailedJobRow } from "./sources";
 import { type DocumentRecord, type LinkCandidate, offerable, type UnscannedPolicy } from "./documents";
 import { usableFacts } from "./evidence";
 import { FACT_CATALOGUE, type FactKey, type FactRow } from "./facts";
-import type { GuideSnapshot } from "./guide/steps";
+import { type GuideSnapshot, type GuideStep, nextStep } from "./guide/steps";
 import { isStale } from "./knowledge/licence";
 import { cannotReadReason } from "./knowledge/words";
 import { type AiUseRule, ruleNeedsChecking, strictest } from "./research/ai-rule";
@@ -28,7 +28,7 @@ import { worstCaseMicrocents } from "./research/reserve";
 import { citableAs } from "./research/rule-quote";
 import { citationHolds } from "./research/verify-quotes";
 import type { RetentionRow } from "./retention";
-import { httpsUrl } from "./search";
+import { httpsUrl, plainText } from "./search";
 import { closedOn, ENDED_STAGES, grantStatus, type StatusInput } from "./status";
 import { openGapIds } from "./strategy-state";
 
@@ -429,9 +429,10 @@ export async function loadRequirementReview(supabase: Supabase, opportunityId: n
 // The Review page (spec §10; rulings T12-d, T13-l): what waits for the agency's owners and admins, as grant_review_counts counts it: staff-
 // entered grants waiting for review, staff and drafted rules waiting for a decision (pending, or approved for an older version of their grant), the
 // requirement reviews of a grant's current version waiting for approval (neither of a rejected staff grant), staff-entered grants past their re-check, and the client's
-// documents due for disposal (loadDueForDisposal exactly), and the staff judgements waiting for confirmation (fix round 1, M-1).
+// documents due for disposal (loadDueForDisposal exactly), and the staff judgements waiting for confirmation (fix round 1, M-1); Task 38:
+// the strategy briefs waiting for approval and the documents waiting for their licence check.
 export async function loadReviewQueue(supabase: Supabase, agencyId: number, clientId: number, now = new Date()) {
-  const [grants, rechecks, rules, reviews, disposals, judgements, research] = await Promise.all([
+  const [grants, rechecks, rules, reviews, disposals, judgements, research, briefs, knowledge] = await Promise.all([
     allRows(
       (from, to) =>
         supabase.from("grant_opportunities").select("id, title, funder_name, official_url, created_at").eq("owner_agency_id", agencyId).eq("review_state", "pending")
@@ -461,6 +462,8 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
     loadDueForDisposal(supabase, clientId),
     loadJudgementsWaiting(supabase, clientId),
     loadResearchWaiting(supabase, agencyId),
+    loadBriefsWaiting(supabase, agencyId),
+    loadKnowledgeWaiting(supabase, agencyId),
   ]);
   // Task 25 fix round 1 (I-6, F4): whether each waiting judgement's grant is test data, read through its application (row-level security)
   // the waiting judgements' applications, 200 ids a request (fix wave C)
@@ -483,7 +486,39 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
     }),
     disposals,
     research,
+    briefs,
+    knowledge,
   };
+}
+
+// Phase 3 Task 38 (spec §14, §16.1; ruling T38-f): the strategy briefs waiting for approval, as grant_review_counts counts briefs_waiting:
+// ready (not out of date), their application at strategy_approval, in an active workspace of a client of the agency; oldest first, each with
+// its grant and customer. Row-level security lets owners and admins read every workspace of their agency's clients.
+async function loadBriefsWaiting(supabase: Supabase, agencyId: number) {
+  const found = await allRows((from, to) => supabase.from("grant_strategy_briefs")
+    .select("id, client_id, application_id, built_at, submitted_at, test_data, grant_applications!inner(stage), grant_workspaces!inner(status, companies(name), clients!inner(agency_id, deleted_at)), grant_opportunities(title, data_origin)")
+    .eq("status", "ready").eq("grant_applications.stage", "strategy_approval").eq("grant_workspaces.status", "active")
+    .eq("grant_workspaces.clients.agency_id", agencyId).is("grant_workspaces.clients.deleted_at", null).order("id").range(from, to), "load the briefs waiting for approval");
+  return found.map((b) => {
+    const grant = one(b.grant_opportunities);
+    return {
+      id: b.id, clientId: b.client_id, applicationId: b.application_id, submittedAt: b.submitted_at ?? b.built_at, title: grant?.title ?? "",
+      company: one(one(b.grant_workspaces)?.companies)?.name ?? "A grant customer", testData: b.test_data || grant?.data_origin !== "live",
+    };
+  });
+}
+
+// Task 38 (spec §7.2; ruling T38-f): the documents the Knowledge page labels "Waiting for licence review" (not excluded, not replaced, no licence
+// check yet) that the caller may check, as grant_review_counts counts knowledge_waiting: the agency's own, and the shared ones only for the
+// platform owner (who alone checks them, GR030), oldest first.
+async function loadKnowledgeWaiting(supabase: Supabase, agencyId: number) {
+  const { data: operator, error } = await supabase.rpc("is_platform_owner");
+  if (error) throw new Error(`Could not read whether you run the platform (database error ${error.code ?? "unknown"})`);
+  return allRows((from, to) => {
+    const q = supabase.from("grant_knowledge_items").select("id, title, doc_type, owner_agency_id, data_origin, created_at").is("reviewed_at", null)
+      .neq("licence_status", "excluded").is("superseded_by", null);
+    return (operator ? q.or(`owner_agency_id.is.null,owner_agency_id.eq.${agencyId}`) : q.eq("owner_agency_id", agencyId)).order("id").range(from, to);
+  }, "load the documents waiting for a licence check");
 }
 
 // Phase 3 Task 26 (spec §15.2, §16.1): research waiting for approval, as grant_review_counts counts research_waiting: a grant's ready research
@@ -523,12 +558,12 @@ const CHECK_COLUMNS = "id, decision, reasons, opportunity_status, readiness, day
 const JUDGEMENT_COLUMNS = "id, requirement_id, value, state, claim, created_by, created_at, confirmed_by, confirmed_at, confirm_note, rejected_by, rejected_at, reject_note";
 
 // A workspace's applications (spec §10), newest first: each with its grant as the status reads it (row-level security: the caller reaches
-// the workspace, and reads public records and the agency's own) and its latest check's time.
+// the workspace, and reads public records and the agency's own), its latest check's time, and which check and assessment are its latest.
 export async function loadApplications(supabase: Supabase, workspaceId: number) {
   return allRows(
     (from, to) =>
       supabase.from("grant_applications")
-        .select(`id, opportunity_id, stage, eligibility_decision, prep_days, created_at, grant_opportunities(${APPLICATION_RECORD}), grant_eligibility_checks!grant_applications_latest_check_fkey(checked_at)`)
+        .select(`id, opportunity_id, stage, eligibility_decision, prep_days, created_at, latest_check_id, latest_assessment_id, grant_opportunities(${APPLICATION_RECORD}), grant_eligibility_checks!grant_applications_latest_check_fkey(checked_at)`)
         .eq("workspace_id", workspaceId).order("id", { ascending: false }).range(from, to),
     "load the grant applications",
   );
@@ -1119,67 +1154,73 @@ export function professionalOf(signoffs: readonly Signoff[], points: readonly st
 }
 const keyOfLabel = (label: string | null) => (Object.keys(FACT_CATALOGUE) as FactKey[]).find((k) => FACT_CATALOGUE[k].label === label) ?? null;
 
+// Task 38 (ruling T38-a): the rows one application's guide is built from, read for one application (loadGuideSnapshot) or for every open
+// application of many workspaces at once (loadNextSteps). Both read the same columns and both build through guideSnapshotOf.
+const GUIDE_APP = "id, workspace_id, opportunity_id, stage, eligibility_decision, latest_check_id";
+const GUIDE_FINDINGS = "check_id, fact_id, outcome, missing";
+const GUIDE_BRIEFS = "id, application_id, version, status, built_at, recommendation, professional_points, test_data";
+const GUIDE_PROFILES = "id, opportunity_id, version, status, inputs_hash";
+const GUIDE_PROFILE_REVIEWS = "profile_id, inputs_hash, approved_at";
+const GUIDE_REVIEWS = "opportunity_id, content_hash, deadline_at, deadline_tz, outcome";
+const GUIDE_SIGNOFFS = `application_id, ${SIGNOFF_COLUMNS}`;
+const GUIDE_GAPS = "id, brief_id, needed_fact_key, needed_doc_kind";
+const GUIDE_DOCUMENTS = "workspace_id, kind, text_status, valid_until";
+const RESEARCH_STATES = ["ready", "building"];
+
+export type GuideRows = {
+  app: { id: number; workspace_id: number; opportunity_id: number; stage: string; eligibility_decision: string | null; latest_check_id: number | null };
+  record: { id: number; data_origin: string; content_hash: string };
+  timeZone: string;
+  /** the latest check's */
+  findings: readonly { fact_id: number | null; outcome: string; missing: string | null }[];
+  briefs: readonly { id: number; version: number; status: string; built_at: string | null; recommendation: string | null; professional_points: unknown; test_data: boolean }[];
+  /** the grant's research, ready or building; the agency's reviews of research (narrowed here to the current version's) */
+  profiles: readonly { id: number; version: number; status: string; inputs_hash: string | null }[];
+  profileReviews: readonly { profile_id: number; inputs_hash: string | null; approved_at: string | null }[];
+  /** the agency's approved requirement reviews of the grant (narrowed here to its current version) */
+  reviews: readonly { content_hash: string; deadline_at: string | null; deadline_tz: string | null; outcome: string }[];
+  /** the application's (narrowed here to those since the brief was built) */
+  signoffs: readonly (Signoff & { step_key: string; recorded_at: string })[];
+  /** missing_evidence claims not removed (narrowed here to the built brief's) */
+  gaps: readonly { id: number; brief_id: number; needed_fact_key: string | null; needed_doc_kind: string | null }[];
+  facts: readonly (FactRow & { document_id: number | null; quote: string | null })[];
+  documents: readonly { kind: string; text_status: string; valid_until: string | null }[];
+};
+
 /**
- * One application's guided-mode state (spec §13; guideFor reads it), through row-level security; the house 404 when the caller does not reach
- * the application or it is not this client's. Read as stored now: the latest check's findings (a key not on file, a fact still to confirm),
- * the agency's complete review of the grant's current version, the research (building, ready or approved by the agency), the newest built
- * brief with the sign-offs recorded since it was built, and each of its missing items still open (openGapIds, the one definition: neither
- * accepted with a note nor fixed). Fix round 1 (ruling T37-b): `openGapIds` lists them, so the Strategy page's lists read the same items as
- * the guide's count. No grant may cover our services until Task 47.
+ * One application's guided-mode state (spec §13; guideFor reads it), from its rows as stored now: the latest check's findings (a key not on
+ * file, a fact still to confirm), the agency's complete review of the grant's current version, the research (building, ready, or its newest
+ * ready version approved by the agency as it stands: grant_profile_current's order), the newest built brief with the sign-offs recorded since
+ * it was built, and each of its missing items still open (openGapIds, the one definition: neither accepted with a note nor fixed). Fix round 1
+ * (ruling T37-b): `openGapIds` lists them, so the Strategy page's lists read the same items as the guide's count. No grant may cover our
+ * services until Task 47. Pure: rows read for more than this application are narrowed here.
  */
-export async function loadGuideSnapshot(supabase: Supabase, clientId: number, applicationId: number): Promise<GuideSnapshot & { openGapIds: number[] }> {
-  const app = row(await supabase.from("grant_applications").select("id, workspace_id, opportunity_id, stage, eligibility_decision, latest_check_id")
-    .eq("id", applicationId).eq("client_id", clientId).maybeSingle(), "load the grant application");
-  const client = row(await supabase.from("clients").select("agency_id, timezone").eq("id", clientId).maybeSingle(), "load the client");
-  if (!app || !client) notFound();
-  const [record, findings, briefs, profileId, building, facts, documents] = await Promise.all([
-    supabase.from("grant_opportunities").select(APPLICATION_RECORD).eq("id", app.opportunity_id).maybeSingle().then((r) => row(r, "load the grant")),
-    app.latest_check_id === null ? [] : supabase.from("grant_eligibility_findings").select("fact_id, outcome, missing").eq("check_id", app.latest_check_id)
-      .eq("workspace_id", app.workspace_id).then((r) => rows(r, "load the findings")),
-    supabase.from("grant_strategy_briefs").select("id, version, status, built_at, recommendation, professional_points, test_data").eq("application_id", app.id)
-      .then((r) => rows(r, "load the strategy briefs")),
-    supabase.rpc("grant_profile_current", { p_opportunity_id: app.opportunity_id }).then(({ data, error }) => {
-      if (error) throw new Error(`Could not read the grant's research (database error ${error.code ?? "unknown"})`);
-      return data;
-    }),
-    supabase.from("grant_funder_profiles").select("id", { count: "exact", head: true }).eq("opportunity_id", app.opportunity_id).eq("status", "building")
-      .then(({ count, error }) => {
-        if (error) throw new Error(`Could not read the grant's research (database error ${error.code ?? "unknown"})`);
-        return (count ?? 0) > 0;
-      }),
-    allRows((from, to) => supabase.from("grant_facts").select(SNAPSHOT_FACTS).eq("workspace_id", app.workspace_id).order("id").range(from, to), "load the grant facts"),
-    supabase.from("grant_documents").select("kind, text_status, valid_until").eq("workspace_id", app.workspace_id).then((r) => rows(r, "load the grant documents")),
-  ]);
-  if (!record) notFound();
-  const { built, pending } = currentBriefs(briefs);
-  const [reviews, approval, signoffs, gaps] = await Promise.all([
-    supabase.from("grant_requirement_reviews").select("deadline_at, deadline_tz, outcome").eq("opportunity_id", record.id).eq("owner_agency_id", client.agency_id)
-      .eq("content_hash", record.content_hash).not("approved_at", "is", null).then((r) => rows(r, "load the grant's requirement review")),
-    profileId ? loadResearchApproval(supabase, record.id, client.agency_id) : null,
-    built ? supabase.from("grant_step_signoffs").select(SIGNOFF_COLUMNS).eq("application_id", app.id).gte("recorded_at", built.built_at!).then((r) => rows(r, "load the sign-offs")) : [],
-    built ? supabase.from("grant_brief_claims").select("id, needed_fact_key, needed_doc_kind").eq("brief_id", built.id).eq("claim_type", "missing_evidence").is("removed_at", null)
-      .then((r) => rows(r, "load the brief's missing items")) : [],
-  ]);
-  const now = new Date();
-  const today = localDate(now, client.timezone);
+export function guideSnapshotOf(clientId: number, r: GuideRows, now: Date): GuideSnapshot & { openGapIds: number[] } {
+  const { app, record } = r;
+  const { built, pending } = currentBriefs(r.briefs);
+  const today = localDate(now, r.timeZone);
+  const reviews = r.reviews.filter((v) => v.content_hash === record.content_hash);
   const review = reviews[0] ?? null;
   const input = { ...record, reviewed_deadline: review?.deadline_at && review.deadline_tz ? { at: review.deadline_at, tz: review.deadline_tz } : null } as unknown as StatusInput;
-  const state = new Map(facts.map((f) => [f.id, f.state]));
-  const usableKeys = new Set(usableFacts(facts as (FactRow & { document_id: number | null; quote: string | null })[], today).usable.flatMap((f) => f.field_key ?? []));
+  const state = new Map(r.facts.map((f) => [f.id, f.state]));
+  const usableKeys = new Set(usableFacts(r.facts, today).usable.flatMap((f) => f.field_key ?? []));
+  const signoffs = built ? r.signoffs.filter((s) => Date.parse(s.recorded_at) >= Date.parse(built.built_at!)) : [];
   const confirmed = new Set(signoffs.filter((s) => s.kind === "client_confirmed").map((s) => s.step_key));
   const points = (built?.professional_points ?? []) as string[];
-  const open = openGapIds(gaps.map((g) => ({ id: g.id, neededFactKey: g.needed_fact_key, neededDocKind: g.needed_doc_kind })),
-    { usableKeys, documents, accepted: confirmed, today });
+  const open = openGapIds(r.gaps.filter((g) => g.brief_id === built?.id).map((g) => ({ id: g.id, neededFactKey: g.needed_fact_key, neededDocKind: g.needed_doc_kind })),
+    { usableKeys, documents: r.documents, accepted: confirmed, today });
+  const current = r.profiles.filter((p) => p.status === "ready").sort((a, b) => b.version - a.version || b.id - a.id)[0] ?? null;
+  const approved = current !== null && r.profileReviews.some((v) => v.profile_id === current.id && v.approved_at !== null && v.inputs_hash === current.inputs_hash);
   return {
     base: `/clients/${clientId}/grants/applications/${app.id}`, clientId, applicationId: app.id, opportunityId: record.id, workspaceId: app.workspace_id, stage: app.stage,
     decision: app.eligibility_decision as GuideSnapshot["decision"],
     closed: closedOn(input, grantStatus(input, now), now).closed,
-    missingFactKeys: [...new Set(findings.flatMap((f) => (f.outcome === "unknown" && f.fact_id === null ? [keyOfLabel(f.missing)] : [])).filter((k): k is FactKey => k !== null))],
-    unconfirmedRuleFacts: new Set(findings.flatMap((f) => (f.fact_id !== null && state.get(f.fact_id) === "unconfirmed" ? [f.fact_id] : []))).size,
-    reviewApproved: reviews.some((r) => r.outcome === "complete"),
+    missingFactKeys: [...new Set(r.findings.flatMap((f) => (f.outcome === "unknown" && f.fact_id === null ? [keyOfLabel(f.missing)] : [])).filter((k): k is FactKey => k !== null))],
+    unconfirmedRuleFacts: new Set(r.findings.flatMap((f) => (f.fact_id !== null && state.get(f.fact_id) === "unconfirmed" ? [f.fact_id] : []))).size,
+    reviewApproved: reviews.some((v) => v.outcome === "complete"),
     mayCoverServices: false, // shortcut: Task 47 sets it from private.grant_may_cover_services, as brief.ts's servicesFederal
     disclosureReviewed: false,
-    profileState: approval?.approval ? "approved" : profileId ? "ready" : building ? "building" : "none",
+    profileState: approved ? "approved" : current ? "ready" : r.profiles.some((p) => p.status === "building") ? "building" : "none",
     brief: {
       state: pending?.status === "building" ? "building" : ((built?.status ?? "none") as GuideSnapshot["brief"]["state"]),
       recommendation: (built?.status === "approved" ? built.recommendation : null) as GuideSnapshot["brief"]["recommendation"],
@@ -1190,6 +1231,106 @@ export async function loadGuideSnapshot(supabase: Supabase, clientId: number, ap
     professionalPoints: points.map((key) => ({ key, text: pointText(key) ?? key })),
     testData: record.data_origin !== "live" || (built?.test_data ?? false),
   };
+}
+
+/** One application's guide state (guideSnapshotOf), through row-level security; the house 404 when the caller does not reach the application
+ *  or it is not this client's. */
+export async function loadGuideSnapshot(supabase: Supabase, clientId: number, applicationId: number): Promise<GuideSnapshot & { openGapIds: number[] }> {
+  const app = row(await supabase.from("grant_applications").select(GUIDE_APP).eq("id", applicationId).eq("client_id", clientId).maybeSingle(), "load the grant application");
+  const client = row(await supabase.from("clients").select("agency_id, timezone").eq("id", clientId).maybeSingle(), "load the client");
+  if (!app || !client) notFound();
+  const [record, findings, briefs, profiles, facts, documents] = await Promise.all([
+    supabase.from("grant_opportunities").select(APPLICATION_RECORD).eq("id", app.opportunity_id).maybeSingle().then((r) => row(r, "load the grant")),
+    app.latest_check_id === null ? [] : supabase.from("grant_eligibility_findings").select(GUIDE_FINDINGS).eq("check_id", app.latest_check_id)
+      .eq("workspace_id", app.workspace_id).then((r) => rows(r, "load the findings")),
+    supabase.from("grant_strategy_briefs").select(GUIDE_BRIEFS).eq("application_id", app.id).then((r) => rows(r, "load the strategy briefs")),
+    supabase.from("grant_funder_profiles").select(GUIDE_PROFILES).eq("opportunity_id", app.opportunity_id).in("status", RESEARCH_STATES)
+      .then((r) => rows(r, "load the grant's research")),
+    allRows((from, to) => supabase.from("grant_facts").select(SNAPSHOT_FACTS).eq("workspace_id", app.workspace_id).order("id").range(from, to), "load the grant facts"),
+    supabase.from("grant_documents").select(GUIDE_DOCUMENTS).eq("workspace_id", app.workspace_id).then((r) => rows(r, "load the grant documents")),
+  ]);
+  if (!record) notFound();
+  const { built } = currentBriefs(briefs);
+  const ready = profiles.filter((p) => p.status === "ready").map((p) => p.id);
+  const [reviews, profileReviews, signoffs, gaps] = await Promise.all([
+    supabase.from("grant_requirement_reviews").select(GUIDE_REVIEWS).eq("opportunity_id", record.id).eq("owner_agency_id", client.agency_id)
+      .eq("content_hash", record.content_hash).not("approved_at", "is", null).then((r) => rows(r, "load the grant's requirement review")),
+    ready.length === 0 ? [] : supabase.from("grant_profile_reviews").select(GUIDE_PROFILE_REVIEWS).in("profile_id", ready).eq("owner_agency_id", client.agency_id)
+      .then((r) => rows(r, "load the research's review")),
+    built ? supabase.from("grant_step_signoffs").select(GUIDE_SIGNOFFS).eq("application_id", app.id).gte("recorded_at", built.built_at!).then((r) => rows(r, "load the sign-offs")) : [],
+    built ? supabase.from("grant_brief_claims").select(GUIDE_GAPS).eq("brief_id", built.id).eq("claim_type", "missing_evidence").is("removed_at", null)
+      .then((r) => rows(r, "load the brief's missing items")) : [],
+  ]);
+  return guideSnapshotOf(clientId, { app, record, timeZone: client.timezone, findings, briefs, profiles, profileReviews, reviews, signoffs, gaps, facts: facts as GuideRows["facts"], documents },
+    new Date());
+}
+
+export type NextStep = GuideStep & { applicationId: number; grantTitle: string };
+
+/**
+ * Task 38 (spec §13.1; rulings T38-a to T38-d): each workspace's next step, through row-level security, from one set of reads for all of them
+ * (every id list chunked, 200 ids a request; never a read per customer). Of a workspace's open applications (stage not in CLOSED_STAGES), the
+ * step of the one whose step has an action, then whose grant closes soonest (no close date last), then the lowest id; with the grant it
+ * belongs to. A workspace with no open application is left out.
+ */
+export async function loadNextSteps(supabase: Supabase, clientId: number, workspaceIds: number[]): Promise<Map<number, NextStep>> {
+  const steps = new Map<number, NextStep>();
+  if (workspaceIds.length === 0) return steps;
+  const [client, apps] = await Promise.all([
+    supabase.from("clients").select("agency_id, timezone").eq("id", clientId).maybeSingle().then((r) => row(r, "load the client")),
+    byIds(workspaceIds, (part) => allRows((from, to) => supabase.from("grant_applications").select(GUIDE_APP).eq("client_id", clientId).in("workspace_id", part)
+      .order("id").range(from, to), "load the grant applications")),
+  ]);
+  const open = apps.filter((a) => !CLOSED_STAGES.has(a.stage));
+  if (!client || open.length === 0) return steps;
+  const grantIds = open.map((a) => a.opportunity_id);
+  const spaces = open.map((a) => a.workspace_id);
+  const [records, findings, briefs, profiles, reviews, signoffs, facts, documents] = await Promise.all([
+    byIds(grantIds, (part) => supabase.from("grant_opportunities").select(APPLICATION_RECORD).in("id", part).then((r) => rows(r, "load the grants"))),
+    byIds(open.flatMap((a) => a.latest_check_id ?? []), (part) => allRows((from, to) => supabase.from("grant_eligibility_findings").select(`id, ${GUIDE_FINDINGS}`)
+      .in("check_id", part).order("id").range(from, to), "load the findings")),
+    byIds(open.map((a) => a.id), (part) => allRows((from, to) => supabase.from("grant_strategy_briefs").select(GUIDE_BRIEFS).in("application_id", part)
+      .order("id").range(from, to), "load the strategy briefs")),
+    byIds(grantIds, (part) => allRows((from, to) => supabase.from("grant_funder_profiles").select(GUIDE_PROFILES).in("opportunity_id", part).in("status", RESEARCH_STATES)
+      .order("id").range(from, to), "load the grants' research")),
+    byIds(grantIds, (part) => allRows((from, to) => supabase.from("grant_requirement_reviews").select(`id, ${GUIDE_REVIEWS}`).in("opportunity_id", part)
+      .eq("owner_agency_id", client.agency_id).not("approved_at", "is", null).order("id").range(from, to), "load the grants' requirement reviews")),
+    byIds(open.map((a) => a.id), (part) => allRows((from, to) => supabase.from("grant_step_signoffs").select(GUIDE_SIGNOFFS).in("application_id", part)
+      .order("id").range(from, to), "load the sign-offs")),
+    byIds(spaces, (part) => allRows((from, to) => supabase.from("grant_facts").select(`workspace_id, ${SNAPSHOT_FACTS}`).in("workspace_id", part)
+      .order("id").range(from, to), "load the grant facts")),
+    byIds(spaces, (part) => allRows((from, to) => supabase.from("grant_documents").select(`id, ${GUIDE_DOCUMENTS}`).in("workspace_id", part)
+      .order("id").range(from, to), "load the grant documents")),
+  ]);
+  const [profileReviews, gaps] = await Promise.all([
+    byIds(profiles.filter((p) => p.status === "ready").map((p) => p.id), (part) => supabase.from("grant_profile_reviews").select(GUIDE_PROFILE_REVIEWS)
+      .in("profile_id", part).eq("owner_agency_id", client.agency_id).then((r) => rows(r, "load the research's reviews"))),
+    byIds(briefs.filter((b) => BUILT.has(b.status)).map((b) => b.id), (part) => allRows((from, to) => supabase.from("grant_brief_claims").select(GUIDE_GAPS)
+      .in("brief_id", part).eq("claim_type", "missing_evidence").is("removed_at", null).order("id").range(from, to), "load the briefs' missing items")),
+  ]);
+  const recordBy = new Map(records.map((r) => [r.id, r]));
+  const now = new Date();
+  const ranked = open.flatMap((app) => {
+    const record = recordBy.get(app.opportunity_id);
+    if (!record) return []; // a grant the caller does not read: its page is the house 404 too
+    // profile reviews and gaps are narrowed by guideSnapshotOf itself (to the current research and the built brief, ids of their own)
+    const step = nextStep(guideSnapshotOf(clientId, {
+      app, record, timeZone: client.timezone, profileReviews, gaps,
+      findings: findings.filter((f) => f.check_id === app.latest_check_id),
+      briefs: briefs.filter((b) => b.application_id === app.id),
+      profiles: profiles.filter((p) => p.opportunity_id === app.opportunity_id),
+      reviews: reviews.filter((v) => v.opportunity_id === app.opportunity_id),
+      signoffs: signoffs.filter((s) => s.application_id === app.id),
+      facts: facts.filter((f) => f.workspace_id === app.workspace_id) as GuideRows["facts"],
+      documents: documents.filter((d) => d.workspace_id === app.workspace_id),
+    }, now));
+    return step ? [{ app, close: record.close_date, step: { ...step, applicationId: app.id, grantTitle: plainText(record.title) } }] : [];
+  });
+  // ruling T38-b: an action first, then the nearest close date (none last), then the lowest id
+  ranked.sort((a, b) => Number(b.step.action !== null) - Number(a.step.action !== null)
+    || (a.close ?? "9999-12-31").localeCompare(b.close ?? "9999-12-31") || a.app.id - b.app.id);
+  for (const { app, step } of ranked) if (!steps.has(app.workspace_id)) steps.set(app.workspace_id, step);
+  return steps;
 }
 
 export type AssessmentShown = {
@@ -1203,13 +1344,33 @@ type AssessmentComponents = {
   match?: Component[]; match_decision?: Assessment["match_decision"]; package_scope?: Assessment["package_scope"];
   package_missing?: { label: string; href: string }[]; by_hand?: string[]; confidence_reasons?: ConfidenceReason[];
 };
+const ASSESSMENT_COLUMNS = "id, application_id, eligibility_check_id, match_points, match_possible, match_band, match_hidden_reason, package_in_hand, package_total, research_confidence, components";
+type AssessedApp = { id: number; latest_check_id: number | null; latest_assessment_id: number | null };
+type AssessmentRow = {
+  eligibility_check_id: number; match_points: number | null; match_possible: number | null; match_band: string | null; match_hidden_reason: string | null;
+  package_in_hand: number; package_total: number; research_confidence: string; components: unknown;
+};
+
 /** The application's assessments as its row shows them (spec §4.7, §11): the one shown only when computed under its latest check
  *  (assessmentShown), "Being recalculated" while an older one waits for the re-check, none before the first. */
-export async function loadAssessment(supabase: Supabase, app: { id: number; latest_check_id: number | null; latest_assessment_id: number | null }): Promise<AssessmentShown> {
-  const query = supabase.from("grant_assessments")
-    .select("id, eligibility_check_id, match_points, match_possible, match_band, match_hidden_reason, package_in_hand, package_total, research_confidence, components");
+export async function loadAssessment(supabase: Supabase, app: AssessedApp): Promise<AssessmentShown> {
+  const query = supabase.from("grant_assessments").select(ASSESSMENT_COLUMNS);
   const found = row(await (app.latest_assessment_id !== null ? query.eq("id", app.latest_assessment_id) : query.eq("application_id", app.id).order("id", { ascending: false }).limit(1))
     .maybeSingle(), "load the assessment");
+  return assessmentView(app, found);
+}
+
+/** Task 38 (ruling T38-e): the assessments of many applications (the Applications list), in one chunked read, each as loadAssessment shows it:
+ *  the latest one when it is set, else the newest. */
+export async function loadApplicationAssessments(supabase: Supabase, apps: readonly AssessedApp[]): Promise<Map<number, AssessmentShown>> {
+  // shortcut: every assessment of the listed applications is read (a check adds one); past a few hundred an application, read the latest by id
+  const found = await byIds(apps.map((a) => a.id), (part) => allRows((from, to) => supabase.from("grant_assessments").select(ASSESSMENT_COLUMNS).in("application_id", part)
+    .order("id", { ascending: false }).range(from, to), "load the assessments"));
+  return new Map(apps.map((app) => [app.id, assessmentView(app,
+    found.find((f) => (app.latest_assessment_id !== null ? f.id === app.latest_assessment_id : f.application_id === app.id)) ?? null)]));
+}
+
+function assessmentView(app: AssessedApp, found: AssessmentRow | null): AssessmentShown {
   const shown = assessmentShown(app, found);
   if (shown !== "show" || !found) return { shown, assessment: null, packageMissing: [], byHand: [], reasons: [] };
   const c = (found.components ?? {}) as AssessmentComponents;

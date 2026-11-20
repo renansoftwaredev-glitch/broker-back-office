@@ -1,0 +1,149 @@
+// Grant intelligence Phase 3 Task 38 (rulings T38-a to T38-d): loadNextSteps reads every workspace's applications in one set of chunked
+// reads and builds each guide through the same guideSnapshotOf as loadGuideSnapshot, so the two give the same next step for the same
+// application. A fake client applies the filters each read names (eq, neq, in, is, not is null, gte, range, maybeSingle) to its tables.
+import { describe, expect, it } from "vitest";
+import { FACT_CATALOGUE } from "@/lib/grants/facts";
+import { nextStep } from "@/lib/grants/guide/steps";
+
+type Row = Record<string, unknown>;
+function fakeDb(tables: Record<string, Row[]>) {
+  const calls: { table: string; column: string; ids: unknown[] }[] = [];
+  let reads = 0;
+  const from = (table: string) => {
+    reads += 1;
+    let list = [...(tables[table] ?? [])];
+    let single = false;
+    const q = {
+      select: () => q,
+      eq: (c: string, v: unknown) => ((list = list.filter((r) => r[c] === v)), q),
+      neq: (c: string, v: unknown) => ((list = list.filter((r) => r[c] !== v)), q),
+      in: (c: string, vs: unknown[]) => (calls.push({ table, column: c, ids: vs }), (list = list.filter((r) => vs.includes(r[c]))), q),
+      is: (c: string, v: unknown) => ((list = list.filter((r) => (r[c] ?? null) === v)), q),
+      not: (c: string, _op: "is", v: unknown) => ((list = list.filter((r) => (r[c] ?? null) !== v)), q),
+      gte: (c: string, v: string) => ((list = list.filter((r) => Date.parse(String(r[c])) >= Date.parse(v))), q),
+      order: () => q,
+      range: (lo: number, hi: number) => ((list = list.slice(lo, hi + 1)), q),
+      maybeSingle: () => ((single = true), q),
+      then: (resolve: (v: unknown) => void) => resolve({ data: single ? (list[0] ?? null) : list, error: null }),
+    };
+    return q;
+  };
+  return { calls, reads: () => reads, client: { from, rpc: () => { throw new Error("no rpc is read for the guide"); } } };
+}
+
+const T = "2026-11-10T10:00:00+00:00"; // when the briefs were built
+const AFTER = "2026-11-11T09:30:00.123456+00:00";
+const BEFORE = "2026-11-09T09:30:00+00:00";
+const grant = (id: number, close: string | null, o: Row = {}): Row => ({
+  id, source_key: "grants_gov", record_type: "opportunity", data_origin: "live", title: `Grant ${id}`, funder_name: null, official_url: "https://grants.gov/x",
+  source_status: "posted", close_date: close, close_at: null, close_tz: null, close_time_basis: "unknown", rolling: false, archive_date: null,
+  last_verified_at: new Date().toISOString(), review_state: null, recheck_due: null, content_hash: `h${id}`, retrieved_at: new Date().toISOString(), ...o,
+});
+const app = (id: number, workspace: number, opportunity: number, o: Row = {}): Row => ({
+  id, client_id: 1, workspace_id: workspace, opportunity_id: opportunity, stage: "eligibility_review", eligibility_decision: null, latest_check_id: null, ...o,
+});
+const review = (opportunity: number, o: Row = {}): Row => ({
+  id: opportunity, opportunity_id: opportunity, owner_agency_id: 10, content_hash: `h${opportunity}`, deadline_at: null, deadline_tz: null, outcome: "complete", approved_at: T, ...o,
+});
+const brief = (id: number, application: number, o: Row = {}): Row => ({
+  id, application_id: application, version: 1, status: "ready", built_at: T, recommendation: null, professional_points: [], test_data: false, ...o,
+});
+const signoff = (id: number, application: number, step: string, at: string, kind = "client_confirmed"): Row => ({
+  id, application_id: application, step_key: step, kind, person_name: "Pat", person_role: null, note: null, points_acknowledged: [], recorded_by: null, recorded_at: at,
+});
+
+// ws 101: a fact the check needs is not on file; ws 102: rules reviewed, research ready but its approval is of an older build; ws 103: research
+// approved (its newest version), the brief ready, the client confirmed goals and budget since it was built, one missing item open (another
+// brief's item and an older acceptance do not count); ws 104: INELIGIBLE; ws 105: only a withdrawn application; ws 106: four open applications
+// (T38-b): three whose step is to review the rules, closing Mar 1, Feb 1 and never, and one Ready for writing (test data, no action) closing soonest.
+const TABLES: Record<string, Row[]> = {
+  clients: [{ id: 1, agency_id: 10, timezone: "America/Chicago" }],
+  grant_opportunities: [
+    grant(201, "2027-06-01"), grant(202, "2027-06-01"), grant(203, "2027-06-01"), grant(204, "2027-06-01"), grant(205, "2027-06-01"),
+    grant(261, "2027-03-01"), grant(262, "2027-02-01"), grant(263, null), grant(264, "2027-01-01", { data_origin: "fixture" }),
+  ],
+  grant_applications: [
+    app(1, 101, 201, { eligibility_decision: "needs_verification", latest_check_id: 301 }),
+    app(2, 102, 202, { eligibility_decision: "needs_verification", latest_check_id: 302 }),
+    app(3, 103, 203, { eligibility_decision: "eligible", stage: "strategy_in_progress" }),
+    app(4, 104, 204, { eligibility_decision: "ineligible", latest_check_id: 304 }),
+    app(5, 105, 205, { stage: "withdrawn" }),
+    app(61, 106, 261), app(62, 106, 262), app(63, 106, 263),
+    app(64, 106, 264, { eligibility_decision: "eligible", stage: "strategy_approval" }),
+    app(9, 999, 201, { client_id: 2 }), // another client's
+  ],
+  grant_eligibility_findings: [
+    { id: 1, check_id: 301, workspace_id: 101, fact_id: null, outcome: "unknown", missing: FACT_CATALOGUE.state.label },
+    { id: 2, check_id: 399, workspace_id: 102, fact_id: null, outcome: "unknown", missing: FACT_CATALOGUE.employees.label }, // an older check's
+  ],
+  grant_requirement_reviews: [review(202), review(203), review(264), review(201, { content_hash: "an older version" })],
+  grant_funder_profiles: [
+    { id: 401, opportunity_id: 202, version: 1, status: "ready", inputs_hash: "p-new" },
+    { id: 403, opportunity_id: 203, version: 1, status: "ready", inputs_hash: "p1" },
+    { id: 404, opportunity_id: 203, version: 2, status: "ready", inputs_hash: "p2" },
+    { id: 405, opportunity_id: 203, version: 3, status: "building", inputs_hash: null },
+    { id: 406, opportunity_id: 264, version: 1, status: "ready", inputs_hash: "p6" },
+  ],
+  grant_profile_reviews: [
+    { profile_id: 401, owner_agency_id: 10, inputs_hash: "p-old", approved_at: T },
+    { profile_id: 403, owner_agency_id: 10, inputs_hash: "p1", approved_at: T },
+    { profile_id: 404, owner_agency_id: 10, inputs_hash: "p2", approved_at: T },
+    { profile_id: 406, owner_agency_id: 10, inputs_hash: "p6", approved_at: T },
+    { profile_id: 404, owner_agency_id: 11, inputs_hash: "p2", approved_at: T }, // another agency's
+  ],
+  grant_strategy_briefs: [
+    brief(501, 3, { status: "superseded" }), brief(502, 3, { version: 2 }),
+    brief(564, 64, { status: "approved", recommendation: "proceed", test_data: true }),
+  ],
+  grant_step_signoffs: [
+    signoff(1, 3, "objectives", AFTER), signoff(2, 3, "budget", AFTER), signoff(3, 3, "evidence:601", BEFORE),
+    signoff(4, 64, "objectives", AFTER), signoff(5, 64, "budget", AFTER),
+  ],
+  grant_brief_claims: [
+    { id: 601, brief_id: 502, claim_type: "missing_evidence", needed_fact_key: "employees", needed_doc_kind: null, removed_at: null },
+    { id: 602, brief_id: 501, claim_type: "missing_evidence", needed_fact_key: "state", needed_doc_kind: null, removed_at: null },
+  ],
+  grant_facts: [],
+  grant_documents: [],
+};
+const WORKSPACES = [101, 102, 103, 104, 105, 106];
+
+describe("loadNextSteps", () => {
+  it("gives each workspace the same next step as loadGuideSnapshot gives its application (T38-a)", async () => {
+    const { loadGuideSnapshot, loadNextSteps } = await import("@/lib/grants/data");
+    const { client } = fakeDb(TABLES);
+    const steps = await loadNextSteps(client as never, 1, WORKSPACES);
+    const single = async (id: number) => nextStep(await loadGuideSnapshot(fakeDb(TABLES).client as never, 1, id));
+    for (const [workspace, id, key] of [[101, 1, "profile"], [102, 2, "research"], [103, 3, "ask_client"], [104, 4, "eligibility"], [106, 62, "rules"]] as const) {
+      const { applicationId, grantTitle, ...step } = steps.get(workspace)!;
+      expect({ applicationId, grantTitle, key: step.key }).toEqual({ applicationId: id, grantTitle: `Grant ${TABLES.grant_applications!.find((a) => a.id === id)!.opportunity_id}`, key });
+      expect(step).toEqual(await single(id));
+    }
+    expect((await loadGuideSnapshot(fakeDb(TABLES).client as never, 1, 3)).openGapIds).toEqual([601]);
+  });
+
+  it("chooses a step with an action, then the nearest close date, none last (T38-b), and leaves out a workspace with no open application (T38-d)", async () => {
+    const { loadGuideSnapshot, loadNextSteps } = await import("@/lib/grants/data");
+    const writing = nextStep(await loadGuideSnapshot(fakeDb(TABLES).client as never, 1, 64));
+    expect(writing).toMatchObject({ key: "writing", action: null }); // it closes soonest, but has no action
+    const steps = await loadNextSteps(fakeDb(TABLES).client as never, 1, WORKSPACES);
+    expect(steps.get(106)?.applicationId).toBe(62);
+    expect(steps.has(105)).toBe(false);
+    expect(steps.has(999)).toBe(false);
+    const late = { ...TABLES, grant_applications: TABLES.grant_applications!.filter((a) => a.id !== 62) };
+    expect((await loadNextSteps(fakeDb(late).client as never, 1, [106])).get(106)?.applicationId).toBe(61);
+    const undated = { ...TABLES, grant_applications: TABLES.grant_applications!.filter((a) => a.id !== 61 && a.id !== 62) };
+    expect((await loadNextSteps(fakeDb(undated).client as never, 1, [106])).get(106)?.applicationId).toBe(63);
+  });
+
+  it("never reads once per customer: 400 more customers cost only the extra 200-id requests for their applications", async () => {
+    const { loadNextSteps } = await import("@/lib/grants/data");
+    const six = fakeDb(TABLES);
+    await loadNextSteps(six.client as never, 1, WORKSPACES);
+    const many = fakeDb(TABLES);
+    await loadNextSteps(many.client as never, 1, [...WORKSPACES, ...Array.from({ length: 400 }, (_, i) => 1000 + i)]);
+    expect(many.reads()).toBe(six.reads() + 2); // the 406 workspace ids are three requests, not one
+    expect(Math.max(...many.calls.map((c) => c.ids.length))).toBe(200);
+    expect(many.calls.filter((c) => c.table === "grant_applications").map((c) => c.ids.length)).toEqual([200, 200, 6]);
+  });
+});

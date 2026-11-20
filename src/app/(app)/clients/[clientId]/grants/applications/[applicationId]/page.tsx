@@ -113,9 +113,11 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
       <PageHeader
         back={{ href: `${wsBase}/applications`, label: "Applications" }}
         title={plainText(r.title)}
-        intro={[workspace.company, plainText(r.funder_name)].filter(Boolean).join(" · ")}
+        // Task 38 (spec §13.1): what the screen is for; the funder goes to the meta line
+        intro={`Tracks whether ${workspace.company} may apply for this grant and what to do next to get its application ready.`}
         meta={
           <span className="flex flex-wrap gap-x-3 gap-y-1">
+            {r.funder_name && <span>{plainText(r.funder_name)}</span>}
             <span>Stage: {humanize(app.stage)}</span>
             <span>Started {dayIn(app.created_at, client.timezone)}</span>
             <AppLink href={`${grants}/${r.id}`}>Open the grant</AppLink>

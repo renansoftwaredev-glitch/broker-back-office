@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { AppLink } from "@/components/app-link";
 import { Section } from "@/components/contact-sections";
 import { CompletenessPanel, ONBOARDING_STEPS, stepOf } from "@/components/grants/completeness-panel";
+import { NextStepCard, noGrantWords } from "@/components/grants/next-step-card";
 import { ArchiveControl, PrimaryContactForm, RefocusAfterChange, RestoreButton, StaffForm } from "@/components/grants/workspace-settings";
 import { NotInPlan } from "@/components/not-in-plan";
 import { buttonVariants } from "@/components/ui/button";
@@ -11,7 +12,7 @@ import { contactName } from "@/lib/contacts/phone";
 import { canManageBilling, getClient, getMemberRoles, parseId, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { formatCount, plural } from "@/lib/format";
-import { countApplications, getWorkspace, loadFacts, loadJudgementsWaiting } from "@/lib/grants/data";
+import { countApplications, getWorkspace, loadFacts, loadJudgementsWaiting, loadNextSteps } from "@/lib/grants/data";
 import { ELIGIBILITY_KEYS, FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
 import { buildProfile, completeness, factsToReview, reviewWords } from "@/lib/grants/profile";
 import { plainText } from "@/lib/grants/search";
@@ -24,7 +25,8 @@ export async function generateMetadata({ params }: PageProps<"/clients/[clientId
   return { title: workspace?.company || "Grant customer" };
 }
 
-// A grant workspace's overview (grant spec §9.1, §9.2, §10): the one next step, what eligibility checks still need, the facts waiting for
+// A grant workspace's overview (grant spec §9.1, §9.2, §10): the one next step (Task 38, spec §13.1: the guide's step of the open application
+// loadNextSteps chooses; with none open, onboarding then Find grants), what eligibility checks still need, the facts waiting for
 // review, the documents and applications, and for owners and admins who works on it, its primary contact and archiving. The counts are
 // the workspace's own rows; applications are counted open (not submitted, awarded, declined or withdrawn) and in all (Task 23b). A primary
 // contact who moved to another company is flagged (ruling T9-a). The layout checks the same as here; this page also renders on its own.
@@ -39,14 +41,16 @@ export default async function WorkspaceOverviewPage({ params }: PageProps<"/clie
   const supabase = await createServerSupabase();
   // shortcut: the company's first 200 contacts by id are offered as primary contact (the current one always is, below); a company with more
   // needs a search picker here
-  const [facts, documents, contactRows, team, applications, judgements] = await Promise.all([
+  const [facts, documents, contactRows, team, applications, judgements, steps] = await Promise.all([
     loadFacts(supabase, workspace.id),
     supabase.from("grant_documents").select("id", { count: "exact", head: true }).eq("workspace_id", workspace.id),
     admin ? supabase.from("contacts").select("id, first_name, last_name, email, phone").match({ client_id: client.id, company_id: workspace.companyId }).order("id").limit(200) : null,
     admin ? getClientTeam(client.id) : [],
     countApplications(supabase, workspace.id),
     loadJudgementsWaiting(supabase, client.id, workspace.id), // fix round 1 (M-1)
+    loadNextSteps(supabase, client.id, [workspace.id]), // Task 38
   ]);
+  const guide = steps.get(workspace.id) ?? null;
   if (documents.error) throw new Error("Could not load the grant documents.");
   const base = `/clients/${client.id}/grants/customers/${workspace.id}`;
   const profile = buildProfile(facts, localDate(new Date(), client.timezone));
@@ -79,7 +83,11 @@ export default async function WorkspaceOverviewPage({ params }: PageProps<"/clie
           </p>
         </Section>
       )}
-      {!workspace.archived && (
+      {!workspace.archived && guide && (
+        // the profile step's own page is this one: its action goes to what eligibility checks still need, below
+        <NextStepCard step={guide} clientId={client.id} here={base} anchor="#needed-heading" actionId="next-step-action" primary />
+      )}
+      {!workspace.archived && !guide && (
         <Section id="next" title="Next step">
           <div className="flex flex-col gap-1">
             <p className="font-medium">{next.title}</p>
@@ -160,8 +168,8 @@ function Row({ term, children }: { term: string; children: ReactNode }) {
   );
 }
 
-// The one thing to do next: start onboarding, fill what eligibility checks still need (at its step), confirm those that were entered,
-// then find grants. Each says where its result lands.
+// The one thing to do next while no grant is pursued (Task 38: once one is, the guide's Next step card): start onboarding, fill what
+// eligibility checks still need (at its step), confirm those that were entered, then find grants. Each says where its result lands.
 function nextStep({ base, company, started, missing, unconfirmed }: { base: string; company: string; started: boolean; missing: readonly FactKey[]; unconfirmed: number }) {
   const at = (i: number) => `Step ${i + 1} of ${ONBOARDING_STEPS.length}: ${ONBOARDING_STEPS[i]!.words}`;
   if (!started) {
@@ -190,7 +198,7 @@ function nextStep({ base, company, started, missing, unconfirmed }: { base: stri
     };
   }
   return {
-    title: `Find grants for ${company}`,
+    title: noGrantWords(company), // ruling T38-d
     text: "The profile has every fact eligibility checks need. Find grants lists the open and upcoming grants and checks each against these facts.",
     href: `${base}/find`,
     action: `Find grants for ${company}`,

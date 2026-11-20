@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { addDays, localDate } from "@/lib/time";
 import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, superuser } from "./users";
 
@@ -181,5 +182,145 @@ test.describe.serial("grant customers", () => {
     expect(response?.status()).toBe(404);
     await expect(page.getByRole("heading", { level: 1, name: "We could not find that page" })).toBeVisible();
     await expect(page.getByText(COMPANY)).toHaveCount(0);
+  });
+});
+
+// Task 38 (spec §13.1, §16.1; rulings T38-a to T38-e): the guide's next step per customer. This describe's own owner and funding client; three
+// synthetic test grants closing in 30, 60 and 90 days (written as the seed scripts write them). Elm has three open applications: on grant A,
+// NEEDS VERIFICATION with an assessment; on grant B, INELIGIBLE (both saved by the service role's grant_check_save, no recheck queued); on
+// grant C, never checked. Fir has one on grant C; Gum has none. Every step of these reads "Review the grant's official rules" (no review is
+// approved) except grant B's Withdraw, so Elm's card is grant A's, the nearest close date (T38-b).
+const nextOwnerEmail = "e2e-grant-next-owner@example.com";
+const NEXT_CLIENT = "E2E Grant Next Steps";
+const ELM = "Elm Co (synthetic)";
+const FIR = "Fir Co (synthetic)";
+const GUM = "Gum Co (synthetic)";
+const nextGrant = (k: string) => `Next steps grant ${k} (synthetic e2e)`;
+const RULES_TITLE = "Review the grant's official rules";
+const RULES_WHY = "The funder's own documents decide who can apply. Choose Research this funder to have the rules drafted from those documents, then check each against its quote.";
+
+test.describe.serial("next steps", () => {
+  let nextOwner: Credentials;
+  let nextClient = 0;
+  const grants: Record<string, number> = {};
+  const ws: Record<string, number> = {};
+  const contacts: Record<string, number> = {};
+
+  test.beforeAll(async () => {
+    superuser(`delete from public.grant_applications where opportunity_id in (select id from public.grant_opportunities where source_id like 'e2e-next-%')`);
+    await deleteClientsNamed(NEXT_CLIENT);
+    nextOwner = await signedUp(nextOwnerEmail, { role: "owner" });
+    nextClient = await createPackClient(nextOwner, NEXT_CLIENT, "funding");
+    const today = localDate(new Date(), "America/Chicago");
+    for (const [k, days] of [["a", 30], ["b", 60], ["c", 90]] as const) {
+      const record = JSON.stringify({ source_key: "grants_gov", source_id: `e2e-next-${k}`, data_origin: "fixture", retrieved_from: "tests/e2e/grants-customers.spec.ts",
+        record_type: "opportunity", title: nextGrant(k), official_url: `https://grants.gov/search-results-detail/e2e-next-${k}`, instruments: ["grant"],
+        source_status: "posted", close_date: addDays(today, days), close_time_basis: "unknown", applicant_codes: ["23"], attachments: [] });
+      superuser(`do $$ begin perform set_config('app.grants_seed', 'on', true); perform public.grant_opportunity_upsert('${record}'::jsonb); end $$`);
+      grants[k] = localQuery<{ id: number }>(`select id from grant_opportunities where source_id = 'e2e-next-${k}'`)[0]!.id;
+    }
+    for (const [name, first] of [[ELM, "Eli"], [FIR, "Fay"], [GUM, "Gus"]] as const) {
+      const [made] = localQuery<{ ws: number; contact: number }>(`
+        with k as (insert into companies (client_id, name) values (${nextClient}, '${name}') returning client_id, id),
+        c as (insert into contacts (client_id, company_id, first_name, last_name) select client_id, id, '${first}', 'Synthetic' from k returning client_id, company_id, id),
+        w as (insert into grant_workspaces (client_id, company_id, primary_contact_id, created_by)
+              select client_id, company_id, id, (select id from auth.users where email = '${nextOwnerEmail}') from c returning id, primary_contact_id)
+        select id as ws, primary_contact_id as contact from w`);
+      ws[name] = made!.ws;
+      contacts[name] = made!.contact;
+    }
+    // a check as runCheck saves it, through the service role's writer, and an assessment under it
+    const check = (decision: string) => `public.grant_check_save(v_app, jsonb_build_object('decision', '${decision}', 'reasons', '[]'::jsonb, 'opportunity_status', 'open',
+      'readiness', 'on_track', 'days_left', 30, 'opportunity_hash', (select content_hash from public.grant_opportunities where id = v_grant), 'facts_used', '[]'::jsonb,
+      'engine_version', 'grants-eligibility-1', 'trigger', 'manual', 'checked_by', null, 'checked_at', now(), 'findings', '[]'::jsonb))`;
+    const assessment = (extra: string) => `public.grant_assessment_save(v_app, jsonb_build_object('eligibility_check_id', (select latest_check_id from public.grant_applications where id = v_app),
+      'brief_id', null, 'package_in_hand', 3, 'package_total', 9, 'research_confidence', 'test_data', 'inputs_hash', repeat('c', 64), 'engine_version', 'grants-assess-1',
+      'computed_at', now(), 'components', '{"match": [], "match_decision": "needs_verification", "package_scope": "full", "package_missing": [], "by_hand": [], "confidence_reasons": []}'::jsonb)
+      || '${extra}'::jsonb)`;
+    superuser(`do $$
+      declare v_app bigint; v_grant bigint;
+      begin
+        v_grant := ${grants.a};
+        insert into grant_applications (client_id, workspace_id, opportunity_id, stage) values (${nextClient}, ${ws[ELM]}, v_grant, 'eligibility_review') returning id into v_app;
+        perform ${check("needs_verification")};
+        perform ${assessment('{"match_points": 25, "match_possible": 25}')};
+        v_grant := ${grants.b};
+        insert into grant_applications (client_id, workspace_id, opportunity_id, stage) values (${nextClient}, ${ws[ELM]}, v_grant, 'eligibility_review') returning id into v_app;
+        perform ${check("ineligible")};
+        perform ${assessment('{"match_points": null, "match_possible": null, "match_hidden_reason": "ineligible"}')};
+        insert into grant_applications (client_id, workspace_id, opportunity_id, stage) values (${nextClient}, ${ws[ELM]}, ${grants.c}, 'eligibility_review');
+        insert into grant_applications (client_id, workspace_id, opportunity_id, stage) values (${nextClient}, ${ws[FIR]}, ${grants.c}, 'eligibility_review');
+      end $$`);
+  });
+  test.afterAll(async () => {
+    superuser(`delete from public.grant_applications where opportunity_id in (select id from public.grant_opportunities where source_id like 'e2e-next-%')`);
+    await deleteClientsNamed(NEXT_CLIENT);
+    superuser(`delete from public.grant_opportunities where source_id like 'e2e-next-%'`);
+    await deleteUserByEmail(nextOwnerEmail);
+  });
+
+  test("the Overview's Next step is the step of the application nearest its close date, naming its grant", async ({ page }) => {
+    await loginWithMfa(page, nextOwner);
+    await open(page, `/clients/${nextClient}/grants/customers/${ws[ELM]}`);
+    const next = page.getByRole("region", { name: "Next step" });
+    await expect(next).toContainText(nextGrant("a"));
+    await expect(next).toContainText(RULES_TITLE);
+    await expect(next).toContainText(RULES_WHY);
+    await expect(next.getByText("You", { exact: true })).toBeVisible(); // who acts, in the guide's words
+    await expect(next.getByRole("link", { name: "Review the rules" })).toHaveAttribute("href", `/clients/${nextClient}/grants/${grants.a}/requirements`);
+    await axe(page);
+    await shots(page, "next-step-overview");
+  });
+
+  test("the contact page's Grants card shows the Next step, or that no grant is being pursued yet with Find as the action", async ({ page }) => {
+    await loginWithMfa(page, nextOwner);
+    await open(page, `/clients/${nextClient}/contacts/${contacts[ELM]}`);
+    const card = page.getByRole("region", { name: "Grants" });
+    const next = card.getByRole("region", { name: "Next step" });
+    await expect(next).toContainText(nextGrant("a"));
+    await expect(next).toContainText(RULES_TITLE);
+    await expect(next).toContainText(RULES_WHY);
+    await expect(next.getByRole("link", { name: "Review the rules" })).toHaveAttribute("href", `/clients/${nextClient}/grants/${grants.a}/requirements`);
+    await axe(page);
+    await open(page, `/clients/${nextClient}/contacts/${contacts[GUM]}`);
+    await expect(card).toContainText("No grant is being pursued for this company yet.");
+    await expect(card.getByRole("link", { name: "Find grants" })).toHaveAttribute("href", `/clients/${nextClient}/grants/customers/${ws[GUM]}/find`);
+    await axe(page);
+  });
+
+  test("Grant customers says how many customers have a step waiting on you and lists them", async ({ page }) => {
+    await loginWithMfa(page, nextOwner);
+    await open(page, `/clients/${nextClient}/grants/customers`);
+    const waiting = page.getByRole("region", { name: "2 customers have a step waiting on you" });
+    const item = (company: string) => waiting.getByRole("listitem").filter({ hasText: company });
+    await expect(waiting.getByRole("listitem")).toHaveCount(2);
+    await expect(item(ELM)).toContainText(`${nextGrant("a")}: ${RULES_TITLE}`);
+    await expect(item(ELM).getByRole("link", { name: `Review the rules: ${ELM}` })).toHaveAttribute("href", `/clients/${nextClient}/grants/${grants.a}/requirements`);
+    await expect(item(FIR)).toContainText(`${nextGrant("c")}: ${RULES_TITLE}`);
+    await expect(item(GUM)).toHaveCount(0);
+    await axe(page);
+    await shots(page, "next-step-customers");
+  });
+
+  test("the Applications list shows the three assessments; sorted by match, the INELIGIBLE row is last and shows no number", async ({ page }) => {
+    await loginWithMfa(page, nextOwner);
+    await open(page, `/clients/${nextClient}/grants/customers/${ws[ELM]}/applications`);
+    const table = page.getByRole("table", { name: "Applications" });
+    const row = (k: string) => table.getByRole("row").filter({ has: page.getByRole("rowheader", { name: nextGrant(k) }) });
+    await expect(table.getByRole("rowheader")).toContainText([nextGrant("c"), nextGrant("b"), nextGrant("a")]); // newest first
+    await expect(row("a")).toContainText("Match: 25 of 25 points assessed.");
+    await expect(row("a")).toContainText("3 of 9 in hand");
+    await expect(row("a")).toContainText("Research Confidence: Test data");
+    await expect(row("c")).toContainText("Not assessed yet");
+    await axe(page);
+    await page.getByRole("link", { name: "Sort by match" }).click();
+    await expect(page).toHaveURL(/sort=match/);
+    await hydrated(page);
+    await expect(table.getByRole("rowheader")).toContainText([nextGrant("a"), nextGrant("c"), nextGrant("b")]);
+    const ineligible = row("b").getByText(/^No match shown/); // the Grant Match line
+    await expect(ineligible).toHaveText("No match shown: this customer does not meet a hard rule of this grant");
+    expect(await ineligible.innerText()).not.toMatch(/\d/);
+    await axe(page);
+    await shots(page, "next-step-applications");
   });
 });

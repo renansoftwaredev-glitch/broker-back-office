@@ -46,6 +46,7 @@ import { getAppointmentViewer, getBookingCalendars } from "@/lib/data/calendar-b
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { addressLines, contactName, formatPhone } from "@/lib/contacts/phone";
 import { dayWords, formatDateTime, formatMoney, humanize } from "@/lib/format";
+import { loadNextSteps } from "@/lib/grants/data";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { EXCLUDED_KINDS } from "@/lib/signing/disclosure";
 import { CONTACT_ZONES, NO_CONTACT_ZONE } from "@/lib/time";
@@ -110,11 +111,13 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
     // a failed read leaves the card out and the rest of the page working (logged by code only)
     try {
       if (!(await moduleOn(clientId, "grant_desk"))) return null;
-      const { data, error } = await supabase.from("grant_workspaces").select("id").match({ ...mine, company_id: companyId }).maybeSingle();
+      const { data, error } = await supabase.from("grant_workspaces").select("id, status").match({ ...mine, company_id: companyId }).maybeSingle();
       if (error) throw error;
       const canStart = canManageBilling(await getMemberRoles(), c.agency_id);
       const workspaceId = data?.id ?? null;
-      return grantsCardState({ companyId, funding: true, hasModule: true, canStart, workspaceId }) === "none" ? null : { companyId, workspaceId, canStart };
+      // Task 38: an active workspace's next step (null: no open application); an archived one changes no more, so it has none to show
+      const step = data?.status === "active" ? ((await loadNextSteps(supabase, clientId, [data.id])).get(data.id) ?? null) : undefined;
+      return grantsCardState({ companyId, funding: true, hasModule: true, canStart, workspaceId }) === "none" ? null : { companyId, workspaceId, canStart, step };
     } catch (error) {
       console.error("could not read the grant workspace", { code: (error as { code?: string }).code ?? "UNEXPECTED" });
       return null;
