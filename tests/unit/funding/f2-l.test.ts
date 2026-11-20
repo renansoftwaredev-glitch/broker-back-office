@@ -108,8 +108,10 @@ describe("C587: the sixth phase reads Closing until Mark funded", () => {
     // Offers, the stage already at its last stage: the stage right after is Closing's, which only a choice opens
     expect(moveTarget("call", "offers", "business_funding", "offer_accepted", stages, after("offer_accepted"), false)).toBeNull();
     expect(moveTarget("offers", "offers", "business_funding", "offer_accepted", stages, after("offer_accepted"), false)).toBeNull();
-    // still inside Offers it moves as before
-    expect(moveTarget("call", "offers", "business_funding", "decisions_in", stages, after("decisions_in"), false)?.key).toBe("offer_accepted");
+    // F2-M (EN956 1): nor Offer Accepted, whose record (the client's choice) is not there; recording the choice moves the stage itself
+    expect(moveTarget("call", "offers", "business_funding", "decisions_in", stages, after("decisions_in"), false)).toBeNull();
+    expect(moveTarget("offers", "offers", "business_funding", "decisions_in", stages, after("decisions_in"), false)).toBeNull();
+    expect(moveTarget("call", "offers", "business_funding", "decisions_in", stages, after("decisions_in"), true)?.key).toBe("offer_accepted");
     // once the client chose, the headline's move goes to Closing
     expect(moveTarget("move", "funded", "business_funding", "offer_accepted", stages, after("offer_accepted"), true)?.key).toBe("closing");
   });

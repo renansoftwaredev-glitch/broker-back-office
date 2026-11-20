@@ -6,7 +6,7 @@ import { FEE_WORDS, MONEY_WORDS } from "../../src/lib/funding/money";
 import { OFFER_WORDS } from "../../src/lib/funding/offers";
 import { dayWords } from "../../src/lib/format";
 import { localDate } from "../../src/lib/time";
-import { ageMfa, axe, type Credentials, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, openPhase, phase } from "./helpers";
+import { ageMfa, axe, type Credentials, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, openMoveForm, openPhase, phase } from "./helpers";
 import {
   createPackClient, deleteClientsNamed, deleteUserByEmail, linkToken, publishAuthorizationTexts, putOnPlan, seedDeal, seedFundedDeal, seedFundingLenders, seedSubmissionLenders, signedUp, SUBMISSION_TEXTS,
 } from "./users";
@@ -297,6 +297,7 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(page.getByRole("list", { name: "The file's route, phase 5 of 6" }).getByRole("listitem").last()).toContainText("Closing");
     await expect(phase(page, "Closing")).toHaveCount(1);
     await expect(page.getByRole("button", { name: /^Move to .*Closing/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Move to .*Offer Accepted/ })).toHaveCount(0); // F2-M (EN956 1): its record, the choice, is not there
 
     const lenders = phase(page, "Lenders");
     await expect(lenders).toHaveAccessibleName("Phase 4 of 6, Lenders, needs you: Who got the file");
@@ -420,11 +421,15 @@ test.describe.serial("the funding deal page as a route", () => {
   });
 
   // F2-L fix round 1 (EN953 6, C587): the check above at Decisions In held on the old code too. At Offer Accepted, before Dana chose, the
-  // stage after the file's own is Closing, and the header must not offer it (moveTarget's `chosen`). The waiting deal gets there by its button.
+  // stage after the file's own is Closing, and the header must not offer it (moveTarget's `chosen`). F2-M (EN956 1): no button offers Offer
+  // Accepted before a choice either, so the waiting deal gets there by Move to another stage.
   test("C587: at Offer Accepted before Dana chose, no stage button offers Closing", async () => {
     let page = await open("owner", deals.waiting);
-    await page.getByRole("button", { name: "Move to Offer Accepted", exact: true }).click();
-    await expect(page.getByText(/Offer Accepted, day \d+ · Business funding · /)).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Move to .*Offer Accepted/ })).toHaveCount(0);
+    const move = await openMoveForm(page);
+    await move.getByLabel("Move to stage").selectOption({ label: "Offer Accepted" });
+    await move.getByRole("button", { name: "Move", exact: true }).click();
+    await expect(move.getByRole("status").filter({ hasText: /^Moved to / })).toHaveText("Moved to Offer Accepted.");
     page = await open("owner", deals.waiting);
     await expect(page.getByText(/Offer Accepted, day \d+ · Business funding · /)).toBeVisible();
     await expect(page.getByRole("heading", { level: 2, name: "Third Lender (Demo) needs 2 items. Dana uploads next." })).toBeVisible(); // no choice yet
@@ -1087,9 +1092,13 @@ test.describe.serial("the funding deal page as a route", () => {
     // UI-1 (EN858): a lost stage is in no phase, so the header names the stage alone; no stage bar (QF-2's rail stays on other deals)
     await expect(page.getByText(/^Changed Mind, day \d+ · Business funding · /)).toBeVisible();
     await expect(page.getByRole("region", { name: "Where this deal is" })).toHaveCount(0);
-    for (const area of ["Apply", "Documents", "Review", "Lenders", "Offers", "Closing"])
+    // F2-M (EN956 2): the sixth phase reads Funded, a stop the file did not reach; only an open, unfunded file reads Closing
+    await expect(route.getByRole("listitem").last()).toContainText("Funded");
+    await expect(phase(page, "Funded")).toHaveAccessibleName("Phase 6 of 6, Funded, closed"); // its area and its title
+    await expect(phase(page, "Closing")).toHaveCount(0);
+    for (const area of ["Apply", "Documents", "Review", "Lenders", "Offers", "Funded"])
       await expect(phase(page, area).getByRole("button", { name: `Open ${area}` })).toHaveAttribute("aria-expanded", "false");
-    await expect(phase(page, "Closing")).toContainText("Closed before funding.");
+    await expect(phase(page, "Funded")).toContainText("Closed before funding.");
     // a folded phase opens with its button
     const lenders = await openPhase(page, "Lenders");
     await expect(lenders.getByRole("list", { name: "Lenders you have joined" })).toBeVisible();

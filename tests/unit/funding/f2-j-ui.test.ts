@@ -189,7 +189,8 @@ describe("(5) one next step", () => {
     expect(target("move", "offers", "submitted", true)).toBe("closing"); // step 6, after the client's choice: both say Closing
     expect(target("lenders", "documents", "new_application")).toBe("matching"); // step 4: Package for a lender, so Lenders
     expect(target("application", "apply", "new_application")).toBe("pre_qualified"); // the next stage, Apply's own
-    expect(target("call", "offers", "decisions_in")).toBe("offer_accepted"); // a step of no phase: the route's phase now
+    expect(target("call", "offers", "decisions_in", true)).toBe("offer_accepted"); // a step of no phase: the route's phase now
+    expect(target("call", "offers", "decisions_in")).toBeUndefined(); // F2-M (EN956 1): before the client chose, never Offer Accepted
     expect(target("review", "review", "submitted")).toBe("decisions_in"); // the stage is past the step's phase: the next stage
     expect(moveTarget("watch", null, "business_funding", "declined", stages, null, false)).toBeNull(); // a lost file has none
   });
