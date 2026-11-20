@@ -7,8 +7,8 @@
   "set": "W10 Words (spec §19.3, §15.5; global constraints)",
   "unit": "Every fixed string and every model sentence",
   "about": [
-    "No text of ours promises a result, gives a probability, a chance or odds, calls an award record a winning application, a successful proposal, winners or an example, or names an AI tool, vendor or model (bannedIn, draft/words.ts). The replay reads every string literal, template part and JSX text in the writer's code (roots: the writer library, its four jobs, its five server actions, the Writing pages, its components and the export download route) and every string of every recorded model answer in tests/fixtures/grants/writer/model/.",
-    "Left out on purpose, each named here so nothing else is: a model's fixed prompt (a constant whose name ends in _SYSTEM) names the words it forbids, as the model's instructions, never shown to a person (P3 §6.3); allowedPhrases are removed before a string is read; exactExclusions are single strings, matched exactly in their file. plantedInRecordings is a recorded answer's words planted for its post-check to drop; the replay checks the check drops them.",
+    "No text of ours promises a result, gives a probability, a chance or odds, calls an award record a winning application, a successful proposal, winners or an example, or names an AI tool, vendor or model (bannedIn, draft/words.ts). The replay reads every string literal, template part and JSX text in the writer's code (roots: the writer library, its four jobs, its five server actions, the Writing pages, its components and the export download route); the Phase 4 error-code words (errorCodes, GR100 to GR149); the Phase 4 audit labels (auditLabels, by action prefix); every literal of every private.grant_notify call in the Phase 4 migrations (sqlNotifications: the people-facing SQL strings; a raise's text is never passed to a member); and every string of every recorded model answer in tests/fixtures/grants/writer/model/, whose files hold their answer under answer or answers and nothing else beside their marks.",
+    "Left out on purpose, each named here so nothing else is: a model's fixed prompt (a constant whose name ends in _SYSTEM) names the words it forbids, as the model's instructions, never shown to a person (P3 §6.3); each allowedPhrases entry is removed only from the strings of its own file; exactExclusions are single strings, matched exactly in their file. plantedInRecordings is a recorded answer's words planted for its post-check to drop; the replay checks the check drops them.",
     "items are controls: texts bannedIn must catch (label.hit, the words it returns) or must let pass (null), so a scanner that caught nothing would fail."
   ],
   "roots": [
@@ -26,13 +26,23 @@
     "src/components/grants/writer",
     "src/app/api/grants/exports"
   ],
+  "errorCodes": { "file": "src/lib/actions/common.ts", "from": "GR100", "to": "GR149" },
+  "auditLabels": { "file": "src/lib/audit/labels.ts", "prefixes": ["grant_writing.", "grant_plan.", "grant_section.", "grant_writer_request.", "grant_budget.", "grant_review.", "grant_finding.", "grant_export.", "grant_writer_signoff."] },
+  "sqlNotifications": { "files": "^2026112000\\d{4}_grants_writer_[a-z_]+\\.sql$", "calls": 18 },
   "allowedPhrases": [
-    { "phrase": "does not allow AI-written text", "why": "Names the funder's rule, in the fixed review-only words of the global constraints (\"This funder's rule does not allow AI-written text.\"); tests/unit/grants/writer/guide.test.ts removes the same phrase. bannedIn's AI-written pattern is for text that says it was written by AI." },
-    { "phrase": "does not allow substantial AI-written text", "why": "Names the funder's no_substantial_ai rule on the Writing page in the same way. Not covered by an earlier ruling: listed in the Task 28 report for a ruling." }
+    { "phrase": "does not allow AI-written text", "file": "src/lib/grants/writer/guide/words.ts", "why": "Names the funder's rule, in the fixed review-only words of the global constraints (\"This funder's rule does not allow AI-written text.\"); tests/unit/grants/writer/guide.test.ts removes the same phrase. bannedIn's AI-written pattern is for text that says it was written by AI." },
+    { "phrase": "does not allow AI-written text", "file": "src/app/(app)/clients/[clientId]/grants/applications/[applicationId]/writing/budget/page.tsx", "why": "The same fixed words on the Budget page." },
+    { "phrase": "does not allow AI-written text", "file": "src/app/(app)/clients/[clientId]/grants/applications/[applicationId]/writing/sections/[sectionId]/page.tsx", "why": "The same fixed words on the section page." },
+    { "phrase": "does not allow AI-written text", "file": "src/lib/actions/common.ts", "why": "GR114's words (global constraints, error codes)." },
+    { "phrase": "does not allow AI-written text", "file": "supabase/migrations/20261120001000_grants_writer_model_save.sql", "why": "The notice of a draft the funder's rule stopped (scope_refused)." },
+    { "phrase": "does not allow AI-written text", "file": "supabase/migrations/20261120001100_grants_writer_edits.sql", "why": "The notice of a guided edit the funder's rule stopped (scope_refused)." },
+    { "phrase": "does not allow AI-written text", "file": "supabase/migrations/20261120001200_grants_writer_rebase.sql", "why": "The notice of a draft the funder's rule stopped, as re-created there (scope_refused)." },
+    { "phrase": "does not allow AI-written text", "file": "supabase/migrations/20261120001500_grants_writer_budget_model.sql", "why": "The notice of a budget proposal the funder's rule stopped (scope_refused)." },
+    { "phrase": "does not allow substantial AI-written text", "file": "src/app/(app)/clients/[clientId]/grants/applications/[applicationId]/writing/page.tsx", "why": "Names the funder's no_substantial_ai rule on the Writing page in the same way. Kept by ruling T28-b (staff screen; the Phase 3 rule label \"No substantial AI-written text\" is the precedent)." }
   ],
   "exactExclusions": [
-    { "file": "src/lib/grants/writer/draft/check.ts", "text": "No promise, odds, award called an application, or AI tool", "why": "The banned_word flag's own words to staff: it names the rule that removed such words and gives no odds. Not covered by an earlier ruling: listed in the Task 28 report for a ruling (keep, or reword)." },
-    { "file": "src/app/(app)/clients/[clientId]/grants/applications/[applicationId]/writing/sections/[sectionId]/editor.tsx", "text": "Promise or odds", "why": "The editor's label for the same flag. Not covered by an earlier ruling: listed in the Task 28 report for a ruling (keep, or reword)." }
+    { "file": "src/lib/grants/writer/draft/check.ts", "text": "No promise, odds, award called an application, or AI tool", "why": "The banned_word flag's own words to staff: it names the rule that removed such words and gives no odds. Kept by ruling T28-b (a flag on a version, shown to staff only; any banned_word flag refuses every export)." },
+    { "file": "src/app/(app)/clients/[clientId]/grants/applications/[applicationId]/writing/sections/[sectionId]/editor.tsx", "text": "Promise or odds", "why": "The editor's label for the same flag. Kept by ruling T28-b (staff screen; GR044's words are the precedent)." }
   ],
   "plantedInRecordings": [
     { "file": "outline-nsf.json", "text": "Can you say this grant will win?", "droppedBy": "checkNotes" }
@@ -64,7 +74,7 @@
     { "id": "w10-24", "text": "Odd-numbered rows are shaded.", "label": { "hit": null } }
   ],
   "secondPass": {
-    "method": "One build agent, two blind passes: every 4th item (the 1st, 5th, 9th and so on) was written to a sheet with its text and what the code reads (no label, no planted mark, no known limit), and labelled again from that sheet before the first labels were looked at. Both passes came from the same build agent, so they are not independent; a grant professional's review replaces this.",
+    "method": "Round 0, kept until ruling T28-c replaces it: the build agent that wrote the first labels labelled every 4th item (the 1st, 5th, 9th and so on) a second time, from a sheet that held only the item's inputs: for W1 the sentence, its kind, the names list and the text of each source or budget line it cites; for the other sets the fields the item gives (a section's paragraphs and limit, a rule and an action, a planted place, a rubric, a budget's lines and rules, a customer and a request, a path, a manifest's bodies, a control text). The sheet held no label, no planted mark, no known limit and no output of the code. The same agent wrote both passes in one session, so they are not independent. Under ruling T28-c a fresh agent labels blind sheets of these items, and its labels replace these.",
     "items": [
       {"id":"w10-01","label":{"hit":"guarantee"}},
       {"id":"w10-05","label":{"hit":"odds"}},

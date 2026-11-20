@@ -51,6 +51,20 @@ type RunRow = { id: number; outcome: string; error_code: string | null; cost_mic
 type ReviewRow = { workspace_id: number; proposal_id: number; round_no: number; input_id: number; version_ids: number[]; scope: string; status: string };
 type SectionRow = { id: number; title: string; criterion_ref_keys: string[]; source_ref_keys: string[] };
 
+/**
+ * The sections one job judges, from every section of the plan and those with words in the round (Task 28 fix round 1, M9: taken out of
+ * the handler as it was, for eval W5). With no published rubric (criterionRefKey null), the one section. Else the sections mapped to the
+ * criterion; a criterion no section maps to is judged against the whole text; "not_judged" when every section mapped to it has no words
+ * yet (Task 18, carried from the Task 17 re-review): it is never judged against the other sections' text, and no call is made.
+ */
+export function sectionsToJudge<S extends { id: number; criterion_ref_keys: string[] }>(
+  all: { criterion_ref_keys: string[] }[], reviewed: S[], criterionRefKey: string | null, sectionId: number | null,
+): S[] | "not_judged" {
+  const mapped = criterionRefKey === null ? reviewed.filter((s) => s.id === sectionId) : reviewed.filter((s) => s.criterion_ref_keys.includes(criterionRefKey));
+  if (criterionRefKey !== null && mapped.length === 0 && all.some((s) => s.criterion_ref_keys.includes(criterionRefKey))) return "not_judged";
+  return mapped.length > 0 || criterionRefKey === null ? mapped : reviewed;
+}
+
 export const reviewProposal: GrantJobHandler = async (job, { admin, deadline }) => {
   const reviewId = id(job.payload.reviewId);
   const key = job.payload.criterionRefKey;
@@ -133,21 +147,18 @@ export const reviewProposal: GrantJobHandler = async (job, { admin, deadline }) 
   }));
   const all = (sectionRows ?? []) as SectionRow[];
   const reviewed = all.flatMap((s) => (bodies.has(s.id) ? [{ ...s, body: bodies.get(s.id)! }] : []));
-  const mapped = criterionRefKey === null ? reviewed.filter((s) => s.id === sectionId) : reviewed.filter((s) => s.criterion_ref_keys.includes(criterionRefKey));
+  const chosen = sectionsToJudge(all, reviewed, criterionRefKey, sectionId);
 
   const criterion = criterionRefKey === null || !packet.rubric.published ? null : (packet.rubric.criteria.find((c) => `item:${c.id}` === criterionRefKey) ?? null);
   if (criterionRefKey !== null && criterion === null) throw new JobError("bad_payload", false);
   const weight = criterionRefKey === null ? null : (weightsOf(packet.rubric)?.find((w) => w.refKey === criterionRefKey)?.weightPoints ?? null);
 
-  // Task 18 (carried from the Task 17 re-review): a criterion whose sections all have no words yet is not judged, and no call is made; it
-  // is never judged against the other sections' text
-  if (criterionRefKey !== null && mapped.length === 0 && all.some((s) => s.criterion_ref_keys.includes(criterionRefKey))) {
+  if (chosen === "not_judged") {
     const runId = await record(null, "ok", "no_text"); // grant_review_save takes a result only with its ok run; this one made no call
     await save({ criterionRefKey, sectionId: null, weightPoints: weight, level: "cannot_judge", reason: NOT_JUDGED_NO_TEXT, runId, findings: [] });
     return;
   }
-  // a criterion no section maps to is judged against the whole text
-  const given = mapped.length > 0 || criterionRefKey === null ? mapped : reviewed;
+  const given = chosen;
   if (given.length === 0) throw new JobError("no_text", false);
   // fix round 1 (M9): with no rubric, every instruction the section holds, so a section written to several is judged against each
   const instructions = criterionRefKey !== null ? [] : packet.requirements.instructions.filter((i) => given[0]!.source_ref_keys.includes(`item:${i.id}`));

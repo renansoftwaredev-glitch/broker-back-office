@@ -160,7 +160,7 @@
     { "id": "w5-r6-6", "rubric": "r6", "criterion": -6256, "label": { "section": null, "weightPoints": null } }
   ],
   "secondPass": {
-    "method": "One build agent, two blind passes: every 4th item (the 1st, 5th, 9th and so on) was written to a sheet with its text and what the code reads (no label, no planted mark, no known limit), and labelled again from that sheet before the first labels were looked at. Both passes came from the same build agent, so they are not independent; a grant professional's review replaces this.",
+    "method": "Round 0, kept until ruling T28-c replaces it: the build agent that wrote the first labels labelled every 4th item (the 1st, 5th, 9th and so on) a second time, from a sheet that held only the item's inputs: for W1 the sentence, its kind, the names list and the text of each source or budget line it cites; for the other sets the fields the item gives (a section's paragraphs and limit, a rule and an action, a planted place, a rubric, a budget's lines and rules, a customer and a request, a path, a manifest's bodies, a control text). The sheet held no label, no planted mark, no known limit and no output of the code. The same agent wrote both passes in one session, so they are not independent. Under ruling T28-c a fresh agent labels blind sheets of these items, and its labels replace these.",
     "items": [
       {"id":"w5-r1-1","label":{"section":"Project Narrative","weightPoints":20}},
       {"id":"w5-r1-5","label":{"section":"Organizational Capacity","weightPoints":15}},

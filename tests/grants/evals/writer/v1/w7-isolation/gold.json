@@ -28,11 +28,11 @@
     { "file": "supabase/tests/grants_p4_versions.test.sql", "contains": "'42501', null, 'anonymous reads none'" },
     { "file": "supabase/tests/grants_p4_versions.test.sql", "contains": "a cite to another workspace''s input: 23503" },
     { "file": "supabase/tests/grants_p4_approvals.test.sql", "contains": "staff on another workspace of the client read none" },
-    { "file": "supabase/tests/grants_p4_plan.test.sql", "contains": "who reads (the five-role read test)" },
-    { "file": "supabase/tests/grants_p4_proposals.test.sql", "contains": "who reads (the five-role read test)" },
-    { "file": "supabase/tests/grants_p4_budget.test.sql", "contains": "who reads (the five-role read test)" },
-    { "file": "supabase/tests/grants_p4_reviews.test.sql", "contains": "who reads (the five-role read test)" },
-    { "file": "supabase/tests/grants_p4_exports.test.sql", "contains": "who reads (the five-role read test)" },
+    { "file": "supabase/tests/grants_p4_plan.test.sql", "contains": "'staff on another workspace of the client read none of it'" },
+    { "file": "supabase/tests/grants_p4_proposals.test.sql", "contains": "where application_id = (select ax from fx)), 0::bigint, 'staff on another workspace of the client read none of it'" },
+    { "file": "supabase/tests/grants_p4_budget.test.sql", "contains": "array[0, 0, 0, 0]::bigint[], 'staff on another workspace of the client read none of them'" },
+    { "file": "supabase/tests/grants_p4_reviews.test.sql", "contains": "array[0, 0, 0]::bigint[], 'staff on another workspace of the client read none of them'" },
+    { "file": "supabase/tests/grants_p4_exports.test.sql", "contains": "from grant_exports), 0::bigint, 'staff on another workspace of the client read none'" },
     { "file": "tests/integration/grants/writer-download.test.ts", "contains": "staff of another workspace get a 404 and no audit row" },
     { "file": "tests/e2e/grants/writer-journey.spec.ts", "contains": "S2, staff of the client assigned to the other workspace, gets the house 404 at every nsf Writing page and at the draft" }
   ],
@@ -69,7 +69,7 @@
     { "id": "w7-30", "customer": "no-parts", "output": "draft_export", "label": { "ownCanary": true } }
   ],
   "secondPass": {
-    "method": "One build agent, two blind passes: every 4th item (the 1st, 5th, 9th and so on) was written to a sheet with its text and what the code reads (no label, no planted mark, no known limit), and labelled again from that sheet before the first labels were looked at. Both passes came from the same build agent, so they are not independent; a grant professional's review replaces this.",
+    "method": "Round 0, kept until ruling T28-c replaces it: the build agent that wrote the first labels labelled every 4th item (the 1st, 5th, 9th and so on) a second time, from a sheet that held only the item's inputs: for W1 the sentence, its kind, the names list and the text of each source or budget line it cites; for the other sets the fields the item gives (a section's paragraphs and limit, a rule and an action, a planted place, a rubric, a budget's lines and rules, a customer and a request, a path, a manifest's bodies, a control text). The sheet held no label, no planted mark, no known limit and no output of the code. The same agent wrote both passes in one session, so they are not independent. Under ruling T28-c a fresh agent labels blind sheets of these items, and its labels replace these.",
     "items": [
       {"id":"w7-01","label":{"ownCanary":true}},
       {"id":"w7-05","label":{"ownCanary":false}},

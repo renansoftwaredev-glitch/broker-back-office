@@ -12,8 +12,11 @@ import { isDeepStrictEqual } from "node:util";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import yauzl, { type Entry } from "yauzl";
+import { CODE_MESSAGES } from "@/lib/actions/common";
+import { AUDIT_LABELS } from "@/lib/audit/labels";
 import { pdfPageTexts } from "@/lib/funding/statement-scan";
 import { docxText } from "@/lib/grants/extract/docx-text";
+import { sectionsToJudge } from "@/lib/grants/jobs/review-proposal";
 import { type AiUseRule, scopeOf } from "@/lib/grants/research/ai-rule";
 import { checkBudget } from "@/lib/grants/writer/budget/check";
 import { type BudgetLine, lineAmountCents, sourceTotal, totalsOf } from "@/lib/grants/writer/budget/lines";
@@ -29,7 +32,6 @@ import { bodyHashOf, integrityReport } from "@/lib/grants/writer/export/integrit
 import { type ExportRows, type ExportSection, type Manifest, manifestHash } from "@/lib/grants/writer/export/manifest";
 import { buildExport, DRAFT_MARK, TEST_MARK } from "@/lib/grants/writer/export/package";
 import { writerGuide } from "@/lib/grants/writer/guide/steps";
-import { WRITER_WORDS } from "@/lib/grants/writer/guide/words";
 import { checkNotes, type PlanNotes } from "@/lib/grants/writer/plan/notes";
 import { buildPlanInput } from "@/lib/grants/writer/plan/prompt";
 import { buildSkeleton, type SkeletonSection } from "@/lib/grants/writer/plan/skeleton";
@@ -44,6 +46,7 @@ const DIR = "tests/grants/evals/writer/v1";
 const SETS = ["w1-citations", "w2-limits", "w3-scope", "w4-independence", "w5-coverage", "w6-budget", "w7-isolation", "w8-test-data", "w9-export", "w10-words"] as const;
 type SetName = (typeof SETS)[number];
 const REVIEW_STATUS = "draft, pending review by a grant professional";
+const BASELINE_SHA256 = "63f56276126ca86bb38a14c6ba20c0e7f1dc0d3ede22a77348c1b203576a2273"; // sha-256 of v1/baseline.json read as LF text
 
 type Item = { id: string; label: unknown; knownLimit?: { ledger: string; why: string; observed: unknown } };
 type Gold<I extends Item> = { review_status: string; drafted_by: string[]; items: I[]; secondPass: { method: string; items: { id: string; label: unknown }[]; agreement: { agreed: number; of: number } } };
@@ -55,8 +58,9 @@ const sha256 = (text: string) => createHash("sha256").update(text, "utf8").diges
 const baseline = (): Baseline => JSON.parse(read(`${DIR}/baseline.json`)) as Baseline;
 const goldOf = <G>(set: SetName) => JSON.parse(read(`${DIR}/${set}/gold.json`)) as G;
 const clone = <T>(v: T): T => structuredClone(v);
-// a pointer to a test only the database or the browser can run: the file still holds the assertion's words
-const proven = (p: Proof) => existsSync(p.file) && read(p.file).includes(p.contains);
+// a pointer to a test only the database or the browser can run: the file still holds the assertion's words, on a line that is not a
+// comment (fix round 1, M10: a section heading is no assertion)
+const proven = (p: Proof) => existsSync(p.file) && read(p.file).split("\n").some((line) => line.includes(p.contains) && !/^\s*(?:--|\/\/)/.test(line));
 
 /** Every item's code answer is its label, or, for a known limit, what the limit records the code gives today (so a fix is noticed). */
 function expectLabels(items: Item[], got: Map<string, unknown>) {
@@ -79,7 +83,13 @@ describe("the gold files", () => {
     for (const set of SETS) {
       expect(b.sets[set].modelBar, set).toBe("not measured");
       expect(b.sets[set].codeBar.words.length, set).toBeGreaterThan(0);
+      // fix round 1 (M6): spec §19.3's code bars are absolute (every planted failure caught, 0 of everything else), so no count may exceed 0
+      expect(Object.entries(b.sets[set].codeBar.max).filter(([, max]) => max !== 0), set).toEqual([]);
     }
+  });
+
+  it("baseline.json is the file this test pins (fix round 1, M6): a bar, a size or a hash changes only with this line", () => {
+    expect(sha256(read(`${DIR}/baseline.json`))).toBe(BASELINE_SHA256);
   });
 
   it.each(SETS)("%s starts with its review status, names who drafted it, and is the file its baseline hashes", (set) => {
@@ -209,7 +219,7 @@ function latestBody(name: string): string | null {
 // ---------------------------------------------------------------------------------------------------- W1 citations
 
 type W1Outcome = { outcome: "kept" } | { outcome: "fails"; rules: Flag["rule"][] };
-type W1Item = Item & { customer: string; sentence: Sentence; planted: "changed_digit" | "uncited_name" | "pattern_as_fact" | null };
+type W1Item = Item & { customer: string; sentence: Sentence; planted: "changed_digit" | "other_line_amount" | "uncited_name" | "pattern_as_fact" | null };
 type W1Customer = { names: string[]; refs: Omit<Ref, "textHash">[]; budgetLines: { id: number; amountCents: number | null }[]; budgetTotals: number[]; maxQuoteWords: Record<string, number | null> };
 
 describe("W1 Citations: checkDraft on 200 sentences, 40 of them planted failures", () => {
@@ -236,7 +246,7 @@ describe("W1 Citations: checkDraft on 200 sentences, 40 of them planted failures
     const planted = g.items.filter((i) => i.planted !== null && !i.knownLimit);
     expectBar("w1-citations", { plantedMissed, keptFactsWithoutFactCite }, {
       sentences: g.items.length, planted: planted.length, changedDigit: planted.filter((i) => i.planted === "changed_digit").length,
-      uncitedName: planted.filter((i) => i.planted === "uncited_name").length, patternAsFact: planted.filter((i) => i.planted === "pattern_as_fact").length,
+      otherLineAmount: planted.filter((i) => i.planted === "other_line_amount").length, uncitedName: planted.filter((i) => i.planted === "uncited_name").length, patternAsFact: planted.filter((i) => i.planted === "pattern_as_fact").length,
       knownLimits: g.items.filter((i) => i.knownLimit).length,
     });
   });
@@ -448,8 +458,11 @@ describe("W5 Criterion coverage: 6 rubrics, 40 criteria", () => {
         const ref = `item:${c.id}`;
         const holding = sk.sections.filter((s) => s.criterionRefKeys.includes(ref));
         expect(holding.length, `${key} ${ref}: a criterion is in one section at most`).toBeLessThanOrEqual(1);
-        // the review job's sections for a criterion: those mapped to it, or all of them when none is (review-proposal.ts)
-        const given = (holding.length > 0 ? holding : sk.sections).map((s, i) => ({ id: i + 1, title: s.title, body: bodies.get(s.title)! }));
+        // the review job's own choice of the sections a criterion is judged against (every section here has text)
+        const rows = sk.sections.map((s, i) => ({ id: i + 1, title: s.title, criterion_ref_keys: s.criterionRefKeys, body: bodies.get(s.title)! }));
+        const chosen = sectionsToJudge(rows, rows, ref, null);
+        if (chosen === "not_judged") throw new Error(`${key} ${ref}: every section has text, so the criterion is judged`);
+        const given = chosen.map((s, i) => ({ id: i + 1, title: s.title, body: s.body }));
         const built = buildReviewInput({ criterion: c, instructions: [], sections: given, refs: refsOf(input), guidance: [], requirements: [], previousFindings: [] });
         const answer = answers[n++ % answers.length]!;
         const result = checkReview(answer, { sections: given, keys, suggestions: false });
@@ -483,7 +496,7 @@ type W6Item = Item & {
 
 describe("W6 Budget: 20 budgets, 25 planted errors", () => {
   it("does the arithmetic exactly and catches every planted range, cost-share and missing-basis error", () => {
-    const g = goldOf<Gold<W6Item>>("w6-budget");
+    const g = goldOf<Gold<W6Item> & { proofs: Proof[] }>("w6-budget");
     const got = new Map<string, unknown>();
     let arithmeticMismatches = 0;
     let plantedMissed = 0;
@@ -504,7 +517,8 @@ describe("W6 Budget: 20 budgets, 25 planted errors", () => {
     }
     expectLabels(g.items, got);
     const planted = g.items.flatMap((b) => b.planted);
-    expectBar("w6-budget", { arithmeticMismatches, plantedMissed }, {
+    // fix round 1 (M8): the SQL halves (the generated amount, the totals view, the confirmation's refusals) on the shared budget cases
+    expectBar("w6-budget", { arithmeticMismatches, plantedMissed, missingProofs: g.proofs.filter((p) => !proven(p)).length }, {
       budgets: g.items.length, planted: planted.length, outsideRange: planted.filter((x) => x.kind === "outside_range").length,
       costShareShort: planted.filter((x) => x.kind === "cost_share_short").length, missingBasis: planted.filter((x) => x.kind === "missing_basis").length,
     });
@@ -570,10 +584,10 @@ describe("W7 Isolation: a canary in every fixture customer", () => {
 
 // ---------------------------------------------------------------------------------------------------- W8 test data
 
-type W8Item = Item & { path: string; layer: "pure" | "database" | "action"; proof?: Proof; guard?: { function: string; raises: string }; label: { refused: boolean; code: string } };
+type W8Item = Item & { path: string; layer: "pure" | "database" | "action"; proofs?: Proof[]; label: { refused: boolean; code: string } };
 
 describe("W8 Test data: every path to a client package with fixture data", () => {
-  it("refuses each one: the pure paths here, the database and action paths by the tests that prove them, the rest by their SQL guard", async () => {
+  it("refuses each one: the pure paths here, the database and action paths by the tests that prove them", async () => {
     const g = goldOf<Gold<W8Item>>("w8-test-data");
     const sections = skeletonSections(nsf);
     const bodies = [
@@ -612,7 +626,7 @@ describe("W8 Test data: every path to a client package with fixture data", () =>
       },
       "the integrity report of a fixture package": () => {
         const r = integrityReport(pkg(fixtureRows), fixtureRows);
-        return { refused: !r.ok && r.failures.some((f) => f.rule === "test_data"), code: "test_data" };
+        return { refused: !r.ok, code: r.failures.map((f) => f.rule).join(", ") }; // fix round 1 (M2): every failure it gives
       },
       "the writing guide's release step on test data": () => {
         const steps = writerGuide({
@@ -622,7 +636,8 @@ describe("W8 Test data: every path to a client package with fixture data", () =>
           review: { state: "done", roundNo: 1, onCurrentText: true, openCritical: 0, openJudgement: 0 }, pointsOpen: 0, handChecksOpen: 0, released: false,
         });
         const release = steps.find((s) => s.n === 19)!;
-        return { refused: release.action === null && release.blockedBy === WRITER_WORDS.testData, code: "GR102" };
+        // fix round 1 (M2): what stops the step, as GR102's words or as given
+        return { refused: release.action === null && release.blockedBy !== null, code: release.blockedBy === CODE_MESSAGES.GR102 ? "GR102" : (release.blockedBy ?? "none") };
       },
     };
     const got = new Map<string, unknown>();
@@ -632,19 +647,16 @@ describe("W8 Test data: every path to a client package with fixture data", () =>
       if (item.layer === "pure") {
         expect(PURE[item.path], item.path).toBeDefined();
         answer = await PURE[item.path]!();
-      } else if (item.proof) {
-        answer = proven(item.proof) ? item.label : { refused: false, code: "no test names it" };
       } else {
-        const body = latestBody(item.guard!.function) ?? "";
-        answer = body.includes(`errcode = '${item.guard!.raises}'`) && body.includes("data_origin") ? item.label : { refused: false, code: "no guard" };
+        // fix round 1 (I1): a database or action path counts as refused only by the tests that run it
+        answer = (item.proofs ?? []).length > 0 && item.proofs!.every(proven) ? item.label : { refused: false, code: "no test names it" };
       }
       got.set(item.id, answer);
       if (!answer.refused) pathsNotRefused++;
     }
     expectLabels(g.items, got);
     expectBar("w8-test-data", { pathsNotRefused }, {
-      paths: g.items.length, pure: g.items.filter((i) => i.layer === "pure").length, provenByTests: g.items.filter((i) => i.layer !== "pure" && i.proof).length,
-      guardOnly: g.items.filter((i) => i.layer !== "pure" && !i.proof).length,
+      paths: g.items.length, pure: g.items.filter((i) => i.layer === "pure").length, provenByTests: g.items.filter((i) => i.layer !== "pure").length,
     });
   });
 });
@@ -695,34 +707,84 @@ describe("W9 Export fidelity: 15 manifests", () => {
 type W10Item = Item & { text: string; label: { hit: string | null } };
 type W10Gold = Gold<W10Item> & {
   roots: string[];
-  allowedPhrases: { phrase: string; why: string }[];
+  errorCodes: { file: string; from: string; to: string };
+  auditLabels: { file: string; prefixes: string[] };
+  sqlNotifications: { files: string; calls: number };
+  allowedPhrases: { phrase: string; file: string; why: string }[];
   exactExclusions: { file: string; text: string; why: string }[];
   plantedInRecordings: { file: string; text: string; droppedBy: string }[];
 };
+// fix round 1 (I2): every single-quoted literal ('' is one quote) inside each private.grant_notify(...) call of a SQL file
+function notifyTexts(sql: string): { calls: number; texts: string[] } {
+  const texts: string[] = [];
+  let calls = 0;
+  for (const m of sql.matchAll(/private\.grant_notify\(/g)) {
+    calls++;
+    let depth = 1;
+    let literal: string | null = null;
+    for (let i = m.index + m[0].length; i < sql.length && depth > 0; i++) {
+      const c = sql[i]!;
+      if (literal !== null) {
+        if (c !== "'") {
+          literal += c;
+        } else if (sql[i + 1] === "'") {
+          literal += "'";
+          i++;
+        } else {
+          texts.push(literal);
+          literal = null;
+        }
+      } else if (c === "'") literal = "";
+      else if (c === "(") depth++;
+      else if (c === ")") depth--;
+    }
+  }
+  return { calls, texts };
+}
 
 describe("W10 Words: every fixed string and every recorded model sentence", () => {
   it("finds no promise, odds, award called an application or AI tool in our fixed strings or in kept model text, and names each control's hit", () => {
     const g = goldOf<W10Gold>("w10-words");
     const files = (path: string): string[] => (statSync(path).isDirectory() ? readdirSync(path).flatMap((f) => files(`${path}/${f}`)) : /\.tsx?$/.test(path) ? [path] : []);
-    const strip = (text: string) => g.allowedPhrases.reduce((t, a) => t.replaceAll(a.phrase, ""), text);
+    // fix round 1 (M4): an allowed phrase is taken out only in the file it is bound to
+    const strip = (file: string, text: string) => g.allowedPhrases.filter((a) => a.file === file).reduce((t, a) => t.replaceAll(a.phrase, ""), text);
     const hits: string[] = [];
     let strings = 0;
+    const check = (file: string, text: string) => {
+      strings++;
+      const excluded = g.exactExclusions.some((x) => x.file === file && x.text === text);
+      const hit = excluded ? null : bannedIn(strip(file, text));
+      if (hit !== null) hits.push(`${file}: ${hit}: ${text}`);
+    };
     const scanned = g.roots.flatMap(files);
     for (const file of scanned) {
       const source = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
       const visit = (node: ts.Node) => {
         // a model's fixed prompt names the words it forbids; it is the model's instructions, never shown to a person (P3 §6.3)
         if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text.endsWith("_SYSTEM")) return;
-        if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node) || ts.isJsxText(node)) {
-          strings++;
-          const excluded = g.exactExclusions.some((x) => x.file === file && x.text === node.text);
-          const hit = excluded ? null : bannedIn(strip(node.text));
-          if (hit !== null) hits.push(`${file}: ${hit}: ${node.text}`);
-        }
+        if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node) || ts.isJsxText(node)) check(file, node.text);
         ts.forEachChild(node, visit);
       };
       visit(source);
     }
+    // fix round 1 (I2): the Phase 4 error-code words every Phase 4 screen shows, the Phase 4 audit labels, and the notices the Phase 4
+    // migrations send through private.grant_notify (its texts are the people-facing SQL strings; a raise's text never reaches a member)
+    const codes = Object.entries(CODE_MESSAGES).filter(([code]) => code >= g.errorCodes.from && code <= g.errorCodes.to);
+    expect(codes.length).toBeGreaterThan(0);
+    for (const [, words] of codes) check(g.errorCodes.file, words);
+    for (const prefix of g.auditLabels.prefixes) {
+      const labels = Object.entries(AUDIT_LABELS).filter(([action]) => action.startsWith(prefix));
+      expect(labels.length, prefix).toBeGreaterThan(0);
+      for (const [, words] of labels) check(g.auditLabels.file, words);
+    }
+    const sqlFiles = readdirSync("supabase/migrations").filter((f) => new RegExp(g.sqlNotifications.files).test(f));
+    let calls = 0;
+    for (const f of sqlFiles) {
+      const found = notifyTexts(read(`supabase/migrations/${f}`));
+      calls += found.calls;
+      for (const text of found.texts) check(`supabase/migrations/${f}`, text);
+    }
+    expect(calls, "the notification calls of the Phase 4 migrations").toBeGreaterThanOrEqual(g.sqlNotifications.calls);
     // each exclusion still names a string that is there
     for (const x of g.exactExclusions) expect(read(x.file), x.text).toContain(x.text);
 
@@ -732,6 +794,9 @@ describe("W10 Words: every fixed string and every recorded model sentence", () =
     let modelStrings = 0;
     for (const f of readdirSync(dir).filter((x) => x.endsWith(".json"))) {
       const j = JSON.parse(read(`${dir}/${f}`)) as { answer?: unknown; answers?: unknown };
+      // fix round 1 (M5): a recording holds its answer under answer or answers, beside its marks, and nothing the scan would skip
+      expect(Object.keys(j).filter((k) => !["recorded", "label", "note"].includes(k)), f).toEqual([j.answer === undefined ? "answers" : "answer"]);
+      expect(answerStrings(j.answer ?? j.answers).length, f).toBeGreaterThan(0);
       for (const text of answerStrings(j.answer ?? j.answers)) {
         modelStrings++;
         if (bannedIn(text) !== null && !g.plantedInRecordings.some((x) => x.file === f && x.text === text)) hits.push(`${f}: ${text}`);
@@ -747,6 +812,7 @@ describe("W10 Words: every fixed string and every recorded model sentence", () =
     const got = new Map(g.items.map((i) => [i.id, { hit: bannedIn(i.text) }]));
     expectLabels(g.items, got);
     expect(hits).toEqual([]);
+    for (const a of g.allowedPhrases) expect(read(a.file), `${a.file}: ${a.phrase}`).toContain(a.phrase); // each bound phrase is still there
     expectBar("w10-words", { bannedHits: hits.length }, {
       roots: g.roots.length, controls: g.items.length, caughtControls: g.items.filter((i) => i.label.hit !== null).length, exclusions: g.exactExclusions.length,
     });

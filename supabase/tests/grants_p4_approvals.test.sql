@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(110);
+select plan(112);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -578,6 +578,23 @@ select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review', pg_temp.id('package')), 'GR102 no hint', 'a simulated proposal: GR102');
 reset role;
 update grant_proposals set data_origin = 'live' where id = pg_temp.id('pl');
+-- Task 28 fix round 1 (I1, eval W8): the release check's other two branches, fixture research and a fixture grant, each row restored after
+select set_config('app.grants_seed', 'on', true);
+update grant_writer_inputs set origin = 'fixture', data_origin = 'fixture' where id = (select p.input_id from grant_proposals p where p.id = pg_temp.id('pl'));
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review', pg_temp.id('package')), 'GR102 no hint',
+  'a live proposal over fixture research is never released: GR102');
+reset role;
+update grant_writer_inputs set origin = 'phase3', data_origin = 'live' where id = (select p.input_id from grant_proposals p where p.id = pg_temp.id('pl'));
+update grant_opportunities set data_origin = 'fixture' where id = (select a.opportunity_id from grant_applications a where a.id = (select al from fx));
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review', pg_temp.id('package')), 'GR102 no hint',
+  'a live proposal on a fixture grant is never released: GR102');
+reset role;
+update grant_opportunities set data_origin = 'live' where id = (select a.opportunity_id from grant_applications a where a.id = (select al from fx));
+select set_config('app.grants_seed', 'off', true);
 
 -- ---------------------------------------------------------------- the release
 

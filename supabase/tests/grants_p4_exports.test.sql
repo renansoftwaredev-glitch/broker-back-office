@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(78);
+select plan(82);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -241,6 +241,23 @@ select is(pg_temp.refusal($$select grant_export_create((select pl from fx), pg_t
 select is(pg_temp.refusal($$select grant_export_create((select pl from fx), pg_temp.package('{"format": "pdf"}'), repeat('e', 64))$$), '22023 manifest',
   'a client package is always a ZIP');
 reset role;
+-- Task 28 fix round 1 (I1, eval W8): GR102 on each other branch of the package's data-origin check, each row restored after
+select set_config('app.grants_seed', 'on', true);
+update grant_writer_inputs set origin = 'fixture', data_origin = 'fixture' where id = (select inl from fx);
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select is(pg_temp.refusal($$select grant_export_create((select pl from fx), pg_temp.package(), repeat('e', 64))$$), 'GR102 no hint',
+  'a live proposal over fixture research: GR102');
+reset role;
+update grant_writer_inputs set origin = 'phase3', data_origin = 'live' where id = (select inl from fx);
+update grant_opportunities set data_origin = 'fixture' where id = (select a.opportunity_id from grant_applications a where a.id = (select al from fx));
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select is(pg_temp.refusal($$select grant_export_create((select pl from fx), pg_temp.package(), repeat('e', 64))$$), 'GR102 no hint',
+  'a live proposal on a fixture grant: GR102');
+reset role;
+update grant_opportunities set data_origin = 'live' where id = (select a.opportunity_id from grant_applications a where a.id = (select al from fx));
+select set_config('app.grants_seed', 'off', true);
 -- the package the storing tests below take, as grant_export_create writes it once the release checks pass (the database owner here)
 with made as (
   insert into grant_exports (client_id, workspace_id, proposal_id, purpose, format, manifest, manifest_hash, content_hash, data_origin, created_by)
@@ -259,6 +276,15 @@ update grant_applications set stage = 'internal_review' where id = (select al fr
 select throws_ok($$insert into grant_exports (client_id, workspace_id, proposal_id, purpose, format, manifest, manifest_hash, content_hash, data_origin)
                    select client_id, workspace_id, id, 'client_package', 'zip', '{}', repeat('a', 64), repeat('b', 64), 'fixture' from grant_proposals where id = (select pf from fx)$$,
   '23514', null, 'the table refuses a test-data client package, the database owner too');
+-- Task 28 fix round 1 (I1, eval W8): a package whose proposal stopped being live is neither sealed nor stored, the proposal restored after
+update grant_proposals set data_origin = 'simulated' where id = (select pl from fx);
+set local role service_role;
+select is(pg_temp.refusal($$select grant_export_store_begin((select id from ids where name = 'package'), repeat('e', 64), 100, '\x01', 'v1')$$), 'GR102 no hint',
+  'a package whose proposal is no longer live is not sealed: GR102');
+select is(pg_temp.refusal($$select grant_export_store((select id from ids where name = 'package'), 0)$$), 'GR102 no hint',
+  'a package whose proposal is no longer live is not stored: GR102');
+reset role;
+update grant_proposals set data_origin = 'live' where id = (select pl from fx);
 
 -- ---------------------------------------------------------------- who reads (the five-role read test)
 

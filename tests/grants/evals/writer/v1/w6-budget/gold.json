@@ -9,7 +9,14 @@
   "about": [
     "Twenty budgets, each with the grant's stated award floor and ceiling (cents, null when not stated), whether the grant requires cost share, the funder's budget rules (kind, amount in cents, percent) and its lines. A line's quantity is in hundredths (2.5 trips is 250) and its unit cost in cents; its amount is quantity times unit cost over 100, rounded half up, as the database's generated column computes it; a line with no quantity or unit cost has no amount.",
     "planted names the 25 planted errors: outside_range (the request is below the floor or above the ceiling), cost_share_short (the cost-share lines fall below the rule's amount or share of the whole project, or the grant requires cost share and no rule states how much and there is none), missing_basis (a line the client still has to provide).",
-    "label: each line's amount, the request and cost-share totals, the totals per period, category and funding source (request first) as grant_budget_totals gives them, and every finding of the budget check in its order (each line's, then the budget's, then each rule's). Findings that were not planted (a rate over a rule, an unsourced indirect rate, a rule naming a category for a person to judge, a line with no amount) are labelled too."
+    "label: each line's amount, the request and cost-share totals, the totals per period, category and funding source (request first) as grant_budget_totals gives them, and every finding of the budget check in its order (each line's, then the budget's, then each rule's). Findings that were not planted (a rate over a rule, an unsourced indirect rate, a rule naming a category for a person to judge, a line with no amount) are labelled too.",
+    "The amounts, totals and the two refusals are SQL's too (the generated column, the view grant_budget_totals, GR107 and GR108 in grant_budget_confirm): proofs names the pgTAP assertions that run them on the shared budget case table, and the unit test that runs the same cases through the TypeScript twins."
+  ],
+  "proofs": [
+    { "file": "supabase/tests/grants_p4_budget.test.sql", "contains": "'amount_cents is (quantity_hundredths * unit_cost_cents + 50) / 100 on every amount case, as lineAmountCents gives it'" },
+    { "file": "supabase/tests/grants_p4_budget.test.sql", "contains": "'grant_budget_totals gives each budget case''s totals per period, category and funding source'" },
+    { "file": "supabase/tests/grants_p4_budget.test.sql", "contains": "'grant_budget_confirm says what each budget case says: GR107 for a line with no amount or for the client to provide, GR108 outside a stated range, none without one'" },
+    { "file": "tests/unit/grants/writer/budget.test.ts", "contains": "expect(totalsOf(lines)).toEqual(c.totals);" }
   ],
   "items": [
     { "id": "w6-01", "floorCents": 1000000, "ceilingCents": 5000000, "costSharing": false, "rules": [],
@@ -212,7 +219,7 @@
         "findings": [{ "kind": "missing_basis", "lineId": 1 }, { "kind": "outside_range", "lineId": null }, { "kind": "cost_share_short", "lineId": null }] } }
   ],
   "secondPass": {
-    "method": "One build agent, two blind passes: every 4th item (the 1st, 5th, 9th and so on) was written to a sheet with its text and what the code reads (no label, no planted mark, no known limit), and labelled again from that sheet before the first labels were looked at. Both passes came from the same build agent, so they are not independent; a grant professional's review replaces this.",
+    "method": "Round 0, kept until ruling T28-c replaces it: the build agent that wrote the first labels labelled every 4th item (the 1st, 5th, 9th and so on) a second time, from a sheet that held only the item's inputs: for W1 the sentence, its kind, the names list and the text of each source or budget line it cites; for the other sets the fields the item gives (a section's paragraphs and limit, a rule and an action, a planted place, a rubric, a budget's lines and rules, a customer and a request, a path, a manifest's bodies, a control text). The sheet held no label, no planted mark, no known limit and no output of the code. The same agent wrote both passes in one session, so they are not independent. Under ruling T28-c a fresh agent labels blind sheets of these items, and its labels replace these.",
     "items": [
       {"id":"w6-01","label":{"amounts":[3000000,100000],"request":3100000,"costShare":0,"totals":[{"period":1,"category":"personnel","fundingSource":"request","amountCents":3000000},{"period":1,"category":"travel","fundingSource":"request","amountCents":100000}],"findings":[]}},
       {"id":"w6-05","label":{"amounts":[8000000,1500000],"request":8000000,"costShare":1500000,"totals":[{"period":1,"category":"personnel","fundingSource":"request","amountCents":8000000},{"period":1,"category":"personnel","fundingSource":"cost_share","amountCents":1500000}],"findings":[{"kind":"cost_share_short","lineId":null}]}},

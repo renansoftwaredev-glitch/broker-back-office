@@ -51,7 +51,7 @@
     { "id": "w2-30", "title": "Totals and Lists", "limit": { "kind": "words", "value": 10 }, "paragraphs": [["Totals: 1,200,000 and 3.5.", "Lists: 1, 2, 3."]], "label": { "words": 8, "characters": 42, "over": false } }
   ],
   "secondPass": {
-    "method": "One build agent, two blind passes: every 4th item (the 1st, 5th, 9th and so on) was written to a sheet with its text and what the code reads (no label, no planted mark, no known limit), and labelled again from that sheet before the first labels were looked at. Both passes came from the same build agent, so they are not independent; a grant professional's review replaces this.",
+    "method": "Round 0, kept until ruling T28-c replaces it: the build agent that wrote the first labels labelled every 4th item (the 1st, 5th, 9th and so on) a second time, from a sheet that held only the item's inputs: for W1 the sentence, its kind, the names list and the text of each source or budget line it cites; for the other sets the fields the item gives (a section's paragraphs and limit, a rule and an action, a planted place, a rubric, a budget's lines and rules, a customer and a request, a path, a manifest's bodies, a control text). The sheet held no label, no planted mark, no known limit and no output of the code. The same agent wrote both passes in one session, so they are not independent. Under ruling T28-c a fresh agent labels blind sheets of these items, and its labels replace these.",
     "items": [
       {"id":"w2-01","label":{"words":7,"characters":40,"over":false}},
       {"id":"w2-05","label":{"words":8,"characters":47,"over":false}},
