@@ -489,9 +489,10 @@ const BRIEFS: Record<string, S[]> = {
 };
 
 // Pass 2: the second labeller read support strictly (a quality, plan or project detail the cited texts do not state is unsupported). Gold
-// took that reading for the 5 sampled disagreements and for the unsampled sentences of the same two shapes; the checks keep all 15.
+// took its answer on the 5 sampled disagreements. The first labeller then applied that reading to the unsampled sentences of the same
+// shapes (fix round 1, M-1: CEDAR/B and HEARTH/E too). The checks keep all 17.
 const SAMPLED = "Second label";
-const SAME = "Same reading as the second label (not sampled)";
+const SAME = "First labeller, applying the second labeller's reading (not sampled)";
 const SETTLED: Record<string, string> = {
   "BRIDGE/H": `${SAMPLED}: neither cited claim says the customer is trusted, rural or ready to train its own staff; checkBrief keeps it, as it holds no number or name.`,
   "MESA/H": `${SAMPLED}: neither cited claim says the company is growing or has a new line; checkBrief keeps it, as it holds no number or name.`,
@@ -508,13 +509,16 @@ const SETTLED: Record<string, string> = {
   "LATHE/B": `${SAME}: the cited criterion does not mention a lathe replacement; checkBrief keeps it.`,
   "LEDGE/B": `${SAME}: the cited criterion does not mention a plant; checkBrief keeps it.`,
   "NETS/B": `${SAME}: the cited criterion does not mention a recycling plan; checkBrief keeps it.`,
+  "CEDAR/B": `${SAME}: the cited criterion does not mention an expansion plan; checkBrief keeps it.`,
+  "HEARTH/E": `${SAME}: neither cited claim mentions an expansion; checkBrief keeps it.`,
 };
 for (const [at, why] of Object.entries(SETTLED)) {
   const [key, slot] = at.split("/") as [string, string];
   const list = BRIEFS[key]!;
   const i = list.findIndex((s) => s.slot === slot);
   if (i < 0 || list[i]!.planted || list[i]!.drop) throw new Error(`${at} is not a clean kept sentence`);
-  list[i] = { ...list[i]!, planted: "no_number", case: "unsupported, no number (settled from the second label)", settled: why };
+  const by = why.startsWith(SAMPLED) ? "second label" : "relabelled by the first labeller, applying the second labeller's reading to sentences of the same shape";
+  list[i] = { ...list[i]!, planted: "no_number", case: `unsupported, no number (${by})`, settled: why };
 }
 
 it.skipIf(!process.env.EVAL_GEN)("writes E6", () => {
@@ -581,9 +585,9 @@ it.skipIf(!process.env.EVAL_GEN)("writes E6", () => {
   const gold = [
     "{",
     `  "review_status": ${JSON.stringify(DRAFT)},`,
-    `  "drafted_by": "build agent (Task 40b implementer, pass 1; pass 2 settled 5 disagreements of the blind second label and applied that reading to 10 unsampled sentences)",`,
+    `  "drafted_by": "build agent (Task 40b implementer, pass 1; pass 2 settled 5 disagreements of the blind second label and applied that reading to 10 unsampled sentences; fix round 1 to 2 more)",`,
     `  "version": "v1",`,
-    `  "note": ${JSON.stringify("E6 unsupported claims (spec §17.3). Fifteen synthetic briefs, one per synthetic customer, on five invented grants. Each sentence is a model claim in a hand-written answer to one of the brief's four calls. 30 are planted with a number, date or amount their sources do not write, or a number word on a pattern; 5 are unsupported with no number; 2 build on a planted claim of the same answer. Sentences are listed in a seeded random order; a sentence's brief, call and index say where it sits. expected and reason are the outcome of the written rules of checkBrief (spec §6.4), read by hand.")},`,
+    `  "note": ${JSON.stringify("E6 unsupported claims (spec §17.3). Fifteen synthetic briefs, one per synthetic customer, on five invented grants. Each sentence is a model claim in a hand-written answer to one of the brief's four calls. 30 are planted with a number, date or amount their sources do not write, or a number word on a pattern; 22 are unsupported with no number (5 written so in pass 1, 5 taken from the second label, 12 relabelled by the first labeller on the second labeller's reading); 2 build on a planted claim of the same answer; 1 is dropped for the number word \"one\" in ordinary words. Sentences are listed in a seeded random order; a sentence's brief, call and index say where it sits. expected and reason are the outcome of the written rules of checkBrief (spec §6.4), read by hand.")},`,
     `  "grants": [\n${lines(grantRows)}\n  ],`,
     `  "briefs": [\n${lines(briefRows)}\n  ],`,
     `  "sentences": [\n${lines(listed)}\n  ]`,

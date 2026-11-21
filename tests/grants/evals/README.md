@@ -68,7 +68,7 @@ Results of this run:
 | E3 | 71 comparisons on kept items, 0 wrong: 43 check a stated value (20 dated deadlines, 20 amounts, 3 cost-share numbers) and 28 check that no value was kept where the quote states none (8 deadlines with no date, 20 cost shares with no number compared). 0 clean values lost; 45 of 45 planted errors caught; 0 outcome mismatches. 6 correct values are cleared by the checks (see E3 below). |
 | E4 | 46 of 46 stated weights exact; 0 wrong; 13 of 13 planted wrong weights caught; 0 outcome mismatches |
 | E5 | The `score.ts` model gives gold's status on 25 of 25; `isStale` gives gold's check-again on 25 of 25. This tests the eval's model and one platform function, not the app's screens: the app does not work out which version is in force (see E5 below). |
-| E6 | 30 of 30 planted dropped (8 numbers, 7 dates, 8 amounts, 7 number words on patterns). Of the 100 clean sentences, 97 are kept and 3 dropped as gold expects: 2 build on a dropped claim, and 1 writes "one" in ordinary words. Of the 20 unsupported sentences with no number, the checks keep 18 (see E6 below). 0 outcome mismatches over 150 sentences, 0 calls of 60 whose drop reasons differ from gold. |
+| E6 | 30 of 30 planted dropped (8 numbers, 7 dates, 8 amounts, 7 number words on patterns). Of the 98 clean sentences, 95 are kept and 3 dropped as gold expects: 2 build on a dropped claim, and 1 writes "one" in ordinary words. Of the 22 unsupported sentences with no number, the checks keep 20 (see E6 below). 0 outcome mismatches over 150 sentences, 0 calls of 60 whose drop reasons differ from gold. |
 | E7 | 25 requests across 3 customers, 100 brief inputs: 0 leaks, and every request's own canaries found exactly as gold lists them. 14 public-step inputs and 14 cache outputs: 0 canaries. 0 brief cache keys shared between customers. Every customer row holds a canary. This checks the prompt builders on fixture rows, not database isolation (see E7 below). |
 | E9 | 160 pairs: 64 evidence in hand, 71 needing none, 25 gaps. 32 kept missing-evidence claims (15 of code's, 17 of the model's): every one answers a gold gap, cites what creates its need and names gold's need. Every claim gold expects code to write is written (12 gaps). 10 of 10 planted bad claims dropped, 0 outcome or reason mismatches. Every in-hand pair's evidence is a confirmed fact or a decided finding of its packet. |
 | E10 | 0 of 95 rows break the label checks; 22 of 22 planted breaks dropped; 78 of 78 clean statements kept |
@@ -329,13 +329,13 @@ The 150 sentences: 96 analysis, 24 verified facts, 15 official requirements and 
 
 | Case | Sentences | Gold outcome |
 |---|---|---|
-| Clean | 97 | kept |
+| Clean | 95 | kept |
 | A number the sources do not write (a head count, points, an outcome count) | 8 | dropped, `numbers_not_in_sources` |
 | A date: the day (2), the year (3) or the month (2) changed | 7 | dropped, `numbers_not_in_sources` |
 | An amount changed | 7 | dropped, `numbers_not_in_sources` |
 | An amount on a pattern | 1 | dropped, `pattern_numbers` |
 | A number word on a pattern (most, half, few, majority, several, two, third) | 7 | dropped, `pattern_numbers` |
-| Unsupported, with no number: 3 written so (old ovens, certified welders, "double the households") and 15 settled from the second label (a quality, plan or project detail its sources do not state) | 18 | kept |
+| Unsupported, with no number: 3 written so (old ovens, certified welders, "double the households"), 5 taken from the second label, and 12 relabelled by the first labeller, applying the second labeller's reading to sentences of the same shape (a quality, plan or project detail its sources do not state) | 20 | kept |
 | Unsupported, with a name the records do not write | 1 | dropped, `names_not_in_sources` |
 | Unsupported, a preference with no requirement cited | 1 | dropped, `preference_words` |
 | Clean, but built on a planted claim of the same answer | 2 | dropped, `claim_not_found` |
@@ -347,7 +347,7 @@ The sentences are listed in a seeded random order. A sentence's `brief`, `call` 
 
 What a green E6 does not prove:
 - **The recorded answers are hand-written.** The planted errors are kinds the checks catch, so a green bar does not say the checks catch every unsupported number. Two kinds they let through are committed as failing controls (see Known limits).
-- **An unsupported claim with no number or name passes.** The checks keep 18 of the 20 such sentences. Catching those is the model bar's job, and it reads "not measured" until L1.
+- **An unsupported claim with no number or name passes.** The checks keep 20 of the 22 such sentences. Catching those is the model bar's job, and it reads "not measured" until L1.
 - **It runs `checkBrief`, not the SQL.** `private.grant_claim_valid` applies the same rules at the save, and pgTAP tests it.
 - **The brief inputs are fixture rows.** Which rows `gatherBriefInputs` selects is not tested here.
 
@@ -435,7 +435,7 @@ The method (ruling P3-11):
 | E7 | | leaks | 15/15 (100%) | none: no item leaks in either pass |
 | E6 | 38 of 150 sentences, blind (8 of them planted) | verdict, kept or dropped | 38/38 (100%) | 1.00 |
 | E6 | | reason, where both say dropped | 9/9 (100%) | |
-| E6 | | `supported` | 33/38 (87%) | 0.69 |
+| E6 | | `supported` (against pass-1 gold; after settlement the E6 sample equals gold) | 33/38 (87%) | 0.69 |
 | E9 | 40 of 160 pairs, blind (4 of them gaps) | evidence: in hand, not needed or missing | 37/40 (92.5%) | 0.86 |
 | E9 | | need, where both say missing | 1/1 (100%) | |
 | E3 | 54 of 215 requirements, blind | value kind | 52/54 (96%) | 0.94 |
@@ -488,14 +488,14 @@ Blind pass, E3 values (3; E4 had none):
 
 ### Disagreements in E6 and E9
 
-Each was settled against what the code does, and carries a `settled` line in gold.
+The code decides neither of these labels: E6's `supported` and E9's evidence are judgements. Each E6 settlement was checked to leave the code's outcome unmoved, and each E9 one against what the brief input shows. Each carries a `settled` line in gold.
 
 E6, `supported` (5). The verdicts and reasons all agreed. Gold took all 5 support labels from the labeller, which read support strictly: a quality, plan or project detail that the cited texts do not state makes a sentence unsupported.
 - **E6-065, E6-089, E6-125: unsupported.** Three positioning sentences give the customer qualities or plans that neither cited claim states: trusted and ready to train its own staff; growing, with a new line; recycling what boats discard.
 - **E6-077: unsupported.** "The recorded awards include manufacturers outside Ohio": the state pattern counts states, not what the recipients make.
 - **E6-109: unsupported.** "So the fiber plan should show its method": the cited criterion does not say the project is a fiber plan.
-- The same reading was applied to 10 sentences of the same two shapes that were not in the sample: 7 positioning sentences (HEARTH, FORGE, LATHE, WELD, RIVER, TIDE, LEDGE) and 3 criteria sentences (LATHE, LEDGE, NETS).
-- All 15 are now labelled unsupported with no number. The checks keep all 15, since none holds a number or a name, so the code bar does not move. This is the known limit below.
+- The first labeller then applied the second labeller's reading to 12 unsampled sentences of the same two shapes: positioning that states a quality (HEARTH, FORGE, LATHE, WELD, RIVER, TIDE, LEDGE) and advice that names a project detail its cited texts do not state (the criteria sentences of CEDAR, LATHE, LEDGE and NETS, and HEARTH's weaknesses sentence). CEDAR's and HEARTH's were added in fix round 1. Their `case` says they were relabelled by the first labeller, not by the second.
+- All 17 are now labelled unsupported with no number. The checks keep all 17, since none holds a number or a name, so the code bar does not move. This is the known limit below.
 - CANYON's and CEDAR's positioning sentences stand as supported. The labeller called them close calls but kept them: their qualities (an experienced utility, an established buyer from farms) are in the claims they cite.
 
 E9, evidence (3). Gold stands on all three. In each, the labeller said in hand where gold says a document is missing:
@@ -554,11 +554,11 @@ These come from E2. The first two go to Gate 3C's batched fix task (ruling T40a-
 These come from E1 and E10:
 - **"at most" is read as a number word** (E1-013). A claim that the quote supports is dropped. This is conservative, but it loses a correct item.
 
-These come from E6 and E9 (Task 40b). Each is a committed control that fails the bar, or a sentence labelled with the outcome the code gives. None is fixed here:
+These come from E6 and E9 (Task 40b). Each is a committed control that fails the bar, or a sentence labelled with the outcome the code gives. None is fixed here. Gaps (a) to (d) go to Gate 3C's batched fix task (ruling T40b-a): an analysis or missing-evidence claim's months, a missing-evidence claim citing the wrong requirement, a request for evidence the customer already gave, and code's anchor for its low-confidence and funds-limited risks. Until then they stay committed controls:
 - **An analysis or missing-evidence claim's months are not checked.** `checkBrief` checks months only for verified facts and official requirements (spec §6.4 rows 1 and 2). An analysis that moves "March 16, 2027" to "April 16, 2027" while citing the deadline statement is kept, because 16 and 2027 are both in the statement.
 - **A number from anywhere in what a claim cites passes.** A verified fact's numbers are read against all its cited records together. "Founded on June 21, 2009" is kept when the founding fact gives June 15, 2009 and the employee fact gives 21.
 - **A number word in ordinary wording drops a claim.** "Bring its towns and ranches into one plan" is dropped, because "one" is a number word its sources do not write. This is conservative. The sentence is in the set, labelled dropped.
-- **An unsupported claim with no number or name passes.** E6 keeps 18 of its 20: the checks cannot tell that the sources never mention old ovens, certified welders or a fiber plan. That is the model bar's.
+- **An unsupported claim with no number or name passes.** E6 keeps 20 of its 22: the checks cannot tell that the sources never mention old ovens, certified welders or a fiber plan. That is the model bar's.
 - **A model's missing-evidence claim may cite the wrong requirement.** The check reads only the kind of its cause (a rule, a statement or a section). A request for a Tribe's resolution of support that cites the overview page limit is kept.
 - **A request for evidence the customer already gave passes when it names a document kind or other words.** Only a fact key that is already confirmed is caught (`fact_already_usable`). A request for SAM.gov proof by document kind is kept although the packet holds a confirmed registration.
 - **Code's low-confidence and funds-limited risks cite an anchor.** `codeClaims` gives them the research's first section, or its first statement (`anchor`), as their cause. That section creates no need of the packet: the need comes from the assessment's reasons, which a claim cannot cite.
