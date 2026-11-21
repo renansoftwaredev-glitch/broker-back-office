@@ -1056,3 +1056,14 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - seen in the diff: M-6's shortcut comment on the Review page and M-8's two purpose sentences are written;
   - not verified by the controller: which of I-1, I-2, M-1 to M-4 are complete; the e2e files, typecheck and lint have not been run on this round; no fix report is appended to task-38-report.md.
 - Next on restart: start the stack; resume the same implementer (or a fresh one with task-38-fix1.md and the uncommitted diff) to finish fix round 1, run its tests, append the fix report and commit; then the scoped re-review from efdc5d46; then Task 39.
+- Restart (2026-11-20, the parent relaying Renan: "contin ue all sessions"). Docker answered, stack started. Task 38 fix round 1: the same implementer resumed to check its uncommitted diff against task-38-fix1.md, finish it, test and commit.
+- Owner instruction (2026-11-20, typed in this session): "after your done take a break". Finish Task 38 (fix round 1, re-review, any further rounds, complete), then pause: start no new task, stop the stack, and wait until Renan says go. The next task would be 39.
+- Task 38 fix round 1: 6638b642 (DONE_WITH_CONCERNS). I-1, I-2, M-1, M-2, M-3, M-5, M-6 and M-8 done; M-4 in part (rows grouped once with Map.groupBy, assessments by id). RED first on the I-1 unit case and the I-2 Grants card assertion. Unit next-steps 4/4; grants-customers e2e 9/9 and grants-finder 6/6 at 1 worker on 4792/4788; typecheck (8 GB) and lint clean. One warm-up stopped on a Windows .next file lock (EPERM) and passed on rerun.
+- Task 38: minor (deferred): M-4's second part. The customers page reads facts twice; reusing loadWorkspaces' facts would change loadNextSteps' plan signature, and those rows lack document_id and quote. Final review (with M-7 of Task 37, the repeated reads in data.ts).
+- Task 38 re-review of fix round 1: dispatched (sonnet), package efdc5d46..6638b642.
+- Task 38 re-review of fix round 1 (sonnet): approved; I-1, I-2, M-1 to M-6 and M-8 addressed; no new Critical or Important (task-38-rereview.md). Minors, deferred:
+  - Task 38: minor (deferred): "Open the application" is new button text built from ACTION_LABELS.writing ("Open").
+  - Task 38: minor (deferred): `grantsNextStep` on the contact page reads facts on every view of a workspace with no open application (one extra read).
+  - Task 38: minor (deferred, Gate 3C): the contact page's onboarding step says "this company" instead of the company's name.
+- Task 38: complete (efdc5d46, 6638b642).
+- Pause (2026-11-20, owner instruction "after your done take a break"). Task 38 is complete and nothing new was started. The stack is stopped. Next on Renan's go: Task 39.
