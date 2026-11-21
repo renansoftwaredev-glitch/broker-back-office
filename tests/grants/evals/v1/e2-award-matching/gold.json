@@ -1,9 +1,9 @@
 {
   "review_status": "draft, pending review by a grant professional",
-  "drafted_by": "build agent (Task 40a implementer, pass 1)",
+  "drafted_by": "build agent (Task 40a implementer, pass 1 and fix round 1)",
   "version": "v1",
   "note": "E2 award matching (spec §17.3). Every award, grant and recipient is invented; the Assistance Listing numbers and funder names are real ones used as shapes. The pattern set's rows are tests/fixtures/grants/awards/pattern-set.json (Task 14), whose SQL answer pgTAP grants_p3_patterns proves. Levels follow the rule below as written; a pair the rule reads one way and a person might read another is a control in replay.test.ts, not a label.",
-  "rule": "exact: the award's opportunity number and the grant's are both known and equal once normalized (upper case; one leading run of letters followed by whitespace dropped; every other whitespace removed; empty is unknown). Otherwise program: the award shares an Assistance Listing with the grant and the award's funder is the grant's funder or a funder below it (funder_ids). Otherwise none.",
+  "rule": "exact: the award's opportunity number and the grant's are both known and equal once normalized (upper case; one leading run of letters followed by whitespace dropped; every other whitespace removed; empty is unknown). Otherwise program: the award shares an Assistance Listing with the grant and the award's funder is the grant's funder or a funder below it (funder_ids). Otherwise none. An award with no Assistance Listing is never linked, not even exact: the database applies the rule only to awards read in a listing's pass (match.ts, carry 2).",
   "funders": [
     {"id":1,"key":"us:hhs","name":"Department of Health and Human Services","parent":null},
     {"id":2,"key":"us:hhs-nih","name":"National Institutes of Health","parent":1},
@@ -219,7 +219,7 @@
     {"id":"E2-025","award":1025,"grant":"G11","level":"exact","hard_negative":false,"case":"a space inside the number"},
     {"id":"E2-026","award":1026,"grant":"G01","level":"exact","hard_negative":false,"case":"a no-break space after the agency prefix"},
     {"id":"E2-027","award":1027,"grant":"G12","level":"exact","hard_negative":false,"case":"a tab inside the number"},
-    {"id":"E2-028","award":1028,"grant":"G03","level":"exact","hard_negative":false,"case":"the same number, with no listing and no funder on the award"},
+    {"id":"E2-028","award":1028,"grant":"G03","level":"none","hard_negative":true,"case":"the grant's number on an award with no listing and no funder","settled":"Fix round 1 (review M-4): was exact. linkLevel gives exact by the number alone, but the database applies it only to awards read in a listing's pass (match.ts, carry 2), so an award with no listing is never linked."},
     {"id":"E2-029","award":1029,"grant":"G06","level":"exact","hard_negative":false,"case":"the same number, under another listing and another funder"},
     {"id":"E2-030","award":1030,"grant":"G01","level":"exact","hard_negative":false,"case":"the same number, under another NSF listing"},
     {"id":"E2-031","award":1031,"grant":"G03","level":"exact","hard_negative":false,"case":"the same number, recorded under HHS, the grant funder's parent"},

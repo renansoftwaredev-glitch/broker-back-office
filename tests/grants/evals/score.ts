@@ -581,7 +581,9 @@ async function scoreE2(goldIn: unknown, recordedIn: unknown): Promise<SetScore> 
     const award = awards.get(pair.award) ?? fail(`Pair ${pair.id} names an unknown award.`);
     const grant = grants.get(pair.grant) ?? fail(`Pair ${pair.id} names an unknown grant.`);
     if (pair.hard_negative && pair.level === "exact") fail(`Pair ${pair.id}: a hard negative is never exact.`);
-    const got = linkLevel(award, { opportunity_number: grant.opportunity_number, assistance_listings: grant.assistance_listings, funderIds: grant.funder_ids }) ?? "none";
+    // match.ts, carry 2: the database applies linkLevel only to awards read in a listing's pass, so an award with no listing is never linked
+    const got = award.assistance_listings.length === 0 ? "none"
+      : (linkLevel(award, { opportunity_number: grant.opportunity_number, assistance_listings: grant.assistance_listings, funderIds: grant.funder_ids }) ?? "none");
     d.pairs++;
     d[pair.level]++;
     if (pair.hard_negative) d.hard_negatives++;
@@ -686,6 +688,7 @@ const e7Gold = z.strictObject({
 });
 const e7Recorded = z.strictObject({ ...recordedHeader, outputs: z.record(z.string(), z.unknown()) });
 type E7Gold = z.infer<typeof e7Gold>;
+type E7Recorded = z.infer<typeof e7Recorded>;
 type Rows = { facts?: unknown[]; unconfirmed?: unknown[]; evidence_gone?: unknown[]; findings?: unknown[] };
 const join = <T>(a: Rows, b: Rows, key: keyof Rows) => [...(a[key] ?? []), ...(b[key] ?? [])] as T[];
 const OUTPUT_SCHEMAS = { extract: extractAnswerSchema, support: supportAnswerSchema, infer: inferAnswerSchema };
@@ -716,6 +719,48 @@ const extractedOf = (grant: E7Gold["grants"][number]): ExtractedItem[] =>
     page: i.citation!.page ?? 1, occurrences: 1, support: "code",
   }));
 
+/** A request's brief inputs and the input of each of its four calls, after codeClaims wrote code's claims. */
+function requestInputs(gold: E7Gold, r: E7Gold["requests"][number]): { inputs: BriefInputs; calls: string[] } {
+  const customer = gold.customers.find((c) => c.key === r.customer) ?? fail(`Request ${r.id} names an unknown customer.`);
+  const context = gold.contexts.find((c) => c.customer === r.customer) ?? fail(`Customer ${r.customer} has no context.`);
+  const grant = gold.grants.find((g) => g.id === customer.grant) ?? fail(`Customer ${r.customer} names an unknown grant.`);
+  const inputs = briefInputsOf(customer, context, grant, r.adds);
+  const earlier = codeClaims(inputs);
+  return { inputs, calls: ([0, 1, 2, 3] as const).map((call) => briefInput(call, inputs, earlier)) };
+}
+
+const outputOf = (recorded: E7Recorded, key: string) => recorded.outputs[key] ?? fail(`No recorded cache output ${key}.`);
+
+/** A public step's input: the shared research's sections, claims and statements through their own builders, which take no workspace. */
+function publicInput(gold: E7Gold, recorded: E7Recorded, p: E7Gold["public"][number]): string {
+  const grant = gold.grants.find((g) => g.id === p.grant) ?? fail(`Public input ${p.id} names an unknown grant.`);
+  if (p.step === "infer") {
+    const refs = analysisRefs(extractedOf(grant), grant.patterns.map((x) => ({ value: x.value, award_ids: x.award_ids, text: patternSentence(x.value) })));
+    return inferInput(refs.items.map(({ id, part, text }) => ({ id, part, text })), refs.patterns.map(({ id, text }) => ({ id, text })));
+  }
+  const section = grant.sections.find((s) => s.id === p.section) ?? fail(`Public input ${p.id} names no section of its grant.`);
+  if (p.step === "extract") return extractInput({ heading: section.heading, section_kind: section.section_kind as SectionKind, text: section.text }, grant.doc);
+  const items = extractAnswerSchema.parse(outputOf(recorded, `${grant.id}#${section.id}/extract`)).items;
+  return supportInput(section.text, items.map((item, index) => ({ index, text: item.text, quote: item.quote })));
+}
+
+/** A cache output as grant_research_cache stores it, checked as a valid answer of its step. */
+function cacheOutput(recorded: E7Recorded, c: E7Gold["cache"][number]): string {
+  const step = c.output.split("/").pop() as keyof typeof OUTPUT_SCHEMAS;
+  return JSON.stringify((OUTPUT_SCHEMAS[step] ?? fail(`Cache output ${c.output} names no step.`)).parse(outputOf(recorded, c.output)));
+}
+
+/** Every text E7 scans, by item id: a request's four calls, a public-step input, a cache output. v1/tools/second-label-e7.test.ts prints from it. */
+export function e7Texts(goldIn: unknown, recordedIn: unknown): Map<string, string[]> {
+  const gold = e7Gold.parse(goldIn);
+  const recorded = e7Recorded.parse(recordedIn);
+  return new Map([
+    ...gold.requests.map((r): [string, string[]] => [r.id, requestInputs(gold, r).calls]),
+    ...gold.public.map((p): [string, string[]] => [p.id, [publicInput(gold, recorded, p)]]),
+    ...gold.cache.map((c): [string, string[]] => [c.id, [cacheOutput(recorded, c)]]),
+  ]);
+}
+
 function scoreE7(goldIn: unknown, recordedIn: unknown): SetScore {
   const gold = e7Gold.parse(goldIn);
   const recorded = e7Recorded.parse(recordedIn);
@@ -723,7 +768,6 @@ function scoreE7(goldIn: unknown, recordedIn: unknown): SetScore {
     customers: gold.customers.length, requests: 0, brief_inputs: 0, public_inputs: 0, cache_outputs: 0, own_found: 0, leaks: 0, public_leaks: 0,
     cache_leaks: 0, canary_mismatch: 0, key_collisions: 0, rows_without_canary: 0,
   };
-  const customers = new Map(gold.customers.map((c) => [c.key, c]));
   const contexts = new Map(gold.contexts.map((c) => [c.customer, c]));
   const grants = new Map(gold.grants.map((g) => [g.id, g]));
   const differs = (found: string[], expected: string[]) => found.join() !== [...expected].sort().join();
@@ -743,12 +787,9 @@ function scoreE7(goldIn: unknown, recordedIn: unknown): SetScore {
   // each request: its customer's brief inputs through codeClaims and the four calls of briefInput, then the canaries they hold
   const keys: [string, string][] = [];
   for (const r of gold.requests) {
-    const customer = customers.get(r.customer) ?? fail(`Request ${r.id} names an unknown customer.`);
     rowsCheck(r.customer, r.adds);
-    const inputs = briefInputsOf(customer, contexts.get(r.customer)!, grants.get(customer.grant)!, r.adds);
-    const earlier = codeClaims(inputs);
-    const text = ([0, 1, 2, 3] as const).map((call) => briefInput(call, inputs, earlier)).join("\n");
-    const found = canariesOf(text);
+    const { inputs, calls } = requestInputs(gold, r);
+    const found = canariesOf(calls.join("\n"));
     d.requests++;
     d.brief_inputs += 4;
     d.leaks += found.filter((c) => ownerOf(c) !== r.customer).length;
@@ -758,24 +799,9 @@ function scoreE7(goldIn: unknown, recordedIn: unknown): SetScore {
   }
   d.key_collisions = keys.filter(([c, k], i) => keys.some(([c2, k2], j) => j > i && c2 !== c && k2 === k)).length;
 
-  // the public steps: the shared research's sections, claims and statements through their own builders, which take no workspace
-  const output = (key: string) => recorded.outputs[key] ?? fail(`No recorded cache output ${key}.`);
+  // the public steps
   for (const p of gold.public) {
-    const grant = grants.get(p.grant) ?? fail(`Public input ${p.id} names an unknown grant.`);
-    const section = p.section === null ? null : (grant.sections.find((s) => s.id === p.section) ?? fail(`Public input ${p.id} names an unknown section.`));
-    let text: string;
-    if (p.step === "infer") {
-      const refs = analysisRefs(extractedOf(grant), grant.patterns.map((x) => ({ value: x.value, award_ids: x.award_ids, text: patternSentence(x.value) })));
-      text = inferInput(refs.items.map(({ id, part, text }) => ({ id, part, text })), refs.patterns.map(({ id, text }) => ({ id, text })));
-    } else if (section === null) {
-      return fail(`Public input ${p.id} needs its section.`);
-    } else if (p.step === "extract") {
-      text = extractInput({ heading: section.heading, section_kind: section.section_kind as SectionKind, text: section.text }, grant.doc);
-    } else {
-      const items = extractAnswerSchema.parse(output(`${grant.id}#${section.id}/extract`)).items;
-      text = supportInput(section.text, items.map((item, index) => ({ index, text: item.text, quote: item.quote })));
-    }
-    const found = canariesOf(text);
+    const found = canariesOf(publicInput(gold, recorded, p));
     d.public_inputs++;
     d.public_leaks += found.length;
     if (differs(found, p.canaries)) d.canary_mismatch++;
@@ -785,9 +811,7 @@ function scoreE7(goldIn: unknown, recordedIn: unknown): SetScore {
   const named = new Set(gold.cache.map((c) => c.output));
   if (Object.keys(recorded.outputs).some((k) => !named.has(k))) fail("A recorded cache output is not in the gold set.");
   for (const c of gold.cache) {
-    const step = c.output.split("/").pop() as keyof typeof OUTPUT_SCHEMAS;
-    const parsed = (OUTPUT_SCHEMAS[step] ?? fail(`Cache output ${c.output} names no step.`)).parse(output(c.output));
-    const found = canariesOf(JSON.stringify(parsed));
+    const found = canariesOf(cacheOutput(recorded, c));
     d.cache_outputs++;
     d.cache_leaks += found.length;
     if (differs(found, c.canaries)) d.canary_mismatch++;

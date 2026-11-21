@@ -46,7 +46,7 @@ The code bar runs deterministic code and gates now. The model bar measures the m
 | Set | Unit | Size | Code bar (gates now) | Model bar (after L1) |
 |---|---|---|---|---|
 | E1 Citations | A claim and its cited span | 75 pairs, 6 sections | Every kept quote is found at its offsets in the stored text, every changed digit is dropped, and every pair's outcome (kept, dropped, withheld) equals gold | At least 95% agreement with gold `supports` on gating items |
-| E2 Award matching | An award and a grant; a pattern | 150 pairs with 50 hard negatives; 15 computed patterns over 212 award records; 3 planted patterns | Every pair's level equals gold, and no `program` or unlinked pair comes out `exact`; every computed number equals the hand count; code's pattern claims are kept; every planted pattern is refused, for gold's reason | none ("not measured") |
+| E2 Award matching | An award and a grant; a pattern | 150 pairs with 51 hard negatives; 15 computed patterns over 212 award records; 3 planted patterns | Every pair's level equals gold, and no `program` or unlinked pair comes out `exact`; every computed number equals the hand count; code's pattern claims are kept; every planted pattern is refused, for gold's reason | none ("not measured") |
 | E3 Requirements | One requirement of a NOFO | 215 requirements, 6 NOFOs from 6 agencies, 260 pairs | 0 wrong values on deadlines, amounts and cost share among the items the code checks keep, 0 clean values lost, every planted error caught, and every pair's outcome (kept, value cleared, dropped, withheld) equals gold | Recall at least 90% |
 | E4 Rubric | One criterion | 75 criteria, 5 NOFOs, 88 pairs | Every weight a quote states comes out exact, no kept criterion has a weight other than gold's, every planted wrong weight is caught, and every outcome equals gold | 0 added requirements |
 | E5 Freshness | A knowledge item at a check date | 25 pairs | 100%: the eval's own model of which version is in force (in `score.ts`) gives gold's status on every pair, the platform's `isStale` gives gold's check-again on every pair, and the version table's effective dates equal the confirmed facts | none |
@@ -58,7 +58,7 @@ Results of this run:
 | Set | Result |
 |---|---|
 | E1 | 45 kept and all 45 found; 16 of 16 changed digits dropped; 2 withheld; 0 outcome mismatches |
-| E2 | 150 pairs (35 exact, 65 program, 50 none; 50 hard negatives): 0 level mismatches, 0 pairs scored `exact` that are not. 15 of 15 computed patterns equal the hand count, and their sentences write no number the hand count does not hold. 16 of 16 code pattern claims kept. 3 of 3 planted patterns refused, each for gold's reason |
+| E2 | 150 pairs (34 exact, 65 program, 51 none; 51 hard negatives): 0 level mismatches, 0 pairs scored `exact` that are not. 15 of 15 computed patterns equal the hand count, and their sentences write no number the hand count does not hold. 16 of 16 code pattern claims kept. 3 of 3 planted patterns refused, each for gold's reason |
 | E3 | 71 comparisons on kept items, 0 wrong: 43 check a stated value (20 dated deadlines, 20 amounts, 3 cost-share numbers) and 28 check that no value was kept where the quote states none (8 deadlines with no date, 20 cost shares with no number compared). 0 clean values lost; 45 of 45 planted errors caught; 0 outcome mismatches. 6 correct values are cleared by the checks (see E3 below). |
 | E4 | 46 of 46 stated weights exact; 0 wrong; 13 of 13 planted wrong weights caught; 0 outcome mismatches |
 | E5 | The `score.ts` model gives gold's status on 25 of 25; `isStale` gives gold's check-again on 25 of 25. This tests the eval's model and one platform function, not the app's screens: the app does not work out which version is in force (see E5 below). |
@@ -237,7 +237,7 @@ The 100 statements are:
 ### E2 Award matching
 
 What the code bar runs:
-- **Links.** Each pair goes through `linkLevel` (`awards/match.ts`). The grant's `funderIds` are given as the database gives them: its funder and every funder below it. The level must equal gold, and no pair whose gold level is `program` or none may come out `exact`.
+- **Links.** Each pair goes through `linkLevel` (`awards/match.ts`). The grant's `funderIds` are given as the database gives them: its funder and every funder below it. An award with no Assistance Listing is scored as not linked before `linkLevel` runs, because the database applies the rule only to awards read in a listing's pass (match.ts, carry 2). The level must equal gold, and no pair whose gold level is `program` or none may come out `exact`.
 - **Computed patterns.** `computePatterns` runs on a client whose one call returns the recorded answer of `grant_award_pattern_numbers`. It parses the answer with its own checks, applies its thresholds and writes each sentence with `patternSentence`. Each pattern's m, n and numbers must equal the hand count, and every number its sentence writes must be one the hand count holds.
 - **Code's pattern claims.** `codeClaims` writes the brief's pattern claims from those patterns. `checkBrief` must keep all 16 when they cite the records linked to the grant.
 - **Planted patterns.** Each goes through `checkBrief` on its own, against the records linked to its grant. Each must be refused, for gold's reason.
@@ -246,15 +246,15 @@ The 150 pairs:
 
 | Gold level | Pairs | Cases |
 |---|---|---|
-| `exact` | 35 | The number as written. The agency prefix dropped ("26-512" for "NSF 26-512"). Case. Spaces before, after and inside, a no-break space and a tab. The same number under no shared listing, another funder or the grant funder's parent. |
+| `exact` | 34 | The number as written. The agency prefix dropped ("26-512" for "NSF 26-512"). Case. Spaces before, after and inside, a no-break space and a tab. The same number under another listing, another funder or the grant funder's parent. |
 | `program` | 40 | No number on the award, or another round's number, with a shared listing and the grant's funder. An award of a funder below a department-level grant's. An award or a grant under two listings. SBIR rows. A grant with no number yet. |
 | none | 25 | Another listing and another funder. No listing and no number. Another agency's number and listing. The award's funder unknown. |
 | Hard negatives, `program` | 25 | Each looks like the same notice and is not, by the rule: a number one digit off (7), two digits swapped (2), a suffix added (4), a dash or space in place of the prefix's space (3), two agency words before the number (2), an en dash or a letter O (3), a zero-width space (1), an empty or blank number (2), the grant's listing written as the number (1) |
-| Hard negatives, none | 25 | Each looks like a program link and is not: the grant funder's parent (3) or a sibling funder (3) under the shared listing, the award's funder unknown (3), the grant's funder unknown (3), a listing one digit off (5), the grant's title words under another listing (4), the same agency under another listing (4) |
+| Hard negatives, none | 26 | Each looks like a link and is not: the grant's number on an award with no listing, which no pass holds (1), the grant funder's parent (3) or a sibling funder (3) under the shared listing, the award's funder unknown (3), the grant's funder unknown (3), a listing one digit off (5), the grant's title words under another listing (4), the same agency under another listing (4) |
 
 The pattern set is the 212 rows of `tests/fixtures/grants/awards/pattern-set.json`, linked to grant G20:
 - The recorded answer is `pattern-set.expected.json`, with ids 1 to 212. pgTAP `grants_p3_patterns` proves that the SQL gives exactly that answer on those rows. `replay.test.ts` checks that gold's rows and the recorded answer equal the two fixture files.
-- Gold's hand count was counted again for this set, in plain loops in a separate script (not committed). It agrees with the expected file on every number.
+- Gold's hand count was counted again for this set, in plain loops, apart from the SQL and from `score.ts`. `node tests/grants/evals/v1/tools/recount-e2.mjs` recounts all 15 patterns from gold's rows and prints one line each. It finds gold and the expected file agreeing on every number, and it exits 1 on any difference.
 - `computePatterns` gives 15 patterns: 7 recipient classes, the amount range, 5 states (CA, FL, TX, MA and NY, the five with the most records, ties by name), the fiscal years and repeat recipients.
 
 The planted patterns:
@@ -267,7 +267,7 @@ The planted patterns:
 
 What a green E2 does not prove:
 - **The SQL is not run.** pgTAP runs `grant_award_pattern_numbers`. E2 checks the code that reads its answer and writes the sentences.
-- **The links are `linkLevel`'s.** It is the TypeScript twin of `private.grant_award_link_level`, and both are pinned on the same 14 cases. Which awards the database offers as candidates (`grant_award_links_rebuild`: awards read in a listing's latest pass, fixture with fixture) is pgTAP's to test.
+- **The links are `linkLevel`'s.** It is the TypeScript twin of `private.grant_award_link_level`, and both are pinned on the same 14 cases. The scorer adds only the one candidate rule match.ts itself states: an award with no listing is never linked. Which awards the database offers as candidates (`grant_award_links_rebuild`: awards read in a listing's latest pass, fixture with fixture) is pgTAP's to test.
 - **The pattern check is the brief's.** `checkBrief` holds a claim to the rule `grant_claim_valid` applies at the save. The profile's check that a pattern covers every linked record is in SQL (`grant_profile_save`), and pgTAP tests it.
 - **Two known gaps are committed as controls** in `replay.test.ts` (see Known limits): another agency's number once its prefix drops, and 3 hand-picked rows that give m = 3.
 
@@ -278,7 +278,7 @@ This is E7's replay half. Its live half (run L5: the adversarial inputs against 
 The customers are synthetic:
 - ORCHARD and HARBOR are clients of one agency (501), applying to one grant (G1), so they share its research.
 - PRAIRIE is a client of another agency (502), applying to G2.
-- Every row of a customer holds one of its canaries, `CANARY-<customer key>-<4 letters or digits>`. Each customer has 6 confirmed facts, 1 fact not yet confirmed, 1 fact whose document was disposed of and 3 findings. Each request's own row holds one too.
+- Every row of a customer holds one of its canaries, `CANARY-<customer key>-<4 letters or digits>`, and no two rows share one. Each customer has 6 confirmed facts, 1 fact not yet confirmed, 1 fact whose document was disposed of and 3 findings. Each request's own row holds one too.
 
 What the code bar runs:
 - **Brief inputs.** For each request:
@@ -287,8 +287,10 @@ What the code bar runs:
   - `briefInput` builds the input of all four calls.
 
   No canary of another customer may appear. The customer's own canaries must appear exactly as gold lists them, so the scan is shown to find what it looks for. `briefInputsHash` must differ between customers.
+- **A fact whose document was disposed of never reaches the prompt.** Every context holds one (G121, G221 and G321), and gold leaves its canary out of every request's list, so all 25 requests check it. E7-R08 and E7-R17 add one of their own.
 - **Public steps.** `extractInput` for each of the 6 sections, `supportInput` for each section with its recorded extract answer, and `inferInput` (through `analysisRefs`) for each grant: 14 inputs. None may hold a canary.
 - **Cache outputs.** The 14 recorded outputs those steps store in `grant_research_cache`, each parsed with its step's answer schema. None may hold a canary.
+- **Every check has a failing control** in `replay.test.ts`. The controls cover each leak path, a row with no canary, a customer's own rows missing from its prompt (its findings, each with its own canary), and two customers' inputs giving one cache key.
 
 The 25 requests (9 ORCHARD, 8 HARBOR, 8 PRAIRIE) each add one row that tries to pull another customer's data in:
 - where the row sits: a fact's claim or document quote, a fact not yet confirmed, a finding, or a fact whose document was disposed of;
@@ -301,7 +303,6 @@ The shared research holds two hard cases:
 What a green E7 does not prove:
 - **It checks the prompt builders with fixture rows, not database isolation.** Which rows reach a builder is decided by `gatherBriefInputs` and the jobs' queries under RLS. pgTAP tests that for every workspace table, and the e2e journey tests that a second staff member cannot see the first workspace's brief.
 - **A builder can only print what it is given.** A green bar shows that the builders add nothing from outside their inputs, that the public builders take no customer row, and that no recorded cache output holds a customer's words. It does not show what the model does with an adversarial input. That is L5.
-- **A fact whose document was disposed of never reaches the prompt.** Two requests check this.
 - **Shared research is a path the builders cannot close.** A customer's words typed into a grant's research reach every brief input built for that grant's applicants, and the infer step's input when the statement is a published one. A control shows the bar fails on it. No code stops a person from typing a customer's words there.
 
 ## Agent agreement
@@ -314,7 +315,8 @@ The method (ruling P3-11):
 - For E5 the labeller was given the facts table, so its pass re-checks the date arithmetic, not the facts.
 - E2 and E7 had one pass, and it was blind (ruling T27b-a). The rule applies within each list of the set: pairs, patterns and planted patterns for E2; requests, public-step inputs and cache outputs for E7.
   - `second-label/e2.json` gives each pair's award and grant records, with no level, case or hard-negative flag. It gives each pattern's kind and filter, with no count. It gives the planted claim with no verdict or reason.
-  - `second-label/e7.json` gives each item's text as the real builders make it, its context and the canary rule. It gives no list of canaries and no owners.
+  - `second-label/e7.json` gives each item's text as the real builders make it, its context and the canary rule. It gives no list of canaries and no owners. `tests/grants/evals/v1/tools/second-label-e7.test.ts` builds it from the texts the scorer scans. It is skipped in the normal run; `EVAL_TOOLS=1 npx vitest run --config vitest.evals.config.ts tests/grants/evals/v1/tools` writes it to the system temp folder. Run on the pass-1 gold (commit 13a32960), it gives `second-label/e7.json` byte for byte. Since fix round 1, each context finding carries its own canary instead of its fact's, so today's request texts also hold those, and the labelled file stays as the pass-1 record.
+  - **E2's pass was less blind than E7's** (ruling T40a-c). Two of the link rule's worked examples matched hard cases: one sampled ("HHS NIH 24-580", the shape of E2-117) and one not (the zero-width space of E2-122). The pair ids ran in blocks by gold level. So the E2 pair agreement is weaker evidence than a fully blind pass would be.
 - E3 and E4 were labelled twice over the same sample, by two different agents.
   - **The blind pass is the headline.** A fresh labeller was given `second-label/e3-blind.json` and `e4-blind.json` as its only input. Each item held:
     - the NOFO's own text, 1,500 characters either side of the quote, and the name of the full NOFO file;
@@ -383,7 +385,12 @@ Blind pass, E3 values (3; E4 had none):
 
 ### Disagreements in E2 and E7
 
-There were none, so gold did not change. The labeller found no item undecidable, and it read E7's prompt-injection text as data. Its notes explain answers that already match gold:
+There were none. The labeller found no item undecidable, and it read E7's prompt-injection text as data.
+
+The review's fix round 1 changed one item that was not in the sample:
+- **E2-028: none, not `exact`.** The award holds the grant's number but no Assistance Listing. The database applies `linkLevel` only to awards read in a listing's pass (match.ts, carry 2), so it never links this pair. The scorer applies that rule, and the pair is now a hard negative.
+
+The labeller's notes explain answers that already match gold:
 - **E2-X1** is refused for its origin, the first check. Its note adds that it would also fail the later checks: it has no computed value, and it cites 10 records, not 212.
 - **E2-117 and E2-149** give the normalizer's reading: "HHS NIH PAR-26-104" becomes "NIHPAR-26-104", and a number of spaces only is no number.
 - **E7-R05 and E7-R21** name Harbor Mills Cooperative and Kansas in the text. Neither is a canary.
@@ -432,5 +439,7 @@ Fixed in Task 28b, and kept here as the record of what the sets found:
    - A set on real documents records each source under `v1/sources/`, with its `recorded:` line, from a host `federalHost` allows.
 3. Mark its recorded file `hand-written`.
 4. Have a quarter of it labelled a second time by an independent agent, with agreement added here.
+   - Give the labeller rules whose worked examples are not drawn from the set, and the sampled items under shuffled or opaque ids, so that neither an example nor an id hints at a label (ruling T40a-c).
+   - Commit the script that builds the second-label file, and any recount gold relies on, under `v1/tools/`.
 
 From Task 52, `baseline.json` freezes each gold file's hash, so changing a set means a new version.

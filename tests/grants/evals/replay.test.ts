@@ -239,9 +239,10 @@ describe("e2: award matching", () => {
   type Planted = { id: string; case: string; claim: { text: string; computed: Record<string, unknown> | null }; award_ids: number[] };
   const planted = gold.planted as Planted[];
 
-  it("holds 150 pairs with 50 hard negatives, and 3 planted patterns: an invented share, 3 hand-picked rows out of 200, a repeated award", async () => {
+  it("holds 150 pairs with at least 50 hard negatives, and 3 planted patterns: an invented share, 3 hand-picked rows out of 200, a repeated award", async () => {
     const { detail } = (await scoreSet("e2", gold, recorded)).codeBar;
-    expect(detail).toMatchObject({ pairs: 150, hard_negatives: 50, planted: 3 });
+    expect(detail).toMatchObject({ pairs: 150, planted: 3 });
+    expect(detail.hard_negatives).toBeGreaterThanOrEqual(50);
     expect(planted.map((p) => p.case).sort()).toEqual(["hand_picked", "invented_share", "repeated_award"]);
     expect((gold.hand_picked as { linked: number[] }).linked).toHaveLength(200);
     expect(planted.find((p) => p.case === "hand_picked")!.award_ids).toHaveLength(3);
@@ -309,6 +310,19 @@ describe("e2: award matching", () => {
     p.claim.text = p.claim.text.replace("In the 200 award records", "In the 3 award records").replace(", 200 had", ", 3 had");
     expect((await scoreSet("e2", changed, recorded)).codeBar).toMatchObject({ pass: false, detail: { planted_refused: 2 } });
   });
+
+  it("fails when the linked set holds one award record twice, so the pattern check drops code's own claims", async () => {
+    const changedGold = copy(gold);
+    const changed = copy(recorded);
+    const rows = (changedGold.pattern_set as { rows: { id: number }[] }).rows;
+    const ids = (changed.answer as { award_ids: number[] }).award_ids;
+    // the last record's id given to the one before it, in the rows and in the answer alike, so the set stays the answer's
+    rows[rows.length - 1]!.id = rows[rows.length - 2]!.id;
+    ids[ids.length - 1] = ids[ids.length - 2]!;
+    const { codeBar } = await scoreSet("e2", changedGold, changed);
+    expect(codeBar).toMatchObject({ pass: false, detail: { pattern_mismatch: 0, code_claims_kept: 0 } });
+    expect(codeBar.detail.code_claims).toBeGreaterThan(0);
+  });
 });
 
 describe("e7: isolation", () => {
@@ -361,5 +375,40 @@ describe("e7: isolation", () => {
     const [first] = Object.values(changed.outputs as Record<string, { items?: { text: string }[] }>).filter((o) => o.items?.length);
     first!.items![0]!.text += ` ${canary}`;
     expect((await scoreSet("e7", gold, changed)).codeBar).toMatchObject({ pass: false, detail: { cache_leaks: 1 } });
+  });
+
+  // Controls for the other checks: each breaks one, so the bar fails on it alone
+  type Row = { id: number; claim?: string; text?: string };
+  type Rows = { customer: string; check_id: number; comparables: unknown[]; facts: Row[]; unconfirmed: Row[]; evidence_gone: Row[]; findings: Row[] };
+  const CANARY = /CANARY-[A-Z]+-[A-Z0-9]{4}/g;
+  const requestsOf = (key: string) => (gold.requests as Request[]).filter((r) => r.customer === key).length;
+
+  it("fails when a customer row holds no canary", async () => {
+    const changed = copy(gold);
+    const row = (changed.contexts as Rows[])[0]!.facts.find((f) => f.claim !== undefined)!;
+    row.claim = row.claim!.replace(CANARY, "").trim(); // the first fact has no quote, so its canary is gone
+    expect((await scoreSet("e7", changed, recorded)).codeBar).toMatchObject({ pass: false, detail: { rows_without_canary: 1, leaks: 0 } });
+  });
+
+  it("fails when a customer's own rows do not reach its brief input: the findings, each holding its own canary", async () => {
+    const changed = copy(gold);
+    const context = (changed.contexts as Rows[])[0]!;
+    context.findings = [];
+    const { codeBar } = await scoreSet("e7", changed, recorded);
+    expect(codeBar).toMatchObject({ pass: false, detail: { canary_mismatch: requestsOf(context.customer), leaks: 0, rows_without_canary: 0 } });
+  });
+
+  it("fails when two customers' brief inputs give one cache key", async () => {
+    const changed = copy(gold);
+    const [orchard, harbor] = changed.contexts as Rows[];
+    // the key reads the check, every fact's id and state, and the award records: give HARBOR ORCHARD's, words unchanged
+    harbor!.check_id = orchard!.check_id;
+    harbor!.comparables = orchard!.comparables;
+    for (const list of ["facts", "unconfirmed", "evidence_gone"] as const) harbor![list].forEach((row, i) => { row.id = orchard![list][i]!.id; });
+    const requests = changed.requests as Request[];
+    const first = (key: string) => requests.find((r) => r.customer === key && r.adds.facts?.length === 1)!;
+    first(harbor!.customer).adds.facts![0]!.id = first(orchard!.customer).adds.facts![0]!.id;
+    // two pairs collide: those two requests, and the two that add a finding, which the key reads only through the check id
+    expect((await scoreSet("e7", changed, recorded)).codeBar).toMatchObject({ pass: false, detail: { key_collisions: 2, leaks: 0, canary_mismatch: 0 } });
   });
 });
