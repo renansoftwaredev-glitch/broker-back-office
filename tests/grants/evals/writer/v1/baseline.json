@@ -14,7 +14,7 @@
         "date": "2026-11-20",
         "run": "WL1 live 2026-11-20",
         "bar": "At least 95% of model factual sentences kept",
-        "scored": "2026-11-21, task FW-e: the current code's result",
+        "scored": "2026-11-21, task FW-e: the current code's result. In-sample: the state alias came from this run's drops; WL2 is the first out-of-sample measure",
         "counts": {
           "answers": 38,
           "drafts": 29,
@@ -43,7 +43,7 @@
             "sentencesDropped": 43
           },
           "result": "missed",
-          "why": "Scored again from the same recorded answers after task FW-e (ruling WL1-e): the name check now treats a US state's full name and its two-letter postal code as the same name, so three factual sentences naming \"Kansas\" whose cited fact says \"State: KS\" are kept. The answers did not change."
+          "why": "Scored again from the same recorded answers after task FW-e (rulings WL1-e and WL1-g): a sentence's full US state name now traces to a cited source that gives the state's postal code as a state, so three factual sentences naming \"Kansas\" whose cited fact says \"State: KS\" are kept. The answers did not change."
         }
       },
       "size": {

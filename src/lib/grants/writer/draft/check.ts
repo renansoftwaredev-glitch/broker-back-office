@@ -68,9 +68,11 @@ export function namesIn(text: string): string[] {
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const holds = (text: string, phrase: string) => new RegExp(`(?<![\\p{L}\\p{N}])${escape(fold(phrase))}(?![\\p{L}\\p{N}])`, "u").test(fold(text));
 
-// Ruling WL1-e: a US state's full name and its two-letter postal code are the same name, both ways, from this one table (the 50 states and
-// DC). No other alias. A code counts only as written in capitals, in the sentence and in the cite, so the word "in" never stands for Indiana.
-// shortcut: namesIn splits "District of Columbia" at "of", so for DC only a sentence's "DC" traces to the full name; widen namesIn if needed.
+// Rulings WL1-e and WL1-g: a fact or plan sentence's full US state name traces to a cited source that gives the state's postal code as a
+// state: in capitals right after a "State:" label (the label in any case), or in an address as a comma, the code and a ZIP (", KS 66044").
+// One way only (a sentence's code never traces to a full name), never in the framing rule, from this one table of the 50 states and DC.
+// shortcut: namesIn splits "District of Columbia" at "of", so for DC only the all-caps "DISTRICT OF COLUMBIA" reaches the table; widen
+// namesIn when a kept-text review or a WL run shows a dropped sentence naming the District of Columbia in full.
 export const US_STATES: ReadonlyMap<string, string> = new Map(("AL Alabama|AK Alaska|AZ Arizona|AR Arkansas|CA California|CO Colorado|" +
   "CT Connecticut|DE Delaware|FL Florida|GA Georgia|HI Hawaii|ID Idaho|IL Illinois|IN Indiana|IA Iowa|KS Kansas|KY Kentucky|LA Louisiana|" +
   "ME Maine|MD Maryland|MA Massachusetts|MI Michigan|MN Minnesota|MS Mississippi|MO Missouri|MT Montana|NE Nebraska|NV Nevada|" +
@@ -78,12 +80,11 @@ export const US_STATES: ReadonlyMap<string, string> = new Map(("AL Alabama|AK Al
   "PA Pennsylvania|RI Rhode Island|SC South Carolina|SD South Dakota|TN Tennessee|TX Texas|UT Utah|VT Vermont|VA Virginia|WA Washington|" +
   "WV West Virginia|WI Wisconsin|WY Wyoming|DC District of Columbia").split("|").map((s) => [s.slice(0, 2), s.slice(3)]));
 const STATE_CODE = new Map([...US_STATES].map(([code, name]) => [fold(name), code]));
-const capitals = (text: string, code: string) => new RegExp(`(?<![\\p{L}\\p{N}])${code}(?![\\p{L}\\p{N}])`, "u").test(text);
-// rule 4's trace: one of the texts holds the name, or the same state written the other way
-function traces(texts: string[], name: string): boolean {
+/** The cited text gives this full state name's code as a state (ruling WL1-g). */
+function givesState(text: string, name: string): boolean {
   const code = STATE_CODE.get(fold(name));
-  const state = US_STATES.get(name);
-  return texts.some((t) => holds(t, name) || (code !== undefined && capitals(t, code)) || (state !== undefined && holds(t, state)));
+  return code !== undefined &&
+    new RegExp(`(?<![\\p{L}\\p{N}])[Ss][Tt][Aa][Tt][Ee] *: *${code}(?![\\p{L}\\p{N}])|, *${code} +\\d{5}(?:-\\d{4})?(?![\\p{L}\\p{N}])`, "u").test(text);
 }
 
 const QUOTED = /"([^"]+)"|“([^”]+)”/g;
@@ -116,13 +117,13 @@ function problems(s: Sentence, byKey: Map<string, Ref>, citeNums: (r: Ref) => Nu
     const untraced = nums.filter((q) => !(s.kind === "plan" && q.type === "ordinal") && !traced(q, sources, amounts, lines.length > 0, ctx.budgetTotals)).map((q) => q.written);
     flag("number_untraced", [...untraced, ...(s.kind === "fact" ? leftovers(left).filter((w) => !unitWord(w) || !backing.some((r) => holds(r.text, w))) : [])],
       "Not in the cited sources as the same kind of number (count, amount, percentage, year or date), with the same qualifier");
-    flag("name_untraced", namesIn(rest).filter((n) => !traces([...backing.map((r) => r.text), ...ctx.names], n)),
+    flag("name_untraced", namesIn(rest).filter((n) => ![...backing.map((r) => r.text), ...ctx.names].some((t) => holds(t, n)) && !backing.some((r) => givesState(r.text, n))),
       "Not in the cited sources or the names of the grant, the funder and the applicant");
   }
   if (s.kind === "framing") {
     flag("number_untraced", [...nums.map((q) => q.written), ...leftovers(left).filter((w) => !unitWord(w)), ...(left.match(FRAMING_WORDS) ?? []), ...(left.match(WEEKDAY) ?? [])],
       "A framing sentence holds no number, date or amount");
-    flag("name_untraced", namesIn(rest).filter((n) => !traces(ctx.names, n)), "A framing sentence names only the grant, the funder or the applicant");
+    flag("name_untraced", namesIn(rest).filter((n) => !ctx.names.some((t) => holds(t, n))), "A framing sentence names only the grant, the funder or the applicant");
   }
   // 5
   const banned = bannedIn(s.text);

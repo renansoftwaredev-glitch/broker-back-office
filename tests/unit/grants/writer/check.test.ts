@@ -78,11 +78,19 @@ describe("checkDraft", () => {
     expect(flags.map((f) => f.rule)).toEqual(["number_untraced"]);
   });
 
-  it("ruling WL1-e: the state table is the 50 states and DC, each a distinct two-capital code and a distinct full name", () => {
-    expect(US_STATES.size).toBe(51);
-    expect([...US_STATES.keys()].filter((code) => !/^[A-Z]{2}$/.test(code))).toEqual([]);
-    expect(new Set(US_STATES.values()).size).toBe(51);
-    expect([US_STATES.get("KS"), US_STATES.get("DC")]).toEqual(["Kansas", "District of Columbia"]);
+  it("ruling WL1-e: the state table is the 50 states and DC, each pair as the postal service writes it", () => {
+    // fix round 1 (M4): every pair, checked against this list written out apart from the table
+    const pairs = [["AL", "Alabama"], ["AK", "Alaska"], ["AZ", "Arizona"], ["AR", "Arkansas"], ["CA", "California"], ["CO", "Colorado"],
+      ["CT", "Connecticut"], ["DE", "Delaware"], ["FL", "Florida"], ["GA", "Georgia"], ["HI", "Hawaii"], ["ID", "Idaho"], ["IL", "Illinois"],
+      ["IN", "Indiana"], ["IA", "Iowa"], ["KS", "Kansas"], ["KY", "Kentucky"], ["LA", "Louisiana"], ["ME", "Maine"], ["MD", "Maryland"],
+      ["MA", "Massachusetts"], ["MI", "Michigan"], ["MN", "Minnesota"], ["MS", "Mississippi"], ["MO", "Missouri"], ["MT", "Montana"],
+      ["NE", "Nebraska"], ["NV", "Nevada"], ["NH", "New Hampshire"], ["NJ", "New Jersey"], ["NM", "New Mexico"], ["NY", "New York"],
+      ["NC", "North Carolina"], ["ND", "North Dakota"], ["OH", "Ohio"], ["OK", "Oklahoma"], ["OR", "Oregon"], ["PA", "Pennsylvania"],
+      ["RI", "Rhode Island"], ["SC", "South Carolina"], ["SD", "South Dakota"], ["TN", "Tennessee"], ["TX", "Texas"], ["UT", "Utah"],
+      ["VT", "Vermont"], ["VA", "Virginia"], ["WA", "Washington"], ["WV", "West Virginia"], ["WI", "Wisconsin"], ["WY", "Wyoming"],
+      ["DC", "District of Columbia"]];
+    expect(pairs.length).toBe(51);
+    expect([...US_STATES].sort()).toEqual(pairs.sort());
   });
 });
 

@@ -39,19 +39,32 @@ function expectModelBar(set: string, measured: Record<string, number>, met: bool
   expect(b.result).toBe(result);
 }
 
-// The run in its order (runWL1): each case's plans and drafts, then its edits, budget and reviews on the text the check kept of each draft
-// (a review-only rule's sections hold the stand-in for staff text). An edit's `before` is the kept draft it was given.
+// The run in its order (runWL1): each case's plans and drafts, then its edits, budget and reviews on the text the run's check kept of each
+// draft (a review-only rule's sections hold the stand-in for staff text). An edit's `before` is the kept draft it was given.
 type Built = { c: Case; call: PlannedCall; before: SectionBody | null; answer: unknown };
 const answerOf = (call: PlannedCall) => {
   const parsed = call.schema.safeParse(recorded.get(call.name)?.answer);
   if (!parsed.success) throw new Error(`${recorded.has(call.name) ? "malformed" : "missing"} recording ${call.name}`);
   return parsed.data;
 };
+// Task FW-e fix round 1 (I2): sentences the run's check dropped that today's check keeps (rulings WL1-e and WL1-g, each naming "Kansas"
+// against a cited "State: KS"). The later calls were sent the kept drafts without them, so the rebuild leaves them out too.
+const RUN_DROPPED_NOW_KEPT = [
+  { call: "nsf-rubric-full.draft.s2", sentenceId: 3 },
+  { call: "w5-r2.draft.s3", sentenceId: 2 },
+  { call: "w5-r5.draft.s3", sentenceId: 2 },
+];
+function runKept(call: PlannedCall, kept: SectionBody | null): SectionBody | null {
+  const ids = RUN_DROPPED_NOW_KEPT.filter((d) => d.call === call.name).map((d) => d.sentenceId);
+  if (kept === null || ids.length === 0) return kept;
+  const paragraphs = kept.paragraphs.map((p) => ({ sentences: p.sentences.filter((s) => !ids.includes(s.id)) })).filter((p) => p.sentences.length > 0);
+  return paragraphs.length > 0 ? { paragraphs } : null;
+}
 const built: Built[] = casesOf().flatMap((c) => {
   const drafts = draftCalls(c);
   const texts = Array<SectionBody | null>(sectionCount(c)).fill(c.drafting ? null : standInOf(c.input));
   drafts.forEach((d, i) => {
-    texts[i] = keptDraft(c.input, answerOf(d) as WriteAnswer);
+    texts[i] = runKept(d, keptDraft(c.input, answerOf(d) as WriteAnswer));
   });
   const edited = (call: PlannedCall) => (call.step === "edit" ? texts[Number(call.name.slice(call.name.lastIndexOf(".s") + 2)) - 1]! : null);
   return [...planCalls(c), ...drafts, ...textCalls(c, texts, false)].map((call) => ({ c, call, before: edited(call), answer: answerOf(call) }));
@@ -78,6 +91,17 @@ describe("WL1: the recorded run", () => {
     const cost = (kind: string) => built.filter((b) => b.call.kind === kind).reduce((sum, b) => sum + recorded.get(b.call.name)!.costMicrocents, 0);
     expect({ outline: cost("grant_outline"), write: cost("grant_write"), budget: cost("grant_budget"), review: cost("grant_review") })
       .toEqual({ outline: 69_364_000, write: 195_276_400, budget: 15_730_000, review: 309_242_800 });
+  });
+
+  it("FW-e fix round 1 (I2): today's check keeps the three sentences the run's check dropped, each naming Kansas against a cited State: KS", () => {
+    const ids = (body: SectionBody | null) => body?.paragraphs.flatMap((p) => p.sentences.map((s) => s.id)) ?? [];
+    for (const d of RUN_DROPPED_NOW_KEPT) {
+      const w = built.find((b) => b.call.name === d.call)!;
+      const s = bodyOf(w.answer as WriteAnswer).body.paragraphs.flatMap((p) => p.sentences).find((x) => x.id === d.sentenceId)!;
+      expect(ids(keptDraft(w.c.input, w.answer as WriteAnswer)), d.call).toContain(d.sentenceId);
+      expect({ kind: s.kind, kansas: s.text.includes("Kansas"), stateKs: refsOf(w.c.input).some((r) => s.cites.includes(r.key) && r.text.includes("State: KS")) }, d.call)
+        .toEqual({ kind: "fact", kansas: true, stateKs: true });
+    }
   });
 });
 
