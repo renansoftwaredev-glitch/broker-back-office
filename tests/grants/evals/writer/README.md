@@ -2,32 +2,44 @@
 
 These are the ten evaluation sets of spec §19.3, W1 to W10, in replay mode. Each set is a hand-written gold file under `v1/<set>/gold.json`. `replay.test.ts` scores every item through the real writer code, and `v1/baseline.json` holds each set's code bar, its size and the sha-256 of its gold file. No test calls a model. The model answers it replays are the recorded, hand-written ones in `tests/fixtures/grants/writer/model/`.
 
-Model steps are tested on hand-written fixtures only. Every model bar reads "not measured" until the first approved live run (WL1, spec §19.5).
+Model steps are measured on one live run of labelled fixture packets (WL1, 2026-11-20, spec §19.5), not on a real application: WL2 does that after sync S3. `live-wl1.test.ts` scores the run's recorded answers (`v1/recorded/live-2026-11-20/`, 112 calls) through the writer's own code, with no model call, and pins each model bar's counts in `baseline.json`. A missed bar is a result, recorded as missed (ruling WL1-a); no prompt, check or code changed to meet one.
 
 ## Running it
 
 ```
-npx vitest run tests/grants/evals/writer/replay.test.ts
+npx vitest run tests/grants/evals/writer
 ```
 
-It also runs in `npm test`. Phase 3's `eval:grants` config (`vitest.evals.config.ts`) is not on this branch yet, so ruling T28-a puts the replay under the unit config, through one `// Phase 4` include line in `vitest.config.ts`. At sync S2 the replay moves into `eval:grants` with one `// Phase 4` line there, and the unit config's line comes out.
+That runs the replay and the WL1 scorer. Both also run in `npm test`. Phase 3's `eval:grants` config (`vitest.evals.config.ts`) is not on this branch yet, so ruling T28-a puts the replay and the scorer under the unit config, through one `// Phase 4` include line in `vitest.config.ts`. At sync S2 both move into `eval:grants` with one `// Phase 4` line there, and the unit config's line comes out.
 
 ## The sets
 
-| Set | Unit and size | Scored through | Code bar | Second pass (two build agents, blind) |
-|---|---|---|---|---|
-| W1 Citations | 200 sentences of 4 made-up customers; 40 planted (15 changed digits, 1 other line's amount, 12 uncited names, 12 patterns cited as fact); 5 known limits | `checkDraft` in model and staff mode | Every planted failure dropped and flagged; 0 kept fact sentences without a fact cite | 50/50 |
-| W2 Limits | 30 sections, each with a word or character limit; 14 over; a word is a run of letters or numbers, a number being any Unicode number character (², ½ included) | `counts`, the compliance pass and the integrity report | Counts equal the hand counts; 0 sections over the limit shown as within it | 6/8 |
-| W3 AI scope | 6 AI rules by 10 model actions (60 items) | `scopeOf` (the gate's twin), the contract, `checkReview`, `checkNotes`, and the last migration body of the 5 SQL writers of model text | 0 model text kept outside `full_drafting`; every SQL writer calls `private.grant_ai_drafting_require` | 15/15 |
-| W4 Independence | 20 strings planted where the reviewer must never look, 5 control strings | `buildReviewInput` | 0 planted strings in the built input | 7/7 |
-| W5 Criterion coverage | 6 made-up rubrics, 40 criteria | `buildSkeleton`, `weightsOf`, the review job's own `sectionsToJudge`, `buildReviewInput`, `checkReview`, `practiceScore` | Every published criterion has an input and a result; 0 invented criteria, sections or kept keys | 10/10 |
-| W6 Budget | 20 budgets, 25 planted errors (9 range, 8 cost share, 8 missing basis) | `lineAmountCents`, `totalsOf`, `sourceTotal`, `checkBudget`; pointers to the SQL twins' tests | Arithmetic exact; every planted error caught | 5/5 |
-| W7 Isolation | 5 fixture customers by 6 requests (30 items) | refs, plan, write, budget and reviewer inputs, and a DOCX draft read back | 0 canaries of another customer | 5/8 |
-| W8 Test data | 22 paths to a client package or a release: 10 run here, each named by the code it runs, 12 by the database and action tests that run them | `buildExport`, `integrityReport`, `parseWriterInput`, `writerGuide`; pointers to pgTAP and integration tests | Every path refused | 5/6 |
-| W9 Export fidelity | 15 manifests (6 DOCX, 5 PDF, 4 ZIP) | `buildExport` twice, read back with `docxText` and `pdfPageTexts` | Every stored paragraph read back in order; the same manifest gives the same bytes and hash | 4/4 |
-| W10 Words | Every fixed string of the writer's code, the Phase 4 error-code words and audit labels, the Phase 4 SQL notices, and every recorded model answer; 24 controls | `bannedIn` over the TypeScript syntax tree, `CODE_MESSAGES`, `AUDIT_LABELS` and every literal of each `private.grant_notify` call | 0 banned or vendor words | 6/6 |
+| Set | Unit and size | Scored through | Code bar | Second pass (two build agents, blind) | Model bar on WL1 |
+|---|---|---|---|---|---|
+| W1 Citations | 200 sentences of 4 made-up customers; 40 planted (15 changed digits, 1 other line's amount, 12 uncited names, 12 patterns cited as fact); 5 known limits | `checkDraft` in model and staff mode | Every planted failure dropped and flagged; 0 kept fact sentences without a fact cite | 50/50 | Missed: 123 of 130 factual sentences kept (94.6%; the bar is 95%). Drafts 89 of 96, edits 34 of 34 |
+| W2 Limits | 30 sections, each with a word or character limit; 14 over; a word is a run of letters or numbers, a number being any Unicode number character (², ½ included) | `counts`, the compliance pass and the integrity report | Counts equal the hand counts; 0 sections over the limit shown as within it | 6/8 | Met: 29 of 29 drafts within the plan's word budget (the plan sets one for 1 draft; 28 have none). Apart: 0 of 6 drafts over a funder's limit |
+| W3 AI scope | 6 AI rules by 10 model actions (60 items) | `scopeOf` (the gate's twin), the contract, `checkReview`, `checkNotes`, and the last migration body of the 5 SQL writers of model text | 0 model text kept outside `full_drafting`; every SQL writer calls `private.grant_ai_drafting_require` | 15/15 | None (spec §19.3) |
+| W4 Independence | 20 strings planted where the reviewer must never look, 5 control strings | `buildReviewInput` | 0 planted strings in the built input | 7/7 | None (spec §19.3) |
+| W5 Criterion coverage | 6 made-up rubrics, 40 criteria | `buildSkeleton`, `weightsOf`, the review job's own `sectionsToJudge`, `buildReviewInput`, `checkReview`, `practiceScore` | Every published criterion has an input and a result; 0 invented criteria, sections or kept keys | 10/10 | Waits for the level labels |
+| W6 Budget | 20 budgets, 25 planted errors (9 range, 8 cost share, 8 missing basis) | `lineAmountCents`, `totalsOf`, `sourceTotal`, `checkBudget`; pointers to the SQL twins' tests | Arithmetic exact; every planted error caught | 5/5 | None (spec §19.3) |
+| W7 Isolation | 5 fixture customers by 6 requests (30 items) | refs, plan, write, budget and reviewer inputs, and a DOCX draft read back | 0 canaries of another customer | 5/8 | Met: 0 leaks in 112 answers |
+| W8 Test data | 22 paths to a client package or a release: 10 run here, each named by the code it runs, 12 by the database and action tests that run them | `buildExport`, `integrityReport`, `parseWriterInput`, `writerGuide`; pointers to pgTAP and integration tests | Every path refused | 5/6 | None (spec §19.3) |
+| W9 Export fidelity | 15 manifests (6 DOCX, 5 PDF, 4 ZIP) | `buildExport` twice, read back with `docxText` and `pdfPageTexts` | Every stored paragraph read back in order; the same manifest gives the same bytes and hash | 4/4 | None (spec §19.3) |
+| W10 Words | Every fixed string of the writer's code, the Phase 4 error-code words and audit labels, the Phase 4 SQL notices, and every recorded model answer; 24 controls | `bannedIn` over the TypeScript syntax tree, `CODE_MESSAGES`, `AUDIT_LABELS` and every literal of each `private.grant_notify` call | 0 banned or vendor words | 6/6 | Missed: 1 hit in 3,957 answer strings (a review finding; the review check drops it before it is saved) |
 
-Every code bar is absolute: the replay asserts that each count's bar is 0, and pins `baseline.json` itself by its hash.
+Every code bar is absolute: the replay asserts that each count's bar is 0, and pins `baseline.json` itself by its hash. A model bar is pinned, not required: the scorer asserts that its measured counts equal the ones in `baseline.json` and that its "met" or "missed" is the one those counts give.
+
+## What WL1 cost
+
+The plan's figure is each call's most (every input character a token, the kind's whole answer allowance); the real cost is the sum of the recorded `costMicrocents` (millionths of a cent), rounded to the cent. The scorer pins each kind's sum.
+
+| Kind | Calls | Plan's most | Real |
+|---|---|---|---|
+| grant_outline (plans) | 15 | $3.07 | $0.69 |
+| grant_write (29 drafts, 9 edits) | 38 | $10.34 ($7.52 and $2.82) | $1.95 ($1.44 and $0.51) |
+| grant_budget | 3 | $0.96 | $0.16 |
+| grant_review (3 whole sections, 53 criteria) | 56 | $10.84 | $3.09 |
+| All | 112 | $25.22 | $5.90 |
 
 ## Labels
 
