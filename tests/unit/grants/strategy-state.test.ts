@@ -21,11 +21,19 @@ describe("openGapIds", () => {
   });
   it("closes a gap fixed by a read document of its kind, and not by an unread or out-of-date one", () => {
     const documents = [
-      { kind: "support_letter", text_status: "read", valid_until: null },
-      { kind: "project_budget", text_status: "read", valid_until: "2026-11-19" }, // past its last day
-      { kind: "project_budget", text_status: "pending", valid_until: null },
+      { kind: "support_letter", text_status: "read", valid_until: null, stored: true },
+      { kind: "project_budget", text_status: "read", valid_until: "2026-11-19", stored: true }, // past its last day
+      { kind: "project_budget", text_status: "pending", valid_until: null, stored: true },
     ];
     expect(openGapIds(gaps, { ...none, documents })).toEqual([1, 3, 4, 5]);
+  });
+  // Task 39 fix round 1 (ruling T39-i): reviewer comments are never read in Phase 3, so a stored one closes its gap; a disposed one does not
+  it("closes a reviewer comments gap with a stored reviewer comments document, though it is never read", () => {
+    const asked = [{ id: 6, neededFactKey: null, neededDocKind: "reviewer_feedback" }];
+    expect(openGapIds(asked, { ...none, documents: [{ kind: "reviewer_feedback", text_status: "pending", valid_until: null, stored: true }] })).toEqual([]);
+    expect(openGapIds(asked, { ...none, documents: [{ kind: "reviewer_feedback", text_status: "pending", valid_until: null, stored: false }] })).toEqual([6]);
+    // every other kind still needs its reading: a stored support letter not read leaves its gap open
+    expect(openGapIds(gaps, { ...none, documents: [{ kind: "support_letter", text_status: "pending", valid_until: null, stored: true }] })).toEqual([1, 2, 3, 4, 5]);
   });
   it("closes a gap the client accepted with a note (evidence:<id>)", () => {
     expect(openGapIds(gaps, { ...none, accepted: new Set(["evidence:3", "objectives"]) })).toEqual([1, 2, 4, 5]);

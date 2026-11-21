@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(57);
+select plan(60);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -122,7 +122,7 @@ select throws_ok($$select * from grant_extraction_open((select f from fx), pg_te
   'the worker''s only way to the file refuses reviewer comments');
 reset role;
 select is((select count(*) from vault_access_log where item_kind = 'document' and item_id = pg_temp.id('R1') and action = 'machine_read'), 0::bigint,
-  'before any key is returned: no machine read is logged');
+  'nothing is logged as a machine read of the reviewer comments');
 set local role service_role;
 select is((select count(*) from grant_extraction_open((select f from fx), pg_temp.id('gB1'))), 1::bigint, 'a business plan still opens for the worker');
 reset role;
@@ -179,6 +179,8 @@ select is(private.grant_consent_in_force(pg_temp.id('gP1'), 'past_application_re
 select is(private.grant_consent_in_force(pg_temp.id('gP1'), 'reviewer_feedback_use'), false, 'for its own purpose only');
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select throws_ok($$select grant_consent_record(pg_temp.c('gP1', '{"signer_name": "Sam Lee"}'))$$, 'GR052', null,
+  'fix round 1 (T39-j): a second live permission for the same document and purpose is refused');
 select lives_ok($$insert into ids select 'cR1', grant_consent_record(pg_temp.c('gR1',
                     jsonb_build_object('purpose', 'reviewer_feedback_use', 'scope', 'this_application', 'application_id', pg_temp.id('Ax'))))$$,
   'reviewer comments take a permission for this application only');
@@ -204,6 +206,10 @@ reset role;
 select is(private.grant_consent_in_force(pg_temp.id('gP1'), 'past_application_reuse'), false, 'a revoked permission is not in force');
 select is((select count(*) from audit_log where action = 'grant_consent.revoke' and object_id = pg_temp.id('cP1')::text), 1::bigint,
   'audited once as grant_consent.revoke');
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select lives_ok($$insert into ids select 'cP2', grant_consent_record(pg_temp.c('gP1'))$$, 'after the revoke, a new permission for it saves');
+reset role;
 
 -- ---------------------------------------------------------------- the table holds the rules for any writer
 
@@ -214,9 +220,9 @@ select throws_ok($$insert into grant_document_consents (client_id, workspace_id,
   '23514', null, 'the table refuses a permission that does not confirm the client was the applicant');
 select throws_ok($$insert into grant_document_consents (client_id, workspace_id, document_id, purpose, scope, signer_name, signer_role, signed_on,
                                                         applicant_not_reviewer, evidence_document_id)
-                   select f, pg_temp.id('Wx'), pg_temp.id('gP1'), 'past_application_reuse', 'future_applications', 'Dana Lee', 'Owner', '2026-11-01', true,
+                   select f, pg_temp.id('Wx'), pg_temp.id('gB1'), 'past_application_reuse', 'future_applications', 'Dana Lee', 'Owner', '2026-11-01', true,
                           pg_temp.id('gY1') from fx$$,
-  '23503', null, 'and a signed form of another workspace');
+  '23503', null, 'and a signed form of another workspace'); -- gB1: no live permission, so the key, not the one-live index, refuses it
 select throws_ok($$insert into grant_document_consents (client_id, workspace_id, document_id, purpose, scope, signer_name, signer_role, signed_on,
                                                         applicant_not_reviewer, evidence_document_id)
                    select f, pg_temp.id('Wx'), pg_temp.id('gP1'), 'past_application_reuse', 'this_application', 'Dana Lee', 'Owner', '2026-11-01', true,
@@ -230,9 +236,14 @@ select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select lives_ok($$insert into ids select 'cL1', grant_consent_record(pg_temp.c('gL1', '{"purpose": "reviewer_feedback_use"}'))$$,
   'the owner records a permission for the linked reviewer comments');
 reset role;
+select throws_ok($$insert into grant_document_consents (client_id, workspace_id, document_id, purpose, scope, signer_name, signer_role, signed_on,
+                                                        applicant_not_reviewer, evidence_document_id)
+                   select f, pg_temp.id('Wx'), pg_temp.id('gL1'), 'reviewer_feedback_use', 'future_applications', 'Dana Lee', 'Owner', '2026-11-01', true,
+                          pg_temp.id('gS1') from fx$$,
+  '23505', null, 'the table itself holds one live permission per document and purpose, whoever writes');
 create temp table seen_x as select count(*)::int as n from grant_document_consents where workspace_id = pg_temp.id('Wx');
 grant select on seen_x to authenticated;
-select is((select n from seen_x), 3, 'Wx holds three permissions');
+select is((select n from seen_x), 4, 'Wx holds four permissions, one of them revoked');
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select is((select count(*)::int from grant_document_consents), (select n from seen_x), 'the assigned staff member reads the workspace''s permissions');

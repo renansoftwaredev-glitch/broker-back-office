@@ -8,14 +8,21 @@ const RANK: readonly Recommendation[] = ["decline", "investigate", "proceed"];
 /**
  * The brief's missing items still open, by claim id: neither accepted by the client with a note (`accepted` holds the step keys of this build's
  * client confirmations, evidence:<claim id>) nor fixed: a usable fact of its key, or a read document of its kind on or before its last day
- * (`today`, "YYYY-MM-DD"). A missing item named in words only is fixed by its acceptance alone.
+ * (`today`, "YYYY-MM-DD"). A missing item named in words only is fixed by its acceptance alone. Task 39 fix round 1 (ruling T39-i):
+ * reviewer comments are never read in Phase 3, so a stored (not disposed) one of them is enough; `stored` is its vault row's status.
  */
 export function openGapIds(
   gaps: readonly { id: number; neededFactKey: string | null; neededDocKind: string | null }[],
-  o: { usableKeys: ReadonlySet<string>; documents: readonly { kind: string; text_status: string; valid_until: string | null }[]; accepted: ReadonlySet<string>; today: string },
+  o: {
+    usableKeys: ReadonlySet<string>;
+    documents: readonly { kind: string; text_status: string; valid_until: string | null; stored: boolean }[];
+    accepted: ReadonlySet<string>;
+    today: string;
+  },
 ): number[] {
+  const present = (d: (typeof o.documents)[number]) => (d.kind === "reviewer_feedback" ? d.stored : d.text_status === "read");
   const fixed = (g: (typeof gaps)[number]) => g.neededFactKey !== null ? o.usableKeys.has(g.neededFactKey)
-    : g.neededDocKind !== null && o.documents.some((d) => d.kind === g.neededDocKind && d.text_status === "read" && (d.valid_until === null || d.valid_until >= o.today));
+    : g.neededDocKind !== null && o.documents.some((d) => d.kind === g.neededDocKind && present(d) && (d.valid_until === null || d.valid_until >= o.today));
   return gaps.filter((g) => !o.accepted.has(`evidence:${g.id}`) && !fixed(g)).map((g) => g.id);
 }
 

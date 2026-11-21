@@ -1182,7 +1182,7 @@ const GUIDE_PROFILE_REVIEWS = "profile_id, inputs_hash, approved_at";
 const GUIDE_REVIEWS = "opportunity_id, content_hash, deadline_at, deadline_tz, outcome";
 const GUIDE_SIGNOFFS = `application_id, ${SIGNOFF_COLUMNS}`;
 const GUIDE_GAPS = "id, brief_id, needed_fact_key, needed_doc_kind";
-const GUIDE_DOCUMENTS = "workspace_id, kind, text_status, valid_until";
+const GUIDE_DOCUMENTS = "workspace_id, kind, text_status, valid_until, vault_documents(status)"; // Task 39 fix round 1: stored or disposed
 const RESEARCH_STATES = ["ready", "building"];
 
 export type GuideRows = {
@@ -1202,7 +1202,7 @@ export type GuideRows = {
   /** missing_evidence claims not removed (narrowed here to the built brief's) */
   gaps: readonly { id: number; brief_id: number; needed_fact_key: string | null; needed_doc_kind: string | null }[];
   facts: readonly (FactRow & { document_id: number | null; quote: string | null })[];
-  documents: readonly { kind: string; text_status: string; valid_until: string | null }[];
+  documents: readonly { kind: string; text_status: string; valid_until: string | null; vault_documents: { status: string } | { status: string }[] | null }[];
 };
 
 /**
@@ -1226,7 +1226,7 @@ export function guideSnapshotOf(clientId: number, r: GuideRows, now: Date): Guid
   const confirmed = new Set(signoffs.filter((s) => s.kind === "client_confirmed").map((s) => s.step_key));
   const points = (built?.professional_points ?? []) as string[];
   const open = openGapIds(r.gaps.filter((g) => g.brief_id === built?.id).map((g) => ({ id: g.id, neededFactKey: g.needed_fact_key, neededDocKind: g.needed_doc_kind })),
-    { usableKeys, documents: r.documents, accepted: confirmed, today });
+    { usableKeys, documents: r.documents.map((d) => ({ ...d, stored: one(d.vault_documents)?.status === "stored" })), accepted: confirmed, today });
   const current = r.profiles.filter((p) => p.status === "ready").sort((a, b) => b.version - a.version || b.id - a.id)[0] ?? null;
   const approved = current !== null && r.profileReviews.some((v) => v.profile_id === current.id && v.approved_at !== null && v.inputs_hash === current.inputs_hash);
   return {

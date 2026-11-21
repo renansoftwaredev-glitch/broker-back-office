@@ -16,7 +16,7 @@ type Choice = { id: number; label: string };
 // the form's own, not the page's primary action (the upload stays that).
 const WORDS: Record<ConsentKind, { why: string; tick: string }> = {
   reviewer_feedback: {
-    why: "Reviewer comments are used only with the client's signed permission, and only for what it covers.",
+    why: "Reviewer comments are kept and not read. Record the client's signed permission now; reading them is not switched on yet.",
     tick: "The client received these comments as the applicant, not as a reviewer.",
   },
   past_application: {
