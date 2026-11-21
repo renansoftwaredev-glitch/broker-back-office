@@ -1,0 +1,16 @@
+{
+  "nsf-rubric-full-1": {"level": "does_not_meet", "reason": "Only a project description, headcount, 20-unit deliverable and amount are stated; the research question, novelty and state of the art are all gaps, so nothing shows advancement of knowledge.", "unsure": false},
+  "nih-review-only-2": {"level": "does_not_meet", "reason": "The section has no methods, controls or feasibility content; its only fact line says the project is described in the client's own words, which the cited summary does not support.", "unsure": false},
+  "cost-share-indirect-3": {"level": "partly", "reason": "It states the $400,000 request, $135,000 cash match and 8.0% negotiated indirect rate, all matching sources, but gives no results, itemized budget or cost per person served to show results justify cost.", "unsure": true},
+  "no-parts-3": {"level": "partly", "reason": "The only delivery evidence is the 2025 pilot in 6 classrooms with 140 students (matches source); team members, roles, qualifications and track record are all gaps.", "unsure": true},
+  "w5-r1-4": {"level": "partly", "reason": "It states one measure, units completing field testing against the target of twenty; performance targets, dates, sites and review cadence are all gaps.", "unsure": false},
+  "w5-r2-2": {"level": "partly", "reason": "Only one broad activity (design, build, field-test toward twenty units) is stated; the activity list, staff, timeline and partners are gaps.", "unsure": false},
+  "w5-r2-6": {"level": "partly", "reason": "It identifies small farms as the people who benefit, but numbers, region, evidence of need and letters are all gaps.", "unsure": false},
+  "w5-r3-3": {"level": "does_not_meet", "reason": "No milestone or date is given; start date, end date and the milestone schedule are all gaps, and the 'dated milestones' sentence is framing only.", "unsure": false},
+  "w5-r3-7": {"level": "partly", "reason": "It names small farms as users and twenty field-tested units as output, but the number of farms reached, expected effects and adoption estimate are gaps.", "unsure": true},
+  "w5-r4-3": {"level": "partly", "reason": "It gives the company, its 14 employees and its sensor business, but no PI, key staff or experience; the 'builds directly on existing work' link is an inference beyond the sources.", "unsure": false},
+  "w5-r5-1": {"level": "partly", "reason": "The main goal (develop the array, deliver twenty field-tested units) is stated clearly, but measurable objectives, targets and due dates are gaps.", "unsure": true},
+  "w5-r5-5": {"level": "does_not_meet", "reason": "What makes the approach new compared with existing soil moisture tools is a gap; nothing in the text states an innovation.", "unsure": false},
+  "w5-r6-2": {"level": "partly", "reason": "It states the project, the twenty-unit outcome and the $275,000 request, but tasks, schedule, staff, budget and test method are all gaps, so soundness cannot be shown.", "unsure": true},
+  "w5-r6-6": {"level": "does_not_meet", "reason": "Only the $275,000 total appears; no budget, cost basis or comparison is given, so nothing shows the cost is fair.", "unsure": true}
+}

@@ -14,26 +14,29 @@ import { checkAnswer } from "@/lib/grants/writer/draft/edits";
 import { bodyOf, type WriteAnswer } from "@/lib/grants/writer/draft/prompts/write";
 import { bannedIn } from "@/lib/grants/writer/draft/words";
 import { buildSkeleton } from "@/lib/grants/writer/plan/skeleton";
-import type { ReviewAnswer } from "@/lib/grants/writer/review/prompt";
+import { REVIEW_LEVELS, type ReviewAnswer } from "@/lib/grants/writer/review/prompt";
 import { type Case, casesOf, draftCalls, keptDraft, type PlannedCall, planCalls, sectionCount, standInOf, textCalls } from "../../../../scripts/grants-writer-eval-live";
 
 const DIR = "tests/grants/evals/writer/v1";
 const RUN = "live-2026-11-20";
 const read = (path: string) => readFileSync(path, "utf8").replace(/\r\n/g, "\n");
 type Recorded = { recorded: string; run: string; call: string; kind: string; costMicrocents: number; answer: unknown };
-type ModelBar = { date: string; run: string; bar: string; counts: Record<string, number>; result: "met" | "missed" };
+type ModelBar = { date: string; run: string; bar: string; counts: Record<string, number>; result: string };
 const recorded = new Map(readdirSync(`${DIR}/recorded/${RUN}`).map((f) => {
   const r = JSON.parse(read(`${DIR}/recorded/${RUN}/${f}`)) as Recorded;
   return [r.call, r] as const;
 }));
 const modelBar = (set: string) => (JSON.parse(read(`${DIR}/baseline.json`)) as { sets: Record<string, { modelBar: ModelBar }> }).sets[set]!.modelBar;
-/** The bar's pinned counts are the measured ones, and its result is the one its counts give. */
-function expectModelBar(set: string, measured: Record<string, number>, met: boolean) {
+// W5's bar, "agreement with the draft labels", has no number in spec §19.3, so its agreement is recorded and never called met or missed
+const NO_NUMBER = "neither met nor missed: spec §19.3 gives this bar no number";
+/** The bar's pinned counts are the measured ones, and its result is the one its counts give (null: a bar with no number). */
+function expectModelBar(set: string, measured: Record<string, number>, met: boolean | null) {
   const b = modelBar(set);
-  console.log(`${set} (${b.bar}): ${JSON.stringify(measured)}, ${met ? "met" : "missed"}`);
+  const result = met === null ? NO_NUMBER : met ? "met" : "missed";
+  console.log(`${set} (${b.bar}): ${JSON.stringify(measured)}, ${result}`);
   expect({ date: b.date, run: b.run }).toEqual({ date: "2026-11-20", run: "WL1 live 2026-11-20" });
   expect(measured).toEqual(b.counts);
-  expect(b.result).toBe(met ? "met" : "missed");
+  expect(b.result).toBe(result);
 }
 
 // The run in its order (runWL1): each case's plans and drafts, then its edits, budget and reviews on the text the check kept of each draft
@@ -129,6 +132,50 @@ describe("W2 model bar: the model's drafts against the plan's word budget, and t
     }
     // a draft with no budget is not over one
     expectModelBar("w2-limits", { drafts: drafts.length, withPlanBudget, overPlanBudget, withFunderLimit, overFunderLimit }, drafts.length - overPlanBudget >= 0.9 * drafts.length);
+  });
+});
+
+describe("W5 model bar: the reviewer's level against the draft labels", () => {
+  it("compares every per-criterion review's level with labeller A's (all 53), and A's with labeller B's (every fourth id)", () => {
+    type Labels = Record<string, { level: string; reason: string; unsure: boolean }>;
+    const labels = (who: string) => JSON.parse(read(`${DIR}/w5-coverage/wl1-labels-${who}.json`)) as Labels;
+    const [a1, a2, b] = [labels("a1"), labels("a2"), labels("b")];
+    const a: Labels = { ...a1, ...a2 }; // labeller A in two halves (ruling WL1-b)
+    // a criterion's id: W5's gold id for its rubrics (w5-r1-1 ...), else the packet's name and the criterion's place in its rubric
+    const reviews = built.filter((x) => x.call.name.includes(".review.c")).map((x) => {
+      const criteria = x.c.input.packet.rubric.published ? x.c.input.packet.rubric.criteria : [];
+      const at = criteria.findIndex((cr) => x.call.name.endsWith(`.review.c${cr.id}`));
+      return { id: `${x.c.name}-${at + 1}`, packet: x.c.name, criterion: criteria[at]!.id, model: (x.answer as ReviewAnswer).level };
+    });
+    expect(Object.keys(a1).filter((id) => id in a2)).toEqual([]);
+    expect(Object.keys(a).sort()).toEqual(reviews.map((r) => r.id).sort());
+    expect(Object.keys(b).filter((id) => !(id in a))).toEqual([]);
+    expect(Object.keys(b).length).toBeGreaterThanOrEqual(Math.ceil(reviews.length / 4));
+    for (const l of [...Object.values(a), ...Object.values(b)]) expect(REVIEW_LEVELS).toContain(l.level);
+
+    // W5's gold holds A's levels: on its items for its rubrics' 40 criteria, in wl1Levels.packetCriteria for the packets' own 13
+    type Row = { id: string; packet: string; criterion: number; level: string | undefined };
+    const g = JSON.parse(read(`${DIR}/w5-coverage/gold.json`)) as {
+      items: { id: string; rubric: string; criterion: number; level?: string }[]; wl1Levels: { method: string; run: string; packetCriteria: Row[] };
+    };
+    expect({ method: g.wl1Levels.method, run: g.wl1Levels.run }).toEqual({ method: "two build agents, blind (labeller A in two halves, ruling WL1-b)", run: "WL1 live 2026-11-20" });
+    const byId = (rows: Row[]) => [...rows].sort((x, y) => x.id.localeCompare(y.id));
+    expect(byId([...g.items.map((i) => ({ id: i.id, packet: `w5-${i.rubric}`, criterion: i.criterion, level: i.level })), ...g.wl1Levels.packetCriteria]))
+      .toEqual(byId(reviews.map((r) => ({ id: r.id, packet: r.packet, criterion: r.criterion, level: a[r.id]!.level }))));
+
+    // the levels in practiceScore's order (no, half and full weight); cannot_judge is off that scale, so it is within one only of itself
+    const SCALE = ["does_not_meet", "partly", "meets"];
+    const near = (x: string, y: string) => x === y || (SCALE.includes(x) && SCALE.includes(y) && Math.abs(SCALE.indexOf(x) - SCALE.indexOf(y)) <= 1);
+    const agree = (pairs: [string, string][]) => ({ exact: pairs.filter(([x, y]) => x === y).length, withinOne: pairs.filter(([x, y]) => near(x, y)).length });
+    const modelToA = agree(reviews.map((r) => [r.model, a[r.id]!.level]));
+    const aToB = agree(Object.entries(b).map(([id, l]) => [a[id]!.level, l.level]));
+    for (const r of reviews) if (r.model !== a[r.id]!.level) console.log(`W5: ${r.id} reviewer ${r.model}, A ${a[r.id]!.level}`);
+    for (const [id, l] of Object.entries(b)) if (l.level !== a[id]!.level) console.log(`W5: ${id} A ${a[id]!.level}, B ${l.level}`);
+    expectModelBar("w5-coverage", {
+      criteria: reviews.length, w5Criteria: g.items.length, packetCriteria: g.wl1Levels.packetCriteria.length,
+      modelToAExact: modelToA.exact, modelToAWithinOne: modelToA.withinOne, labelledByB: Object.keys(b).length, aToBExact: aToB.exact, aToBWithinOne: aToB.withinOne,
+      unsureA: Object.values(a).filter((l) => l.unsure).length, unsureB: Object.values(b).filter((l) => l.unsure).length,
+    }, null);
   });
 });
 

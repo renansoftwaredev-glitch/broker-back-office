@@ -1,6 +1,6 @@
 {
   "version": "v1",
-  "about": "The code bar of each writer evaluation set (spec §19.3), its size, and the sha-256 of its gold file read as LF text. Each code bar is a count the replay may not exceed. Each model bar is measured on one live run of labelled fixture packets (WL1, spec §19.5), not on a real application (WL2 does that after sync S3): live-wl1.test.ts measures it from the recorded answers and pins its counts here, with met or missed as written (ruling WL1-a); W5 waits for its level labels; a set spec §19.3 gives no model bar reads \"none (spec §19.3)\". A changed gold file fails the replay until it is labelled again, reviewed, and its hash here is updated.",
+  "about": "The code bar of each writer evaluation set (spec §19.3), its size, and the sha-256 of its gold file read as LF text. Each code bar is a count the replay may not exceed. Each model bar is measured on one live run of labelled fixture packets (WL1, spec §19.5), not on a real application (WL2 does that after sync S3): live-wl1.test.ts measures it from the recorded answers and pins its counts here, with met or missed as written (ruling WL1-a), or neither for W5, whose bar has no number; a set spec §19.3 gives no model bar reads \"none (spec §19.3)\". A changed gold file fails the replay until it is labelled again, reviewed, and its hash here is updated.",
   "sets": {
     "w1-citations": {
       "codeBar": {
@@ -111,12 +111,29 @@
           "missingProofs": 0
         }
       },
-      "modelBar": "not measured",
+      "modelBar": {
+        "date": "2026-11-20",
+        "run": "WL1 live 2026-11-20",
+        "bar": "Agreement with the draft labels",
+        "counts": {
+          "criteria": 53,
+          "w5Criteria": 40,
+          "packetCriteria": 13,
+          "modelToAExact": 45,
+          "modelToAWithinOne": 53,
+          "labelledByB": 14,
+          "aToBExact": 10,
+          "aToBWithinOne": 14,
+          "unsureA": 16,
+          "unsureB": 6
+        },
+        "result": "neither met nor missed: spec §19.3 gives this bar no number"
+      },
       "size": {
         "rubrics": 6,
         "criteria": 40
       },
-      "goldSha256": "c8bf4da119dedc17fb96a9dc492759f376de8b92f81bf9318b0dca25bf8a08c0"
+      "goldSha256": "6ca6d674dd5df102be5fb9e7802d24bf523903549b1cabd7aea34f65e6f53b25"
     },
     "w6-budget": {
       "codeBar": {
