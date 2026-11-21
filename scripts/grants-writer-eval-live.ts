@@ -67,7 +67,7 @@ const STEPS = ["plan", "draft", "edit", "budget", "review"] as const;
 type Step = (typeof STEPS)[number];
 /** One call as its job makes it; `carries` counts the live drafts its input will hold that the plan's stand-in takes the place of. */
 export type PlannedCall = { name: string; step: Step; kind: Kind; system: string; input: string; schema: z.ZodType; effort: "high" | "medium"; carries: number };
-type Case = { name: string; input: WriterInputV1; drafting: boolean; w5: boolean };
+export type Case = { name: string; input: WriterInputV1; drafting: boolean; w5: boolean };
 
 /** The most one call can cost: the writer jobs' cap check, plus each carried live draft at grant_write's max_tokens. */
 const callMost = (c: PlannedCall) =>
@@ -86,7 +86,7 @@ function caseOf(name: string, raw: unknown, w5: boolean): Case {
   return { name, input: parsed.input, drafting: scopeOf(parsed.input.packet.aiUse.rule) === "full_drafting", w5 };
 }
 
-function casesOf(): Case[] {
+export function casesOf(): Case[] {
   const packets = PACKETS.map((name) => caseOf(name, readJson(`tests/fixtures/grants/writer/packets/${name}.json`), false));
   // each rubric in place of the nsf-rubric-full packet's rubric and instructions, as replay.test.ts's W5 builds it
   const { rubrics } = readJson("tests/grants/evals/writer/v1/w5-coverage/gold.json") as { rubrics: Record<string, W5Rubric> };
@@ -107,7 +107,7 @@ const rowOf = (s: SkeletonSection): SectionRow => ({
 });
 // shortcut: the text staff would write under a review-only rule, and the plan's stand-in for a live draft: W5's replay sentences; a run on
 // staff's own text needs a seeded proposal through the jobs (WL2)
-const standInOf = (input: WriterInputV1): SectionBody => ({ paragraphs: [{ sentences: [
+export const standInOf = (input: WriterInputV1): SectionBody => ({ paragraphs: [{ sentences: [
   { id: 1, text: "This section answers the funder's question.", kind: "framing", cites: [] },
   { id: 2, text: "The project is described in the client's own words.", kind: "fact", cites: input.packet.client.facts.filter((f) => f.fieldKey === "project_summary").map((f) => `fact:${f.id}`) },
 ] }] });
@@ -117,16 +117,16 @@ const EDITS = {
   align_criteria: { system: ALIGN_SYSTEM, schema: alignAnswerSchema },
 } as const;
 
-const planCalls = (c: Case): PlannedCall[] => c.w5 ? [] : buildSkeleton(c.input).sections.map((s, i) => ({
+export const planCalls = (c: Case): PlannedCall[] => c.w5 ? [] : buildSkeleton(c.input).sections.map((s, i) => ({
   name: `${c.name}.plan.s${i + 1}`, step: "plan", kind: "grant_outline", system: PLAN_SYSTEM, input: buildPlanInput(c.input, s), schema: planAnswerSchema, effort: "high", carries: 0,
 }));
-const draftCalls = (c: Case): PlannedCall[] => !c.drafting ? [] : buildSkeleton(c.input).sections.map((s, i) => ({
+export const draftCalls = (c: Case): PlannedCall[] => !c.drafting ? [] : buildSkeleton(c.input).sections.map((s, i) => ({
   name: `${c.name}.draft.s${i + 1}`, step: "draft", kind: "grant_write", system: WRITE_SYSTEM, input: buildWriteInput({ packet: c.input }, rowOf(s), "draft", null),
   schema: writeAnswerSchema, effort: "high", carries: 0,
 }));
 
 /** The calls that read text: the edits and the budget (drafting rules, fixture packets only) and the reviews, on `texts` (null: no text). */
-function textCalls(c: Case, texts: (SectionBody | null)[], standIn: boolean): PlannedCall[] {
+export function textCalls(c: Case, texts: (SectionBody | null)[], standIn: boolean): PlannedCall[] {
   const sk = buildSkeleton(c.input).sections;
   const p = c.input.packet;
   const live = standIn && c.drafting ? 1 : 0; // a stand-in for a live draft carries that draft's most
@@ -173,7 +173,7 @@ function textCalls(c: Case, texts: (SectionBody | null)[], standIn: boolean): Pl
   return out;
 }
 
-const sectionCount = (c: Case) => buildSkeleton(c.input).sections.length;
+export const sectionCount = (c: Case) => buildSkeleton(c.input).sections.length;
 /** WL1's calls, the most a run makes: every draft kept, so the calls that read text read a stand-in for it. */
 export const plannedCalls = (): PlannedCall[] =>
   casesOf().flatMap((c) => [...planCalls(c), ...draftCalls(c), ...textCalls(c, Array<SectionBody>(sectionCount(c)).fill(standInOf(c.input)), true)]);
@@ -201,7 +201,7 @@ export type Deps = { env: { GRANT_EVAL_LIVE?: string }; call: Call; out: string;
 class Stopped extends Error {}
 
 /** A draft as write-section.ts keeps it: the model check's kept sentences, or no text when none is left. */
-function keptDraft(input: WriterInputV1, answer: WriteAnswer): SectionBody | null {
+export function keptDraft(input: WriterInputV1, answer: WriteAnswer): SectionBody | null {
   const { kept } = checkAnswer(bodyOf(answer).body, null, refsOf(input), { names: namesOf(input), ...budgetCheckOf([]), maxQuoteWords: quoteLimitsOf(input) });
   return kept.paragraphs.length > 0 ? kept : null;
 }

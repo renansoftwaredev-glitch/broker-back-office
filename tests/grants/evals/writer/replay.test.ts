@@ -46,11 +46,13 @@ const DIR = "tests/grants/evals/writer/v1";
 const SETS = ["w1-citations", "w2-limits", "w3-scope", "w4-independence", "w5-coverage", "w6-budget", "w7-isolation", "w8-test-data", "w9-export", "w10-words"] as const;
 type SetName = (typeof SETS)[number];
 const REVIEW_STATUS = "draft, pending review by a grant professional";
-const BASELINE_SHA256 = "ebe5a3f59a3d2a8004976f23aa95f36207433f6e2c84202afb366fd2fb3905b6"; // sha-256 of v1/baseline.json read as LF text
+const BASELINE_SHA256 = "a7f17ffbd074af82f7457a0009d528fc55511330aef055eb2eebfe679938916f"; // sha-256 of v1/baseline.json read as LF text
+// task WL1-score: the sets spec §19.3 gives no model bar; the others are measured on WL1 by live-wl1.test.ts (W5 once its labels exist)
+const NO_MODEL_BAR: readonly SetName[] = ["w3-scope", "w4-independence", "w6-budget", "w8-test-data", "w9-export"];
 
 type Item = { id: string; label: unknown; knownLimit?: { ledger: string; why: string; observed: unknown } };
 type Gold<I extends Item> = { review_status: string; drafted_by: string[]; items: I[]; secondPass: { method: string; items: { id: string; label: unknown }[]; agreement: { agreed: number; of: number } } };
-type Baseline = { sets: Record<SetName, { codeBar: { words: string; max: Record<string, number> }; modelBar: string; size: Record<string, number>; goldSha256: string }> };
+type Baseline = { sets: Record<SetName, { codeBar: { words: string; max: Record<string, number> }; modelBar: unknown; size: Record<string, number>; goldSha256: string }> };
 type Proof = { file: string; contains: string };
 
 const read = (path: string) => readFileSync(path, "utf8").replace(/\r\n/g, "\n"); // a Windows checkout writes CRLF; the hash is of the LF text
@@ -77,11 +79,12 @@ function expectBar(set: SetName, metrics: Record<string, number>, size: Record<s
 }
 
 describe("the gold files", () => {
-  it("baseline.json holds the ten sets, each with a code bar and the model bar not measured", () => {
+  it("baseline.json holds the ten sets, each with a code bar, and a model bar measured on WL1, not measured yet (W5) or none", () => {
     const b = baseline();
     expect(Object.keys(b.sets)).toEqual([...SETS]);
     for (const set of SETS) {
-      expect(b.sets[set].modelBar, set).toBe("not measured");
+      expect(b.sets[set].modelBar, set).toEqual(NO_MODEL_BAR.includes(set) ? "none (spec §19.3)" : set === "w5-coverage" ? "not measured"
+        : expect.objectContaining({ run: "WL1 live 2026-11-20", result: expect.stringMatching(/^(?:met|missed)$/) }));
       expect(b.sets[set].codeBar.words.length, set).toBeGreaterThan(0);
       // fix round 1 (M6): spec §19.3's code bars are absolute (every planted failure caught, 0 of everything else), so no count may exceed 0
       expect(Object.entries(b.sets[set].codeBar.max).filter(([, max]) => max !== 0), set).toEqual([]);

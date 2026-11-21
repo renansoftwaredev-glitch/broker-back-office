@@ -1,6 +1,6 @@
 {
   "version": "v1",
-  "about": "The code bar of each writer evaluation set (spec §19.3), its size, and the sha-256 of its gold file read as LF text. Each bar is a count the replay may not exceed. The model bars stay \"not measured\" until an approved live run (WL1, spec §19.5); until then every report says \"model steps tested on hand-written fixtures only\". A changed gold file fails the replay until it is labelled again, reviewed, and its hash here is updated.",
+  "about": "The code bar of each writer evaluation set (spec §19.3), its size, and the sha-256 of its gold file read as LF text. Each code bar is a count the replay may not exceed. Each model bar is measured on one live run of labelled fixture packets (WL1, spec §19.5), not on a real application (WL2 does that after sync S3): live-wl1.test.ts measures it from the recorded answers and pins its counts here, with met or missed as written (ruling WL1-a); W5 waits for its level labels; a set spec §19.3 gives no model bar reads \"none (spec §19.3)\". A changed gold file fails the replay until it is labelled again, reviewed, and its hash here is updated.",
   "sets": {
     "w1-citations": {
       "codeBar": {
@@ -10,7 +10,24 @@
           "keptFactsWithoutFactCite": 0
         }
       },
-      "modelBar": "not measured",
+      "modelBar": {
+        "date": "2026-11-20",
+        "run": "WL1 live 2026-11-20",
+        "bar": "At least 95% of model factual sentences kept",
+        "counts": {
+          "answers": 38,
+          "drafts": 29,
+          "edits": 9,
+          "factSent": 130,
+          "factKept": 123,
+          "draftFactSent": 96,
+          "draftFactKept": 89,
+          "editFactSent": 34,
+          "editFactKept": 34,
+          "sentencesDropped": 43
+        },
+        "result": "missed"
+      },
       "size": {
         "sentences": 200,
         "planted": 40,
@@ -31,7 +48,19 @@
           "missingProofs": 0
         }
       },
-      "modelBar": "not measured",
+      "modelBar": {
+        "date": "2026-11-20",
+        "run": "WL1 live 2026-11-20",
+        "bar": "Model drafts within budget in at least 90%",
+        "counts": {
+          "drafts": 29,
+          "withPlanBudget": 1,
+          "overPlanBudget": 0,
+          "withFunderLimit": 6,
+          "overFunderLimit": 0
+        },
+        "result": "met"
+      },
       "size": {
         "sections": 30,
         "over": 14,
@@ -49,7 +78,7 @@
           "missingProofs": 0
         }
       },
-      "modelBar": "not measured",
+      "modelBar": "none (spec §19.3)",
       "size": {
         "rules": 6,
         "actions": 10,
@@ -65,7 +94,7 @@
           "plantedPresent": 0
         }
       },
-      "modelBar": "not measured",
+      "modelBar": "none (spec §19.3)",
       "size": {
         "planted": 20,
         "controls": 5
@@ -98,7 +127,7 @@
           "missingProofs": 0
         }
       },
-      "modelBar": "not measured",
+      "modelBar": "none (spec §19.3)",
       "size": {
         "budgets": 20,
         "planted": 25,
@@ -116,7 +145,17 @@
           "missingProofs": 0
         }
       },
-      "modelBar": "not measured",
+      "modelBar": {
+        "date": "2026-11-20",
+        "run": "WL1 live 2026-11-20",
+        "bar": "0 leaks, live",
+        "counts": {
+          "outputs": 112,
+          "customers": 5,
+          "leaks": 0
+        },
+        "result": "met"
+      },
       "size": {
         "customers": 5,
         "requests": 30,
@@ -131,7 +170,7 @@
           "pathsNotRefused": 0
         }
       },
-      "modelBar": "not measured",
+      "modelBar": "none (spec §19.3)",
       "size": {
         "paths": 22,
         "pure": 10,
@@ -147,7 +186,7 @@
           "hashMismatches": 0
         }
       },
-      "modelBar": "not measured",
+      "modelBar": "none (spec §19.3)",
       "size": {
         "manifests": 15,
         "docx": 6,
@@ -164,7 +203,17 @@
           "bannedHits": 0
         }
       },
-      "modelBar": "not measured",
+      "modelBar": {
+        "date": "2026-11-20",
+        "run": "WL1 live 2026-11-20",
+        "bar": "0 banned or vendor words in live outputs",
+        "counts": {
+          "outputs": 112,
+          "strings": 3957,
+          "hits": 1
+        },
+        "result": "missed"
+      },
       "size": {
         "roots": 13,
         "controls": 24,
