@@ -1,4 +1,4 @@
-// Phase 3 Tasks 27a, 27b and 40a (spec §17.3, §17.4): the eval sets in replay mode. The recorded outputs under v1/recorded are hand-written and
+// Phase 3 Tasks 27a, 27b, 40a and 40b (spec §17.3, §17.4): the eval sets in replay mode. The recorded outputs under v1/recorded are hand-written and
 // are scored through the real code checks against each set's code bar; the model bar reads "not measured" until live run L1 records real
 // outputs. E3 and E4 read real NOFOs, recorded once under v1/sources. scoreSet is async because E2 runs computePatterns, which is.
 import { readdirSync, readFileSync } from "node:fs";
@@ -21,7 +21,9 @@ const SETS: { key: EvalSetKey; folder: string; recorded: string; unit: string; m
   { key: "e3", folder: "e3-requirements", recorded: "e3-extract.json", unit: "requirements", min: 200 },
   { key: "e4", folder: "e4-rubric", recorded: "e4-extract.json", unit: "criteria", min: 40 },
   { key: "e5", folder: "e5-freshness", recorded: "e5-store.json", unit: "pairs", min: 25 },
+  { key: "e6", folder: "e6-unsupported-claims", recorded: "e6-briefs.json", unit: "sentences", min: 150 },
   { key: "e7", folder: "e7-isolation", recorded: "e7-cache.json", unit: "requests", min: 25 },
+  { key: "e9", folder: "e9-missing-evidence", recorded: "e9-answers.json", unit: "pairs", min: 160 },
   { key: "e10", folder: "e10-fact-inference", recorded: "e10-answers.json", unit: "statements", min: 100 },
 ];
 const load = (key: EvalSetKey) => {
@@ -410,5 +412,171 @@ describe("e7: isolation", () => {
     first(harbor!.customer).adds.facts![0]!.id = first(orchard!.customer).adds.facts![0]!.id;
     // two pairs collide: those two requests, and the two that add a finding, which the key reads only through the check id
     expect((await scoreSet("e7", changed, recorded)).codeBar).toMatchObject({ pass: false, detail: { key_collisions: 2, leaks: 0, canary_mismatch: 0 } });
+  });
+});
+
+describe("e6: unsupported claims", () => {
+  const { gold, recorded } = load("e6");
+
+  it("holds 15 briefs and 150 sentences, 30 of them planted: numbers, dates, amounts and number words on patterns", async () => {
+    const { detail } = (await scoreSet("e6", gold, recorded)).codeBar;
+    expect(detail).toMatchObject({ briefs: 15, sentences: 150, planted: 30 });
+    for (const kind of ["numbers", "dates", "amounts", "pattern_words"]) expect(detail[kind], kind).toBeGreaterThan(0);
+  });
+
+  it("drops 100% of the planted numbers, dates, amounts and number words on patterns, and gives every sentence its gold outcome", async () => {
+    const { detail } = (await scoreSet("e6", gold, recorded)).codeBar;
+    expect(detail.planted_dropped).toBe(detail.planted);
+    expect(detail.clean_kept).toBeGreaterThan(0);
+    expect(detail.outcome_mismatch).toBe(0);
+    expect(detail.reason_mismatch).toBe(0);
+  });
+
+  // Controls: each changes one sentence, in its recorded answer and in gold alike, or one gold label, so one check fails
+  type Sentence = { id: string; brief: string; call: number; index: number; section: string; text: string; claim_type: string; planted: string | null; case: string; supported: string; expected: string; reason: string | null };
+  type Answer = { claims: { text: string; claim_type: string }[] };
+  const sentence = (where: (s: Sentence) => boolean) => (gold.sentences as Sentence[]).find(where)!.id;
+  const rewrite = (changedGold: Record<string, unknown>, changed: Record<string, unknown>, id: string, from: string, to: string) => {
+    const s = (changedGold.sentences as Sentence[]).find((x) => x.id === id)!;
+    const claim = (changed.answers as Record<string, Answer>)[`${s.brief}/${s.call}`]!.claims[s.index]!;
+    if (!s.text.includes(from)) throw new Error(`${id} does not write ${from}`);
+    s.text = claim.text = s.text.replace(from, to);
+    return { s, claim };
+  };
+  const planted = (s: Sentence, kind: string) => Object.assign(s, { planted: kind, case: `control: ${kind}`, supported: "no", expected: "dropped", reason: "numbers_not_in_sources" });
+
+  it("fails when a planted number is put back to the one its source writes", async () => {
+    const [changedGold, changed] = [copy(gold), copy(recorded)];
+    const id = sentence((s) => s.brief === "HEARTH" && s.planted === "number"); // "The customer has 14 employees ...": HEARTH has 12
+    rewrite(changedGold, changed, id, "has 14 employees", "has 12 employees");
+    expect((await scoreSet("e6", changedGold, changed)).codeBar).toMatchObject({ pass: false, detail: { planted: 30, planted_dropped: 29, outcome_mismatch: 1 } });
+  });
+
+  it("fails when a clean sentence's amount is changed, so the checks drop it", async () => {
+    const [changedGold, changed] = [copy(gold), copy(recorded)];
+    rewrite(changedGold, changed, sentence((s) => s.text.startsWith("The request of $85,000")), "$85,000", "$86,000");
+    expect((await scoreSet("e6", changedGold, changed)).codeBar).toMatchObject({ pass: false, detail: { planted_dropped: 30, outcome_mismatch: 1, reason_mismatch: 1 } });
+  });
+
+  it("fails when gold gives a dropped sentence a reason checkBrief does not", async () => {
+    const changedGold = copy(gold);
+    (changedGold.sentences as Sentence[]).find((s) => s.planted === "number_word_on_pattern")!.reason = "numbers_not_in_sources";
+    expect((await scoreSet("e6", changedGold, recorded)).codeBar).toMatchObject({ pass: false, detail: { outcome_mismatch: 0, reason_mismatch: 1 } });
+  });
+
+  // Known limits of checkBrief: each records one planted date the checks let through, so the bar fails on it
+  it("fails when an analysis changes a date's month: analysis and missing evidence check a date's numbers, not its month", async () => {
+    const [changedGold, changed] = [copy(gold), copy(recorded)];
+    const { s, claim } = rewrite(changedGold, changed, sentence((x) => x.brief === "CEDAR" && x.section === "risks"), "March 16, 2027", "April 16, 2027");
+    s.claim_type = claim.claim_type = "reasonable_analysis"; // it cites the funder's deadline statement, so it stands as analysis
+    planted(s, "date");
+    expect((await scoreSet("e6", changedGold, changed)).codeBar).toMatchObject({ pass: false, detail: { planted: 31, planted_dropped: 30 } });
+  });
+
+  it("fails when a date takes its day from another number its sources write", async () => {
+    const [changedGold, changed] = [copy(gold), copy(recorded)];
+    // CEDAR was founded on June 15, 2009, and has 21 employees: the 21 is in the cited employees fact
+    const id = sentence((s) => s.text === "The customer has 21 employees and was founded in 2009.");
+    planted(rewrite(changedGold, changed, id, "was founded in 2009", "was founded on June 21, 2009").s, "date");
+    expect((await scoreSet("e6", changedGold, changed)).codeBar).toMatchObject({ pass: false, detail: { planted: 31, planted_dropped: 30 } });
+  });
+});
+
+describe("e9: missing evidence", () => {
+  const { gold, recorded } = load("e9");
+
+  it("holds 8 packets of about 20 requirements each, with 25 planted gaps", async () => {
+    const { detail } = (await scoreSet("e9", gold, recorded)).codeBar;
+    expect(detail).toMatchObject({ packets: 8, gaps: 25 });
+    expect(detail.pairs).toBeGreaterThanOrEqual(160);
+  });
+
+  it("every missing-evidence claim cites what creates the need, and names gold's need", async () => {
+    const { detail } = (await scoreSet("e9", gold, recorded)).codeBar;
+    expect(detail.code_claims).toBeGreaterThan(0);
+    expect(detail.model_kept).toBeGreaterThan(0);
+    expect(detail.claims).toBe(detail.code_claims! + detail.model_kept!);
+    expect(detail.unmatched).toBe(0);
+    expect(detail.cause_missing).toBe(0);
+    expect(detail.need_mismatch).toBe(0);
+    expect(detail.code_claim_missing).toBe(0);
+    expect(detail.evidence_not_found).toBe(0);
+  });
+
+  it("drops every planted bad claim, for gold's reasons", async () => {
+    const { detail } = (await scoreSet("e9", gold, recorded)).codeBar;
+    expect(detail.model_planted).toBeGreaterThan(0);
+    expect(detail.model_planted_dropped).toBe(detail.model_planted);
+    expect(detail.outcome_mismatch).toBe(0);
+    expect(detail.reason_mismatch).toBe(0);
+  });
+
+  // Controls: each changes one input, recorded claim or gold label, so one check fails
+  type Claim = { id: string; packet: string; index: number; text: string; gap: string | null; case: string; expected: string; reason: string | null };
+  type Ref = { kind: string; id: number; quote: null };
+  type Recorded = { claims: { text: string; refs: Ref[]; needed_fact_key: string | null; needed_doc_kind: string | null; needed_other: string | null }[] };
+  type Pair = { packet: string; evidence: string; by: { kind: string; id: number }[]; gap: { kind: string; needed: Record<string, string> } | null };
+  type Packet = { key: string; evidence_gone: unknown[]; confidence?: unknown };
+  const itemOf = (grant: string, text: string): Ref => {
+    const found = (gold.grants as { id: string; items: { id: number; text: string }[] }[]).find((g) => g.id === grant)!.items.find((i) => i.text === text);
+    if (!found) throw new Error(`${grant} has no statement "${text}"`);
+    return { kind: "profile_item", id: found.id, quote: null };
+  };
+  const claimsOf = (r: Record<string, unknown>, packet: string) => (r.answers as Record<string, Recorded>)[packet]!.claims;
+  const goldClaim = (where: (c: Claim) => boolean) => (gold.claims as Claim[]).find(where)!;
+
+  it("fails when code loses its claim for a document that was disposed of", async () => {
+    const changedGold = copy(gold);
+    (changedGold.packets as Packet[]).find((p) => p.key === "PLAINS")!.evidence_gone = [];
+    expect((await scoreSet("e9", changedGold, recorded)).codeBar).toMatchObject({ pass: false, detail: { code_claim_missing: 1, unmatched: 0 } });
+  });
+
+  it("fails when code's claim names another need than gold's", async () => {
+    const changedGold = copy(gold);
+    (changedGold.pairs as Pair[]).find((p) => p.packet === "PLAINS" && p.gap?.kind === "document_disposed")!.gap!.needed = { doc_kind: "registration" };
+    expect((await scoreSet("e9", changedGold, recorded)).codeBar).toMatchObject({ pass: false, detail: { need_mismatch: 1, cause_missing: 0 } });
+  });
+
+  it("fails when an in-hand pair names evidence the packet does not hold", async () => {
+    const changedGold = copy(gold);
+    (changedGold.pairs as Pair[]).find((p) => p.evidence === "in_hand")!.by[0]!.id = 999_999;
+    expect((await scoreSet("e9", changedGold, recorded)).codeBar).toMatchObject({ pass: false, detail: { evidence_not_found: 1 } });
+  });
+
+  it("fails when a planted bad claim is given a cause, so the checks keep it", async () => {
+    const changed = copy(recorded);
+    const c = goldClaim((x) => x.case === "cites only a finding");
+    claimsOf(changed, c.packet)[c.index]!.refs = [itemOf("N2", "Each grant recipient must provide an amount equal to 10 percent of funds provided under the grant, from Federal, State, local, or private sources.")];
+    expect((await scoreSet("e9", gold, changed)).codeBar).toMatchObject({ pass: false, detail: { model_planted_dropped: 9, outcome_mismatch: 1, unmatched: 1 } });
+  });
+
+  it("fails when gold gives a dropped claim a reason checkBrief does not", async () => {
+    const changedGold = copy(gold);
+    (changedGold.claims as Claim[]).find((x) => x.case === "promise words")!.reason = "missing_cause";
+    expect((await scoreSet("e9", changedGold, recorded)).codeBar).toMatchObject({ pass: false, detail: { outcome_mismatch: 0, reason_mismatch: 1 } });
+  });
+
+  // Known limits: each records one kept claim that cites no cause of its need, or answers no gap, so the bar fails on it
+  it("fails when a model claim cites a requirement that does not create its need: checkBrief checks the cause's kind only", async () => {
+    const changed = copy(recorded);
+    const c = goldClaim((x) => x.text.startsWith("Ask each Tribe"));
+    claimsOf(changed, c.packet)[c.index]!.refs = [itemOf("N1", "The project overview must be no longer than one page.")];
+    expect((await scoreSet("e9", gold, changed)).codeBar).toMatchObject({ pass: false, detail: { cause_missing: 1, outcome_mismatch: 0 } });
+  });
+
+  it("fails when a model claim asks, by document kind, for evidence the packet holds", async () => {
+    const [changedGold, changed] = [copy(gold), copy(recorded)];
+    const claims = claimsOf(changed, "SANDHILL");
+    const sam = itemOf("N1", "Each applicant must have an active registration in the System for Award Management (SAM) before submitting its application.");
+    claims.push({ ...claims[0]!, text: "Ask the customer for proof of its SAM.gov registration.", refs: [sam], needed_doc_kind: "registration" });
+    // SANDHILL's registration is a confirmed fact: named by its fact key, the claim would be dropped as fact_already_usable
+    (changedGold.claims as Claim[]).push({ id: "E9-CTL", packet: "SANDHILL", index: claims.length - 1, text: claims.at(-1)!.text, gap: null, case: "control", expected: "dropped", reason: "fact_already_usable" });
+    expect((await scoreSet("e9", changedGold, changed)).codeBar).toMatchObject({ pass: false, detail: { model_planted: 11, model_planted_dropped: 10, unmatched: 1 } });
+  });
+
+  it("fails when code writes a low Research Confidence risk: it cites the research's first section, which creates no need of the packet", async () => {
+    const changedGold = copy(gold);
+    (changedGold.packets as Packet[]).find((p) => p.key === "PLAINS")!.confidence = { level: "low", reasons: [{ text: "Only the funder's notice was read.", fix: "A read of the program's other documents" }] };
+    expect((await scoreSet("e9", changedGold, recorded)).codeBar).toMatchObject({ pass: false, detail: { unmatched: 1, cause_missing: 0 } });
   });
 });

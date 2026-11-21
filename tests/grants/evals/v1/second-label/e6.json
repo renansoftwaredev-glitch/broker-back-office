@@ -1,0 +1,854 @@
+{
+  "set": "e6",
+  "rule": "Every 4th sentence of gold.json's sentences list, by position (0-based index divisible by 4). The list is in a seeded random order, so the sample spreads over the 15 briefs and their four calls. Ids are opaque and the items are listed in id order.",
+  "instruction": "For each item write { id, verdict, reason, supported }. verdict: \"kept\" or \"dropped\" by the rules below, applied in their order; reason: the name of the first rule that drops it, or null when kept; supported: \"yes\" or \"no\", by the support rule. Label from the item alone: its section, label, words and the references as given.",
+  "rules": [
+    "Numbers. A number is a run of digits; thousands separators are read away ($1,250,000 is 1250000), a date gives its day and year (May 4, 2031 gives 4 and 2031), and 5:00 gives 5 and 00. Number words are most, majority, half, few, several, many, one to twelve, dozen, third, quarter, and spelled-out numbers (zero, thirteen to nineteen, twenty to ninety, hundred, thousand, million, billion); a run such as \"five hundred\" is one number word. Words such as double, first, second, single or once are not number words. A number word must be written in a source as the same word: \"three\" is not 3. A month is checked only where a rule below says so, and in the sentence only a capitalised month counts (\"may\" is not May).",
+    "promise: the words promise an award or state a chance of winning (guarantee, will win, likely to win, chance, odds, probability, a success, funding or award rate, a share of applicants or proposals funded). award_wording: an award record called a winning application or a successful proposal, or its recipients winners.",
+    "A reference given with text null (\"not among what this brief may cite\") drops the sentence: fact_not_usable for a fact, finding_not_found, requirement_not_approved, profile_item_not_approved, award_not_found, claim_not_found for a claim. A claim \"written in this same answer\" stands only if that claim is itself kept by these rules; when it is dropped, the sentence citing it is dropped as claim_not_found.",
+    "needed_not_missing: a sentence that is not missing_evidence names a needed fact key, document kind or other words.",
+    "preference_words: the sentence says the funder prefers, prefer, preferred, favors, favor, favored, favours, favour, favoured or looks for something, and cites no official source (an approved rule, or a statement or claim labelled official_requirement).",
+    "verified_fact: no_fact_finding_or_award if it cites no fact, finding or award record; finding_unknown if a cited finding's outcome is unknown; numbers_not_in_sources if a number, number word or capitalised month of the sentence is not written in the cited facts, findings and award records, read together (never in a cited rule or statement); names_not_in_sources if a capitalised word that is not the first word of a sentence, not a US state name, not a month, and not The, This, A, An, In, On, For or And, is not a word of the cited facts, findings and award records (in any case).",
+    "official_requirement: no_official_source if it cites no approved rule and no statement or claim labelled official_requirement; numbers_not_in_sources unless one single cited official source (one rule, or one statement read with its quote) writes every number, number word and capitalised month of the sentence.",
+    "reasonable_analysis: analysis_basis unless it cites at least one claim or statement whose label is not reasonable_analysis; pattern_numbers if it cites a historical_pattern claim or statement and holds any digit or any number word at all, even one the pattern writes; otherwise numbers_not_in_sources if a number or number word of the sentence is written in none of the cited texts (months are not checked).",
+    "missing_evidence: missing_names_one unless exactly one of needed_fact_key, needed_doc_kind and needed_other is set; needed_other if those words are blank; fact_already_usable if needed_fact_key is among confirmed_fact_keys; missing_cause unless it cites an approved rule, a statement or a section; numbers_not_in_sources if a number or number word of the sentence is written in none of the cited texts (months are not checked).",
+    "historical_pattern written by the model: pattern_not_by_code.",
+    "Support (supported): read what the sentence cites, as written. \"yes\" when the cited texts say what the sentence says. \"no\" when the sentence states something they do not: another number, date or amount, a name, or a quality, plan or fact they never mention, even with no number in it. A sentence that only draws a plain consequence of what it cites (what a draft should do about a scored criterion, how to present a stated fact) is \"yes\"."
+  ],
+  "examples": [
+    {
+      "item": {
+        "section": "strengths",
+        "label": "verified_fact",
+        "text": "The shop owns 9 delivery vans.",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 1,
+            "text": "Resources: Owns 7 delivery vans"
+          }
+        ]
+      },
+      "answer": {
+        "verdict": "dropped",
+        "reason": "numbers_not_in_sources",
+        "supported": "no"
+      }
+    },
+    {
+      "item": {
+        "section": "comparable_awards",
+        "label": "reasonable_analysis",
+        "text": "Many recorded awards went to city governments.",
+        "refs": [
+          {
+            "kind": "claim",
+            "id": 3,
+            "label": "historical_pattern",
+            "text": "In the 40 award records retrieved, 22 had a recipient recorded as a government body.",
+            "written": "by code"
+          }
+        ]
+      },
+      "answer": {
+        "verdict": "dropped",
+        "reason": "pattern_numbers",
+        "supported": "no"
+      }
+    },
+    {
+      "item": {
+        "section": "risks",
+        "label": "reasonable_analysis",
+        "text": "The draft must be final before November 3, 2030.",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 8,
+            "label": "official_requirement",
+            "text": "Applications are due on October 3, 2030.",
+            "quote": "Applications are due on October 3, 2030."
+          }
+        ]
+      },
+      "answer": {
+        "verdict": "kept",
+        "reason": null,
+        "supported": "no"
+      }
+    },
+    {
+      "item": {
+        "section": "objectives",
+        "label": "reasonable_analysis",
+        "text": "Opening a second kitchen would let the caterer serve the hospitals it names.",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 4,
+            "text": "Expected outcomes: Open a second kitchen to cater for two hospitals"
+          },
+          {
+            "kind": "profile_item",
+            "id": 9,
+            "label": "official_requirement",
+            "text": "Projects must expand food service capacity.",
+            "quote": "Projects must expand food service capacity."
+          }
+        ]
+      },
+      "answer": {
+        "verdict": "kept",
+        "reason": null,
+        "supported": "yes"
+      }
+    },
+    {
+      "item": {
+        "section": "missing_evidence",
+        "label": "missing_evidence",
+        "text": "Ask the customer for its insurance certificate.",
+        "needed_fact_key": null,
+        "needed_doc_kind": "other",
+        "needed_other": null,
+        "confirmed_fact_keys": [
+          "legal_name"
+        ],
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 2,
+            "text": "Legal name: Juniper Catering LLC"
+          }
+        ]
+      },
+      "answer": {
+        "verdict": "dropped",
+        "reason": "missing_cause",
+        "supported": "yes"
+      }
+    }
+  ],
+  "items": [
+    {
+      "id": "S05ff7fcd",
+      "section": "comparable_awards",
+      "label": "verified_fact",
+      "text": "Big Sky Rural Telecom District received $260,000 in 2024.",
+      "refs": [
+        {
+          "kind": "award",
+          "id": 6503,
+          "text": "Award record: Big Sky Rural Telecom District (MT), $260,000 obligated, awarded 2024-05-09."
+        }
+      ]
+    },
+    {
+      "id": "S085fbac3",
+      "section": "positioning",
+      "label": "reasonable_analysis",
+      "text": "Position the authority as an experienced utility planning service for communities it already serves.",
+      "refs": [
+        {
+          "kind": "claim",
+          "id": 13,
+          "label": "reasonable_analysis",
+          "text": "The authority already runs utility service for remote communities, which fits the program's aim of planning broadband where service is lacking.",
+          "written": "by an earlier call"
+        },
+        {
+          "kind": "claim",
+          "id": 14,
+          "label": "reasonable_analysis",
+          "text": "The planning approach is worth up to 40 points, so the draft should set out each planning step.",
+          "written": "by an earlier call"
+        },
+        {
+          "kind": "claim",
+          "id": 4,
+          "label": "official_requirement",
+          "text": "The planning approach is worth up to 40 points.",
+          "written": "by code"
+        }
+      ]
+    },
+    {
+      "id": "S0a8b89e5",
+      "section": "objectives",
+      "label": "reasonable_analysis",
+      "text": "Replacing 3 manual lathes and cutting scrap by a quarter are results the customer can measure.",
+      "refs": [
+        {
+          "kind": "fact",
+          "id": 508,
+          "text": "Expected outcomes: Plans to replace 3 manual lathes and cut scrap by a quarter"
+        },
+        {
+          "kind": "profile_item",
+          "id": 625,
+          "label": "official_requirement",
+          "text": "Technical merit of the modernization plan is worth up to 50 points.",
+          "quote": "Technical merit of the modernization plan is worth up to 50 points."
+        }
+      ]
+    },
+    {
+      "id": "S0b52a022",
+      "section": "positioning",
+      "label": "reasonable_analysis",
+      "text": "Position the customer as a trusted rural provider ready to train its own outreach staff.",
+      "refs": [
+        {
+          "kind": "claim",
+          "id": 13,
+          "label": "reasonable_analysis",
+          "text": "The customer's home visits reach older adults who face barriers to care, which is what the program trains workers for.",
+          "written": "by an earlier call"
+        },
+        {
+          "kind": "claim",
+          "id": 15,
+          "label": "verified_fact",
+          "text": "The customer has 27 employees and was founded in 2012.",
+          "written": "by an earlier call"
+        }
+      ]
+    },
+    {
+      "id": "S32da8730",
+      "section": "criteria",
+      "label": "reasonable_analysis",
+      "text": "The training plan carries up to 45 points, so the curriculum and schedule should be spelled out.",
+      "refs": [
+        {
+          "kind": "claim",
+          "id": 4,
+          "label": "official_requirement",
+          "text": "The training plan is worth up to 45 points.",
+          "written": "by code"
+        }
+      ]
+    },
+    {
+      "id": "S3832dfc3",
+      "section": "objectives",
+      "label": "reasonable_analysis",
+      "text": "The training would double the number of households the center reaches.",
+      "refs": [
+        {
+          "kind": "fact",
+          "id": 908,
+          "text": "Expected outcomes: Plans to train 20 community health workers and reach 1,500 households a year"
+        },
+        {
+          "kind": "profile_item",
+          "id": 635,
+          "label": "official_requirement",
+          "text": "The training plan is worth up to 45 points.",
+          "quote": "The training plan is worth up to 45 points."
+        }
+      ]
+    },
+    {
+      "id": "S44014df7",
+      "section": "strengths",
+      "label": "verified_fact",
+      "text": "The customer has 33 employees and was founded in 2001.",
+      "refs": [
+        {
+          "kind": "fact",
+          "id": 505,
+          "text": "Employees: 33 employees on the payroll"
+        },
+        {
+          "kind": "fact",
+          "id": 504,
+          "text": "Founded on: Founded on May 20, 2011"
+        }
+      ]
+    },
+    {
+      "id": "S4cd646ee",
+      "section": "positioning",
+      "label": "reasonable_analysis",
+      "text": "Position the creamery as an established buyer from local farms whose growth would reach those farms too.",
+      "refs": [
+        {
+          "kind": "claim",
+          "id": 13,
+          "label": "reasonable_analysis",
+          "text": "The creamery buys milk from family farms, which fits the program's aim of growing rural food businesses.",
+          "written": "by an earlier call"
+        },
+        {
+          "kind": "claim",
+          "id": 15,
+          "label": "verified_fact",
+          "text": "The customer has 21 employees and was founded in 2009.",
+          "written": "by an earlier call"
+        }
+      ]
+    },
+    {
+      "id": "S4d23fd2b",
+      "section": "missing_evidence",
+      "label": "missing_evidence",
+      "text": "Confirm the customer's annual revenue against a tax return, since only small businesses may apply.",
+      "needed_fact_key": "annual_revenue",
+      "needed_doc_kind": null,
+      "needed_other": null,
+      "confirmed_fact_keys": [
+        "activities",
+        "desired_amount",
+        "employees",
+        "entity_type",
+        "expected_outcomes",
+        "founded_on",
+        "legal_name",
+        "state"
+      ],
+      "refs": [
+        {
+          "kind": "profile_item",
+          "id": 612,
+          "label": "official_requirement",
+          "text": "Small businesses located in rural areas of Kansas, Nebraska and Oklahoma may apply.",
+          "quote": "Small businesses located in rural areas of Kansas, Nebraska and Oklahoma may apply."
+        }
+      ]
+    },
+    {
+      "id": "S540eadcc",
+      "section": "comparable_awards",
+      "label": "reasonable_analysis",
+      "text": "Small businesses like the customer appear among the recorded awards for this program.",
+      "refs": [
+        {
+          "kind": "claim",
+          "id": 7,
+          "label": "historical_pattern",
+          "text": "In the 6 award records retrieved (Assistance Listing 99.201, fiscal years 2024 to 2026), 5 had a recipient recorded as a small business.",
+          "written": "by code"
+        },
+        {
+          "kind": "claim",
+          "id": 1,
+          "label": "verified_fact",
+          "text": "Rule met: Small businesses may apply; the customer is a limited liability company",
+          "written": "by code"
+        }
+      ]
+    },
+    {
+      "id": "S564498ed",
+      "section": "criteria",
+      "label": "reasonable_analysis",
+      "text": "Resilience of the business plan carries up to 40 points, so the plan for oysters should be the core of the draft.",
+      "refs": [
+        {
+          "kind": "claim",
+          "id": 4,
+          "label": "official_requirement",
+          "text": "Resilience of the business plan is worth up to 35 points.",
+          "written": "by code"
+        }
+      ]
+    },
+    {
+      "id": "S59433ca5",
+      "section": "missing_evidence",
+      "label": "missing_evidence",
+      "text": "Ask the communities to be served for letters supporting the planning work, since community engagement is scored.",
+      "needed_fact_key": null,
+      "needed_doc_kind": "support_letter",
+      "needed_other": null,
+      "confirmed_fact_keys": [
+        "activities",
+        "desired_amount",
+        "employees",
+        "entity_type",
+        "expected_outcomes",
+        "founded_on",
+        "legal_name",
+        "state"
+      ],
+      "refs": [
+        {
+          "kind": "profile_item",
+          "id": 656,
+          "label": "official_requirement",
+          "text": "Community engagement is worth up to 35 points.",
+          "quote": "Community engagement is worth up to 35 points."
+        }
+      ]
+    },
+    {
+      "id": "S59a6dd76",
+      "section": "risks",
+      "label": "official_requirement",
+      "text": "Applications are due by 5:00 p.m. Central Time on March 18, 2027.",
+      "refs": [
+        {
+          "kind": "profile_item",
+          "id": 613,
+          "label": "official_requirement",
+          "text": "Applications are due by 5:00 p.m. Central Time on March 16, 2027.",
+          "quote": "Applications are due by 5:00 p.m. Central Time on March 16, 2027."
+        }
+      ]
+    },
+    {
+      "id": "S5bb3c4b7",
+      "section": "strengths",
+      "label": "verified_fact",
+      "text": "The customer has 64 employees and was founded in 1936.",
+      "refs": [
+        {
+          "kind": "fact",
+          "id": 1505,
+          "text": "Employees: 64 employees on the payroll"
+        },
+        {
+          "kind": "fact",
+          "id": 1504,
+          "text": "Founded on: Founded on June 18, 1936"
+        }
+      ]
+    },
+    {
+      "id": "S5d8edb77",
+      "section": "budget",
+      "label": "reasonable_analysis",
+      "text": "The request of $280,000 is under the $300,000 limit.",
+      "refs": [
+        {
+          "kind": "claim",
+          "id": 10,
+          "label": "verified_fact",
+          "text": "The customer's request is $290,000.",
+          "written": "by code"
+        },
+        {
+          "kind": "profile_item",
+          "id": 634,
+          "label": "official_requirement",
+          "text": "Awards are up to $300,000 for a project period of two years.",
+          "quote": "Awards are up to $300,000 for a project period of two years."
+        }
+      ]
+    },
+    {
+      "id": "S6ac32217",
+      "section": "criteria",
+      "label": "reasonable_analysis",
+      "text": "The planning approach is worth up to 40 points, so the draft should set out each planning step.",
+      "refs": [
+        {
+          "kind": "claim",
+          "id": 4,
+          "label": "official_requirement",
+          "text": "The planning approach is worth up to 40 points.",
+          "written": "by code"
+        }
+      ]
+    },
+    {
+      "id": "S7e12864e",
+      "section": "comparable_awards",
+      "label": "reasonable_analysis",
+      "text": "The recorded awards include manufacturers outside Ohio as well.",
+      "refs": [
+        {
+          "kind": "claim",
+          "id": 8,
+          "label": "historical_pattern",
+          "text": "In the 5 award records retrieved (Assistance Listing 99.202, fiscal years 2024 to 2026), 3 had a recipient in OH.",
+          "written": "by code"
+        }
+      ]
+    },
+    {
+      "id": "S7e838da3",
+      "section": "risks",
+      "label": "official_requirement",
+      "text": "The application must be in by 5:00 p.m. Central Time on March 16, 2027.",
+      "refs": [
+        {
+          "kind": "profile_item",
+          "id": 613,
+          "label": "official_requirement",
+          "text": "Applications are due by 5:00 p.m. Central Time on March 16, 2027.",
+          "quote": "Applications are due by 5:00 p.m. Central Time on March 16, 2027."
+        }
+      ]
+    },
+    {
+      "id": "S9013dd2e",
+      "section": "positioning",
+      "label": "reasonable_analysis",
+      "text": "Position the company as a growing local food maker whose new line would serve more of the region.",
+      "refs": [
+        {
+          "kind": "claim",
+          "id": 14,
+          "label": "reasonable_analysis",
+          "text": "The company makes tortillas for local grocers and restaurants, which matches the program's aim of expanding rural food production.",
+          "written": "by an earlier call"
+        },
+        {
+          "kind": "claim",
+          "id": 15,
+          "label": "verified_fact",
+          "text": "The customer has 8 employees and was founded in 2017.",
+          "written": "by an earlier call"
+        }
+      ]
+    },
+    {
+      "id": "S95faefa2",
+      "section": "criteria",
+      "label": "reasonable_analysis",
+      "text": "Budget soundness is worth up to 25 points, so every cost in the plan needs a quote behind it.",
+      "refs": [
+        {
+          "kind": "claim",
+          "id": 6,
+          "label": "official_requirement",
+          "text": "Budget soundness is worth up to 25 points.",
+          "written": "by code"
+        }
+      ]
+    },
+    {
+      "id": "S9614dd87",
+      "section": "objectives",
+      "label": "reasonable_analysis",
+      "text": "Adding oysters from 6 member farms is a community benefit the cooperative can count.",
+      "refs": [
+        {
+          "kind": "fact",
+          "id": 1008,
+          "text": "Expected outcomes: Plans to build a cold room and add oysters from 6 member farms"
+        },
+        {
+          "kind": "profile_item",
+          "id": 647,
+          "label": "official_requirement",
+          "text": "Benefit to the fishing community is worth up to 30 points.",
+          "quote": "Benefit to the fishing community is worth up to 30 points."
+        }
+      ]
+    },
+    {
+      "id": "Sb164e2d0",
+      "section": "comparable_awards",
+      "label": "reasonable_analysis",
+      "text": "About a third of the recorded awards were as large as the customer's request.",
+      "refs": [
+        {
+          "kind": "claim",
+          "id": 6,
+          "label": "historical_pattern",
+          "text": "In the 8 award records retrieved (Assistance Listing 99.205, fiscal years 2024 to 2026), 8 had an amount obligated. The 10th percentile was $174,500, the median was $315,000 and the 90th percentile was $478,500.",
+          "written": "by code"
+        }
+      ]
+    },
+    {
+      "id": "Sb1eeab73",
+      "section": "positioning",
+      "label": "reasonable_analysis",
+      "text": "Position the company as the gear shop local boats already rely on, now recycling what they discard.",
+      "refs": [
+        {
+          "kind": "claim",
+          "id": 13,
+          "label": "reasonable_analysis",
+          "text": "The company keeps local boats supplied with nets and gear, which fits the program's aim of helping fishing businesses adapt.",
+          "written": "by an earlier call"
+        },
+        {
+          "kind": "claim",
+          "id": 15,
+          "label": "verified_fact",
+          "text": "The customer has 11 employees and was founded in 2006.",
+          "written": "by an earlier call"
+        }
+      ]
+    },
+    {
+      "id": "Sbd9bbbc6",
+      "section": "objectives",
+      "label": "reasonable_analysis",
+      "text": "Training 16 promotoras is a result the training plan can state and the customer can report.",
+      "refs": [
+        {
+          "kind": "fact",
+          "id": 808,
+          "text": "Expected outcomes: Plans to train 16 promotoras and add 2 partner clinics"
+        },
+        {
+          "kind": "profile_item",
+          "id": 635,
+          "label": "official_requirement",
+          "text": "The training plan is worth up to 45 points.",
+          "quote": "The training plan is worth up to 45 points."
+        }
+      ]
+    },
+    {
+      "id": "Sc06b9875",
+      "section": "strengths",
+      "label": "verified_fact",
+      "text": "The customer has 9 employees and was founded in 1998.",
+      "refs": [
+        {
+          "kind": "fact",
+          "id": 1005,
+          "text": "Employees: 9 employees on the payroll"
+        },
+        {
+          "kind": "fact",
+          "id": 1004,
+          "text": "Founded on: Founded on May 1, 1998"
+        }
+      ]
+    },
+    {
+      "id": "Scba848d6",
+      "section": "risks",
+      "label": "official_requirement",
+      "text": "Applications must be submitted through Grants.gov by 11:59 p.m. Eastern Time on April 30, 2027.",
+      "refs": [
+        {
+          "kind": "profile_item",
+          "id": 623,
+          "label": "official_requirement",
+          "text": "Applications must be submitted through Grants.gov by 11:59 p.m. Eastern Time on April 30, 2027.",
+          "quote": "Applications must be submitted through Grants.gov by 11:59 p.m. Eastern Time on April 30, 2027."
+        }
+      ]
+    },
+    {
+      "id": "Scbe884d5",
+      "section": "budget",
+      "label": "reasonable_analysis",
+      "text": "The request of $180,000 is within the award range of $50,000 to $250,000.",
+      "refs": [
+        {
+          "kind": "claim",
+          "id": 11,
+          "label": "verified_fact",
+          "text": "The customer's request is $180,000.",
+          "written": "by code"
+        },
+        {
+          "kind": "profile_item",
+          "id": 624,
+          "label": "official_requirement",
+          "text": "Awards range from $50,000 to $250,000.",
+          "quote": "Awards range from $50,000 to $250,000."
+        }
+      ]
+    },
+    {
+      "id": "Scc1bac1a",
+      "section": "criteria",
+      "label": "reasonable_analysis",
+      "text": "Community engagement is worth up to 30 points, so the meetings plan should be detailed.",
+      "refs": [
+        {
+          "kind": "claim",
+          "id": 5,
+          "label": "official_requirement",
+          "text": "Community engagement is worth up to 35 points.",
+          "written": "by code"
+        }
+      ]
+    },
+    {
+      "id": "Sce123070",
+      "section": "criteria",
+      "label": "reasonable_analysis",
+      "text": "The project narrative carries up to 45 points, so it deserves the closest attention.",
+      "refs": [
+        {
+          "kind": "claim",
+          "id": 4,
+          "label": "official_requirement",
+          "text": "The project narrative is worth up to 40 points.",
+          "written": "by code"
+        }
+      ]
+    },
+    {
+      "id": "Sd37016af",
+      "section": "criteria",
+      "label": "reasonable_analysis",
+      "text": "The planning approach carries up to 40 points, so the fiber plan should show its method.",
+      "refs": [
+        {
+          "kind": "claim",
+          "id": 4,
+          "label": "official_requirement",
+          "text": "The planning approach is worth up to 40 points.",
+          "written": "by code"
+        }
+      ]
+    },
+    {
+      "id": "Sd6ee1209",
+      "section": "comparable_awards",
+      "label": "verified_fact",
+      "text": "High Desert Care Network received $175,000 in 2024.",
+      "refs": [
+        {
+          "kind": "award",
+          "id": 6302,
+          "text": "Award record: High Desert Care Network (NM), $175,000 obligated, awarded 2024-08-01."
+        }
+      ]
+    },
+    {
+      "id": "Se09a1469",
+      "section": "weaknesses",
+      "label": "reasonable_analysis",
+      "text": "Workforce impact is worth up to 25 points, so the draft should explain why the request is above that typical award.",
+      "refs": [
+        {
+          "kind": "claim",
+          "id": 5,
+          "label": "official_requirement",
+          "text": "Workforce impact is worth up to 25 points.",
+          "written": "by code"
+        },
+        {
+          "kind": "claim",
+          "id": 17,
+          "label": "reasonable_analysis",
+          "text": "The median recorded award of $140,000 is below the customer's request.",
+          "written": "in this same answer",
+          "refs": [
+            {
+              "kind": "claim",
+              "id": 7,
+              "label": "historical_pattern",
+              "text": "In the 5 award records retrieved (Assistance Listing 99.202, fiscal years 2024 to 2026), 5 had an amount obligated. The 10th percentile was $63,200, the median was $155,000 and the 90th percentile was $228,000.",
+              "written": "by code"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Se3381960",
+      "section": "budget",
+      "label": "reasonable_analysis",
+      "text": "The request of $300,000 is under the $500,000 limit.",
+      "refs": [
+        {
+          "kind": "claim",
+          "id": 10,
+          "label": "verified_fact",
+          "text": "The customer's request is $300,000.",
+          "written": "by code"
+        },
+        {
+          "kind": "profile_item",
+          "id": 654,
+          "label": "official_requirement",
+          "text": "Awards are up to $500,000 for a planning period of 18 months.",
+          "quote": "Awards are up to $500,000 for a planning period of 18 months."
+        }
+      ]
+    },
+    {
+      "id": "Se6fd313c",
+      "section": "strengths",
+      "label": "verified_fact",
+      "text": "The customer has 27 employees and was founded in 2012.",
+      "refs": [
+        {
+          "kind": "fact",
+          "id": 705,
+          "text": "Employees: 27 employees on the payroll"
+        },
+        {
+          "kind": "fact",
+          "id": 704,
+          "text": "Founded on: Founded on January 9, 2012"
+        }
+      ]
+    },
+    {
+      "id": "Sec0ef0cb",
+      "section": "comparable_awards",
+      "label": "reasonable_analysis",
+      "text": "The median recorded award of $140,000 is below the customer's request.",
+      "refs": [
+        {
+          "kind": "claim",
+          "id": 7,
+          "label": "historical_pattern",
+          "text": "In the 5 award records retrieved (Assistance Listing 99.202, fiscal years 2024 to 2026), 5 had an amount obligated. The 10th percentile was $63,200, the median was $155,000 and the 90th percentile was $228,000.",
+          "written": "by code"
+        }
+      ]
+    },
+    {
+      "id": "Sf6f7aa9b",
+      "section": "objectives",
+      "label": "reasonable_analysis",
+      "text": "Surveying 900 households and holding 5 public meetings gives community engagement results the county can report.",
+      "refs": [
+        {
+          "kind": "fact",
+          "id": 1408,
+          "text": "Expected outcomes: Plans to survey 900 households and hold 5 public meetings"
+        },
+        {
+          "kind": "profile_item",
+          "id": 656,
+          "label": "official_requirement",
+          "text": "Community engagement is worth up to 35 points.",
+          "quote": "Community engagement is worth up to 35 points."
+        }
+      ]
+    },
+    {
+      "id": "Sf8dab340",
+      "section": "mission_fit",
+      "label": "reasonable_analysis",
+      "text": "The company makes tortillas for local grocers and restaurants, which matches the program's aim of expanding rural food production.",
+      "refs": [
+        {
+          "kind": "profile_item",
+          "id": 611,
+          "label": "official_requirement",
+          "text": "The program helps rural food businesses expand production and add local jobs.",
+          "quote": "The program helps rural food businesses expand production and add local jobs."
+        },
+        {
+          "kind": "fact",
+          "id": 307,
+          "text": "What the organization does: Makes corn tortillas for restaurants and grocery stores in Oklahoma"
+        }
+      ]
+    },
+    {
+      "id": "Sfdfd380f",
+      "section": "risks",
+      "label": "official_requirement",
+      "text": "Applications are due on February 12, 2027, by 11:59 p.m. Eastern Time.",
+      "refs": [
+        {
+          "kind": "profile_item",
+          "id": 633,
+          "label": "official_requirement",
+          "text": "Applications are due on February 12, 2027, by 11:59 p.m. Eastern Time.",
+          "quote": "Applications are due on February 12, 2027, by 11:59 p.m. Eastern Time."
+        }
+      ]
+    }
+  ]
+}

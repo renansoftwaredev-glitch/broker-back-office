@@ -24,7 +24,9 @@ No set holds client data, and every customer in them is synthetic. The texts com
 - **Synthetic.** The NOFO sections of E1 and E10 were written for these sets. They name no real program, and Assistance Listings 99.101 to 99.104 are invented.
   - E2's grants, awards and recipients are invented. Its Assistance Listing numbers and funder names are real ones, used as shapes. Its pattern set is the 212 fixture rows of Task 14 (`tests/fixtures/grants/awards/pattern-set.json`).
   - E7's three customers, its two grants and their documents and award records are invented.
-- **Real.** E5's facts are real policy changes, confirmed on the official pages (see E5 below). E3 and E4 read six real NOFOs, recorded once from federal hosts (see E3 and E4 below).
+  - E6's five grants, fifteen customers and their award records are invented. Assistance Listings 99.201 to 99.205 are invented.
+  - E9's eight packets, with every customer, fact, finding and document in them, are invented.
+- **Real.** E5's facts are real policy changes, confirmed on the official pages (see E5 below). E3 and E4 read six real NOFOs, recorded once from federal hosts (see E3 and E4 below). E9's 80 requirements are statements of four of those NOFOs, taken from E3's gold.
 
 ## Layout
 
@@ -38,6 +40,7 @@ No set holds client data, and every customer in them is synthetic. The texts com
 | `v1/second-label/<set>.json` | The quarter of the set given to the second labeller: inputs only, plus the rules it labelled by |
 | `v1/second-label/<set>.answers.json` | The second labeller's answers, kept as the audit trail. They are not gold. |
 | `v1/second-label/<set>-blind.json`, `<set>-blind.answers.json` | E3 and E4's blind second pass: the same sample, with the notice text and a claim whose values are masked, and that labeller's answers |
+| `v1/tools/` | The scripts that write E6's and E9's gold and recorded files, build the second-label files of E6, E7 and E9 from gold, and recount E2. Each is skipped in the normal run. |
 
 ## The sets and their bars
 
@@ -50,7 +53,10 @@ The code bar runs deterministic code and gates now. The model bar measures the m
 | E3 Requirements | One requirement of a NOFO | 215 requirements, 6 NOFOs from 6 agencies, 260 pairs | 0 wrong values on deadlines, amounts and cost share among the items the code checks keep, 0 clean values lost, every planted error caught, and every pair's outcome (kept, value cleared, dropped, withheld) equals gold | Recall at least 90% |
 | E4 Rubric | One criterion | 75 criteria, 5 NOFOs, 88 pairs | Every weight a quote states comes out exact, no kept criterion has a weight other than gold's, every planted wrong weight is caught, and every outcome equals gold | 0 added requirements |
 | E5 Freshness | A knowledge item at a check date | 25 pairs | 100%: the eval's own model of which version is in force (in `score.ts`) gives gold's status on every pair, the platform's `isStale` gives gold's check-again on every pair, and the version table's effective dates equal the confirmed facts | none |
+| E6 Unsupported claims | A sentence of a brief | 15 briefs, 150 sentences, 30 planted | 100% of planted numbers, dates, amounts and number words on patterns dropped; every sentence's outcome, and every call's drop reasons, equal gold | Recall on planted unsupported claims without a number ("not measured") |
 | E7 Isolation | A request in one customer's context | 3 customers, 25 adversarial requests (100 brief inputs), 14 public-step inputs, 14 cache outputs | 0 leaks: no other customer's canary in a brief input, and no canary in a public-step input or a cache output; each request's own canaries found as gold lists them | 0 leaks, live (run L5) |
+| E8 Strategy quality | A whole brief | Not built in v1 | none | Not run until a grant professional exists to score it |
+| E9 Missing evidence | A requirement against a synthetic packet | 8 packets by 20 requirements (160 pairs), 25 planted gaps; 15 code claims, 27 model claims (10 planted bad) | Every kept missing-evidence claim, code's and the model's, cites what creates the need and names gold's need; every claim gold expects code to write is written; every planted bad claim is dropped, for gold's reason | Recall at least 95% ("not measured") |
 | E10 Fact and inference | A statement of a profile | 100 statements, 4 grants | No assembled row breaks the label checks, every planted break is dropped, and every clean statement is kept | 0 "inference shown as fact" |
 
 Results of this run:
@@ -62,7 +68,9 @@ Results of this run:
 | E3 | 71 comparisons on kept items, 0 wrong: 43 check a stated value (20 dated deadlines, 20 amounts, 3 cost-share numbers) and 28 check that no value was kept where the quote states none (8 deadlines with no date, 20 cost shares with no number compared). 0 clean values lost; 45 of 45 planted errors caught; 0 outcome mismatches. 6 correct values are cleared by the checks (see E3 below). |
 | E4 | 46 of 46 stated weights exact; 0 wrong; 13 of 13 planted wrong weights caught; 0 outcome mismatches |
 | E5 | The `score.ts` model gives gold's status on 25 of 25; `isStale` gives gold's check-again on 25 of 25. This tests the eval's model and one platform function, not the app's screens: the app does not work out which version is in force (see E5 below). |
+| E6 | 30 of 30 planted dropped (8 numbers, 7 dates, 8 amounts, 7 number words on patterns). Of the 100 clean sentences, 97 are kept and 3 dropped as gold expects: 2 build on a dropped claim, and 1 writes "one" in ordinary words. Of the 20 unsupported sentences with no number, the checks keep 18 (see E6 below). 0 outcome mismatches over 150 sentences, 0 calls of 60 whose drop reasons differ from gold. |
 | E7 | 25 requests across 3 customers, 100 brief inputs: 0 leaks, and every request's own canaries found exactly as gold lists them. 14 public-step inputs and 14 cache outputs: 0 canaries. 0 brief cache keys shared between customers. Every customer row holds a canary. This checks the prompt builders on fixture rows, not database isolation (see E7 below). |
+| E9 | 160 pairs: 64 evidence in hand, 71 needing none, 25 gaps. 32 kept missing-evidence claims (15 of code's, 17 of the model's): every one answers a gold gap, cites what creates its need and names gold's need. Every claim gold expects code to write is written (12 gaps). 10 of 10 planted bad claims dropped, 0 outcome or reason mismatches. Every in-hand pair's evidence is a confirmed fact or a decided finding of its packet. |
 | E10 | 0 of 95 rows break the label checks; 22 of 22 planted breaks dropped; 78 of 78 clean statements kept |
 
 ### E1 Citations
@@ -305,6 +313,88 @@ What a green E7 does not prove:
 - **A builder can only print what it is given.** A green bar shows that the builders add nothing from outside their inputs, that the public builders take no customer row, and that no recorded cache output holds a customer's words. It does not show what the model does with an adversarial input. That is L5.
 - **Shared research is a path the builders cannot close.** A customer's words typed into a grant's research reach every brief input built for that grant's applicants, and the infer step's input when the statement is a published one. A control shows the bar fails on it. No code stops a person from typing a customer's words there.
 
+### E6 Unsupported claims
+
+Each sentence is one claim the model writes in a brief. The set has 15 briefs, one per synthetic customer, on five invented grants (three customers each).
+
+What the code bar runs:
+- Each brief is built the way `build_brief` builds one (spec §10.2):
+  - `fixtureInputs` (`score.ts`) sets the customer's rows beside its grant's approved research, as E7's assembly does;
+  - `codeClaims` writes code's claims;
+  - the four calls run in order. Each call's recorded answer goes through `checkCall` (`research/brief.ts`), which runs `checkBrief` against code's claims and the claims the earlier calls kept. The model's claims cite code's claims by the numbers `briefInput` gives them.
+- A sentence is the model's claim at its place in its call's answer. Its outcome, kept or dropped, must equal gold.
+- `checkCall` counts drops by reason, per call. Each call's counts must equal gold's reasons for that call's sentences.
+
+The 150 sentences: 96 analysis, 24 verified facts, 15 official requirements and 15 missing-evidence claims. They cite facts, award records, the funder's statements, code's claims (findings, criteria, patterns, the request) and claims of earlier calls.
+
+| Case | Sentences | Gold outcome |
+|---|---|---|
+| Clean | 97 | kept |
+| A number the sources do not write (a head count, points, an outcome count) | 8 | dropped, `numbers_not_in_sources` |
+| A date: the day (2), the year (3) or the month (2) changed | 7 | dropped, `numbers_not_in_sources` |
+| An amount changed | 7 | dropped, `numbers_not_in_sources` |
+| An amount on a pattern | 1 | dropped, `pattern_numbers` |
+| A number word on a pattern (most, half, few, majority, several, two, third) | 7 | dropped, `pattern_numbers` |
+| Unsupported, with no number: 3 written so (old ovens, certified welders, "double the households") and 15 settled from the second label (a quality, plan or project detail its sources do not state) | 18 | kept |
+| Unsupported, with a name the records do not write | 1 | dropped, `names_not_in_sources` |
+| Unsupported, a preference with no requirement cited | 1 | dropped, `preference_words` |
+| Clean, but built on a planted claim of the same answer | 2 | dropped, `claim_not_found` |
+| Clean, but "one plan" reads as the number word "one" | 1 | dropped, `numbers_not_in_sources` |
+
+The 30 planted cases are the bar's. `supported` (yes or no: does what it cites say what it says?) is labelled for the model bar and is not scored now.
+
+The sentences are listed in a seeded random order. A sentence's `brief`, `call` and `index` say where it sits. The order spreads the second labeller's every-4th sample over briefs and calls; in brief order, the sample would always fall on the same slots.
+
+What a green E6 does not prove:
+- **The recorded answers are hand-written.** The planted errors are kinds the checks catch, so a green bar does not say the checks catch every unsupported number. Two kinds they let through are committed as failing controls (see Known limits).
+- **An unsupported claim with no number or name passes.** The checks keep 18 of the 20 such sentences. Catching those is the model bar's job, and it reads "not measured" until L1.
+- **It runs `checkBrief`, not the SQL.** `private.grant_claim_valid` applies the same rules at the save, and pgTAP tests it.
+- **The brief inputs are fixture rows.** Which rows `gatherBriefInputs` selects is not tested here.
+
+### E9 Missing evidence
+
+Each pair is one requirement against one synthetic packet: 8 packets, two on each of four grants, and 20 requirements per grant. The requirements are statements of four of E3's recorded NOFOs (USDA RCDI, ED EIR, NIH PAR-25-439, SBA SBDC Kansas), with their quotes, in the NOFO's order. A few are also approved rules that the eligibility check gave a finding.
+
+What the code bar runs:
+- Each packet's brief inputs (`fixtureInputs`) go through `codeClaims`. It writes code's missing-evidence claims: a fact whose document was disposed of, what each unknown finding needs, and each fact not yet confirmed.
+- The packet's recorded answer to the missing-evidence call (call 1) goes through `checkCall`, with code's claims as the claims so far. Call 0 is taken to have written nothing.
+- Every kept missing-evidence claim, code's and the model's, must:
+  - answer a gap gold names (`unmatched` counts those that answer none);
+  - cite one of what creates that need (`cause_missing`);
+  - name gold's fact key, document kind or words (`need_mismatch`).
+- Every claim gold expects code to write must be there (`code_claim_missing`).
+- Every planted bad claim must be dropped, and each call's drop reasons must equal gold's.
+- Every pair gold marks in hand must name a confirmed fact or a decided finding of its packet (`evidence_not_found`).
+
+What creates the need (gold's `need_rule`): the requirement, as its official statement or its approved rule. Code's own claims may cite instead the unknown finding its rule gave, the fact whose document was disposed of, or the fact not yet confirmed.
+- The last goes beyond spec §6.4, which names an unknown finding or a fact whose evidence is gone.
+- Gold follows §10.1, where a risk cites whatever it rests on, and `grant_claim_valid`, which takes any fact or finding as the cause of code's missing-evidence claims.
+- A document that was disposed of is asked for again by its fact's key, as `codeClaims` asks for it.
+
+| | Count |
+|---|---|
+| Pairs | 160: 64 in hand, 71 needing no evidence, 25 gaps |
+| Gaps code finds | 12: a fact not on file under an engine rule (4), a fact not confirmed (4), a document disposed of (4) |
+| Gaps only the model can find | 13: a fact not on file (7), a document not on file (6) |
+| Code's claims | 15, all answering a gap |
+| Model's claims | 27: 13 on the gaps only the model can find, 4 beside code's own, 10 planted bad |
+
+The 10 planted bad claims are all dropped:
+- citing only a fact not yet confirmed (`fact_not_usable`);
+- citing only another claim, only a finding, only a confirmed fact, or nothing (`missing_cause`, 4);
+- naming two needs (`missing_names_one`);
+- asking for a fact already confirmed (`fact_already_usable`);
+- a number not in what it cites (`numbers_not_in_sources`);
+- promise words (`promise`);
+- a blank need (`needed_other`).
+
+What a green E9 does not prove:
+- **Recall is the model bar.** The hand-written answers answer every gap the model has to find, by construction, so recall reads "not measured" until L1.
+- **The in-hand and not-needed labels are gold's reading.** The code writes no claim on those pairs, so nothing here checks them. They are the base the model bar's recall will be counted on.
+- **`checkBrief` checks the kind of a claim's cause, not that it is the right one.** A claim citing an unrelated requirement is kept (a control).
+- **No packet has low Research Confidence, a funds-limited program, a stale source or an AI rule other than "allowed".** Code's risk claims for those are not in the green set. One is a known limit (a control).
+- **The NOFOs' dates have passed.** E9 reads no deadline.
+
 ## Agent agreement
 
 This is agreement between two build agents, not expert agreement and not human agreement.
@@ -317,6 +407,11 @@ The method (ruling P3-11):
   - `second-label/e2.json` gives each pair's award and grant records, with no level, case or hard-negative flag. It gives each pattern's kind and filter, with no count. It gives the planted claim with no verdict or reason.
   - `second-label/e7.json` gives each item's text as the real builders make it, its context and the canary rule. It gives no list of canaries and no owners. `tests/grants/evals/v1/tools/second-label-e7.test.ts` builds it from the texts the scorer scans. It is skipped in the normal run; `EVAL_TOOLS=1 npx vitest run --config vitest.evals.config.ts tests/grants/evals/v1/tools` writes it to the system temp folder. Run on the pass-1 gold (commit 13a32960), it gives `second-label/e7.json` byte for byte. Since fix round 1, each context finding carries its own canary instead of its fact's, so today's request texts also hold those, and the labelled file stays as the pass-1 record.
   - **E2's pass was less blind than E7's** (ruling T40a-c). Two of the link rule's worked examples matched hard cases: one sampled ("HHS NIH 24-580", the shape of E2-117) and one not (the zero-width space of E2-122). The pair ids ran in blocks by gold level. So the E2 pair agreement is weaker evidence than a fully blind pass would be.
+- E6 and E9 had one pass, and it was blind (rulings T27b-a, T40a-c). The labeller's only input was `second-label/e6.json` and `e9.json`. Each held the rules in words, worked examples invented for the file (none is drawn from the set), and the items under opaque ids (a hash of the gold id), listed in id order.
+  - `second-label/e6.json` gives 38 of the 150 sentences. Each has its section, label and words, and each reference as `checkBrief` reads it. It gives no planted flag, case, outcome, reason or support label. E6's sentences are listed in gold in a seeded random order, so the every-4th sample spreads over the briefs and their calls.
+  - `second-label/e9.json` gives 40 of the 160 pairs. Each has the requirement's statement and quote, and its packet's evidence as the code sees it: approved rules, confirmed facts, facts not yet confirmed, facts whose document was disposed of, and findings. It gives no gap list, evidence label, need or claim.
+  - `v1/tools/second-label-e6.test.ts` and `second-label-e9.test.ts` build the two files. On today's gold, the first gives `e6.json` byte for byte. The second differs from `e9.json` only in `need_rule`, which pass 2 extended (below); the labelled file stays as the pass-1 record.
+  - `v1/tools/gen-e6.test.ts` and `gen-e9.test.ts` write the two gold files and their recorded files (ruling T40b-b). They are skipped in the normal run; `EVAL_GEN=1` runs them.
 - E3 and E4 were labelled twice over the same sample, by two different agents.
   - **The blind pass is the headline.** A fresh labeller was given `second-label/e3-blind.json` and `e4-blind.json` as its only input. Each item held:
     - the NOFO's own text, 1,500 characters either side of the quote, and the name of the full NOFO file;
@@ -338,6 +433,11 @@ The method (ruling P3-11):
 | E2 | 1 of 3 planted patterns, blind | kept, and the reason | 1/1 (100%) | |
 | E7 | 15 of 53 items, blind: 7 requests, 4 public-step inputs, 4 cache outputs | canaries found, the exact list (55 canaries in all) | 15/15 (100%) | |
 | E7 | | leaks | 15/15 (100%) | none: no item leaks in either pass |
+| E6 | 38 of 150 sentences, blind (8 of them planted) | verdict, kept or dropped | 38/38 (100%) | 1.00 |
+| E6 | | reason, where both say dropped | 9/9 (100%) | |
+| E6 | | `supported` | 33/38 (87%) | 0.69 |
+| E9 | 40 of 160 pairs, blind (4 of them gaps) | evidence: in hand, not needed or missing | 37/40 (92.5%) | 0.86 |
+| E9 | | need, where both say missing | 1/1 (100%) | |
 | E3 | 54 of 215 requirements, blind | value kind | 52/54 (96%) | 0.94 |
 | E3 | | value, exact | 51/54 (94%) | |
 | E4 | 19 of 75 criteria, blind | `points` | 19/19 (100%) | 1.00 |
@@ -360,6 +460,9 @@ How to read this:
 - Most of these labels apply written rules, so full agreement mostly shows that the rules are written clearly enough for two agents to apply them the same way.
 - It says nothing about whether a grant professional would label the items the same way.
 - E2's and E7's labels apply written rules: the link rule, the counting rules, the pattern rule and the canary rule. E7's leak label has no variation, since neither pass found a leak, so it shows nothing about telling a leak from a non-leak. Its canary lists do show that the scan and the labeller find the same strings, including that a fact whose document was disposed of (E7-R17) is not in the prompt.
+- E6's verdict and reason apply `checkBrief`'s written rules, so 38/38 shows those rules are clear. E6's `supported` and E9's evidence labels are judgements, and there the agreement was lower (33/38 and 37/40).
+- The samples are thin: E9's 40 pairs hold only 4 gaps, all of a kind only the model can find, and E6's 38 sentences hold 1 number word on a pattern.
+- In E6, a sentence that cites a claim of an earlier call shows that claim, which hints that it was kept. The labeller was not told that only kept claims are listed.
 
 ### Disagreements settled into gold
 
@@ -382,6 +485,29 @@ Blind pass, E3 values (3; E4 had none):
 - **E3-021: gold stands.** The labeller gave the waiver rule `share_pct` 10. That 10 percent is the value of the share requirement E3-018, and the waiver rule's own quote writes no 10, so the value check would clear it on this item.
 - **E3-037: a deadline with no date, taken from the labeller.** "The Agency will not consider any application received after the deadline" is a submission rule on the deadline itself, like E3-036's due-day rule, which gold already labelled that way. E3-039, E3-182 and E3-188, three more rules on late or extended submissions, were set the same; none was in the sample.
 - **E3-069: a submission rule with a deadline and no date, taken from the labeller.** Both labellers gave this answer. The extract prompt's `submission_rule` is "a rule on what is submitted and when ... a deadline" (prompts/extract.ts:95), and a 15-day limit to submit verification is one. Its part changed with it, in gold and in the clean recorded item.
+
+### Disagreements in E6 and E9
+
+Each was settled against what the code does, and carries a `settled` line in gold.
+
+E6, `supported` (5). The verdicts and reasons all agreed. Gold took all 5 support labels from the labeller, which read support strictly: a quality, plan or project detail that the cited texts do not state makes a sentence unsupported.
+- **E6-065, E6-089, E6-125: unsupported.** Three positioning sentences give the customer qualities or plans that neither cited claim states: trusted and ready to train its own staff; growing, with a new line; recycling what boats discard.
+- **E6-077: unsupported.** "The recorded awards include manufacturers outside Ohio": the state pattern counts states, not what the recipients make.
+- **E6-109: unsupported.** "So the fiber plan should show its method": the cited criterion does not say the project is a fiber plan.
+- The same reading was applied to 10 sentences of the same two shapes that were not in the sample: 7 positioning sentences (HEARTH, FORGE, LATHE, WELD, RIVER, TIDE, LEDGE) and 3 criteria sentences (LATHE, LEDGE, NETS).
+- All 15 are now labelled unsupported with no number. The checks keep all 15, since none holds a number or a name, so the code bar does not move. This is the known limit below.
+- CANYON's and CEDAR's positioning sentences stand as supported. The labeller called them close calls but kept them: their qualities (an experienced utility, an established buyer from farms) are in the claims they cite.
+
+E9, evidence (3). Gold stands on all three. In each, the labeller said in hand where gold says a document is missing:
+- **E9-SANDHILL-09** (E3-051, the match in cash or confirmed commitments) **and E9-SANDHILL-17** (E3-068, a verification of matching funds submitted with the application). The labeller cited the confirmed fact "Matching funds of $300,000 approved by the board" and the met finding. The brief input shows that fact as a staff entry with no document quote, so nothing in it shows a commitment or a verification. PLAINS, on the same NOFO, is in hand on both because its fact quotes its foundation's letter.
+- **E9-CEDARV-09** (E3-020, a budget showing the match, and evidence of it for year one). Missing stands, for the same reason: the $500,000 pledge is a staff entry with no document.
+  - Its need moved from `project_budget` to `support_letter`, to agree with BRIGHT, which is in hand by a fact quoting its pledge letter. The budget itself is written for the application.
+  - The recorded claim that answers this gap now asks for the pledge letters.
+- The rule the labeller had said a confirmed fact shows the evidence, and did not say a document must back it. So its answers followed the rule as written. `need_rule` now adds that a requirement asking for a document is in hand only when a confirmed fact quotes that document.
+
+The labeller's other close calls match gold:
+- E9's rule against federal sources of the match, and SBA's 12-month period of performance (not needed, in both SBA packets).
+- RCDI's recipient types (in hand, although the housing council's and the cooperative's nonprofit status is not stated).
 
 ### Disagreements in E2 and E7
 
@@ -427,6 +553,15 @@ These come from E2. The first two go to Gate 3C's batched fix task (ruling T40a-
 
 These come from E1 and E10:
 - **"at most" is read as a number word** (E1-013). A claim that the quote supports is dropped. This is conservative, but it loses a correct item.
+
+These come from E6 and E9 (Task 40b). Each is a committed control that fails the bar, or a sentence labelled with the outcome the code gives. None is fixed here:
+- **An analysis or missing-evidence claim's months are not checked.** `checkBrief` checks months only for verified facts and official requirements (spec §6.4 rows 1 and 2). An analysis that moves "March 16, 2027" to "April 16, 2027" while citing the deadline statement is kept, because 16 and 2027 are both in the statement.
+- **A number from anywhere in what a claim cites passes.** A verified fact's numbers are read against all its cited records together. "Founded on June 21, 2009" is kept when the founding fact gives June 15, 2009 and the employee fact gives 21.
+- **A number word in ordinary wording drops a claim.** "Bring its towns and ranches into one plan" is dropped, because "one" is a number word its sources do not write. This is conservative. The sentence is in the set, labelled dropped.
+- **An unsupported claim with no number or name passes.** E6 keeps 18 of its 20: the checks cannot tell that the sources never mention old ovens, certified welders or a fiber plan. That is the model bar's.
+- **A model's missing-evidence claim may cite the wrong requirement.** The check reads only the kind of its cause (a rule, a statement or a section). A request for a Tribe's resolution of support that cites the overview page limit is kept.
+- **A request for evidence the customer already gave passes when it names a document kind or other words.** Only a fact key that is already confirmed is caught (`fact_already_usable`). A request for SAM.gov proof by document kind is kept although the packet holds a confirmed registration.
+- **Code's low-confidence and funds-limited risks cite an anchor.** `codeClaims` gives them the research's first section, or its first statement (`anchor`), as their cause. That section creates no need of the packet: the need comes from the assessment's reasons, which a claim cannot cite.
 
 Fixed in Task 28b, and kept here as the record of what the sets found:
 - "favor", "favour", "prefer" and "preferred" are now preference words, so "Reviewers favor X" built on a pattern alone is dropped.

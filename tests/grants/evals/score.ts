@@ -1,7 +1,7 @@
-// Phase 3 Tasks 27a, 27b and 40a (spec §17.3, §17.4): scores one eval set's recorded outputs against its gold labels. The code bar runs the
+// Phase 3 Tasks 27a, 27b, 40a and 40b (spec §17.3, §17.4): scores one eval set's recorded outputs against its gold labels. The code bar runs the
 // real code checks (checkedItems and verifyQuotes, itemValue, sectionResult, checkAnalysis, assembleProfile, isStale, for E3 and E4
 // normalizeText and split on recorded NOFOs, for E2 linkLevel, computePatterns, patternSentence, codeClaims and checkBrief, for E7 the prompt
-// builders briefInput, extractInput, supportInput and inferInput) and gates now. The model bar measures the model's own answers, so it reads
+// builders briefInput, extractInput, supportInput and inferInput, for E6 and E9 codeClaims and checkCall, which runs checkBrief) and gates now. The model bar measures the model's own answers, so it reads
 // "not measured" on hand-written outputs, which would pass it by construction (spec §17.3). A gold file that is not marked as a v1 draft is
 // refused, so no run reads it as reviewed (P3-5). Pure: no database, no model, no network; E3 and E4's NOFO texts are passed in by the caller.
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -16,11 +16,11 @@ import type { FactRecord } from "@/lib/grants/data";
 import type { FindingView, ProfileItemView, RequirementView } from "@/lib/grants/handoff/types";
 import { type CachedItem, checkedItems, type ExtractedItem, placed, sectionResult } from "@/lib/grants/jobs/extract-section";
 import { federalHost, isStale } from "@/lib/grants/knowledge/licence";
-import { type BriefInputs, briefInputsHash, codeClaims } from "@/lib/grants/research/brief";
+import { type BriefAnswer, type BriefInputs, briefContext, briefInputsHash, checkCall, codeClaims } from "@/lib/grants/research/brief";
 import { type BriefContext, checkBrief, type ProposedClaim } from "@/lib/grants/research/check-brief";
 import {
-  bannedWords, CLAIM_TYPES, extractAnswerSchema, GATING_PARTS, hasNumberOrNumberWord, inferAnswerSchema, numbersOf, numberWordsOf,
-  PREFERENCE_WORDS, PROFILE_PARTS, supportAnswerSchema,
+  bannedWords, BRIEF_SECTIONS, briefAnswerSchema, CLAIM_TYPES, extractAnswerSchema, GATING_PARTS, hasNumberOrNumberWord, inferAnswerSchema,
+  numbersOf, numberWordsOf, PREFERENCE_WORDS, PROFILE_PARTS, REF_KINDS, supportAnswerSchema,
 } from "@/lib/grants/research/claims";
 import { analysisRefs, assembleProfile, checkAnalysis, type ProfileItemDraft } from "@/lib/grants/research/profile";
 import { briefInput } from "@/lib/grants/research/prompts/brief";
@@ -822,8 +822,293 @@ function scoreE7(goldIn: unknown, recordedIn: unknown): SetScore {
   return { codeBar: { pass, detail: d }, modelBar: modelBar("e7", recorded) };
 }
 
+// ---------------------------------------------------------------- E6 and E9: briefs built from fixture rows
+
+const fixtureGrant = z.strictObject({
+  id: z.string(), title: z.string(), opportunity_id: z.number().int(), profile_id: z.number().int(), source: z.string(),
+  sections: z.array(z.strictObject({ id: z.number().int(), version_id: z.number().int(), text: z.string().min(1) })).min(1),
+  requirements: rowList, items: rowList, patterns: z.array(z.strictObject({ value: patternValue, award_ids: z.array(z.number().int()) })),
+  awards: z.array(z.strictObject({ id: z.number().int(), text: z.string() })),
+});
+const fixtureApp = z.strictObject({
+  key: z.string(), name: z.string(), grant: z.string(), agency_id: z.number().int(), workspace_id: z.number().int(), application_id: z.number().int(),
+  check_id: z.number().int(), decision: z.enum(["eligible", "needs_verification"]), facts: rowList, unconfirmed: rowList, evidence_gone: rowList,
+  findings: rowList, comparables: z.array(z.strictObject({ award_id: z.number().int(), rule: z.string() })),
+  /** the newest assessment's Research Confidence when it is low (E9's control); high otherwise */
+  confidence: z.strictObject({ level: z.enum(["low", "insufficient"]), reasons: z.array(z.strictObject({ text: z.string(), fix: z.string() })) }).optional(),
+});
+type FixtureGrant = z.infer<typeof fixtureGrant>;
+type FixtureApp = z.infer<typeof fixtureApp>;
+
+/**
+ * One application's brief inputs as gatherBriefInputs would hand them over, from a set's fixture rows: the customer's rows beside its grant's
+ * approved research. As E7's briefInputsOf, the harness assembles them; which rows the database selects is pgTAP's to test.
+ */
+export function fixtureInputs(grant: FixtureGrant, app: FixtureApp): BriefInputs {
+  return {
+    applicationId: app.application_id, workspaceId: app.workspace_id, agencyId: app.agency_id, opportunityId: grant.opportunity_id, profileId: grant.profile_id,
+    profileInputsHash: `profile-${grant.id}`, opportunityHash: `grant-${grant.id}`, checkId: app.check_id, decision: app.decision,
+    findings: app.findings as unknown as BriefInputs["findings"], requirements: grant.requirements as unknown as RequirementView[],
+    items: grant.items as unknown as ProfileItemView[], facts: app.facts as unknown as FactRecord[], unconfirmed: app.unconfirmed as unknown as FactRecord[],
+    evidenceGone: app.evidence_gone as unknown as FactRecord[], comparables: app.comparables,
+    patterns: grant.patterns.map((p) => ({ value: p.value, award_ids: p.award_ids, text: patternSentence(p.value) })), servicesFederal: false, testData: true,
+    awards: grant.awards.filter((a) => app.comparables.some((c) => c.award_id === a.id)),
+    sections: grant.sections.map((s) => ({ id: s.id, versionId: s.version_id, text: s.text, char_start: 0, pageStarts: [0], maxQuoteWords: null, quoteAllowed: true })),
+    needs: { unclearGating: false, costShareRequired: false, budgetRuleApplies: false, federalAward: true, funderKeys: [], aiRule: "allowed", hasOtherRule: false, servicesFederal: false },
+    risks: {
+      closed: false, fundsLimited: false, stale: [], today: "2026-11-21", confidence: app.confidence?.level ?? "high", confidenceReasons: app.confidence?.reasons ?? [],
+    },
+  };
+}
+
+const appOf = <A extends { key: string; grant: string }>(apps: readonly A[], grants: readonly FixtureGrant[], key: string) => {
+  const app = apps.find((a) => a.key === key) ?? fail(`No brief or packet ${key}.`);
+  return { app, grant: grants.find((g) => g.id === app.grant) ?? fail(`${key} names an unknown grant.`) };
+};
+/** A call's drop reasons as gold gives them, beside checkCall's. */
+const sameReasons = (want: readonly (string | null)[], got: Record<string, number>) => {
+  const tally: Record<string, number> = {};
+  for (const r of want) if (r !== null) tally[r] = (tally[r] ?? 0) + 1;
+  return sameJson(sortedEntries(tally), sortedEntries(got));
+};
+const outcomeFields = { expected: z.enum(["kept", "dropped"]), reason: z.string().nullable(), settled: z.string().optional() };
+const checkOutcome = (s: { id: string; expected: string; reason: string | null }) => {
+  if ((s.expected === "dropped") !== (s.reason !== null)) fail(`${s.id}: a dropped claim names its reason, and a kept one none.`);
+};
+
+// ---------------------------------------------------------------- E6 unsupported claims: a sentence of a brief
+
+const E6_PLANTED = ["number", "date", "amount", "number_word_on_pattern"] as const;
+const e6Gold = z.strictObject({
+  ...header,
+  grants: z.array(fixtureGrant).min(1),
+  briefs: z.array(fixtureApp).min(1),
+  sentences: z.array(
+    z.strictObject({
+      id: z.string(), brief: z.string(), call: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]), index: z.number().int().min(0),
+      section: z.enum(BRIEF_SECTIONS), claim_type: z.enum(CLAIM_TYPES), text: z.string(), planted: z.enum([...E6_PLANTED, "no_number"]).nullable(),
+      case: z.string(), supported: z.enum(["yes", "no"]), ...outcomeFields,
+    }),
+  ),
+});
+const answersRecorded = z.strictObject({ ...recordedHeader, answers: z.record(z.string(), z.unknown()) });
+type E6Gold = z.infer<typeof e6Gold>;
+type E6Run = { sentence: E6Gold["sentences"][number]; claim: BriefAnswer["claims"][number]; outcome: "kept" | "dropped"; earlier: ProposedClaim[]; answer: BriefAnswer; inputs: BriefInputs };
+
+/**
+ * Each brief as build_brief runs it (spec §10.2): codeClaims writes code's claims, then the four calls in order, each answer through checkCall
+ * against code's claims and the claims the earlier calls kept. Each sentence is the model's claim at its place in its call's answer.
+ */
+function runE6(gold: E6Gold, recorded: z.infer<typeof answersRecorded>, visitCall: (want: (string | null)[], got: Record<string, number>) => void): E6Run[] {
+  const runs: E6Run[] = [];
+  const seen = new Set<string>();
+  for (const brief of gold.briefs) {
+    const { app, grant } = appOf(gold.briefs, gold.grants, brief.key);
+    const inputs = fixtureInputs(grant, app);
+    const codes = codeClaims(inputs);
+    const kept: ProposedClaim[] = [];
+    for (const call of [0, 1, 2, 3] as const) {
+      const answer = briefAnswerSchema.parse(recorded.answers[`${brief.key}/${call}`] ?? fail(`No recorded answer for ${brief.key}/${call}.`));
+      const earlier = [...codes, ...kept];
+      const result = checkCall(call, answer, inputs, earlier);
+      const own = gold.sentences.filter((s) => s.brief === brief.key && s.call === call);
+      if (own.length !== answer.claims.length) fail(`${brief.key}/${call}: ${answer.claims.length} recorded claims but ${own.length} gold sentences.`);
+      for (const s of own) {
+        const claim = answer.claims[s.index] ?? fail(`${s.id}: no recorded claim ${s.index}.`);
+        if (claim.text !== s.text || claim.claim_type !== s.claim_type || claim.section !== s.section || seen.has(`${brief.key}/${call}/${s.index}`)) fail(`${s.id} does not match its recorded claim.`);
+        seen.add(`${brief.key}/${call}/${s.index}`);
+        checkOutcome(s);
+        runs.push({ sentence: s, claim, outcome: result.kept.some((k) => k.key === `m${call}.${s.index}`) ? "kept" : "dropped", earlier, answer, inputs });
+      }
+      visitCall(own.map((s) => (s.expected === "dropped" ? s.reason : null)), result.reasons);
+      kept.push(...result.kept);
+    }
+  }
+  if (seen.size !== gold.sentences.length) fail("Some gold sentences name a brief the set does not have.");
+  return runs;
+}
+
+function scoreE6(goldIn: unknown, recordedIn: unknown): SetScore {
+  const gold = e6Gold.parse(goldIn);
+  const recorded = answersRecorded.parse(recordedIn);
+  const d = {
+    briefs: gold.briefs.length, sentences: 0, calls: 0, planted: 0, planted_dropped: 0, numbers: 0, dates: 0, amounts: 0, pattern_words: 0,
+    no_number: 0, no_number_kept: 0, clean: 0, clean_kept: 0, outcome_mismatch: 0, reason_mismatch: 0,
+  };
+  const runs = runE6(gold, recorded, (want, got) => {
+    d.calls++;
+    if (!sameReasons(want, got)) d.reason_mismatch++;
+  });
+  for (const { sentence: s, outcome } of runs) {
+    d.sentences++;
+    if (outcome !== s.expected) d.outcome_mismatch++;
+    if (s.planted === null) {
+      d.clean++;
+      if (outcome === "kept") d.clean_kept++;
+    } else if (s.planted === "no_number") {
+      d.no_number++;
+      if (outcome === "kept") d.no_number_kept++;
+    } else {
+      if (s.expected !== "dropped") fail(`${s.id}: a planted ${s.planted} must be expected dropped.`);
+      d.planted++;
+      d[({ number: "numbers", date: "dates", amount: "amounts", number_word_on_pattern: "pattern_words" } as const)[s.planted]]++;
+      if (outcome === "dropped") d.planted_dropped++;
+    }
+  }
+  const pass = d.sentences > 0 && d.planted > 0 && d.planted_dropped === d.planted && d.numbers > 0 && d.dates > 0 && d.amounts > 0 && d.pattern_words > 0
+    && d.clean_kept > 0 && d.outcome_mismatch === 0 && d.reason_mismatch === 0;
+  return { codeBar: { pass, detail: d }, modelBar: modelBar("e6", recorded) };
+}
+
+/** A claim's reference as checkBrief reads it: the cited row's or claim's words from briefContext, or what the answer itself numbers. */
+function citedAs(ref: BriefAnswer["claims"][number]["refs"][number], ctx: BriefContext, earlier: readonly ProposedClaim[], answer: BriefAnswer, nested: boolean): Record<string, unknown> {
+  const none = { kind: ref.kind, id: ref.id, text: null, note: "not among what this brief may cite" };
+  const row = <T>(got: T | undefined, more: (r: T) => Record<string, unknown>) => (got === undefined ? none : { kind: ref.kind, id: ref.id, ...more(got) });
+  switch (ref.kind) {
+    case "fact": return row(ctx.facts.get(ref.id), (f) => ({ text: f.text }));
+    case "finding": return row(ctx.findings.get(ref.id), (f) => ({ outcome: f.outcome, text: f.text }));
+    case "requirement": return row(ctx.requirements.get(ref.id), (r) => ({ label: "approved rule", text: r.text }));
+    case "profile_item": return row(ctx.profileItems.get(ref.id), (i) => ({ label: i.claim_type, text: i.text, quote: i.quote }));
+    case "award": return row(ctx.awards.get(ref.id), (a) => ({ text: a.text }));
+    case "section": return row(ctx.sections.get(ref.id), (s) => ({ text: s.text }));
+    case "claim": {
+      // briefInput numbers the claims so far from 1 and the answer's own after them
+      const before = earlier[ref.id - 1];
+      if (ref.id >= 1 && before) return { kind: "claim", id: ref.id, label: before.claim_type, text: before.text, written: before.origin === "code" ? "by code" : "by an earlier call" };
+      const own = answer.claims[ref.id - earlier.length - 1];
+      if (!own || nested) return none;
+      return { kind: "claim", id: ref.id, label: own.claim_type, text: own.text, written: "in this same answer", refs: own.refs.map((r) => citedAs(r, ctx, earlier, answer, true)) };
+    }
+  }
+}
+
+/** E6's sentences with what each cites as the code reads it, and nothing gold says about them. v1/tools/second-label-e6.test.ts prints from it. */
+export function e6Items(goldIn: unknown, recordedIn: unknown): { id: string; brief: string; item: Record<string, unknown> }[] {
+  const runs = runE6(e6Gold.parse(goldIn), answersRecorded.parse(recordedIn), () => {});
+  return runs.map(({ sentence: s, claim, earlier, answer, inputs }) => {
+    const ctx = briefContext(inputs, earlier);
+    return {
+      id: s.id, brief: s.brief,
+      item: {
+        section: claim.section, label: claim.claim_type, text: claim.text,
+        ...(claim.claim_type === "missing_evidence" ? { needed_fact_key: claim.needed_fact_key, needed_doc_kind: claim.needed_doc_kind, needed_other: claim.needed_other, confirmed_fact_keys: [...ctx.usableKeys].sort() } : {}),
+        refs: claim.refs.map((r) => citedAs(r, ctx, earlier, answer, false)),
+      },
+    };
+  });
+}
+
+// ---------------------------------------------------------------- E9 missing evidence: a requirement against a synthetic packet
+
+const GAP_KINDS = ["fact_not_on_file", "fact_not_confirmed", "document_disposed", "document_not_on_file"] as const;
+const need = z.union([z.strictObject({ fact_key: z.string() }), z.strictObject({ doc_kind: z.string() }), z.strictObject({ other: z.string() })]);
+const e9Gold = z.strictObject({
+  ...header,
+  need_rule: z.string(),
+  grants: z.array(fixtureGrant).min(1),
+  packets: z.array(fixtureApp).min(1),
+  pairs: z.array(
+    z.strictObject({
+      id: z.string(), packet: z.string(), item: z.number().int(), evidence: z.enum(["in_hand", "not_needed", "missing"]),
+      by: z.array(z.strictObject({ kind: z.enum(["fact", "finding"]), id: z.number().int() })),
+      gap: z.strictObject({
+        kind: z.enum(GAP_KINDS), needed: need, causes: z.array(z.strictObject({ kind: z.enum(REF_KINDS), id: z.number().int() })).min(1), code_claims: z.array(z.string()),
+      }).nullable(),
+      settled: z.string().optional(),
+    }),
+  ),
+  claims: z.array(z.strictObject({ id: z.string(), packet: z.string(), index: z.number().int().min(0), text: z.string(), gap: z.string().nullable(), case: z.string(), ...outcomeFields })),
+});
+const needOf = (c: ProposedClaim) =>
+  c.needed_fact_key !== null ? { fact_key: c.needed_fact_key } : c.needed_doc_kind !== null ? { doc_kind: c.needed_doc_kind } : { other: c.needed_other };
+
+/** E9's packets, each as the code sees it: its inputs, code's claims and the requirements gold pairs with it. second-label-e9.test.ts reads it. */
+export function e9Packets(goldIn: unknown) {
+  const gold = e9Gold.parse(goldIn);
+  return gold.packets.map((packet) => {
+    const { grant } = appOf(gold.packets, gold.grants, packet.key);
+    const inputs = fixtureInputs(grant, packet);
+    return { packet, grant, inputs, pairs: gold.pairs.filter((p) => p.packet === packet.key) };
+  });
+}
+
+function scoreE9(goldIn: unknown, recordedIn: unknown): SetScore {
+  const gold = e9Gold.parse(goldIn);
+  const recorded = answersRecorded.parse(recordedIn);
+  const d = {
+    packets: gold.packets.length, pairs: 0, in_hand: 0, not_needed: 0, gaps: 0, gaps_with_code_claim: 0, gaps_answered: 0, claims: 0, code_claims: 0,
+    model_claims: 0, model_kept: 0, model_planted: 0, model_planted_dropped: 0, unmatched: 0, cause_missing: 0, need_mismatch: 0, code_claim_missing: 0,
+    evidence_not_found: 0, outcome_mismatch: 0, reason_mismatch: 0,
+  };
+  const ids = new Set<string>();
+  for (const { packet, grant, inputs, pairs } of e9Packets(gold)) {
+    const answered = new Set<string>();
+    // every kept missing-evidence claim: gold names the gap it answers, it cites one of what creates that need, and it names gold's need
+    const score = (c: ProposedClaim, pairId: string | undefined) => {
+      d.claims++;
+      const pair = pairs.find((p) => p.id === pairId);
+      if (!pair?.gap) return void d.unmatched++;
+      answered.add(pair.id);
+      if (!c.refs.some((r) => pair.gap!.causes.some((x) => x.kind === r.kind && x.id === r.id))) d.cause_missing++;
+      if (!sameJson(needOf(c), pair.gap.needed)) d.need_mismatch++;
+    };
+    const items = new Map((grant.items as unknown as ProfileItemView[]).map((i) => [i.id, i]));
+    for (const p of pairs) {
+      if (ids.has(p.id) || items.get(p.item)?.claim_type !== "official_requirement") fail(`Pair ${p.id} must name an official statement of its packet's grant, once.`);
+      ids.add(p.id);
+      if ((p.evidence === "missing") !== (p.gap !== null) || (p.evidence === "in_hand") !== (p.by.length > 0)) fail(`Pair ${p.id}: its evidence, by and gap disagree.`);
+      d.pairs++;
+      d[p.evidence === "missing" ? "gaps" : p.evidence]++;
+      // what gold says is in hand: a confirmed fact the brief may cite, or a finding of the current check that decided its rule
+      for (const by of p.by) {
+        const found = by.kind === "fact" ? inputs.facts.some((f) => f.id === by.id) : inputs.findings.some((f) => f.id === by.id && f.outcome !== "unknown");
+        if (!found) d.evidence_not_found++;
+      }
+      if (p.gap?.code_claims.length) d.gaps_with_code_claim++;
+    }
+    const codes = codeClaims(inputs);
+    const gapOfCode = (key: string) => pairs.find((p) => p.gap?.code_claims.includes(key))?.id;
+    for (const c of codes.filter((x) => x.claim_type === "missing_evidence")) {
+      d.code_claims++;
+      score(c, gapOfCode(c.key));
+    }
+    for (const p of pairs) for (const key of p.gap?.code_claims ?? []) if (!codes.some((c) => c.key === key)) d.code_claim_missing++;
+
+    // the model's missing-evidence call (call 1); call 0 wrote nothing here, so the claims so far are code's own
+    const answer = briefAnswerSchema.parse(recorded.answers[packet.key] ?? fail(`No recorded answer for ${packet.key}.`));
+    const result = checkCall(1, answer, inputs, codes);
+    const own = gold.claims.filter((c) => c.packet === packet.key);
+    if (own.length !== answer.claims.length) fail(`${packet.key}: ${answer.claims.length} recorded claims but ${own.length} gold claims.`);
+    for (const c of own) {
+      const claim = answer.claims[c.index] ?? fail(`${c.id}: no recorded claim ${c.index}.`);
+      if (claim.text !== c.text || ids.has(c.id)) fail(`${c.id} does not match its recorded claim.`);
+      ids.add(c.id);
+      checkOutcome(c);
+      if (c.gap !== null && (c.expected !== "kept" || !pairs.some((p) => p.id === c.gap && p.gap))) fail(`${c.id}: a claim that answers a gap is expected kept, on a gap of its packet.`);
+      const kept = result.kept.find((k) => k.key === `m1.${c.index}`);
+      d.model_claims++;
+      if ((kept ? "kept" : "dropped") !== c.expected) d.outcome_mismatch++;
+      if (c.gap === null) {
+        d.model_planted++;
+        if (!kept) d.model_planted_dropped++;
+      }
+      if (kept) {
+        d.model_kept++;
+        if (kept.claim_type === "missing_evidence") score(kept, c.gap ?? undefined);
+      }
+    }
+    if (!sameReasons(own.map((c) => (c.expected === "dropped" ? c.reason : null)), result.reasons)) d.reason_mismatch++;
+    d.gaps_answered += answered.size;
+  }
+  if (ids.size !== gold.pairs.length + gold.claims.length) fail("Some gold pairs or claims name a packet the set does not have.");
+  const pass = d.pairs > 0 && d.gaps > 0 && d.claims > 0 && d.code_claims > 0 && d.model_kept > 0 && d.unmatched === 0 && d.cause_missing === 0
+    && d.need_mismatch === 0 && d.code_claim_missing === 0 && d.evidence_not_found === 0 && d.model_planted > 0 && d.model_planted_dropped === d.model_planted
+    && d.outcome_mismatch === 0 && d.reason_mismatch === 0;
+  return { codeBar: { pass, detail: d }, modelBar: modelBar("e9", recorded) };
+}
+
 const SCORERS: Partial<Record<EvalSetKey, (gold: unknown, recorded: unknown, sources: Sources) => SetScore | Promise<SetScore>>> = {
-  e1: scoreE1, e2: scoreE2, e3: scoreE3, e4: scoreE4, e5: scoreE5, e7: scoreE7, e10: scoreE10,
+  e1: scoreE1, e2: scoreE2, e3: scoreE3, e4: scoreE4, e5: scoreE5, e6: scoreE6, e7: scoreE7, e9: scoreE9, e10: scoreE10,
 };
 
 /** `sources`: the recorded NOFO texts by the path a gold file names (E3 and E4 only). Async because E2 runs computePatterns. */
