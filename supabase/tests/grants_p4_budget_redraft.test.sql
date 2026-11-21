@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(17);
+select plan(26);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -16,7 +16,7 @@ end $$;
 -- Grant writer Phase 4 fix wave FW-d2 (ruling FW-d2; whole-branch review M2): a budget link names a sentence by its id, so a save whose
 -- body does not keep its parent's sentence ids (a model answer numbered from 1, a restored version, a start over) clears the section's
 -- links and returns a confirmed budget to draft; a save that keeps each kept sentence's id (a hand edit, a rebase, "Use this wording")
--- keeps them. Fixtures (superuser; rolled back): agency 1 with S staff assigned to client F (funding) and its workspace W; funder us:t-p4l
+-- keeps them, but (ruling FW-d2-b) a link to a sentence the save took out goes, so an id reused later never inherits it. Fixtures (superuser; rolled back): agency 1 with S staff assigned to client F (funding) and its workspace W; funder us:t-p4l
 -- (grants_gov code T-P4L) with an approved allowed AI rule, so model text passes the gate; a fixture grant of it; an application at
 -- drafting with a fixture input I (ref fact:-101) and a proposal P whose plan is confirmed, with sections A (sentences 1 and 2) and B
 -- (sentence 1), each with a hand-written first version; P's current budget with lines L1 and L2; answered section_write runs of A.
@@ -63,6 +63,8 @@ insert into bd values
   -- "Use this wording": sentence 1's text replaced, its id kept
   ('suggestion', '{"paragraphs": [{"sentences": [{"id": 1, "text": "A full-time coordinator runs the outreach.", "kind": "plan", "cites": []},
                                                  {"id": 2, "text": "The team travels to each county.", "kind": "plan", "cites": []}]}]}'),
+  -- a person's edit that takes out sentence 2, the highest id (the editor gives the next sentence it adds that id again)
+  ('dropped', '{"paragraphs": [{"sentences": [{"id": 1, "text": "A coordinator runs the outreach.", "kind": "plan", "cites": []}]}]}'),
   ('empty', '{"paragraphs": []}');
 insert into grant_section_versions (client_id, workspace_id, section_id, version_no, input_id, action, author_kind, body, body_hash, word_count, char_count,
                                     ai_derived)
@@ -166,21 +168,27 @@ insert into cases values
   (7, 'a start over by hand (no parent)', 'manual_edit', 'staff', 'empty', 'none', '0,1,draft'),
   (8, 'a hand edit (each kept sentence keeps its id)', 'manual_edit', 'staff', 'kept', 'current', '2,1,confirmed'),
   (9, 'a rebase (the same sentences, changed sources taken out)', 'rebase', 'staff', 'first', 'current', '2,1,confirmed'),
-  (10, 'Use this wording (one sentence replaced in place)', 'review_suggestion', 'model', 'suggestion', 'current', '2,1,confirmed');
+  (10, 'Use this wording (one sentence replaced in place)', 'review_suggestion', 'model', 'suggestion', 'current', '2,1,confirmed'),
+  (11, 'a hand edit that takes out sentence 2 (FW-d2-b: its link goes, sentence 1''s stays)', 'manual_edit', 'staff', 'dropped', 'current', '1,1,draft');
 create temp table runs as select c.n, c.name, pg_temp.write(c.action, c.author, bd.j, c.parent) as got, c.want from cases c join bd on bd.name = c.body;
 select is((select jsonb_agg(r.name || ': ' || r.got order by r.n) from runs r where r.got is distinct from r.want), null,
   'FW-d2: a model answer, a revert and a start over clear the section''s links and return the confirmed budget to draft; a hand edit, a rebase and Use this wording keep them');
-select is((select count(*) from runs), 10::bigint, 'on all ten version saves');
+select is((select count(*) from runs), 11::bigint, 'on all eleven version saves');
 select is((select array_agg(a.after ->> 'action' order by a.after ->> 'action') from audit_log a where a.action = 'grant_budget.links_clear'),
-  array['align_criteria', 'draft', 'improve_clarity', 'manual_edit', 'regenerate', 'revert', 'strengthen_evidence'],
-  'each clearing save is audited once, naming its action; a save that keeps the links writes no such row');
+  array['align_criteria', 'draft', 'improve_clarity', 'manual_edit', 'manual_edit', 'regenerate', 'revert', 'strengthen_evidence'],
+  'each save that clears a link is audited once, naming its action; a save that keeps every link writes no such row');
 select is((select jsonb_agg(jsonb_build_object('type', a.object_type, 'id', a.object_id, 'before', a.before, 'links', a.after -> 'links', 'toDraft', a.after -> 'budget_to_draft',
                                                'version', v.action || ':' || coalesce(v.parent_version_id::text, 'none'), 'actor', a.actor_user_id))
            from audit_log a join grant_section_versions v on v.id = (a.after ->> 'version_id')::bigint
-           where a.action = 'grant_budget.links_clear' and a.after ->> 'action' = 'manual_edit'),
+           where a.action = 'grant_budget.links_clear' and a.after ->> 'action' = 'manual_edit' and v.parent_version_id is null),
   (select jsonb_build_array(jsonb_build_object('type', 'grant_section', 'id', sa::text, 'before', '{"links": 2}'::jsonb, 'links', 0, 'toDraft', true,
                                                'version', 'manual_edit:none', 'actor', '44444444-4444-4444-4444-444444444444')) from fx),
-  'the row is the section''s: the links cleared, the version that cleared them, whether the budget went back to draft, and who saved');
+  'the row is the section''s: the links cleared, the links left, the version that cleared them, whether the budget went back to draft, and who saved');
+select is((select jsonb_agg(jsonb_build_object('before', a.before, 'links', a.after -> 'links', 'toDraft', a.after -> 'budget_to_draft'))
+           from audit_log a join grant_section_versions v on v.id = (a.after ->> 'version_id')::bigint
+           where a.action = 'grant_budget.links_clear' and a.after ->> 'action' = 'manual_edit' and v.parent_version_id is not null),
+  '[{"before": {"links": 1}, "links": 1, "toDraft": true}]'::jsonb,
+  'FW-d2-b: the hand edit that took out sentence 2 is audited with the one link it cleared and the one left');
 
 -- ---------------------------------------------------------------- through the savers
 
@@ -214,8 +222,37 @@ select lives_ok($$select grant_section_version_save(sa, pg_temp.b('kept'), 'manu
 select is(pg_temp.left_over(), '2,1,confirmed', 'a hand edit keeps A''s links and the budget confirmed');
 select lives_ok($$select grant_section_version_save(sa, null, 'revert', a1, '[]') from fx$$, 'staff restore A''s first version');
 select is(pg_temp.left_over(), '0,1,draft', 'a restore clears A''s links and returns the budget to draft');
+-- ruling FW-d2-b (review I1): A's text is sentences 1 and 2 again (the restore); a hand edit that takes out sentence 2 takes its link, and
+-- the sentence the editor adds later with the same id is not linked by it
+select pg_temp.relink();
+select lives_ok($$select grant_section_version_save(sa, pg_temp.b('dropped'), 'manual_edit', (select s.current_version_id from grant_proposal_sections s where s.id = sa), '[]') from fx$$,
+  'staff save a hand edit of A that takes out sentence 2');
+select is(array[pg_temp.left_over(), (select count(*) from grant_budget_links k where k.line_id = (select l2 from fx))::text], array['1,1,draft', '0'],
+  'FW-d2-b: sentence 2''s link goes (L2 has none), sentence 1''s stays, and the confirmed budget returns to draft');
+select lives_ok($$select grant_section_version_save(sa, pg_temp.b('kept'), 'manual_edit', (select s.current_version_id from grant_proposal_sections s where s.id = sa), '[]') from fx$$,
+  'staff add a sentence that takes id 2 again');
+select is(array[(select count(*) from grant_budget_links k where k.line_id = (select l2 from fx))::text, pg_temp.refusal($$select grant_budget_confirm((select b from fx), '[]')$$)],
+  array['0', '22023:note_missing'], 'I1: the new sentence 2 explains nothing: L2 stays unlinked and needs its link or note');
 reset role;
--- a budget already in draft stays in draft; a link to a line of an earlier budget is cleared too, and leaves the current budget as it is
+-- a budget already in draft stays in draft
+select pg_temp.relink();
+update grant_budgets set status = 'draft', confirmed_by = null, confirmed_at = null where id = (select b from fx);
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select lives_ok($$select grant_section_version_save(sa, null, 'revert', a1, '[]') from fx$$, 'staff restore A''s first version, the budget in draft');
+reset role;
+select is(array[pg_temp.left_over(), (select a.after ->> 'budget_to_draft' from audit_log a where a.action = 'grant_budget.links_clear' order by a.id desc limit 1)],
+  array['0,1,draft', 'false'], 'M2: A''s links are cleared and the budget stays in draft (budget_to_draft false)');
+-- a save that would clear, on a section with no link, writes no audit row
+create temp table seen as select max(a.id) as id from audit_log a;
+grant select on seen to authenticated;
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select lives_ok($$select grant_section_version_save(sa, null, 'revert', a1, '[]') from fx$$, 'staff restore A''s first version, A having no link');
+reset role;
+select is((select count(*) from audit_log a where a.action = 'grant_budget.links_clear' and a.id > (select id from seen)), 0::bigint,
+  'M2: no link cleared, no grant_budget.links_clear row');
+-- a link to a line of an earlier budget is cleared too, and leaves the current budget as it is
 select pg_temp.relink();
 delete from grant_budget_links where section_id = (select sa from fx);
 insert into grant_budget_links (client_id, workspace_id, line_id, section_id, sentence_id) select cx, wx, l3, sa, 1 from fx;

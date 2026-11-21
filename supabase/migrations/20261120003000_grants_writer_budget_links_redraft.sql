@@ -8,12 +8,15 @@
 --    strengthen_evidence and align_criteria (the model's answer, numbered afresh), revert (the restored version's ids) and a manual_edit
 --    with no parent (a start over, or a section's first text), and for any action added later; it keeps them for a manual_edit on top of
 --    the current version (the editor keeps a kept sentence's id), a rebase (the same sentences, changed cites taken out) and
---    review_suggestion (one sentence's text replaced in place). Each clearing is audited (grant_budget.links_clear), in the saver's name.
+--    review_suggestion (one sentence's text replaced in place), except (ruling FW-d2-b, fix round 1, review I1) a link to a sentence the
+--    new body does not have, which goes by id: the editor gives a new sentence the highest id plus one, so a removed sentence's id can come
+--    back on unrelated text. Each clearing is audited (grant_budget.links_clear), in the saver's name.
 
 -- ---------------------------------------------------------------- the shared version write
 
 -- The shared version write, as 20261120001410 (see its comment there, and 20261120001300's), and (FW-d2) a save that does not keep its
--- parent's sentence ids clears the section's budget links, returning a confirmed budget whose line lost one to draft.
+-- parent's sentence ids clears the section's budget links, and one that keeps them clears the links to sentences it took out (FW-d2-b),
+-- returning a confirmed budget whose line lost one to draft.
 create or replace function private.grant_section_version_write(p_s public.grant_proposal_sections, p_p public.grant_proposals, p_body jsonb, p_action text,
                                                                p_author text, p_run_id bigint, p_parent_version_id bigint, p_trace_flags jsonb, p_dropped int,
                                                                p_by uuid, out o_id bigint, out o_no int, out o_flags int, out o_over boolean, out o_asked int)
@@ -110,20 +113,24 @@ begin
 
   -- FW-d2: a budget link names a sentence by its id, so a save that does not keep the parent's sentence ids (a model answer, numbered from
   -- 1; a restored version, with its own; a start over, with no parent) clears the section's links, and a confirmed budget a line of which
-  -- lost one goes back to draft. A hand edit, a rebase and "Use this wording" keep each kept sentence's id: their links stay (one to a
-  -- sentence the save removed already counts as unlinked). Audited when a link is cleared.
-  if not (p_action in ('manual_edit', 'rebase', 'review_suggestion') and p_parent_version_id is not null) then
-    with gone as (delete from public.grant_budget_links k where k.section_id = p_s.id returning k.line_id),
-         drafted as (update public.grant_budgets b set status = 'draft', confirmed_by = null, confirmed_at = null
-                     where b.proposal_id = p_p.id and b.current and b.status = 'confirmed'
-                       and exists (select 1 from gone join public.grant_budget_lines l on l.id = gone.line_id where l.budget_id = b.id)
-                     returning b.id)
-    select (select count(*) from gone), exists (select 1 from drafted) into v_cleared, v_drafted;
-    if v_cleared > 0 then
-      perform private.audit((select c.agency_id from public.clients c where c.id = p_s.client_id), p_s.client_id, 'grant_budget.links_clear', 'grant_section',
-        p_s.id::text, jsonb_build_object('links', v_cleared),
-        jsonb_build_object('links', 0, 'version_id', o_id, 'action', p_action, 'budget_to_draft', v_drafted), p_by);
-    end if;
+  -- lost one goes back to draft. A hand edit, a rebase and "Use this wording" keep each kept sentence's id: their links stay, but
+  -- (FW-d2-b) a link to a sentence the save took out goes too, by id only, so a sentence added later with that id (the editor gives the
+  -- next one the highest id plus one) never inherits it. Audited when a link is cleared, with the links the section keeps.
+  with gone as (delete from public.grant_budget_links k
+                where k.section_id = p_s.id
+                  and (not (p_action in ('manual_edit', 'rebase', 'review_suggestion') and p_parent_version_id is not null)
+                       or not exists (select 1 from jsonb_path_query(p_body, '$.paragraphs[*].sentences[*].id') i where i = to_jsonb(k.sentence_id)))
+                returning k.line_id),
+       drafted as (update public.grant_budgets b set status = 'draft', confirmed_by = null, confirmed_at = null
+                   where b.proposal_id = p_p.id and b.current and b.status = 'confirmed'
+                     and exists (select 1 from gone join public.grant_budget_lines l on l.id = gone.line_id where l.budget_id = b.id)
+                   returning b.id)
+  select (select count(*) from gone), exists (select 1 from drafted) into v_cleared, v_drafted;
+  if v_cleared > 0 then
+    perform private.audit((select c.agency_id from public.clients c where c.id = p_s.client_id), p_s.client_id, 'grant_budget.links_clear', 'grant_section',
+      p_s.id::text, jsonb_build_object('links', v_cleared),
+      jsonb_build_object('links', (select count(*) from public.grant_budget_links k where k.section_id = p_s.id), 'version_id', o_id, 'action', p_action,
+                         'budget_to_draft', v_drafted), p_by);
   end if;
 
   -- spec §10.2: a gap sentence opens a request for its need, once while one is open
