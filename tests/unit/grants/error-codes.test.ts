@@ -56,10 +56,12 @@ test("Phase 3's codes say exactly what the Phase 3 global constraints say", () =
     GR049: "Tick that each source is the funder's own document, then save the review before approving.", // Task 28c fix round 1 (T28c-a)
     GR050: "Approve this grant's funder research before building a strategy brief.", // Task 29 fix round 1 (T29-a (b))
     GR051: "This grant's funder research is test data. Build briefs from live research only.", // Task 29 fix round 1 (T29-a, M-3)
+    GR052: "This permission cannot be recorded. Choose the client's signed permission form from this customer's documents, and confirm the client received this as the applicant.", // Task 39 (T39-a)
   };
   for (const [code, text] of Object.entries(words)) expect(CODE_MESSAGES[code], code).toBe(text);
   expect(raised).toContain("GR048"); // T15-h: the AI-rule writers raise it for a link-only document
   expect(raised).toContain("GR049"); // T28c-a: grant_profile_review_approve raises it for a review saved without the licence tick
   expect(raised).toContain("GR050"); // T29-a (b): grant_brief_request, when the agency has not approved the grant's current research
   expect(raised).toContain("GR051"); // T29-a M-3: grant_brief_request, for a live grant whose approved research is test data
+  expect(raised).toContain("GR052"); // T39-a: grant_consent_record, for every input it refuses
 });

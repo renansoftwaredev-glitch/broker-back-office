@@ -3,11 +3,12 @@
 // the workspace's, and it names one; never disposed; never a class that is not grant evidence), so the picker offers nothing the database
 // refuses. documentView says each linked document's real state in words: a file no scanner checked is "Not scanned for malware", and no
 // state ever says clean or scanned.
-import { dayIn, plural } from "@/lib/format";
+import { dayIn, dayWords, plural } from "@/lib/format";
 import { GRANT_UPLOAD_TYPES, type VaultClass } from "@/lib/vault/files";
 
 export const GRANT_DOC_KINDS = [
-  "business_plan", "financial_statement", "project_budget", "registration", "past_application", "award_notice", "impact_report", "support_letter", "other",
+  "business_plan", "financial_statement", "project_budget", "registration", "past_application", "reviewer_feedback", "award_notice", "impact_report",
+  "support_letter", "other",
 ] as const;
 export type GrantDocKind = (typeof GRANT_DOC_KINDS)[number];
 export const DOC_KIND_LABELS: Record<GrantDocKind, string> = {
@@ -16,6 +17,7 @@ export const DOC_KIND_LABELS: Record<GrantDocKind, string> = {
   project_budget: "Project budget",
   registration: "Registration",
   past_application: "Past application",
+  reviewer_feedback: "Reviewer comments", // Phase 3 Task 39 (spec §4.8): kept, never read
   award_notice: "Award notice",
   impact_report: "Impact report",
   support_letter: "Support letter",
@@ -56,6 +58,19 @@ export const offerable = (doc: LinkCandidate, companyId: number, linked: Readonl
 export type UnscannedPolicy = "ask" | "block" | "allow";
 type Tone = "neutral" | "success" | "warning" | "info" | "danger";
 
+// Phase 3 Task 39 (spec §4.8): the kinds used only with the client's signed permission, and the purpose each one's permission names
+export const CONSENT_PURPOSE = { reviewer_feedback: "reviewer_feedback_use", past_application: "past_application_reuse" } as const;
+export type ConsentKind = keyof typeof CONSENT_PURPOSE;
+/** A document's permission that is not revoked (grant_document_consents). */
+export type ConsentRecord = {
+  id: number;
+  scope: "this_application" | "future_applications";
+  application_id: number | null;
+  signer_name: string;
+  signer_role: string;
+  signed_on: string;
+};
+
 /** A workspace's linked document as the page reads it: the link, its vault row's name and status, and how many facts were read from it. */
 export type DocumentRecord = {
   id: number;
@@ -69,8 +84,9 @@ export type DocumentRecord = {
   file_name: string;
   vault_status: string;
   facts: number;
+  consent: ConsentRecord | null; // its newest permission not revoked
 };
-export type DocAction = "read_anyway" | "retry" | "review";
+export type DocAction = "read_anyway" | "retry" | "review" | "record_consent" | "revoke_consent";
 export type DocumentView = {
   id: number;
   vaultDocumentId: number;
@@ -82,6 +98,8 @@ export type DocumentView = {
   detail: string | null;
   actions: DocAction[];
   canOpen: boolean;
+  // reviewer comments and past applications only: the permission recorded, in words, or none yet
+  consent: { kind: ConsentKind; recorded: { id: number; words: string } | null } | null;
 };
 
 // fix wave B (carry, Task 11; spec §11 "wherever it appears"): the vault's lists, the packs and the contract file views show the same words
@@ -95,8 +113,22 @@ const READING = { words: "Reading", tone: "info" } as const;
 const NOT_READ_HERE = "Your agency does not read files that have not been scanned for malware.";
 const BLOCKED = { words: "Blocked", tone: "danger" } as const;
 
-/** One linked document's row: its real state (spec §9.3: reading, N facts found, no readable text, failed), and what may be done. */
-export function documentView(doc: DocumentRecord, { policy, archived, timeZone }: { policy: UnscannedPolicy; archived: boolean; timeZone: string }): DocumentView {
+/** A recorded permission in plain words: what it covers, who signed it and on which day. */
+function consentWords(c: ConsentRecord, applications: ReadonlyMap<number, string>) {
+  const covers = c.scope === "future_applications" ? "future applications" : `${applications.get(c.application_id ?? 0) ?? "one application"} only`;
+  return `Permission recorded for ${covers}. Signed by ${c.signer_name} (${c.signer_role}) on ${dayWords(c.signed_on)}.`;
+}
+
+/**
+ * One linked document's row: its real state (spec §9.3: reading, N facts found, no readable text, failed), and what may be done. Reviewer
+ * comments are kept and never read (spec §4.8), so they show no reading state and no reading control; they and past applications offer to
+ * record the client's signed permission, or show the one recorded with Revoke permission. `applications` names the workspace's
+ * applications by their grant, for a permission that covers one.
+ */
+export function documentView(
+  doc: DocumentRecord,
+  { policy, archived, timeZone, applications = new Map() }: { policy: UnscannedPolicy; archived: boolean; timeZone: string; applications?: ReadonlyMap<number, string> },
+): DocumentView {
   const base = {
     id: doc.id,
     vaultDocumentId: doc.vault_document_id,
@@ -105,11 +137,19 @@ export function documentView(doc: DocumentRecord, { policy, archived, timeZone }
     added: `Added ${dayIn(doc.created_at, timeZone)}`,
     scan: doc.scan_status === "clean" ? null : SCAN[doc.scan_status],
   };
-  const ended = (status: DocumentView["status"], detail: string | null) => ({ ...base, status, detail, actions: [] as DocAction[], canOpen: false });
+  const ended = (status: DocumentView["status"], detail: string | null) => ({ ...base, status, detail, actions: [] as DocAction[], canOpen: false, consent: null });
   // disposed: by an approved disposal, or an upload whose finish never ran, a day on (T11-e)
   if (doc.vault_status === "disposed") return ended({ words: "Disposed of", tone: "neutral" }, null);
   if (doc.vault_status !== "stored") return ended({ words: "Upload not finished", tone: "neutral" }, "The file has not arrived. If the upload stopped, upload it again.");
   if (doc.scan_status === "infected" || doc.scan_status === "scan_failed") return ended(BLOCKED, "It is never read or opened.");
+
+  const consentKind = Object.hasOwn(CONSENT_PURPOSE, doc.kind) ? (doc.kind as ConsentKind) : null;
+  const shown = (status: DocumentView["status"], detail: string | null, actions: DocAction[]): DocumentView => {
+    const all: DocAction[] = consentKind ? [...actions, doc.consent ? "revoke_consent" : "record_consent"] : actions;
+    const consent = consentKind && { kind: consentKind, recorded: doc.consent && { id: doc.consent.id, words: consentWords(doc.consent, applications) } };
+    return { ...base, status, detail, actions: archived ? all.filter((a) => a === "review") : all, canOpen: true, consent };
+  };
+  if (doc.kind === "reviewer_feedback") return shown({ words: "Kept, not read", tone: "neutral" }, "Reviewer comments are stored here. Nothing is read from them.", []);
 
   const unscanned = doc.scan_status === "unscanned";
   const askFirst = unscanned && policy === "ask" && doc.unscanned_ack_at === null; // Read it anyway is offered, once, under ask only
@@ -160,5 +200,5 @@ export function documentView(doc: DocumentRecord, { policy, archived, timeZone }
   }
   // a read that needs Read it anyway first (Try again answers GR009 until someone chooses it)
   if (askFirst && !blockedNow && doc.text_status !== "read" && doc.text_status !== "too_large") actions = ["read_anyway", ...actions];
-  return { ...base, status, detail, actions: archived ? actions.filter((a) => a === "review") : actions, canOpen: true };
+  return shown(status, detail, actions);
 }

@@ -12,8 +12,10 @@ const doc = (over: Partial<LinkCandidate> = {}): LinkCandidate => ({
 });
 
 test("the kinds are the spec's, each with its words", () => {
-  expect(GRANT_DOC_KINDS).toEqual(["business_plan", "financial_statement", "project_budget", "registration", "past_application", "award_notice", "impact_report", "support_letter", "other"]);
+  expect(GRANT_DOC_KINDS).toEqual(["business_plan", "financial_statement", "project_budget", "registration", "past_application", "reviewer_feedback", "award_notice",
+    "impact_report", "support_letter", "other"]);
   expect(DOC_KIND_LABELS.business_plan).toBe("Business plan");
+  expect(DOC_KIND_LABELS.reviewer_feedback).toBe("Reviewer comments"); // Phase 3 Task 39
   expect(Object.keys(DOC_KIND_LABELS)).toEqual([...GRANT_DOC_KINDS]);
 });
 
@@ -53,10 +55,43 @@ describe("linkRefusal is grant_document_link's rule (R1, T2-a)", () => {
 
 const record = (over: Partial<DocumentRecord> = {}): DocumentRecord => ({
   id: 5, vault_document_id: 50, kind: "business_plan", text_status: "pending", scan_status: "unscanned", unscanned_ack_at: null, pages: null,
-  created_at: "2026-11-14T15:00:00Z", file_name: "grant-evidence-1.pdf", vault_status: "stored", facts: 0, ...over,
+  created_at: "2026-11-14T15:00:00Z", file_name: "grant-evidence-1.pdf", vault_status: "stored", facts: 0, consent: null, ...over,
 });
 const view = (over: Partial<DocumentRecord> = {}, policy: "ask" | "block" | "allow" = "ask", archived = false) =>
-  documentView(record(over), { policy, archived, timeZone: "America/Chicago" });
+  documentView(record(over), { policy, archived, timeZone: "America/Chicago", applications: new Map([[7, "Rural Business Grant"]]) });
+
+// Phase 3 Task 39 (spec §4.8; ruling T39-g)
+describe("reviewer comments are kept, not read; they and past applications take the client's signed permission", () => {
+  const consent = { id: 3, scope: "future_applications", application_id: null, signer_name: "Dana Lee", signer_role: "Owner", signed_on: "2026-11-02" } as const;
+
+  test("reviewer comments: Kept, not read, with no reading control, and the prompt for the permission", () => {
+    for (const text_status of ["pending", "awaiting_ack", "failed", "no_text", "blocked"] as const) {
+      for (const policy of ["ask", "block", "allow"] as const) {
+        expect(view({ kind: "reviewer_feedback", text_status }, policy)).toMatchObject({
+          kind: "Reviewer comments", status: { words: "Kept, not read" }, detail: "Reviewer comments are stored here. Nothing is read from them.",
+          actions: ["record_consent"], canOpen: true, consent: { kind: "reviewer_feedback", recorded: null },
+        });
+      }
+    }
+    expect(view({ kind: "reviewer_feedback" }).scan).toEqual({ words: "Not scanned for malware", tone: "warning" }); // F3 still says it
+  });
+
+  test("a recorded permission in plain words with Revoke permission; one application by its grant", () => {
+    expect(view({ kind: "past_application", consent })).toMatchObject({
+      status: { words: "Not read yet" }, actions: ["read_anyway", "revoke_consent"],
+      consent: { kind: "past_application", recorded: { id: 3, words: "Permission recorded for future applications. Signed by Dana Lee (Owner) on Nov 2, 2026." } },
+    });
+    expect(view({ kind: "reviewer_feedback", consent: { ...consent, scope: "this_application", application_id: 7 } }).consent?.recorded?.words).toBe(
+      "Permission recorded for Rural Business Grant only. Signed by Dana Lee (Owner) on Nov 2, 2026.");
+  });
+
+  test("no other kind takes one; an archived workspace shows the permission and offers no change; a disposed document shows none", () => {
+    expect(view()).toMatchObject({ consent: null, actions: ["read_anyway"] });
+    expect(view({ kind: "past_application", consent }, "ask", true)).toMatchObject({ actions: [], consent: { recorded: { id: 3 } } });
+    expect(view({ kind: "reviewer_feedback" }, "ask", true).actions).toEqual([]);
+    expect(view({ kind: "past_application", vault_status: "disposed", consent })).toMatchObject({ consent: null, actions: [] });
+  });
+});
 
 describe("documentView says the real state (T11-i)", () => {
   test("a new upload under ask: not scanned for malware, waiting for Read it anyway", () => {

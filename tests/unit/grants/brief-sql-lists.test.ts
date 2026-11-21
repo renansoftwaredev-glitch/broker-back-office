@@ -10,6 +10,8 @@ import { bannedWords, BRIEF_SECTIONS, CLAIM_TYPES, REF_KINDS } from "@/lib/grant
 const sql = readFileSync("supabase/migrations/20261115002900_grants_briefs.sql", "utf8");
 // fix round 1 (ruling T29-a (a)): needed_fact_key's list is re-made here, with every fact key
 const fix = readFileSync("supabase/migrations/20261115002910_grants_briefs_fix.sql", "utf8");
+// Task 39: reviewer_feedback joins the document kinds, and its migration re-makes the three checks that list them
+const consents = readFileSync("supabase/migrations/20261115003900_grants_consents.sql", "utf8");
 // every list a migration marks `-- <NAME> (<file>.ts)`: the values of the first `in (...)` after the marker, in order
 const listsAfter = (name: string, source = sql) =>
   [...source.matchAll(new RegExp(`-- ${name} \\([a-z]+\\.ts\\)\\n[\\s\\S]*? in \\(([^)]*)\\)`, "g"))].map((m) =>
@@ -20,7 +22,8 @@ describe("the brief tables' closed lists equal the TypeScript ones", () => {
     expect(listsAfter("BRIEF_SECTIONS")).toEqual([[...BRIEF_SECTIONS], [...BRIEF_SECTIONS]]);
     expect(listsAfter("CLAIM_TYPES")).toEqual([[...CLAIM_TYPES]]);
     expect(listsAfter("REF_KINDS")).toEqual([[...REF_KINDS]]);
-    expect(listsAfter("GRANT_DOC_KINDS")).toEqual([[...GRANT_DOC_KINDS]]);
+    // grant_documents.kind, grant_retention_policies.applies_kind and grant_brief_claims.needed_doc_kind
+    expect(listsAfter("GRANT_DOC_KINDS", consents)).toEqual([[...GRANT_DOC_KINDS], [...GRANT_DOC_KINDS], [...GRANT_DOC_KINDS]]);
     expect(listsAfter("FACT_CATALOGUE", fix)).toEqual([Object.keys(FACT_CATALOGUE)]);
   });
 });

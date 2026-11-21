@@ -2271,6 +2271,44 @@ isOneToOne: false
       referencedColumns: ["workspace_id","id"]
     }
                   ]
+                },"grant_document_consents": {
+                  Row: {
+                    "applicant_not_reviewer": boolean,"application_id": number | null,"client_id": number,"created_at": string,"document_id": number,"evidence_document_id": number,"id": number,"purpose": string,"recorded_by": string | null,"revoked_at": string | null,"scope": string,"signed_on": string,"signer_name": string,"signer_role": string,"updated_at": string,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "applicant_not_reviewer": boolean,"application_id"?: number | null,"client_id": number,"created_at"?: string,"document_id": number,"evidence_document_id": number,"id"?: never,"purpose": string,"recorded_by"?: string | null,"revoked_at"?: string | null,"scope": string,"signed_on": string,"signer_name": string,"signer_role": string,"updated_at"?: string,"workspace_id": number
+                  }
+                  Update: {
+                    "applicant_not_reviewer"?: boolean,"application_id"?: number | null,"client_id"?: number,"created_at"?: string,"document_id"?: number,"evidence_document_id"?: number,"id"?: never,"purpose"?: string,"recorded_by"?: string | null,"revoked_at"?: string | null,"scope"?: string,"signed_on"?: string,"signer_name"?: string,"signer_role"?: string,"updated_at"?: string,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_document_consents_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_document_consents_workspace_id_application_id_fkey"
+      columns: ["workspace_id","application_id"]
+isOneToOne: false
+      referencedRelation: "grant_applications"
+      referencedColumns: ["workspace_id","id"]
+    },{
+      foreignKeyName: "grant_document_consents_workspace_id_document_id_fkey"
+      columns: ["workspace_id","document_id"]
+isOneToOne: false
+      referencedRelation: "grant_documents"
+      referencedColumns: ["workspace_id","id"]
+    },{
+      foreignKeyName: "grant_document_consents_workspace_id_evidence_document_id_fkey"
+      columns: ["workspace_id","evidence_document_id"]
+isOneToOne: false
+      referencedRelation: "grant_documents"
+      referencedColumns: ["workspace_id","id"]
+    }
+                  ]
                 },"grant_documents": {
                   Row: {
                     "client_id": number,"company_id": number,"created_at": string,"doc_date": string | null,"id": number,"kind": string,"linked_by": string | null,"pages": number | null,"retried_at": string | null,"scan_status": string,"text_status": string,"unscanned_ack_at": string | null,"unscanned_ack_by": string | null,"updated_at": string,"valid_until": string | null,"vault_document_id": number,"workspace_id": number
@@ -6879,6 +6917,12 @@ isOneToOne: false
                            },
 "grant_check_save":
 { Args: { "p": Json,"p_application_id": number }; Returns: number
+                           },
+"grant_consent_record":
+{ Args: { "p": Json }; Returns: number
+                           },
+"grant_consent_revoke":
+{ Args: { "p_id": number }; Returns: undefined
                            },
 "grant_detail_fetches_queue":
 { Args: { "p_data_origin": string,"p_since": string }; Returns: number

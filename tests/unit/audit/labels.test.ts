@@ -77,6 +77,7 @@ const CODES = [
   "grant_profile_review.save", "grant_profile_review.approve", "grant_profile_item.add", "grant_profile_item.remove", // grants Phase 3 Task 22
   "grant_brief.request", "grant_brief_claim.add", "grant_brief_claim.remove", // grants Phase 3 Task 29: strategy briefs
   "grant_application.stage_move", "grant_brief.submit", "grant_brief.approve", "grant_signoff.add", // grants Phase 3 Task 33: stage moves and sign-offs
+  "grant_consent.record", "grant_consent.revoke", // grants Phase 3 Task 39: document consents
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {

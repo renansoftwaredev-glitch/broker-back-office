@@ -9,7 +9,7 @@ import { requireModule } from "@/lib/plans/entitlements";
 import { toBase64 } from "@/lib/vault/crypto";
 import { GRANT_UPLOAD_TYPES } from "@/lib/vault/files";
 import { newWrappedKey, signedUpload } from "@/lib/vault/server";
-import { ADMIN_ONLY, attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId, requireClientAdmin, type Supabase } from "./common";
+import { ADMIN_ONLY, attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, isDay, recordId, requireClientAdmin, requiredText, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
 // Grant intelligence Task 11 (spec §4.3.1, §9.3, §11; rulings T11-a, T11-b, T11-d, T11-f, T11-h): the Documents tab. Anyone who reaches the
@@ -143,6 +143,64 @@ export async function retryExtraction(input: z.input<typeof documentSchema>): Pr
     if (error) throw refused(error, "read the document again", DOC_NOT_FOUND);
     refresh();
     return { ok: true, data: { document_id: data.document_id } };
+  });
+}
+
+// Phase 3 Task 39 (spec §4.8, §15.9; rulings T39-a, T39-b, T39-d, T39-g): the client's signed permission for reviewer comments or a past
+// application, recorded and revoked by anyone who reaches the workspace (grant_consent_record and grant_consent_revoke check it again).
+// Every bad input the database refuses is GR052's one sentence; the form's own checks say each field's problem first.
+const TICK_WORDS = "Tick this to record the permission.";
+const CONSENT_NOT_FOUND = "This permission was not found. Open Documents again.";
+const consentSchema = z
+  .strictObject({
+    workspace_id: recordId(),
+    document_id: recordId(),
+    purpose: z.enum(["reviewer_feedback_use", "past_application_reuse"]),
+    scope: z.enum(["this_application", "future_applications"], { error: "Choose what the permission covers" }),
+    application_id: recordId("Choose the application").nullable(),
+    signer_name: requiredText("Say who signed it", 200),
+    signer_role: requiredText("Say their role or title", 200),
+    // a client's own day may be ahead of UTC, so tomorrow (UTC) is the latest, as the database allows
+    signed_on: z.string().refine(isDay, "Enter the day it was signed")
+      .refine((day) => day <= new Date(Date.now() + 86_400_000).toISOString().slice(0, 10), "The day it was signed cannot be later than today"),
+    applicant_not_reviewer: z.boolean().refine((ticked) => ticked, TICK_WORDS),
+    evidence_document_id: recordId("Choose the signed permission form"),
+  })
+  .refine((c) => c.scope !== "this_application" || c.application_id !== null, { path: ["application_id"], error: "Choose the application" });
+
+export async function recordConsent(input: z.input<typeof consentSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(consentSchema, input);
+    await workspaceDocument(supabase, data.workspace_id, data.document_id);
+    const { data: id, error } = await supabase.rpc("grant_consent_record", {
+      p: {
+        document_id: data.document_id, purpose: data.purpose, scope: data.scope,
+        application_id: data.scope === "this_application" ? data.application_id : null, // the database refuses one with any other scope
+        signer_name: data.signer_name, signer_role: data.signer_role, signed_on: data.signed_on,
+        applicant_not_reviewer: data.applicant_not_reviewer, evidence_document_id: data.evidence_document_id,
+      },
+    });
+    if (error) throw refused(error, "record the permission", DOC_NOT_FOUND); // GR052, GR011, GR014, GR015, CR020 in their words
+    refresh();
+    return { ok: true, data: { id: id! } };
+  });
+}
+
+const revokeSchema = z.object({ workspace_id: recordId(), consent_id: recordId() });
+
+export async function revokeConsent(input: z.input<typeof revokeSchema>): Promise<ActionResult<{ consent_id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(revokeSchema, input);
+    await activeWorkspace(supabase, data.workspace_id);
+    // a permission of this workspace, through row-level security
+    const { data: found, error: readError } = await supabase.from("grant_document_consents").select("id").eq("id", data.consent_id).eq("workspace_id", data.workspace_id).maybeSingle();
+    if (readError) throw dbFailure(readError, "read the permission");
+    if (!found) throw fail(CONSENT_NOT_FOUND);
+    const { error } = await supabase.rpc("grant_consent_revoke", { p_id: data.consent_id });
+    if (error?.code === "22023") throw fail("This permission was revoked already. Open Documents again.");
+    if (error) throw refused(error, "revoke the permission", CONSENT_NOT_FOUND);
+    refresh();
+    return { ok: true, data: { consent_id: data.consent_id } };
   });
 }
 

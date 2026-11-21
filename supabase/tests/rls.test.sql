@@ -399,6 +399,17 @@ insert into grant_assessments (client_id, workspace_id, application_id, eligibil
 -- grants Phase 3 Task 33: a client's confirmation on each application (written by grant_signoff_add only)
 insert into grant_step_signoffs (client_id, workspace_id, application_id, step_key, kind, person_name, person_role, note)
   select client_id, workspace_id, id, 'objectives', 'client_confirmed', 'Ines Rivera', 'Owner', 'Confirmed on a call.' from grant_applications;
+-- grants Phase 3 Task 39: reviewer comments beside each linked document, with the client's permission, that document its signed form
+-- (written by grant_consent_record and grant_consent_revoke only)
+insert into vault_documents (client_id, company_id, class, file_name, mime, size_bytes, status, source, storage_path)
+  select client_id, company_id, 'grant_evidence', 'grant-evidence-1.pdf', 'application/pdf', 1, 'stored', 'staff', client_id || '/' || gen_random_uuid() from grant_documents;
+insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind)
+  select g.client_id, g.company_id, g.workspace_id, d.id, 'reviewer_feedback' from grant_documents g
+  join vault_documents d on d.client_id = g.client_id and d.company_id = g.company_id and d.class = 'grant_evidence';
+insert into grant_document_consents (client_id, workspace_id, document_id, purpose, scope, signer_name, signer_role, signed_on, applicant_not_reviewer,
+                                     evidence_document_id)
+  select r.client_id, r.workspace_id, r.id, 'reviewer_feedback_use', 'future_applications', 'Ines Rivera', 'Owner', current_date, true, e.id
+  from grant_documents r join grant_documents e on e.workspace_id = r.workspace_id and e.kind = 'other' where r.kind = 'reviewer_feedback';
 -- grants P3 Task 5: a shared knowledge item with a version and a section (written by the grant_knowledge_* functions only)
 insert into grant_knowledge_items (scope, doc_type, title, source_url, licence_status, evidence_label, data_origin, retrieved_from)
   values ('global', 'regulation', 'A regulation', 'https://www.ecfr.gov/rls-1', 'link_only', 'verified', 'live', 'https://www.ecfr.gov');
@@ -775,6 +786,7 @@ select is(
                                  'grant_strategy_briefs', 'grant_brief_claims', 'grant_brief_claim_refs', -- grants P3 Task 29: written by the grant_brief_* functions only
                                  'grant_assessments', -- grants P3 Task 31: written by grant_assessment_save only
                                  'grant_step_signoffs', -- grants P3 Task 33: written by grant_signoff_add only
+                                 'grant_document_consents', -- grants P3 Task 39: written by grant_consent_record and grant_consent_revoke only
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks',
                                  'grant_eligibility_findings', -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions

@@ -171,7 +171,7 @@ export async function loadFacts(supabase: Supabase, workspaceId: number): Promis
 
 // The workspace's linked documents, oldest first: the link, its vault row's name and status, and how many facts were read from it.
 export async function loadDocuments(supabase: Supabase, workspaceId: number): Promise<DocumentRecord[]> {
-  const [links, facts] = await Promise.all([
+  const [links, facts, consents] = await Promise.all([
     allRows(
       (from, to) =>
         supabase
@@ -187,18 +187,36 @@ export async function loadDocuments(supabase: Supabase, workspaceId: number): Pr
         supabase.from("grant_facts").select("id, document_id").eq("workspace_id", workspaceId).eq("source", "document").order("id").range(from, to),
       "load the facts read from the documents",
     ),
+    // Task 39 (spec §4.8): the client's permissions not revoked, oldest first, so each document keeps its newest
+    allRows(
+      (from, to) =>
+        supabase.from("grant_document_consents").select("id, document_id, scope, application_id, signer_name, signer_role, signed_on")
+          .eq("workspace_id", workspaceId).is("revoked_at", null).order("id").range(from, to),
+      "load the documents' permissions",
+    ),
   ]);
   const counts = new Map<number, number>();
   for (const f of facts) if (f.document_id !== null) counts.set(f.document_id, (counts.get(f.document_id) ?? 0) + 1);
+  const consentOf = new Map(consents.map(({ document_id, ...c }) => [document_id, c as DocumentRecord["consent"]])); // scope: the table's check list
   return links.map((g) => {
     const doc = one(g.vault_documents);
     return {
-      ...(g as Omit<DocumentRecord, "file_name" | "vault_status" | "facts">), // text_status and scan_status: the table's own check lists
+      ...(g as Omit<DocumentRecord, "file_name" | "vault_status" | "facts" | "consent">), // text_status and scan_status: the table's own check lists
       file_name: doc?.file_name ?? "",
       vault_status: doc?.status ?? "disposed",
       facts: counts.get(g.vault_document_id) ?? 0,
+      consent: consentOf.get(g.id) ?? null,
     };
   });
+}
+
+// A workspace's applications, each by its grant's title, for a document permission that covers one (Task 39, ruling T39-b).
+export async function loadApplicationTitles(supabase: Supabase, workspaceId: number): Promise<{ id: number; label: string }[]> {
+  const apps = await allRows(
+    (from, to) => supabase.from("grant_applications").select("id, grant_opportunities(title)").eq("workspace_id", workspaceId).order("id").range(from, to),
+    "load the grant applications",
+  );
+  return apps.map((a) => ({ id: a.id, label: one(a.grant_opportunities)?.title ?? "A grant application" }));
 }
 
 // The agency's rule for files not scanned for malware (no row: ask). Every member reads it.

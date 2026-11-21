@@ -254,6 +254,9 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_brief.submit": "Submitted a strategy brief for approval",
   "grant_brief.approve": "Approved a strategy brief",
   "grant_signoff.add": "Recorded a sign-off on a strategy brief",
+  // grants Phase 3 Task 39: grant_consent_record and grant_consent_revoke
+  "grant_consent.record": "Recorded a client's permission to use a document",
+  "grant_consent.revoke": "Revoked a client's permission to use a document",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

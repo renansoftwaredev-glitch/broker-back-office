@@ -17,6 +17,7 @@ vi.mock("next/cache", () => ({ refresh: () => undefined }));
 import { linkVaultDocument, readUnscanned, retryExtraction, startGrantUpload } from "@/lib/actions/grant-documents";
 import { beginVaultUpload, documentScanStatus, finishVaultUpload, openVaultItem } from "@/lib/actions/vault";
 import { linkableDocuments, loadDocuments } from "@/lib/grants/data";
+import type { GrantDocKind } from "@/lib/grants/documents";
 import { extractDocument } from "@/lib/grants/jobs/extract-document";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
 import { fromBase64, seal } from "@/lib/vault/crypto";
@@ -56,9 +57,9 @@ async function pdfOf(pages: string[][]): Promise<Uint8Array> {
 }
 
 // The Documents tab's upload as the browser runs it: begin, seal under the row, send to Storage, then the vault's own finish.
-async function uploaded(bytes: Uint8Array, mime = "application/pdf", member = staff) {
+async function uploaded(bytes: Uint8Array, mime = "application/pdf", member = staff, kind: GrantDocKind = "business_plan") {
   as(member);
-  const begun = await startGrantUpload({ workspace_id: workspaceId, kind: "business_plan", mime, size: bytes.length });
+  const begun = await startGrantUpload({ workspace_id: workspaceId, kind, mime, size: bytes.length });
   if (!begun.ok) throw new Error(begun.error);
   paths.push(begun.data.path);
   const sealed = await seal(fromBase64(begun.data.key), bytes, documentContext(begun.data.id, "grant_evidence"));
@@ -257,6 +258,25 @@ it("T11-h: the picker offers exactly what grant_document_link takes of the store
   expect(await linkVaultDocument({ workspace_id: workspaceId, vault_document_id: fresh, kind: "other" })).toEqual({
     ok: false, error: "Only owners, admins and staff with vault access can use an existing vault document as grant evidence.",
   });
+});
+
+// Phase 3 Task 39 (spec §4.8; carries): no path queues a reading of reviewer comments, so the job is made here with the service role; even
+// under allow, where any other file is read at once, the worker never sends them to the model.
+it("T39: reviewer comments are kept and never read: no job on arrival, and a job made by hand never reaches the model", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const begun = await uploaded(await pdfOf(PAGES), "application/pdf", staff, "reviewer_feedback");
+  await finish(begun.id);
+  expect(await jobs(begun.grant_document_id)).toEqual([]);
+  policy("allow");
+  ok(await admin.from("grant_jobs").insert({ kind: "extract_document", payload: { grant_document_id: begun.grant_document_id }, client_id: clientId,
+    dedupe_key: `extract_document:${begun.grant_document_id}` }).select("id"), "queue a reading by hand");
+  const before = claude.requests.length; // the mock counts every test's requests
+  await work();
+  expect(claude.requests.length - before).toBe(0);
+  // the worker's way to the file refused it (GR041): the job did not succeed, and the document is still not read
+  const [job] = await jobs(begun.grant_document_id);
+  expect(job?.status).not.toBe("done");
+  expect(await link(begun.grant_document_id)).toMatchObject({ text_status: "pending" });
 });
 
 it("T11-c: the open dialog's warning and vault_open's refusal of a file that failed its malware check", async () => {

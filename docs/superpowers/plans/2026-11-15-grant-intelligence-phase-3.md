@@ -71,6 +71,7 @@ Every task's requirements include this section. An implementer sees only this se
 | GR044 | "Remove the promise or the odds. We never promise an award or state a chance of winning." |
 | GR045 | "This item was reported by another site. Check it on the official page before it is used." |
 | GR046 | "This funder's rule on AI-written text has not been recorded. Find it in the funder's documents and record it before drafting sections." |
+| GR052 | "This permission cannot be recorded. Choose the client's signed permission form from this customer's documents, and confirm the client received this as the applicant." (Task 39, ruling T39-a: `grant_consent_record`, for every input it refuses) |
 
 **Values, used exactly (spec §25 and Phases 1–2)**
 

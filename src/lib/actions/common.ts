@@ -454,6 +454,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   // and when a live grant's approved research is test data
   GR050: "Approve this grant's funder research before building a strategy brief.",
   GR051: "This grant's funder research is test data. Build briefs from live research only.",
+  // Phase 3 Task 39 (ruling T39-a): grant_consent_record, for every input it refuses
+  GR052: "This permission cannot be recorded. Choose the client's signed permission form from this customer's documents, and confirm the client received this as the applicant.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.
