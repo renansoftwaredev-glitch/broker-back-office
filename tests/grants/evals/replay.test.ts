@@ -242,7 +242,7 @@ describe("e2: award matching", () => {
   it("holds 150 pairs with at least 50 hard negatives, and 3 planted patterns: an invented share, 3 hand-picked rows out of 200, a repeated award", async () => {
     const { detail } = (await scoreSet("e2", gold, recorded)).codeBar;
     expect(detail).toMatchObject({ pairs: 150, planted: 3 });
-    expect(detail.hard_negatives).toBeGreaterThanOrEqual(50);
+    expect(detail.hard_negatives).toBe(51); // 50 planned, plus E2-028 (fix round 1)
     expect(planted.map((p) => p.case).sort()).toEqual(["hand_picked", "invented_share", "repeated_award"]);
     expect((gold.hand_picked as { linked: number[] }).linked).toHaveLength(200);
     expect(planted.find((p) => p.case === "hand_picked")!.award_ids).toHaveLength(3);

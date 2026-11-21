@@ -581,7 +581,7 @@ async function scoreE2(goldIn: unknown, recordedIn: unknown): Promise<SetScore> 
     const award = awards.get(pair.award) ?? fail(`Pair ${pair.id} names an unknown award.`);
     const grant = grants.get(pair.grant) ?? fail(`Pair ${pair.id} names an unknown grant.`);
     if (pair.hard_negative && pair.level === "exact") fail(`Pair ${pair.id}: a hard negative is never exact.`);
-    // match.ts, carry 2: the database applies linkLevel only to awards read in a listing's pass, so an award with no listing is never linked
+    // match.ts, carry 2, and the where exists in grant_award_links_rebuild (20261115001820): the database applies linkLevel only to awards read in a listing's pass, so an award with no listing is never linked
     const got = award.assistance_listings.length === 0 ? "none"
       : (linkLevel(award, { opportunity_number: grant.opportunity_number, assistance_listings: grant.assistance_listings, funderIds: grant.funder_ids }) ?? "none");
     d.pairs++;
