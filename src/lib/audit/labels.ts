@@ -279,6 +279,8 @@ export const AUDIT_LABELS: Record<string, string> = {
   // Phase 4 Task 23: grant_writer_signoff_add, grant_writing_stage_move (the release to the client)
   "grant_writer_signoff.add": "Recorded a grant application sign-off",
   "grant_writing.release": "Released a grant application to the client",
+  // Phase 4 fix wave FW-d2: private.grant_section_version_write (a save that renumbers a section's sentences clears its budget links)
+  "grant_budget.links_clear": "Cleared grant budget links to a rewritten section",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

@@ -96,6 +96,8 @@ const CODES = [
   "grant_export.create", "grant_export.download", "grant_export.tamper_detected",
   // Phase 4 Task 23: grant_writer_signoff_add, grant_writing_stage_move (the release to the client)
   "grant_writer_signoff.add", "grant_writing.release",
+  // Phase 4 fix wave FW-d2: private.grant_section_version_write (a save that renumbers a section's sentences)
+  "grant_budget.links_clear",
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {
