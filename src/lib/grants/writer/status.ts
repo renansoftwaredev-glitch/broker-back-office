@@ -6,9 +6,10 @@ import { SectionBodySchema } from "./draft/body";
 
 export type SectionStatus = "Not started" | "Draft" | "Flagged" | "Over limit" | "Done";
 export type FlagReason = "earlier_research" | "ai_not_allowed" | "flags" | "gap";
-type Version = { word_count: number; flags: unknown; body: unknown; over_limit: boolean; action: string; ai_derived: boolean; input_id: number };
+type Version = { word_count: number; char_count: number; flags: unknown; body: unknown; action: string; ai_derived: boolean; input_id: number };
+type Limit = { limit_kind: string | null; limit_value: number | null };
 
-export function sectionStatus(v: Version | undefined, { inputId, aiAllowed }: { inputId: number; aiAllowed: boolean }) {
+export function sectionStatus(v: Version | undefined, { inputId, aiAllowed }: { inputId: number; aiAllowed: boolean }, limit: Limit) {
   const flags = v && Array.isArray(v.flags) ? v.flags.length : 0;
   const body = SectionBodySchema.safeParse(v?.body);
   const gap = body.success && body.data.paragraphs.some((p) => p.sentences.some((s) => s.kind === "gap"));
@@ -16,9 +17,13 @@ export function sectionStatus(v: Version | undefined, { inputId, aiAllowed }: { 
   const leftBehind = !!v && v.input_id !== inputId;
   const reason: FlagReason | null = !v || v.word_count === 0 ? null
     : leftBehind ? "earlier_research" : locked ? "ai_not_allowed" : flags > 0 ? "flags" : gap ? "gap" : null;
+  // fix wave FW-d2: the section's limit now, as private.grant_writer_ready_check counts it (a page limit is measured at export), never the
+  // over_limit the version stored when it was saved
+  const over = !!v && limit.limit_value !== null
+    && (limit.limit_kind === "words" ? v.word_count > limit.limit_value : limit.limit_kind === "characters" && v.char_count > limit.limit_value);
   const status: SectionStatus = !v || v.word_count === 0 ? "Not started"
     : reason ? "Flagged"
-    : v.over_limit ? "Over limit"
+    : over ? "Over limit"
     : v.ai_derived && v.action !== "manual_edit" ? "Draft"
     : "Done";
   return { status, reason, flags, gap, locked, leftBehind };

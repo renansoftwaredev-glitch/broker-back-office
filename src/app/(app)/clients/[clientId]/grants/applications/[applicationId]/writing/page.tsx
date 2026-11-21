@@ -112,7 +112,7 @@ export default async function WritingPage({ params }: Props) {
   const states = sections.map((s) => ({
     s,
     ...sectionStatus(s.current_version_id === null ? undefined : current.get(s.current_version_id),
-      { inputId: proposal?.input_id ?? 0, aiAllowed: ai?.scope === "full_drafting" }),
+      { inputId: proposal?.input_id ?? 0, aiAllowed: ai?.scope === "full_drafting" }, s),
   }));
   const target = states.find((x) => x.status === "Flagged") ?? states.find((x) => x.status === "Over limit")
     ?? states.find((x) => x.status === "Not started") ?? states.find((x) => x.status === "Draft");

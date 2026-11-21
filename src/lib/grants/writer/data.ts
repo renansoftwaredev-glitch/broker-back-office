@@ -372,7 +372,7 @@ export async function loadWriterSnapshot(supabase: Supabase, found: Writing, bas
     planConfirmed: proposal?.plan_confirmed_at != null,
     sections: sections.map((s) => ({
       id: s.id, title: s.title, required: s.required,
-      status: sectionStatus(s.current_version_id === null ? undefined : current.get(s.current_version_id), { inputId, aiAllowed }).status,
+      status: sectionStatus(s.current_version_id === null ? undefined : current.get(s.current_version_id), { inputId, aiAllowed }, s).status,
     })),
     budget: {
       // as the move reads it (Task 23, choice 5): a budget is needed when the proposal has one or the funder states budget rules
