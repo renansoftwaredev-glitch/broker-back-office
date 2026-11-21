@@ -14,19 +14,37 @@
         "date": "2026-11-20",
         "run": "WL1 live 2026-11-20",
         "bar": "At least 95% of model factual sentences kept",
+        "scored": "2026-11-21, task FW-e: the current code's result",
         "counts": {
           "answers": 38,
           "drafts": 29,
           "edits": 9,
           "factSent": 130,
-          "factKept": 123,
+          "factKept": 126,
           "draftFactSent": 96,
-          "draftFactKept": 89,
+          "draftFactKept": 92,
           "editFactSent": 34,
           "editFactKept": 34,
-          "sentencesDropped": 43
+          "sentencesDropped": 40
         },
-        "result": "missed"
+        "result": "met",
+        "before": {
+          "scored": "2026-11-20, task WL1-score, before task FW-e",
+          "counts": {
+            "answers": 38,
+            "drafts": 29,
+            "edits": 9,
+            "factSent": 130,
+            "factKept": 123,
+            "draftFactSent": 96,
+            "draftFactKept": 89,
+            "editFactSent": 34,
+            "editFactKept": 34,
+            "sentencesDropped": 43
+          },
+          "result": "missed",
+          "why": "Scored again from the same recorded answers after task FW-e (ruling WL1-e): the name check now treats a US state's full name and its two-letter postal code as the same name, so three factual sentences naming \"Kansas\" whose cited fact says \"State: KS\" are kept. The answers did not change."
+        }
       },
       "size": {
         "sentences": 200,

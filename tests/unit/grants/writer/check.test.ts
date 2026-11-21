@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { type Ref, textHash } from "@/lib/grants/writer/contract/refs";
 import type { SectionBody, Sentence } from "@/lib/grants/writer/draft/body";
-import { checkDraft, type Flag } from "@/lib/grants/writer/draft/check";
+import { checkDraft, type Flag, US_STATES } from "@/lib/grants/writer/draft/check";
 import { bannedIn } from "@/lib/grants/writer/draft/words";
 
 type Ctx = Omit<Parameters<typeof checkDraft>[2], "mode">;
@@ -76,6 +76,13 @@ describe("checkDraft", () => {
   it("reads a budget total only when the sentence cites a budget line", () => {
     const { flags } = checkDraft(bodyOf([fact(1, "The total request is $75,000.", ["fact:-102"])]), refs, ctx("staff"));
     expect(flags.map((f) => f.rule)).toEqual(["number_untraced"]);
+  });
+
+  it("ruling WL1-e: the state table is the 50 states and DC, each a distinct two-capital code and a distinct full name", () => {
+    expect(US_STATES.size).toBe(51);
+    expect([...US_STATES.keys()].filter((code) => !/^[A-Z]{2}$/.test(code))).toEqual([]);
+    expect(new Set(US_STATES.values()).size).toBe(51);
+    expect([US_STATES.get("KS"), US_STATES.get("DC")]).toEqual(["Kansas", "District of Columbia"]);
   });
 });
 
