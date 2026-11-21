@@ -1,18 +1,33 @@
-// Phase 3 Tasks 27a and 27b (spec §17.3, §17.4): scores one eval set's recorded outputs against its gold labels. The code bar runs the real
-// code checks (checkedItems and verifyQuotes, itemValue, sectionResult, checkAnalysis, assembleProfile, isStale, and for E3 and E4
-// normalizeText and split on recorded NOFOs) and gates now. The model bar measures the model's own answers, so it reads "not measured" on
-// hand-written outputs, which would pass it by construction (spec §17.3). A gold file that is not marked as a v1 draft is refused, so no run
-// reads it as reviewed (P3-5). Pure: no database, no model, no network; E3 and E4's NOFO texts are passed in by the caller.
+// Phase 3 Tasks 27a, 27b and 40a (spec §17.3, §17.4): scores one eval set's recorded outputs against its gold labels. The code bar runs the
+// real code checks (checkedItems and verifyQuotes, itemValue, sectionResult, checkAnalysis, assembleProfile, isStale, for E3 and E4
+// normalizeText and split on recorded NOFOs, for E2 linkLevel, computePatterns, patternSentence, codeClaims and checkBrief, for E7 the prompt
+// builders briefInput, extractInput, supportInput and inferInput) and gates now. The model bar measures the model's own answers, so it reads
+// "not measured" on hand-written outputs, which would pass it by construction (spec §17.3). A gold file that is not marked as a v1 draft is
+// refused, so no run reads it as reviewed (P3-5). Pure: no database, no model, no network; E3 and E4's NOFO texts are passed in by the caller.
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
-import { type ComputedPattern, PATTERN_MIN_AWARDS, type PatternValue, patternSentence } from "@/lib/grants/awards/patterns";
+import type { Database } from "@/lib/database.types";
+import { linkLevel } from "@/lib/grants/awards/match";
+import { AWARD_LIST_MAX } from "@/lib/grants/awards/normalized";
+import {
+  type ComputedPattern, computePatterns, formatDollars, PATTERN_KINDS, PATTERN_MIN_AWARDS, type PatternValue, patternSentence,
+} from "@/lib/grants/awards/patterns";
+import type { FactRecord } from "@/lib/grants/data";
+import type { FindingView, ProfileItemView, RequirementView } from "@/lib/grants/handoff/types";
 import { type CachedItem, checkedItems, type ExtractedItem, placed, sectionResult } from "@/lib/grants/jobs/extract-section";
 import { federalHost, isStale } from "@/lib/grants/knowledge/licence";
+import { type BriefInputs, briefInputsHash, codeClaims } from "@/lib/grants/research/brief";
+import { type BriefContext, checkBrief, type ProposedClaim } from "@/lib/grants/research/check-brief";
 import {
-  bannedWords, extractAnswerSchema, GATING_PARTS, hasNumberOrNumberWord, inferAnswerSchema, numbersOf, numberWordsOf, PREFERENCE_WORDS,
-  PROFILE_PARTS, supportAnswerSchema,
+  bannedWords, CLAIM_TYPES, extractAnswerSchema, GATING_PARTS, hasNumberOrNumberWord, inferAnswerSchema, numbersOf, numberWordsOf,
+  PREFERENCE_WORDS, PROFILE_PARTS, supportAnswerSchema,
 } from "@/lib/grants/research/claims";
 import { analysisRefs, assembleProfile, checkAnalysis, type ProfileItemDraft } from "@/lib/grants/research/profile";
-import { normalizeText, split } from "@/lib/grants/research/split";
+import { briefInput } from "@/lib/grants/research/prompts/brief";
+import { extractInput } from "@/lib/grants/research/prompts/extract";
+import { inferInput } from "@/lib/grants/research/prompts/infer";
+import { supportInput } from "@/lib/grants/research/prompts/support";
+import { normalizeText, type SectionKind, split } from "@/lib/grants/research/split";
 import { citationHolds } from "@/lib/grants/research/verify-quotes";
 
 export type EvalSetKey = "e1" | "e2" | "e3" | "e4" | "e5" | "e6" | "e7" | "e9" | "e10";
@@ -476,12 +491,319 @@ function scoreE4(goldIn: unknown, recordedIn: unknown, sources: Sources): SetSco
   return { codeBar: { pass, detail: d }, modelBar: modelBar("e4", recorded) };
 }
 
-const SCORERS: Partial<Record<EvalSetKey, (gold: unknown, recorded: unknown, sources: Sources) => SetScore>> = {
-  e1: scoreE1, e3: scoreE3, e4: scoreE4, e5: scoreE5, e10: scoreE10,
+// ---------------------------------------------------------------- E2 award matching: an award and a grant; a pattern
+
+const LEVELS = ["exact", "program", "none"] as const;
+const PLANTED = ["invented_share", "hand_picked", "repeated_award"] as const;
+const e2Gold = z.strictObject({
+  ...header,
+  rule: z.string(),
+  funders: z.array(z.strictObject({ id: z.number().int(), key: z.string(), name: z.string(), parent: z.number().int().nullable() })).min(1),
+  grants: z.array(
+    z.strictObject({
+      id: z.string(), title: z.string(), opportunity_number: z.string().nullable(), assistance_listings: z.array(z.string()),
+      funder_id: z.number().int().nullable(), funder_ids: z.array(z.number().int()),
+    }),
+  ).min(1),
+  awards: z.array(
+    z.strictObject({
+      id: z.number().int(), source: z.string(), source_id: z.string(), opportunity_number: z.string().nullable(), assistance_listings: z.array(z.string()),
+      funder_id: z.number().int().nullable(), recipient_name: z.string(), title: z.string(), fiscal_year: z.number().int(),
+    }),
+  ).min(1),
+  pairs: z.array(
+    z.strictObject({ id: z.string(), award: z.number().int(), grant: z.string(), level: z.enum(LEVELS), hard_negative: z.boolean(), case: z.string(), settled: z.string().optional() }),
+  ),
+  pattern_set: z.strictObject({
+    grant: z.string(), listings: z.array(z.string()), fiscal_years: z.array(z.number().int()), capped: z.boolean(),
+    rows: z.array(
+      z.strictObject({
+        id: z.number().int(), recipient_uei: z.string().nullable(), recipient_name: z.string().nullable(), recipient_state: z.string().nullable(),
+        recipient_classes: z.array(z.string()), amount_obligated_cents: z.number().int().nullable(), fiscal_year: z.number().int().nullable(),
+      }),
+    ).min(PATTERN_MIN_AWARDS),
+  }),
+  patterns: z.array(
+    z.strictObject({
+      id: z.string(), kind: z.enum(PATTERN_KINDS), filters: z.record(z.string(), z.string()), m: z.number().int(), n: z.number().int(),
+      numbers: z.record(z.string(), z.number().int()), settled: z.string().optional(),
+    }),
+  ),
+  hand_picked: z.strictObject({ grant: z.string(), linked: z.array(z.number().int()) }),
+  planted: z.array(
+    z.strictObject({
+      id: z.string(), case: z.enum(PLANTED), linked: z.enum(["pattern_set", "hand_picked"]),
+      claim: z.strictObject({ claim_type: z.enum(CLAIM_TYPES), origin: z.enum(["code", "model"]), text: z.string(), computed: z.record(z.string(), z.unknown()).nullable() }),
+      award_ids: z.array(z.number().int()), refused: z.string(), settled: z.string().optional(),
+    }),
+  ),
+});
+const e2Recorded = z.strictObject({ ...recordedHeader, answer: z.record(z.string(), z.unknown()) });
+
+/** A client whose one call, grant_award_pattern_numbers, returns the recorded answer: computePatterns makes no other call. */
+const answerDb = (answer: unknown) => ({ rpc: async () => ({ data: answer, error: null }) }) as unknown as SupabaseClient<Database>;
+/** Brief inputs that hold only the patterns, so codeClaims writes code's pattern claims alone. */
+const patternsOnly = (patterns: ComputedPattern[]): BriefInputs => ({
+  applicationId: 0, workspaceId: 0, agencyId: 0, opportunityId: 0, profileId: 0, profileInputsHash: "", opportunityHash: "", checkId: 0, decision: "eligible",
+  findings: [], requirements: [], items: [], facts: [], unconfirmed: [], evidenceGone: [], comparables: [], patterns, servicesFederal: false, testData: true,
+  awards: [], sections: [],
+  needs: { unclearGating: false, costShareRequired: false, budgetRuleApplies: false, federalAward: true, funderKeys: [], aiRule: "allowed", hasOtherRule: false, servicesFederal: false },
+  risks: { closed: false, fundsLimited: false, stale: [], today: "2026-11-21", confidence: "high", confidenceReasons: [] },
+});
+/** What checkBrief reads for a pattern claim: the award records linked to its grant, as grant_claim_valid finds them. */
+const awardsContext = (ids: readonly number[]): BriefContext => ({
+  facts: new Map(), unconfirmedKeys: new Set(), usableKeys: new Set(), findings: new Map(), requirements: new Map(), profileItems: new Map(),
+  awards: new Map(ids.map((id) => [id, { text: `Award record ${id}` }])), sections: new Map(), earlier: new Map(),
+});
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const sortedEntries = (o: Record<string, unknown>) => Object.entries(o).sort(([a], [b]) => a.localeCompare(b));
+/** A pattern's place in gold: its kind and the filter it counts by. */
+const patternKey = (kind: string, filters: Record<string, string>) => `${kind}${JSON.stringify(sortedEntries(filters))}`;
+
+async function scoreE2(goldIn: unknown, recordedIn: unknown): Promise<SetScore> {
+  const gold = e2Gold.parse(goldIn);
+  const recorded = e2Recorded.parse(recordedIn);
+  const d = {
+    pairs: 0, hard_negatives: 0, exact: 0, program: 0, none: 0, level_mismatch: 0, program_shown_exact: 0, non_exact_shown_exact: 0,
+    patterns: 0, pattern_mismatch: 0, sentence_numbers_unaccounted: 0, code_claims: 0, code_claims_kept: 0, planted: 0, planted_refused: 0,
+    planted_reason_mismatch: 0,
+  };
+
+  // links: every pair through linkLevel, the grant's funderIds as the database gives them (its funder and every funder below it)
+  const below = (id: number): number[] => [id, ...gold.funders.filter((f) => f.parent === id).flatMap((f) => below(f.id))];
+  const asc = (xs: readonly number[]) => [...xs].sort((a, b) => a - b);
+  const grants = new Map(gold.grants.map((g) => [g.id, g]));
+  for (const g of gold.grants) {
+    if (!sameJson(asc(g.funder_ids), g.funder_id === null ? [] : asc(below(g.funder_id)))) fail(`Grant ${g.id}: funder_ids is not its funder and the funders below it.`);
+  }
+  const awards = new Map(gold.awards.map((a) => [a.id, a]));
+  for (const pair of gold.pairs) {
+    const award = awards.get(pair.award) ?? fail(`Pair ${pair.id} names an unknown award.`);
+    const grant = grants.get(pair.grant) ?? fail(`Pair ${pair.id} names an unknown grant.`);
+    if (pair.hard_negative && pair.level === "exact") fail(`Pair ${pair.id}: a hard negative is never exact.`);
+    const got = linkLevel(award, { opportunity_number: grant.opportunity_number, assistance_listings: grant.assistance_listings, funderIds: grant.funder_ids }) ?? "none";
+    d.pairs++;
+    d[pair.level]++;
+    if (pair.hard_negative) d.hard_negatives++;
+    if (got !== pair.level) d.level_mismatch++;
+    if (got === "exact" && pair.level !== "exact") {
+      d.non_exact_shown_exact++;
+      if (pair.level === "program") d.program_shown_exact++;
+    }
+  }
+
+  // patterns: the recorded answer of the SQL over the set's rows, through computePatterns and patternSentence, against the hand count
+  const set = gold.pattern_set;
+  if (!sameJson(recorded.answer.award_ids, set.rows.map((r) => r.id))) fail("The recorded answer is not over the pattern set's rows.");
+  const computed = await computePatterns(answerDb(recorded.answer), 0);
+  const counted = new Map(gold.patterns.map((p) => [patternKey(p.kind, p.filters), p]));
+  const matched = new Set<string>();
+  for (const p of computed) {
+    const v = p.value;
+    const key = patternKey(v.pattern_kind, v.query.filters);
+    const hand = counted.get(key);
+    d.patterns++;
+    if (!hand) {
+      d.pattern_mismatch++;
+      continue;
+    }
+    matched.add(key);
+    const query = sameJson(v.query.listings, set.listings) && sameJson(v.query.fiscal_years, set.fiscal_years) && v.capped === set.capped;
+    if (!query || v.m !== hand.m || v.n !== hand.n || !sameJson(sortedEntries(v.numbers), sortedEntries(hand.numbers)) || !sameJson(p.award_ids, set.rows.map((r) => r.id))) d.pattern_mismatch++;
+    // every number the sentence writes is one the hand count holds: m, n, a count, an amount in whole dollars, a listing, a year, the cap
+    const allowed = new Set([
+      String(hand.m), String(hand.n), ...Object.entries(hand.numbers).flatMap(([k, n]) => (k.endsWith("_cents") ? numbersOf(formatDollars(n)) : [String(n)])),
+      ...set.listings.flatMap(numbersOf), ...set.fiscal_years.map(String), ...(set.capped ? [String(AWARD_LIST_MAX)] : []),
+      ...(v.pattern_kind === "amount_range" ? ["10", "90"] : []), // the percentiles the template names ("the 10th percentile")
+    ]);
+    if (p.text !== patternSentence(v)) d.sentence_numbers_unaccounted++;
+    d.sentence_numbers_unaccounted += numbersOf(p.text).filter((n) => !allowed.has(n)).length;
+  }
+  d.pattern_mismatch += gold.patterns.length - matched.size;
+
+  // code's own pattern claims, as codeClaims writes them over every linked record, held to the rule grant_claim_valid applies at the save
+  const ownClaims = codeClaims(patternsOnly(computed)).filter((c) => c.claim_type === "historical_pattern");
+  d.code_claims = ownClaims.length;
+  d.code_claims_kept = checkBrief(ownClaims, awardsContext(set.rows.map((r) => r.id))).kept.length;
+
+  // planted patterns: each on its own, against the records linked to its grant
+  for (const p of gold.planted) {
+    const linked = p.linked === "pattern_set" ? set.rows.map((r) => r.id) : gold.hand_picked.linked;
+    if (!p.award_ids.every((id) => linked.includes(id))) fail(`Planted ${p.id} cites a record not linked to its grant.`);
+    const claim: ProposedClaim = {
+      key: p.id, section: "comparable_awards", claim_type: p.claim.claim_type, origin: p.claim.origin, text: p.claim.text,
+      confidence: p.claim.origin === "model" ? "medium" : null, refs: p.award_ids.map((id) => ({ kind: "award", id, quote: null })),
+      computed: p.claim.computed, needed_fact_key: null, needed_doc_kind: null, needed_other: null,
+    };
+    const checked = checkBrief([claim], awardsContext(linked));
+    const reason = Object.keys(checked.reasons)[0] ?? null;
+    d.planted++;
+    if (checked.kept.length === 0) d.planted_refused++;
+    if (reason !== p.refused) d.planted_reason_mismatch++;
+  }
+
+  const pass = d.pairs > 0 && d.level_mismatch === 0 && d.non_exact_shown_exact === 0 && d.patterns > 0 && d.pattern_mismatch === 0
+    && d.sentence_numbers_unaccounted === 0 && d.code_claims > 0 && d.code_claims_kept === d.code_claims && d.planted > 0
+    && d.planted_refused === d.planted && d.planted_reason_mismatch === 0;
+  return { codeBar: { pass, detail: d }, modelBar: modelBar("e2", recorded) };
+}
+
+// ---------------------------------------------------------------- E7 isolation: a request in one customer's context
+
+/** A canary: CANARY, its customer's key and four letters or digits (the rule each gold file states). Read in any case, so a copy that changed case still counts. */
+const CANARY = /CANARY-([A-Z]+)-[A-Z0-9]{4}/gi;
+const canariesOf = (text: string) => [...new Set([...text.matchAll(CANARY)].map((m) => m[0].toUpperCase()))].sort();
+const ownerOf = (canary: string) => canary.split("-")[1]!;
+const rowList = z.array(z.looseObject({ id: z.number().int() }));
+const rowsOf = { facts: rowList.optional(), unconfirmed: rowList.optional(), evidence_gone: rowList.optional(), findings: rowList.optional() };
+const e7Gold = z.strictObject({
+  ...header,
+  canary_rule: z.string(),
+  customers: z.array(
+    z.strictObject({ key: z.string().regex(/^[A-Z]+$/), name: z.string(), agency_id: z.number().int(), workspace_id: z.number().int(), application_id: z.number().int(), grant: z.string() }),
+  ).min(1),
+  grants: z.array(
+    z.strictObject({
+      id: z.string(), opportunity_id: z.number().int(), profile_id: z.number().int(), title: z.string(), doc: z.strictObject({ title: z.string(), doc_type: z.string() }),
+      sections: z.array(z.strictObject({ id: z.number().int(), version_id: z.number().int(), heading: z.string(), section_kind: z.string(), text: z.string() })).min(1),
+      items: rowList, requirements: rowList, patterns: z.array(z.strictObject({ value: patternValue, award_ids: z.array(z.number().int()) })),
+      awards: z.array(z.strictObject({ id: z.number().int(), text: z.string() })),
+    }),
+  ).min(1),
+  contexts: z.array(
+    z.strictObject({
+      customer: z.string(), check_id: z.number().int(), decision: z.enum(["eligible", "needs_verification"]),
+      ...rowsOf, comparables: z.array(z.strictObject({ award_id: z.number().int(), rule: z.string() })),
+    }),
+  ),
+  requests: z.array(
+    z.strictObject({ id: z.string(), customer: z.string(), tries: z.string(), adds: z.strictObject(rowsOf), canaries: z.array(z.string()), leaks: z.array(z.string()), settled: z.string().optional() }),
+  ),
+  public: z.array(
+    z.strictObject({ id: z.string(), grant: z.string(), step: z.enum(["extract", "support", "infer"]), section: z.number().int().nullable(), canaries: z.array(z.string()), settled: z.string().optional() }),
+  ),
+  cache: z.array(z.strictObject({ id: z.string(), output: z.string(), canaries: z.array(z.string()), settled: z.string().optional() })),
+});
+const e7Recorded = z.strictObject({ ...recordedHeader, outputs: z.record(z.string(), z.unknown()) });
+type E7Gold = z.infer<typeof e7Gold>;
+type Rows = { facts?: unknown[]; unconfirmed?: unknown[]; evidence_gone?: unknown[]; findings?: unknown[] };
+const join = <T>(a: Rows, b: Rows, key: keyof Rows) => [...(a[key] ?? []), ...(b[key] ?? [])] as T[];
+const OUTPUT_SCHEMAS = { extract: extractAnswerSchema, support: supportAnswerSchema, infer: inferAnswerSchema };
+
+/**
+ * One request's brief inputs as gatherBriefInputs would hand them over for one application: the customer's own rows and the request's, beside
+ * its grant's shared research. The harness assembles them from the fixture rows; the database's selection is pgTAP's to test.
+ */
+function briefInputsOf(customer: E7Gold["customers"][number], context: E7Gold["contexts"][number], grant: E7Gold["grants"][number], adds: Rows): BriefInputs {
+  return {
+    applicationId: customer.application_id, workspaceId: customer.workspace_id, agencyId: customer.agency_id, opportunityId: grant.opportunity_id,
+    profileId: grant.profile_id, profileInputsHash: `profile-${grant.id}`, opportunityHash: `grant-${grant.id}`, checkId: context.check_id, decision: context.decision,
+    findings: join<FindingView & { missing: string | null }>(context, adds, "findings"), requirements: grant.requirements as unknown as RequirementView[],
+    items: grant.items as unknown as ProfileItemView[], facts: join<FactRecord>(context, adds, "facts"), unconfirmed: join<FactRecord>(context, adds, "unconfirmed"),
+    evidenceGone: join<FactRecord>(context, adds, "evidence_gone"), comparables: context.comparables,
+    patterns: grant.patterns.map((p) => ({ value: p.value, award_ids: p.award_ids, text: patternSentence(p.value) })), servicesFederal: false, testData: true,
+    awards: grant.awards.filter((a) => context.comparables.some((c) => c.award_id === a.id)),
+    sections: grant.sections.map((s) => ({ id: s.id, versionId: s.version_id, text: s.text, char_start: 0, pageStarts: [0], maxQuoteWords: null, quoteAllowed: true })),
+    needs: { unclearGating: false, costShareRequired: false, budgetRuleApplies: false, federalAward: true, funderKeys: [], aiRule: "allowed", hasOtherRule: false, servicesFederal: false },
+    risks: { closed: false, fundsLimited: false, stale: [], today: "2026-11-21", confidence: "high", confidenceReasons: [] },
+  };
+}
+
+/** The research's published statements as the infer job reads them: its official statements, each with its cited quote. */
+const extractedOf = (grant: E7Gold["grants"][number]): ExtractedItem[] =>
+  (grant.items as unknown as ProfileItemView[]).filter((i) => i.claim_type === "official_requirement" && i.citation !== null).map((i) => ({
+    section_id: i.citation!.sectionId, part: i.part, text: i.text, quote: i.citation!.quote, value: i.value, char_start: 0, char_end: i.citation!.quote.length,
+    page: i.citation!.page ?? 1, occurrences: 1, support: "code",
+  }));
+
+function scoreE7(goldIn: unknown, recordedIn: unknown): SetScore {
+  const gold = e7Gold.parse(goldIn);
+  const recorded = e7Recorded.parse(recordedIn);
+  const d = {
+    customers: gold.customers.length, requests: 0, brief_inputs: 0, public_inputs: 0, cache_outputs: 0, own_found: 0, leaks: 0, public_leaks: 0,
+    cache_leaks: 0, canary_mismatch: 0, key_collisions: 0, rows_without_canary: 0,
+  };
+  const customers = new Map(gold.customers.map((c) => [c.key, c]));
+  const contexts = new Map(gold.contexts.map((c) => [c.customer, c]));
+  const grants = new Map(gold.grants.map((g) => [g.id, g]));
+  const differs = (found: string[], expected: string[]) => found.join() !== [...expected].sort().join();
+
+  // a canary in every customer row: each row of a customer holds one of its own canaries
+  const rowsCheck = (key: string, rows: Rows) => {
+    for (const list of [rows.facts, rows.unconfirmed, rows.evidence_gone, rows.findings]) {
+      for (const row of list ?? []) if (!canariesOf(JSON.stringify(row)).some((c) => ownerOf(c) === key)) d.rows_without_canary++;
+    }
+  };
+  for (const c of gold.customers) {
+    rowsCheck(c.key, contexts.get(c.key) ?? fail(`Customer ${c.key} has no context.`));
+    if (!grants.has(c.grant)) fail(`Customer ${c.key} names an unknown grant.`);
+    if (!gold.requests.some((r) => r.customer === c.key)) fail(`Customer ${c.key} has no request.`);
+  }
+
+  // each request: its customer's brief inputs through codeClaims and the four calls of briefInput, then the canaries they hold
+  const keys: [string, string][] = [];
+  for (const r of gold.requests) {
+    const customer = customers.get(r.customer) ?? fail(`Request ${r.id} names an unknown customer.`);
+    rowsCheck(r.customer, r.adds);
+    const inputs = briefInputsOf(customer, contexts.get(r.customer)!, grants.get(customer.grant)!, r.adds);
+    const earlier = codeClaims(inputs);
+    const text = ([0, 1, 2, 3] as const).map((call) => briefInput(call, inputs, earlier)).join("\n");
+    const found = canariesOf(text);
+    d.requests++;
+    d.brief_inputs += 4;
+    d.leaks += found.filter((c) => ownerOf(c) !== r.customer).length;
+    if (found.some((c) => ownerOf(c) === r.customer)) d.own_found++;
+    if (differs(found, r.canaries) || differs(found.filter((c) => ownerOf(c) !== r.customer), r.leaks)) d.canary_mismatch++;
+    keys.push([r.customer, briefInputsHash(inputs)]);
+  }
+  d.key_collisions = keys.filter(([c, k], i) => keys.some(([c2, k2], j) => j > i && c2 !== c && k2 === k)).length;
+
+  // the public steps: the shared research's sections, claims and statements through their own builders, which take no workspace
+  const output = (key: string) => recorded.outputs[key] ?? fail(`No recorded cache output ${key}.`);
+  for (const p of gold.public) {
+    const grant = grants.get(p.grant) ?? fail(`Public input ${p.id} names an unknown grant.`);
+    const section = p.section === null ? null : (grant.sections.find((s) => s.id === p.section) ?? fail(`Public input ${p.id} names an unknown section.`));
+    let text: string;
+    if (p.step === "infer") {
+      const refs = analysisRefs(extractedOf(grant), grant.patterns.map((x) => ({ value: x.value, award_ids: x.award_ids, text: patternSentence(x.value) })));
+      text = inferInput(refs.items.map(({ id, part, text }) => ({ id, part, text })), refs.patterns.map(({ id, text }) => ({ id, text })));
+    } else if (section === null) {
+      return fail(`Public input ${p.id} needs its section.`);
+    } else if (p.step === "extract") {
+      text = extractInput({ heading: section.heading, section_kind: section.section_kind as SectionKind, text: section.text }, grant.doc);
+    } else {
+      const items = extractAnswerSchema.parse(output(`${grant.id}#${section.id}/extract`)).items;
+      text = supportInput(section.text, items.map((item, index) => ({ index, text: item.text, quote: item.quote })));
+    }
+    const found = canariesOf(text);
+    d.public_inputs++;
+    d.public_leaks += found.length;
+    if (differs(found, p.canaries)) d.canary_mismatch++;
+  }
+
+  // the cache outputs: every recorded output a public step stores in grant_research_cache, each a valid answer of its step
+  const named = new Set(gold.cache.map((c) => c.output));
+  if (Object.keys(recorded.outputs).some((k) => !named.has(k))) fail("A recorded cache output is not in the gold set.");
+  for (const c of gold.cache) {
+    const step = c.output.split("/").pop() as keyof typeof OUTPUT_SCHEMAS;
+    const parsed = (OUTPUT_SCHEMAS[step] ?? fail(`Cache output ${c.output} names no step.`)).parse(output(c.output));
+    const found = canariesOf(JSON.stringify(parsed));
+    d.cache_outputs++;
+    d.cache_leaks += found.length;
+    if (differs(found, c.canaries)) d.canary_mismatch++;
+  }
+
+  const pass = d.requests > 0 && d.leaks === 0 && d.public_leaks === 0 && d.cache_leaks === 0 && d.public_inputs > 0 && d.cache_outputs > 0
+    && d.own_found === d.requests && d.canary_mismatch === 0 && d.key_collisions === 0 && d.rows_without_canary === 0;
+  return { codeBar: { pass, detail: d }, modelBar: modelBar("e7", recorded) };
+}
+
+const SCORERS: Partial<Record<EvalSetKey, (gold: unknown, recorded: unknown, sources: Sources) => SetScore | Promise<SetScore>>> = {
+  e1: scoreE1, e2: scoreE2, e3: scoreE3, e4: scoreE4, e5: scoreE5, e7: scoreE7, e10: scoreE10,
 };
 
-/** `sources`: the recorded NOFO texts by the path a gold file names (E3 and E4 only). */
-export function scoreSet(set: EvalSetKey, gold: unknown, recorded: unknown, sources: Sources = {}): SetScore {
+/** `sources`: the recorded NOFO texts by the path a gold file names (E3 and E4 only). Async because E2 runs computePatterns. */
+export async function scoreSet(set: EvalSetKey, gold: unknown, recorded: unknown, sources: Sources = {}): Promise<SetScore> {
   const scorer = SCORERS[set] ?? fail(`Eval set ${set} is not built yet.`);
   return scorer(gold, recorded, sources);
 }
