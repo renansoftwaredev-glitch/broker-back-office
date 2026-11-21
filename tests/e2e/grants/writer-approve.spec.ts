@@ -60,6 +60,9 @@ function seed() {
 
 const writing = () => `/clients/${clientId}/grants/applications/${app}/writing`;
 const proposal = () => `(select p.id from public.grant_proposals p where p.application_id = ${app})`;
+// fix wave round 1 (I1): the fixture's grant, shared by every client the seed writes it for, closed for one step; "posted" is the seed's own
+const grantStatus = (status: "closed" | "posted") =>
+  sql(`update public.grant_opportunities set source_status = '${status}' where source_id = 'fixture-writer-nih-review-only'`);
 
 // A staff version of every section of the plan, written as the database owner on top of its current one, with its true body hash (as
 // grant_section_version_save writes it): one framing sentence, with no number and no name to trace.
@@ -88,6 +91,7 @@ test.describe.serial("grant writer guide and release", () => {
       where a.client_id = ${clientId} and o.source_id = 'fixture-writer-nih-review-only'`)[0]!.id;
   });
   test.afterAll(async () => {
+    grantStatus("posted"); // open again, also after a run that stopped while it was closed
     await deleteClientsNamed(CLIENT);
     await deleteUserByEmail(ownerEmail);
   });
@@ -150,7 +154,7 @@ test.describe.serial("grant writer guide and release", () => {
     await ask.getByRole("button", { name: "Yes, send it" }).click();
     await expect(page.getByText("Stage: Internal review")).toBeVisible({ timeout: PAGE_LOAD_MS });
     await expect(now).toContainText("Step 17. Grant professional review");
-    await expect(now).toContainText("A grant professional, or an owner or admin waives");
+    await expect(now).toContainText("An owner or admin, recording a grant professional's review or a waiver"); // fix wave round 1 (M4)
     await expect(plan).not.toContainText("Next step:");
     await expect(guide.locator("summary", { hasText: "Send back to drafting" })).toBeVisible(); // the way back, closed until opened
     await axe(page);
@@ -164,7 +168,36 @@ test.describe.serial("grant writer guide and release", () => {
       await expect(page.locator("summary", { hasText: "Send back to drafting" }), path).toBeVisible();
       await axe(page);
     }
+
+    // fix wave round 1 (I1): the grant closes, so the compliance pass raises a critical finding that no text change clears and the release
+    // refuses: at internal review step 16 says it and the whole-branch review's M6 words, its way is the Review page, and no page sends the
+    // text back for it. The round's record of it is written as the database owner, as a round asked for now holds it.
+    const closed = "The grant is closed: its deadline has passed, or the funder closed it or archived it.";
+    const deadline = "Check with the funder whether it still takes this application before going on.";
+    const M6 = "Ask for a new review, or have an owner or admin reject the finding with a note.";
+    const closedFinding = `(select f.id from public.grant_review_findings f join public.grant_reviews r on r.id = f.review_id
+      where r.proposal_id = ${proposal()} and f.code_rule = 'deadline_passed')`;
+    grantStatus("closed");
+    sql(`insert into public.grant_review_findings (client_id, workspace_id, review_id, severity, kind, text, advice, origin, code_rule)
+      select r.client_id, r.workspace_id, r.id, 'critical', 'compliance', '${closed}', '${deadline}', 'code', 'deadline_passed'
+      from public.grant_reviews r where r.proposal_id = ${proposal()} and r.round_no = 1`);
     await open(page, writing());
+    await expect(now).toContainText("Step 16. Review the draft");
+    await expect(now.getByRole("note")).toHaveText(`${closed} ${deadline} ${M6}`);
+    await expect(now.getByRole("link", { name: "Open the review" })).toBeVisible();
+    await axe(page);
+    await shots(page, "writing-guide-code-critical");
+    await open(page, `${writing()}/review`);
+    await expect(page.getByRole("region", { name: "Where it stands" })).toContainText(`Next step: ${M6}`);
+    await expect(page.locator("summary", { hasText: "Send back to drafting" })).toHaveCount(0);
+    await axe(page);
+    await shots(page, "writing-review-code-critical");
+    // an owner rejects it with a note (written as the database owner): the guide moves on to step 17; then the grant opens again
+    sql(`update public.grant_review_findings set status = 'rejected', status_note = 'The funder still takes this application (synthetic).',
+      status_by = (select u.id from auth.users u where u.email = '${ownerEmail}'), status_at = now() where id = ${closedFinding}`);
+    await open(page, writing());
+    await expect(now).toContainText("Step 17. Grant professional review");
+    grantStatus("posted");
 
     // step 17 on the Release page: O waives every point, acknowledging each one
     await now.getByRole("link", { name: "Record the review or waive it" }).click();

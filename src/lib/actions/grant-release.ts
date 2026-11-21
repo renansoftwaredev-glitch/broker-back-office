@@ -13,7 +13,7 @@ import { failureWords } from "@/lib/grants/writer/export/integrity";
 import { type Manifest, RENDERER_VERSION } from "@/lib/grants/writer/export/manifest";
 import { buildExport } from "@/lib/grants/writer/export/package";
 import { storeClientPackage } from "@/lib/grants/writer/export/store";
-import { compliance } from "@/lib/grants/writer/review/compliance";
+import { compliance, unrejectedCritical } from "@/lib/grants/writer/review/compliance";
 import { requireModule } from "@/lib/plans/entitlements";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import {
@@ -170,11 +170,7 @@ export async function releaseToClient(clientId: number, applicationId: number, n
       const { data: held, error: heldError } = await supabase.from("grant_review_findings").select("code_rule, kind, section_id, sentence_ids, evidence_ref_keys, text")
         .eq("review_id", round.data.id).eq("origin", "code").eq("severity", "critical").eq("status", "rejected");
       if (heldError) throw dbFailure(heldError, "read the review's findings");
-      const rejected = (f: (typeof critical)[number]) => held.some((o) => o.code_rule === f.rule && o.section_id === f.sectionId
-        && sameList(o.sentence_ids, f.sentenceIds) && sameList(o.evidence_ref_keys, f.evidenceRefKeys)
-        // as grant_review_request matches a subject: a gap, or a finding on no section and no source, by its words too
-        && (o.text === f.text.trim() || (o.kind !== "missing_evidence" && (o.section_id !== null || o.evidence_ref_keys.length > 0))));
-      if (!critical.every(rejected)) throw fail(CODE_MESSAGES.GR110!);
+      if (unrejectedCritical(critical, held).length > 0) throw fail(CODE_MESSAGES.GR110!); // fix wave round 1 (I1): the writing guide's rule too
     }
 
     const m: Manifest = {

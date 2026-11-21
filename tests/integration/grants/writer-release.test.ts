@@ -33,8 +33,10 @@ import { CODE_MESSAGES } from "@/lib/actions/common";
 import { recordSignoff, releaseToClient } from "@/lib/actions/grant-release";
 import { professionalPoints } from "@/lib/grants/writer/approve/points";
 import { parseWriterInput, type WriterInputV1 } from "@/lib/grants/writer/contract/packet-v1";
-import { loadComplianceState, loadExportRows, loadPointsState } from "@/lib/grants/writer/data";
+import { loadComplianceState, loadExportRows, loadPointsState, loadWriterSnapshot, loadWriting } from "@/lib/grants/writer/data";
 import { type Manifest, RENDERER_VERSION } from "@/lib/grants/writer/export/manifest";
+import { writerGuide } from "@/lib/grants/writer/guide/steps";
+import { WRITER_WORDS } from "@/lib/grants/writer/guide/words";
 import { buildSkeleton } from "@/lib/grants/writer/plan/skeleton";
 import { compliance } from "@/lib/grants/writer/review/compliance";
 import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "../db";
@@ -226,6 +228,40 @@ it("a section saved between the compliance pass's read and the package's is refu
   expect(exportsOf(liveApp)).toBe(0);
 });
 
+// fix wave round 1 (I1): the writing guide's step 16 waits on what the release refuses (T17-a): the compliance pass's critical findings now,
+// less those an owner or admin rejected in the newest round; never on the round's own open code finding the pass no longer raises (FW-e M6),
+// which the release below accepts
+it("the guide's step 16 waits on exactly the critical code findings the release refuses (fix wave round 1, I1)", async () => {
+  session.client = owner.client;
+  const closed = "The grant is closed: its deadline has passed, or the funder closed it or archived it.";
+  const advice = "Check with the funder whether it still takes this application before going on.";
+  const guide = async () => {
+    const found = await loadWriting(owner.client as never, clientId, liveApp);
+    const { snapshot } = await loadWriterSnapshot(owner.client as never, found!, `/clients/${clientId}/grants/applications/${liveApp}`, "America/Chicago");
+    return { review: snapshot.review, step16: writerGuide(snapshot).find((s) => s.n === 16)! };
+  };
+  const finding = (rejected: boolean) => superuserExec(`insert into public.grant_review_findings (client_id, workspace_id, review_id, severity, kind, text,
+      advice, origin, code_rule, status, status_note, status_by, status_at)
+    select r.client_id, r.workspace_id, r.id, 'critical', 'compliance', ${q(closed)}, ${q(advice)}, 'code', 'deadline_passed',
+      ${rejected ? `'rejected', 'The funder still takes this application.', '${owner.id}', now()` : "'open', null, null, null"}
+    from public.grant_reviews r where r.proposal_id = ${proposalId} and r.round_no = 1`);
+  const grant = (status: string) => superuserExec(`update public.grant_opportunities set source_status = '${status}' where source_id = 'release-live-${stamp}'`);
+
+  finding(false); // the round's own record, open, of a grant the pass now finds open
+  expect(await guide()).toMatchObject({ review: { openCritical: 0, codeCritical: [], openJudgement: 0 }, step16: { state: "done" } });
+  grant("closed");
+  try {
+    expect(await guide()).toMatchObject({ review: { codeCritical: [`${closed} ${advice}`] },
+      step16: { state: "current", blockedBy: `${closed} ${advice} ${WRITER_WORDS.codeCriticalWays}`, action: { label: "Open the review" } } });
+    expect(await releaseToClient(clientId, liveApp, "Released after the internal review.")).toEqual({ ok: false, error: CODE_MESSAGES.GR110 });
+    expect(exportsOf(liveApp)).toBe(0);
+    finding(true); // an owner rejects it with a note
+    expect(await guide()).toMatchObject({ review: { codeCritical: [] }, step16: { state: "done" } });
+  } finally {
+    grant("posted");
+  }
+});
+
 it("the owner releases it: built, checked, stored, moved, marked consumed, told", async () => {
   session.client = owner.client;
   const released = await releaseToClient(clientId, liveApp, "Released after the internal review.");
@@ -245,6 +281,28 @@ it("the owner releases it: built, checked, stored, moved, marked consumed, told"
       order by kind`)).toEqual([{ kind: "client_release_approved" }, { kind: "internal_review_passed" }]);
   expect(sql1<{ n: number }>(`select count(*)::int as n from public.notifications where user_id = '${staff.id}' and engine_key like 'grant_writing_release:${liveApp}:%'`).n).toBe(1);
   expect(sql1<{ n: number }>(`select count(*)::int as n from public.audit_log where action = 'grant_writing.release' and object_id = '${liveApp}'`).n).toBe(1);
+});
+
+// fix wave round 1 (I1): the guide's step 16 counts the newest round's open findings as SQL's GR110 does: the reviewer's critical ones (origin
+// not code, FW-e M6) and every finding for a person to judge; an open code finding the pass no longer raises is neither (the test above)
+it("the guide's snapshot counts the reviewer's open critical findings as GR110 does, never the compliance pass's (fix wave round 1, I1)", async () => {
+  superuserExec(`do $$ declare r public.grant_reviews; run bigint; begin
+    select * into r from public.grant_reviews where proposal_id = ${proposalId} order by round_no desc limit 1;
+    insert into public.grant_writing_runs (client_id, workspace_id, application_id, proposal_id, review_id, workflow, prompt_version, outcome)
+    values (r.client_id, r.workspace_id, ${liveApp}, r.proposal_id, r.id, 'review', 'review-1', 'ok') returning id into run;
+    insert into public.grant_review_findings (client_id, workspace_id, review_id, severity, kind, text, advice, origin, run_id) values
+      (r.client_id, r.workspace_id, r.id, 'critical', 'alignment', 'The work plan contradicts the timeline.', 'Make them agree.', 'model', run),
+      (r.client_id, r.workspace_id, r.id, 'human_judgement', 'alignment', 'Whether this fits the priority is a judgement.', 'Decide it.', 'model', run);
+    insert into public.grant_review_findings (client_id, workspace_id, review_id, severity, kind, text, advice, origin, code_rule) values
+      (r.client_id, r.workspace_id, r.id, 'major', 'compliance', 'Check by hand that the application meets this instruction of the funder.',
+       'If it does not, change the text or the form before the client submits.', 'code', 'instruction_check');
+  end $$`);
+  const found = await loadWriting(owner.client as never, clientId, liveApp);
+  const { snapshot } = await loadWriterSnapshot(owner.client as never, found!, `/clients/${clientId}/grants/applications/${liveApp}`, "America/Chicago");
+  expect(snapshot.review).toMatchObject({ state: "done", roundNo: 1, openCritical: 1, codeCritical: [], openJudgement: 1 });
+  // GR110's own predicate (grant_writer_release_check) counts what openCritical counts
+  expect(sql1<{ n: number }>(`select count(*)::int as n from public.grant_review_findings f where f.review_id = (select max(r.id) from public.grant_reviews r
+    where r.proposal_id = ${proposalId}) and f.severity = 'critical' and f.status = 'open' and f.origin <> 'code'`).n).toBe(snapshot.review.openCritical);
 });
 
 it("test data is refused GR102 before anything is built, with every sign-off", async () => {

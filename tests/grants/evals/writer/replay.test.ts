@@ -640,7 +640,7 @@ describe("W8 Test data: every path to a client package with fixture data", () =>
           base: "/clients/7/grants/applications/5", stage: "internal_review", outside: false, testData: true, input: { current: true }, started: true,
           scope: "full_drafting", planConfirmed: true, sections: [{ id: 1, title: "Project Summary", required: true, status: "Done" }],
           budget: { needed: false, state: "none", earlierResearch: false, askClient: false },
-          review: { state: "done", roundNo: 1, onCurrentText: true, openCritical: 0, openJudgement: 0 }, pointsOpen: 0, handChecksOpen: 0, released: false,
+          review: { state: "done", roundNo: 1, onCurrentText: true, openCritical: 0, codeCritical: [], openJudgement: 0 }, pointsOpen: 0, handChecksOpen: 0, released: false,
         });
         const release = steps.find((s) => s.n === 19)!;
         // fix round 1 (M2): what stops the step, as GR102's words or as given

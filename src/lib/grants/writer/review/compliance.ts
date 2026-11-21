@@ -173,3 +173,14 @@ export function compliance(input: WriterInputV1, state: ComplianceState): Findin
   }
   return out;
 }
+
+/** A critical finding of the compliance pass an owner or admin rejected in a round, as grant_review_findings holds it. */
+export type RejectedFinding = { code_rule: string | null; kind: string; section_id: number | null; sentence_ids: number[]; evidence_ref_keys: string[]; text: string };
+const sameList = <T>(a: T[], b: T[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+/** Ruling T17-a: the pass's critical findings that no rejected one holds (the same rule and subject, as grant_review_request matches a
+ *  subject: a gap, or a finding on no section and no source, by its words too). The release refuses them (GR110); the writing guide's step
+ *  16 waits on them (fix wave round 1, I1). */
+export const unrejectedCritical = (findings: Finding[], rejected: RejectedFinding[]) => findings.filter((f) => f.severity === "critical"
+  && !rejected.some((o) => o.code_rule === f.rule && o.section_id === f.sectionId && sameList(o.sentence_ids, f.sentenceIds)
+    && sameList(o.evidence_ref_keys, f.evidenceRefKeys)
+    && (o.text === f.text.trim() || (o.kind !== "missing_evidence" && (o.section_id !== null || o.evidence_ref_keys.length > 0)))));

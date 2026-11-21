@@ -587,7 +587,7 @@ Phase 4 also raises Phase 3's GR043 and GR046 (through the gate), GR044 (promise
 | 14 | Write each section | Under `full_drafting`: "Draft each section from the verified facts, then read it." Under the other scope: "This funder's rule does not allow AI-written text. Write each section yourself; the plan shows what to cover." | You | Every required section has text, no flag, no gap, within limits |
 | 15 | Build the budget | "Every amount comes from the client or the funder. The system adds it up." | You; ask the client | The budget is confirmed |
 | 16 | Review the draft | "A separate reviewer reads it the way the funder's reviewers will." | You, then an owner or admin | Internal review passed |
-| 17 | Grant professional review | "A person who has done this before reads the listed points." | A grant professional, or an owner or admin waives | Every point covered |
+| 17 | Grant professional review | "A person who has done this before reads the listed points." | An owner or admin, recording a grant professional's review or a waiver | Every point covered |
 | 18 | Check by hand | "Some rules can only be checked in the funder's own system." | You | `hand_checks_done` |
 | 19 | Release to the client | "Builds the final package from the checked text and sends it to client review." | Owner or admin | Stage `client_review`, package stored |
 | 20 | Client approval and submission | "The client reviews, approves, signs and submits through the funder's system. We never submit or certify for them." | The client | Phase 5 records it |

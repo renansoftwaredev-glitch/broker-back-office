@@ -92,7 +92,7 @@ export default async function WritingPage({ params }: Props) {
   const base = `/clients/${client.id}/grants/applications/${app.id}`;
   // fix round 1 (M2): the rule as the section page reads it; Task 15: the budget's status; Task 18: the latest round's status
   const { snapshot, ai, budget, review, release } = await loadWriterSnapshot(supabase, found, base, client.timezone);
-  const openOf = (severity: string) => review?.open.filter((s) => s === severity).length ?? 0;
+  const openOf = (severity: string) => review?.open.filter((f) => f.severity === severity).length ?? 0;
   const openWords = [openOf("critical") && `${formatCount(openOf("critical"))} critical`, openOf("major") && `${formatCount(openOf("major"))} major`,
                      openOf("human_judgement") && `${formatCount(openOf("human_judgement"))} for a person to judge`].filter(Boolean).join(", ");
   const writing = `${base}/writing`;

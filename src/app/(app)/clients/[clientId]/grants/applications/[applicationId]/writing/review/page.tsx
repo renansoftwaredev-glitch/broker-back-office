@@ -142,12 +142,16 @@ export default async function ReviewPage({ params }: Props) {
 
   const open = findings.filter((f) => f.status === "open");
   const openOf = (severity: string) => open.filter((f) => f.severity === severity).length;
+  // fix wave round 1 (I1): the reviewer's findings are fixed in the text; the compliance pass's critical ones outside it (a document, the
+  // funder's word)
+  const reviewerOf = (severity: string) => open.filter((f) => f.severity === severity && f.origin !== "code").length;
   // the Flow: the next step, from what blocks first
   const next = !canReview ? "None here until the application is back at drafting or internal review."
     : !researchCurrent ? "Take the new research on the Writing page."
     : running ? `Wait for round ${latest.round_no} to finish. You are told when it is done.`
     : !anyText ? "Write a section before asking for a review. A section with no words is not reviewed."
     : !shown ? "Ask for a review of the current text."
+    : openOf("critical") > 0 && app.stage === "internal_review" && reviewerOf("critical") === 0 ? WRITER_WORDS.codeCriticalWays
     : openOf("critical") > 0 ? "Resolve the critical findings: fix each one, or ask an owner or admin to reject it with a note."
     : openOf("major") > 0 ? "Fix the major findings, or reject each with a note saying why it does not apply."
     : openOf("human_judgement") > 0 ? "Read each finding for a person to judge, and note what you decided."
@@ -194,8 +198,9 @@ export default async function ReviewPage({ params }: Props) {
       {failed && note(<p>{failed}</p>)}
       {advice && !running && note(advice)}
       {changed && !running && note(`The text changed since round ${shown.round_no}. Its findings stay below; ask for a new review to check the current text.`, "info")}
-      {/* fix wave FW-b: at internal review a finding is fixed in the text, which changes only at drafting; the way back is here, with its note */}
-      {app.stage === "internal_review" && (app as Record<string, unknown>).prep_track !== "outside" && openOf("critical") + openOf("major") > 0 && note(
+      {/* fix wave FW-b: at internal review a reviewer's finding is fixed in the text, which changes only at drafting; the way back is here,
+          with its note (fix wave round 1, I1: the reviewer's only) */}
+      {app.stage === "internal_review" && (app as Record<string, unknown>).prep_track !== "outside" && reviewerOf("critical") + reviewerOf("major") > 0 && note(
         <>
           <p>{WRITER_WORDS.toDrafting}</p>
           <SendBack clientId={client.id} applicationId={app.id} />

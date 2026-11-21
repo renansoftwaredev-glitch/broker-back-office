@@ -16,7 +16,7 @@ import { type DataOrigin, type ExportBudgetLine, type ExportRows, type ExportSec
   from "./export/manifest";
 import type { WriterSnapshot } from "./guide/steps";
 import type { Limit } from "./plan/skeleton";
-import { type ComplianceState, documentsOf } from "./review/compliance";
+import { type ComplianceState, compliance, documentsOf, unrejectedCritical } from "./review/compliance";
 import { sectionStatus } from "./status";
 
 // Grant writer Phase 4 Task 7: the server reads of the Writing pages, all through row-level security: an application the caller does not
@@ -116,20 +116,23 @@ export async function loadReviews(supabase: Supabase, workspaceId: number, propo
   return { rounds, shown, results: rows(results, "load the review's results"), findings: rows(findings, "load the review's findings") };
 }
 
-// Task 18 fix round 1 (M4): the Writing page's Review row: the newest round only, and for a finished one the severities of its open
-// findings (nothing else is read).
+// Task 18 fix round 1 (M4): the Writing page's Review row: the newest round only, and for a finished one the severities and (fix wave round
+// 1, I1) origins of its open findings, and its critical code findings an owner or admin rejected, as the release reads them (T17-a).
 export async function loadReviewStatus(supabase: Supabase, workspaceId: number, proposalId: number) {
   const round = row(
     await supabase.from("grant_reviews").select("id, round_no, status, versions_hash, plan_hash").eq("proposal_id", proposalId).eq("workspace_id", workspaceId)
       .order("round_no", { ascending: false }).limit(1).maybeSingle(),
     "load the latest review round",
   );
-  const open = round?.status !== "done" ? [] : rows(
-    await supabase.from("grant_review_findings").select("severity").eq("review_id", round.id).eq("workspace_id", workspaceId).eq("status", "open"),
-    "load the review's open findings",
+  const findings = round?.status !== "done" ? [] : rows(
+    await supabase.from("grant_review_findings").select("severity, origin, status, code_rule, kind, section_id, sentence_ids, evidence_ref_keys, text")
+      .eq("review_id", round.id).eq("workspace_id", workspaceId).in("status", ["open", "rejected"]).order("id"),
+    "load the review's findings",
   );
   // Task 24: the text the round read (GR109 compares it with the current versions' hash); fix wave FW-e M3: and the plan it read
-  return round && { roundNo: round.round_no, status: round.status, versionsHash: round.versions_hash, planHash: round.plan_hash, open: open.map((f) => f.severity) };
+  return round && { roundNo: round.round_no, status: round.status, versionsHash: round.versions_hash, planHash: round.plan_hash,
+    open: findings.filter((f) => f.status === "open"),
+    rejected: findings.filter((f) => f.status === "rejected" && f.origin === "code" && f.severity === "critical") };
 }
 
 // The page and its metadata of one render share the read.
@@ -339,20 +342,25 @@ export async function loadRelease(supabase: Supabase, applicationId: number,
 export type Release = NonNullable<Awaited<ReturnType<typeof loadRelease>>>;
 
 // The writing guide's state of one application (writerGuide), with the reads it is made from so a page reads each once: the funder's AI
-// rule now, the budget, the newest review round and the release (none before the writing starts).
+// rule now, the budget, the newest review round, the release and (fix wave round 1, I1) the compliance pass's reads (none before the writing
+// starts).
 type Writing = NonNullable<Awaited<ReturnType<typeof loadWriting>>>;
 export async function loadWriterSnapshot(supabase: Supabase, found: Writing, base: string, timeZone: string) {
   const { app, opportunity, proposal, input, sections, current } = found;
-  const [ai, budget, review, release, fresh] = await Promise.all([
+  const [ai, budget, review, release, fresh, pass] = await Promise.all([
     input ? loadAiScope(supabase, app.id) : null,
     proposal ? loadBudget(supabase, app.workspace_id, proposal.id) : null,
     proposal ? loadReviewStatus(supabase, app.workspace_id, proposal.id) : null,
     proposal ? loadRelease(supabase, app.id, { ...proposal, workspace_id: app.workspace_id }, timeZone) : null,
     input ? inputCurrent(supabase, input) : false,
+    proposal ? loadComplianceState(supabase, { ...proposal, workspace_id: app.workspace_id }, timeZone) : null,
   ]);
   const inputId = proposal?.input_id ?? 0;
   const aiAllowed = ai?.scope === "full_drafting";
-  const open = (severity: string) => review?.open.filter((x) => x === severity).length ?? 0;
+  const open = review?.open ?? [];
+  // fix wave round 1 (I1): the critical code findings the release refuses (T17-a): the compliance pass now, less those an owner or admin
+  // rejected in the newest round (unreadable research: none, and steps 17 and 18 stay open)
+  const codeCritical = review?.status === "done" && release && pass ? unrejectedCritical(compliance(release.rows.input, pass.state), review.rejected) : [];
   const snapshot: WriterSnapshot = {
     base,
     stage: app.stage,
@@ -377,8 +385,11 @@ export async function loadWriterSnapshot(supabase: Supabase, found: Writing, bas
       state: (review?.status ?? "none") as WriterSnapshot["review"]["state"],
       roundNo: review?.roundNo ?? 0,
       onCurrentText: review !== null && release !== null && review.versionsHash === release.versionsHash && review.planHash === proposal?.plan_hash,
-      openCritical: open("critical"),
-      openJudgement: open("human_judgement"),
+      // fix wave round 1 (I1): what the release refuses on the round, as it counts it: the reviewer's open critical findings (SQL's GR110,
+      // origin not code, FW-e M6), the compliance pass's apart (above), and every open finding for a person to judge (GR110 too)
+      openCritical: open.filter((f) => f.severity === "critical" && f.origin !== "code").length,
+      codeCritical: codeCritical.map((f) => `${f.text} ${f.advice}`),
+      openJudgement: open.filter((f) => f.severity === "human_judgement").length,
     },
     // unreadable research (no release rows) holds steps 17 and 18 open
     pointsOpen: release?.points.filter((p) => p.by === null).length ?? 1,

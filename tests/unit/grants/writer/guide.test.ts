@@ -20,7 +20,7 @@ const sections = (status: "Not started" | "Draft" | "Flagged" | "Over limit" | "
 const NO_INPUT: WriterSnapshot = {
   base, stage: "strategy_approval", outside: false, testData: false, input: null, started: false, scope: "full_drafting", planConfirmed: false,
   sections: [], budget: { needed: true, state: "none", earlierResearch: false, askClient: false },
-  review: { state: "none", roundNo: 0, onCurrentText: false, openCritical: 0, openJudgement: 0 }, pointsOpen: 3, handChecksOpen: 1, released: false,
+  review: { state: "none", roundNo: 0, onCurrentText: false, openCritical: 0, codeCritical: [], openJudgement: 0 }, pointsOpen: 3, handChecksOpen: 1, released: false,
 };
 const READY: WriterSnapshot = { ...NO_INPUT, input: { current: true } };
 const INPUT: WriterSnapshot = { ...READY, stage: "drafting", started: true, sections: sections("Not started") };
@@ -29,8 +29,8 @@ const FLAGS: WriterSnapshot = { ...PLANNED, sections: sections("Flagged") };
 const BUDGET_MISSING: WriterSnapshot = { ...PLANNED, sections: sections("Done") };
 const BUDGET_ASK: WriterSnapshot = { ...BUDGET_MISSING, budget: { needed: true, state: "draft", earlierResearch: false, askClient: true } };
 const BUDGET_DONE: WriterSnapshot = { ...BUDGET_MISSING, budget: { needed: true, state: "confirmed", earlierResearch: false, askClient: false } };
-const CRITICAL: WriterSnapshot = { ...BUDGET_DONE, review: { state: "done", roundNo: 1, onCurrentText: true, openCritical: 2, openJudgement: 0 } };
-const PASSED: WriterSnapshot = { ...CRITICAL, review: { state: "done", roundNo: 2, onCurrentText: true, openCritical: 0, openJudgement: 0 } };
+const CRITICAL: WriterSnapshot = { ...BUDGET_DONE, review: { state: "done", roundNo: 1, onCurrentText: true, openCritical: 2, codeCritical: [], openJudgement: 0 } };
+const PASSED: WriterSnapshot = { ...CRITICAL, review: { state: "done", roundNo: 2, onCurrentText: true, openCritical: 0, codeCritical: [], openJudgement: 0 } };
 const IN_REVIEW: WriterSnapshot = { ...PASSED, stage: "internal_review" };
 const WAIVED: WriterSnapshot = { ...IN_REVIEW, pointsOpen: 0 };
 const CHECKED: WriterSnapshot = { ...WAIVED, handChecksOpen: 0 };
@@ -73,7 +73,7 @@ describe("writerGuide (spec §17)", () => {
     expect(at(BUDGET_DONE).action).toEqual({ label: "Open the review", href: `${base}/writing/review` });
     expect(at(CRITICAL).action).toEqual({ label: "Open the review", href: `${base}/writing/review` });
     expect(at(PASSED).action).toEqual({ label: "Send to internal review", href: `${base}/writing#send-to-review` });
-    expect(at(IN_REVIEW)).toMatchObject({ action: { href: `${base}/writing/approve#points-heading` }, who: "grant_professional" });
+    expect(at(IN_REVIEW)).toMatchObject({ action: { href: `${base}/writing/approve#points-heading` }, who: "owner_or_admin" });
     expect(at(WAIVED)).toMatchObject({ action: { href: `${base}/writing/approve#hand-checks-heading` }, who: "you" });
     expect(at(CHECKED)).toMatchObject({ action: { label: "Release to the client", href: `${base}/writing/approve#release-heading` }, who: "owner_or_admin", blockedBy: null });
   });
@@ -102,7 +102,7 @@ describe("writerGuide (spec §17)", () => {
   it("the review counts only on the current text, with no open critical finding and every finding for a person noted", () => {
     expect(step(writerGuide({ ...IN_REVIEW, review: { ...IN_REVIEW.review, onCurrentText: false } }), 16).state).toBe("current");
     expect(step(writerGuide({ ...IN_REVIEW, review: { ...IN_REVIEW.review, openJudgement: 1 } }), 16).state).toBe("current");
-    const running = current(writerGuide({ ...BUDGET_DONE, review: { state: "running", roundNo: 1, onCurrentText: false, openCritical: 0, openJudgement: 0 } }))[0];
+    const running = current(writerGuide({ ...BUDGET_DONE, review: { state: "running", roundNo: 1, onCurrentText: false, openCritical: 0, codeCritical: [], openJudgement: 0 } }))[0];
     expect(running).toMatchObject({ n: 16, blockedBy: WRITER_WORDS.running, action: { label: "Open the review" } });
   });
 
@@ -139,6 +139,24 @@ describe("writerGuide (spec §17)", () => {
     expect(current(writerGuide(CRITICAL))[0]).toMatchObject({ n: 16, blockedBy: null });
   });
 
+  // fix wave round 1 (I1): a critical finding of the compliance pass that the release refuses is cleared outside the text (a document added,
+  // the funder's word), so it never sends the text back: step 16 says each one, then the whole-branch review's M6 words, and its way is the
+  // Review page
+  it("a critical finding of the compliance pass the release refuses holds step 16 with its words, and its way is the Review page", () => {
+    const closed = "The grant is closed: its deadline has passed, or the funder closed it or archived it. Check with the funder whether it still takes this application before going on.";
+    const letters = "The funder asks for \"Letters of support\". There is no letter of support document in the workspace. Add a current document of that kind on the Documents page.";
+    const code: WriterSnapshot = { ...IN_REVIEW, review: { ...IN_REVIEW.review, codeCritical: [closed, letters, closed] } };
+    const review = { label: "Open the review", href: `${base}/writing/review` };
+    expect(current(writerGuide(code))[0]).toMatchObject({ n: 16, blockedBy: `${closed} ${letters} ${WRITER_WORDS.codeCriticalWays}`, action: review });
+    // a critical finding of the reviewer's beside it: the text goes back first
+    expect(current(writerGuide({ ...code, review: { ...code.review, openCritical: 1 } }))[0])
+      .toMatchObject({ n: 16, blockedBy: WRITER_WORDS.criticalAtReview, action: { label: "Send back to drafting", href: `${base}/writing#send-back` } });
+    // at drafting it holds the move to internal review, with the same words
+    expect(current(writerGuide({ ...PASSED, review: { ...PASSED.review, codeCritical: [closed] } }))[0])
+      .toMatchObject({ n: 16, blockedBy: `${closed} ${WRITER_WORDS.codeCriticalWays}`, action: review });
+    expect(WRITER_WORDS.codeCriticalWays).toBe("Ask for a new review, or have an owner or admin reject the finding with a note.");
+  });
+
   it("research that changed stops the current step: take it at drafting, send the text back from internal review", () => {
     expect(current(writerGuide({ ...PLANNED, input: { current: false } }))[0])
       .toMatchObject({ n: 14, blockedBy: WRITER_WORDS.researchChanged, action: { label: "Take the new research", href: `${base}/writing#take-research` } });
@@ -165,7 +183,7 @@ describe("sectionsLead", () => {
 
 // spec §17's text and the global constraints' fixed words, as the spec gives them
 const SPEC_WHO = {
-  12: "You", 13: "You", 14: "You", 15: "You; ask the client", 16: "You, then an owner or admin", 17: "A grant professional, or an owner or admin waives",
+  12: "You", 13: "You", 14: "You", 15: "You; ask the client", 16: "You, then an owner or admin", 17: "An owner or admin, recording a grant professional's review or a waiver",
   18: "You", 19: "Owner or admin", 20: "The client",
 };
 const SPEC_FIXED = {

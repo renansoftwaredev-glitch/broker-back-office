@@ -420,7 +420,7 @@ begin
   v_writing := '/clients/' || v_app.client_id || '/grants/applications/' || v_app.id || '/writing';
 
   if p_to_stage = 'client_review' then
-    select coalesce(left(nullif(btrim(regexp_replace(u.raw_user_meta_data ->> 'full_name', '[‪-‮⁦-⁩‎‏؜]', '', 'g')), ''), 200),
+    select coalesce(left(nullif(btrim(regexp_replace(u.raw_user_meta_data ->> 'full_name', U&'[\202A-\202E\2066-\2069\200E\200F\061C]', '', 'g')), ''), 200),
                     left(u.email, 200), 'An owner or admin') into v_name
     from (select 1) one left join auth.users u on u.id = v_me;
     select initcap(m.role) into v_role from public.agency_members m join public.clients c on c.agency_id = m.agency_id

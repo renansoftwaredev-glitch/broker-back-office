@@ -3,15 +3,15 @@
 // out, each with its title, why it matters, its state, who acts, one action and what stops it, in WRITER_WORDS' words.
 // States: the first step not done is `current` (exactly one, until Phase 5's stages move past client review); its `blockedBy`, when set,
 // says what has to happen first (no research yet, research that changed, a review running, test data at the release, the client's
-// approval at step 20, and (fix wave FW-b) at internal review a change only drafting allows). A later step that can never be done on
-// this application is `blocked` (test data: the release and the client's
+// approval at step 20, (fix wave FW-b) at internal review a change only drafting allows, and (fix wave round 1, I1) a critical finding of the
+// compliance pass the release refuses). A later step that can never be done on this application is `blocked` (test data: the release and the client's
 // approval); any other later step is `done` when its own condition holds already (a sign-off given early), else `upcoming`.
 // An action's href is a page of this application; one that ends in #start, #take-research, #send-to-review or #send-back is a control on
 // the Writing page itself, which the page draws as a button.
 import type { SectionStatus } from "../status";
 import { type GuideN, WRITER_WORDS } from "./words";
 
-export type GuideWho = "you" | "ask_client" | "grant_professional" | "owner_or_admin" | "client";
+export type GuideWho = "you" | "ask_client" | "owner_or_admin" | "client";
 export type GuideStepView = {
   n: GuideN;
   title: string;
@@ -33,7 +33,9 @@ export type WriterSnapshot = {
   planConfirmed: boolean;
   sections: { id: number; title: string; required: boolean; status: SectionStatus }[]; // the plan, in order, with sectionStatus
   budget: { needed: boolean; state: "none" | "draft" | "confirmed"; earlierResearch: boolean; askClient: boolean }; // needed: one exists, or the funder states budget rules
-  review: { state: "none" | "running" | "failed" | "done"; roundNo: number; onCurrentText: boolean; openCritical: number; openJudgement: number }; // the newest round
+  // the newest round; fix wave round 1 (I1): openCritical counts the reviewer's open critical findings, as GR110 does (FW-e M6), and
+  // codeCritical says each critical finding of the compliance pass the release refuses (T17-a), its problem then its advice
+  review: { state: "none" | "running" | "failed" | "done"; roundNo: number; onCurrentText: boolean; openCritical: number; codeCritical: string[]; openJudgement: number };
   pointsOpen: number; // professional points no counting review or waiver covers
   handChecksOpen: number; // "Check by hand" items no counting sign-off ticks
   released: boolean; // released to the client: a release was recorded and the stage is client review or later
@@ -53,7 +55,8 @@ export function writerGuide(s: WriterSnapshot): GuideStepView[] {
   const target = s.sections.find((x) => x.status === "Flagged") ?? s.sections.find((x) => x.status === "Over limit")
     ?? s.sections.find((x) => x.required && x.status === "Not started");
   const r = s.review;
-  const reviewPassed = r.state === "done" && r.onCurrentText && r.openCritical === 0 && r.openJudgement === 0;
+  // what the release asks of the round (GR109, GR110, T17-a)
+  const reviewPassed = r.state === "done" && r.onCurrentText && r.openCritical === 0 && r.codeCritical.length === 0 && r.openJudgement === 0;
 
   // each step's own condition (spec §17, "Done when"); once released, everything before the client's approval is done
   const done: Record<GuideN, boolean> = {
@@ -70,7 +73,7 @@ export function writerGuide(s: WriterSnapshot): GuideStepView[] {
   if (released) for (const n of [12, 13, 14, 15, 16, 17, 18] as const) done[n] = true;
 
   const who: Record<GuideN, GuideWho> = {
-    12: "you", 13: "you", 14: "you", 15: s.budget.askClient ? "ask_client" : "you", 16: "you", 17: "grant_professional", 18: "you", 19: "owner_or_admin", 20: "client",
+    12: "you", 13: "you", 14: "you", 15: s.budget.askClient ? "ask_client" : "you", 16: "you", 17: "owner_or_admin", 18: "you", 19: "owner_or_admin", 20: "client",
   };
   const act = (label: string, href: string) => ({ label, href });
   const action: Record<GuideN, { label: string; href: string } | null> = {
@@ -100,6 +103,9 @@ export function writerGuide(s: WriterSnapshot): GuideStepView[] {
     : s.stage === "internal_review" && (at === 13 || at === 14 || at === 15) ? { words: W.toDrafting, way: act(W.actions.sendBack, `${writing}#send-back`) }
     : s.stage === "internal_review" && at === 16 && r.state === "done" && r.openCritical > 0
       ? { words: W.criticalAtReview, way: act(W.actions.sendBack, `${writing}#send-back`) }
+    // fix wave round 1 (I1): a critical finding of the compliance pass is cleared outside the text (a document, the funder's word): each one,
+    // then the whole-branch review's M6 words; the way is the step's own, the Review page
+    : at === 16 && r.state === "done" && r.codeCritical.length > 0 ? { words: [...new Set(r.codeCritical), W.codeCriticalWays].join(" ") }
     : at === 16 && r.state === "running" ? { words: W.running }
     : at === 19 && s.testData ? { words: W.testData, way: null } // never released: no action that cannot succeed
     : at === 20 ? { words: W.takesOver }

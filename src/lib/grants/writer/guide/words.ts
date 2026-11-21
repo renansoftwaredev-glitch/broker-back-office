@@ -30,7 +30,7 @@ export const WRITER_WORDS = {
     14: "You",
     15: "You; ask the client",
     16: "You, then an owner or admin",
-    17: "A grant professional, or an owner or admin waives",
+    17: "An owner or admin, recording a grant professional's review or a waiver", // fix wave round 1 (M4): FW-c, an owner or admin records both
     18: "You",
     19: "Owner or admin",
     20: "The client",
@@ -61,6 +61,9 @@ export const WRITER_WORDS = {
   // fix wave FW-b: at internal review the text, the plan and the budget do not change; the Review, section, budget and plan pages say it too
   toDrafting: "The text changes only at drafting. Send it back to drafting to fix it.",
   criticalAtReview: "Fixing a critical finding changes the text, which happens at drafting. Send it back to drafting, or ask an owner or admin to reject the finding with a note.",
+  // fix wave round 1 (I1): the whole-branch review's M6 words, for a critical finding of the compliance pass (a document, the deadline), which
+  // no text change clears; the guide's step 16 says each finding first, and the Review page says them at internal review
+  codeCriticalWays: "Ask for a new review, or have an owner or admin reject the finding with a note.",
   // step 20: the client's approval comes next, outside these pages (contract §12: named, never linked)
   takesOver:
     "Next is the client's approval of this package. Nothing is sent from here: download the client package under Files and share it with the client, who approves it, signs it and submits it through the funder's system.",
