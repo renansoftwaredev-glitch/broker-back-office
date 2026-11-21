@@ -42,7 +42,11 @@ function expectModelBar(set: string, measured: Record<string, number>, met: bool
 // The run in its order (runWL1): each case's plans and drafts, then its edits, budget and reviews on the text the check kept of each draft
 // (a review-only rule's sections hold the stand-in for staff text). An edit's `before` is the kept draft it was given.
 type Built = { c: Case; call: PlannedCall; before: SectionBody | null; answer: unknown };
-const answerOf = (call: PlannedCall) => call.schema.parse(recorded.get(call.name)?.answer);
+const answerOf = (call: PlannedCall) => {
+  const parsed = call.schema.safeParse(recorded.get(call.name)?.answer);
+  if (!parsed.success) throw new Error(`${recorded.has(call.name) ? "malformed" : "missing"} recording ${call.name}`);
+  return parsed.data;
+};
 const built: Built[] = casesOf().flatMap((c) => {
   const drafts = draftCalls(c);
   const texts = Array<SectionBody | null>(sectionCount(c)).fill(c.drafting ? null : standInOf(c.input));
@@ -114,7 +118,7 @@ describe("W2 model bar: the model's drafts against the plan's word budget, and t
   it("counts each draft with the code's counts against its section's budget (words per criterion) and its limit", () => {
     const drafts = writes.filter((w) => w.call.step === "draft");
     let withPlanBudget = 0;
-    let overPlanBudget = 0;
+    let withinPlanBudget = 0;
     let withFunderLimit = 0;
     let overFunderLimit = 0;
     for (const d of drafts) {
@@ -125,21 +129,22 @@ describe("W2 model bar: the model's drafts against the plan's word budget, and t
       // a page limit is measured on the PDF (package.ts), never on the text
       const limit = s.limit !== null && s.limit.kind !== "pages" ? s.limit : null;
       if (budget !== null) withPlanBudget++;
-      if (budget !== null && n.words > budget) overPlanBudget++;
+      if (budget !== null && n.words <= budget) withinPlanBudget++;
       if (limit !== null) withFunderLimit++;
       if (limit !== null && n[limit.kind as "words" | "characters"] > limit.value) overFunderLimit++;
       console.log(`W2: ${d.call.name} ${n.words} words, ${n.characters} characters; plan budget ${budget ?? "none"}; funder limit ${limit === null ? "none" : `${limit.value} ${limit.kind}`}`);
     }
-    // a draft with no budget is not over one
-    expectModelBar("w2-limits", { drafts: drafts.length, withPlanBudget, overPlanBudget, withFunderLimit, overFunderLimit }, drafts.length - overPlanBudget >= 0.9 * drafts.length);
+    // ruling WL1-d: the rate is on the drafts with a plan budget only; a draft with none is counted as no budget, never as within one
+    expectModelBar("w2-limits", { drafts: drafts.length, withPlanBudget, withinPlanBudget, noPlanBudget: drafts.length - withPlanBudget, withFunderLimit, overFunderLimit },
+      withPlanBudget > 0 && withinPlanBudget >= 0.9 * withPlanBudget);
   });
 });
 
 describe("W5 model bar: the reviewer's level against the draft labels", () => {
-  it("compares every per-criterion review's level with labeller A's (all 53), and A's with labeller B's (every fourth id)", () => {
+  it("settles A and B by C (ruling WL1-c), compares A with B (every fourth id), and every per-criterion review's level with the gold (all 53)", () => {
     type Labels = Record<string, { level: string; reason: string; unsure: boolean }>;
     const labels = (who: string) => JSON.parse(read(`${DIR}/w5-coverage/wl1-labels-${who}.json`)) as Labels;
-    const [a1, a2, b] = [labels("a1"), labels("a2"), labels("b")];
+    const [a1, a2, b, c] = [labels("a1"), labels("a2"), labels("b"), labels("c")];
     const a: Labels = { ...a1, ...a2 }; // labeller A in two halves (ruling WL1-b)
     // a criterion's id: W5's gold id for its rubrics (w5-r1-1 ...), else the packet's name and the criterion's place in its rubric
     const reviews = built.filter((x) => x.call.name.includes(".review.c")).map((x) => {
@@ -151,30 +156,37 @@ describe("W5 model bar: the reviewer's level against the draft labels", () => {
     expect(Object.keys(a).sort()).toEqual(reviews.map((r) => r.id).sort());
     expect(Object.keys(b).filter((id) => !(id in a))).toEqual([]);
     expect(Object.keys(b).length).toBeGreaterThanOrEqual(Math.ceil(reviews.length / 4));
-    for (const l of [...Object.values(a), ...Object.values(b)]) expect(REVIEW_LEVELS).toContain(l.level);
+    for (const l of [...Object.values(a), ...Object.values(b), ...Object.values(c)]) expect(REVIEW_LEVELS).toContain(l.level);
+    // ruling WL1-c: C labelled exactly the ids where B differs from A, and the majority of A, B and C settles each; a level of C's own
+    // would leave A's standing, marked unsettled, which WL1 does not have
+    const split = Object.keys(b).filter((id) => b[id]!.level !== a[id]!.level);
+    expect(Object.keys(c).sort()).toEqual(split.sort());
+    expect(split.filter((id) => c[id]!.level !== a[id]!.level && c[id]!.level !== b[id]!.level)).toEqual([]);
+    const settled = (id: string) => (c[id] ?? a[id])!.level;
 
-    // W5's gold holds A's levels: on its items for its rubrics' 40 criteria, in wl1Levels.packetCriteria for the packets' own 13
+    // W5's gold holds the settled levels: on its items for its rubrics' 40 criteria, in wl1Levels.packetCriteria for the four packets' 13
     type Row = { id: string; packet: string; criterion: number; level: string | undefined };
     const g = JSON.parse(read(`${DIR}/w5-coverage/gold.json`)) as {
       items: { id: string; rubric: string; criterion: number; level?: string }[]; wl1Levels: { method: string; run: string; packetCriteria: Row[] };
     };
-    expect({ method: g.wl1Levels.method, run: g.wl1Levels.run }).toEqual({ method: "two build agents, blind (labeller A in two halves, ruling WL1-b)", run: "WL1 live 2026-11-20" });
+    expect({ method: g.wl1Levels.method, run: g.wl1Levels.run }).toEqual({ method: "build agents, blind: labeller A (two agents, ruling WL1-b), labeller B, and labeller C on the 4 disagreements (ruling WL1-c)", run: "WL1 live 2026-11-20" });
     const byId = (rows: Row[]) => [...rows].sort((x, y) => x.id.localeCompare(y.id));
     expect(byId([...g.items.map((i) => ({ id: i.id, packet: `w5-${i.rubric}`, criterion: i.criterion, level: i.level })), ...g.wl1Levels.packetCriteria]))
-      .toEqual(byId(reviews.map((r) => ({ id: r.id, packet: r.packet, criterion: r.criterion, level: a[r.id]!.level }))));
+      .toEqual(byId(reviews.map((r) => ({ id: r.id, packet: r.packet, criterion: r.criterion, level: settled(r.id) }))));
 
     // the levels in practiceScore's order (no, half and full weight); cannot_judge is off that scale, so it is within one only of itself
     const SCALE = ["does_not_meet", "partly", "meets"];
     const near = (x: string, y: string) => x === y || (SCALE.includes(x) && SCALE.includes(y) && Math.abs(SCALE.indexOf(x) - SCALE.indexOf(y)) <= 1);
     const agree = (pairs: [string, string][]) => ({ exact: pairs.filter(([x, y]) => x === y).length, withinOne: pairs.filter(([x, y]) => near(x, y)).length });
-    const modelToA = agree(reviews.map((r) => [r.model, a[r.id]!.level]));
-    const aToB = agree(Object.entries(b).map(([id, l]) => [a[id]!.level, l.level]));
-    for (const r of reviews) if (r.model !== a[r.id]!.level) console.log(`W5: ${r.id} reviewer ${r.model}, A ${a[r.id]!.level}`);
-    for (const [id, l] of Object.entries(b)) if (l.level !== a[id]!.level) console.log(`W5: ${id} A ${a[id]!.level}, B ${l.level}`);
+    const modelToGold = agree(reviews.map((r) => [r.model, settled(r.id)]));
+    const aToB = agree(Object.entries(b).map(([id, l]) => [a[id]!.level, l.level])); // as labelled, before settling
+    for (const r of reviews) if (r.model !== settled(r.id)) console.log(`W5: ${r.id} reviewer ${r.model}, gold ${settled(r.id)}`);
+    for (const id of split) console.log(`W5: ${id} A ${a[id]!.level}, B ${b[id]!.level}, C ${c[id]!.level}`);
     expectModelBar("w5-coverage", {
       criteria: reviews.length, w5Criteria: g.items.length, packetCriteria: g.wl1Levels.packetCriteria.length,
-      modelToAExact: modelToA.exact, modelToAWithinOne: modelToA.withinOne, labelledByB: Object.keys(b).length, aToBExact: aToB.exact, aToBWithinOne: aToB.withinOne,
-      unsureA: Object.values(a).filter((l) => l.unsure).length, unsureB: Object.values(b).filter((l) => l.unsure).length,
+      modelToGoldExact: modelToGold.exact, modelToGoldWithinOne: modelToGold.withinOne, labelledByB: Object.keys(b).length, aToBExact: aToB.exact, aToBWithinOne: aToB.withinOne,
+      labelledByC: Object.keys(c).length, unsureA: Object.values(a).filter((l) => l.unsure).length, unsureB: Object.values(b).filter((l) => l.unsure).length,
+      unsureC: Object.values(c).filter((l) => l.unsure).length,
     }, null);
   });
 });

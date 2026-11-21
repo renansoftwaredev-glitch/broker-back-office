@@ -1,6 +1,6 @@
 {
   "review_status": "draft, pending review by a grant professional",
-  "drafted_by": ["Phase 4 Task 28 implementer (a build agent, Claude Opus 5.5): wrote the six rubrics, placed and weighted every criterion by hand, and the first labels", "Second labelling pass: a fresh build agent (Claude Sonnet), blind to this file, the code and the reports (ruling T28-c); its labels are in second-pass.json", "WL1 levels (wl1Levels): labeller A, two fresh build agents (Claude Sonnet) in two halves with identical instructions, and labeller B, a fresh build agent (Claude Sonnet) on every fourth id, all blind (rulings T28-c, WL1-b); their files are wl1-labels-a1.json, wl1-labels-a2.json and wl1-labels-b.json"],
+  "drafted_by": ["Phase 4 Task 28 implementer (a build agent, Claude Opus 5.5): wrote the six rubrics, placed and weighted every criterion by hand, and the first labels", "Second labelling pass: a fresh build agent (Claude Sonnet), blind to this file, the code and the reports (ruling T28-c); its labels are in second-pass.json", "WL1 levels (wl1Levels): labeller A, two fresh build agents (Claude Sonnet) in two halves with identical instructions; labeller B, a fresh build agent (Claude Sonnet) on every fourth id; labeller C, a fresh build agent (Claude Sonnet) on the 4 ids where A and B differ; all blind (rulings T28-c, WL1-b, WL1-c); their files are wl1-labels-a1.json, wl1-labels-a2.json, wl1-labels-b.json and wl1-labels-c.json"],
   "recorded": "hand-written 2026-11-19 by the Phase 4 build",
   "fixture": true,
   "label": "TEST DATA: hand-written evaluation set; every rubric is made up and stands in the nsf-rubric-full fixture packet in place of its own.",
@@ -10,7 +10,7 @@
     "Six made-up published rubrics, each with the funder's application instructions, put in place of the nsf-rubric-full packet's rubric and instructions. They cover: points with named parts (r1), shares named only in the instructions' text (r2), parents with points over children (r3), no named parts so the criteria become the sections (r4), a criterion two instructions name, one no instruction names and a weight of 0 (r5), and points mixed with shares so there is no score (r6).",
     "label.section: the section the plan skeleton puts the criterion in (a top-level criterion goes to the section titled with its name, else to the one instruction naming it in whole words; two or more is ambiguous and a person places it; a child follows its parent), or null when it is left for a person to place. label.weightPoints: its weight in the internal practice score (its points when every weighted criterion states points, its share as points out of 100 when every one states a share; none for a child under a weighted parent, an unscored criterion, a weight of 0, or a rubric mixing points and shares).",
     "The replay builds the reviewer input of every published criterion (with the sections mapped to it, or all of them when none is, as the review job does) and replays a recorded answer through checkReview, which drops any finding naming a key the input does not hold. One result per published criterion is what the database queues (proofs).",
-    "level: the level labeller A gave the criterion on the text the first approved live run's reviewer judged (WL1, ruling WL1-b; wl1Levels below). It is the model bar's draft label (agreement with the draft labels), and the replay does not read it."
+    "level: the criterion's level on the text the first approved live run's reviewer judged, labeller A's, settled with B and C where B differs (WL1, rulings WL1-b and WL1-c; wl1Levels below). It is the model bar's draft label (agreement with the draft labels), and the replay does not read it."
   ],
   "proofs": [
     { "file": "supabase/tests/grants_p4_reviews.test.sql", "contains": "one result to come per published criterion" },
@@ -137,7 +137,7 @@
     { "id": "w5-r3-4", "rubric": "r3", "criterion": -6224, "label": { "section": "Team", "weightPoints": 30 }, "level": "does_not_meet" },
     { "id": "w5-r3-5", "rubric": "r3", "criterion": -6225, "label": { "section": "Team", "weightPoints": null }, "level": "does_not_meet" },
     { "id": "w5-r3-6", "rubric": "r3", "criterion": -6226, "label": { "section": "Team", "weightPoints": null }, "level": "does_not_meet" },
-    { "id": "w5-r3-7", "rubric": "r3", "criterion": -6227, "label": { "section": "Impact", "weightPoints": 30 }, "level": "does_not_meet" },
+    { "id": "w5-r3-7", "rubric": "r3", "criterion": -6227, "label": { "section": "Impact", "weightPoints": 30 }, "level": "partly" },
     { "id": "w5-r3-8", "rubric": "r3", "criterion": -6228, "label": { "section": "Impact", "weightPoints": null }, "level": "does_not_meet" },
     { "id": "w5-r4-1", "rubric": "r4", "criterion": -6231, "label": { "section": "Need", "weightPoints": 25 }, "level": "does_not_meet" },
     { "id": "w5-r4-2", "rubric": "r4", "criterion": -6232, "label": { "section": "Solution", "weightPoints": 25 }, "level": "partly" },
@@ -177,9 +177,9 @@
     "adjudication": []
   },
   "wl1Levels": {
-    "method": "two build agents, blind (labeller A in two halves, ruling WL1-b)",
+    "method": "build agents, blind: labeller A (two agents, ruling WL1-b), labeller B, and labeller C on the 4 disagreements (ruling WL1-c)",
     "run": "WL1 live 2026-11-20",
-    "about": "Each criterion's level (meets, partly, does_not_meet or cannot_judge) on the text the WL1 reviewer judged, labelled from blind sheets that held the criterion, the review levels and the reviewer's own input, never the reviewer's level, score or reasons (ruling T28-c). Labeller A labelled all 53 criteria the run reviewed: two fresh build agents (Claude Sonnet) with identical instructions, one the first 27 ids and one the last 26, since the 53 sheets were too large for one agent (ruling WL1-b). Labeller B, a fresh build agent (Claude Sonnet), labelled every fourth id (14), blind to A. The 40 W5 criteria carry A's level on their items; the five fixture packets' own 13 criteria, which the run also reviewed, are not W5 items (the replay holds one item per criterion of W5's six rubrics), so their levels are in packetCriteria. Where B differs from A, A's level stands until a ruling. The labellers' files, with their reasons and the ids they marked unsure, are wl1-labels-a1.json, wl1-labels-a2.json and wl1-labels-b.json beside this file. live-wl1.test.ts measures the agreement and baseline.json pins it.",
+    "about": "Each criterion's level (meets, partly, does_not_meet or cannot_judge) on the text the WL1 reviewer judged, labelled from blind sheets that held the criterion, the review levels and the reviewer's own input, never the reviewer's level, score or reasons (ruling T28-c). Labeller A labelled all 53 criteria the run reviewed: two fresh build agents (Claude Sonnet) with identical instructions, one the first 27 ids and one the last 26, since the 53 sheets were too large for one agent (ruling WL1-b). Labeller B, a fresh build agent (Claude Sonnet), labelled every fourth id (14), blind to A. The 40 W5 criteria carry their level on their items; the four fixture packets' own 13 criteria (the fifth, state-no-rubric, publishes none), which the run also reviewed, are not W5 items (the replay holds one item per criterion of W5's six rubrics), so their levels are in packetCriteria. Each level is A's, except where B differs from A: there a third fresh build agent (Claude Sonnet), labeller C, labelled the 4 sheets blind, and the majority of A, B and C is the level (ruling WL1-c; no-parts-3 and w5-r3-7 became partly, cost-share-indirect-3 and w5-r4-3 stayed does_not_meet). The labellers' files, with their reasons and the ids they marked unsure, are wl1-labels-a1.json, wl1-labels-a2.json, wl1-labels-b.json and wl1-labels-c.json beside this file. live-wl1.test.ts measures the agreement and baseline.json pins it.",
     "packetCriteria": [
       { "id": "nsf-rubric-full-1", "packet": "nsf-rubric-full", "criterion": -1408, "level": "does_not_meet" },
       { "id": "nsf-rubric-full-2", "packet": "nsf-rubric-full", "criterion": -1409, "level": "does_not_meet" },
@@ -193,7 +193,7 @@
       { "id": "cost-share-indirect-4", "packet": "cost-share-indirect", "criterion": -4419, "level": "partly" },
       { "id": "no-parts-1", "packet": "no-parts", "criterion": -5408, "level": "does_not_meet" },
       { "id": "no-parts-2", "packet": "no-parts", "criterion": -5409, "level": "partly" },
-      { "id": "no-parts-3", "packet": "no-parts", "criterion": -5410, "level": "does_not_meet" }
+      { "id": "no-parts-3", "packet": "no-parts", "criterion": -5410, "level": "partly" }
     ]
   }
 }

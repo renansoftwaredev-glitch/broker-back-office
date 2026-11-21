@@ -52,10 +52,12 @@
         "date": "2026-11-20",
         "run": "WL1 live 2026-11-20",
         "bar": "Model drafts within budget in at least 90%",
+        "base": "1 of 1 budgeted draft within its budget; 28 drafts had no plan budget, so the bar rests on 1 draft",
         "counts": {
           "drafts": 29,
           "withPlanBudget": 1,
-          "overPlanBudget": 0,
+          "withinPlanBudget": 1,
+          "noPlanBudget": 28,
           "withFunderLimit": 6,
           "overFunderLimit": 0
         },
@@ -119,13 +121,15 @@
           "criteria": 53,
           "w5Criteria": 40,
           "packetCriteria": 13,
-          "modelToAExact": 45,
-          "modelToAWithinOne": 53,
+          "modelToGoldExact": 43,
+          "modelToGoldWithinOne": 53,
           "labelledByB": 14,
           "aToBExact": 10,
           "aToBWithinOne": 14,
+          "labelledByC": 4,
           "unsureA": 16,
-          "unsureB": 6
+          "unsureB": 6,
+          "unsureC": 3
         },
         "result": "neither met nor missed: spec §19.3 gives this bar no number"
       },
@@ -133,7 +137,7 @@
         "rubrics": 6,
         "criteria": 40
       },
-      "goldSha256": "6ca6d674dd5df102be5fb9e7802d24bf523903549b1cabd7aea34f65e6f53b25"
+      "goldSha256": "9557b98eb9fe6c36fbacc0e03710a98d8076e43c9165b7e72fb1d67a93fe52d4"
     },
     "w6-budget": {
       "codeBar": {
