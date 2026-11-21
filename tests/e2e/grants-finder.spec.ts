@@ -26,9 +26,9 @@ const LOAN = "Small Business Microloan Program (synthetic e2e)";
 const CLOSED = "Harbor Restoration Grant (synthetic e2e)";
 const SIMULATED = "Coastal Workforce Grant (synthetic e2e)";
 const TEST_DATA = "Test data: not a real funding opportunity";
-const FINDER_PURPOSE = "Find grants for your customers by their words, funder, Assistance Listing or cost share, then open one to check a customer against its rules.";
+const FINDER_PURPOSE = "Find grants for your customers by keyword, funder, Assistance Listing or cost share, then open one to check a customer against its rules.";
 const GRANT_PURPOSE =
-  "Check a customer against this grant using what its record states (who may apply, the award, cost share and its Assistance Listing) before Funder research reads its NOFO.";
+  "Check a customer against this grant using what its record states (who may apply, the award, cost share and its Assistance Listing); Funder research reads its NOFO.";
 const SHOTS = ".superpowers/sdd/2026-11-13-grant-intelligence/screens";
 const today = localDate(new Date(), "America/New_York");
 const firstClose = addDays(today, 60);

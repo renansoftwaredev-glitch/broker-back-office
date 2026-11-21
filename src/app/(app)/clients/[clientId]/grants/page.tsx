@@ -69,7 +69,7 @@ export default async function GrantFinderPage({ params, searchParams }: PageProp
       <PageHeader
         title="Grant Finder"
         // Task 38 (spec §13.1): what the screen is for, with the first use of each term of art explained
-        intro={<Termed text="Find grants for your customers by their words, funder, Assistance Listing or cost share, then open one to check a customer against its rules." terms={TERM_TOOLTIPS} />}
+        intro={<Termed text="Find grants for your customers by keyword, funder, Assistance Listing or cost share, then open one to check a customer against its rules." terms={TERM_TOOLTIPS} />}
         meta={total > 0 ? plural(total, query.other_types ? "record" : "grant") : undefined}
         actions={
           // Task 22 (spec §9.7): a grant the federal sources do not carry, entered by any member and reviewed by an owner or admin

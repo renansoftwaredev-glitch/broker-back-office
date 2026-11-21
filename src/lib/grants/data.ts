@@ -17,7 +17,7 @@ import type { FailedJobRow } from "./sources";
 import { type DocumentRecord, type LinkCandidate, offerable, type UnscannedPolicy } from "./documents";
 import { usableFacts } from "./evidence";
 import { FACT_CATALOGUE, type FactKey, type FactRow } from "./facts";
-import { type GuideSnapshot, type GuideStep, nextStep } from "./guide/steps";
+import { type GuideSnapshot, type GuideStep, guideFor } from "./guide/steps";
 import { isStale } from "./knowledge/licence";
 import { cannotReadReason } from "./knowledge/words";
 import { type AiUseRule, ruleNeedsChecking, strictest } from "./research/ai-rule";
@@ -1271,7 +1271,8 @@ export type NextStep = GuideStep & { applicationId: number; grantTitle: string }
  * Task 38 (spec §13.1; rulings T38-a to T38-d): each workspace's next step, through row-level security, from one set of reads for all of them
  * (every id list chunked, 200 ids a request; never a read per customer). Of a workspace's open applications (stage not in CLOSED_STAGES), the
  * step of the one whose step has an action, then whose grant closes soonest (no close date last), then the lowest id; with the grant it
- * belongs to. A workspace with no open application is left out.
+ * belongs to. Fix round 1 (ruling T38-h): an open application whose guide is finished gives its last step, Ready for writing (done, no
+ * action), so its workspace never reads as pursuing nothing. A workspace with no open application is left out.
  */
 export async function loadNextSteps(supabase: Supabase, clientId: number, workspaceIds: number[]): Promise<Map<number, NextStep>> {
   const steps = new Map<number, NextStep>();
@@ -1308,23 +1309,33 @@ export async function loadNextSteps(supabase: Supabase, clientId: number, worksp
     byIds(briefs.filter((b) => BUILT.has(b.status)).map((b) => b.id), (part) => allRows((from, to) => supabase.from("grant_brief_claims").select(GUIDE_GAPS)
       .in("brief_id", part).eq("claim_type", "missing_evidence").is("removed_at", null).order("id").range(from, to), "load the briefs' missing items")),
   ]);
+  // fix round 1 (M-4): each kind of row grouped once by its key, not filtered again for every application
   const recordBy = new Map(records.map((r) => [r.id, r]));
+  const findingsBy = Map.groupBy(findings, (f) => f.check_id);
+  const briefsBy = Map.groupBy(briefs, (b) => b.application_id);
+  const profilesBy = Map.groupBy(profiles, (p) => p.opportunity_id);
+  const reviewsBy = Map.groupBy(reviews, (v) => v.opportunity_id);
+  const signoffsBy = Map.groupBy(signoffs, (s) => s.application_id);
+  const factsBy = Map.groupBy(facts, (f) => f.workspace_id);
+  const documentsBy = Map.groupBy(documents, (d) => d.workspace_id);
   const now = new Date();
   const ranked = open.flatMap((app) => {
     const record = recordBy.get(app.opportunity_id);
     if (!record) return []; // a grant the caller does not read: its page is the house 404 too
     // profile reviews and gaps are narrowed by guideSnapshotOf itself (to the current research and the built brief, ids of their own)
-    const step = nextStep(guideSnapshotOf(clientId, {
+    const guide = guideFor(guideSnapshotOf(clientId, {
       app, record, timeZone: client.timezone, profileReviews, gaps,
-      findings: findings.filter((f) => f.check_id === app.latest_check_id),
-      briefs: briefs.filter((b) => b.application_id === app.id),
-      profiles: profiles.filter((p) => p.opportunity_id === app.opportunity_id),
-      reviews: reviews.filter((v) => v.opportunity_id === app.opportunity_id),
-      signoffs: signoffs.filter((s) => s.application_id === app.id),
-      facts: facts.filter((f) => f.workspace_id === app.workspace_id) as GuideRows["facts"],
-      documents: documents.filter((d) => d.workspace_id === app.workspace_id),
+      findings: (app.latest_check_id !== null && findingsBy.get(app.latest_check_id)) || [],
+      briefs: briefsBy.get(app.id) ?? [],
+      profiles: profilesBy.get(app.opportunity_id) ?? [],
+      reviews: reviewsBy.get(app.opportunity_id) ?? [],
+      signoffs: signoffsBy.get(app.id) ?? [],
+      facts: (factsBy.get(app.workspace_id) ?? []) as GuideRows["facts"],
+      documents: documentsBy.get(app.workspace_id) ?? [],
     }, now));
-    return step ? [{ app, close: record.close_date, step: { ...step, applicationId: app.id, grantTitle: plainText(record.title) } }] : [];
+    // ruling T38-h: the current step (nextStep's), else the guide's last, Ready for writing, done
+    const step = guide.find((s) => s.state === "current") ?? guide.at(-1)!;
+    return [{ app, close: record.close_date, step: { ...step, applicationId: app.id, grantTitle: plainText(record.title) } }];
   });
   // ruling T38-b: an action first, then the nearest close date (none last), then the lowest id
   ranked.sort((a, b) => Number(b.step.action !== null) - Number(a.step.action !== null)
@@ -1366,8 +1377,11 @@ export async function loadApplicationAssessments(supabase: Supabase, apps: reado
   // shortcut: every assessment of the listed applications is read (a check adds one); past a few hundred an application, read the latest by id
   const found = await byIds(apps.map((a) => a.id), (part) => allRows((from, to) => supabase.from("grant_assessments").select(ASSESSMENT_COLUMNS).in("application_id", part)
     .order("id", { ascending: false }).range(from, to), "load the assessments"));
+  const byId = new Map(found.map((f) => [f.id, f]));
+  const newest = new Map<number, (typeof found)[number]>();
+  for (const f of found) if (!newest.has(f.application_id)) newest.set(f.application_id, f); // read newest first
   return new Map(apps.map((app) => [app.id, assessmentView(app,
-    found.find((f) => (app.latest_assessment_id !== null ? f.id === app.latest_assessment_id : f.application_id === app.id)) ?? null)]));
+    (app.latest_assessment_id !== null ? byId.get(app.latest_assessment_id) : newest.get(app.id)) ?? null)]));
 }
 
 function assessmentView(app: AssessedApp, found: AssessmentRow | null): AssessmentShown {

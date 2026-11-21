@@ -188,13 +188,16 @@ test.describe.serial("grant customers", () => {
 // Task 38 (spec §13.1, §16.1; rulings T38-a to T38-e): the guide's next step per customer. This describe's own owner and funding client; three
 // synthetic test grants closing in 30, 60 and 90 days (written as the seed scripts write them). Elm has three open applications: on grant A,
 // NEEDS VERIFICATION with an assessment; on grant B, INELIGIBLE (both saved by the service role's grant_check_save, no recheck queued); on
-// grant C, never checked. Fir has one on grant C; Gum has none. Every step of these reads "Review the grant's official rules" (no review is
-// approved) except grant B's Withdraw, so Elm's card is grant A's, the nearest close date (T38-b).
+// grant C, never checked. Fir has one on grant C; Gum has none and no facts; Hazel has none and every fact eligibility checks need,
+// confirmed. Every step of these reads "Review the grant's official rules" (no review is approved) except grant B's Withdraw, so Elm's card
+// is grant A's, the nearest close date (T38-b). Fix round 1 (ruling T38-i): with no open application, both cards name the Overview's step,
+// onboarding while the profile is incomplete (Gum), else that no grant is being pursued now, with Find (Hazel).
 const nextOwnerEmail = "e2e-grant-next-owner@example.com";
 const NEXT_CLIENT = "E2E Grant Next Steps";
 const ELM = "Elm Co (synthetic)";
 const FIR = "Fir Co (synthetic)";
 const GUM = "Gum Co (synthetic)";
+const HAZEL = "Hazel Co (synthetic)";
 const nextGrant = (k: string) => `Next steps grant ${k} (synthetic e2e)`;
 const RULES_TITLE = "Review the grant's official rules";
 const RULES_WHY = "The funder's own documents decide who can apply. Choose Research this funder to have the rules drafted from those documents, then check each against its quote.";
@@ -219,7 +222,7 @@ test.describe.serial("next steps", () => {
       superuser(`do $$ begin perform set_config('app.grants_seed', 'on', true); perform public.grant_opportunity_upsert('${record}'::jsonb); end $$`);
       grants[k] = localQuery<{ id: number }>(`select id from grant_opportunities where source_id = 'e2e-next-${k}'`)[0]!.id;
     }
-    for (const [name, first] of [[ELM, "Eli"], [FIR, "Fay"], [GUM, "Gus"]] as const) {
+    for (const [name, first] of [[ELM, "Eli"], [FIR, "Fay"], [GUM, "Gus"], [HAZEL, "Hal"]] as const) {
       const [made] = localQuery<{ ws: number; contact: number }>(`
         with k as (insert into companies (client_id, name) values (${nextClient}, '${name}') returning client_id, id),
         c as (insert into contacts (client_id, company_id, first_name, last_name) select client_id, id, '${first}', 'Synthetic' from k returning client_id, company_id, id),
@@ -250,6 +253,13 @@ test.describe.serial("next steps", () => {
         perform ${assessment('{"match_points": null, "match_possible": null, "match_hidden_reason": "ineligible"}')};
         insert into grant_applications (client_id, workspace_id, opportunity_id, stage) values (${nextClient}, ${ws[ELM]}, ${grants.c}, 'eligibility_review');
         insert into grant_applications (client_id, workspace_id, opportunity_id, stage) values (${nextClient}, ${ws[FIR]}, ${grants.c}, 'eligibility_review');
+        insert into grant_facts (client_id, workspace_id, field_key, claim, value, source, state, confirmed_by, confirmed_at, confirm_note)
+        select ${nextClient}, ${ws[HAZEL]}, f.k, f.claim, f.v::jsonb, 'staff_entry', 'confirmed', u.id, now(), 'Checked against the state filing (synthetic)'
+        from auth.users u, (values ('entity_type', 'An LLC', '"llc"'), ('state', 'Based in Texas', '"TX"'),
+                                  ('employees', '12 employees', '{"count": 12, "basis": "Average of the last 24 months"}'),
+                                  ('annual_revenue', 'Revenue of $900,000 in 2025', '{"cents": 90000000, "fiscal_year": 2025}'),
+                                  ('founded_on', 'Founded in 2015', '"2015-03-01"'), ('desired_amount', 'Wants $40,000', '4000000')) f (k, claim, v)
+        where u.email = '${nextOwnerEmail}';
       end $$`);
   });
   test.afterAll(async () => {
@@ -272,7 +282,7 @@ test.describe.serial("next steps", () => {
     await shots(page, "next-step-overview");
   });
 
-  test("the contact page's Grants card shows the Next step, or that no grant is being pursued yet with Find as the action", async ({ page }) => {
+  test("the contact page's Grants card shows the Next step, or with no open application the Overview's own step (T38-i)", async ({ page }) => {
     await loginWithMfa(page, nextOwner);
     await open(page, `/clients/${nextClient}/contacts/${contacts[ELM]}`);
     const card = page.getByRole("region", { name: "Grants" });
@@ -282,10 +292,23 @@ test.describe.serial("next steps", () => {
     await expect(next).toContainText(RULES_WHY);
     await expect(next.getByRole("link", { name: "Review the rules" })).toHaveAttribute("href", `/clients/${nextClient}/grants/${grants.a}/requirements`);
     await axe(page);
+    // ruling T38-i: no open application and an incomplete profile: the Overview's onboarding step, on both screens
     await open(page, `/clients/${nextClient}/contacts/${contacts[GUM]}`);
-    await expect(card).toContainText("No grant is being pursued for this company yet.");
-    await expect(card.getByRole("link", { name: "Find grants" })).toHaveAttribute("href", `/clients/${nextClient}/grants/customers/${ws[GUM]}/find`);
+    await expect(card.getByRole("region", { name: "Next step" })).toContainText("Step 1 of 5: Organization");
+    await expect(card.getByRole("link", { name: "Start onboarding" })).toHaveAttribute("href", `/clients/${nextClient}/grants/customers/${ws[GUM]}/onboarding/organization`);
+    await expect(card).not.toContainText("No grant is being pursued");
     await axe(page);
+    await open(page, `/clients/${nextClient}/grants/customers/${ws[GUM]}`);
+    await expect(page.getByRole("region", { name: "Next step" }).getByRole("link", { name: "Start onboarding" })).toBeVisible();
+    // and with the profile complete: no grant is being pursued now, with Find, on both screens
+    await open(page, `/clients/${nextClient}/contacts/${contacts[HAZEL]}`);
+    await expect(card.getByRole("region", { name: "Next step" })).toContainText("No grant is being pursued for this company now.");
+    await expect(card.getByRole("link", { name: "Find grants" })).toHaveAttribute("href", `/clients/${nextClient}/grants/customers/${ws[HAZEL]}/find`);
+    await axe(page);
+    await open(page, `/clients/${nextClient}/grants/customers/${ws[HAZEL]}`);
+    const overview = page.getByRole("region", { name: "Next step" });
+    await expect(overview).toContainText(`No grant is being pursued for ${HAZEL} now.`);
+    await expect(overview.getByRole("link", { name: `Find grants for ${HAZEL}` })).toHaveAttribute("href", `/clients/${nextClient}/grants/customers/${ws[HAZEL]}/find`);
   });
 
   test("Grant customers says how many customers have a step waiting on you and lists them", async ({ page }) => {
@@ -298,6 +321,7 @@ test.describe.serial("next steps", () => {
     await expect(item(ELM).getByRole("link", { name: `Review the rules: ${ELM}` })).toHaveAttribute("href", `/clients/${nextClient}/grants/${grants.a}/requirements`);
     await expect(item(FIR)).toContainText(`${nextGrant("c")}: ${RULES_TITLE}`);
     await expect(item(GUM)).toHaveCount(0);
+    await expect(item(HAZEL)).toHaveCount(0);
     await axe(page);
     await shots(page, "next-step-customers");
   });

@@ -40,7 +40,7 @@ export async function generateMetadata({ params }: PageProps<"/clients/[clientId
 
 const DECISION: Readonly<Record<string, string>> = { eligible: "Eligible", ineligible: "Ineligible", needs_verification: "Needs verification" };
 const GRANT_PURPOSE =
-  "Check a customer against this grant using what its record states (who may apply, the award, cost share and its Assistance Listing) before Funder research reads its NOFO.";
+  "Check a customer against this grant using what its record states (who may apply, the award, cost share and its Assistance Listing); Funder research reads its NOFO.";
 const yesNo = (v: boolean | null, yes: string, no: string) => (v === null ? "Not stated" : v ? yes : no);
 
 // A grant's page (grant spec §6, §9.4, §10; F2, F4, R1, R3; rulings T13-j, T15 Minor 7, T21-c, T21-d): its status with the reason, its

@@ -1,19 +1,17 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { AppLink } from "@/components/app-link";
 import { Section } from "@/components/contact-sections";
-import { CompletenessPanel, ONBOARDING_STEPS, stepOf } from "@/components/grants/completeness-panel";
-import { NextStepCard, noGrantWords } from "@/components/grants/next-step-card";
+import { CompletenessPanel } from "@/components/grants/completeness-panel";
+import { NextStepCard, StartStepCard, startStep } from "@/components/grants/next-step-card";
 import { ArchiveControl, PrimaryContactForm, RefocusAfterChange, RestoreButton, StaffForm } from "@/components/grants/workspace-settings";
 import { NotInPlan } from "@/components/not-in-plan";
-import { buttonVariants } from "@/components/ui/button";
 import { contactName } from "@/lib/contacts/phone";
 import { canManageBilling, getClient, getMemberRoles, parseId, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { formatCount, plural } from "@/lib/format";
 import { countApplications, getWorkspace, loadFacts, loadJudgementsWaiting, loadNextSteps } from "@/lib/grants/data";
-import { ELIGIBILITY_KEYS, FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
+import { ELIGIBILITY_KEYS } from "@/lib/grants/facts";
 import { buildProfile, completeness, factsToReview, reviewWords } from "@/lib/grants/profile";
 import { plainText } from "@/lib/grants/search";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -26,7 +24,7 @@ export async function generateMetadata({ params }: PageProps<"/clients/[clientId
 }
 
 // A grant workspace's overview (grant spec §9.1, §9.2, §10): the one next step (Task 38, spec §13.1: the guide's step of the open application
-// loadNextSteps chooses; with none open, onboarding then Find grants), what eligibility checks still need, the facts waiting for
+// loadNextSteps chooses; with none open, startStep: onboarding, then Find grants, as on the contact page's Grants card, ruling T38-i), what eligibility checks still need, the facts waiting for
 // review, the documents and applications, and for owners and admins who works on it, its primary contact and archiving. The counts are
 // the workspace's own rows; applications are counted open (not submitted, awarded, declined or withdrawn) and in all (Task 23b). A primary
 // contact who moved to another company is flagged (ruling T9-a). The layout checks the same as here; this page also renders on its own.
@@ -57,7 +55,7 @@ export default async function WorkspaceOverviewPage({ params }: PageProps<"/clie
   const { missing, unconfirmed } = completeness(profile, ELIGIBILITY_KEYS);
   const toReview = factsToReview(facts);
   const documentCount = documents.count ?? 0;
-  const next = nextStep({ base, company: workspace.company, started: facts.length > 0, missing, unconfirmed: unconfirmed.length });
+  const next = startStep({ base, company: workspace.company, started: facts.length > 0, missing, unconfirmed: unconfirmed.length });
   const moved = workspace.contact !== null && !workspace.contact.atCompany ? workspace.contact : null;
   // fix round 1 (M3): the current primary contact is always offered, so a save never clears it by accident (one who left the company is
   // not: the notice above asks for another)
@@ -88,17 +86,7 @@ export default async function WorkspaceOverviewPage({ params }: PageProps<"/clie
         <NextStepCard step={guide} clientId={client.id} here={base} anchor="#needed-heading" actionId="next-step-action" primary />
       )}
       {!workspace.archived && !guide && (
-        <Section id="next" title="Next step">
-          <div className="flex flex-col gap-1">
-            <p className="font-medium">{next.title}</p>
-            <p className="max-w-[65ch] text-sm text-muted-foreground">{next.text}</p>
-          </div>
-          <div>
-            <Link id="next-step-action" href={next.href} className={buttonVariants()}>
-              {next.action}
-            </Link>
-          </div>
-        </Section>
+        <StartStepCard step={next} actionId="next-step-action" primary />
       )}
       <div className="grid min-w-0 items-start gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <CompletenessPanel base={base} profile={profile} />
@@ -166,41 +154,4 @@ function Row({ term, children }: { term: string; children: ReactNode }) {
       <dd className="text-sm text-muted-foreground">{children}</dd>
     </div>
   );
-}
-
-// The one thing to do next while no grant is pursued (Task 38: once one is, the guide's Next step card): start onboarding, fill what
-// eligibility checks still need (at its step), confirm those that were entered, then find grants. Each says where its result lands.
-function nextStep({ base, company, started, missing, unconfirmed }: { base: string; company: string; started: boolean; missing: readonly FactKey[]; unconfirmed: number }) {
-  const at = (i: number) => `Step ${i + 1} of ${ONBOARDING_STEPS.length}: ${ONBOARDING_STEPS[i]!.words}`;
-  if (!started) {
-    return {
-      title: at(0),
-      text: "Enter what the company is, where it is and when it was founded. Each answer is saved as a fact in Evidence, unconfirmed until someone confirms how they checked it.",
-      href: `${base}/onboarding/${ONBOARDING_STEPS[0]!.key}`,
-      action: "Start onboarding",
-    };
-  }
-  if (missing.length > 0) {
-    const i = stepOf(missing[0]!);
-    return {
-      title: at(i),
-      text: `Eligibility checks still need ${missing.map((key) => FACT_CATALOGUE[key].label.toLowerCase()).join(", ")}. Answers are saved as facts in Evidence.`,
-      href: `${base}/onboarding/${ONBOARDING_STEPS[i]!.key}`,
-      action: "Continue onboarding",
-    };
-  }
-  if (unconfirmed > 0) {
-    return {
-      title: "Confirm the facts",
-      text: "Eligibility checks decide on confirmed facts only. In Evidence, confirm each one with a note on how you checked it, or correct or reject it.",
-      href: `${base}/evidence`,
-      action: "Review facts",
-    };
-  }
-  return {
-    title: noGrantWords(company), // ruling T38-d
-    text: "The profile has every fact eligibility checks need. Find grants lists the open and upcoming grants and checks each against these facts.",
-    href: `${base}/find`,
-    action: `Find grants for ${company}`,
-  };
 }

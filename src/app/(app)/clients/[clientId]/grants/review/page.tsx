@@ -131,6 +131,7 @@ export default async function ReviewPage({ params }: PageProps<"/clients/[client
           <p className="text-sm text-muted-foreground">No document waits for its licence check.</p>
         ) : (
           <ul className="flex flex-col" aria-label="Knowledge items waiting for licence review">
+            {/* shortcut: the Knowledge page lists the first KNOWLEDGE_LIST_MAX items, so a link past 100 waiting items finds no row; add a filter when an agency holds that many */}
             {q.knowledge.map((k) => (
               <li key={k.id} className="flex min-w-0 flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
                 <AppLink href={`${base}/knowledge#knowledge-item-${k.id}`} className="w-fit font-medium [overflow-wrap:anywhere]">{k.title}</AppLink>
