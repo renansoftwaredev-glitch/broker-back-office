@@ -121,7 +121,7 @@ export function localQuery<T>(sql: string): T[] {
 
 // ES-2a fix round 1 (item 1): the portal signs only for a browser that passed the code emailed to the link's contact. For a spec with no
 // email sender, this marks the link token passed for a new browser session (as link_identity_try leaves it) and gives the page's browser
-// that session's cookie on the link's path, then loads the page again.
+// that session's cookie on the link's path, then opens the page as the code step's post leaves it (on the Sign stop).
 export async function passPortalCode(page: Page, token: string) {
   const session = randomBytes(32).toString("base64url");
   const hex = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
@@ -136,7 +136,7 @@ export async function passPortalCode(page: Page, token: string) {
      returning link_id`,
   );
   await page.context().addCookies([{ name: "signer_check", value: session, url: new URL(`/d/${token}`, page.url()).href }]);
-  await page.reload();
+  await page.goto(`/d/${token}?code=passed`);
   await hydrated(page);
 }
 

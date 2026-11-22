@@ -604,6 +604,9 @@ test.describe.serial("the client's funding file", () => {
         await expect(sign).toContainText("E2E Funding Portal prepared this application from Robin Linkmore's answers.");
         await expect(sign).not.toContainText("as you told us");
         await expect(sign.getByRole("checkbox", { name: LINK_COPY.agreementTitle })).toHaveCount(0);
+        await passPortalCode(page, owner2.token); // ES-2a fix round 1 (item 1): the emailed code first (no email sender here); back on step 3
+        await expect(page.getByText("Step 3 of 3")).toBeVisible();
+        await expect(page.getByText(/^Done: you typed the code we emailed to /)).toBeVisible();
         for (const box of await sign.locator('input[name="requestIds"]').all()) await box.check();
         await sign.getByLabel(LINK_COPY.eRecords).check();
         await sign.getByLabel(LINK_COPY.signature).fill("Luis Ortiz");
