@@ -1,5 +1,8 @@
 import { createAdminSupabase } from "@/lib/supabase/admin";
+import { resolveCopyLink } from "@/lib/signing/copies";
 import { caller, signingRoute } from "@/lib/signing/link";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { linkReply } from "@/lib/vault/link";
 import { readSealed, sha256Hex } from "@/lib/signing/store";
 import { VaultCryptoError } from "@/lib/vault/crypto";
 
@@ -18,6 +21,29 @@ const pdf = (bytes: Uint8Array) =>
 export async function GET(request: Request, { params }: RouteContext<"/s/[token]/document">) {
   const { token } = await params;
   const admin = createAdminSupabase();
+  // Task ES-2a (item 10): a copy-only recipient's link serves the sealed signed copy only, checked against its stored hash as a signer's
+  // (nothing is recorded: a copy recipient has no events of their own)
+  try {
+    const copy = await resolveCopyLink(admin, token);
+    if (copy) {
+      let bytes: Uint8Array | null = null;
+      try {
+        bytes = await readSealed(scopedDb(admin, copy.clientId), admin, copy.signedDocumentId, null);
+      } catch (error) {
+        if (!(error instanceof VaultCryptoError)) throw error;
+      }
+      if (!bytes || sha256Hex(bytes) !== copy.signedSha256) {
+        return new Response(`This file has changed since it was signed. Contact ${copy.business}.`, {
+          status: 409,
+          headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+        });
+      }
+      return pdf(bytes);
+    }
+  } catch (error) {
+    console.error("signing link: could not open a copy", { code: (error as { code?: unknown })?.code ?? "UNEXPECTED" });
+    return linkReply({ error: "Try again" }, 500);
+  }
   return signingRoute(admin, token, "open the document", async (link, db) => {
     const { ip, userAgent } = caller(request);
     // Task 85b: the signer page's own drawing of the pages (?in=page, a script's fetch) is the document shown on the signing page, as its frame

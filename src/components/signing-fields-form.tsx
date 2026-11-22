@@ -10,7 +10,20 @@ import { FIELD_WORDS, type FieldKind, fieldName, initialsOf } from "@/lib/signin
 // record) is shown before signing, read-only, in words and on the pages. On screens 768 px and wider, the pages are drawn beside the list with
 // the signer's boxes marked and the values filled so far (pdf.js in the browser only); a narrower screen has "Open the document".
 
-export type SignerField = { id: number; kind: FieldKind; page: number; x: number; y: number; w: number; h: number; required: boolean; label: string | null; prefill: string | null; value: string | null };
+export type SignerField = {
+  id: number;
+  kind: FieldKind;
+  page: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  required: boolean;
+  label: string | null;
+  prefill: string | null;
+  value: string | null;
+  options?: string[] | null; // Task ES-2a (item 10): a dropdown's or a radio group's
+};
 /** A field that already holds a value, in words: "Filled by signer 1 (Client): Company name, page 1: Acme" (fix round 1, I1). */
 export type FilledField = { id: number; page: number; x: number; y: number; w: number; h: number; words: string; value: string };
 
@@ -52,6 +65,64 @@ export function SignerFields({ fields }: { fields: SignerField[] }) {
                 <p id={`${id}-hint`} className="meta">
                   {MASKED}
                 </p>
+              </li>
+            );
+          }
+          // Task ES-2a (item 10): a number (the phone's number pad, any decimal), a native list, a group of radio buttons; all post without
+          // JavaScript, and the server checks each again (NUMBER, CHOICE)
+          if (f.kind === "number") {
+            return (
+              <li key={f.id} className="flex flex-col gap-1">
+                <label htmlFor={id} className="text-sm font-medium">
+                  {f.required ? name : `${name} (optional)`}
+                </label>
+                <input
+                  id={id}
+                  name={id}
+                  inputMode="decimal"
+                  required={f.required}
+                  maxLength={17}
+                  pattern="-?[0-9]+(\.[0-9]+)?"
+                  defaultValue={f.value ?? ""}
+                  autoComplete="off"
+                  aria-describedby={`${id}-hint`}
+                  className="min-h-11 rounded-md border border-border bg-card px-3 text-base"
+                />
+                <p id={`${id}-hint`} className="meta">
+                  A number such as 1250 or 12.5, with no commas or spaces.
+                </p>
+              </li>
+            );
+          }
+          if (f.kind === "dropdown") {
+            return (
+              <li key={f.id} className="flex flex-col gap-1">
+                <label htmlFor={id} className="text-sm font-medium">
+                  {f.required ? name : `${name} (optional)`}
+                </label>
+                <select id={id} name={id} required={f.required} defaultValue={f.value ?? ""} className="min-h-11 rounded-md border border-border bg-card px-3 text-base">
+                  <option value="">Choose one</option>
+                  {(f.options ?? []).map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+              </li>
+            );
+          }
+          if (f.kind === "radio") {
+            return (
+              <li key={f.id}>
+                <fieldset className="flex min-w-0 flex-col gap-2">
+                  <legend className="mb-1 text-sm font-medium">{f.required ? name : `${name} (optional)`}</legend>
+                  {(f.options ?? []).map((option, i) => (
+                    <label key={option} className="flex min-h-6 items-start gap-3 text-sm">
+                      <input type="radio" name={id} value={option} required={f.required && i === 0} defaultChecked={f.value === option} className="mt-0.5 size-6 shrink-0" />
+                      <span>{option}</span>
+                    </label>
+                  ))}
+                </fieldset>
               </li>
             );
           }

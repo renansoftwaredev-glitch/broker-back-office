@@ -459,6 +459,8 @@ export type StampInput = {
   // signing's own event continues the chain), and the Verify page's address for "How to check this record"
   audit?: { sha256: string; events: number };
   verifyUrl?: string;
+  // Task ES-2a (item 10): the copy-only recipients, who get the signed copy by email once it is sealed
+  copies?: { name: string | null; email: string }[];
 };
 
 const EVENT_WORDS: Record<string, string> = {
@@ -482,6 +484,7 @@ const EVENT_WORDS: Record<string, string> = {
   tamper_detected: "File check failed",
   handed_off: "Handed to someone else", // Task 87
   portal: "Signed in the portal, no email sent", // Task F1-2d (m8): the request made where the applicant signs
+  deadline_changed: "Deadline changed", // Task ES-2a (item 10)
 };
 
 const utc = (at: Date) => `${at.toISOString().slice(0, 19).replace("T", " ")} UTC`;
@@ -506,6 +509,8 @@ export function certificateLines(input: StampInput & { pages: number }): string[
       .filter((f) => f.prefill && f.value)
       .sort((a, b) => a.page - b.page || a.y - b.y)
       .map((f) => `Filled in from the record when sent: ${fieldName(f)}${f.filledAt ? `, ${utc(f.filledAt)}` : ""}: ${valueWords(f)}`),
+    // Task ES-2a (item 10): who gets a copy without signing
+    ...(input.copies ?? []).map((c) => `Copy sent to: ${c.name ? `${c.name} <${c.email}>` : c.email} (does not sign)`),
     `Signers, in the order they signed: ${input.signers.length}`,
     ...inOrder(input.signers).flatMap((signer) => {
       const shown = signer.events.slice(0, CERTIFICATE_EVENTS);
@@ -720,8 +725,8 @@ export async function pageSizes(original: Uint8Array): Promise<{ across: number;
 /** The smallest size a value is printed at [A]: a value that fits its box only below it is refused when the signer signs. */
 export const MIN_FIT_SIZE = 6;
 const LEADING = 1.15;
-// a text field wraps onto lines; every other kind keeps one line
-const wraps = (kind: FieldKind) => kind === "text";
+// a text field, a dropdown's choice and a radio group's choice wrap onto lines; every other kind keeps one line
+const wraps = (kind: FieldKind) => kind === "text" || kind === "dropdown" || kind === "radio";
 const padOf = (width: number, height: number) => Math.min(2, width / 10, height / 10);
 
 /**

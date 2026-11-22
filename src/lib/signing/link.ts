@@ -246,6 +246,9 @@ export const SIGNER_ERRORS: Record<string, string> = {
   FIT: "An entry is too long to print in its box on the document. Shorten it, then sign again.",
   FIT_NAME: "Your name is too long to print in its box on the document. Type a shorter form of it, for example without a middle name, then sign again.",
   DEMO: "This is a typed demo client, so no calls or messages go out.", // SEC-1: DEMO_WORDS.refused, the hand-off of a demo client's signer
+  // Task ES-2a (item 10)
+  NUMBER: "Type a number in each number field, such as 1250 or 12.5, with no commas or spaces.",
+  CHOICE: "Choose one of the options in each list.",
 };
 
 /**

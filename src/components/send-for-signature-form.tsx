@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, useId, useRef, useState } from "react";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
-import { MAX_SIGNERS } from "@/lib/signing/signers";
+import { MAX_COPIES, MAX_SIGNERS } from "@/lib/signing/signers";
 import { Button } from "@/components/ui/button";
 import { sendForSignature, sendFromTemplate } from "@/lib/actions/signing";
 import { uploadContract } from "@/lib/signing/upload";
@@ -14,12 +14,15 @@ import { uploadContract } from "@/lib/signing/upload";
 // may not be signed this way (`excluded`, src/lib/signing/disclosure.ts). Errors come back as the server words them; the outcome is said
 // in a live region. Task 85a: "Add a signer" (up to 10): each with a role and who signs (this contact, a team member, or a name and an
 // email); they sign in the list's order, changed with "Move up" and "Move down". Task 85b: "Template" sends a saved template (its document,
-// signers, fields, link days and reminders) to this contact with one click.
+// signers, fields, link days and reminders) to this contact with one click. Task ES-2a (item 10): "Add someone for a copy" (up to 5):
+// people who never sign and get the signed copy by email once everyone has signed, for a one-off send and a template alike.
 
 const UNREACHABLE = "Could not reach the server. Check your connection and try again.";
 type Source = "saved" | "upload" | "text";
 // who: "contact", "user:<id>" (a team member) or "other" (a name and an email)
 type Signer = { key: number; role: string; who: string; name: string; email: string };
+type Copy = { key: number; email: string; name: string };
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 // The first signer: the contact when they have an email; else a team member or someone else (fix round 1, M10)
 const firstSigner = (contactEmail: string | null, team: { userId: string }[]): Signer =>
   contactEmail
@@ -50,6 +53,8 @@ export function SendForSignatureForm({
   const [signers, setSigners] = useState<Signer[]>(() => [firstSigner(contact.email, team)]);
   const nextKey = useRef(1);
   const [templateId, setTemplateId] = useState("");
+  const [copies, setCopies] = useState<Copy[]>([]);
+  const nextCopy = useRef(0);
 
 
   function stop(message: string | null, fields: Record<string, string> = {}) {
@@ -90,6 +95,27 @@ export function SendForSignatureForm({
     requestAnimationFrame(() => document.getElementById(`signer-role-${key}`)?.focus());
   }
 
+  function addCopy() {
+    const key = nextCopy.current++;
+    setCopies((list) => [...list, { key, email: "", name: "" }]);
+    requestAnimationFrame(() => document.getElementById(`copy-email-${key}`)?.focus());
+  }
+  const changeCopy = (key: number, values: Partial<Copy>) => setCopies((list) => list.map((c) => (c.key === key ? { ...c, ...values } : c)));
+  // the copies as the actions take them; a problem with one is said on its own email box
+  function copyList(fields: Record<string, string>) {
+    const seen = new Set<string>();
+    for (const c of copies) {
+      const email = c.email.trim().toLowerCase();
+      if (!EMAIL.test(email)) fields[`copy-email-${c.key}`] = "Type their email address";
+      else if (seen.has(email)) fields[`copy-email-${c.key}`] = "Add each person once";
+      seen.add(email);
+    }
+    return copies.map((c) => ({ email: c.email.trim(), ...(c.name.trim() && { name: c.name.trim() }) }));
+  }
+  // the outcome in words, with whether the copies were saved
+  const sentWords = (emailed: boolean, copied: boolean) =>
+    `${emailed ? "Sent for signature." : "Saved, but the email has not gone yet. Open the document to see why; it is tried again within the hour."}${copied ? "" : " The people for a copy were not saved, so no copy will go to them."}`;
+
   async function send(form: HTMLFormElement) {
     const data = new FormData(form);
     const deal = Number(data.get("opportunity_id") || 0) || null;
@@ -116,6 +142,7 @@ export function SendForSignatureForm({
       people.add(who);
     }
     if (signers.filter((s) => s.who === "contact").length > 1) fields[`signer-who-${signers.findLast((s) => s.who === "contact")!.key}`] = "Only one signer can be the contact";
+    const copyEntries = copyList(fields);
     if (Object.keys(fields).length > 0) return stop(null, fields);
 
     let documentId: number | undefined = source === "saved" ? Number(data.get("document_id")) : undefined;
@@ -141,30 +168,36 @@ export function SendForSignatureForm({
         role: s.role.trim(),
         signer: s.who === "contact" ? ("contact" as const) : s.who.startsWith("user:") ? { user_id: s.who.slice(5) } : { name: s.name.trim(), email: s.email.trim() },
       })),
+      ...(copyEntries.length > 0 && { copies: copyEntries }),
     });
     // a problem with the signers as a whole (their order, a person twice) is said above the button
     const signersError = Object.entries(result.ok ? {} : (result.fieldErrors ?? {})).find(([key]) => key.startsWith("signers"))?.[1] ?? null;
     if (!result.ok) return stop(result.fieldErrors ? signersError : result.error, result.fieldErrors ?? {});
     form.reset();
     setSigners([firstSigner(contact.email, team)]);
+    setCopies([]);
     setSource(contracts.length > 0 ? "saved" : "upload");
     setError(null);
     setFieldErrors({});
     setBusy(false);
-    setStatus(result.data.emailed ? "Sent for signature." : "Saved, but the email has not gone yet. Open the document to see why; it is tried again within the hour.");
+    setStatus(sentWords(result.data.emailed, result.data.copied));
     router.refresh();
   }
 
   // Task 85b: a saved template to this contact (and deal)
   async function sendTemplate(form: HTMLFormElement, deal: number | null) {
+    const fields: Record<string, string> = {};
+    const copyEntries = copyList(fields);
+    if (Object.keys(fields).length > 0) return stop(null, fields);
     setStatus("Sending…");
-    const result = await sendFromTemplate({ client_id: clientId, template_id: Number(templateId), contact_id: contactId, opportunity_id: deal });
+    const result = await sendFromTemplate({ client_id: clientId, template_id: Number(templateId), contact_id: contactId, opportunity_id: deal, ...(copyEntries.length > 0 && { copies: copyEntries }) });
     if (!result.ok) return stop(result.error, result.fieldErrors ?? {});
     form.reset();
     setTemplateId("");
+    setCopies([]);
     setError(null);
     setBusy(false);
-    setStatus(result.data.emailed ? "Sent for signature." : "Saved, but the email has not gone yet. Open the document to see why; it is tried again within the hour.");
+    setStatus(sentWords(result.data.emailed, result.data.copied));
     router.refresh();
   }
 
@@ -319,6 +352,40 @@ export function SendForSignatureForm({
           </div>
         </>
       )}
+      <fieldset className="flex min-w-0 flex-col gap-3">
+        <legend className="mb-1 text-sm font-medium">Gets a copy (optional)</legend>
+        <p className="meta">They do not sign. Each gets the signed copy by email when everyone has signed.</p>
+        {copies.length > 0 && (
+          <ol className="flex flex-col gap-3">
+            {copies.map((c, i) => (
+              <li key={c.key} className="grid min-w-0 grid-cols-1 items-end gap-3 rounded-md border p-3 sm:grid-cols-[1fr_1fr_auto]">
+                <TextField
+                  label={`Email, copy ${i + 1}`}
+                  id={`copy-email-${c.key}`}
+                  type="email"
+                  maxLength={320}
+                  autoComplete="off"
+                  value={c.email}
+                  onChange={(event) => changeCopy(c.key, { email: event.target.value })}
+                  error={fieldErrors[`copy-email-${c.key}`]}
+                />
+                <TextField label={`Name, copy ${i + 1} (optional)`} id={`copy-name-${c.key}`} maxLength={200} autoComplete="off" value={c.name} onChange={(event) => changeCopy(c.key, { name: event.target.value })} />
+                <div>
+                  <Button type="button" variant="outline" size="sm" onClick={() => setCopies((list) => list.filter((x) => x.key !== c.key))}>
+                    Remove<span className="sr-only">{` copy ${i + 1}`}</span>
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
+        <div>
+          <Button type="button" variant="secondary" disabled={copies.length >= MAX_COPIES} onClick={addCopy}>
+            Add someone for a copy
+          </Button>
+        </div>
+        {copies.length >= MAX_COPIES && <p className="meta">{`A document can have at most ${MAX_COPIES} people for a copy.`}</p>}
+      </fieldset>
       <FormError id="send-for-signature-error" message={error} />
       <p role="status" className="meta min-h-5">
         {status}

@@ -5,11 +5,11 @@ import { newLinkToken } from "@/lib/proposals/token";
 import { emailsById } from "@/lib/team/users";
 import { loadFundingContact } from "@/lib/funding/footer";
 import { DISCLOSURE_VERSION, disclosureSha256, disclosureText, PORTAL_DISCLOSURE_VERSION, portalDisclosureText } from "./disclosure";
-import { dateSignedText, type FieldKind, initialsOf, SIGNED_KINDS } from "./fields";
+import { CHOICE_KINDS, dateSignedText, FILLED_KINDS, type FieldKind, initialsOf, isNumberValue, SIGNED_KINDS } from "./fields";
 import { type SigningLink, signerCode } from "./link";
 import { appUrl } from "@/lib/app-url";
 import { measureFaces } from "./fonts";
-import { businessEmail, sendSigningDone, sendSigningTurn } from "./mail";
+import { businessEmail, sendSigningDone, sendSigningTurn, tellCopies } from "./mail";
 import { type CertificateEvent, type FitEntry, fits, pageSizes, type StampSigner, stampSigned } from "./pdf";
 import { sealSigned } from "./seal";
 import { bytea, readSealed, removeSigned, sha256Hex, storeSignature, storeSigned } from "./store";
@@ -61,7 +61,7 @@ type SignerRow = {
 };
 
 // Task 85b: the request's fields (numeric columns come back as numbers or strings)
-const FIELD_COLUMNS = "id, signer_position, kind, page, x, y, w, h, required, label, prefill, value, filled_at";
+const FIELD_COLUMNS = "id, signer_position, kind, page, x, y, w, h, required, label, prefill, options, value, filled_at";
 type FieldRow = {
   id: number;
   signer_position: number;
@@ -74,6 +74,7 @@ type FieldRow = {
   required: boolean;
   label: string | null;
   prefill: string | null;
+  options: string[] | null; // Task ES-2a (item 10): a dropdown's or a radio group's
   value: string | null;
   filled_at: string | null;
 };
@@ -101,8 +102,8 @@ type Boxed = { id: number; signer_position: number; kind: FieldKind; page: numbe
 type OwnEntry = { id: number; page: number; entry: FitEntry; byName: boolean };
 
 /**
- * What this signer would print (Task ES-2a, item 4): their own text fields' typed values (by field id), and their typed name in their name,
- * initials and, when typed, signature boxes.
+ * What this signer would print (Task ES-2a, item 4): their own text, number, dropdown and radio fields' values (by field id; item 10), and
+ * their typed name in their name, initials and, when typed, signature boxes.
  */
 export function ownEntries(fields: Boxed[], position: number, values: Record<string, string | boolean>, { name, method }: { name?: string; method?: "typed" | "drawn" }): OwnEntry[] {
   const out: OwnEntry[] = [];
@@ -110,7 +111,7 @@ export function ownEntries(fields: Boxed[], position: number, values: Record<str
     if (f.signer_position !== position || f.prefill) continue;
     const box = { w: Number(f.w), h: Number(f.h) };
     const typed = values[String(f.id)];
-    if (f.kind === "text" && typeof typed === "string" && typed.trim()) out.push({ id: f.id, page: f.page, entry: { kind: f.kind, ...box, value: typed }, byName: false });
+    if (["text", "number", "dropdown", "radio"].includes(f.kind) && typeof typed === "string" && typed.trim()) out.push({ id: f.id, page: f.page, entry: { kind: f.kind, ...box, value: typed }, byName: false });
     else if (name && (f.kind === "name" || f.kind === "initials" || (f.kind === "signature" && method !== "drawn"))) {
       out.push({ id: f.id, page: f.page, entry: { kind: f.kind, ...box, value: f.kind === "initials" ? initialsFor(name) : name }, byName: true });
     }
@@ -199,8 +200,15 @@ export async function signStep(
   const { data: fieldData, error: fieldsError } = await db.select("signing_fields", FIELD_COLUMNS).eq("request_id", link.requestId).order("id");
   if (fieldsError) throw failure("read the fields", fieldsError.code);
   const fields = (fieldData ?? []) as unknown as FieldRow[];
-  const typed = fields.filter((f) => f.signer_position === link.position && (f.kind === "text" || f.kind === "checkbox") && !f.prefill);
+  const typed = fields.filter((f) => f.signer_position === link.position && FILLED_KINDS.includes(f.kind) && !f.prefill);
   const values = Object.fromEntries(typed.map((f) => [String(f.id), f.kind === "checkbox" ? field(`field-${f.id}`) !== null : String(field(`field-${f.id}`) ?? "").slice(0, 500)]));
+  // Task ES-2a (item 10): a number field takes a number, a dropdown or a radio group one of its options (signing_field_fill checks again)
+  for (const f of typed) {
+    const value = String(values[String(f.id)]).trim();
+    if (!value || f.kind === "checkbox" || f.kind === "text") continue;
+    if (f.kind === "number" && !isNumberValue(value)) return { error: "NUMBER", status: 400 };
+    if (CHOICE_KINDS.includes(f.kind) && !(f.options ?? []).includes(value)) return { error: "CHOICE", status: 400 };
+  }
 
   const original = await readSealed(db, admin, link.originalDocumentId, null);
   if (sha256Hex(original) !== link.originalSha256) return { error: "SG004", status: 409 };
@@ -314,8 +322,16 @@ export async function signStep(
       console.error("signing link: a signed-copy email failed", { code: (caught as { code?: unknown })?.code ?? "UNEXPECTED" });
     }
   }
+  // Task ES-2a (item 10): then each copy-only recipient gets theirs
+  try {
+    await tellCopies(db, link.requestId, { clientId: link.clientId, title: link.title, business: link.business, signedSha256: stored.sha256 });
+  } catch (caught) {
+    console.error("signing link: the copy emails failed", { code: (caught as { code?: unknown })?.code ?? "UNEXPECTED" });
+  }
   return { done: true };
 }
+
+const COPY_EVENTS = ["copy_added", "copy_sent", "copy_not_sent"];
 
 type Current = { name: string; method: "typed" | "drawn"; png?: Uint8Array; signedAt: Date; ip: string | null; userAgent: string | null; initials: string; dateSigned: string };
 
@@ -338,9 +354,12 @@ async function stampLast(db: ScopedDb, admin: Admin, link: SigningLink, signers:
   const hosts = [...new Set([...rows.filter((e) => e.kind === "signed" && e.detail?.host).map((e) => e.detail.host!), ...(link.inPerson ? [link.inPerson.host] : [])])];
   const hostEmails = hosts.length > 0 ? await emailsById(admin, hosts) : new Map<string, string>();
   const host = (id: string | undefined) => (id ? (hostEmails.get(id) ?? "a team member") : undefined);
+  // Task ES-2a (item 10): the copy-only recipients; their events are the request's, so no signer's list shows them
+  const { data: copyData, error: copiesError } = await db.select("signing_copies", "name, email").eq("request_id", link.requestId).order("position");
+  if (copiesError) throw failure("read the copy recipients", copiesError.code);
   const stampSigners: StampSigner[] = [];
   for (const s of signers) {
-    const own = rows.filter((e) => e.signer_id === s.id);
+    const own = rows.filter((e) => e.signer_id === s.id && !COPY_EVENTS.includes(e.kind));
     // Task 87: after a hand-off the place is another person's: only what they did counts for their consent and for having seen the document
     const current = own.slice(own.findLastIndex((e) => e.kind === "handed_off") + 1);
     const mine = s.id === link.signerId;
@@ -382,6 +401,7 @@ async function stampLast(db: ScopedDb, admin: Admin, link: SigningLink, signers:
     requestRef: String(link.requestId),
     audit: auditHead(rows),
     verifyUrl: appUrl("/verify"),
+    copies: (copyData ?? []) as { name: string | null; email: string }[],
     signers: stampSigners,
     // Task 85b: every field in its box; this signer's own signing fields take what signing_complete stores for them in a moment
     fields: fields.map((f) => {

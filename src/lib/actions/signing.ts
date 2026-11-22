@@ -5,10 +5,11 @@ import { clientCopyProblem, isStatusOnly } from "@/lib/automation/content";
 import { businessEmail, sendSigningRequest, sendSigningTurn, tellStopped } from "@/lib/signing/mail";
 import { issueInPersonLink, issueSigningLink } from "@/lib/signing/link";
 import { PLACEHOLDERS, type PlaceholderContext } from "@/lib/automation/placeholders";
-import { type Field, fieldsSchema, missingPrefill, prefillValues, signersWithoutSignature } from "@/lib/signing/fields";
-import { checkPdf, checkPng, composePdf, type StampField, stampSigned, textToPdf } from "@/lib/signing/pdf";
+import { CHOICE_KINDS, type Field, fieldName, fieldsSchema, missingPrefill, prefillValues, signersWithoutSignature } from "@/lib/signing/fields";
+import { measureFaces } from "@/lib/signing/fonts";
+import { checkPdf, checkPng, composePdf, fits, pageSizes, type StampField, stampSigned, textToPdf } from "@/lib/signing/pdf";
 import { MAX_LOGO_BYTES, type WrittenDocument, writtenSchema } from "@/lib/signing/document";
-import { MAX_SIGNERS, type Roles, rolesSchema } from "@/lib/signing/signers";
+import { type Copies, copiesSchema, MAX_SIGNERS, type Roles, rolesSchema } from "@/lib/signing/signers";
 import { bytea, putSealed, readSealed, removeStored, sha256Hex } from "@/lib/signing/store";
 import { DOCUMENT_KINDS, type DocumentKind, neededTemplate, STARTER_KINDS, type StarterKind, starterDocument } from "@/lib/partners/documents";
 import type { Json } from "@/lib/database.types";
@@ -17,6 +18,7 @@ import { kickEngine } from "@/lib/automation/kick";
 import { stripSensitive } from "@/lib/funding/sensitive";
 import { describeFilter } from "@/lib/packs/describe";
 import { isRecord } from "@/lib/record";
+import { localDate, wallClockToIso } from "@/lib/time";
 import { segmentFilterSchema } from "@/lib/segments/schema";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -58,6 +60,7 @@ const sendSchema = z
     signers: rolesSchema.optional(),
     // Task 85b: a one-off send with fields on the pages (each signer then needs a signature field, SG010)
     fields: fieldsSchema.optional(),
+    copies: copiesSchema.optional(), // Task ES-2a (item 10)
   })
   .refine((v) => v.source !== "upload" || v.document_id !== undefined, { path: ["document_id"], message: message("SG002") })
   .refine((v) => v.source !== "text" || (v.body ?? "").trim().length > 0, { path: ["body"], message: "Type the document's text" });
@@ -107,7 +110,9 @@ export async function sendForSignature(input: {
   signers?: Roles;
   // Task 85b: fields on the pages, a one-off send's own
   fields?: z.input<typeof fieldsSchema>;
-}): Promise<ActionResult<{ request_id: number; emailed: boolean }>> {
+  // Task ES-2a (item 10): people who get the signed copy and never sign
+  copies?: Copies;
+}): Promise<ActionResult<{ request_id: number; emailed: boolean; copied: boolean }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(sendSchema, input);
     const client = await memberClient(supabase, data.client_id);
@@ -127,6 +132,11 @@ export async function sendForSignature(input: {
     if (contactSigns && data.signers?.some((s) => typeof s.signer === "object" && "email" in s.signer && s.signer.email.trim().toLowerCase() === contactEmail)) {
       throw fail("Each person signs once. Remove the second one.");
     }
+    const signerEmails = [
+      ...(contactSigns && contactEmail ? [contactEmail] : []),
+      ...(data.signers ?? []).flatMap((s) => (typeof s.signer === "object" && "email" in s.signer ? [s.signer.email.trim().toLowerCase()] : [])),
+    ];
+    refuseSignerCopies(data.copies, signerEmails);
 
     let bytes: Uint8Array;
     let documentId: number;
@@ -172,9 +182,24 @@ export async function sendForSignature(input: {
       ...(fields.length > 0 && { p_fields: fields }),
     });
     if (error || requestId === null) throw sendRefused(error ?? {});
+    const copied = await addCopies(supabase, data.client_id, requestId, data.copies);
     const emailed = await emailLink(db, requestId, expiresAt, client, false);
-    return { ok: true, data: { request_id: requestId, emailed } };
+    return { ok: true, data: { request_id: requestId, emailed, copied } };
   });
+}
+
+// Task ES-2a (item 10): a person who signs gets the signed copy already, so they are not one of the copies too.
+function refuseSignerCopies(copies: Copies | undefined, signerEmails: string[]) {
+  if (copies?.some((c) => signerEmails.includes(c.email.toLowerCase()))) throw fail("A signer gets the signed copy already. Remove them from the copies.");
+}
+
+// The copy-only recipients, added right after the request is made (signing_copies_add; signing_create keeps its arguments). If that fails,
+// the request still goes to its signers and the sender is told no copy will go (false); the log gets the code only.
+async function addCopies(supabase: Supabase, clientId: number, requestId: number, copies: Copies | undefined): Promise<boolean> {
+  if (!copies || copies.length === 0) return true;
+  const { error } = await supabase.rpc("signing_copies_add", { p_client_id: clientId, p_request_id: requestId, p_copies: copies });
+  if (error) console.error("signing: the copy recipients were not added", { code: error.code });
+  return !error;
 }
 
 // Issues the link of the signer whose turn it is (the server's own token, C1) and sends their email: the request email to the first signer,
@@ -209,6 +234,34 @@ export async function sendSigningAgain(input: { client_id: number; request_id: n
     const { error } = await supabase.rpc("signing_renew", { p_client_id: data.client_id, p_request_id: data.request_id, p_expires_at: expiresAt });
     if (error) throw dbFailure(error, "send the link again");
     return { ok: true, data: { emailed: await emailLink(db, data.request_id, expiresAt, client, true) } };
+  });
+}
+
+const deadlineSchema = z.object({
+  client_id: recordId(),
+  request_id: recordId(),
+  // the last day the link works, in the client's time zone (yyyy-mm-dd), 1 to 60 days away: every link is (signing_issue_token)
+  until: z.iso.date("Choose a date"),
+});
+
+/**
+ * Task ES-2a (item 10): a new deadline for the link of the signer whose turn it is, to the end of the chosen day in the client's time zone
+ * (signing_deadline): the link they have works until then, and one that expired works again. No email goes; Send again emails a new link.
+ */
+export async function changeSigningDeadline(input: { client_id: number; request_id: number; until: string }): Promise<ActionResult<{ expires_at: string }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(deadlineSchema, input);
+    const client = await memberClient(supabase, data.client_id);
+    const now = Date.now();
+    const days = (Date.parse(data.until) - Date.parse(localDate(new Date(now), client.timezone))) / DAY;
+    const at = wallClockToIso(`${data.until}T23:59`, client.timezone);
+    if (!at || !(days >= 1 && days <= 60)) throw fail("Choose a day from tomorrow to 60 days from now.");
+    // the end of that day, kept inside the 1 to 60 days every link has (late tonight, tomorrow can be under a day away)
+    const expiresAt = Math.min(Math.max(Date.parse(at), now + DAY + 60_000), now + 60 * DAY);
+    const { error } = await supabase.rpc("signing_deadline", { p_client_id: data.client_id, p_request_id: data.request_id, p_expires_at: new Date(expiresAt).toISOString() });
+    if (error?.code === "22023") throw fail("Choose a day from tomorrow to 60 days from now.");
+    if (error) throw dbFailure(error, "change the deadline");
+    return { ok: true, data: { expires_at: new Date(expiresAt).toISOString() } };
   });
 }
 
@@ -356,6 +409,13 @@ async function dryRun(bytes: Uint8Array, title: string, client: { name: string; 
   } catch {
     throw fail(UNPREPARED);
   }
+  // Task ES-2a (item 10): every option of a dropdown or a radio group prints in its box at 6 pt or more (the signer cannot shorten one)
+  const choices = fields.filter((f) => CHOICE_KINDS.includes(f.kind));
+  if (choices.length === 0) return;
+  const sizes = await pageSizes(bytes);
+  const faces = await measureFaces(choices.flatMap((f) => f.options ?? []).join(""));
+  const long = choices.find((f) => sizes[f.page - 1] && (f.options ?? []).some((value) => !fits(faces, sizes[f.page - 1]!, { kind: f.kind, w: f.w, h: f.h, value })));
+  if (long) throw fail(`An option of "${fieldName(long)}" is too long to print in its box. Make the box bigger or the option shorter.`);
 }
 
 // The values the fields fill in from the record (PREFILL_KEYS, I19), read with the member's session and resolved by the placeholders' own
@@ -582,6 +642,7 @@ const fromTemplateSchema = z.object({
   template_id: recordId("Choose a template"),
   contact_id: recordId("Choose a contact"),
   opportunity_id: recordId().nullable(),
+  copies: copiesSchema.optional(), // Task ES-2a (item 10)
 });
 
 /**
@@ -589,7 +650,13 @@ const fromTemplateSchema = z.object({
  * round 1 M8), signers and fields, the values filled in from the record (read by the database, I4), its link days and reminders. The
  * template's saver confirmed the exclusions (SG006). Then the server issues the first signer's link and emails it, as a one-off send does.
  */
-export async function sendFromTemplate(input: { client_id: number; template_id: number; contact_id: number; opportunity_id: number | null }): Promise<ActionResult<{ request_id: number; emailed: boolean }>> {
+export async function sendFromTemplate(input: {
+  client_id: number;
+  template_id: number;
+  contact_id: number;
+  opportunity_id: number | null;
+  copies?: Copies;
+}): Promise<ActionResult<{ request_id: number; emailed: boolean; copied: boolean }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(fromTemplateSchema, input);
     const client = await memberClient(supabase, data.client_id);
@@ -599,7 +666,7 @@ export async function sendFromTemplate(input: { client_id: number; template_id: 
     if (!(await businessEmail(db)).sender) throw fail(NO_SENDER);
     const { data: template, error: templateError } = await supabase
       .from("signing_templates")
-      .select("expires_in_days, document_id, original_sha256, signing_fields(prefill, required)")
+      .select("expires_in_days, document_id, original_sha256, roles, signing_fields(prefill, required)")
       .eq("id", data.template_id)
       .eq("client_id", data.client_id)
       .is("archived_at", null)
@@ -608,6 +675,13 @@ export async function sendFromTemplate(input: { client_id: number; template_id: 
     if (!template) throw fail(TEMPLATE_GONE);
     await checkPrefill(supabase, client, data.contact_id, data.opportunity_id, template.signing_fields);
     await checkTemplateFile(db, admin, template, userId);
+    if (data.copies?.length) {
+      const roles = rolesSchema.safeParse(template.roles);
+      const { data: contact, error: contactError } = await supabase.from("contacts").select("email").eq("id", data.contact_id).eq("client_id", data.client_id).maybeSingle();
+      if (contactError) throw dbFailure(contactError, "read the contact");
+      const contactEmail = contact?.email?.trim().toLowerCase() ?? "";
+      refuseSignerCopies(data.copies, (roles.success ? roles.data : []).flatMap((r) => (r.signer === "contact" ? [contactEmail] : "email" in r.signer ? [r.signer.email.trim().toLowerCase()] : [])));
+    }
     // a minute over the chosen days, as a one-off send
     const expiresAt = new Date(Date.now() + template.expires_in_days * DAY + 60_000).toISOString();
     const { data: requestId, error } = await supabase.rpc("signing_create_from_template", {
@@ -620,8 +694,9 @@ export async function sendFromTemplate(input: { client_id: number; template_id: 
       p_not_excluded: true, // confirmed when the template was saved
     });
     if (error || requestId === null) throw sendRefused(error ?? {});
+    const copied = await addCopies(supabase, data.client_id, requestId, data.copies);
     const emailed = await emailLink(db, requestId, expiresAt, client, false);
-    return { ok: true, data: { request_id: requestId, emailed } };
+    return { ok: true, data: { request_id: requestId, emailed, copied } };
   });
 }
 

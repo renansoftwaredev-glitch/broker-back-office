@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { PageHeader } from "@/components/page-header";
 import { Details, Section } from "@/components/contact-sections";
-import { InPersonButton, ReplaceSignerButton, SendAgainButton, SignedCopyButton, VoidButton } from "@/components/signing-buttons";
+import { DeadlineButton, InPersonButton, ReplaceSignerButton, SendAgainButton, SignedCopyButton, VoidButton } from "@/components/signing-buttons";
 import { SigningEvents } from "@/components/signing-events";
 import { StatusBadge } from "@/components/status-badge";
 import { contactName } from "@/lib/contacts/phone";
@@ -12,6 +12,7 @@ import { formatDateTime } from "@/lib/format";
 import { fieldName, fieldsForSigner } from "@/lib/signing/fields";
 import { remindersWords, SIGNER_WORDS, signingState } from "@/lib/signing/state";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { DAY_MS, localDate } from "@/lib/time";
 
 export const metadata = { title: "Document" };
 
@@ -38,7 +39,7 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
     supabase
       .from("signing_requests")
       .select(
-        "id, title, status, purpose, page_count, original_sha256, signed_sha256, sent_at, signed_at, remind_every_days, voided_reason, sent_by, contact_id, opportunity_id, contacts(first_name, last_name, email, phone), opportunities(name), signing_signers(id, position, role, name, email, status, expires_at, signed_name, method, signed_at, user_id, declined_reason), signing_templates(name), signing_fields(id, signer_position, kind, page, x, y, label, value, filled_at)",
+        "id, title, status, purpose, page_count, original_sha256, signed_sha256, sent_at, signed_at, remind_every_days, voided_reason, sent_by, contact_id, opportunity_id, contacts(first_name, last_name, email, phone), opportunities(name), signing_signers(id, position, role, name, email, status, expires_at, signed_name, method, signed_at, user_id, declined_reason), signing_templates(name), signing_fields(id, signer_position, kind, page, x, y, label, value, filled_at), signing_copies(id, position, email, name, sent_at)",
       )
       .match({ client_id: clientId, id })
       .maybeSingle(),
@@ -77,13 +78,20 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
   // Task 87: after a hand-off, a place's earlier events are the earlier person's (each event keeps the address it was for)
   const handed = events.some((e) => e.kind === "handed_off");
   const signerOf = new Map(signers.map((s) => [s.id, s]));
-  const whoDid = (e: { signer_id: number; email: string | null }) => {
+  const whoDid = (e: { signer_id: number; kind: string; email: string | null }) => {
+    if (e.kind.startsWith("copy_")) return `${e.email ?? "Someone"} (gets a copy, does not sign)`; // Task ES-2a (item 10)
     const s = signerOf.get(e.signer_id);
     if (!s || !e.email || e.email.toLowerCase() === (s.email ?? "").toLowerCase()) return who.get(e.signer_id);
     return `${e.email} (signer ${s.position}, before it was handed on)`;
   };
   // Task 87: the sender, owners and admins replace a signer who has not signed while the request is open
   // C429 (F1-6b): an application's signer is never replaced: the database refuses it (SG020), so the button is not offered
+  // Task ES-2a (item 10): who gets the signed copy without signing; a new deadline, tomorrow to 60 days from now in the client's time zone
+  const copies = [...request.signing_copies].sort((a, b) => a.position - b.position);
+  const now = new Date().getTime(); // read when the page is rendered, which is on every request
+  const firstDay = localDate(new Date(now + DAY_MS), client.timezone);
+  const lastDay = localDate(new Date(now + 60 * DAY_MS), client.timezone);
+  const deadlineDay = current?.expires_at ? localDate(new Date(current.expires_at), client.timezone) : firstDay;
   const canReplace = ["sent", "viewed", "partly_signed"].includes(request.status) && (powers.admin || request.sent_by === userId) && request.purpose !== "funding_application";
 
   return (
@@ -115,6 +123,15 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
                 <p className="meta">Send again emails a new link to the signer whose turn it is. The earlier link stops working.</p>
                 <SendAgainButton clientId={clientId} requestId={request.id} title={request.title} />
               </div>
+            )}
+            {open && current && (
+              <DeadlineButton
+                clientId={clientId}
+                requestId={request.id}
+                min={firstDay}
+                max={lastDay}
+                current={deadlineDay < firstDay ? firstDay : deadlineDay > lastDay ? lastDay : deadlineDay}
+              />
             )}
             {open && (powers.admin || request.sent_by === userId) && <VoidButton clientId={clientId} requestId={request.id} />}
           </Section>
@@ -163,6 +180,19 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
             </ol>
           </Section>
 
+          {copies.length > 0 && (
+            <Section id="copies" title="Gets a copy">
+              <p className="meta">These people do not sign. Each gets the signed copy by email when everyone has signed.</p>
+              <ul className="flex flex-col gap-2">
+                {copies.map((c) => (
+                  <li key={c.id} className="min-w-0 text-sm [overflow-wrap:anywhere]">
+                    {`${c.name ? `${c.name} (${c.email})` : c.email}: ${c.sent_at ? `emailed ${when(c.sent_at)}` : request.status === "signed" ? "not emailed, see the history" : "waiting for everyone to sign"}`}
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          )}
+
           <Section id="files" title="Files">
             <p className="text-sm">SHA-256 fingerprint of the file sent:</p>
             <p className="font-mono text-sm break-all">{hex(request.original_sha256)}</p>
@@ -182,7 +212,7 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
           <Section id="history" title="History">
             {events.length === HISTORY_LIMIT && <p className="meta">Showing the latest {HISTORY_LIMIT} events.</p>}
             <SigningEvents
-              events={events.map((e) => ({ ...e, who: signers.length > 1 || handed ? whoDid(e) : undefined }))}
+              events={events.map((e) => ({ ...e, who: signers.length > 1 || handed || e.kind.startsWith("copy_") ? whoDid(e) : undefined }))}
               timeZone={client.timezone}
               hosts={emails}
             />

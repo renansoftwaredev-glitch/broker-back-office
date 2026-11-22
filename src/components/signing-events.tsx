@@ -75,6 +75,11 @@ const EVENT_WORDS: Record<string, string> = {
   tamper_detected: "File check failed",
   handed_off: "Handed to someone else", // Task 87
   portal: "Signed in the portal, no email sent", // an application signed inside the client's funding file (funding spec §12, C423)
+  // Task ES-2a (item 10)
+  copy_added: "Added to get a copy",
+  copy_sent: "Signed copy emailed",
+  copy_not_sent: "Signed copy not emailed",
+  deadline_changed: "Deadline changed",
 };
 
 /** The device in a few words: the browser's own text, cut to 80 characters (it is what the signer's browser sent). */
@@ -95,6 +100,9 @@ export function SigningEvents({ events, timeZone, hosts = new Map() }: { events:
               {code && <span className="font-normal">: {finalText(code)}</span>}
             </p>
             {e.kind === "handed_off" && <p className="text-sm [overflow-wrap:anywhere]">{handoffWords(e.detail)}</p>}
+            {e.kind === "deadline_changed" && isRecord(e.detail) && typeof e.detail.to === "string" && (
+              <p className="text-sm">{`The link works until ${formatDateTime(e.detail.to, timeZone)}${e.detail.revived === true ? ", again after it had expired" : ""}.`}</p>
+            )}
             {e.who && <p className="text-sm">{e.who}</p>}
             {host && e.kind === "signed" && <p className="text-sm">{`Signed in person, hosted by ${host}`}</p>}
             <p className="meta">
