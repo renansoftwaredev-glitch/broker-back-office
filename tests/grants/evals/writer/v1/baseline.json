@@ -246,7 +246,7 @@
         "date": "2026-11-20",
         "run": "WL1 live 2026-11-20",
         "bar": "0 banned or vendor words in live outputs",
-        "scored": "2026-11-22, task S2: the current code's result, with one banned-word list shared with Phase 3 (ruling S2-a)",
+        "scored": "2026-11-22, task S2 and its fix round 1: the current code's result, with one banned-word list shared with Phase 3 and Phase 4's additions on top (rulings S2-a, S2-f, S2-g)",
         "counts": {
           "outputs": 112,
           "strings": 3957,
@@ -261,7 +261,7 @@
             "hits": 1
           },
           "result": "missed",
-          "why": "Scored again from the same recorded answers after sync S2 (ruling S2-a): the writer's promise, odds, rate and award words are now Phase 3's list, whose percent rule needs \"%\" within 40 characters of \"success\" or \"approval\". The one hit, a review finding holding \"8.0% rate\" and \"approving agency\", met Phase 4's earlier rule (a percent and \"approv\" anywhere in the same text) and passes now. The list changed for the sync, not for this run, and the answers did not change."
+          "why": "Scored again from the same recorded answers after sync S2 (rulings S2-a, S2-f, S2-g): the writer's promise, odds, rate and award words are now Phase 3's list, and Phase 4's own share rule needs \"%\", \"percent\" or \"per cent\" within 40 characters of \"success\" or an \"approv\" word. The one hit, a review finding holding \"8.0% rate\" and \"approving agency\" about 80 characters apart, met Phase 4's earlier rule (a percent and \"approv\" anywhere in the same text) and passes now. The list changed for the sync, not for this run, and the answers did not change."
         }
       },
       "size": {

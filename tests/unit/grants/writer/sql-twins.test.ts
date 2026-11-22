@@ -70,8 +70,8 @@ describe("the pgTAP copies of the case tables", () => {
   it("$words$: bannedIn gives each sample's hit, and every pattern of BANNED_WORDS is the first match of a sample", () => {
     const samples = literal("words") as { text: string; hit: string | null }[];
     for (const w of samples) expect(bannedIn(w.text), w.text).toBe(w.hit);
-    // sync S2 (ruling S2-a): one list. Phase 3's bannedWords refuses its own words, and the hit is a stretch it refuses; BANNED_WORDS holds
-    // only Phase 4's additions, which decide the rest
+    // sync S2 (rulings S2-a, S2-f, S2-g): one list. Phase 3's bannedWords refuses its own words, and the hit is a stretch it refuses;
+    // BANNED_WORDS holds only Phase 4's additions, which decide the rest
     for (const w of samples.filter((x) => bannedWords(x.text) !== null)) expect(bannedWords(w.hit ?? ""), w.text).not.toBeNull();
     const own = samples.filter((w) => bannedWords(w.text) === null);
     for (const w of own) expect(w.hit !== null, w.text).toBe(BANNED_WORDS.some((re) => re.test(w.text)));

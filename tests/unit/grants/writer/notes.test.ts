@@ -63,7 +63,7 @@ describe("checkNotes", () => {
 
   it("bannedIn names the promise and odds words of P3 §6.4", () => {
     for (const text of ["This is guaranteed.", "It will win.", "We are likely to win.", "A good chance.", "The odds are good.", "A high probability.",
-                        "A 90% success rate.", "Approval in 80% of cases.", "Read the winning application.", "A successful proposal.", "Past winners."])
+                        "A 90% success rate.", "Approval in 80 percent of cases.", "Read the winning application.", "A successful proposal.", "Past winners."])
       expect(bannedIn(text), text).not.toBeNull();
     for (const text of ["The project serves 40 farms.", "Reviewers judge the technical risks.", "Cost share of 50% is required."])
       expect(bannedIn(text), text).toBeNull();
