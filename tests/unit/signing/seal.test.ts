@@ -91,3 +91,88 @@ test("the self-made certificate is for signing only, not a certificate authority
   expect(certificate.ca).toBe(false);
   expect(certificate.verify(certificate.publicKey)).toBe(true); // signed by its own key
 });
+
+// ES-2a fix round 1 (item 15, review m9): B-T with a time-stamping service faked here (mocked fetch only, never a real service). The fake
+// reads the TimeStampReq the seal posts and answers a TimeStampResp whose token's TSTInfo carries the request's imprint and nonce (or a
+// wrong nonce when asked).
+const { asn1 } = forge;
+const node = (type: number, value: string | forge.asn1.Asn1[], constructed = Array.isArray(value)) => asn1.create(asn1.Class.UNIVERSAL, type, constructed, value);
+const seqOf = (items: forge.asn1.Asn1[]) => node(asn1.Type.SEQUENCE, items);
+const oidOf = (value: string) => node(asn1.Type.OID, asn1.oidToDer(value).getBytes());
+const intOf = (bytes: string) => node(asn1.Type.INTEGER, bytes);
+const explicit = (tag: number, items: forge.asn1.Asn1[]) => asn1.create(asn1.Class.CONTEXT_SPECIFIC, tag, true, items);
+
+function fakeTsa({ wrongNonce = false } = {}) {
+  const sent: { imprint: string; token: string }[] = [];
+  const fetcher = vi.fn(async (_url: string, init: { body: Buffer; headers: Record<string, string> }) => {
+    expect(init.headers["content-type"]).toBe("application/timestamp-query");
+    const request = asn1.fromDer(Buffer.from(init.body).toString("binary")).value as forge.asn1.Asn1[];
+    const imprint = request[1]!;
+    let nonce = request[2]!.value as string;
+    if (wrongNonce) nonce = nonce.slice(0, -1) + String.fromCharCode((nonce.charCodeAt(nonce.length - 1) + 1) % 256);
+    const info = seqOf([
+      intOf(String.fromCharCode(1)),
+      oidOf("1.3.6.1.4.1.99999.1"), // a policy
+      imprint,
+      intOf(String.fromCharCode(42)),
+      node(asn1.Type.GENERALIZEDTIME, "20261122120000Z"),
+      intOf(nonce),
+    ]);
+    const token = seqOf([
+      oidOf("1.2.840.113549.1.7.2"), // signedData
+      explicit(0, [
+        seqOf([
+          intOf(String.fromCharCode(3)),
+          node(asn1.Type.SET, []),
+          seqOf([oidOf("1.2.840.113549.1.9.16.1.4"), explicit(0, [node(asn1.Type.OCTETSTRING, asn1.toDer(info).getBytes())])]),
+          node(asn1.Type.SET, []),
+        ]),
+      ]),
+    ]);
+    sent.push({ imprint: (imprint.value as forge.asn1.Asn1[])[1]!.value as string, token: asn1.toDer(token).getBytes() });
+    const response = seqOf([seqOf([intOf(String.fromCharCode(0))]), token]);
+    return new Response(Buffer.from(asn1.toDer(response).getBytes(), "binary"), { status: 200, headers: { "content-type": "application/timestamp-reply" } });
+  });
+  return { fetcher, sent };
+}
+
+// The seal's unsigned attributes: the time-stamp token's DER, and the signature value it must stamp.
+function stampOf(file: Uint8Array) {
+  const text = Buffer.from(file).toString("latin1");
+  const range = /\/ByteRange\s*\[\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*\]/.exec(text)!.slice(1).map(Number);
+  const cms = forge.asn1.fromDer(forge.util.hexToBytes(text.slice(range[0]! + range[1]! + 1, range[2]! - 1)), { parseAllBytes: false } as unknown as boolean);
+  const parts = ((cms.value as forge.asn1.Asn1[])[1]!.value as forge.asn1.Asn1[])[0]!.value as forge.asn1.Asn1[];
+  const signerInfo = (parts[4]!.value as forge.asn1.Asn1[])[0]!.value as forge.asn1.Asn1[];
+  const attribute = ((signerInfo[6]!.value as forge.asn1.Asn1[])[0]!.value as forge.asn1.Asn1[]);
+  return {
+    type: forge.asn1.derToOid(attribute[0]!.value as string),
+    token: forge.asn1.toDer((attribute[1]!.value as forge.asn1.Asn1[])[0]!).getBytes(),
+    signatureValue: Buffer.from(signerInfo[5]!.value as string, "binary"),
+  };
+}
+
+test("B-T: the time-stamping service's token answering the request's imprint and nonce is embedded as the unsigned attribute", async () => {
+  const tsa = fakeTsa();
+  vi.stubGlobal("fetch", tsa.fetcher);
+  const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const sealed = await sealPdf(await textToPdf("Service agreement", "Terms.", "Acme"), identity, { ...OPTIONS, timestampUrl: "https://tsa.example/" });
+  expect(tsa.fetcher).toHaveBeenCalledTimes(1);
+  expect(check(sealed)).toMatchObject({ digestOk: true, signatureOk: true, certificateOk: true, unsigned: true, covers: true });
+  const stamp = stampOf(sealed);
+  expect(stamp.type).toBe("1.2.840.113549.1.9.16.2.14"); // id-aa-timeStampToken
+  expect(stamp.token).toBe(tsa.sent[0]!.token);
+  // the request's imprint is the SHA-256 of the seal's own signature value (RFC 3161 over the SignerInfo's signature)
+  expect(Buffer.from(tsa.sent[0]!.imprint, "binary").equals(createHash("sha256").update(stamp.signatureValue).digest())).toBe(true);
+  expect(errors).not.toHaveBeenCalled();
+});
+
+test("B-T: a token with another nonce is refused and the copy is sealed without it (B-B), with a log line", async () => {
+  const tsa = fakeTsa({ wrongNonce: true });
+  vi.stubGlobal("fetch", tsa.fetcher);
+  const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const sealed = await sealPdf(await textToPdf("Service agreement", "Terms.", "Acme"), identity, { ...OPTIONS, timestampUrl: "https://tsa.example/" });
+  expect(check(sealed)).toMatchObject({ digestOk: true, signatureOk: true, unsigned: false });
+  expect(errors).toHaveBeenCalledWith("signing seal: time-stamping failed, sealed without it", {
+    message: "The time-stamping service sent a token that does not answer this request.",
+  });
+});
