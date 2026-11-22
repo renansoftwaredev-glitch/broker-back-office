@@ -140,6 +140,12 @@ export type TwilioMock = {
   recordings: Map<string, { account: string; status: string; body: Buffer }>;
   /** When set, adding a number to a Messaging Service changes its voice_url to this (to show the app reads it back, EN143). */
   voiceOnAttach: string | null;
+  /** F2-O fix round 1: the next answers for a number's update (IncomingPhoneNumbers/{PN} POST) instead of applying it, in order. */
+  failNumberUpdate: MockAnswer[];
+  /** F2-O fix round 1 (review m7b): an empty SmsApplicationSid or VoiceApplicationSid leaves the app in place, as if Twilio ignored it. */
+  keepAppOnEmpty: boolean;
+  /** F2-O fix round 1 (review m3): at most this many numbers in one page of a service's PhoneNumbers (Twilio pages; the app reads one). */
+  servicePage: number;
   /** Every request: method, path, the account it was for and its form body. */
   requests: { method: string; path: string; account: string | null; form: Record<string, string>; query?: URLSearchParams }[];
   close(): Promise<void>;
@@ -220,6 +226,9 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
     sentencePage: 5000,
     recordings: new Map(),
     voiceOnAttach: null,
+    failNumberUpdate: [],
+    keepAppOnEmpty: false,
+    servicePage: 1000,
     requests: [],
     close: () => new Promise((resolve, reject) => holder.server!.close((error) => (error ? reject(error) : resolve()))),
   };
@@ -286,6 +295,9 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
     if (rest && (m = /^\/IncomingPhoneNumbers\/(PN[0-9a-f]{32})\.json$/.exec(rest)) && method === "POST") {
       const n = account.numbers.find((x) => x.sid === m![1]);
       if (!n) return error(response, 404, 20404, "The requested resource was not found");
+      const fail = mock.failNumberUpdate.shift();
+      if (fail) return json(response, fail.status, fail.body ?? {});
+      if (mock.keepAppOnEmpty) for (const app of ["SmsApplicationSid", "VoiceApplicationSid"]) if (form[app] === "") delete form[app];
       const fields = {
         VoiceUrl: "voice_url",
         VoiceMethod: "voice_method",
@@ -510,7 +522,10 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
         return json(response, 200, serviceJson(account, service));
       }
       const asSender = (n: MockNumber) => ({ sid: n.sid, phone_number: n.phone_number, service_sid: service.sid, account_sid: account.sid });
-      if (method === "GET") return json(response, 200, { phone_numbers: account.numbers.filter((n) => service.numbers.includes(n.sid)).map(asSender), meta: { next_page_url: null } });
+      if (method === "GET") {
+        const page = account.numbers.filter((n) => service.numbers.includes(n.sid)).map(asSender);
+        return json(response, 200, { phone_numbers: page.slice(0, mock.servicePage), meta: { next_page_url: page.length > mock.servicePage ? "next" : null } });
+      }
       const n = account.numbers.find((x) => x.sid === form.PhoneNumberSid);
       if (!n) return error(response, 404, 20404, "The requested resource was not found"); // not one of the account's numbers
       if (service.numbers.includes(n.sid)) return error(response, 409, 21710, "Phone Number is already in the Messaging Service");

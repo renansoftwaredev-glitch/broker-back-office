@@ -225,7 +225,7 @@ test.describe.serial("twilio", () => {
     expect(service).toEqual(before.service); // never changed
 
     const numbers = inAccount.getByRole("list", { name: "Numbers in the Twilio account" });
-    await expect(numbers).toContainText("+13125550301: used elsewhere: texts go to ghl.example.test");
+    await expect(numbers).toContainText("+13125550301: used elsewhere: texts and calls go to ghl.example.test");
     await expect(inAccount).toContainText("Moving a number points its texts and calls here. Move back puts back exactly what it had before.");
     await numbers.getByRole("button", { name: "Move here +13125550301" }).click();
     await expect(inAccount.getByRole("status").filter({ hasText: "Moved here: +13125550301." })).toBeVisible();

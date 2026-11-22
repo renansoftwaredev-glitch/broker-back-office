@@ -161,20 +161,20 @@ select ok(not has_function_privilege('authenticated', 'public.call_number_member
 
 select is((select column_default from information_schema.columns where table_name = 'messaging_settings' and column_name = 'twilio_service_shared'), 'false',
   'a client uses the CRM''s own Messaging Service unless it chooses a shared one');
-select ok(twilio_number_move_save((select a from fx), 'PN' || repeat('a', 32), '+13125550104', '{"sms_url": "https://ghl.example/sms"}', false, (select m from fx)),
+select ok(twilio_number_move_save((select a from fx), 'PN' || repeat('a', 32), '+13125550104', '{"sms_url": "https://ghl.example/sms"}', null, (select m from fx)),
   'a move is stored');
-select ok(not twilio_number_move_save((select a from fx), 'PN' || repeat('a', 32), '+13125550104', '{"sms_url": "https://crm.example/sms"}', true, (select m from fx)),
+select ok(not twilio_number_move_save((select a from fx), 'PN' || repeat('a', 32), '+13125550104', '{"sms_url": "https://crm.example/sms"}', 'MG' || repeat('8', 32), (select m from fx)),
   'a second save of the same number stores nothing');
 select is(twilio_number_moves_of((select a from fx)),
-  jsonb_build_array(jsonb_build_object('provider_ref', 'PN' || repeat('a', 32), 'e164', '+13125550104', 'before', '{"sms_url": "https://ghl.example/sms"}'::jsonb, 'added', false)),
+  jsonb_build_array(jsonb_build_object('provider_ref', 'PN' || repeat('a', 32), 'e164', '+13125550104', 'before', '{"sms_url": "https://ghl.example/sms"}'::jsonb, 'added', false, 'service_sid', null, 'repointed', false)),
   'the first settings are kept, exactly');
 select is(twilio_number_moves_of((select b from fx)), '[]'::jsonb, 'another client sees none');
-select throws_ok($$select twilio_number_move_save((select a from fx), 'PN123', '+13125550104', '{}', false, null)$$, '23514', null, 'only a number''s own id');
+select throws_ok($$select twilio_number_move_save((select a from fx), 'PN123', '+13125550104', '{}', null, null)$$, '23514', null, 'only a number''s own id');
 select is((select count(*)::int from audit_log l where l.action = 'messaging.number_moved' and l.client_id = (select a from fx)), 1, 'the move is audited once');
 select ok(twilio_number_move_drop((select a from fx), 'PN' || repeat('a', 32), (select m from fx)) and not twilio_number_move_drop((select a from fx), 'PN' || repeat('a', 32), null),
   'moving back drops it once');
 select is((select count(*)::int from audit_log l where l.action = 'messaging.number_moved_back' and l.client_id = (select a from fx)), 1, 'moving back is audited');
-select ok(not has_function_privilege('authenticated', 'public.twilio_number_move_save(bigint, text, text, jsonb, boolean, uuid)', 'execute')
+select ok(not has_function_privilege('authenticated', 'public.twilio_number_move_save(bigint, text, text, jsonb, text, uuid)', 'execute')
           and not has_function_privilege('authenticated', 'public.twilio_number_moves_of(bigint)', 'execute')
           and not has_function_privilege('authenticated', 'public.twilio_number_move_drop(bigint, text, uuid)', 'execute')
           and has_function_privilege('service_role', 'public.twilio_number_moves_of(bigint)', 'execute'), 'service role only');

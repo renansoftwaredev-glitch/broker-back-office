@@ -29,13 +29,15 @@ import {
   chooseTwilioService,
 } from "@/lib/actions/connections";
 import { CODE_MESSAGES } from "@/lib/actions/common";
-import { sendContactMessage } from "@/lib/actions/messages";
+import { scheduleMessage, sendContactMessage } from "@/lib/actions/messages";
 import { setNumberMember } from "@/lib/actions/phone-numbers";
 import { voiceIdentity } from "@/lib/calls/token";
 import { twilioAccountPoll } from "@/lib/connectors/twilio/account";
 import { twilioSignature } from "@/lib/connectors/twilio/signature";
+import { drainScheduled } from "@/lib/conversations/drain";
 import type { TablesInsert } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
+import { isoToWallClock } from "@/lib/time";
 import { Fixture, localAdmin, type Member, ok } from "./db";
 import { type MockAccount, type MockNumber, type MockService, startTwilioMock, type TwilioMock } from "./mocks/twilio";
 
@@ -153,6 +155,9 @@ beforeAll(async () => {
   }
 });
 beforeEach(() => {
+  twilio.failNumberUpdate = [];
+  twilio.keepAppOnEmpty = false;
+  twilio.servicePage = 1000;
   logged = [];
   vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void logged.push(args));
 });
@@ -363,8 +368,8 @@ test("an existing registered service is chosen without changing it, and its A2P 
     data: {
       service: { sid: g.service.sid, name: "GoHighLevel", shared: true, oneAddress: null },
       numbers: [
-        { provider_ref: g.one.sid, e164: "+13125550301", name: "Main line", state: "elsewhere", where: "texts go to ghl.example.test", action: "move" },
-        { provider_ref: g.two.sid, e164: "+13125550302", name: "+13125550302", state: "elsewhere", where: "texts go to ghl.example.test", action: "move" },
+        { provider_ref: g.one.sid, e164: "+13125550301", name: "Main line", state: "elsewhere", where: "texts and calls go to ghl.example.test", action: "move" },
+        { provider_ref: g.two.sid, e164: "+13125550302", name: "+13125550302", state: "elsewhere", where: "texts and calls go to ghl.example.test", action: "move" },
         { provider_ref: g.free.sid, e164: "+13125550303", name: "+13125550303", state: "free", where: null, action: "move" },
       ],
     },
@@ -461,6 +466,142 @@ test("a shared service that sends every text to one address is named plainly, an
   expect((await as(owner, () => chooseTwilioService({ client_id: c, service_sid: g.service.sid }))).ok).toBe(true);
   expect(await as(owner, () => listTwilioNumbers({ client_id: c }))).toMatchObject({ ok: true, data: { service: { sid: g.service.sid, shared: true, oneAddress: "ghl.example.test" } } });
   expect(g.service).toEqual(kept);
+  // fix round 1 (review m4): Move here waits while the service would keep every text, and says why
+  const listed = await as(owner, () => listTwilioNumbers({ client_id: c }));
+  expect(listed.ok && listed.data.numbers.map((n) => n.action)).toEqual([null, null, null]);
+  const one = snapshot(g.one);
+  expect(await move(c, g.one)).toMatchObject({ ok: false, error: expect.stringContaining("GoHighLevel sends every text it gets to ghl.example.test") });
+  expect(g.one).toEqual(one);
+});
+
+// ---------------------------------------------------------------- fix round 1 (review task-f2-o-review.md)
+
+// A client texting through GoHighLevel's shared service with two numbers moved here, A2P approved, and a contact who agreed to texts.
+async function sharedClient(name: string) {
+  const c = await client(name);
+  const g = await ghlAccount();
+  expect((await connect(c, g.account)).ok).toBe(true);
+  expect((await as(owner, () => chooseTwilioService({ client_id: c, service_sid: g.service.sid }))).ok).toBe(true);
+  const before = { one: snapshot(g.one), two: snapshot(g.two), service: snapshot(g.service) };
+  expect((await move(c, g.one)).ok).toBe(true);
+  expect((await move(c, g.two)).ok).toBe(true);
+  await approve(c);
+  return { c, g, before };
+}
+
+test("I1: a scheduled text whose number moved back goes from one of the client's own numbers, never from GoHighLevel's", async () => {
+  const { c, g } = await sharedClient("F2-O scheduled");
+  const ann = await contact(c, "Ann", "+13125550111");
+  expect((await text(g.account, g.service.sid, g.two.phone_number, "Any news?", "+13125550111")).status).toBe(200); // the conversation
+  const at = isoToWallClock(new Date(Date.now() + 120_000).toISOString(), openZone());
+  const scheduled = await as(owner, () => scheduleMessage({ contact_id: ann, channel: "sms", subject: "", body: "Your file is in review.", from: g.one.phone_number, at }));
+  expect(scheduled).toEqual({ ok: true, data: { id: expect.any(Number) } });
+  expect((await back(c, g.one)).ok).toBe(true); // the number goes back to GoHighLevel before the text's time
+  ok(await admin.from("scheduled_messages").update({ send_at: new Date(Date.now() - 1_000).toISOString() }).eq("client_id", c).select("id"), "make it due");
+  expect(await drainScheduled(admin, { providers: {}, deadline: Date.now() + 20_000, log: console })).toBe(1);
+  expect(g.account.messages.at(-1)).toMatchObject({ to: "+13125550111", from: g.two.phone_number });
+  expect(g.account.messages.some((m) => m.from === g.one.phone_number)).toBe(false);
+});
+
+test("I1: an opt-out to the second moved number is confirmed from that number", async () => {
+  const { c, g } = await sharedClient("F2-O stop");
+  expect((await text(g.account, g.service.sid, g.two.phone_number, "Please stop texting me")).status).toBe(200);
+  expect(g.account.messages.at(-1)).toMatchObject({ to: CALLER, from: g.two.phone_number });
+  expect(ok(await admin.from("messages").select("client_number").eq("client_id", c).eq("direction", "out"), "the confirmation")).toEqual([{ client_number: g.two.phone_number }]);
+});
+
+test("I3: a put-back that fails at Disconnect leaves Move back on the page, and it restores the number exactly", async () => {
+  const { c, g, before } = await sharedClient("F2-O failed put-back");
+  twilio.failNumberUpdate = [{ status: 500 }, { status: 500 }, { status: 500 }, { status: 500 }]; // Calls off and the put-back, for both numbers
+  expect((await as(owner, () => disconnectProvider({ client_id: c, provider: "twilio" }))).ok).toBe(true);
+  expect(g.one.sms_url).toBe(INBOUND); // still pointed here
+  twilio.failNumberUpdate = [];
+  expect((await connect(c, g.account)).ok).toBe(true); // the CRM's own service again (Disconnect forgot the shared one)
+  expect(await settingsOf(c)).toMatchObject({ twilio_service_shared: false });
+  const listed = await as(owner, () => listTwilioNumbers({ client_id: c }));
+  expect(listed).toMatchObject({ ok: true, data: { numbers: [{ provider_ref: g.one.sid, action: "back" }, { provider_ref: g.two.sid, action: "back" }, { provider_ref: g.free.sid }] } });
+  expect((await back(c, g.one)).ok).toBe(true);
+  expect((await back(c, g.two)).ok).toBe(true);
+  expect(g.one).toEqual(before.one);
+  expect(g.two).toEqual(before.two);
+  expect(g.service).toEqual(before.service);
+});
+
+test("I3: a move Twilio fails half-way offers Move back; a stored move whose number left the account is listed and cleared", async () => {
+  const c = await client("F2-O half move");
+  const g = await ghlAccount();
+  expect((await connect(c, g.account)).ok).toBe(true);
+  expect((await as(owner, () => chooseTwilioService({ client_id: c, service_sid: g.service.sid }))).ok).toBe(true);
+  const one = snapshot(g.one);
+  twilio.failNumberUpdate = [{ status: 500 }];
+  expect(await move(c, g.one)).toEqual({ ok: false, error: "Twilio did not answer. Try again in a minute." });
+  const listed = await as(owner, () => listTwilioNumbers({ client_id: c }));
+  expect(listed).toMatchObject({ ok: true, data: { numbers: [{ provider_ref: g.one.sid, action: "back" }, {}, {}], gone: [] } });
+  expect((await back(c, g.one)).ok).toBe(true);
+  expect(g.one).toEqual(one);
+  // a stored move whose number is no longer in this account (released, or another account's) is listed with a way to clear it
+  expect((await move(c, g.two)).ok).toBe(true);
+  g.account.numbers = g.account.numbers.filter((n) => n.sid !== g.two.sid);
+  g.service.numbers = g.service.numbers.filter((n) => n !== g.two.sid);
+  expect(await as(owner, () => listTwilioNumbers({ client_id: c }))).toMatchObject({ ok: true, data: { gone: [{ provider_ref: g.two.sid, e164: "+13125550302" }] } });
+  expect(await back(c, g.two)).toEqual({ ok: true, data: { e164: "+13125550302" } });
+  expect(await as(owner, () => listTwilioNumbers({ client_id: c }))).toMatchObject({ ok: true, data: { gone: [] } });
+  expect(await as(owner, () => chooseTwilioService({ client_id: c, service_sid: null }))).toMatchObject({ ok: true, data: { shared: false } }); // nothing blocks it now
+});
+
+test("m7b: a number Twilio does not fully re-point is put back and the move refused; m5: one another business holds is put back too", async () => {
+  const c = await client("F2-O read back");
+  const g = await ghlAccount();
+  const app = `AP${hex()}`;
+  g.one.sms_application_sid = app;
+  expect((await connect(c, g.account)).ok).toBe(true);
+  expect((await as(owner, () => chooseTwilioService({ client_id: c, service_sid: g.service.sid }))).ok).toBe(true);
+  const one = snapshot(g.one);
+  twilio.keepAppOnEmpty = true; // Twilio keeps the app although the move asked it to go
+  expect(await move(c, g.one)).toEqual({ ok: false, error: "Twilio did not take the new settings for this number, so it was put back as it was. Check it in your Twilio Console." });
+  expect(g.one).toEqual(one);
+  expect(await numbersOf(c)).toEqual([]);
+  expect(await as(owner, () => listTwilioNumbers({ client_id: c }))).toMatchObject({ ok: true, data: { numbers: [{ provider_ref: g.one.sid, action: "move" }, {}, {}] } });
+  twilio.keepAppOnEmpty = false;
+  // another business here already holds the number (two clients on one account): put back, then refused
+  const other = await client("F2-O other holder");
+  ok(await admin.from("phone_numbers").insert({ client_id: other, provider: "twilio", e164: g.two.phone_number, provider_ref: g.two.sid }).select("id"), "the other business's number");
+  const two = snapshot(g.two);
+  expect(await move(c, g.two)).toEqual({ ok: false, error: "This number is used by another business here." });
+  expect(g.two).toEqual(two);
+  expect(await as(owner, () => listTwilioNumbers({ client_id: c }))).toMatchObject({ ok: true, data: { numbers: [{}, { provider_ref: g.two.sid, action: "move" }, {}] } });
+});
+
+test("m3: a number already on the shared service past Twilio's first page is not taken off it by Move back", async () => {
+  const c = await client("F2-O paged");
+  const g = await ghlAccount();
+  expect((await connect(c, g.account)).ok).toBe(true);
+  expect((await as(owner, () => chooseTwilioService({ client_id: c, service_sid: g.service.sid }))).ok).toBe(true);
+  twilio.servicePage = 1; // the app reads one page, so two looks as if it were on no service
+  const service = snapshot(g.service);
+  expect((await move(c, g.two)).ok).toBe(true);
+  expect((await back(c, g.two)).ok).toBe(true);
+  expect(g.service).toEqual(service); // GoHighLevel's number is still on GoHighLevel's service
+});
+
+test("m7a: a text with no MessagingServiceSid is found by the account and the number it was sent to; m7e: a re-pointed number is marked", async () => {
+  const { c, g } = await sharedClient("F2-O no service sid");
+  const sid = `SM${hex()}`;
+  const fields = { MessageSid: sid, SmsSid: sid, AccountSid: g.account.sid, From: CALLER, To: g.one.phone_number, Body: "Hello", NumMedia: "0", ApiVersion: "2010-04-01" };
+  expect((await signed(inboundRoute as never, INBOUND, fields, g.account.token)).status).toBe(200);
+  expect(ok(await admin.from("messages").select("body, client_number").eq("client_id", c).eq("direction", "in"), "the text")).toEqual([{ body: "Hello", client_number: "+13125550301" }]);
+  // a forged one is refused, and a number no client of that account holds gets the plain answer with nothing written
+  expect((await signed(inboundRoute as never, INBOUND, { ...fields, MessageSid: `SM${hex()}` }, "0".repeat(32))).status).toBe(403);
+  expect((await signed(inboundRoute as never, INBOUND, { ...fields, MessageSid: `SM${hex()}`, To: "+13125550399" }, g.account.token)).status).toBe(200);
+  expect(ok(await admin.from("messages").select("id").eq("client_id", c).eq("direction", "in"), "the texts")).toHaveLength(1);
+
+  // GoHighLevel points the first number at itself again: the daily check marks it for Health; pointed here again, the mark goes
+  g.one.sms_url = `${GHL}/sms`;
+  await twilioAccountPoll.run({ db: scopedDb(admin, c), now: Date.now(), deadline: Date.now() + 20_000 } as never);
+  const moves = async () => ok(await admin.rpc("twilio_number_moves_of", { p_client_id: c }), "read the moves") as { provider_ref: string; repointed: boolean }[];
+  expect((await moves()).map((m) => [m.provider_ref, m.repointed])).toEqual([[g.one.sid, true], [g.two.sid, false]]);
+  expect((await move(c, g.one)).ok).toBe(true); // Move here again
+  expect((await moves()).map((m) => m.repointed)).toEqual([false, false]);
 });
 
 test("a business with numbers on the CRM's own service cannot switch services until they are off it", async () => {

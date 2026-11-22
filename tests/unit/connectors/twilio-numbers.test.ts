@@ -12,7 +12,9 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {} }), unstabl
 import { ConnectionsPanel } from "@/components/connections-panel";
 import { PhoneNumberItem, type PhoneNumberRow } from "@/components/phone-numbers";
 import { pickNumber } from "@/lib/calls/words";
+import { campaignRows } from "@/lib/connectors/twilio/a2p";
 import { campaignStatus } from "@/lib/connectors/twilio/a2p-checks";
+import { settingsForm } from "@/lib/connectors/twilio/numbers";
 import { NUMBER_STATE_WORDS, numberWords, oneAddressWords } from "@/lib/connectors/twilio/spec";
 
 const n = (state: "ours" | "elsewhere" | "free", where: string | null = null) => ({ provider_ref: "PN1", e164: "+13125550301", name: "Main line", state, where, action: null });
@@ -23,6 +25,18 @@ test("each number of the account says in words whether it is in use here, used e
   expect(numberWords(n("free"))).toBe("free");
   expect(numberWords(n("elsewhere", "on the Messaging Service Old app"))).toBe("used elsewhere: on the Messaging Service Old app");
   expect(numberWords(n("elsewhere", "texts go to ghl.example.test"))).toBe("used elsewhere: texts go to ghl.example.test");
+  // fix round 1 (review m6): a free number whose calls go elsewhere says so, since a move takes its calls too
+  expect(numberWords(n("free", "calls go to ghl.example.test"))).toBe("free: calls go to ghl.example.test");
+});
+
+test("fix round 1 (m7c, m7d): the campaign list is read under the key Twilio names; an empty method is never sent back", () => {
+  expect(campaignRows({ compliance: [{ campaign_status: "VERIFIED" }] })).toEqual([{ campaign_status: "VERIFIED" }]);
+  expect(campaignRows({ campaigns: [{ campaign_status: "FAILED" }], meta: { key: "campaigns" } })).toEqual([{ campaign_status: "FAILED" }]);
+  expect(campaignRows({ meta: { key: "compliance" } })).toEqual([]);
+  expect(campaignRows(null)).toEqual([]);
+  const form = settingsForm({ sms_url: "https://ghl.example.test/sms", sms_method: "", sms_application_sid: "", voice_method: "GET" });
+  expect(form).toMatchObject({ SmsUrl: "https://ghl.example.test/sms", SmsApplicationSid: "", VoiceApplicationSid: "", VoiceMethod: "GET" });
+  expect(Object.keys(form).filter((key) => key.endsWith("Method"))).toEqual(["VoiceMethod"]);
 });
 
 test("a member's call goes from their own number first, then the conversation's, then the default", () => {
@@ -52,7 +66,9 @@ test("a service that sends every text to one address is named plainly, with the 
   expect(words).toContain("GoHighLevel sends every text it gets to ghl.example.test");
   expect(words).toContain("open Messaging, then Services, then GoHighLevel, then Integration");
   expect(words).toContain("Defer to sender's webhook");
-  expect(oneAddressWords("GoHighLevel", null)).toContain("GoHighLevel sends every text it gets to one place");
+  // fix round 1 (review m6, m4): with no address Twilio drops them; Move here waits until it is switched
+  expect(oneAddressWords("GoHighLevel", null)).toContain("GoHighLevel drops every text it gets");
+  for (const each of [words, oneAddressWords("GoHighLevel", null)]) expect(each).toContain("Move here is off until then.");
 });
 
 test("a number given to a team member says who has it; owners and admins can give it from the row's menu", () => {
