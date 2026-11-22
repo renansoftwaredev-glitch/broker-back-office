@@ -7,7 +7,8 @@ import type { ConnectorCard } from "@/lib/automation/catalog";
 export const ACCOUNT_SID = /^AC[0-9a-f]{32}$/;
 export const AUTH_TOKEN = /^[0-9a-f]{32}$/;
 
-// The card (CONNECTOR_CARDS). Funding and credit-repair clients text through GoHighLevel only (gate 2a), so they never see it. Twilio bills
+// The card (CONNECTOR_CARDS). Credit-repair clients text through GoHighLevel only (gate 2a), so they never see it; funding accounts do
+// (Ruling EN962: they text and call through Twilio too, with gate 2a's content rules; twilioOff in content.ts). Twilio bills
 // the client's own account for texts and numbers (PR1: nothing is resold). A client who changes the Auth Token in Twilio must connect
 // again: Twilio signs delivery updates with the account's current token (rows 12-13).
 export const twilioCard: ConnectorCard = {
@@ -16,7 +17,7 @@ export const twilioCard: ConnectorCard = {
   does: "Sends workflow texts from the client's own Twilio account and numbers, and shows when each text is delivered. If you change the Auth Token in Twilio, connect again with the new one.",
   outsideWait: "First: an upgraded Twilio account (trial accounts cannot register for business texting), and the business registered for texting before texts can go out.",
   billedBy: "Texts and numbers are billed by Twilio to your Twilio account.",
-  hiddenForPacks: ["funding", "credit-repair"],
+  hiddenForPacks: ["credit-repair"],
   afterDisconnect: "Disconnected. We deleted the saved Auth Token and asked Twilio to delete the key and app we made for calls in the browser. Change the Auth Token in your Twilio Console too.",
 };
 

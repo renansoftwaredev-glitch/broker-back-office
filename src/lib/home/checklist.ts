@@ -19,7 +19,7 @@ function finish<K extends string>(steps: ChecklistStep<K>[]): Checklist<K> {
 
 /** What Home needs to know about the client. `business`: its first location has a phone and an address; `texting` and `email`: the sender
  *  works (the workflow engine's own readiness); `leadWorkflow`: the pack's lead workflow when the client has it; `ghlOnly`: texts go
- *  through GoHighLevel only (funding and credit repair, which are never offered Twilio). */
+ *  through GoHighLevel only (credit repair, which is never offered Twilio; Ruling EN962: funding is). */
 export type ClientFacts = {
   business: boolean;
   contacts: number;

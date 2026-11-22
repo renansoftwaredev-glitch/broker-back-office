@@ -132,7 +132,7 @@ export const spokenNumber = (e164: string) => e164.replace(/^\+1(\d{3})(\d{3})(\
 /** Task R4b-4 (EN344): what stops this person calling on this client, in the same words on every Call button and in the dialer, with
  *  where to fix it (a Settings page's slug); null when nothing is missing. Staff get no link for the number: an owner connects it. */
 export function missingWords(ready: CallReady, admin: boolean): { words: string; link: { slug: string; text: string } | null } | null {
-  if (ready.missing === "pack") return { words: MY_CALLS_WORDS.notSetUp, link: null }; // funding, credit repair (fix round 1, m4)
+  if (ready.missing === "pack") return { words: MY_CALLS_WORDS.notSetUp, link: null }; // credit repair (fix round 1, m4; EN962)
   if (ready.missing === "cell") return { words: MY_CALLS_WORDS.needCell, link: { slug: "my-calls", text: "Add your cell in Settings, My calls" } };
   if (ready.missing !== "number") return null;
   return admin
@@ -197,7 +197,7 @@ export const MY_CALLS_WORDS = {
   needCell: "To call by your phone, we ring your cell first.",
   needNumber: "Calls need a phone number on this business.",
   needNumberStaff: "Calls need a phone number on this business. Ask an owner to connect a phone number.",
-  notSetUp: "Calls are not set up for this business.", // a funding or credit-repair client: its texts go through GoHighLevel only
+  notSetUp: "Calls are not set up for this business.", // a credit-repair client: its texts go through GoHighLevel only (EN962)
   ringing: "Calling your phone. Answer it and press 1, and we connect you.",
   demo: "Demo: not called.",
   notConnected: "Texting and calling is not connected for this business. An owner or admin can connect it in Settings, Connections.",

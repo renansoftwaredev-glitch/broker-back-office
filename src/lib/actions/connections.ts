@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { appUrl } from "@/lib/app-url";
 import { CONNECTOR_CARDS } from "@/lib/automation/catalog";
-import { isStatusOnly } from "@/lib/automation/content";
+import { isStatusOnly, twilioOff } from "@/lib/automation/content";
 import { ProviderError } from "@/lib/automation/errors";
 import { isYelpUrl } from "@/lib/automation/placeholders";
 import { mappingSchema, PRESETS } from "@/lib/automation/webhooks";
@@ -500,8 +500,8 @@ const twilioConnectSchema = z.object({
 });
 
 // The owner's or admin's check, then the client's own database handle through the service role.
-// Funding and credit-repair clients text through GoHighLevel only (gate 2a): their card is hidden, and every Twilio action refuses them too
-// (review M2), so a direct call can never connect Twilio or take gate 5's provider.
+// Credit-repair clients text through GoHighLevel only (gate 2a): their card is hidden, and every Twilio action refuses them too (review M2),
+// so a direct call can never connect Twilio or take gate 5's provider. Ruling EN962: funding accounts connect Twilio as every other pack.
 const TWILIO_NOT_FOR_PACK = "This client texts through GoHighLevel, so Twilio is not used here.";
 
 // The client's own database handle through the service role (EF13): only ever after requireClientAdmin, only through scopedDb.
@@ -1821,10 +1821,10 @@ export async function saveSendingRules(input: {
     const { data, supabase, userId } = await begin(rulesSchema, input);
     await requireClientAdmin(supabase, userId, data.client_id);
     if (data.sms_provider === "twilio") {
-      // funding and credit-repair clients text through GoHighLevel only (gate 2a, F rule 14)
+      // credit-repair clients text through GoHighLevel only (gate 2a, F rule 14); Ruling EN962: a funding account may choose Twilio
       const { data: row, error } = await supabase.from("clients").select("pack_key").eq("id", data.client_id).maybeSingle();
       if (error) throw dbFailure(error, "check the client");
-      if (isStatusOnly(row?.pack_key ?? null)) throw invalid({ sms_provider: "This client texts through GoHighLevel only." });
+      if (twilioOff(row?.pack_key ?? null)) throw invalid({ sms_provider: "This client texts through GoHighLevel only." });
     }
     const emailProblem = data.email_provider ? await emailProviderProblem(supabase, data.client_id, data.email_provider) : null;
     if (emailProblem) throw invalid({ email_provider: emailProblem });

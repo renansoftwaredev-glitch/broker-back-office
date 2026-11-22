@@ -1,7 +1,8 @@
 "use server";
 
 // "Send a status update" on a funding deal (engine Task 72, EN11): F's status_update template ("An update on your file") to the deal's
-// contact, due now. queueClientMessage queues it for the engine, which texts it through GoHighLevel within the texting rules or emails it
+// contact, due now. queueClientMessage queues it for the engine, which texts it through the client's provider (GoHighLevel or Twilio, Ruling
+// EN962) within the texting rules or emails it
 // at its next tick (within the minute); when neither can go, the assigned member (the sender) gets F's task "Send the client: An update on
 // your file". The deal's timeline shows the message once sent. Any member who reaches the client may send it.
 import { z } from "zod";

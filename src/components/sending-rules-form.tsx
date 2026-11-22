@@ -6,7 +6,7 @@ import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { saveMessageLinks, saveSendingRules, setClientPause } from "@/lib/actions/connections";
-import { STATUS_ONLY_TEXT_WORDS } from "@/lib/connectors/ghl-sms/spec";
+import { FUNDING_TEXT_WORDS, STATUS_ONLY_TEXT_WORDS } from "@/lib/connectors/ghl-sms/spec";
 import { dollarsText, formatMoney, toCents } from "@/lib/money";
 
 // The Connections page's own settings (engine Task 15): the client's sending rules, pausing all of its workflows, and the links its
@@ -39,7 +39,8 @@ export function aiCapLine(capCents: number, use: AiUse | null): string {
 export type EmailChoice = { provider: string; line: string };
 const NO_EMAIL = "No email account is connected yet. Connect Google or Resend above to send email.";
 
-// "Text through" (Task 70; Task 59 adds Telnyx). Funding and credit-repair clients text through GoHighLevel only (gate 2a).
+// "Text through" (Task 70; Task 59 adds Telnyx). Credit-repair clients text through GoHighLevel only (gate 2a, `ghlOnly`); funding accounts
+// through either (Ruling EN962), told what their texts are for.
 const TEXT_THROUGH: Record<string, string> = { twilio: "Twilio", ghl: "GoHighLevel" };
 
 const box = "size-4 shrink-0 accent-primary";
@@ -72,6 +73,7 @@ export function SendingRulesForm({
   heldInDeleted,
   admin,
   statusOnly = false,
+  ghlOnly = false,
   emailChoices = [],
   aiUse = null,
 }: {
@@ -82,6 +84,7 @@ export function SendingRulesForm({
   heldInDeleted: { id: number; name: string }[];
   admin: boolean;
   statusOnly?: boolean;
+  ghlOnly?: boolean;
   aiUse?: AiUse | null;
 }) {
   const router = useRouter();
@@ -158,8 +161,13 @@ export function SendingRulesForm({
         )}
       </div>
       <div className="max-w-xs">
-        <SelectField label="Text through" {...field("sms_provider")} defaultValue={statusOnly ? "ghl" : rules.sms_provider} hint={statusOnly ? STATUS_ONLY_TEXT_WORDS : undefined}>
-          {(statusOnly ? ["ghl"] : Object.keys(TEXT_THROUGH)).map((key) => (
+        <SelectField
+          label="Text through"
+          {...field("sms_provider")}
+          defaultValue={ghlOnly ? "ghl" : rules.sms_provider}
+          hint={ghlOnly ? STATUS_ONLY_TEXT_WORDS : statusOnly ? FUNDING_TEXT_WORDS : undefined}
+        >
+          {(ghlOnly ? ["ghl"] : Object.keys(TEXT_THROUGH)).map((key) => (
             <option key={key} value={key}>{TEXT_THROUGH[key]}</option>
           ))}
         </SelectField>

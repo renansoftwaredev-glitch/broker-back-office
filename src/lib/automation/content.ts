@@ -12,6 +12,9 @@ import { firstSmsText } from "./first-sms";
 // the newest migration that defines it and fails if the two lists differ.
 export const STATUS_ONLY_PACKS = ["funding", "credit-repair"] as const;
 export const isStatusOnly = (packKey: string | null): boolean => packKey !== null && (STATUS_ONLY_PACKS as readonly string[]).includes(packKey);
+// Ruling EN962 (F2-N): a status-only pack that may not use Twilio for texts, calls or numbers: every one but funding, so credit repair today
+// (its texts go through GoHighLevel only, gate 2a). Funding accounts are Trifecta's own and may. The SQL twin is private.twilio_off.
+export const twilioOff = (packKey: string | null): boolean => isStatusOnly(packKey) && packKey !== "funding";
 
 // A card number that passes Luhn, or an SSN (F's findSensitive), read on folded text (EN41): fullwidth digits, en-dash separators and
 // hidden zero-width characters are the same number to the customer, so no card number or SSN reaches any message.

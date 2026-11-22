@@ -226,8 +226,8 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     label: "Messages and connections",
     pages: [
       { slug: "connections", label: "Connections", does: "Texting, email, calendar, payments and webhooks, with phone numbers and texting registration." },
-      // Task R4b-4 (EN345): not for funding and credit repair, whose texts go through GoHighLevel only (no Twilio numbers)
-      { slug: "phone-numbers", label: "Phone numbers", does: "The numbers this business texts and calls from: names, the default, call settings and new numbers.", notPacks: FUNDING_AND_CREDIT },
+      // Task R4b-4 (EN345): not for credit repair, whose texts go through GoHighLevel only (no Twilio numbers); Ruling EN962: funding has it
+      { slug: "phone-numbers", label: "Phone numbers", does: "The numbers this business texts and calls from: names, the default, call settings and new numbers.", notPacks: ["credit-repair"] },
       { slug: "saved-replies", label: "Saved replies", does: "Short replies to insert by typing / when you write to a customer." },
       // Task R4c-2: never for funding and credit repair (their texts are status only, and AI replies are never theirs)
       { slug: "ai-replies", label: "AI replies", does: "Auto-pilot for texts, and a suggested reply when a text comes in.", notPacks: FUNDING_AND_CREDIT },

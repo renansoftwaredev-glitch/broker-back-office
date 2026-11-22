@@ -26,9 +26,10 @@ export type NeedsStatus = {
   calendar: boolean;
   connected: Set<string>;
   gaps: string[];
-  // a funding or credit-repair client (isStatusOnly): texts through GoHighLevel only, and only status, document, stip and appointment texts
-  // (gate 2a); every other text goes by email
+  // a funding or credit-repair client (isStatusOnly): only status, document, stip and appointment texts (gate 2a); every other text goes by
+  // email. ghlOnly: texts through GoHighLevel only (credit repair, twilioOff; Ruling EN962: funding may text through Twilio too)
   statusOnly?: boolean;
+  ghlOnly?: boolean;
 };
 
 const actions = (def: Def) => walkNodes(def).flatMap(({ node }) => (node.type === "action" ? [node] : []));
@@ -132,9 +133,10 @@ export function workflowNeeds(def: Def, status: NeedsStatus): string[] {
     const byEmail = emailedTexts(def);
     const emailed = texts.length > 0 && texts.every((node) => byEmail.has(node)) && status.a2p !== "approved";
     if (texts.length) {
-      // GoHighLevel texting is a switch on the client's GHL connection (Task 70), not a connection of its own; a status-only client texts
-      // through it only. Task 92-10b (C103): the texting provider and A2P are not named (the owner's words: "texting", "texting registration")
-      const connect = status.statusOnly || status.sending?.sms_provider === "ghl" ? "Turn on GoHighLevel texting" : "Set up texting for this client";
+      // GoHighLevel texting is a switch on the client's GHL connection (Task 70), not a connection of its own; a credit-repair client texts
+      // through it only (ghlOnly, Ruling EN962). Task 92-10b (C103): the texting provider and A2P are not named (the owner's words: "texting",
+      // "texting registration")
+      const connect = status.ghlOnly || status.sending?.sms_provider === "ghl" ? "Turn on GoHighLevel texting" : "Set up texting for this client";
       if (!status.sms) out.push(emailed ? `${connect} (email goes until then)` : connect);
       if (status.a2p !== "approved") out.push(emailed ? "Texts go by email until the texting registration is approved" : "Texts wait until the texting registration is approved");
     }

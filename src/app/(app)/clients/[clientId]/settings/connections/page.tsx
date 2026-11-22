@@ -5,7 +5,7 @@ import { type LeadSourceRow, LeadSources } from "@/components/lead-sources";
 import { MessageLinksForm, PauseWorkflowsForm, type SendingRules, SendingRulesForm } from "@/components/sending-rules-form";
 import { type EndpointRow, WebhookEndpoints } from "@/components/webhook-endpoints";
 import { appUrl } from "@/lib/app-url";
-import { isStatusOnly } from "@/lib/automation/content";
+import { isStatusOnly, twilioOff } from "@/lib/automation/content";
 import { deliveryWords, leadSourceStatus } from "@/lib/automation/describe";
 import { type AuthMode, mappingSchema, PRESETS } from "@/lib/automation/webhooks";
 import { GOOGLE_SCOPES, googleReturnNotice, locationNote } from "@/lib/connectors/google/spec";
@@ -241,6 +241,7 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
           heldInDeleted={heldInDeleted}
           admin={admin}
           statusOnly={isStatusOnly(client.pack_key)}
+          ghlOnly={twilioOff(client.pack_key)}
           aiUse={aiUse}
         />
       </section>

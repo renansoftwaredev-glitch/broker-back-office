@@ -2,7 +2,8 @@
 // the engine's tick (engine Task 72). The order (EF7): F's claims check on the template and the staff-typed values (messageProblems, never
 // on the rendered text, so a contact named "Claude" still gets it), then renderTemplate with the business and the first name from the
 // records, then the one-off send (one-off.ts: the content gate on the rendered text, message_begin and the send gate, the send,
-// message_finish and the timeline line). A text first when the contact has a phone (gate 2a: GoHighLevel only, the message's content
+// message_finish and the timeline line). A text first when the contact has a phone (gate 2a: the provider (GoHighLevel, or for funding Twilio
+// too, Ruling EN962), the message's content
 // class, a contact with a deal); a hold waits for the gate's time (quiet hours, closed days, caps); a refused text goes by email; when
 // neither can go the message becomes the same "Send the client: ..." task F gives staff. A lost outcome counts as sent and never goes again.
 // Task F1-1 (funding spec §9, §10): both tries carry the row's template key, which the send gate reads for a funding client (a text only
