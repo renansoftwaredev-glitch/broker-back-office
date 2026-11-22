@@ -22,8 +22,8 @@ function check(file: Uint8Array): Checked {
   const text = Buffer.from(file).toString("latin1");
   const range = /\/ByteRange\s*\[\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*\]/.exec(text)!.slice(1).map(Number) as [number, number, number, number];
   const signedBytes = Buffer.concat([Buffer.from(file.subarray(range[0], range[0] + range[1])), Buffer.from(file.subarray(range[2], range[2] + range[3]))]);
-  const hex = text.slice(range[0] + range[1] + 1, range[2] - 1).replace(/0+$/, "");
-  const cms = forge.asn1.fromDer(forge.util.hexToBytes(hex.length % 2 ? `${hex}0` : hex));
+  const hex = text.slice(range[0] + range[1] + 1, range[2] - 1); // the CMS, then zeros padding the placeholder
+  const cms = forge.asn1.fromDer(forge.util.hexToBytes(hex), { parseAllBytes: false } as unknown as boolean); // by its DER length: the CMS may end in a zero byte of its own
   const signedData = ((cms.value as forge.asn1.Asn1[])[1]!.value as forge.asn1.Asn1[])[0]!;
   const parts = signedData.value as forge.asn1.Asn1[];
   const certificates = parts[3]!.value as forge.asn1.Asn1[];
