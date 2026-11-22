@@ -40,12 +40,12 @@ const reads = vi.hoisted(() => ({
 // ES-2a fix round 1 (item 1): every sign stop shows the emailed code step first, with this browser's pass (its cookie); the page reads it only
 const cookie = vi.hoisted(() => ({ value: undefined as string | undefined }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => (cookie.value ? { value: cookie.value } : undefined) }) }));
-const identity = vi.hoisted(() => ({ calls: [] as unknown[][] }));
+const identity = vi.hoisted(() => ({ calls: [] as unknown[][], state: null as Record<string, unknown> | null }));
 vi.mock("@/lib/signing/identity", async (actual) => ({
   ...(await actual<typeof import("@/lib/signing/identity")>()),
   linkIdentityState: async (...args: unknown[]) => {
     identity.calls.push(args);
-    return { passed: false, locked: false, codeLive: false, salt: null, triesLeft: 5, email: "dana@example.com" };
+    return identity.state ?? { passed: false, locked: false, codeLive: false, demo: false, salt: null, triesLeft: 5, email: "dana@example.com" };
   },
 }));
 vi.mock("@/lib/supabase/admin", () => {
@@ -442,5 +442,29 @@ test("ES-2a fix 1: step 5 carries the code step, with this browser's cookie and 
   const plain = find(find(await render({ code_error: "ANYTHING", code: "sent" }), ApplicationSteps)?.props.identity as ReactNode, PortalCodeStep)?.props;
   expect(plain?.notice).toEqual({ error: null, sent: true });
   expect(identity.calls.map((c) => c[2])).toEqual([null]);
+  cookie.value = undefined;
+});
+
+// ES-2a fix round 3 (D1): a typed demo client's live code is on the page (the code route's cookie, while the database says demo); a real
+// client's page never shows one, whatever cookie the browser holds
+test("fix 3 (D1): step 5's code step shows a demo client's code, never a real client's", async () => {
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  reads.pack = "funding";
+  reads.file = FILE;
+  reads.application = true;
+  reads.authorizations = [BOX(4, "data_sharing")];
+  cookie.value = "123456";
+  const stepOf = async () => find(find(await render({ code: "demo" }), ApplicationSteps)?.props.identity as ReactNode, PortalCodeStep);
+  identity.state = { passed: false, locked: false, codeLive: true, demo: true, salt: "00112233445566778899aabbccddeeff", triesLeft: 5, email: "dana@example.com" };
+  const demo = await stepOf();
+  expect(demo?.props.demo).toBe("123456");
+  const shown = renderToStaticMarkup(demo!);
+  expect(shown).toContain("This is a demo client, so no email goes out. Your code is 123456. A real client gets it by email.");
+  expect(shown).toContain("The 6-digit code shown above");
+  identity.state = { ...identity.state, demo: false };
+  const real = await stepOf();
+  expect(real?.props.demo).toBeNull();
+  expect(renderToStaticMarkup(real!)).not.toMatch(/\d{6}/);
+  identity.state = null;
   cookie.value = undefined;
 });

@@ -3,7 +3,9 @@
 // name; the request is signing's own, made with no invite email, and its done email sends the signed copy; staff send the application to
 // sign by email (sendApplicationToSign) and a later portal sign of the same answers reuses that request and ends its emailed link; the deal
 // page's read (getApplicationState). Emails go to a fake sender (the client's settings point at a connected Gmail account never called).
+import { execFile } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { promisify } from "node:util";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
 import { pdfText } from "./pdf-text";
@@ -60,7 +62,7 @@ import { resolveSigningLink } from "@/lib/signing/link";
 import { portalDisclosure } from "@/lib/signing/steps";
 import { readSealed } from "@/lib/signing/store";
 import { scopedDb } from "@/lib/sync/scoped-db";
-import { portalView, resolveDocumentLink } from "@/lib/vault/link";
+import { issueDocumentLink, portalView, resolveDocumentLink } from "@/lib/vault/link";
 
 const APP = "http://localhost:3100";
 const admin = localAdmin();
@@ -77,12 +79,14 @@ const TOKEN = /\/s\/([A-Za-z0-9_-]{43})/;
 // a link token: exactly 43 base64url characters (a SHA-256 in hex is a longer run, so it is not one)
 const ANY_TOKEN = /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/;
 const ctx = (token: string) => ({ params: Promise.resolve({ token }) });
+let presses = 0;
 const json = (path: string, body: unknown, cookie?: string) => {
   const text = JSON.stringify(body);
   return new Request(`${APP}${path}`, {
     method: "POST",
     body: text,
-    headers: { origin: "null", "content-type": "application/json", "content-length": String(Buffer.byteLength(text)), "user-agent": "Portal browser", "x-forwarded-for": "203.0.113.9", ...(cookie && { cookie }) },
+    // each press from its own address (fix round 3, P1: the sign route counts 60 posts a minute per address; this file presses more)
+    headers: { origin: "null", "content-type": "application/json", "content-length": String(Buffer.byteLength(text)), "user-agent": "Portal browser", "x-forwarded-for": `203.0.113.${(++presses % 250) + 1}`, ...(cookie && { cookie }) },
   });
 };
 // each form post from its own address (ES-2a fix round 2, N1: the code step counts 60 posts a minute per address; this file posts more)
@@ -800,4 +804,96 @@ test("fix 2 (N5): the portal refuses a name with a hidden format character, befo
   const refused = await sign(f, { name: "Hid\u200bReyes" });
   expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([400, "NAME_HIDDEN"]);
   expect([await requestsOf(f.deal), await contracts(f.deal), await granted(f.contact)]).toEqual([[], [], []]);
+});
+
+// ---------------------------------------------------------------- ES-2a fix round 3 (EN997)
+
+const codeSend = async (token: string) => (await portalCode(form(`/d/${token}/code`, { action: "send" }), ctx(token))).json();
+// five wrong codes on this token: the code just emailed tells which one is never right
+async function lockOn(token: string) {
+  const sent = await codeSend(token);
+  expect(sent).toEqual({ done: "sent" });
+  const right = /\b(\d{6})\b/.exec(mail.sent.at(-1)!.body)![1]!;
+  const wrong = right === "000000" ? "111111" : "000000";
+  for (let n = 0; n < 5; n += 1) await portalCode(form(`/d/${token}/code`, { action: "check", code: wrong }), ctx(token));
+}
+
+// G1 (security review): the lock is never cleared. Its time is the link's floor, raised to the latest lock; a token issued after it starts
+// fresh, every token issued at or before it answers locked (the link's own token too), and a routine client message's token unlocks nothing
+test("fix 3 (G1): a lock stays: a token issued after it starts fresh, every older one stays locked, a client message's token changes nothing", async () => {
+  const f = await file("Gus", false);
+  const db = scopedDb(admin, clientId);
+  const expires = new Date(Date.now() + 14 * 86_400_000).toISOString();
+  const own0 = (await issueDocumentLink(db, f.linkId, expires))!.slice(3); // the link's own token, issued before the lock
+  await lockOn(f.token);
+  for (const token of [f.token, own0]) expect(await codeSend(token)).toMatchObject({ error: "LOCKED" });
+  // a routine client message mints its token as client-messages.ts does (link_token_add, reason email): the old tokens stay locked
+  const message = newLinkToken();
+  expect((await db.rpc("link_token_add", { p_link_id: f.linkId, p_token_hash: message.hash, p_reason: "email" })).error).toBeNull();
+  for (const token of [f.token, own0]) expect(await codeSend(token)).toMatchObject({ error: "LOCKED" });
+  // staff send a new link: token 3 starts fresh, token 1 stays locked
+  const three = newLinkToken().token;
+  expect((await admin.rpc("link_token_add", { p_client_id: clientId, p_link_id: f.linkId, p_token_hash: tokenHash(three), p_reason: "staff" })).error).toBeNull();
+  await lockOn(three); // its code goes (fresh), then 5 wrong codes lock it too
+  for (const token of [f.token, three, own0, message.token]) expect(await codeSend(token)).toMatchObject({ error: "LOCKED" });
+  // the link's own token issued again after the latest lock starts fresh
+  const own1 = (await issueDocumentLink(db, f.linkId, expires))!.slice(3);
+  expect(await codeSend(own1)).toEqual({ done: "sent" });
+  expect(await codeSend(three)).toMatchObject({ error: "LOCKED" });
+});
+
+const run = promisify(execFile);
+const CLI = ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json"];
+const sql = async <T>(text: string) => JSON.parse((await run(process.execPath, [...CLI, text])).stdout) as T[];
+
+// P1 (security review): a press from a browser that never passed the code reads the pass first, with no lock, so it queues on nothing (here:
+// a third session holds the link's own lock, which a press takes first) and writes nothing
+test("fix 3 (P1): a press that never passed the code takes no lock and writes nothing", { timeout: 120_000 }, async () => {
+  const f = await file("Pia", false);
+  const marker = `60.${String(Math.floor(Math.random() * 1e6)).padStart(6, "0")}`;
+  const holding = run(process.execPath, [...CLI, `do $hold$ begin perform pg_advisory_xact_lock(hashtextextended('document_link:' || ${f.linkId}, 0)); perform pg_sleep(${marker}); end $hold$`]).catch(() => undefined);
+  const holder = `select pid from pg_stat_activity where query like '%pg_sleep(${marker})%' and pid <> pg_backend_pid()`;
+  try {
+    for (const end = Date.now() + 60_000; (await sql<{ n: number }>(`select count(*)::int as n from (${holder}) h`))[0]!.n === 0; ) {
+      if (Date.now() > end) throw new Error("the holding session never started");
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    const pressed = await Promise.race([
+      sign(f).then(async (r) => [r.status, ((await r.json()) as { error: string }).error]),
+      new Promise((done) => setTimeout(() => done("waited on a lock"), 15_000)),
+    ]);
+    expect(pressed).toEqual([403, "IDENTITY"]);
+    expect([await requestsOf(f.deal), await contracts(f.deal), await granted(f.contact)]).toEqual([[], [], []]);
+  } finally {
+    await sql(`select pg_cancel_backend(pid) from (${holder}) h`);
+    await holding;
+  }
+});
+
+// The old lock inversion (correctness review): staff ask for an owner's link (owner_link_ask locked the deal, then the link) while that owner
+// presses Sign on it (the link, then the deal). Both take the link's own lock first now: one clear outcome, never a deadlock
+test("fix 3: staff asking for an owner's link while that owner presses Sign: one clear outcome, never a deadlock", { timeout: 180_000 }, async () => {
+  const db = scopedDb(admin, clientId);
+  const business = `Trifecta Funding ${stamp}`;
+  for (let round = 0; round < 4; round += 1) {
+    const f = await file(`Own${round}`);
+    const company = ok(await admin.from("contacts").select("company_id").eq("id", f.contact).single(), "read the company").company_id;
+    const luis = ok(
+      await admin.from("contacts").insert({ client_id: clientId, first_name: "Luis", last_name: `Ortiz ${round}`, email: `luis.${round}.${stamp}@example.test`, company_id: company, custom: { ownership_percent: 40 } }).select("id").single(),
+      "add owner 2",
+    ).id;
+    const linkId = ok(await owner.client.rpc("owner_link_ask", { p_opportunity_id: f.deal, p_contact_id: luis }), "ask owner 2") as number;
+    const { token } = newLinkToken();
+    if ((await admin.rpc("link_token_add", { p_client_id: clientId, p_link_id: linkId, p_token_hash: tokenHash(token), p_reason: "staff" })).error) throw new Error("issue owner 2's token");
+    const cookie = await portalPass(token);
+    const copy = await composeApplication(db, f.deal, business, luis);
+    const boxes = ok(await admin.from("document_requests").select("id").eq("link_id", linkId).eq("kind", "authorization").order("position"), "read owner 2's boxes");
+    const shown = shownHash(copy.text, (await portalDisclosure(db, business)).lines);
+    const press = () => portalSign(json(`/d/${token}/sign`, { requestIds: boxes.map((b) => b.id), eRecords: true, name: `Luis Ortiz ${round}`, shown }, cookie), ctx(token));
+    const [signed, asked] = await Promise.all([new Promise((done) => setTimeout(done, round * 30)).then(press), owner.client.rpc("owner_link_ask", { p_opportunity_id: f.deal, p_contact_id: luis })]);
+    expect(await signed.json()).toEqual({ done: "signed" });
+    // the ask found his open link (before the signature) or was told he signed (after it); never a deadlock
+    expect(asked.error?.code).not.toBe("40P01");
+    expect(asked.error === null ? asked.data : asked.error.message).toSatisfy((v: unknown) => v === linkId || /already signed the application/.test(String(v)));
+  }
 });

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { codeHash, emailCode, IDENTITY_COOKIE, isAccessCode, maskEmail, normalCode, sessionCookie, sessionFrom } from "@/lib/signing/identity";
+import { codeHash, demoCode, emailCode, IDENTITY_COOKIE, isAccessCode, maskEmail, normalCode, sessionCookie, sessionFrom } from "@/lib/signing/identity";
 
 // Task ES-2a (item 8): the identity check's pure parts.
 test("an access code is 4 to 20 letters or numbers, read without case, spaces or dashes", () => {
@@ -33,4 +33,12 @@ test("the page names the address a code goes to without showing it whole", () =>
   expect(maskEmail("robin@example.com")).toBe("r****@example.com");
   expect(maskEmail("a@b.co")).toBe("a*@b.co");
   expect(maskEmail(null)).toBe("your email address");
+});
+
+// ES-2a fix round 3 (D1): the page shows a demo code only when it is 6 digits and the database says the live code is a demo one
+test("fix 3 (D1): demoCode gives the cookie's 6 digits only while the state says demo", () => {
+  expect(demoCode({ demo: true }, "123456")).toBe("123456");
+  expect(demoCode({ demo: true }, "000042")).toBe("000042");
+  for (const cookie of ["dddddd", "12345", "1234567", "12345a", "", undefined]) expect(demoCode({ demo: true }, cookie), String(cookie)).toBeNull();
+  expect(demoCode({ demo: false }, "123456")).toBeNull();
 });

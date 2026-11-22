@@ -801,6 +801,22 @@ export function setSigningAccessCode(token: string, code: string): void {
   );
 }
 
+// ES-2a fix round 3 (D1): gives the signer of this link the emailed one-time code check (the checks table is private: the superuser writes it)
+export function setSigningEmailCode(token: string): void {
+  superuser(
+    `insert into private.signing_identities (signer_id, client_id, check_kind) select id, client_id, 'email_code' from public.signing_signers where token_hash = decode('${tokenHash(token).slice(2)}', 'hex') on conflict (signer_id) do update set check_kind = 'email_code' returning signer_id`,
+  );
+}
+
+// ES-2a fix round 3 (D1): makes the client a typed demo client (public.demo_prospects, which only the superuser writes here), or real again
+export function setDemoClient(clientId: number, demo: boolean): void {
+  superuser(
+    demo
+      ? `insert into public.demo_prospects (agency_id, client_id, business_name, trade) select agency_id, id, 'Demo Plumbing', 'plumbing' from public.clients where id = ${Number(clientId)} returning id`
+      : `delete from public.demo_prospects where client_id = ${Number(clientId)} returning id`,
+  );
+}
+
 // ES-2a fix round 1 (items 9, 15): puts one box for the link's signer on page 1 of its request (as fractions of the page), as the editor's send
 // would; the superuser writes it, the request being out already.
 export function addSigningField(token: string, kind: "signature" | "text", box: { x: number; y: number; w: number; h: number }): void {

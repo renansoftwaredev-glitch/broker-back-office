@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { PDFDocument } from "@pdfme/pdf-lib";
 import { expect, test } from "@playwright/test";
 import { axe, hydrated } from "./helpers";
-import { addSigningField, corruptSignedCopy, createClientAsAdmin, deleteClientsNamed, seedSigningRequest, setSigningAccessCode, signingEventKinds, signingMethods } from "./users";
+import { addSigningField, corruptSignedCopy, createClientAsAdmin, deleteClientsNamed, seedSigningRequest, setDemoClient, setSigningAccessCode, setSigningEmailCode, signingEventKinds, signingMethods } from "./users";
 
 // The signer link, /s/<token> (engine Task 84a), opened in fresh browser contexts with no login. Each test seeds its own request with the
 // service role (the send form is Task 84b).
@@ -218,5 +218,38 @@ test("a stroke the browser cancels is kept, and nothing more is drawn until the 
     pad.evaluate((canvas: HTMLCanvasElement, at: number) => canvas.getContext("2d")!.getImageData(at * canvas.width, canvas.height / 2, 1, 1).data[3]! > 0, x);
   expect(await ink(0.3)).toBe(true);
   expect(await ink(0.7)).toBe(false);
+  await context.close();
+});
+
+// ES-2a fix round 3 (D1): a typed demo client emails no one, so its signer sees the code on the page and opens the document with it; a real
+// client's signer never sees a code on the page (here no email sender is set up, so the page says the code could not be emailed)
+test("the code step shows a demo client's code on the page, and never a real client's", async ({ browser }) => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const real = await seedSigningRequest(clientId, await contract());
+  setSigningEmailCode(real);
+  await page.goto(`/s/${real}`);
+  await hydrated(page);
+  await page.getByRole("button", { name: "Email me a code" }).click();
+  await expect(page.getByRole("status")).toHaveText(/./);
+  await expect(page.locator("main")).not.toContainText(/\b\d{6}\b/);
+  expect((await context.cookies()).map((c) => c.name)).not.toContain("signer_demo_code");
+
+  const demo = await seedSigningRequest(clientId, await contract());
+  setSigningEmailCode(demo);
+  setDemoClient(clientId, true);
+  try {
+    await page.goto(`/s/${demo}`);
+    await hydrated(page);
+    await page.getByRole("button", { name: "Email me a code" }).click();
+    const shown = page.getByText(/^This is a demo client, so no email goes out\. Your code is \d{6}\. A real client gets it by email\.$/);
+    await expect(shown).toBeVisible();
+    const code = /\d{6}/.exec(await shown.innerText())![0];
+    await page.getByLabel("The 6-digit code shown above").fill(code);
+    await page.getByRole("button", { name: "Open the document" }).first().click();
+    await expect(page.getByLabel("Type your name")).toBeVisible();
+  } finally {
+    setDemoClient(clientId, false);
+  }
   await context.close();
 });

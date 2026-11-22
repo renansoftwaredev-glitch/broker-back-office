@@ -3,7 +3,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(35);
+select plan(45);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds.
 do $$ begin
@@ -92,19 +92,42 @@ select is(pg_temp.try((select f from fx), 'own-F-2', '222222'), 'locked', 'the p
 select pg_temp.fresh_minute();
 select is(pg_temp.code((select f from fx), 'own-F-2', '333333'), '{"go": false, "reason": "LOCKED"}'::jsonb, '... and no code goes on token 2');
 reset role;
+-- fix round 3 (G1): the lock time is the link's floor; the tries and the codes count start again only for a token issued after it
 select is((select tries::int || ':' || codes_sent::int || ':' || (locked_at is not null)::text from private.link_identities where link_id = (select link from fx)),
-  '5:2:true', 'the link keeps its 5 tries, its 2 codes and its lock');
--- staff send a new link: a token issued after the lock
+  '0:0:true', 'the lock is kept as the link''s floor; tries and codes start again only for a token issued after it');
+
+-- ---------------------------------------------------------------- G1: the lock is never cleared; only a token issued after the floor starts fresh
+
+-- staff send a new link: token 3, issued after the lock (clock_timestamp: the lock is stamped with the real time, not the transaction's)
 insert into private.document_link_tokens (client_id, link_id, token_hash, expires_at, reason, created_at)
-  select f, link, pg_temp.h('own-F-3'), now() + interval '14 days', 'staff', now() + interval '1 second' from fx;
+  select f, link, pg_temp.h('own-F-3'), now() + interval '14 days', 'staff', clock_timestamp() from fx;
 set local role service_role;
-select is(pg_temp.state((select f from fx), 'own-F') - 'email',
-  '{"passed": false, "locked": false, "code_live": false, "demo": false, "salt": null, "tries_left": 5}'::jsonb,
-  'a token issued after the lock clears it, on every token of the link');
-select is((pg_temp.code((select f from fx), 'own-F-3', '444444') ->> 'go')::boolean, true, '... and codes go again');
+select is((pg_temp.state((select f from fx), 'own-F-3') - 'email'),
+  '{"passed": false, "locked": false, "code_live": false, "demo": false, "salt": null, "tries_left": 5}'::jsonb, 'token 3, issued after the lock, starts fresh');
+select is((pg_temp.code((select f from fx), 'own-F-3', '444444') ->> 'go')::boolean, true, '... and its code goes');
+select is((pg_temp.state((select f from fx), 'own-F') ->> 'locked')::boolean, true, 'token 1 (the link''s own, issued before the lock) is still locked');
+select is(pg_temp.try((select f from fx), 'own-F', '444444'), 'locked', '... and even token 3''s code does not pass on it');
+select is((pg_temp.state((select f from fx), 'own-F-2') ->> 'locked')::boolean, true, 'token 2 (issued before the lock) is still locked');
+-- a routine client message mints a token (client-messages.ts: link_token_add, reason email): it unlocks none of the old ones
+select lives_ok($$select public.link_token_add((select f from fx), (select link from fx), pg_temp.h('own-F-4'), 'email')$$, 'a client message mints its token');
+select is((select string_agg(t || ':' || (pg_temp.state((select f from fx), t) ->> 'locked'), ',' order by t) from unnest(array['own-F', 'own-F-2']) t),
+  'own-F:true,own-F-2:true', '... and tokens 1 and 2 stay locked');
+-- then token 3 locks too: the floor rises to the latest lock, so tokens 1 and 3 (and every one issued before) answer locked
+select pg_temp.try((select f from fx), 'own-F-3', '999999') from generate_series(1, 4);
+select is(pg_temp.try((select f from fx), 'own-F-3', '999999'), 'locked', 'token 3''s 5th wrong code locks it');
+select is((select string_agg(t || ':' || (pg_temp.state((select f from fx), t) ->> 'locked'), ',' order by t) from unnest(array['own-F', 'own-F-3', 'own-F-4']) t),
+  'own-F:true,own-F-3:true,own-F-4:true', 'tokens 1 and 3 are both locked, and the message''s token issued before this lock too');
 reset role;
-select is((select tries::int || ':' || codes_sent::int || ':' || (locked_at is null)::text from private.link_identities where link_id = (select link from fx)),
-  '0:1:true', '... the tries and the codes count started again');
+-- the link's own token issued again after the lock (as link issuing sets it) starts fresh
+select set_config('trifecta.link_token', (select link from fx)::text, true); -- document_link_issue_token's marker
+update document_links set token_hash = pg_temp.h('own-F-new'), issued_at = clock_timestamp() where id = (select link from fx);
+set local role service_role;
+select is((pg_temp.state((select f from fx), 'own-F-new') ->> 'locked')::boolean, false, 'the link''s own token issued after the lock starts fresh');
+select is((pg_temp.state((select f from fx), 'own-F-3') ->> 'locked')::boolean, true, '... and token 3 stays locked');
+reset role;
+-- a fresh token for the rest of this file
+insert into private.document_link_tokens (client_id, link_id, token_hash, expires_at, reason, created_at)
+  select f, link, pg_temp.h('own-F-5'), now() + interval '14 days', 'staff', clock_timestamp() from fx;
 
 -- ---------------------------------------------------------------- I1: a closed day sends the code the client asked for
 
@@ -113,7 +136,7 @@ insert into client_closed_days (client_id, starts_on, ends_on, label)
 select isnt(private.closed_until((select f from fx), now()), null, 'the client is closed today');
 select pg_temp.fresh_minute();
 set local role service_role;
-create temp table c1 as select pg_temp.code((select f from fx), 'own-F-3', '555555') as out;
+create temp table c1 as select pg_temp.code((select f from fx), 'own-F-5', '555555') as out;
 grant select on c1 to authenticated, service_role;
 reset role;
 select is((select (out ->> 'go') || ':' || (out ->> 'to') from c1), 'true:dee-f@example.test', 'on a closed day the code still goes (send anyway)');
@@ -132,11 +155,11 @@ select is((select email from signing_signers where request_id = (select id from 
 update contacts set email = 'dee.new@example.test' where client_id = (select f from fx);
 select pg_temp.fresh_minute();
 set local role service_role;
-create temp table c2 as select pg_temp.code((select f from fx), 'own-F-3', '666666') as out;
+create temp table c2 as select pg_temp.code((select f from fx), 'own-F-5', '666666') as out;
 grant select on c2 to authenticated, service_role;
 select is((select out ->> 'to' from c2), 'dee.new@example.test', 'the code goes to the contact''s address now');
-select is(pg_temp.try((select f from fx), 'own-F-3', '666666'), 'passed', 'the code passes');
-create temp table s1 as select pg_temp.sign((select f from fx), 'own-F-3', null, 'answers v1') as out;
+select is(pg_temp.try((select f from fx), 'own-F-5', '666666'), 'passed', 'the code passes');
+create temp table s1 as select pg_temp.sign((select f from fx), 'own-F-5', null, 'answers v1') as out;
 grant select on s1 to authenticated, service_role;
 reset role;
 select is((select (out ->> 'reused')::text from s1), 'true', 'the portal reuses staff''s request');
@@ -155,7 +178,7 @@ select is((select string_agg(action, ',') from audit_log where client_id = (sele
 set local role service_role;
 select is((pg_temp.state((select d from fx), 'own-D') - 'email' - 'salt'),
   '{"passed": false, "locked": false, "code_live": true, "demo": true, "tries_left": 5}'::jsonb, 'the page reads a live demo code');
-select is((pg_temp.state((select f from fx), 'own-F-3') ->> 'demo')::boolean, false, 'a real client''s live code is never a demo one');
+select is((pg_temp.state((select f from fx), 'own-F-5') ->> 'demo')::boolean, false, 'a real client''s live code is never a demo one');
 select is(pg_temp.try((select d from fx), 'own-D', '777777'), 'passed', 'the shown code passes');
 reset role;
 select is((select passed_demo::text || ':' || passed_email from private.link_identities where link_id = (select dlink from fx)), 'true:dee-d@example.test',
@@ -167,6 +190,12 @@ select cmp_ok(strpos((select prosrc from pg_proc where proname = 'signing_event_
   strpos((select prosrc from pg_proc where proname = 'signing_event_note'), 'signing_mutex_signer'), 'N4: the hour check comes before the request lock');
 select is((select prosrc ~ 'signing_mutex' or prosrc !~ 'for update skip locked' from pg_proc where proname = 'client_restore'), false,
   'client_restore takes no request lock and skips a signer row a step holds');
+select is((select string_agg(proname, ',' order by proname) from pg_proc
+           where proname in ('link_application_sign', 'link_fee_agreement_sign', 'link_application_text')
+             and strpos(prosrc, 'link_identity_passed') between 1 and strpos(prosrc, 'pg_advisory_xact_lock')),
+  'link_application_sign,link_application_text,link_fee_agreement_sign', 'P1: the three portal definers read the pass, without a lock, before any lock');
+select is((select strpos(prosrc, 'document_link:') between 1 and strpos(prosrc, 'for update') from pg_proc where proname = 'owner_link_ask'), true,
+  'owner_link_ask takes the link''s lock before the deal''s');
 select is((select string_agg(proname, ',' order by proname) from pg_proc
            where proname in ('link_application_sign', 'link_fee_agreement_sign', 'link_application_text')
              and strpos(prosrc, 'document_link:') between 1 and strpos(prosrc, 'signing_mutex')),
