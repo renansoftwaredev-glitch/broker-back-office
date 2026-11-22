@@ -37,7 +37,7 @@ import { loadResearchProgress } from "@/lib/grants/progress";
 import * as EXTRACT from "@/lib/grants/research/prompts/extract";
 import { normalizeText, split } from "@/lib/grants/research/split";
 import { citationHolds } from "@/lib/grants/research/verify-quotes";
-import { Fixture, localAdmin, type Member, ok, superuserExec } from "../db";
+import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "../db";
 import { type AnthropicMock, startAnthropicMock } from "../mocks/anthropic";
 
 const admin = localAdmin();
@@ -71,6 +71,7 @@ let clientId = 0;
 let grantId = 0;
 let owner: Member;
 let adminMember: Member;
+let sourceBefore: { approved_at: string | null; approved_by: string | null; automation: string | null } = { approved_at: null, approved_by: null, automation: null };
 const logged: string[] = [];
 const perJob: number[] = [];
 let hold = false; // batch 1's sections wait while true
@@ -182,6 +183,11 @@ beforeAll(async () => {
   vi.stubEnv("ANTHROPIC_BASE_URL", claude.url);
   vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-a-real-one");
   claude.reply = standard;
+  // the official_documents source is approved for this file and put back afterwards, so a fresh reset passes without an e2e run (GR029;
+  // the same pattern as extract-section.test.ts)
+  sourceBefore = (superuserQuery("select approved_at, approved_by, automation from public.grant_sources where key = 'official_documents'") as (typeof sourceBefore)[])[0]!;
+  superuserExec(`update public.grant_sources set approved_at = coalesce(approved_at, now()), approved_by = coalesce(approved_by, gen_random_uuid()), automation = 'allowed'
+                 where key = 'official_documents'`);
   // jobs another file left due would take the claims: set them aside (local database only)
   ok(await admin.from("grant_jobs").update({ status: "failed", last_error_code: "test_set_aside", locked_until: null }).in("status", ["queued", "running"]).select("id"), "set aside");
 
@@ -204,6 +210,9 @@ afterAll(async () => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   await claude?.close();
+  const sql = (v: string | null) => (v === null ? "null" : `'${v}'`);
+  superuserExec(`update public.grant_sources set approved_at = ${sql(sourceBefore.approved_at)}, approved_by = ${sql(sourceBefore.approved_by)},
+                 automation = ${sql(sourceBefore.automation)} where key = 'official_documents'`);
   if (clientId) {
     superuserExec(`delete from public.grant_research_cache where research_run_id in (select id from public.grant_research_runs where client_id = ${clientId})`);
     superuserExec(`delete from public.grant_jobs where client_id = ${clientId}`);
