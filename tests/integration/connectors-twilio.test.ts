@@ -259,6 +259,7 @@ test("attaching ticked numbers adds only those numbers to the client's service",
     ok: true,
     data: {
       service: { sid: own.sid, name: `Trifecta ${c}`, shared: false, oneAddress: null },
+      gone: [],
       numbers: [
         { provider_ref: one.sid, e164: "+13125550201", name: "+13125550201", state: "free", where: null, action: "use" },
         { provider_ref: two.sid, e164: "+13125550202", name: "+13125550202", state: "elsewhere", where: "texts go to old.example.test", action: "use" }, // its own SMS address

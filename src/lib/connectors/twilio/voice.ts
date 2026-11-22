@@ -21,7 +21,8 @@ export const voiceStepUrl = (step: VoiceStep) => appUrl(`/api/hooks/twilio/voice
 /** §9.1: the end of a screened team ring (backup mode): `after` then reads the call's answered mark, not DialCallStatus (C286). */
 export const screenedAfterUrl = () => appUrl("/api/hooks/twilio/voice/after?ring=screen");
 /** F2-O (EN963): the end of the first ring of a number given to a team member: answered ends there; else the number's own way. */
-export const memberAfterUrl = () => appUrl("/api/hooks/twilio/voice/after?ring=member");
+/** Fix round 1 (review I2): `screened` (backup mode) marks a ring whose cell had the screen, so only the call's answered mark ends it. */
+export const memberAfterUrl = (screened = false) => appUrl(`/api/hooks/twilio/voice/after?ring=member${screened ? "&screen=1" : ""}`);
 /** EN536 (I2, M5): the key window's and the screen's addresses carry what the caller (the notice) and the screened phone (the screen) were
  *  told about recording, signed like `gen`; the key step records only on its mark, and the screen says it only on its own, never on a
  *  fresh read of the settings. */
@@ -118,15 +119,20 @@ export function memberRingTwiml(
   n: { ring_seconds: number; record_calls: boolean; record_notice: string },
   member: { identity: string | null; cell: string | null; contactId: number | null },
   urls: Pick<VoiceUrls, "leg" | "recording">,
+  screened = false, // fix round 1 (review I2): backup mode: the cell gets the press-1 screen, as forward phones do, so its voicemail never takes the call
 ): string {
   const contact = member.contactId === null ? "" : `<Parameter name="contact" value="${member.contactId}"/>`;
   const nouns =
     (member.identity ? `<Client statusCallbackEvent="answered" statusCallback="${esc(urls.leg)}"><Identity>${esc(member.identity)}</Identity>${contact}</Client>` : "") +
-    (member.cell ? `<Number statusCallbackEvent="answered" statusCallback="${esc(urls.leg)}">${esc(member.cell)}</Number>` : "");
+    (!member.cell
+      ? ""
+      : screened
+        ? `<Number url="${esc(screenUrl(n.record_calls))}">${esc(member.cell)}</Number>`
+        : `<Number statusCallbackEvent="answered" statusCallback="${esc(urls.leg)}">${esc(member.cell)}</Number>`);
   const record = n.record_calls
     ? ` record="record-from-answer-dual" recordingStatusCallback="${esc(urls.recording)}" recordingStatusCallbackMethod="POST" recordingStatusCallbackEvent="completed"`
     : "";
-  return twiml(`${n.record_calls ? say(n.record_notice) : ""}<Dial timeout="${n.ring_seconds}" action="${esc(memberAfterUrl())}"${record}>${nouns}</Dial>`);
+  return twiml(`${n.record_calls ? say(n.record_notice) : ""}<Dial timeout="${n.ring_seconds}" action="${esc(memberAfterUrl(screened))}"${record}>${nouns}</Dial>`);
 }
 
 /** §9.1 (I8, EN310's pattern): what a forward phone hears when it answers a screened ring: who the call is for ("This call is recorded."

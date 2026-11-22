@@ -6875,6 +6875,9 @@ isOneToOne: false
 "signing_void":
 { Args: { "p_client_id": number,"p_reason": string,"p_request_id": number }; Returns: undefined
                            },
+"sms_number_member":
+{ Args: { "p_client_id": number,"p_e164": string }; Returns: string
+                           },
 "sms_opt_in":
 { Args: { "p_client_id": number,"p_phone": string }; Returns: boolean
                            },
@@ -6995,11 +6998,14 @@ isOneToOne: false
 "twilio_number_bought":
 { Args: { "p_actor": string,"p_client_id": number,"p_e164": string,"p_provider_ref": string }; Returns: number
                            },
+"twilio_number_move_checked":
+{ Args: { "p_client_id": number,"p_here": boolean,"p_provider_ref": string }; Returns: boolean
+                           },
 "twilio_number_move_drop":
 { Args: { "p_actor": string,"p_client_id": number,"p_provider_ref": string }; Returns: boolean
                            },
 "twilio_number_move_save":
-{ Args: { "p_actor": string,"p_added": boolean,"p_before": Json,"p_client_id": number,"p_e164": string,"p_provider_ref": string }; Returns: boolean
+{ Args: { "p_actor": string,"p_before": Json,"p_client_id": number,"p_e164": string,"p_provider_ref": string,"p_service_sid": string }; Returns: boolean
                            },
 "twilio_number_moves_of":
 { Args: { "p_client_id": number }; Returns: Json

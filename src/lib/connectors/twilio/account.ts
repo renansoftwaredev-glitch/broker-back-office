@@ -7,6 +7,8 @@ import { DbError, ProviderError } from "@/lib/automation/errors";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { pollA2p, pollSharedA2p } from "./a2p";
 import { asHold, type TwilioAuth, twilioCall, twilioCredentials } from "./client";
+import { inboundUrl } from "./inbound";
+import { readNumber } from "./numbers";
 import { applyTwilioStatus } from "./sms";
 
 export type TwilioAccount = { status: string; type: string };
@@ -58,6 +60,36 @@ async function recheckStuck(db: ScopedDb, auth: TwilioAuth, now: number, deadlin
   }
 }
 
+// F2-O fix round 1 (review m7e): each number moved here from a shared service and still the client's points its texts here (GoHighLevel
+// may point it back when its own phone settings are saved); the reading is marked (twilio_number_move_checked) and private.health_check
+// names a number found pointed elsewhere on Health, until a later reading finds it here or it is moved back. One read per number; a number
+// gone from the account, or a read that fails, is skipped (logged by code).
+async function checkMoved(db: ScopedDb, auth: TwilioAuth, deadline: number): Promise<void> {
+  const [moves, recorded] = await Promise.all([db.rpc("twilio_number_moves_of", {}), db.select("phone_numbers", "provider_ref").eq("provider", "twilio")]);
+  if (moves.error || recorded.error) throw new ProviderError(`DB_${(moves.error ?? recorded.error)!.code ?? "unknown"}`.slice(0, 64), null, false, null);
+  const mine = new Set(((recorded.data ?? []) as { provider_ref: string }[]).map((n) => n.provider_ref));
+  let inbound: string;
+  try {
+    inbound = inboundUrl();
+  } catch {
+    return; // no app address to compare with
+  }
+  for (const move of (Array.isArray(moves.data) ? moves.data : []) as { provider_ref: string }[]) {
+    if (!mine.has(move.provider_ref) || Date.now() >= deadline - 1_000) continue;
+    try {
+      const n = await readNumber(auth, move.provider_ref);
+      const checked = await db.rpc("twilio_number_move_checked", { p_provider_ref: move.provider_ref, p_here: n.sms_url === inbound && !n.sms_application_sid });
+      if (checked.error) throw new DbError("mark the moved number", checked.error.code);
+    } catch (error) {
+      const held = asHold(error);
+      if (held instanceof ProviderError && held.code === "TWILIO_ACCOUNT_INACTIVE") throw held;
+      if (!(error instanceof ProviderError && error.status === 404)) {
+        console.error("twilio: a moved number was not checked", { code: error instanceof ProviderError ? error.code : error instanceof DbError ? `DB_${error.code ?? "unknown"}` : "UNEXPECTED" });
+      }
+    }
+  }
+}
+
 // The daily check (everyMs 24 h): an account Twilio stopped marks the connection invalid with TWILIO_ACCOUNT_INACTIVE (auth, so run.ts
 // marks it and the card says what to fix). Then the A2P registration's status is read (Task 29: one poll per provider, so the A2P read
 // rides on this one). Polls skip Deleted clients and demo agencies, and engine_claim_polls claims connected rows only,
@@ -77,6 +109,7 @@ export const twilioAccountPoll: PollSpec = {
     // F2-O (EN964): a shared registered service's status is its campaign's; the client's own registration steps are for its own service
     if (shared && serviceSid) await pollSharedA2p(db, auth, serviceSid, deadline);
     else await pollA2p(db, auth, serviceSid, deadline);
+    await checkMoved(db, auth, deadline);
     return { cursor: null };
   },
 };

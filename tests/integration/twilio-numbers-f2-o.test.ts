@@ -189,6 +189,7 @@ test("the account's numbers say where each one is used, and a free number is use
     ok: true,
     data: {
       service: { sid: ours.sid, name: `Trifecta ${c}`, shared: false, oneAddress: null },
+      gone: [],
       numbers: [
         { provider_ref: free.sid, e164: "+13125550201", name: "+13125550201", state: "free", where: null, action: "use" },
         { provider_ref: ownAddress.sid, e164: "+13125550202", name: "+13125550202", state: "elsewhere", where: "texts go to old.example.test", action: "use" },
@@ -367,6 +368,7 @@ test("an existing registered service is chosen without changing it, and its A2P 
     ok: true,
     data: {
       service: { sid: g.service.sid, name: "GoHighLevel", shared: true, oneAddress: null },
+      gone: [],
       numbers: [
         { provider_ref: g.one.sid, e164: "+13125550301", name: "Main line", state: "elsewhere", where: "texts and calls go to ghl.example.test", action: "move" },
         { provider_ref: g.two.sid, e164: "+13125550302", name: "+13125550302", state: "elsewhere", where: "texts and calls go to ghl.example.test", action: "move" },

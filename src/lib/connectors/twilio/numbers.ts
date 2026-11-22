@@ -82,25 +82,40 @@ export const hostOf = (url: string | null | undefined): string | null => (url &&
  * The account's numbers (F2-O, EN963): in use here (recorded for the client; on the CRM's own service, on it), used elsewhere and where
  * (another service, its own SMS address, a Twilio app; on a shared service, the other app's), or free; and what one press does: use it
  * (the CRM's own service), move it here (a shared service, EN964), or move it back (one the CRM moved). A number on another service has
- * no press: that service is chosen instead.
+ * no press: that service is chosen instead. Fix round 1: any number with a stored move offers Move back, whatever its state (a half-done
+ * move, a put-back that failed at Disconnect: I3); Move here waits while the shared service keeps every text at one address (m4); where its
+ * calls go is said too (m6: a move takes them).
  */
-export async function listNumbers(auth: TwilioAuth, serviceSid: string | null, mode: { shared: boolean; recorded: Set<string>; moved: Set<string> }): Promise<TwilioNumber[]> {
+export async function listNumbers(
+  auth: TwilioAuth,
+  serviceSid: string | null,
+  mode: { shared: boolean; recorded: Set<string>; moved: Set<string>; oneAddress: boolean },
+): Promise<TwilioNumber[]> {
   const [{ incoming_phone_numbers: numbers = [] }, members] = await Promise.all([
     twilioCall<{ incoming_phone_numbers?: Incoming[] }>(auth, "api", `/2010-04-01/Accounts/${auth.accountSid}/IncomingPhoneNumbers.json`, { query: PAGE }),
     serviceMembers(auth),
   ]);
+  const said = (n: Incoming, smsToo: boolean): string | null => {
+    const [sms, voice] = [hostOf(n.sms_url), hostOf(n.voice_url)];
+    const texts = !smsToo ? null : n.sms_application_sid ? "a Twilio app" : (sms ?? (n.sms_url ? "another address" : null));
+    const calls = n.voice_application_sid ? "a Twilio app" : (voice ?? (n.voice_url ? "another address" : null));
+    if (texts && texts === calls) return `texts and calls go to ${texts}`;
+    return [texts && `texts go to ${texts}`, calls && `calls go to ${calls}`].filter(Boolean).join("; ") || null;
+  };
   return numbers.map((n): TwilioNumber => {
     const one = { provider_ref: n.sid, e164: n.phone_number, name: n.friendly_name || n.phone_number };
     const on = members.get(n.sid);
     const onOurs = on?.sid === serviceSid;
-    const host = hostOf(n.sms_url);
-    const own = n.sms_application_sid ? "texts go to a Twilio app" : host ? `texts go to ${host}` : n.sms_url ? "texts go to another address" : null;
-    const press = mode.shared ? "move" : "use";
-    if (mode.recorded.has(n.sid) || (onOurs && !mode.shared)) return { ...one, state: "ours", where: null, action: mode.moved.has(n.sid) ? "back" : null };
-    if (on && !onOurs) return { ...one, state: "elsewhere", where: `on the Messaging Service ${on.name}`, action: null };
-    if (on) return { ...one, state: "elsewhere", where: own ?? `on the Messaging Service ${on.name}`, action: "move" };
-    if (own) return { ...one, state: "elsewhere", where: own, action: press };
-    return { ...one, state: "free", where: null, action: press };
+    const own = said(n, true);
+    const press = mode.shared ? (mode.oneAddress ? null : "move") : "use";
+    const shown = ((): TwilioNumber => {
+      if (mode.recorded.has(n.sid) || (onOurs && !mode.shared)) return { ...one, state: "ours", where: null, action: null };
+      if (on && !onOurs) return { ...one, state: "elsewhere", where: `on the Messaging Service ${on.name}`, action: null };
+      if (on) return { ...one, state: "elsewhere", where: own ?? `on the Messaging Service ${on.name}`, action: press };
+      if (n.sms_url || n.sms_application_sid) return { ...one, state: "elsewhere", where: own, action: press };
+      return { ...one, state: "free", where: said(n, false), action: press };
+    })();
+    return mode.moved.has(n.sid) ? { ...shown, action: "back" } : shown;
   });
 }
 
@@ -123,8 +138,13 @@ const NUMBER_FIELDS = {
 export type NumberSettings = Record<(typeof NUMBER_FIELDS)[keyof typeof NUMBER_FIELDS], string>;
 export const numberSettings = (n: Incoming): NumberSettings =>
   Object.fromEntries(Object.values(NUMBER_FIELDS).map((key) => [key, typeof n[key] === "string" ? n[key] : ""])) as NumberSettings;
+// an empty method is left out (review m7d: Twilio always gives one; an empty one sent could be refused), every address and app is sent
 export const settingsForm = (b: Partial<NumberSettings>): Record<string, string> =>
-  Object.fromEntries(Object.entries(NUMBER_FIELDS).map(([param, key]) => [param, typeof b[key] === "string" ? b[key] : ""]));
+  Object.fromEntries(
+    Object.entries(NUMBER_FIELDS)
+      .map(([param, key]) => [param, typeof b[key] === "string" ? b[key] : ""] as const)
+      .filter(([param, value]) => value !== "" || !param.endsWith("Method")),
+  );
 
 /** Sets the number's own settings: the fields given; the others are kept. */
 export const pointNumber = (auth: TwilioAuth, sid: string, form: Record<string, string>) =>
@@ -145,13 +165,14 @@ export const readNumber = (auth: TwilioAuth, sid: string) =>
 
 const twilioCode = (error: unknown, code: number) => error instanceof ProviderError && error.code === `TWILIO_${code}`;
 
-/** Adds a number to the client's service: "attached", or "elsewhere" when another service holds it (21712; 21710 is already ours). */
-export async function attachNumber(auth: TwilioAuth, serviceSid: string, numberSid: string): Promise<"attached" | "elsewhere"> {
+/** Adds a number to the client's service: "attached"; "already" when it is on that service (21710; on a shared one it may be the other
+ *  app's, so the CRM did not add it: review m3); "elsewhere" when another service holds it (21712). */
+export async function attachNumber(auth: TwilioAuth, serviceSid: string, numberSid: string): Promise<"attached" | "already" | "elsewhere"> {
   try {
     await twilioCall(auth, "messaging", `/v1/Services/${serviceSid}/PhoneNumbers`, { method: "POST", form: { PhoneNumberSid: numberSid } });
     return "attached";
   } catch (error) {
-    if (twilioCode(error, 21710)) return "attached";
+    if (twilioCode(error, 21710)) return "already";
     if (twilioCode(error, 21712)) return "elsewhere";
     throw error;
   }

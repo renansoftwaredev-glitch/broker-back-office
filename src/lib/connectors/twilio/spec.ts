@@ -60,11 +60,15 @@ export const numberWords = (n: Pick<TwilioNumber, "state" | "where">) => (n.wher
 
 // F2-O (EN964): a number moved from a shared Messaging Service's other app (GoHighLevel) keeps what it had, to be put back
 export const MOVE_WARNING = "Moving a number points its texts and calls here. Move back puts back exactly what it had before.";
-// A shared service set to send every text to one address (not deferring to each number's own): said plainly, never changed by the CRM
+// A shared service set to send every text to one address (not deferring to each number's own), or with no address to drop them (Twilio's
+// "Drop the message"): said plainly, never changed by the CRM; Move here waits until it defers (fix round 1, review m4, m6)
 export const oneAddressWords = (name: string, host: string | null) =>
-  `${name} sends every text it gets to ${host ?? "one place"}, so texts to numbers you move here go there too. To get them here, open ` +
-  `Messaging, then Services, then ${name}, then Integration in your Twilio Console, and under Incoming Messages choose "Defer to sender's ` +
-  `webhook". Numbers without their own messaging address then stop getting texts there, so check those first.`;
+  (host
+    ? `${name} sends every text it gets to ${host}, so texts to numbers you move here would go there too.`
+    : `${name} drops every text it gets, so texts to numbers you move here would be lost.`) +
+  ` To get them here, open Messaging, then Services, then ${name}, then Integration in your Twilio Console, and under Incoming Messages ` +
+  `choose "Defer to sender's webhook". Numbers without their own messaging address then stop getting texts there, so check those first. ` +
+  `Move here is off until then.`;
 // A service's A2P campaign, as Twilio reads it, in the list of services
 export const CAMPAIGN_WORDS: Record<A2pStatus, string> = {
   approved: "A2P approved",

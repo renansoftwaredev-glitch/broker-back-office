@@ -186,6 +186,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
     const screened = step === "after" && address.get("ring") === "screen";
     // F2-O (EN963): the end of a member's own first ring (signed over its address too)
     const memberEnd = step === "after" && address.get("ring") === "member";
+    const memberScreened = memberEnd && address.get("screen") === "1"; // fix round 1 (review I2): its cell had the screen
     const gen = step === "relay" ? (address.get("gen") ?? "") : null;
     // EN536 (I2, M5): what the notice (key) or the ring (screen) said about recording, 0 or 1, in the signed address
     const rec = step === "key" || step === "screen" ? (address.get("rec") ?? "") : null;
@@ -267,7 +268,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
         : screened
           ? screenedAfterUrl()
           : memberEnd
-            ? memberAfterUrl()
+            ? memberAfterUrl(memberScreened)
             : gen !== null
               ? relayUrl(Number(gen))
               : rec !== null
@@ -406,7 +407,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
           // F2-O (EN963): a number given to a team member rings them first, alone; the receptionist at once (always, or closed) stays first
           if (first !== "receptionist") {
             const member = await memberOf(number.id, contact?.id ?? null);
-            if (member) return xml(memberRingTwiml(number, member, voiceUrls()));
+            if (member) return xml(memberRingTwiml(number, member, voiceUrls(), first === "screen"));
           }
           return numberAnswer(number, first, callId, contact?.id ?? null, from);
         }
@@ -414,14 +415,16 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
           if (memberEnd) {
             // F2-O (EN963): the member's own ring ended. Answered: the call is theirs and ends there; else the number's own way, as `in`
             // gives it; a caller already gone gets nothing more (the status step records the missed call)
-            if (params.DialCallStatus === "completed") {
-              await record({ answered: true });
+            // fix round 1 (review I2): a screened ring (backup) ends only on the call's answered mark (the screen's press of 1, or a
+            // browser's answer): the member's cell voicemail completes the Dial too, and must not take the call from the team and the receptionist
+            const row = await callOf();
+            if (memberScreened ? row?.answered === true : params.DialCallStatus === "completed") {
+              if (!memberScreened) await record({ answered: true });
               return xml(HANG_UP);
             }
             if (!number || ENDED.has(params.CallStatus ?? "")) return xml(HANG_UP);
             const from = callerOf(params.From);
             const first = await firstOf(number, from);
-            const row = await callOf();
             return numberAnswer(number, first === "blocked" ? "today" : first, row?.id ?? null, row?.contact_id ?? null, from, true);
           }
           if (screened) {

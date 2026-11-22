@@ -84,8 +84,9 @@ select ok((select h.words from health_problems h where h.key like 'twilio_number
 select ok(twilio_number_move_checked((select a from fx), 'PN' || repeat('a', 32), true), 'the next check finds it pointed here again');
 select private.health_check();
 select is((select count(*)::int from health_problems h where h.key like 'twilio_number_repointed:%' and h.resolved_at is null), 0, 'and Health clears it');
-select ok(twilio_number_move_drop((select a from fx), 'PN' || repeat('a', 32), (select m from fx))
-          and (select count(*) = 1 from audit_log l where l.action = 'messaging.number_moved_back' and l.object_type = 'twilio_number'), 'moving back is audited the same way');
+select twilio_number_move_drop((select a from fx), 'PN' || repeat('a', 32), (select m from fx));
+select is((select count(*)::int from audit_log l where l.action = 'messaging.number_moved_back' and l.object_type = 'twilio_number' and l.object_id = 'PN' || repeat('a', 32)), 1,
+  'moving back is audited the same way (a statement of its own: the drop''s audit row is not seen inside its own statement)');
 
 -- ---------------------------------------------------------------- m1: Disconnect forgets the shared service
 

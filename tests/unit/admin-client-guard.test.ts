@@ -357,6 +357,7 @@ const ENGINE_DIRECT_CALLS = [
   "src/app/api/hooks/stripe/platform/[hookKey]/route.ts: rpc stripe_event_done",
   "src/app/api/hooks/stripe/platform/[hookKey]/route.ts: rpc stripe_event_seen",
   "src/app/api/hooks/twilio/inbound/route.ts: from messaging_settings", // the client that owns the Messaging Service (Task 28)
+  "src/app/api/hooks/twilio/inbound/route.ts: from phone_numbers", // F2-O fix round 1 (m7a): a text naming no service: the client of the one number it was sent to
   "src/app/api/hooks/twilio/status/route.ts: from messages", // the message's client, by our own message id (Task 27)
   "src/app/api/hooks/twilio/transcript/route.ts: from call_transcripts", // the transcript by Twilio's GT id, its call and its client's account (Task R4b-3)
   "src/app/api/hooks/twilio/voice/[step]/route.ts: from calls", // the client of the call a recording or a forward leg is for (Task 83, C1)

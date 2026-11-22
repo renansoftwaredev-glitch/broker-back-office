@@ -22,6 +22,8 @@ export const maxDuration = 20;
 
 const MAX_BODY = 65_536; // [A] carry 4: an inbound text is a few kilobytes at most (Body up to 1600 characters)
 const SERVICE = /^MG[0-9a-f]{32}$/;
+const ACCOUNT = /^AC[0-9a-f]{32}$/;
+const E164 = /^\+[1-9][0-9]{1,14}$/;
 const twiml = () => new Response("<Response/>", { status: 200, headers: { "Content-Type": "text/xml", "Cache-Control": "no-store" } });
 const refused = () => new Response(null, { status: 403, headers: { "Cache-Control": "no-store" } });
 const failure = (status: number) => (status === 200 ? twiml() : new Response(null, { status, headers: { "Cache-Control": "no-store" } }));
@@ -32,16 +34,35 @@ async function receive(request: Request) {
     const raw = await readCapped(request);
     if (raw === null) return twiml();
     const params = Object.fromEntries(new URLSearchParams(raw));
-    if (!SERVICE.test(params.MessagingServiceSid ?? "")) return twiml();
+    const byService = SERVICE.test(params.MessagingServiceSid ?? "");
+    // F2-O fix round 1 (review m7a): a text that names no Messaging Service (a number on a shared service that defers to its own address may
+    // come without one) is found by the number it was sent to instead, then checked exactly as below; anything else is someone else's
+    if (!byService && !(ACCOUNT.test(params.AccountSid ?? "") && E164.test(params.To ?? ""))) return twiml();
 
     const admin = createAdminSupabase();
-    // the one cross-client lookup (ruling 53): the client that owns the Messaging Service; everything after it is that client's only
-    const { data: found, error } = await admin
-      .from("messaging_settings")
-      .select("client_id, twilio_account_sid, clients(name, deleted_at)")
-      .eq("messaging_service_sid", params.MessagingServiceSid!)
-      .maybeSingle();
-    if (error) throw new DbError("find the client", error.code);
+    // the one cross-client lookup (ruling 53): the client that owns the Messaging Service (else the one twilio number with that To);
+    // everything after it is that client's only
+    const found = await (async (): Promise<{ client_id: number; twilio_account_sid: string | null; clients: { name: string; deleted_at: string | null } | null } | null> => {
+      if (byService) {
+        const { data, error } = await admin
+          .from("messaging_settings")
+          .select("client_id, twilio_account_sid, clients(name, deleted_at)")
+          .eq("messaging_service_sid", params.MessagingServiceSid!)
+          .maybeSingle();
+        if (error) throw new DbError("find the client", error.code);
+        return data;
+      }
+      const { data, error } = await admin
+        .from("phone_numbers")
+        .select("client_id, clients(name, deleted_at, messaging_settings(twilio_account_sid))")
+        .eq("provider", "twilio")
+        .eq("e164", params.To!)
+        .limit(2);
+      if (error) throw new DbError("find the client", error.code);
+      const row = data?.length === 1 ? data[0]! : null;
+      const client = row?.clients as { name: string; deleted_at: string | null; messaging_settings: { twilio_account_sid: string | null } | null } | null;
+      return row && { client_id: row.client_id, twilio_account_sid: client?.messaging_settings?.twilio_account_sid ?? null, clients: client && { name: client.name, deleted_at: client.deleted_at } };
+    })();
     if (!found?.clients || !found.twilio_account_sid) return twiml(); // no client, or no Twilio account (Task 92: one answer)
     clientId = found.client_id;
     const deleted = found.clients.deleted_at != null;

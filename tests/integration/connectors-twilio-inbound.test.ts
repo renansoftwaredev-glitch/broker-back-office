@@ -366,7 +366,9 @@ test("a text signed with another client's token is refused", async () => {
 test("a text for a Messaging Service no client owns is ignored", async () => {
   const c = await textingClient("Inbound not ours");
   await expectTwiml(inbound(c, "STOP", { extra: { MessagingServiceSid: `MG${"0".repeat(32)}` } }));
-  await expectTwiml(inbound(c, "STOP", { drop: ["MessagingServiceSid"] }));
+  // F2-O fix round 1 (review m7a): a text naming no service is found by the number it was sent to (twilio-numbers-f2-o.test.ts); one
+  // to a number no client holds is someone else's
+  await expectTwiml(inbound(c, "STOP", { drop: ["MessagingServiceSid"], extra: { To: "+13125550399" } }));
   // a body larger than any text Twilio sends is not read
   await expectTwiml(inbound(c, "x".repeat(70_000)));
   expect(await messages(c.clientId)).toEqual([]);

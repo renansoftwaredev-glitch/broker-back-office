@@ -104,6 +104,26 @@ export function TwilioAccountNumbers({ clientId }: { clientId: number }) {
               ))}
             </ul>
           )}
+          {/* fix round 1 (review I3): a stored move whose number is no longer in this account (released, or another account's) */}
+          {view.gone.length > 0 && (
+            <ul aria-label="Moved here before, no longer in this Twilio account" className="flex flex-col gap-2">
+              {view.gone.map((m) => (
+                <li key={m.provider_ref} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm">
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{m.e164}: moved here before, no longer in this Twilio account</span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => void act(() => moveTwilioNumberBack({ client_id: clientId, provider_ref: m.provider_ref }), (d) => `Cleared: ${d.e164}.`)}
+                  >
+                    Clear
+                    <span className="sr-only"> {m.e164}</span>
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
           {view.numbers.some((n) => n.action === "use") && <p className="meta max-w-prose">{NUMBER_WARNING}</p>}
           {view.numbers.some((n) => n.action === "move" || n.action === "back") && <p className="meta max-w-prose">{MOVE_WARNING}</p>}
           {services === null ? (

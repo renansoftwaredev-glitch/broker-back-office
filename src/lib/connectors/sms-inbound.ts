@@ -176,7 +176,8 @@ export async function handleInboundSms(db: ScopedDb, input: InboundText, client:
       const age = Date.now() - Date.parse(input.receivedAt);
       if (!(age <= CONFIRM_WITHIN_MS)) console.error("opt-out confirmation not sent", { code: "CONFIRM_TOO_LATE", clientId: client.id });
       else {
-        await confirm(db, client, contactId, phone, kind).catch((error: unknown) =>
+        // fix round 1 (review I1): answered from the number the contact texted
+        await confirm(db, client, contactId, phone, kind, input.to && E164.test(input.to) ? input.to : null).catch((error: unknown) =>
           console.error("opt-out confirmation not sent", { code: codeOf(error), clientId: client.id }),
         );
       }
@@ -218,12 +219,13 @@ export async function handleInboundSms(db: ScopedDb, input: InboundText, client:
   return "reply";
 }
 
-// F2-O (EN963): the team member the number is given to gets the conversation when nobody owns it yet (owner_guard checks they still reach
-// the client), and an alert in the app with a link to it, once per text (notification_add counts the same words within 10 minutes once).
+// F2-O (EN963): the team member the number is given to gets the conversation when nobody owns it yet, and an alert in the app with a link to
+// it, once per text (notification_add counts the same words within 10 minutes once). Fix round 1 (review m2): only a member who still
+// reaches the client (sms_number_member), so a number whose member left while its client was in Deleted tells nobody.
 async function toMember(db: ScopedDb, clientId: number, contactId: number, to: string, providerId: string) {
-  const number = await db.select("phone_numbers", "member_user_id").eq("provider", "twilio").eq("e164", to).not("member_user_id", "is", null).limit(1);
-  if (number.error) throw new DbError("read the number's member", number.error.code);
-  const member = (number.data as { member_user_id: string }[] | null)?.[0]?.member_user_id;
+  const found = await db.rpc("sms_number_member", { p_e164: to });
+  if (found.error) throw new DbError("read the number's member", found.error.code);
+  const member = found.data as string | null;
   if (!member) return;
   const owned = await db.update("contacts", { owner_user_id: member }).eq("id", contactId).is("owner_user_id", null);
   if (owned.error) throw new DbError("give the conversation to the number's member", owned.error.code);
@@ -299,7 +301,7 @@ export async function contactFor(db: ScopedDb, phone: string, source = "Text mes
 // on (the number is suppressed now). A keyword gets one only when the client turned stop_confirmation on (EN119). Stored like any text,
 // so the status callback tracks it. Its caller logs a failure by code and goes on: the opt-out is already recorded.
 // ponytail: sent inside the request (Twilio waits up to 15 s, row 25); move it after the answer if sends get slow.
-async function confirm(db: ScopedDb, client: { id: number; name: string }, contactId: number | null, to: string, kind: "opt_out_keyword" | "opt_out_phrase") {
+async function confirm(db: ScopedDb, client: { id: number; name: string }, contactId: number | null, to: string, kind: "opt_out_keyword" | "opt_out_phrase", from: string | null) {
   const read = await db.select("messaging_settings", "sms_provider, stop_confirmation").maybeSingle();
   if (read.error) throw new DbError("read the sending rules", read.error.code);
   const settings = read.data as { sms_provider: string; stop_confirmation: boolean } | null;
@@ -308,14 +310,14 @@ async function confirm(db: ScopedDb, client: { id: number; name: string }, conta
   if (!sender) return;
   const body = optOutConfirmation(client.name);
   const row = await db
-    .insert("messages", { contact_id: contactId, channel: "sms", direction: "out", purpose: "transactional", status: "sending", provider: settings?.sms_provider ?? "twilio", body })
+    .insert("messages", { contact_id: contactId, channel: "sms", direction: "out", purpose: "transactional", status: "sending", provider: settings?.sms_provider ?? "twilio", body, client_number: from })
     .select("id")
     .single();
   if (row.error) throw new DbError("store the confirmation", row.error.code);
   const messageId = (row.data as { id: number }).id;
   let providerId: string;
   try {
-    ({ providerId } = await sender.send({ clientId: client.id, to, body, messageId }));
+    ({ providerId } = await sender.send({ clientId: client.id, to, body, messageId, ...(from && { from }) }));
   } catch (error) {
     // ponytail: any send failure is recorded as failed, a lost answer too (it may have gone); the status callback corrects a sent one
     const failed = await db.update("messages", { status: "failed", error_code: codeOf(error).slice(0, 64) }).eq("id", messageId);

@@ -258,7 +258,7 @@ function GiveForm({ number, team, onDone }: { number: PhoneNumberRow; team: Team
       className="flex flex-wrap items-end gap-2 px-5 pb-4 pl-[4.5rem] max-md:px-4"
     >
       <div className="w-full max-w-80">
-        <SelectField label="Given to" id={id} defaultValue={number.member_user_id ?? ""} hint="Their calls and texts go out from it, and calls and texts to it reach them." error={fieldErrors.userId}>
+        <SelectField label="Given to" id={id} defaultValue={number.member_user_id ?? ""} hint="Their calls and the texts they type go out from it first. Calls to it ring them first, and texts to it reach them." error={fieldErrors.userId}>
           <option value="">Shared (no one)</option>
           {team.map((m) => (
             <option key={m.userId} value={m.userId}>
