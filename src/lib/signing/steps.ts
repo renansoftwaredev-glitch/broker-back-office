@@ -102,6 +102,12 @@ function seen(rows: EventRow[]): "opened" | "shown" | null {
 }
 
 const failure = (what: string, code: string | undefined) => Object.assign(new Error(`Could not ${what}`), { code });
+// Task ES-2a (item 9): storing a file refuses (SG005) once a void, a decline or Send again won the race; the signer gets those words, not Try again
+const refusal = (caught: unknown): StepRefusal => {
+  const code = signerCode(caught as { code?: string });
+  if (!code) throw caught;
+  return { error: code, status: 409 };
+};
 
 // fix round 1 (M1): the initials the signed copy shows, by code points (EN155 N2)
 const initialsFor = (name: string) => initialsOf(name) || Array.from(name).slice(0, 1).join("");
@@ -241,7 +247,12 @@ export async function signStep(
   // fix round 1 (M1): the initials and the date the signed copy shows, made once here and stored as they are
   const initials = initialsFor(name);
   const dateSigned = dateSignedText(signedAt, link.timeZone);
-  const drawing = png ? await storeSignature(db, admin, link, png) : undefined;
+  let drawing: number | undefined;
+  try {
+    drawing = png ? await storeSignature(db, admin, link, png) : undefined;
+  } catch (caught) {
+    return refusal(caught);
+  }
   const complete = (extra: { p_signed_document_id?: number; p_signed_sha256?: string; p_next_token_hash?: string }) =>
     db.rpc("signing_complete", {
       p_signer_id: link.signerId,
@@ -295,7 +306,7 @@ export async function signStep(
     await removeSigned(db, admin, drawing);
     // fix round 1 (M8): a field on a page the document does not have is never left out of the copy; the signing waits for a new link
     if (caught instanceof Error && caught.message === "FIELD_PAGE") return { error: "FIELDS", status: 409 };
-    throw caught;
+    return refusal(caught);
   }
   const { error: completeError } = await complete({ p_signed_document_id: stored.id, p_signed_sha256: bytea(stored.sha256) });
   if (completeError) {
