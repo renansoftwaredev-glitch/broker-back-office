@@ -5,13 +5,14 @@
 // T34-a), and sit in ctx.earlier for the model's to build on. Pure.
 import { STATES } from "@/lib/funding/rules";
 import type { Assessment } from "@/lib/grants/assess";
-import { PATTERN_MIN_AWARDS } from "@/lib/grants/awards/patterns";
-import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
+import { PATTERN_MIN_AWARDS, type PatternNumbers, patternValue } from "@/lib/grants/awards/patterns";
+import { GRANT_DOC_KINDS, type GrantDocKind } from "@/lib/grants/documents";
 import { datesIn, holdsId, MONTH, MONTHS as MONTH_KEYS, withoutDates } from "@/lib/grants/extract/quote-check";
-import { FACT_CATALOGUE } from "@/lib/grants/facts";
+import { FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
 import {
   bannedWords, hasNumberOrNumberWord, numbersOf, numberWordsOf, PREFERENCE_WORDS, REF_KINDS, type BriefSectionKey, type ClaimType, type RefKind,
 } from "./claims";
+import { canonicalJson } from "./cache-key";
 import { cleanQuote } from "./quote-rule";
 import { verifyQuotes } from "./verify-quotes";
 
@@ -27,7 +28,10 @@ export type BriefContext = {
   /** usable facts only (usableFacts: confirmed, unexpired, not replaced by an edit, evidence not gone) */
   facts: ReadonlyMap<number, { key: string | null; text: string }>;
   unconfirmedKeys: ReadonlySet<string>;
+  /** the keys of the usable facts, which follow knownFacts (Task 42c, ruling T42b-c): a key whose newest confirmed fact lost its document is none */
   usableKeys: ReadonlySet<string>;
+  /** Task 42c (Gate 3C M-4, eval gap 7): the document kinds the workspace holds in hand (documentInHand: stored, and read or reviewer comments) */
+  heldDocKinds: ReadonlySet<string>;
   /** the findings of the application's current check (latest_check_id) only, each with its outcome (carry 3) */
   findings: ReadonlyMap<number, { text: string; outcome: "met" | "not_met" | "unknown" }>;
   /** rules approved for the grant as it is now */
@@ -36,6 +40,8 @@ export type BriefContext = {
   profileItems: ReadonlyMap<number, { claim_type: ClaimType; text: string; quote: string | null }>;
   /** the award records linked to the grant */
   awards: ReadonlyMap<number, { text: string }>;
+  /** Task 42c (Gate 3C M-1, M-2): what grant_award_pattern_numbers gives over every award record linked to the grant; null when not read */
+  awardNumbers: PatternNumbers | null;
   /**
    * sections with stored text of the versions the approved research read, with their item's licence as grant_claim_valid reads it
    * (fix round 1, I-3): quoteAllowed is grant_knowledge_allows(item, 'quote'); maxQuoteWords is coalesce(max_quote_words, 0) for a
@@ -53,6 +59,12 @@ const KINDS: ReadonlySet<string> = new Set(REF_KINDS);
 const FACT_KEYS: ReadonlySet<string> = new Set(Object.keys(FACT_CATALOGUE));
 const DOC_KINDS: ReadonlySet<string> = new Set(GRANT_DOC_KINDS);
 const PREFERENCE = new RegExp(`\\b(?:${PREFERENCE_WORDS.join("|")})\\b`, "i");
+// Task 42c (Gate 3C M-4, eval gap 7): a registration is evidence a confirmed fact shows (E9's need rule: "a registration or a document"); a
+// document of any other kind is in hand only as the document itself
+const SHOWN_BY_FACT: Partial<Record<GrantDocKind, FactKey>> = { registration: "registrations" };
+// a need in words that is exactly a fact's name ("Amount wanted"), as the engine writes a missing fact (keyOfLabel in brief.ts)
+const KEY_OF_NAME = new Map(Object.entries(FACT_CATALOGUE).map(([key, spec]) => [spec.label.toLowerCase(), key]));
+const keyNamed = (words: string) => KEY_OF_NAME.get(words.trim().replace(/\.$/, "").toLowerCase()) ?? null;
 
 /** A resolved reference: its kind, its label when it is a claim or a statement, its texts, and a section's quote or a finding's outcome. */
 type Cited = { kind: RefKind; claim_type: ClaimType | null; texts: string[]; quoted: boolean; outcome: string | null };
@@ -167,10 +179,18 @@ function fault(c: ProposedClaim, ctx: BriefContext, claims: ReadonlyMap<string, 
       if (c.origin !== "code") return "pattern_not_by_code";
       const computed = c.computed;
       if (typeof computed !== "object" || computed === null || Array.isArray(computed)) return "pattern_not_computed";
-      const awards = c.refs.filter((r) => r.kind === "award").map((r) => r.id);
-      const overAwards = awards.length >= PATTERN_MIN_AWARDS && new Set(awards).size === awards.length && (computed as { m?: unknown }).m === awards.length;
+      // Task 42c (Gate 3C M-1 and M-2, eval gaps 1 and 4; ruling G3C-d), as grant_claim_valid: every award record linked to the grant, each once
+      // (never a selection, as grant_profile_save holds the research's), and the value SQL computes over them for its kind and filters
+      const awards = new Set(c.refs.filter((r) => r.kind === "award").map((r) => r.id));
+      const linked = ctx.awardNumbers;
+      const v = computed as { pattern_kind?: unknown; query?: { filters?: unknown } };
+      const filters = v.query?.filters;
+      const overLinked = linked !== null && awards.size >= PATTERN_MIN_AWARDS && awards.size === c.refs.filter((r) => r.kind === "award").length
+        && awards.size === linked.award_ids.length && linked.award_ids.every((id) => awards.has(id))
+        && typeof v.pattern_kind === "string" && typeof filters === "object" && filters !== null && !Array.isArray(filters)
+        && canonicalJson(computed) === canonicalJson(patternValue(linked, v.pattern_kind, filters as Record<string, string>));
       // shortcut: a pattern from the research is taken on its label; grant_claim_valid also compares its m, n and numbers, which ctx does not carry
-      return overAwards || cited.some((r) => r.kind === "profile_item" && r.claim_type === "historical_pattern") ? null : "pattern_sources";
+      return overLinked || cited.some((r) => r.kind === "profile_item" && r.claim_type === "historical_pattern") ? null : "pattern_sources";
     }
     case "reasonable_analysis":
       // grant_claim_valid counts claims and statements only: one of them is not itself analysis
@@ -184,6 +204,12 @@ function fault(c: ProposedClaim, ctx: BriefContext, claims: ReadonlyMap<string, 
       if (c.needed_doc_kind !== null && !DOC_KINDS.has(c.needed_doc_kind)) return "needed_doc_kind";
       if (c.needed_other !== null && (c.needed_other.trim().length === 0 || c.needed_other.trim().length > NEEDED_OTHER_MAX)) return "needed_other";
       if (c.needed_fact_key !== null && ctx.usableKeys.has(c.needed_fact_key)) return "fact_already_usable";
+      // Task 42c (Gate 3C M-4, eval gap 7): evidence the customer already gave, as far as the claim's fields name it: a document of its kind in
+      // hand, a registration its confirmed fact shows, or words that are exactly a usable fact's name
+      if (c.needed_doc_kind !== null && ctx.heldDocKinds.has(c.needed_doc_kind)) return "document_already_held";
+      const shownBy = c.needed_doc_kind === null ? undefined : SHOWN_BY_FACT[c.needed_doc_kind as GrantDocKind];
+      const named = c.needed_other === null ? null : keyNamed(c.needed_other);
+      if ((shownBy !== undefined && ctx.usableKeys.has(shownBy)) || (named !== null && ctx.usableKeys.has(named))) return "fact_already_usable";
       // what creates the need; a fact (evidence gone) or a finding (an unknown one) only for code's own
       if (!cited.some((r) => r.kind === "requirement" || r.kind === "profile_item" || r.kind === "section" || (c.origin === "code" && (r.kind === "fact" || r.kind === "finding")))) {
         return "missing_cause";

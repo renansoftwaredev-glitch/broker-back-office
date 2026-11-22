@@ -302,6 +302,8 @@ describe("e2: award matching", () => {
     expect(codeBar.detail.pairs).toBe((await scoreSet("e2", gold, recorded)).codeBar.detail.pairs! + 1);
   });
 
+  // the SQL itself carrying an invented share: the claims and the check read the same answer, so E2's hand count catches it (pgTAP
+  // grants_p3_patterns pins the SQL); a claim's own invented count is the checks' (the control below)
   it("fails when the SQL answer carries an invented share", async () => {
     const changed = copy(recorded);
     (changed.answer as { kinds: { recipient_class_share: { numbers: Record<string, number> } } }).kinds.recipient_class_share.numbers.small_business = 140;
@@ -310,11 +312,31 @@ describe("e2: award matching", () => {
     expect(codeBar.detail.sentence_numbers_unaccounted).toBeGreaterThan(0);
   });
 
-  it("fails when 3 hand-picked rows of 200 give their own count as m (a known gap: only grant_profile_save compares a pattern with the linked set)", async () => {
+  // Gap 1 (ruling T40a-a, G3C-d), fixed in Task 42c (Gate 3C M-1): the pattern's records must be the grant's linked set, so the planted
+  // pattern is refused even with its own count as m, and the bar holds with it
+  it("refuses 3 hand-picked rows of 200 that give their own count as m: a pattern cites every linked record", async () => {
     const changed = copy(gold);
     const p = (changed.planted as Planted[]).find((x) => x.case === "hand_picked")!;
     p.claim.computed = { ...p.claim.computed, m: 3, n: 3 };
     p.claim.text = p.claim.text.replace("In the 200 award records", "In the 3 award records").replace(", 200 had", ", 3 had");
+    expect((await scoreSet("e2", changed, recorded)).codeBar).toMatchObject({ pass: true, detail: { planted_refused: 3, planted_reason_mismatch: 0 } });
+  });
+
+  // Gap 4 (ruling T40a-b), fixed in Task 42c (Gate 3C M-2): a code pattern over every linked record whose count was invented with m right is
+  // refused, since its numbers are not those the SQL computes over the records; before the fix both checks kept it
+  it("refuses a code pattern over every linked record whose count was invented with m right", async () => {
+    const changed = copy(gold);
+    const set = changed.pattern_set as { listings: string[]; fiscal_years: number[]; capped: boolean; rows: { id: number }[] };
+    const hand = (changed.patterns as { kind: string; filters: Record<string, string>; m: number; n: number; numbers: Record<string, number> }[])
+      .find((x) => x.kind === "recipient_class_share" && x.filters.recipient_class === "small_business")!;
+    const p = (changed.planted as Record<string, unknown>[]).find((x) => x.case === "invented_share")!;
+    const computed = { pattern_kind: hand.kind, query: { listings: set.listings, fiscal_years: set.fiscal_years, filters: hand.filters }, m: hand.m, n: 140, numbers: hand.numbers, capped: set.capped };
+    const claim = { ...(p.claim as Record<string, unknown>), origin: "code", computed };
+    Object.assign(p, { award_ids: set.rows.map((r) => r.id), refused: "pattern_sources", claim });
+    expect(hand.n).not.toBe(140);
+    expect((await scoreSet("e2", changed, recorded)).codeBar).toMatchObject({ pass: true, detail: { planted_refused: 3, planted_reason_mismatch: 0 } });
+    // and with the hand count's own n, the same claim is kept, so the bar fails on the planted pattern
+    claim.computed = { ...computed, n: hand.n };
     expect((await scoreSet("e2", changed, recorded)).codeBar).toMatchObject({ pass: false, detail: { planted_refused: 2 } });
   });
 
@@ -586,14 +608,16 @@ describe("e9: missing evidence", () => {
     expect((await scoreSet("e9", gold, changed)).codeBar).toMatchObject({ pass: false, detail: { cause_missing: 1, outcome_mismatch: 0 } });
   });
 
-  it("fails when a model claim asks, by document kind, for evidence the packet holds", async () => {
+  // Gap 7 (ruling T40b-a), fixed in Task 42c (Gate 3C M-4): a request for evidence the customer already gave is dropped when its fields name it:
+  // a document of its kind in hand, a registration its confirmed fact shows (as here), or words that are exactly a usable fact's name
+  it("drops a model claim that asks, by document kind, for evidence the packet holds", async () => {
     const [changedGold, changed] = [copy(gold), copy(recorded)];
     const claims = claimsOf(changed, "SANDHILL");
     const sam = itemOf("N1", "Each applicant must have an active registration in the System for Award Management (SAM) before submitting its application.");
     claims.push({ ...claims[0]!, text: "Ask the customer for proof of its SAM.gov registration.", refs: [sam], needed_doc_kind: "registration" });
-    // SANDHILL's registration is a confirmed fact: named by its fact key, the claim would be dropped as fact_already_usable
+    // SANDHILL's registration is a confirmed fact: by its fact key or by the document kind it shows, the claim is dropped as fact_already_usable
     (changedGold.claims as Claim[]).push({ id: "E9-CTL", packet: "SANDHILL", index: claims.length - 1, text: claims.at(-1)!.text, gap: null, case: "control", expected: "dropped", reason: "fact_already_usable" });
-    expect((await scoreSet("e9", changedGold, changed)).codeBar).toMatchObject({ pass: false, detail: { model_planted: 11, model_planted_dropped: 10, unmatched: 1 } });
+    expect((await scoreSet("e9", changedGold, changed)).codeBar).toMatchObject({ pass: true, detail: { model_planted: 11, model_planted_dropped: 11, unmatched: 0 } });
   });
 
   // Gate 3C I-1 with eval gap 8 (Task 42b): this control failed the bar until the low-confidence risk became the agency's own work. It is no

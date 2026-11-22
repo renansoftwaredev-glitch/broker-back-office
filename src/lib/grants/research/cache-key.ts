@@ -17,6 +17,8 @@ export type BriefKey = Common & {
   eligibility_check_id: number | null;
   facts: readonly { fact_id: number; state: string; confirmed_at: string | null; evidence_gone: boolean }[];
   awards: readonly number[];
+  /** Task 42c (Gate 3C M-4): the document kinds in hand, which the check reads */
+  documents: readonly string[];
 };
 
 /** JSON with every object's keys sorted, so key order never changes a key. */
@@ -38,7 +40,10 @@ export function cacheKey(input: ExtractKey | SupportKey | InferKey | BriefKey): 
       return sha256Hex(canonicalJson({ ...input, item_hashes: sorted(input.item_hashes), pattern_hashes: sorted(input.pattern_hashes) }));
     case "brief":
       return sha256Hex(
-        canonicalJson({ ...input, facts: sorted(input.facts.map((f) => `${f.fact_id}:${f.state}:${f.confirmed_at}:${f.evidence_gone}`)), awards: sorted(input.awards) }),
+        canonicalJson({
+          ...input, facts: sorted(input.facts.map((f) => `${f.fact_id}:${f.state}:${f.confirmed_at}:${f.evidence_gone}`)), awards: sorted(input.awards),
+          documents: sorted(input.documents),
+        }),
       );
     default:
       return sha256Hex(canonicalJson(input));

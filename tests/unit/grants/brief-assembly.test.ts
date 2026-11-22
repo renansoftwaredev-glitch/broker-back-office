@@ -8,7 +8,7 @@ import type { FactRecord } from "@/lib/grants/data";
 import { DISPOSED_QUOTE } from "@/lib/grants/evidence";
 import type { Citation, ProfileItemView } from "@/lib/grants/handoff/types";
 import {
-  assembleBrief, type BriefInputs, briefContext, briefInputsHash, briefKeyOf, checkCall, codeClaimFault, codeClaims, readDraft, toDraft,
+  assembleBrief, briefFacts, type BriefInputs, briefContext, briefInputsHash, briefKeyOf, checkCall, codeClaimFault, codeClaims, readDraft, toDraft,
 } from "@/lib/grants/research/brief";
 import { researchConfidence } from "@/lib/grants/assess";
 import { cacheKey } from "@/lib/grants/research/cache-key";
@@ -66,6 +66,8 @@ function inputs(over: Partial<BriefInputs> = {}): BriefInputs {
     evidenceGone: [fact({ id: 4, field_key: "state", value: "TX", claim: "Located in Texas", source: "document", document_id: 70, quote: DISPOSED_QUOTE })],
     comparables: [{ award_id: 101, rule: "same program, amount near the request" }],
     patterns: [CLASS, AMOUNT],
+    awardNumbers: null,
+    heldDocKinds: [],
     servicesFederal: false,
     testData: false,
     awards: [{ id: 101, text: "Award record: Acme Rural Co (TX), $45,000 obligated, awarded 2025-03-01." }],
@@ -391,6 +393,14 @@ describe("briefInputsHash", () => {
       { fact_id: 3, state: "unconfirmed", confirmed_at: null, evidence_gone: false }, { fact_id: 4, state: "confirmed", confirmed_at: NOW, evidence_gone: true },
     ]);
     expect([...briefKeyOf(i).awards].sort()).toEqual([101, 102, 103]);
+    expect(briefKeyOf(i).documents).toEqual([]);
+  });
+
+  // Task 42c (Gate 3C M-4, eval gap 7): a document in hand is an input the check reads, so one stored or disposed of is a new key
+  it("changes with the document kinds in hand, and not with their order", () => {
+    const before = briefInputsHash(inputs());
+    expect(briefInputsHash(inputs({ heldDocKinds: ["project_budget"] }))).not.toBe(before);
+    expect(briefInputsHash(inputs({ heldDocKinds: ["project_budget", "support_letter"] }))).toBe(briefInputsHash(inputs({ heldDocKinds: ["support_letter", "project_budget"] })));
   });
 
   it("changes with a fact edit (a new fact replaces one), a confirmation and a disposal", () => {
@@ -455,6 +465,44 @@ describe("the brief prompt", () => {
     expect(text).toContain("[award 101]");
     expect(text).not.toContain("<b>");
     expect(text.indexOf("<document>")).toBeLessThan(text.indexOf("[finding 11]"));
+  });
+});
+
+// ---------------------------------------------------------------- one fact rule (Task 42c, ruling T42b-c)
+
+// Ruling T42b-c (T42b-b, T31-a): the brief reads facts as Readiness, the match and the guide do. Two current confirmed facts of one key (no
+// supersedes link), 902 typed by staff and 903, newer, read from a document since disposed (task-42b-review.md I-1): the key is not known,
+// so the older value never comes back as a fact the brief may state, and the key is asked for again.
+describe("briefFacts and the brief's fact keys", () => {
+  const ROWS = [
+    fact({ id: 1 }),
+    fact({ id: 902, field_key: "employees", value: { count: 12, basis: "employees" }, claim: "The customer has 12 employees.", created_at: "2026-11-01T00:00:00.000Z" }),
+    fact({ id: 903, field_key: "employees", value: { count: 15, basis: "employees" }, claim: "The customer has 15 employees.", created_at: "2026-11-10T00:00:00.000Z", source: "document", document_id: 70, quote: DISPOSED_QUOTE }),
+  ];
+  const UNKNOWN = { id: 15, requirementId: null, kind: "max_employees", outcome: "unknown" as const, text: "At most 50 employees; not on file: Employees", factId: null, claim_type: "verified_fact" as const, missing: "Employees" };
+  const read = briefFacts(ROWS, new Set(), "2026-11-19");
+  const i = inputs({ ...read, findings: [UNKNOWN] });
+
+  it("leaves out a usable fact whose key's newest confirmed fact lost its document, and keeps that one as missing evidence", () => {
+    expect(read.facts.map((f) => f.id)).toEqual([1]);
+    expect(read.evidenceGone.map((f) => f.id)).toEqual([903]);
+    // with the newer fact usable, both stay: the key is known
+    expect(briefFacts(ROWS.map((f) => (f.id === 903 ? { ...f, quote: "We employ 15 people." } : f)), new Set(), "2026-11-19").facts.map((f) => f.id)).toEqual([1, 902, 903]);
+  });
+
+  it("asks for the key, and refuses a model claim that states the older value as a usable fact", () => {
+    const codes = codeClaims(i);
+    expect(codes.find((c) => c.key === "code.missing.finding.f15")).toMatchObject({ needed_fact_key: "employees", needed_other: null });
+    expect([...briefContext(i, codes).usableKeys]).toEqual(["entity_type"]);
+    const out = checkCall(0, answer([
+      { section: "strengths", claim_type: "verified_fact", text: "The customer has 12 employees.", refs: [{ kind: "fact", id: 902, quote: null }] },
+    ]), i, codes);
+    expect(out).toMatchObject({ kept: [], reasons: { fact_not_usable: 1 } });
+    const ask = checkCall(1, answer([
+      { section: "missing_evidence", claim_type: "missing_evidence", text: "Ask the customer for its head count.", refs: [{ kind: "profile_item", id: 31, quote: null }], needed_fact_key: "employees" },
+    ]), i, codes);
+    expect(ask.reasons).toEqual({});
+    expect(ask.kept.map((c) => c.needed_fact_key)).toEqual(["employees"]); // not fact_already_usable: the key is not known
   });
 });
 

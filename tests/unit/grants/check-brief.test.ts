@@ -2,6 +2,7 @@
 // recommendation cap. A claim that fails is dropped and counted, never relabelled. Pure.
 import { describe, expect, it } from "vitest";
 import type { FactRecord } from "@/lib/grants/data";
+import { patternValue, type PatternNumbers, type PatternValue } from "@/lib/grants/awards/patterns";
 import { DISPOSED_QUOTE, usableFacts } from "@/lib/grants/evidence";
 import type { RefKind } from "@/lib/grants/research/claims";
 import { checkBrief, recommendationCap, type BriefContext, type ProposedClaim } from "@/lib/grants/research/check-brief";
@@ -36,13 +37,27 @@ const RECORDS: Row[] = [
   fact(9, "project_end", "Project end: Dec. 31, 2027"),
   fact(13, "founded_on", "Founded on: June 15, 2009"), // Task 42a (I-5): a date, and another fact holding its changed day
   fact(14, "affiliate_employees", "Affiliate employees: 21"),
+  fact(15, "registrations", "Registrations: SAM.gov yes"), // Task 42c (eval gap 7): a registration a confirmed fact shows
 ];
 const { usable } = usableFacts(RECORDS, TODAY);
+// Task 42c (Gate 3C M-1, M-2; eval gaps 1 and 4): what grant_award_pattern_numbers returns over every award record linked to the grant
+const NUMBERS: PatternNumbers = {
+  award_ids: [40, 41, 42, 43], m: 4, capped: false, listings: ["10.351"], fiscal_years: [2023, 2024, 2025],
+  kinds: {
+    recipient_class_share: { n: 4, numbers: { small_business: 3, for_profit: 1, no_class: 0 } },
+    amount_range: { n: 4, numbers: { p10_cents: 9_500_000, median_cents: 18_000_000, p90_cents: 24_000_000 } },
+    state_share: { n: 1, numbers: { KS: 1, no_state: 3 } },
+    awards_per_fiscal_year: { n: 4, numbers: { 2023: 1, 2024: 2, 2025: 1, no_year: 0 } },
+    repeat_recipients: { n: 1, numbers: { recipients: 3, repeat_recipients: 1, no_recipient: 0 } },
+  },
+};
+const SMALL = patternValue(NUMBERS, "recipient_class_share", { recipient_class: "small_business" })!;
 
 const ctx = (): BriefContext => ({
   facts: new Map(usable.map((f) => [f.id, { key: f.key, text: f.text }])),
   unconfirmedKeys: new Set(["annual_revenue"]),
   usableKeys: new Set(usable.map((f) => f.key)),
+  heldDocKinds: new Set(["business_plan"]),
   findings: new Map([
     [10, { text: "The customer is located in Texas: met", outcome: "met" }],
     [11, { text: "Employees under 500: not known yet", outcome: "unknown" }],
@@ -63,6 +78,7 @@ const ctx = (): BriefContext => ({
     [42, { text: "Award record: Panhandle Data Co, $95,000, fiscal year 2023" }],
     [43, { text: "Award record: Prairie Fiber LLC (KS), $180,000, awarded 2024-05-01." }], // Task 42a fix round 1 (M-4): brief.ts's award text
   ]),
+  awardNumbers: NUMBERS,
   sections: new Map([
     [50, { text: SECTION_TEXT, char_start: 1_000, pageStarts: [0], maxQuoteWords: null, quoteAllowed: true }],
     [52, { text: SECTION_TEXT, char_start: 1_000, pageStarts: [0], maxQuoteWords: 30, quoteAllowed: true }], // link_only, 30 words
@@ -182,23 +198,42 @@ describe("checkBrief: an official requirement (§6.4 row 2)", () => {
 });
 
 describe("checkBrief: a historical pattern (§6.4 row 3)", () => {
+  const LINKED = [ref("award", 40), ref("award", 41), ref("award", 42), ref("award", 43)];
   const pattern = (over: Partial<ProposedClaim>) => claim({
     section: "comparable_awards", claim_type: "historical_pattern", origin: "code",
-    text: "In the 3 award records retrieved, 2 had a recipient recorded as a small business.",
-    refs: [ref("award", 40), ref("award", 41), ref("award", 42)], computed: { m: 3, n: 2, numbers: {} }, ...over,
+    text: "In the 4 award records retrieved, 3 had a recipient recorded as a small business.", refs: LINKED, computed: SMALL, ...over,
   });
   it("drops one the model labelled a pattern", () => {
     expect(verdict(pattern({ origin: "model" }))).toBe("pattern_not_by_code");
   });
-  it("keeps code's, computed over 3 distinct award records or from the research's pattern", () => {
+  it("keeps code's, computed over every linked award record with the SQL's numbers, or from the research's pattern", () => {
     expect(verdict(pattern({}))).toBe("kept");
+    expect(verdict(pattern({ refs: [...LINKED].reverse() }))).toBe("kept"); // the set, in any order
     expect(verdict(pattern({ text: "In the 212 award records retrieved, 58 had a recipient recorded as a small business.", refs: [ref("profile_item", 31)], computed: { m: 212, n: 58 } }))).toBe("kept");
   });
   it("drops code's with no computed numbers, or with fewer than 3 distinct records, or a count that is not theirs", () => {
     expect(verdict(pattern({ computed: null }))).toBe("pattern_not_computed");
-    expect(verdict(pattern({ refs: [ref("award", 40), ref("award", 41)], computed: { m: 2, n: 1 } }))).toBe("pattern_sources");
-    expect(verdict(pattern({ refs: [ref("award", 40), ref("award", 40), ref("award", 41)] }))).toBe("pattern_sources");
-    expect(verdict(pattern({ computed: { m: 4, n: 2 } }))).toBe("pattern_sources");
+    expect(verdict(pattern({ refs: [ref("award", 40), ref("award", 41)], computed: { ...SMALL, m: 2 } }))).toBe("pattern_sources");
+    expect(verdict(pattern({ refs: [...LINKED, ref("award", 40)] }))).toBe("pattern_sources");
+    expect(verdict(pattern({ computed: { ...SMALL, m: 5 } }))).toBe("pattern_sources");
+  });
+  // Task 42c (Gate 3C M-1, eval gap 1; ruling G3C-d): the records it cites are the grant's linked set, as grant_profile_save holds the research's
+  it("drops code's over hand-picked records, even when its m is their count", () => {
+    const picked = [ref("award", 40), ref("award", 41), ref("award", 42)];
+    expect(verdict(pattern({ refs: picked, computed: { ...SMALL, m: 3, n: 3 }, text: "In the 3 award records retrieved, 3 had a recipient recorded as a small business." })))
+      .toBe("pattern_sources");
+    expect(verdict(pattern({}), { ...ctx(), awardNumbers: null })).toBe("pattern_sources"); // no linked set read: no pattern stands
+  });
+  // Task 42c (Gate 3C M-2, eval gap 4): its n and numbers are those SQL computes over them (patternValue, private.grant_pattern_value's twin)
+  it("drops code's whose count or numbers were invented with m right, or whose kind or filter the records do not give", () => {
+    const changed = (over: Partial<PatternValue>) => verdict(pattern({ computed: { ...SMALL, ...over } }));
+    expect(changed({ n: 4 })).toBe("pattern_sources");
+    expect(changed({ numbers: { no_class: 0, with_class: 3 } })).toBe("pattern_sources");
+    expect(changed({ query: { ...SMALL.query, filters: { recipient_class: "tribal" } } })).toBe("pattern_sources");
+    expect(changed({ query: { ...SMALL.query, listings: ["10.352"] } })).toBe("pattern_sources");
+    expect(changed({ capped: true })).toBe("pattern_sources");
+    expect(changed({ pattern_kind: "state_share" })).toBe("pattern_sources");
+    expect(verdict(pattern({ computed: patternValue(NUMBERS, "amount_range", {}) }))).toBe("kept");
   });
 });
 
@@ -236,6 +271,21 @@ describe("checkBrief: missing evidence (§6.4 row 5)", () => {
   });
   it("drops one naming a fact key that is already usable", () => {
     expect(verdict(missing({ text: "Confirm the amount asked for.", needed_fact_key: "desired_amount" }))).toBe("fact_already_usable");
+  });
+  // Task 42c (Gate 3C M-4, eval gap 7): evidence the customer already gave, as far as the claim's fields name it
+  it("drops one asking by document kind for a document in hand, or for a registration a confirmed fact shows", () => {
+    const byKind = (kind: string, context = ctx()) => verdict(missing({ text: "Ask the customer for it.", needed_fact_key: null, needed_doc_kind: kind }), context);
+    expect(byKind("business_plan")).toBe("document_already_held");
+    expect(byKind("registration")).toBe("fact_already_usable"); // fact 15: a registration is shown by its confirmed fact (E9's need rule)
+    expect(byKind("support_letter")).toBe("kept");
+    expect(byKind("registration", { ...ctx(), usableKeys: new Set() })).toBe("kept");
+  });
+  it("drops one asking in words for exactly a usable fact's name, and keeps other words", () => {
+    const inWords = (words: string) => verdict(missing({ text: "Ask the customer for it.", needed_fact_key: null, needed_other: words }));
+    expect(inWords("Amount wanted")).toBe("fact_already_usable");
+    expect(inWords(" registrations. ")).toBe("fact_already_usable");
+    expect(inWords("Annual revenue")).toBe("kept"); // on file but not confirmed
+    expect(inWords("The amount wanted, in writing from the board")).toBe("kept");
   });
   it("names exactly one thing, from the closed lists the tables check (carry 7)", () => {
     expect(verdict(missing({ needed_doc_kind: "project_budget" }))).toBe("missing_names_one");

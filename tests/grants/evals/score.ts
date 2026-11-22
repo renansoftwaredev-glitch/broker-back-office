@@ -1,6 +1,6 @@
 // Phase 3 Tasks 27a, 27b, 40a and 40b (spec §17.3, §17.4): scores one eval set's recorded outputs against its gold labels. The code bar runs the
 // real code checks (checkedItems and verifyQuotes, itemValue, sectionResult, checkAnalysis, assembleProfile, isStale, for E3 and E4
-// normalizeText and split on recorded NOFOs, for E2 linkLevel, computePatterns, patternSentence, codeClaims and checkBrief, for E7 the prompt
+// normalizeText and split on recorded NOFOs, for E2 linkLevel, patternsOf, patternSentence, codeClaims and checkBrief, for E7 the prompt
 // builders briefInput, extractInput, supportInput and inferInput behind namesCustomer (grant_profile_item_add's GR053), for E6 and E9 codeClaims and checkCall, which runs checkBrief) and gates now. The model bar measures the model's own answers, so it reads
 // "not measured" on hand-written outputs, which would pass it by construction (spec §17.3). A gold file that is not marked as a v1 draft is
 // refused, so no run reads it as reviewed (P3-5). Pure: no database, no model, no network; E3 and E4's NOFO texts are passed in by the caller.
@@ -10,7 +10,7 @@ import type { Database } from "@/lib/database.types";
 import { linkLevel } from "@/lib/grants/awards/match";
 import { AWARD_LIST_MAX } from "@/lib/grants/awards/normalized";
 import {
-  type ComputedPattern, computePatterns, formatDollars, PATTERN_KINDS, PATTERN_MIN_AWARDS, type PatternValue, patternSentence,
+  type ComputedPattern, formatDollars, PATTERN_KINDS, PATTERN_MIN_AWARDS, type PatternNumbers, patternNumbers, patternsOf, type PatternValue, patternSentence,
 } from "@/lib/grants/awards/patterns";
 import type { FactRecord } from "@/lib/grants/data";
 import type { FindingView, ProfileItemView, RequirementView } from "@/lib/grants/handoff/types";
@@ -541,21 +541,32 @@ const e2Gold = z.strictObject({
 });
 const e2Recorded = z.strictObject({ ...recordedHeader, answer: z.record(z.string(), z.unknown()) });
 
-/** A client whose one call, grant_award_pattern_numbers, returns the recorded answer: computePatterns makes no other call. */
+/** A client whose one call, grant_award_pattern_numbers, returns the recorded answer: patternNumbers makes no other call. */
 const answerDb = (answer: unknown) => ({ rpc: async () => ({ data: answer, error: null }) }) as unknown as SupabaseClient<Database>;
 /** Brief inputs that hold only the patterns, so codeClaims writes code's pattern claims alone. */
 const patternsOnly = (patterns: ComputedPattern[]): BriefInputs => ({
   applicationId: 0, workspaceId: 0, agencyId: 0, opportunityId: 0, profileId: 0, profileInputsHash: "", opportunityHash: "", checkId: 0, decision: "eligible",
-  findings: [], requirements: [], items: [], facts: [], unconfirmed: [], evidenceGone: [], comparables: [], patterns, servicesFederal: false, testData: true,
-  awards: [], sections: [],
+  findings: [], requirements: [], items: [], facts: [], unconfirmed: [], evidenceGone: [], comparables: [], patterns, awardNumbers: null, heldDocKinds: [],
+  servicesFederal: false, testData: true, awards: [], sections: [],
   needs: { unclearGating: false, costShareRequired: false, budgetRuleApplies: false, federalAward: true, funderKeys: [], aiRule: "allowed", hasOtherRule: false, servicesFederal: false },
   risks: { closed: false, fundsLimited: false, stale: [], today: "2026-11-21", confidence: "high", confidenceReasons: [] },
 });
-/** What checkBrief reads for a pattern claim: the award records linked to its grant, as grant_claim_valid finds them. */
-const awardsContext = (ids: readonly number[]): BriefContext => ({
-  facts: new Map(), unconfirmedKeys: new Set(), usableKeys: new Set(), findings: new Map(), requirements: new Map(), profileItems: new Map(),
-  awards: new Map(ids.map((id) => [id, { text: `Award record ${id}` }])), sections: new Map(), earlier: new Map(),
+/**
+ * What checkBrief reads for a pattern claim: the award records linked to its grant and the numbers SQL computes over them, as grant_claim_valid
+ * finds them (Task 42c, Gate 3C M-1 and M-2: grant_award_pattern_numbers).
+ */
+const awardsContext = (numbers: PatternNumbers): BriefContext => ({
+  facts: new Map(), unconfirmedKeys: new Set(), usableKeys: new Set(), heldDocKinds: new Set(), findings: new Map(), requirements: new Map(), profileItems: new Map(),
+  awards: new Map(numbers.award_ids.map((id) => [id, { text: `Award record ${id}` }])), awardNumbers: numbers, sections: new Map(), earlier: new Map(),
 });
+/** The hand-picked grant's linked set as numbers: only its records and their count are read, since a pattern citing a selection fails first. */
+const linkedOnly = (ids: readonly number[]): PatternNumbers => {
+  const none = { n: 0, numbers: {} };
+  return {
+    award_ids: [...ids], m: ids.length, capped: false, listings: [], fiscal_years: [],
+    kinds: { recipient_class_share: none, amount_range: none, state_share: none, awards_per_fiscal_year: none, repeat_recipients: none },
+  };
+};
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const sortedEntries = (o: Record<string, unknown>) => Object.entries(o).sort(([a], [b]) => a.localeCompare(b));
 /** A pattern's place in gold: its kind and the filter it counts by. */
@@ -595,10 +606,11 @@ async function scoreE2(goldIn: unknown, recordedIn: unknown): Promise<SetScore> 
     }
   }
 
-  // patterns: the recorded answer of the SQL over the set's rows, through computePatterns and patternSentence, against the hand count
+  // patterns: the recorded answer of the SQL over the set's rows, through patternNumbers, patternsOf and patternSentence, against the hand count
   const set = gold.pattern_set;
   if (!sameJson(recorded.answer.award_ids, set.rows.map((r) => r.id))) fail("The recorded answer is not over the pattern set's rows.");
-  const computed = await computePatterns(answerDb(recorded.answer), 0);
+  const numbers = await patternNumbers(answerDb(recorded.answer), 0);
+  const computed = patternsOf(numbers);
   const counted = new Map(gold.patterns.map((p) => [patternKey(p.kind, p.filters), p]));
   const matched = new Set<string>();
   for (const p of computed) {
@@ -627,12 +639,12 @@ async function scoreE2(goldIn: unknown, recordedIn: unknown): Promise<SetScore> 
   // code's own pattern claims, as codeClaims writes them over every linked record, held to the rule grant_claim_valid applies at the save
   const ownClaims = codeClaims(patternsOnly(computed)).filter((c) => c.claim_type === "historical_pattern");
   d.code_claims = ownClaims.length;
-  d.code_claims_kept = checkBrief(ownClaims, awardsContext(set.rows.map((r) => r.id))).kept.length;
+  d.code_claims_kept = checkBrief(ownClaims, awardsContext(numbers)).kept.length;
 
   // planted patterns: each on its own, against the records linked to its grant
   for (const p of gold.planted) {
-    const linked = p.linked === "pattern_set" ? set.rows.map((r) => r.id) : gold.hand_picked.linked;
-    if (!p.award_ids.every((id) => linked.includes(id))) fail(`Planted ${p.id} cites a record not linked to its grant.`);
+    const linked = p.linked === "pattern_set" ? numbers : linkedOnly(gold.hand_picked.linked);
+    if (!p.award_ids.every((id) => linked.award_ids.includes(id))) fail(`Planted ${p.id} cites a record not linked to its grant.`);
     const claim: ProposedClaim = {
       key: p.id, section: "comparable_awards", claim_type: p.claim.claim_type, origin: p.claim.origin, text: p.claim.text,
       confidence: p.claim.origin === "model" ? "medium" : null, refs: p.award_ids.map((id) => ({ kind: "award", id, quote: null })),
@@ -705,7 +717,8 @@ function briefInputsOf(customer: E7Gold["customers"][number], context: E7Gold["c
     findings: join<FindingView & { missing: string | null }>(context, adds, "findings"), requirements: grant.requirements as unknown as RequirementView[],
     items: grant.items as unknown as ProfileItemView[], facts: join<FactRecord>(context, adds, "facts"), unconfirmed: join<FactRecord>(context, adds, "unconfirmed"),
     evidenceGone: join<FactRecord>(context, adds, "evidence_gone"), comparables: context.comparables,
-    patterns: grant.patterns.map((p) => ({ value: p.value, award_ids: p.award_ids, text: patternSentence(p.value) })), servicesFederal: false, testData: true,
+    patterns: grant.patterns.map((p) => ({ value: p.value, award_ids: p.award_ids, text: patternSentence(p.value) })), awardNumbers: null, heldDocKinds: [],
+    servicesFederal: false, testData: true,
     awards: grant.awards.filter((a) => context.comparables.some((c) => c.award_id === a.id)),
     sections: grant.sections.map((s) => ({ id: s.id, versionId: s.version_id, text: s.text, char_start: 0, pageStarts: [0], maxQuoteWords: null, quoteAllowed: true })),
     needs: { unclearGating: false, costShareRequired: false, budgetRuleApplies: false, federalAward: true, funderKeys: [], aiRule: "allowed", hasOtherRule: false, servicesFederal: false },
@@ -872,7 +885,8 @@ export function fixtureInputs(grant: FixtureGrant, app: FixtureApp): BriefInputs
     findings: app.findings as unknown as BriefInputs["findings"], requirements: grant.requirements as unknown as RequirementView[],
     items: grant.items as unknown as ProfileItemView[], facts: app.facts as unknown as FactRecord[], unconfirmed: app.unconfirmed as unknown as FactRecord[],
     evidenceGone: app.evidence_gone as unknown as FactRecord[], comparables: app.comparables,
-    patterns: grant.patterns.map((p) => ({ value: p.value, award_ids: p.award_ids, text: patternSentence(p.value) })), servicesFederal: false, testData: true,
+    patterns: grant.patterns.map((p) => ({ value: p.value, award_ids: p.award_ids, text: patternSentence(p.value) })), awardNumbers: null, heldDocKinds: [],
+    servicesFederal: false, testData: true,
     awards: grant.awards.filter((a) => app.comparables.some((c) => c.award_id === a.id)),
     sections: grant.sections.map((s) => ({ id: s.id, versionId: s.version_id, text: s.text, char_start: 0, pageStarts: [0], maxQuoteWords: null, quoteAllowed: true })),
     needs: { unclearGating: false, costShareRequired: false, budgetRuleApplies: false, federalAward: true, funderKeys: [], aiRule: "allowed", hasOtherRule: false, servicesFederal: false },
@@ -1136,7 +1150,7 @@ const SCORERS: Partial<Record<EvalSetKey, (gold: unknown, recorded: unknown, sou
   e1: scoreE1, e2: scoreE2, e3: scoreE3, e4: scoreE4, e5: scoreE5, e6: scoreE6, e7: scoreE7, e9: scoreE9, e10: scoreE10,
 };
 
-/** `sources`: the recorded NOFO texts by the path a gold file names (E3 and E4 only). Async because E2 runs computePatterns. */
+/** `sources`: the recorded NOFO texts by the path a gold file names (E3 and E4 only). Async because E2 runs patternNumbers. */
 export async function scoreSet(set: EvalSetKey, gold: unknown, recorded: unknown, sources: Sources = {}): Promise<SetScore> {
   const scorer = SCORERS[set] ?? fail(`Eval set ${set} is not built yet.`);
   return scorer(gold, recorded, sources);

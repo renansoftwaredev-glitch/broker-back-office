@@ -77,9 +77,12 @@ export function dateMatches(quote: string): { whole: string; date: string }[] {
 export function datesIn(quote: string): Set<string> {
   return new Set(dateMatches(quote).map((d) => d.date));
 }
-/** The text with each whitespace run one space and each date it writes taken out (one space each), so its other numbers are read alone. */
+/** The text with each whitespace run one space and each date it writes taken out (one space each), so its other numbers are read alone. Task
+ * 42c (N-1 of the Task 42a re-review): the longest first, so a date inside another's words ("1/2/2027" in "11/2/2027") never splits it, as
+ * private.grant_without_dates does (the shared case table). */
 export const withoutDates = (text: string): string =>
-  [...new Set(dateMatches(text).map((d) => d.whole))].reduce((t, whole) => t.split(whole).join(" "), text.replace(/\s+/g, " "));
+  [...new Set(dateMatches(text).map((d) => d.whole))].sort((a, b) => b.length - a.length)
+    .reduce((t, whole) => t.split(whole).join(" "), text.replace(/\s+/g, " "));
 /** Whether the quote writes the value's numbers, date or code; true for every other key. */
 export function literalIn(key: FactKey, value: unknown, quote: string): boolean {
   const numbers = numbersIn(quote);

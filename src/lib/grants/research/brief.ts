@@ -4,7 +4,8 @@
 //    the rules approved for the grant as it is now; the grant's current research only when the application's agency approved it, as that
 //    agency sees it (grant_profile_visible_items, so a removed statement is never read); the customer's usable facts (at most
 //    BRIEF_FACTS_MAX, the ones the findings used first), unconfirmed ones apart, and those whose document was disposed of; the comparable
-//    award records and the patterns over every linked one; and what the professional points, the risks and the cap read.
+//    award records and the patterns over every linked one; and what the professional points, the risks and the cap read. Task 42c: the
+//    facts follow knownFacts (briefFacts, ruling T42b-c), the document kinds in hand, and the numbers the patterns were computed from.
 //  * briefInputsHash: the brief's own cache key within its application (spec §6.6). It holds every fact read with its state, so an edit, a
 //    confirmation or a disposal is a new key.
 //  * codeClaims: sections 1, 3, 4, 7, 10 and 11 written from rows (spec §10.2 step 2). They never pass through checkBrief (ruling T34-a):
@@ -21,14 +22,16 @@ import { localDate } from "@/lib/time";
 import { CONFIDENCE_REASONS, type ConfidenceLevel, recipientClassOf } from "../assess";
 import { type ComparableCandidate, selectComparables } from "../awards/comparables";
 import type { RecipientClass } from "../awards/normalized";
-import { type ComputedPattern, computePatterns, formatDollars, PATTERN_MIN_AWARDS } from "../awards/patterns";
+import { type ComputedPattern, formatDollars, PATTERN_MIN_AWARDS, type PatternNumbers, patternNumbers, patternsOf } from "../awards/patterns";
 import type { FactRecord } from "../data";
 import { evidenceGone, knownFacts, usableFacts } from "../evidence";
+import { GRANT_DOC_KINDS } from "../documents";
 import { datesIn, holdsId } from "../extract/quote-check";
 import { type EntityType, FACT_CATALOGUE, type FactKey } from "../facts";
 import type { Citation, FindingView, ProfileItemView, RequirementView } from "../handoff/types";
 import { type Admin, JobError } from "../jobs/queue";
 import { isStale, licenceAllows } from "../knowledge/licence";
+import { documentInHand } from "../strategy-state";
 import { type AiUseRule, RULE_WORDS } from "./ai-rule";
 import { type BriefKey, cacheKey } from "./cache-key";
 import { type BriefContext, checkBrief, type ProposedClaim, recommendationCap } from "./check-brief";
@@ -52,6 +55,11 @@ export type BriefInputs = {
   facts: FactRecord[]; unconfirmed: FactRecord[]; evidenceGone: FactRecord[];
   comparables: { award_id: number; rule: string }[];
   patterns: ComputedPattern[];
+  /** Task 42c (Gate 3C M-1, M-2): the numbers SQL computed over every linked award record, which the patterns are written from; checkBrief
+   * holds a pattern to them. null when not read. */
+  awardNumbers: PatternNumbers | null;
+  /** Task 42c (Gate 3C M-4): the document kinds the workspace holds in hand (documentInHand) */
+  heldDocKinds: string[];
   servicesFederal: boolean; testData: boolean;
   // beyond the plan's list (task-35-report.md, decisions): what the prompt, the check, the points and the risks read
   /** the comparables' records in words: who, where, how much, when (no title: a program name can hold a banned word) */
@@ -145,7 +153,7 @@ export async function gatherBriefInputs(admin: Admin, applicationId: number): Pr
   const research = approved ? profile : null;
   const versionIds = research?.source_version_ids ?? [];
 
-  const [findingRows, factRows, ruleRows, itemRows, versions, sectionRows, links, patterns, scope, assessment, funderId] = await Promise.all([
+  const [findingRows, factRows, ruleRows, itemRows, versions, sectionRows, links, numbers, scope, assessment, funderId, documents] = await Promise.all([
     admin.from("grant_eligibility_findings").select("id, requirement_id, kind, outcome, fact_id, explanation, missing").eq("check_id", check.id).order("id")
       .then((r) => got(r, "read the check's findings")),
     allRows((from, to) => admin.from("grant_facts").select(FACT_COLUMNS).eq("workspace_id", app.workspace_id).order("id").range(from, to), "load the grant facts"),
@@ -160,7 +168,7 @@ export async function gatherBriefInputs(admin: Admin, applicationId: number): Pr
     allRows((from, to) => admin.from("grant_award_links")
       .select("award_id, match_level, grant_awards!inner(recipient_name, recipient_classes, amount_obligated_cents, recipient_state, title, keywords, award_date)")
       .eq("opportunity_id", grant.id).or(`owner_agency_id.is.null,owner_agency_id.eq.${agency}`).order("award_id").range(from, to), "load the award records"),
-    computePatterns(admin, grant.id),
+    patternNumbers(admin, grant.id),
     admin.rpc("grant_ai_drafting_scope", { p_application_id: app.id }).then((r) => got(r, "read the AI rule")),
     admin.from("grant_assessments").select("research_confidence, components").eq("application_id", app.id).eq("eligibility_check_id", check.id)
       .order("id", { ascending: false }).limit(1).maybeSingle().then(({ data, error }) => {
@@ -171,24 +179,19 @@ export async function gatherBriefInputs(admin: Admin, applicationId: number): Pr
       if (error) throw new Error(`Could not read the grant's funder (database error ${error.code ?? "unknown"})`);
       return data as number | null;
     }),
+    // the workspace's documents (kinds in hand), never a vault listing; as Readiness reads them (assess/run.ts)
+    admin.from("grant_documents").select("kind, text_status, valid_until, vault_documents(status)").eq("workspace_id", app.workspace_id)
+      .then((r) => got(r, "read the workspace's documents")),
   ]);
   const funders = funderId
     ? await admin.rpc("grant_funder_chain", { p_funder_id: funderId }).then((r) => got(r, "read the funder's parents"))
       .then((ids) => admin.from("grant_funders").select("funder_key, kind").in("id", ids)).then((r) => got(r, "read the funders"))
     : [];
 
-  // the facts: usable ones (the findings' first, then by the catalogue's order), unconfirmed ones apart, then those with no evidence left
-  const replaced = new Set(factRows.map((f) => f.supersedes_id));
-  const { usable, evidenceGone: gone } = usableFacts(factRows as FactRecord[], today);
-  const pending = (factRows as FactRecord[]).filter((f) => f.state === "unconfirmed" && !replaced.has(f.id));
-  const used = new Set(findingRows.flatMap((f) => (f.fact_id === null ? [] : [f.fact_id])));
-  const order = Object.keys(FACT_CATALOGUE);
-  const rank = (f: FactRecord) => (used.has(f.id) ? 0 : 1) * (order.length + 1) + (f.field_key === null ? order.length : order.indexOf(f.field_key));
-  // T23-e: a staff judgement (no key) counts only when a finding used it
-  const relevant = (list: FactRecord[]) => list.filter((f) => f.field_key !== null || used.has(f.id)).sort((a, b) => rank(a) - rank(b) || a.id - b.id);
-  const facts = relevant(usable).slice(0, BRIEF_FACTS_MAX);
-  const unconfirmed = relevant(pending).slice(0, BRIEF_FACTS_MAX - facts.length);
-  const evidenceGoneFacts = relevant(gone).slice(0, BRIEF_FACTS_MAX - facts.length - unconfirmed.length);
+  const { usable } = usableFacts(factRows as FactRecord[], today);
+  const { facts, unconfirmed, evidenceGone: evidenceGoneFacts } = briefFacts(factRows as FactRecord[],
+    new Set(findingRows.flatMap((f) => (f.fact_id === null ? [] : [f.fact_id]))), today);
+  const docs = documents.map((d) => ({ ...d, stored: one(d.vault_documents)?.status === "stored" }));
 
   // the research's statements with their citations; a statement carried forward from an older version cites that version's section
   const cited = [...new Set(itemRows.flatMap((i) => (i.section_id === null ? [] : [i.section_id])))];
@@ -273,7 +276,8 @@ export async function gatherBriefInputs(admin: Admin, applicationId: number): Pr
     applicationId: app.id, workspaceId: app.workspace_id, agencyId: agency, opportunityId: grant.id,
     profileId: research?.id ?? 0, profileInputsHash: research?.inputs_hash ?? "", opportunityHash: grant.content_hash, checkId: check.id,
     decision: check.decision === "eligible" ? "eligible" : "needs_verification",
-    findings, requirements, items, facts, unconfirmed, evidenceGone: evidenceGoneFacts, comparables, patterns, servicesFederal,
+    findings, requirements, items, facts, unconfirmed, evidenceGone: evidenceGoneFacts, comparables, patterns: patternsOf(numbers), awardNumbers: numbers,
+    heldDocKinds: GRANT_DOC_KINDS.filter((kind) => documentInHand(docs, kind, today)), servicesFederal,
     testData: grant.data_origin !== "live" || (profile !== null && profile.data_origin !== "live"),
     awards, sections, needs,
     risks: {
@@ -287,6 +291,26 @@ export async function gatherBriefInputs(admin: Admin, applicationId: number): Pr
   };
 }
 
+/**
+ * The facts a brief reads: usable ones (the findings' first, then by the catalogue's order), unconfirmed ones apart, then those with no
+ * evidence left, BRIEF_FACTS_MAX in all. `used` holds the facts the check's findings used. Task 42c (ruling T42b-c; T42b-b, T31-a): a usable
+ * fact counts only while its key is known (knownFacts), so when a key's newest confirmed fact lost its document the older value it displaced
+ * never comes back; codeClaims then asks for the key, and briefContext's usableKeys (fact_already_usable) no longer holds it. Pure.
+ */
+export function briefFacts(rows: readonly FactRecord[], used: ReadonlySet<number>, today: string): Pick<BriefInputs, "facts" | "unconfirmed" | "evidenceGone"> {
+  const replaced = new Set(rows.map((f) => f.supersedes_id));
+  const { usable, evidenceGone: gone } = usableFacts(rows, today);
+  const known = knownFacts(rows, today);
+  const pending = rows.filter((f) => f.state === "unconfirmed" && !replaced.has(f.id));
+  const order = Object.keys(FACT_CATALOGUE);
+  const rank = (f: FactRecord) => (used.has(f.id) ? 0 : 1) * (order.length + 1) + (f.field_key === null ? order.length : order.indexOf(f.field_key));
+  // T23-e: a staff judgement (no key) counts only when a finding used it
+  const relevant = (list: FactRecord[]) => list.filter((f) => f.field_key !== null || used.has(f.id)).sort((a, b) => rank(a) - rank(b) || a.id - b.id);
+  const facts = relevant(usable.filter((f) => f.field_key === null || known.has(f.field_key as FactKey))).slice(0, BRIEF_FACTS_MAX);
+  const unconfirmed = relevant(pending).slice(0, BRIEF_FACTS_MAX - facts.length);
+  return { facts, unconfirmed, evidenceGone: relevant(gone).slice(0, BRIEF_FACTS_MAX - facts.length - unconfirmed.length) };
+}
+
 const factsRead = (i: BriefInputs) => [...i.facts, ...i.unconfirmed, ...i.evidenceGone];
 
 export const briefKeyOf = (i: BriefInputs): BriefKey => ({
@@ -294,6 +318,7 @@ export const briefKeyOf = (i: BriefInputs): BriefKey => ({
   profile_id: i.profileId, profile_inputs_hash: i.profileInputsHash, opportunity_hash: i.opportunityHash, eligibility_check_id: i.checkId,
   facts: factsRead(i).map((f) => ({ fact_id: f.id, state: f.state, confirmed_at: f.confirmed_at, evidence_gone: evidenceGone(f) })),
   awards: [...new Set([...i.comparables.map((c) => c.award_id), ...i.patterns.flatMap((p) => p.award_ids)])],
+  documents: i.heldDocKinds, // Task 42c: what the check reads as in hand (gap 7)
 });
 
 export const briefInputsHash = (i: BriefInputs): string => cacheKey(briefKeyOf(i));
@@ -465,10 +490,12 @@ export function briefContext(i: BriefInputs, earlier: readonly ProposedClaim[]):
     facts: new Map(i.facts.map((f) => [f.id, { key: f.field_key, text: factText(f) }])),
     unconfirmedKeys: keys(i.unconfirmed),
     usableKeys: keys(i.facts),
+    heldDocKinds: new Set(i.heldDocKinds),
     findings: new Map(i.findings.map((f) => [f.id, { text: f.text, outcome: f.outcome }])),
     requirements: new Map(i.requirements.map((r) => [r.id, { text: r.text }])),
     profileItems: new Map(i.items.map((item) => [item.id, { claim_type: item.claim_type, text: item.text, quote: item.citation?.quote ?? null }])),
     awards: new Map(i.awards.map((a) => [a.id, { text: a.text }])),
+    awardNumbers: i.awardNumbers,
     sections: new Map(i.sections.map((s) => [s.id, { text: s.text, char_start: s.char_start, pageStarts: s.pageStarts, maxQuoteWords: s.maxQuoteWords, quoteAllowed: s.quoteAllowed }])),
     earlier: new Map(earlier.map((c) => [c.key, { claim_type: c.claim_type, text: c.text }])),
   };

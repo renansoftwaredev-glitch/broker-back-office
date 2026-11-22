@@ -786,6 +786,7 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/research/brief.ts: from grant_applications",
   "src/lib/grants/research/brief.ts: from grant_assessments",
   "src/lib/grants/research/brief.ts: from grant_award_links",
+  "src/lib/grants/research/brief.ts: from grant_documents", // Task 42c: the workspace's documents (kinds in hand), never a vault listing
   "src/lib/grants/research/brief.ts: from grant_eligibility_checks",
   "src/lib/grants/research/brief.ts: from grant_eligibility_findings",
   "src/lib/grants/research/brief.ts: from grant_facts",
@@ -796,7 +797,7 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/research/brief.ts: from grant_knowledge_versions",
   "src/lib/grants/research/brief.ts: from grant_opportunities",
   "src/lib/grants/research/brief.ts: from grant_requirements",
-  "src/lib/grants/research/brief.ts: handed to computePatterns",
+  "src/lib/grants/research/brief.ts: handed to patternNumbers", // grant_award_pattern_numbers over the grant's links (public numbers)
   "src/lib/grants/research/brief.ts: rpc grant_ai_drafting_scope",
   "src/lib/grants/research/brief.ts: rpc grant_funder_chain",
   "src/lib/grants/research/brief.ts: rpc grant_funder_of",

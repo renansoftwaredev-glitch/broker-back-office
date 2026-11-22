@@ -184,6 +184,9 @@ create function pg_temp.claim(p_text text) returns bigint language sql security 
 -- the research: b-pub's version 2 (P1) read the NOFO's new version and the limited page; agency A approved it and removed one statement
 insert into grant_awards (source_id, official_url, content_hash, retrieved_from, data_origin)
   select 'b-aw-' || g, 'https://www.usaspending.gov/award/b-aw-' || g, 'x', 'https://api.usaspending.gov', 'live' from generate_series(1, 4) g;
+-- Task 42c (Gate 3C M-1): the first three are b-pub's linked set, which a code pattern cites whole
+insert into grant_award_links (award_id, opportunity_id, match_level)
+  select a.id, o.id, 'program' from grant_awards a, grant_opportunities o where a.source_id in ('b-aw-1', 'b-aw-2', 'b-aw-3') and o.source_id = 'b-pub';
 select set_config('app.grants_seed', 'on', true);
 insert into grant_funder_profiles (opportunity_id, version, status, inputs_hash, source_version_ids, data_origin)
   select pg_temp.grant_id(v.g), v.n, v.status, repeat(v.h, 64), v.versions, v.origin
@@ -321,7 +324,9 @@ select is(
         pg_temp.cv('official_requirement', 'code', jsonb_build_array(pg_temp.r('requirement', pg_temp.req('Small businesses may apply')))),
         pg_temp.cv('official_requirement', 'model', jsonb_build_array(pg_temp.r('profile_item', pg_temp.item(0)))),
         pg_temp.cv('official_requirement', 'model', jsonb_build_array(pg_temp.r('section', pg_temp.section('B limited page', 'one'), 'Applicants should read every part'))),
-        pg_temp.cv('historical_pattern', 'code', pg_temp.awards(1, 2, 3), '{"computed": {"m": 3, "n": 2}}'),
+        -- Task 42c (Gate 3C M-1, M-2): over the grant's whole linked set, with the value SQL computes over it
+        pg_temp.cv('historical_pattern', 'code', pg_temp.awards(1, 2, 3), jsonb_build_object('computed', private.grant_pattern_value(
+          public.grant_award_pattern_numbers(pg_temp.grant_id('b-pub')), 'awards_per_fiscal_year', '{}'))),
         pg_temp.cv('historical_pattern', 'code', jsonb_build_array(pg_temp.r('profile_item', pg_temp.item(2))),
                    '{"computed": {"m": 3, "n": 2, "numbers": {"share": 0.67}}}'),
         pg_temp.cv('reasonable_analysis', 'model', jsonb_build_array(pg_temp.r('profile_item', pg_temp.item(0)))),
@@ -329,7 +334,7 @@ select is(
         pg_temp.cv('missing_evidence', 'code', jsonb_build_array(pg_temp.r('finding', (select id from grant_eligibility_findings))), '{"needed_fact_key": "employees"}'),
         pg_temp.cv('missing_evidence', 'model', jsonb_build_array(pg_temp.r('section', pg_temp.section('B NOFO', 'new'))), '{"needed_other": "A letter from the bank"}')],
   array[null, null, null, null, null, null, null, null, null, null, null, null, null]::text[],
-  'claims that fit their labels: a usable fact, a finding or an award; a section quote, an approved rule or official statement; a pattern by code over 3 awards or copying the research''s; analysis on a requirement; code''s fact- and finding-cited missing evidence, and a model''s on a section');
+  'claims that fit their labels: a usable fact, a finding or an award; a section quote, an approved rule or official statement; a pattern by code over the grant''s linked awards with SQL''s value, or copying the research''s; analysis on a requirement; code''s fact- and finding-cited missing evidence, and a model''s on a section');
 select is(pg_temp.cv('verified_fact', 'model', jsonb_build_array(pg_temp.r('profile_item', pg_temp.item(0)))), 'no_fact_finding_or_award',
   'a verified fact citing no fact, finding or award fails');
 select is(pg_temp.cv('verified_fact', 'model', jsonb_build_array(pg_temp.r('fact', pg_temp.fact('Unconfirmed fact')))), 'fact_not_usable',
