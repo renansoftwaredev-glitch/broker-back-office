@@ -192,7 +192,11 @@ reset role;
 -- ---------------------------------------------------------------- the platform track (Phase 5's column does not exist here)
 
 select is((select to_jsonb(a) ->> 'prep_track' from grant_applications a where a.id = (select ax from fx)), null, 'prep_track reads as null on this branch');
+-- sync S2: Phase 3 (20261115002330) made grant_applications_opportunity_id_fkey deferred, so the fixture's inserts leave checks pending and
+-- the table cannot be altered until they run; they run here, and the key is deferred again after the column is added
+set constraints public.grant_applications_opportunity_id_fkey immediate;
 alter table grant_applications add column prep_track text; -- Phase 5's column, added here for the test only (rolled back)
+set constraints public.grant_applications_opportunity_id_fkey deferred;
 update grant_applications set stage = 'strategy_approval', prep_track = 'outside' where id = (select ap from fx);
 update grant_applications set prep_track = 'outside' where id = (select ax from fx);
 set local role authenticated;

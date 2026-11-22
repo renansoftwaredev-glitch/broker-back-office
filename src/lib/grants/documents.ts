@@ -148,7 +148,8 @@ export function documentView(
   // released (this row does not tell); the Release page does
   if (doc.kind === PLATFORM_EXPORT_KIND) {
     return { ...base, kind: "Client package", status: { words: "Package made here", tone: "neutral" },
-      detail: "Made on the Release page, which says whether it was released to the client. It is never read for facts.", actions: [], canOpen: true };
+      detail: "Made on the Release page, which says whether it was released to the client. It is never read for facts.", actions: [], canOpen: true,
+      consent: null }; // sync S2: not a kind that takes the client's permission (Phase 3 Task 39's CONSENT_PURPOSE)
   }
 
   const consentKind = Object.hasOwn(CONSENT_PURPOSE, doc.kind) ? (doc.kind as ConsentKind) : null;

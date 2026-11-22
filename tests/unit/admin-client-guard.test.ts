@@ -793,6 +793,16 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/worker.ts: handed to runOne", // the one claimed job, below
   "src/lib/grants/jobs/worker.ts: rpc grant_job_finish", // the claimed job's end only (a job not running is left as it is)
   "src/lib/grants/jobs/worker.ts: rpc grant_jobs_claim", // due jobs across clients (skip locked, a 6-minute lock; never a client in Deleted)
+  // Phase 4 Task 6: the plan notes' run and save, by the section's own ids (both service role only; grant_plan_notes_save takes the
+  // workspace from the section and checks the run is that section's). Every other call of the handler goes through scopedDb.
+  "src/lib/grants/jobs/write-outline.ts: rpc grant_plan_notes_save",
+  "src/lib/grants/jobs/write-outline.ts: rpc grant_writing_run_add",
+  // Phase 4 Task 10: the section draft's gate question, run and save, by the section's own ids (the scope function reads the application's
+  // own agency's rules; the run and the save are service role only, and the save takes the workspace from the section and checks the run
+  // is that section's). Every other call of the handler goes through scopedDb.
+  "src/lib/grants/jobs/write-section.ts: rpc grant_ai_drafting_scope",
+  "src/lib/grants/jobs/write-section.ts: rpc grant_section_version_save_model",
+  "src/lib/grants/jobs/write-section.ts: rpc grant_writing_run_add",
   // Task 26 (fix round 1, I-1): the Funder research page's progress (loadResearchProgress), after the member's own session read the client and
   // the grant; it writes nothing
   "src/lib/grants/progress.ts: from grant_knowledge_items", // the grant's own documents with a read version, for the documents not read yet in the figure
@@ -825,16 +835,6 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/research/brief.ts: rpc grant_profile_approved_for",
   "src/lib/grants/research/brief.ts: rpc grant_profile_current",
   "src/lib/grants/research/brief.ts: rpc grant_profile_visible_items",
-  // Phase 4 Task 6: the plan notes' run and save, by the section's own ids (both service role only; grant_plan_notes_save takes the
-  // workspace from the section and checks the run is that section's). Every other call of the handler goes through scopedDb.
-  "src/lib/grants/jobs/write-outline.ts: rpc grant_plan_notes_save",
-  "src/lib/grants/jobs/write-outline.ts: rpc grant_writing_run_add",
-  // Phase 4 Task 10: the section draft's gate question, run and save, by the section's own ids (the scope function reads the application's
-  // own agency's rules; the run and the save are service role only, and the save takes the workspace from the section and checks the run
-  // is that section's). Every other call of the handler goes through scopedDb.
-  "src/lib/grants/jobs/write-section.ts: rpc grant_ai_drafting_scope",
-  "src/lib/grants/jobs/write-section.ts: rpc grant_section_version_save_model",
-  "src/lib/grants/jobs/write-section.ts: rpc grant_writing_run_add",
   // Task 18: the sources' helpers, handed the worker's client by the sync handlers (grant_sources is the service role's to write)
   "src/lib/grants/sources.ts: from grant_opportunities", // a source's record count
   "src/lib/grants/sources.ts: from grant_sources", // its state (setSourceState)
