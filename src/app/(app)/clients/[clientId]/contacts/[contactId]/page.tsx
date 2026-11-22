@@ -108,14 +108,15 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
 
   // Task 38 (rulings T38-d, T38-i): the step the workspace's Overview names, for the Grants card: its open application's guide step, else
   // startStep (onboarding while the profile is incomplete, then Find). An archived workspace changes no more, so it gets none. Fix round 1
-  // (M-1): optional, so a failed read is logged by code and leaves the card's link.
-  const grantsNextStep = async (workspaceId: number, timeZone: string): Promise<{ step?: NextStep; start?: StartStep }> => {
+  // (M-1): optional, so a failed read is logged by code and leaves the card's link. Task 42c (carry T38): the step names the company, as the
+  // Overview's does.
+  const grantsNextStep = async (workspaceId: number, company: string, timeZone: string): Promise<{ step?: NextStep; start?: StartStep }> => {
     try {
       const step = (await loadNextSteps(supabase, clientId, [workspaceId])).get(workspaceId);
       if (step) return { step };
       const facts = await loadFacts(supabase, workspaceId);
       const { missing, unconfirmed } = completeness(buildProfile(facts, localDate(new Date(), timeZone)), ELIGIBILITY_KEYS);
-      return { start: startStep({ base: `/clients/${clientId}/grants/customers/${workspaceId}`, company: "this company", started: facts.length > 0, missing, unconfirmed: unconfirmed.length }) };
+      return { start: startStep({ base: `/clients/${clientId}/grants/customers/${workspaceId}`, company, started: facts.length > 0, missing, unconfirmed: unconfirmed.length }) };
     } catch (error) {
       console.error("could not read the grant next step", { code: (error as { code?: string }).code ?? "UNEXPECTED" });
       return {};
@@ -130,11 +131,11 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
     // a failed read leaves the card out and the rest of the page working (logged by code only)
     try {
       if (!(await moduleOn(clientId, "grant_desk"))) return null;
-      const { data, error } = await supabase.from("grant_workspaces").select("id, status").match({ ...mine, company_id: companyId }).maybeSingle();
+      const { data, error } = await supabase.from("grant_workspaces").select("id, status, companies(name)").match({ ...mine, company_id: companyId }).maybeSingle();
       if (error) throw error;
       const canStart = canManageBilling(await getMemberRoles(), c.agency_id);
       const workspaceId = data?.id ?? null;
-      const next = data?.status === "active" ? await grantsNextStep(data.id, c.timezone) : {};
+      const next = data?.status === "active" ? await grantsNextStep(data.id, one(data.companies)?.name ?? "this company", c.timezone) : {};
       return grantsCardState({ companyId, funding: true, hasModule: true, canStart, workspaceId }) === "none" ? null : { companyId, workspaceId, canStart, ...next };
     } catch (error) {
       console.error("could not read the grant workspace", { code: (error as { code?: string }).code ?? "UNEXPECTED" });

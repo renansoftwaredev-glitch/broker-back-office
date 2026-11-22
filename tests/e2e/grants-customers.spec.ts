@@ -302,8 +302,9 @@ test.describe.serial("next steps", () => {
     await expect(page.getByRole("region", { name: "Next step" }).getByRole("link", { name: "Start onboarding" })).toBeVisible();
     // and with the profile complete: no grant is being pursued now, with Find, on both screens
     await open(page, `/clients/${nextClient}/contacts/${contacts[HAZEL]}`);
-    await expect(card.getByRole("region", { name: "Next step" })).toContainText("No grant is being pursued for this company now.");
-    await expect(card.getByRole("link", { name: "Find grants" })).toHaveAttribute("href", `/clients/${nextClient}/grants/customers/${ws[HAZEL]}/find`);
+    // Task 42c (carry T38): the company's name, as on the Overview, never "this company"
+    await expect(card.getByRole("region", { name: "Next step" })).toContainText(`No grant is being pursued for ${HAZEL} now.`);
+    await expect(card.getByRole("link", { name: `Find grants for ${HAZEL}` })).toHaveAttribute("href", `/clients/${nextClient}/grants/customers/${ws[HAZEL]}/find`);
     await axe(page);
     await open(page, `/clients/${nextClient}/grants/customers/${ws[HAZEL]}`);
     const overview = page.getByRole("region", { name: "Next step" });

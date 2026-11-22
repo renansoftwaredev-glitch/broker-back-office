@@ -188,8 +188,10 @@ reset role;
 select is(private.grant_consent_in_force(pg_temp.id('gR1'), 'reviewer_feedback_use', pg_temp.id('Ax')), true, 'in force for that application');
 select is(private.grant_consent_in_force(pg_temp.id('gR1'), 'reviewer_feedback_use'), false, 'not with no application (only future applications count)');
 select is(private.grant_consent_in_force(pg_temp.id('gR1'), 'reviewer_feedback_use', pg_temp.id('Ay')), false, 'nor for another application');
-select is(has_function_privilege('authenticated', 'private.grant_consent_in_force(bigint, text, bigint)', 'execute'), false,
-  'members never call the check themselves');
+-- Task 42c (Gate 3C M-6): members may call it, through Task 51's invoker packet; it answers only for workspaces they reach
+-- (grants_p3_gate_fix_three.test.sql)
+select is(has_function_privilege('authenticated', 'private.grant_consent_in_force(bigint, text, bigint)', 'execute'), true,
+  'members may call the check (Task 51''s invoker packet does)');
 
 -- ---------------------------------------------------------------- grant_consent_revoke
 
@@ -266,6 +268,9 @@ select throws_ok($$select count(*) from grant_document_consents$$, '42501', null
 reset role;
 
 -- ---------------------------------------------------------------- a disposed document's permission is never in force (T39-c)
+
+-- no member session, as a definer the worker runs (Task 42c, M-6: a member's call is held to the workspaces they reach)
+select set_config('request.jwt.claims', '', true);
 
 select is(private.grant_consent_in_force(pg_temp.id('gL1'), 'reviewer_feedback_use'), true, 'the linked reviewer comments'' permission is in force');
 do $$ begin

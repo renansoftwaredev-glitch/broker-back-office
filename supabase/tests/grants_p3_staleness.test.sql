@@ -267,8 +267,10 @@ select is(array[pg_temp.st('K1', 'g-one'), pg_temp.st('K1', 'g-two'), pg_temp.st
   'an edit (a superseding insert) marks every brief of the workspace that used the fact stale, and no other workspace''s');
 select is(pg_temp.notes('grant_brief_stale:'), 'A3 FA 1', 'the change tells the workspace''s other assigned staff member once, not once per brief (the editor is not told)');
 select is((select text || ' ' || link from notifications where engine_key like 'grant_brief_stale:%'),
+  -- Task 42c (Gate 3C M-9): the notice links to the first application marked (min(application_id)); the fixture's applications are inserted
+  -- through a join, so their ids need not follow the values order, and the expected link is the lower of the two, never g-one's by position
   '2 strategy briefs are out of date. A fact was edited. /clients/' || (select id from clients where name = 'FA') || '/grants/applications/'
-    || pg_temp.app('K1', 'g-one') || '/strategy',
+    || least(pg_temp.app('K1', 'g-one'), pg_temp.app('K1', 'g-two')) || '/strategy',
   'the notice says how many and why, and links to a Strategy page');
 select is(array[pg_temp.rechecks(), (select count(*) filter (where latest_assessment_id is not null)::text from grant_applications where workspace_id = pg_temp.ws('K1'))],
   array['K1 g-one 1, K1 g-two 1', '0'],

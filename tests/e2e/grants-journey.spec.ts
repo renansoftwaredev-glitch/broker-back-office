@@ -172,6 +172,7 @@ async function approveRules(page: Page, title: string, testData: boolean, more: 
     else await expect(rule.locator("[data-slot=grant-status]")).toHaveCount(0);
     await rule.getByRole("button", { name: "Approve" }).click();
     await expect(rules.getByRole("status")).toContainText("Approved the rule");
+    await expect(rule).toHaveCount(0); // the refreshed page (Task 42c, carry T41): axe after this reads the settled page
   }
 }
 
@@ -370,6 +371,7 @@ test.describe.serial("grant journey", () => {
     await main.getByRole("button", { name: "Check eligibility" }).click();
     await expect(main.getByRole("status").filter({ hasText: `Checked ${COMPANY}` })).toContainText("Needs verification");
     await neverLive(main);
+    await expect(main.getByRole("region", { name: "Customers checked" }).getByRole("link", { name: COMPANY })).toBeVisible(); // the refreshed page (T41)
     await axe(page);
     await shots(page, "grant");
 
@@ -519,6 +521,7 @@ test.describe.serial("grant journey", () => {
     await expect(waiting).toContainText("1 of 1 sources read");
     await waiting.getByRole("button", { name: "Approve the review" }).click();
     await expect(reviews.getByRole("status")).toContainText(`Approved the review of ${STAFF_TITLE}`);
+    await expect(waiting).toHaveCount(0); // the refreshed page (T41)
     await axe(ownerPage);
 
     // the re-check the approval queued (spec §9.8), run by the grant worker
@@ -580,6 +583,7 @@ test.describe.serial("grant journey", () => {
     await shots(ownerPage, "review");
     await waiting.getByRole("button", { name: "Approve the review" }).click();
     await expect(reviews.getByRole("status")).toContainText(`Approved the review of ${TITLE}`);
+    await expect(waiting).toHaveCount(0); // the refreshed page (T41)
     await axe(ownerPage);
     await ownerPage.context().close();
   });

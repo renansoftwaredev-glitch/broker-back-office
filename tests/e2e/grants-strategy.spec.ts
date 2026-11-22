@@ -601,7 +601,7 @@ test.describe.serial("grant strategy", () => {
     await expect(page.getByRole("main")).toContainText("Needs checking: its source document changed");
   });
 
-  test("re-review M-6: research still building is never started again; Start strategy research only moves the application", async ({ page }) => {
+  test("re-review M-6: research still building is never started again; Start strategy research only moves the application, says so and offers the recovery", async ({ page }) => {
     const opportunity = one<{ id: number }>(`select opportunity_id as id from grant_applications where id = ${unresearchedApp}`).id;
     superuser(`delete from public.grant_jobs where client_id = ${clientId}`);
     superuser(`do $$ begin
@@ -615,10 +615,16 @@ test.describe.serial("grant strategy", () => {
     const dialog = page.getByRole("dialog", { name: "Start strategy research?" });
     await expect(dialog).toContainText("The funder research already exists, so nothing more is read now.");
     await dialog.getByRole("button", { name: "Start" }).click();
-    // the move refreshes the page, and Start strategy research (with its status line) leaves it, so the outcome is read from the database
+    // the move refreshes the page and Start strategy research leaves it; its words stay in the page-level status line (Task 42c carry)
     await expect.poll(() => one<{ stage: string }>(`select stage from grant_applications where id = ${unresearchedApp}`).stage).toBe("strategy_in_progress");
     await expect(page.getByRole("main")).toContainText("Stage: Strategy in progress");
+    await expect(page.getByRole("status").filter({ hasText: "Strategy work started." })).toHaveText("Strategy work started.");
+    await expect(page.getByRole("status").filter({ hasText: "Strategy work started." })).toBeFocused(); // focus is never lost to the page
     await expect(page.getByRole("main")).not.toContainText("Research started");
     expect(one<{ n: number }>(`select count(*)::int as n from grant_jobs where client_id = ${clientId}`).n).toBe(0); // nothing queued
+    // carries T37-m6-a and T37-m6-b: the version stuck building is recovered from here, as from the Funder research page
+    await expect(page.getByRole("button", { name: "Research this funder" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Start strategy research" })).toHaveCount(0);
+    await axe(page);
   });
 });

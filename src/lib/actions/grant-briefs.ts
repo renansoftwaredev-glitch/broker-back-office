@@ -22,6 +22,7 @@ const ARCHIVED = "This grant workspace is archived. An owner or admin can restor
 const NO_DECISION = "Check eligibility before starting strategy work.";
 const NOT_IN_STRATEGY = "Start strategy research on this application before building its brief.";
 const NOTHING_TO_REBUILD = "This brief waits for its decision. It is built again only once it is out of date or approved as Investigate further.";
+const RESEARCH_UNREAD = "We could not check the grant's research. Choose Research this funder on this page to start it.";
 // GR031 from a staff claim (fix round 1, T37-a): the claim may cite a fact, a finding or another statement, so the words name no document
 const NOT_IN_SOURCES = "This number is not in the sources you cited. Write each number as a cited source writes it.";
 
@@ -63,13 +64,21 @@ export async function startStrategy(input: z.input<typeof applicationSchema>): P
     const { error } = await supabase.rpc("grant_application_stage_move", { p_application_id: app.id, p_to_stage: "strategy_in_progress", p_note: "Strategy research started" });
     if (error?.code === "22023") throw fail(NO_DECISION); // the move's other refusals (archived, a move from this stage) were read above
     if (error) throw dbFailure(error, "start strategy work"); // GR034, GR006 in their own words
-    const { data: current, error: currentError } = await supabase.rpc("grant_profile_current", { p_opportunity_id: app.opportunity_id });
-    if (currentError) throw dbFailure(currentError, "read the grant's research");
-    // Fix round 2 (re-review M-6): research still building counts as research, as the dialog says, so nothing is read again
-    const { count: building, error: buildingError } = current ? { count: 0, error: null }
-      : await supabase.from("grant_funder_profiles").select("id", { count: "exact", head: true }).eq("opportunity_id", app.opportunity_id).eq("status", "building");
-    if (buildingError) throw dbFailure(buildingError, "read the grant's research");
-    const research = current || building ? null : await startFunderResearch({ clientId: app.client_id, opportunityId: app.opportunity_id });
+    // Task 42c (carry T37-m6-a): the move is committed, so a failed read from here on is said as research not started and the page is read
+    // again, where Research this funder is offered; it never reads as a failed start with Start still showing
+    let research: Awaited<ReturnType<typeof startFunderResearch>> | null;
+    try {
+      const { data: current, error: currentError } = await supabase.rpc("grant_profile_current", { p_opportunity_id: app.opportunity_id });
+      if (currentError) throw currentError;
+      // Fix round 2 (re-review M-6): research still building counts as research, as the dialog says, so nothing is read again
+      const { count: building, error: buildingError } = current ? { count: 0, error: null }
+        : await supabase.from("grant_funder_profiles").select("id", { count: "exact", head: true }).eq("opportunity_id", app.opportunity_id).eq("status", "building");
+      if (buildingError) throw buildingError;
+      research = current || building ? null : await startFunderResearch({ clientId: app.client_id, opportunityId: app.opportunity_id });
+    } catch (readError) {
+      console.error("grant strategy research read failed", { applicationId: app.id, code: (readError as { code?: string }).code ?? "UNEXPECTED" });
+      research = { ok: false, error: RESEARCH_UNREAD };
+    }
     refresh();
     return { ok: true, data: { research } };
   });

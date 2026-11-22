@@ -9,6 +9,7 @@ import { AssessmentsRow } from "@/components/grants/assessments-row";
 import { BriefApproveForm, type Recommendation } from "@/components/grants/brief-approve-form";
 import { BriefSections } from "@/components/grants/brief-sections";
 import { GuideSteps, NOT_REVIEWED } from "@/components/grants/guide-steps";
+import { ResearchStart } from "@/components/grants/research-start";
 import { SignoffForm } from "@/components/grants/signoff-form";
 import { RequestBrief, StartStrategy, SubmitBrief } from "@/components/grants/strategy-actions";
 import { Termed } from "@/components/grants/term-tip";
@@ -62,7 +63,8 @@ async function startReserve(clientId: number, opportunityId: number): Promise<nu
 // The Strategy page of one application (spec §10, §13, §15.3, §16.1; Task 37): what to do next, the three assessments, the strategy brief's
 // twelve sections with their labels and sources, the client's confirmations and the professional review, and the decision. One primary
 // action per state (strategyState): Start strategy research, Build the strategy brief, Submit for approval, Approve (owners and admins), or,
-// after Investigate further, Build the brief again (fix round 1, T37-c). A stale brief
+// after Investigate further, Build the brief again (fix round 1, T37-c). Task 42c (carries T37-m6-a, T37-m6-b): in strategy work with no
+// research ready (none started, or a version stuck building), Research this funder, as the Funder research page offers it. A stale brief
 // keeps its words and loses its standing: it says why, and cannot be approved. Test data says so (F4). Funding clients only (404 otherwise),
 // the locked page without the grant desk; an application the caller does not reach is the house 404.
 export default async function StrategyPage({ params }: PageProps<"/clients/[clientId]/grants/applications/[applicationId]/strategy">) {
@@ -111,7 +113,11 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
     confirmed: new Set(signoffs.filter((s) => s.kind === "client_confirmed").map((s) => s.step_key)), points: points.map((p) => p.key), professional,
   });
   const { open, primary, waived, openItems } = state;
-  const reserve = primary === "start" && !state.researched && role !== "staff" ? await startReserve(client.id, r.id) : null;
+  // Task 42c (carries T37-m6-a, T37-m6-b): the start moved the application but no research is ready (its read failed, or a version is stuck
+  // building): the research is started from here as from the Funder research page; a second start is safe (its jobs are deduplicated)
+  const recover = open && primary === null && app.stage === "strategy_in_progress" && !snapshot.closed
+    && (snapshot.profileState === "none" || snapshot.profileState === "building");
+  const reserve = ((primary === "start" && !state.researched) || recover) && role !== "staff" ? await startReserve(client.id, r.id) : null;
   const questions = clientQuestions(snapshot.missingFactKeys, claims.filter((c) => c.needs === "ask_client" && !c.removed).map((c) => c.text));
   const signable = open && (status === "ready" || status === "approved");
   const rule = page.aiRule;
@@ -127,6 +133,7 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
           primary === "start" ? <StartStrategy applicationId={app.id} role={role} researched={state.researched} reserveCents={reserve} primary />
             : primary === "build" || primary === "rebuild" ? <RequestBrief applicationId={app.id} role={role} again={primary === "rebuild"} primary />
             : primary === "submit" && brief ? <SubmitBrief briefId={brief.id} />
+            : recover ? <ResearchStart clientId={client.id} opportunityId={r.id} role={role} reserveCents={reserve} />
             : undefined
         }
       />

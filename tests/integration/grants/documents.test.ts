@@ -78,12 +78,12 @@ const due = async (grantDoc: number) =>
   ok(await admin.from("grant_jobs").update({ run_after: new Date().toISOString() }).eq("dedupe_key", `extract_document:${grantDoc}`).eq("status", "queued").select("id"), "make it due");
 const policy = (rule: "ask" | "block" | "allow") =>
   superuserExec(`insert into public.grant_settings (agency_id, unscanned_policy) values (${fx.agencyId}, '${rule}') on conflict (agency_id) do update set unscanned_policy = excluded.unscanned_policy`);
-// a loan document of the client, stored, made as the superuser (its file is never read here)
+// a loan document of the client, stored, made as the superuser (its file is never read here). Task 42c (carry T11-h): one superuser call,
+// the insert returning its id: each call is a CLI run of about a second, and T11-h made 24 of them against its 30 s limit.
 function loanDocument(over: { contact?: number | null; deal?: number | null; cls?: string; status?: string; mime?: string; name: string }): number {
-  superuserExec(`insert into public.vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, disposed_at, source, storage_path)
+  return Number((superuserQuery(`insert into public.vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, disposed_at, source, storage_path)
     values (${clientId}, ${over.contact ?? "null"}, ${over.deal ?? "null"}, '${over.cls ?? "business_document"}', '${over.name}', '${over.mime ?? "application/pdf"}', 10,
-            '${over.status ?? "stored"}', ${over.status === "disposed" ? "now()" : "null"}, 'staff', '${clientId}/' || gen_random_uuid())`);
-  return Number((superuserQuery(`select id from public.vault_documents where client_id = ${clientId} and file_name = '${over.name}'`)[0] as { id: number }).id);
+            '${over.status ?? "stored"}', ${over.status === "disposed" ? "now()" : "null"}, 'staff', '${clientId}/' || gen_random_uuid()) returning id`)[0] as { id: number }).id);
 }
 
 beforeAll(async () => {
@@ -217,15 +217,14 @@ it("T11-f: the click race (Read it anyway landing while the job finished) is clo
 });
 
 it("T11-h: the picker offers exactly what grant_document_link takes of the stored PDFs and DOCXs, and nothing without the vault power", async () => {
+  // the test pipeline and its stage, then each deal, one superuser call each (carry T11-h)
+  superuserExec(`with p as (insert into public.pipelines (client_id, key, name) values (${clientId}, 'grants-test', 'Test') returning id, client_id)
+    insert into public.pipeline_stages (client_id, pipeline_id, key, name, kind) select client_id, id, 'open', 'Open', 'open' from p`);
   const deal = (company: number, contact: number | null) => {
-    superuserExec(`insert into public.pipelines (client_id, key, name) values (${clientId}, 'grants-test', 'Test') on conflict do nothing`);
-    superuserExec(`insert into public.pipeline_stages (client_id, pipeline_id, key, name, kind)
-      select ${clientId}, id, 'open', 'Open', 'open' from public.pipelines where client_id = ${clientId} and key = 'grants-test' on conflict do nothing`);
     const name = `deal ${company} ${contact ?? "none"} ${randomBytes(3).toString("hex")}`;
-    superuserExec(`insert into public.opportunities (client_id, pipeline_id, stage_id, company_id, contact_id, name)
+    return Number((superuserQuery(`insert into public.opportunities (client_id, pipeline_id, stage_id, company_id, contact_id, name)
       select s.client_id, s.pipeline_id, s.id, ${company}, ${contact ?? "null"}, '${name}' from public.pipeline_stages s
-      join public.pipelines p on p.id = s.pipeline_id where p.client_id = ${clientId} and p.key = 'grants-test'`);
-    return Number((superuserQuery(`select id from public.opportunities where client_id = ${clientId} and name = '${name}'`)[0] as { id: number }).id);
+      join public.pipelines p on p.id = s.pipeline_id where p.client_id = ${clientId} and p.key = 'grants-test' returning id`)[0] as { id: number }).id);
   };
   const docs = {
     x: loanDocument({ contact: contactX, name: "business-document-1.pdf" }),

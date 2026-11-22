@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { useActionStatus } from "@/components/action-status";
 import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
@@ -11,7 +12,9 @@ import { startedWords } from "./research-start";
 
 // The Strategy page's primary actions, one per state (spec §15.1, §15.3): Start strategy research and Build the strategy brief spend AI, so
 // each first asks for a yes in a modal dialog (it traps focus, closes on Escape and hands focus back), as Research this funder does; Submit for
-// approval does not. What happened stays on the page in a status line.
+// approval does not. What happened stays on the page in a status line. Task 42c (Gate 3C carry): the dialog's button leaves the page once the
+// action refreshes it, so its words go to the page-level status line (useActionStatus), which outlives the refresh; its own line only where
+// the page holds none.
 
 function YesDialog({ name, title, what, yes, primary, run }: {
   name: string; title: string; what: string[]; yes: string; primary: boolean; run: () => Promise<ActionResult<string>>;
@@ -20,6 +23,7 @@ function YesDialog({ name, title, what, yes, primary, run }: {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const say = useActionStatus();
   const key = name.toLowerCase().replaceAll(" ", "-");
 
   async function go() {
@@ -29,7 +33,8 @@ function YesDialog({ name, title, what, yes, primary, run }: {
       const result = await run();
       if (result.ok) {
         dialog.current?.close();
-        setDone(result.data);
+        if (say) say(result.data);
+        else setDone(result.data);
       } else {
         setError(result.error);
       }
@@ -89,7 +94,7 @@ export function RequestBrief({ applicationId, role, again = false, primary }: { 
   return (
     <YesDialog name={again ? "Build the brief again" : "Build the strategy brief"} title="Build the strategy brief?" yes="Build the brief" primary={primary}
         what={["We put the funder's rules next to the customer's verified facts, section by section. Building the brief uses AI.", spendWords(role, null)]}
-        run={() => said(requestBrief({ application_id: applicationId }), () => "The brief is being built. This page shows it once it is ready, and you are told.")} />
+        run={() => said(requestBrief({ application_id: applicationId }), () => "Building the brief started. This page shows it once it is ready, and you are told.")} />
   );
 }
 

@@ -298,6 +298,7 @@ test.describe.serial("grant review", () => {
     await expect(rules.getByRole("status")).toContainText("Approved the rule");
     await waiting.getByRole("button", { name: "Approve the review" }).click();
     await expect(reviews.getByRole("status")).toContainText(`Approved the review of ${TITLE}`);
+    await expect(waiting).toHaveCount(0); // the refreshed page (Task 42c, carry T41): axe reads the settled page
     await axe(ownerPage);
 
     // the re-check the approval queued, run by the grant worker
