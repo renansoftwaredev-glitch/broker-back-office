@@ -201,6 +201,8 @@ const NOT_REASONS: Record<string, string> = {
   READER_DEFERRED: "a knowledge page's read not made, backed off an hour",
   // Task SEC-1: a member's save of a funding or credit-repair contact's date of birth (a CODE_MESSAGES code); no engine step writes it
   FN013: "a date of birth refused on a funding or credit-repair contact",
+  // SEC-1 fix round 1 (I1): the database's refusal to issue a closed link again; a run's step reads it as LINK_EXPIRED, which has words
+  PY004: "a closed link the database will not issue again",
 };
 // WF and BK (Task R5a-1, calendars and booking: a member's or the booking page's refusal) codes are CODE_MESSAGES; no run meets them.
 // RC (Task RXa-1, the receptionist: a session's hand-off and an owner's refusal) codes are CODE_MESSAGES too; no run meets them

@@ -55,9 +55,9 @@ $$;
 create function pg_temp.issue(p_id bigint, p_n text) returns void language plpgsql as $$
 begin
   if (select kind from invoices where id = p_id) = 'estimate' then
-    perform estimate_issue_token((select a from fx), p_id, pg_temp.hash(p_n), pg_temp.key(p_id));
+    perform estimate_issue_link((select a from fx), p_id, pg_temp.hash(p_n), pg_temp.key(p_id));
   else
-    perform invoice_issue_token((select a from fx), p_id, pg_temp.hash(p_n), pg_temp.key(p_id));
+    perform invoice_issue_link((select a from fx), p_id, pg_temp.hash(p_n), pg_temp.key(p_id));
   end if;
 end $$;
 -- a void or uncollectible invoice's last change was p_days ago (set_updated_at stamps now(), so it is off for this one write)
@@ -118,7 +118,7 @@ select pg_temp.issue((select id from e1), 'e');
 select invoice_link_renew((select a from fx), (select id from e1));
 select is(estimate_view(pg_temp.tok('e')), null, 'an estimate''s link is renewed the same way');
 -- fix round 1 (M2): a hash made with a key that changed meanwhile (a new link) is refused, so a revoked link never comes back
-select throws_ok(format('select invoice_issue_token(%s, %s, pg_temp.hash(''c''), %L)', (select a from fx), (select id from i1), (select k from k1)), '40001', null,
+select throws_ok(format('select invoice_issue_link(%s, %s, pg_temp.hash(''c''), %L)', (select a from fx), (select id from i1), (select k from k1)), '40001', null,
   'a link made with the key before a new link is refused (the app tries once more with the new key)');
 select throws_ok(format('select invoice_issue_token(%s, %s, pg_temp.hash(''c''))', (select a from fx), (select id from i1)), '40001', null,
   'and so is an old-style issue for an invoice that has a key');
@@ -133,9 +133,11 @@ select is(invoice_view(pg_temp.tok('f'), false), null, 'an invoice paid 31 days 
 -- fix round 1 (I1): only a new link opens it again; Copy link, a workflow's {{invoice.link}} or Send never do (PY004, nothing written)
 select throws_ok($$select pg_temp.issue((select id from paid_old), 'f')$$, 'PY004', null, 'issuing its link again is refused: it has expired');
 select is(invoice_view(pg_temp.tok('f'), false), null, 'so Copy link does not open it again');
+create temp table member_issue as
+  select format('select invoice_issue_link(%s, %s, %L::bytea, null)', (select a from fx), (select id from paid_old), pg_temp.hash('f')) as q;
+grant select on member_issue to authenticated;
 set local role authenticated;
-select throws_ok(format('select invoice_issue_token(%s, %s, pg_temp.hash(''f''), null)', (select a from fx), (select id from paid_old)), '42501', null,
-  'a member cannot issue a link at all');
+select throws_ok((select q from member_issue), '42501', 'permission denied for function invoice_issue_link', 'a member cannot issue a link at all');
 reset role;
 select invoice_link_renew((select a from fx), (select id from paid_old));
 select pg_temp.issue((select id from paid_old), 'p');

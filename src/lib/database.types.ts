@@ -5687,6 +5687,9 @@ isOneToOne: false
 "estimate_decide":
 { Args: { "p_choice": string,"p_reason": string,"p_token": string }; Returns: Json
                            },
+"estimate_issue_link":
+{ Args: { "p_client_id": number,"p_invoice_id": number,"p_key": string,"p_token_hash": string }; Returns: undefined
+                           },
 "estimate_issue_token":
 { Args: { "p_client_id": number,"p_invoice_id": number,"p_token_hash": string }; Returns: undefined
                            },
@@ -5838,6 +5841,9 @@ isOneToOne: false
                            },
 "invoice_installments_make":
 { Args: { "p_invoice_id": number }; Returns: number
+                           },
+"invoice_issue_link":
+{ Args: { "p_client_id": number,"p_invoice_id": number,"p_key": string,"p_token_hash": string }; Returns: undefined
                            },
 "invoice_issue_token":
 { Args: { "p_client_id": number,"p_invoice_id": number,"p_token_hash": string }; Returns: undefined

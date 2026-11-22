@@ -1432,10 +1432,10 @@ describe("email, links and staff notices (Task 21)", () => {
   test("{{invoice.link}} of an invoice whose link expired fails the step (LINK_EXPIRED) and sends nothing", async () => {
     const paid = { id: 31, contact_id: 4, opportunity_id: null, provider: "manual", provider_invoice_id: null, kind: "invoice", status: "paid", total_cents: 50000, amount_paid_cents: 50000, due_on: "2026-09-01", hosted_url: null };
     const db = stub(
-      { link_key: () => ({ data: "ab".repeat(32), error: null }), invoice_issue_token: () => ({ data: null, error: { code: "PY004" } }) },
+      { link_key: () => ({ data: "ab".repeat(32) }), invoice_issue_link: () => ({ data: null, error: { code: "PY004" } }) },
       null,
       null,
-      { invoices: () => ({ data: paid, error: null }) },
+      { invoices: () => ({ data: paid }) },
     );
     await runStep(context(db.db, [mail("n_mail0001", "Your receipt: {{invoice.link}}"), after], { subject_type: "invoice", subject_id: 31 }));
     expect(sent()).toEqual([]);

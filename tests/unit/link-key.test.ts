@@ -9,7 +9,7 @@ vi.mock("server-only", () => ({}));
 
 import { estimateToken } from "@/lib/payments/estimates";
 import { invoiceToken } from "@/lib/payments/invoice-link";
-import { keyedToken, linkKey } from "@/lib/link-key";
+import { issueInvoiceToken, keyedToken, linkKey } from "@/lib/link-key";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 
 const SECRET = "s".repeat(32);
@@ -43,4 +43,27 @@ test("linkKey asks the database for the record's key; a refusal throws with its 
   expect(await linkKey(db(null, null), "appointment", 9)).toBeNull();
   expect(calls).toEqual([["link_key", { p_kind: "invoice", p_id: 41 }], ["link_key", { p_kind: "appointment", p_id: 9 }]]);
   await expect(linkKey(db(null, { code: "22023", message: "not an invoice of this client" }), "invoice", 41)).rejects.toMatchObject({ message: "LINK_KEY", code: "22023" });
+});
+
+// SEC-1 fix round 1: the hash goes with the key it was made with; a key a new link changed meanwhile (40001) is read again once, a closed
+// link (PY004) is LINK_EXPIRED, anything else keeps its code
+test("issueInvoiceToken: once more with the new key after 40001; PY004 is LINK_EXPIRED", async () => {
+  vi.stubEnv("LINK_TOKEN_SECRET", SECRET);
+  const fresh = "1f".repeat(32);
+  const db = (keys: string[], issues: ({ code: string } | null)[]) => {
+    const calls: [string, Record<string, unknown>][] = [];
+    const rpc = async (name: string, args: Record<string, unknown>) => {
+      calls.push([name, args]);
+      return name === "link_key" ? { data: keys.shift() ?? null, error: null } : { data: null, error: issues.shift() ?? null };
+    };
+    return { db: { rpc } as unknown as ScopedDb, calls };
+  };
+  const raced = db([KEY, fresh], [{ code: "40001" }, null]);
+  expect(await issueInvoiceToken(raced.db, "i", 7, 41)).toBe(keyedToken("i", 7, 41, fresh, SECRET));
+  expect(raced.calls.filter(([name]) => name === "invoice_issue_link").map(([, args]) => args.p_key)).toEqual([KEY, fresh]);
+  const twice = db([KEY, fresh], [{ code: "40001" }, { code: "40001" }]);
+  await expect(issueInvoiceToken(twice.db, "e", 7, 41)).rejects.toMatchObject({ message: "ESTIMATE_LINK", code: "40001" });
+  expect(twice.calls.map(([name]) => name)).toEqual(["link_key", "estimate_issue_link", "link_key", "estimate_issue_link"]);
+  await expect(issueInvoiceToken(db([KEY], [{ code: "PY004" }]).db, "i", 7, 41)).rejects.toThrow("LINK_EXPIRED");
+  await expect(issueInvoiceToken(db([KEY], [{ code: "22023" }]).db, "i", 7, 41)).rejects.toMatchObject({ message: "INVOICE_LINK", code: "22023" });
 });

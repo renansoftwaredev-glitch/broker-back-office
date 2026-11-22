@@ -195,7 +195,7 @@ export async function queueClientMessage(
     // the one unique rule on queued messages: one status update waits per deal (review m5)
     if (error?.code === "23505") throw fail("A status update is already waiting to go.");
     if (error) {
-      console.error("could not queue the client message", { code: error.code, message: error.message });
+      console.error("could not queue the client message", { code: error.code }); // SEC-1 fix round 1 (M1): the code only
       throw fail("Could not queue the message. Please try again.");
     }
     return;
@@ -209,8 +209,8 @@ export async function queueClientMessage(
     assignee_user_id: input.assignee_user_id,
   });
   if (error) {
-    // Code and message only, as dbFailure logs them (that helper is server-only, see the top of this file).
-    console.error("could not add the reminder task", { code: error.code, message: error.message });
+    // The code only, as dbFailure logs it (that helper is server-only, see the top of this file; SEC-1 fix round 1, M1).
+    console.error("could not add the reminder task", { code: error.code });
     throw fail("Could not add the reminder task. Please try again.");
   }
 }

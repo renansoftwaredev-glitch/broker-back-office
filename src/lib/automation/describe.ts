@@ -356,6 +356,7 @@ export const REASON_TEXT: Record<string, string> = {
   GBP_UNREACHABLE: "Google could not be reached",
   LINK_SECRET_MISSING: "the app's key for signing links is not set up yet",
   APP_URL_MISSING: "the app's web address is not set up yet",
+  LINK_EXPIRED: "the customer's link has expired (30 days after it was paid or closed); an owner or admin can make a new link", // SEC-1 fix round 1 (I1)
   APP_URL_NOT_HTTPS: "the app's web address does not start with https, so a payment link cannot be made",
   BAD_SIGNATURE: "the webhook's signature did not match",
   MISSING_HEADERS: "the webhook came without its signature",

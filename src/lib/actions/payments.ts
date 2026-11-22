@@ -897,7 +897,7 @@ export async function sendInvoice(input: { invoice_id: number; channel: "sms" | 
         link = await issueInvoiceLink(db, invoice.client_id, invoice.id);
       } catch (error) {
         console.error("invoice: no link", { code: logCode(error), clientId: invoice.client_id });
-        throw fail("The invoice link could not be made. Please try again.");
+        throw fail(linkWords(error, "invoice"));
       }
       const sent = await oneOffAction(db, to, {
         ...message,
@@ -1076,7 +1076,7 @@ export async function markInvoiceSent(input: { invoice_id: number }): Promise<Ac
         await issueInvoiceLink(db, invoice.client_id, invoice.id);
       } catch (error) {
         console.error("invoice: no link", { code: logCode(error), clientId: invoice.client_id });
-        throw fail("The invoice link could not be made. Please try again.");
+        throw fail(linkWords(error, "invoice"));
       }
       const now = new Date().toISOString();
       if (invoice.split_plan) await openInstallments(db, invoice.id, now);
@@ -1109,11 +1109,17 @@ export async function invoiceLink(input: { invoice_id: number }): Promise<Action
     try {
       return { ok: true, data: { link: await issueInvoiceLink(scopedDb(createAdminSupabase(), invoice.client_id), invoice.client_id, invoice.id) } };
     } catch (error) {
-      console.error("invoice: no link", { code: (error as { code?: string }).code ?? "UNEXPECTED", clientId: invoice.client_id });
-      throw fail("The invoice link could not be made. Please try again.");
+      console.error("invoice: no link", { code: logCode(error), clientId: invoice.client_id });
+      throw fail(linkWords(error, "invoice"));
     }
   });
 }
+
+// SEC-1 fix round 1 (I1): a link closed more than 30 days ago is never issued again (Copy link and Send included); only an owner's or an
+// admin's "Make a new link" opens it
+const LINK_EXPIRED_WORDS = "This link has expired. An owner or admin can make a new link.";
+const linkWords = (error: unknown, what: "invoice" | "estimate") =>
+  error instanceof Error && error.message === "LINK_EXPIRED" ? LINK_EXPIRED_WORDS : `The ${what} link could not be made. Please try again.`;
 
 // ---------------------------------------------------------------- estimates (Task 36)
 
@@ -1162,7 +1168,7 @@ export async function sendEstimate(input: { invoice_id: number; channel: "sms" |
         link = await issueEstimateLink(db, estimate.client_id, estimate.id);
       } catch (error) {
         console.error("estimate: no link", { code: logCode(error), clientId: estimate.client_id });
-        throw fail("The estimate link could not be made. Please try again.");
+        throw fail(linkWords(error, "estimate"));
       }
       const sent = await oneOffAction(db, to, { ...message, values: estimateValues(estimate, link), masked: { link: "[estimate link]", ...(statusOnly && { amount: "[amount]" }) } });
       if (sent.ok || /not known whether/.test(sent.error)) {
@@ -1214,8 +1220,8 @@ export async function estimateLink(input: { invoice_id: number }): Promise<Actio
     try {
       return { ok: true, data: { link: await issueEstimateLink(scopedDb(createAdminSupabase(), estimate.client_id), estimate.client_id, estimate.id) } };
     } catch (error) {
-      console.error("estimate: no link", { code: (error as { code?: string }).code ?? "UNEXPECTED", clientId: estimate.client_id });
-      throw fail("The estimate link could not be made. Please try again.");
+      console.error("estimate: no link", { code: logCode(error), clientId: estimate.client_id });
+      throw fail(linkWords(error, "estimate"));
     }
   });
 }

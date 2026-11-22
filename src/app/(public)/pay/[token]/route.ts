@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { appUrl } from "@/lib/app-url";
-import { DbError, ProviderError } from "@/lib/automation/errors";
+import { DbError, logCode } from "@/lib/automation/errors";
 import { formatMoney } from "@/lib/money";
 import { anetCredentials, anetFormUrl, hostedPageToken, readPayToken } from "@/lib/payments/providers/authorizenet";
 import { tokenHash } from "@/lib/proposals/token";
@@ -174,7 +174,7 @@ export async function POST(_request: Request, { params }: RouteContext<"/pay/[to
         cancelUrl: back,
       });
     } catch (error) {
-      console.error("pay page: no payment page", { code: error instanceof ProviderError ? error.code : error instanceof Error ? error.message : "UNEXPECTED", clientId });
+      console.error("pay page: no payment page", { code: logCode(error), clientId }); // SEC-1 fix round 1 (M1): never a message
       return page(503, "Not available", `<h1>Payment is not available right now.</h1><p>Please try again later, or contact ${escape(business)}.</p>`);
     }
     return page(

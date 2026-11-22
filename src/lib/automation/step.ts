@@ -912,7 +912,8 @@ async function videoOf(ctx: StepContext, appointmentId: number): Promise<{ words
   };
 }
 
-const LINK_CODES = new Set(["APP_URL_MISSING", "LINK_SECRET_MISSING"]);
+// SEC-1 fix round 1 (I1): LINK_EXPIRED, an invoice's or estimate's link closed more than 30 days ago: the step fails, no expired link goes out
+const LINK_CODES = new Set(["APP_URL_MISSING", "LINK_SECRET_MISSING", "LINK_EXPIRED"]);
 const linkFailure = (error: unknown): string | null => (error instanceof Error && LINK_CODES.has(error.message) ? error.message : null);
 
 // `keys`: the placeholders the texts use; a link is made only when asked for (and the review link only when the client has one). Task 85b:
