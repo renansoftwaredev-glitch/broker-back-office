@@ -7,6 +7,8 @@
 //   GET  /2010-04-01/Accounts/{AC}/IncomingPhoneNumbers/{PN}.json         one number
 //   POST /2010-04-01/Accounts/{AC}/IncomingPhoneNumbers/{PN}.json         its voice settings (VoiceUrl, VoiceMethod, VoiceFallbackUrl,
 //                                                                         VoiceFallbackMethod, StatusCallback, StatusCallbackMethod; Task 83)
+//                                                                         and its own SMS settings and apps (SmsUrl, SmsMethod, SmsFallbackUrl,
+//                                                                         SmsFallbackMethod, SmsApplicationSid, VoiceApplicationSid; F2-O)
 //   GET  /2010-04-01/Accounts/{AC}/Recordings/{RE}.mp3                    a voicemail's audio, only once it is completed (else 404; Task 83)
 //   POST /2010-04-01/Accounts/{AC}/IncomingPhoneNumbers.json              buy one (PhoneNumber)
 //   GET  /2010-04-01/Accounts/{AC}/AvailablePhoneNumbers/US/Local.json    search by AreaCode, or InLocality and InRegion (Task R4b-4)
@@ -24,6 +26,7 @@
 //   POST /2010-04-01/Accounts/{AC}/Applications/{AP}.json                 an app's update (VoiceUrl, VoiceMethod, StatusCallback,
 //                                                                         StatusCallbackMethod; the fields not sent are kept): 200 with the app
 //   GET|POST /v1/Services, GET|POST /v1/Services/{MG}, GET|POST /v1/Services/{MG}/PhoneNumbers   Messaging Services
+//   DELETE /v1/Services/{MG}/PhoneNumbers/{PN}                            a number off the service (F2-O, a move back): 204 with no body
 //   GET  /v1/PhoneNumbers/Countries/US                                    the monthly price per number type
 //   GET|POST /v2/Services, POST /v2/Services/{GA}                         Intelligence Services (intelligence.twilio.com; Task R4b-3): UniqueName
 //                                                                         unique per account (else 409, 20001), WebhookUrl, AutoTranscribe …
@@ -33,6 +36,7 @@
 //   GET  /v1/CustomerProfiles/{BU}                                        a Trust Hub customer profile (trusthub.twilio.com; Task 29)
 //   GET  /v1/a2p/BrandRegistrations/{BN}                                  an A2P brand: status, identity_status, errors[] (Task 29)
 //   GET  /v1/Services/{MG}/Compliance/Usa2p/{QE}                          an A2P campaign: campaign_status, errors[] (Task 29)
+//   GET  /v1/Services/{MG}/Compliance/Usa2p                               the service's campaigns, {compliance: [...]} (F2-O: a shared service)
 // A record made in the Console that the API does not return is simply not added (404). Any POST to Trust Hub, BrandRegistrations or Usa2p
 // is recorded and refused, so a test can show none was made (EN123: every step is guided). GET /__site?url=<address> (no auth) is the
 // business's own website for the A2P review (A2P_SITE_BASE_URL points there in tests): mock.sites holds each page.
@@ -48,6 +52,9 @@ export type MockNumber = {
   phone_number: string;
   friendly_name: string;
   sms_url: string;
+  sms_method: string;
+  sms_fallback_url: string;
+  sms_fallback_method: string;
   sms_application_sid: string;
   // voice (Task 83; task-83-verify.md rows 50-52): what answers the number's calls; an app or a trunk takes precedence over voice_url
   voice_url: string;
@@ -168,6 +175,9 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
         phone_number: e164,
         friendly_name: e164,
         sms_url: "",
+        sms_method: "POST",
+        sms_fallback_url: "",
+        sms_fallback_method: "POST",
         sms_application_sid: "",
         voice_url: "",
         voice_method: "POST",
@@ -276,7 +286,20 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
     if (rest && (m = /^\/IncomingPhoneNumbers\/(PN[0-9a-f]{32})\.json$/.exec(rest)) && method === "POST") {
       const n = account.numbers.find((x) => x.sid === m![1]);
       if (!n) return error(response, 404, 20404, "The requested resource was not found");
-      const fields = { VoiceUrl: "voice_url", VoiceMethod: "voice_method", VoiceFallbackUrl: "voice_fallback_url", VoiceFallbackMethod: "voice_fallback_method", StatusCallback: "status_callback", StatusCallbackMethod: "status_callback_method" } as const;
+      const fields = {
+        VoiceUrl: "voice_url",
+        VoiceMethod: "voice_method",
+        VoiceFallbackUrl: "voice_fallback_url",
+        VoiceFallbackMethod: "voice_fallback_method",
+        StatusCallback: "status_callback",
+        StatusCallbackMethod: "status_callback_method",
+        SmsUrl: "sms_url",
+        SmsMethod: "sms_method",
+        SmsFallbackUrl: "sms_fallback_url",
+        SmsFallbackMethod: "sms_fallback_method",
+        SmsApplicationSid: "sms_application_sid",
+        VoiceApplicationSid: "voice_application_sid",
+      } as const;
       for (const [param, key] of Object.entries(fields)) if (form[param] !== undefined) n[key] = form[param]!;
       return json(response, 200, numberJson(account, n));
     }
@@ -465,6 +488,17 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
       };
       account.services.push(service);
       return json(response, 201, serviceJson(account, service));
+    }
+    if ((m = /^\/v1\/Services\/(MG[0-9a-f]{32})\/PhoneNumbers\/(PN[0-9a-f]{32})$/.exec(path)) && method === "DELETE") {
+      const service = account.services.find((s) => s.sid === m![1]);
+      if (!service || !service.numbers.includes(m[2]!)) return error(response, 404, 20404, "The requested resource was not found");
+      service.numbers = service.numbers.filter((n) => n !== m![2]);
+      return void (response.writeHead(204), response.end());
+    }
+    if ((m = /^\/v1\/Services\/(MG[0-9a-f]{32})\/Compliance\/Usa2p$/.exec(path)) && method === "GET") {
+      if (!account.services.some((s) => s.sid === m![1])) return error(response, 404, 20404, "The requested resource was not found");
+      const compliance = account.campaigns.filter((c) => c.service === m![1]).map((c) => ({ sid: c.sid, messaging_service_sid: c.service, campaign_status: c.campaign_status, errors: c.errors, account_sid: account.sid }));
+      return json(response, 200, { compliance, meta: { next_page_url: null, key: "compliance" } });
     }
     if ((m = /^\/v1\/Services\/(MG[0-9a-f]{32})(\/PhoneNumbers)?$/.exec(path))) {
       const service = account.services.find((s) => s.sid === m![1]);

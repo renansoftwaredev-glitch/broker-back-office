@@ -253,13 +253,16 @@ test("attaching ticked numbers adds only those numbers to the client's service",
   account.services.push({ sid: `MG${"e".repeat(32)}`, friendly_name: "Old app", inbound_request_url: "https://old.example.test", use_inbound_webhook_on_number: true, numbers: [other.sid] });
   expect((await connect(c, account)).ok).toBe(true);
   const listed = await as(owner, () => listTwilioNumbers({ client_id: c }));
+  // F2-O (EN963): each with where it is used and what one press does, and the service texts go through
+  const own = account.services.find((s) => s.friendly_name === `Trifecta ${c}`)!;
   expect(listed).toEqual({
     ok: true,
     data: {
+      service: { sid: own.sid, name: `Trifecta ${c}`, shared: false, oneAddress: null },
       numbers: [
-        { provider_ref: one.sid, e164: "+13125550201", name: "+13125550201", state: "free" },
-        { provider_ref: two.sid, e164: "+13125550202", name: "+13125550202", state: "elsewhere" }, // its own SMS address
-        { provider_ref: other.sid, e164: "+13125550203", name: "+13125550203", state: "elsewhere" }, // on another Messaging Service
+        { provider_ref: one.sid, e164: "+13125550201", name: "+13125550201", state: "free", where: null, action: "use" },
+        { provider_ref: two.sid, e164: "+13125550202", name: "+13125550202", state: "elsewhere", where: "texts go to old.example.test", action: "use" }, // its own SMS address
+        { provider_ref: other.sid, e164: "+13125550203", name: "+13125550203", state: "elsewhere", where: "on the Messaging Service Old app", action: null }, // on another Messaging Service
       ],
     },
   });
