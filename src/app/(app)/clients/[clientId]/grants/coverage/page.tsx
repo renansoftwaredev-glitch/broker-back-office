@@ -49,7 +49,7 @@ const COLUMNS: DataColumn<CoverageRow>[] = [
   {
     header: "Kind of program",
     phone: "title",
-    className: "md:min-w-44",
+    className: "md:min-w-40",
     cell: (r) => (
       <span className="flex min-w-0 flex-col items-start gap-1">
         <span className="font-medium">{r.kind === "may_cover_services" ? "May cover our services" : COVERAGE_WORDS[r.kind]}</span>
@@ -65,39 +65,43 @@ const COLUMNS: DataColumn<CoverageRow>[] = [
     cell: (r) => (sourceRow(r) ? <span className="flex flex-col whitespace-nowrap md:gap-0.5 max-md:flex-row max-md:gap-1"><span>Level {r.level}</span><span className="text-muted-foreground">{LEVEL_WORDS[r.level]}</span></span> : none),
   },
   count("Known", () => "known", (r) => r.known, sourceRow),
-  // spec §12.5: the Watched column comes with 3D-2's automatic checks (Task 50); until then every known source is Manual or Failing (carry 1)
+  // ruling T46-a: a data feed that synced within 72 hours is checked automatically; Task 50 adds checks of official pages
+  count("Watched", () => "watched", (r) => r.watched, sourceRow),
   count("Manual", () => "manual", (r) => r.manual, sourceRow),
   count("Failing", () => "failing", (r) => r.failing, sourceRow),
   count("Open", () => "open", (r) => r.open),
   count("Upcoming", () => "upcoming", (r) => r.upcoming),
   count("Closed", () => "closed", (r) => r.closed),
   count("Unverified", () => "unverified", (r) => r.unverified),
-  count("Program leads", (n) => (n === 1 ? "lead" : "leads"), (r) => r.candidates, sourceRow),
+  count("Leads", (n) => (n === 1 ? "lead" : "leads"), (r) => r.candidates, sourceRow),
   {
     header: "Oldest check",
     phone: "below",
     wrapHeader: true,
-    className: `whitespace-nowrap max-md:whitespace-normal ${NA_CELL}`,
-    cell: (r) => (r.oldestCheck ? <><span className="md:hidden">Oldest Open program last seen on its official page </span>{dateWords(r.oldestCheck)}</> : none),
+    className: NA_CELL,
+    // a narrow column breaks the date before the year only ("Nov 20," over "2026")
+    cell: (r) => (r.oldestCheck ? <><span className="md:hidden">Oldest Open program last seen at its official source </span>{dateWords(r.oldestCheck).replace(" ", "\u00a0")}</> : none),
   },
 ];
 
 const LEGEND: [string, ReactNode][] = [
   ["Level 0, none", "No official source is registered for this state and kind of program."],
   ["Level 1, known", "At least one official source is registered."],
-  ["Level 2, watched", "Most of the known sources are checked on time, automatically or by hand."],
-  ["Level 3, verified", "Level 2, and every Open program was seen on its official page in the last 7 days."],
+  ["Level 2, watched", "Most of the known sources have a check of their own that is on time."],
+  ["Level 3, verified", "Level 2, and at least one Open program, every one of them seen at its official source in the last 7 days."],
+  ["Checked sources", "For now only an official data feed that synced in the last 72 hours counts as checked. Checks of official pages come later, so a kind of program whose sources are all Manual stays at level 1."],
   ["Known", "Approved official sources registered for the state and kind of program."],
-  ["Manual", "Known sources that people check by hand. Automatic checks of official pages are off for now, so every known source that is not failing is Manual."],
-  ["Failing", "Known sources whose last check failed."],
+  ["Watched", "Known sources checked automatically: an official data feed that synced in the last 72 hours."],
+  ["Manual", "Known sources with no automatic check, which people check by hand."],
+  ["Failing", "Known sources whose last check failed, or that cannot be read (a key not set, no licence)."],
   ["Open to Unverified", "Programs by the status the Grant Finder shows today."],
-  ["Program leads", "Leads still waiting to be checked on Programs to verify."],
-  ["Oldest check", "The day the Open program seen longest ago was last seen on its official page."],
+  ["Leads", "Program leads still waiting to be checked on Programs to verify."],
+  ["Oldest check", "The day the Open program seen longest ago was last seen at its official source: its official page, or for an official data feed its last sync."],
   ["Test data", "Records from a test server or test files, counted apart. They are never real programs."],
 ];
 
-// Coverage (grant spec §12.5, §16.1, §16.3; task-46-carries.md): for each state in the agency's coverage_states, one row per kind of program and
-// one for May cover our services: its official sources (counts only, grant_coverage_sources) and the programs staff checked (loadCoverage,
+// Coverage (grant spec §12.5, §16.1, §16.3; task-46-carries.md): for each state in the agency's coverage_states (or, while it names none, its
+// grant customers' confirmed states: ruling T46-b), one row per kind of program and one for May cover our services: its official sources (counts only, grant_coverage_sources) and the programs staff checked (loadCoverage,
 // computed on each view; nothing is stored). Test data sits in its own labelled row. A filter narrows the program counts to one applicant type.
 // Every member of the agency; a client off the funding pack is a 404, one without the grant desk the locked page. A report with links: its
 // only form is the filter, so it has no primary action (as Review).
@@ -118,19 +122,17 @@ export default async function CoveragePage({ params, searchParams }: PageProps<"
 
       {report.states.length === 0 ? (
         <EmptyState icon={MapPinned} title="No states to cover yet.">
-          {admin ? (
-            <>
-              Name the states your agency covers on <AppLink href={`${base}/sources`}>Sources</AppLink>, under States to cover. Each one then gets a row
-              for every kind of program.
-            </>
-          ) : (
-            "An owner or admin names the states your agency covers on the Sources page. Each one then gets a row for every kind of program."
-          )}
+          No state is named, and no grant customer has a confirmed state. <StatesToCover admin={admin} sources={`${base}/sources`} />
         </EmptyState>
       ) : (
         <>
+          {report.fromCustomers && (
+            <p className="max-w-[70ch] text-sm text-muted-foreground">
+              No states are named to cover yet, so this shows the states your grant customers are based in. <StatesToCover admin={admin} sources={`${base}/sources`} />
+            </p>
+          )}
           <FilterForm action={`${base}/coverage`} label="Filter the program counts" filtered={applicantType !== undefined}
-            result={applicantType ? `Program counts show only programs open to ${APPLICANTS[applicantType].toLowerCase()}. Sources and leads are not filtered.` : ""}
+            result={applicantType ? `Program counts leave out programs whose listed applicant types exclude ${APPLICANTS[applicantType].toLowerCase()}. Sources, leads and the level are not filtered.` : ""}
             className="card p-4">
             <SelectField label="Who may apply" id="applicant" defaultValue={applicantType ?? ""}>
               <option value="">Any applicant</option>
@@ -179,5 +181,16 @@ export default async function CoveragePage({ params, searchParams }: PageProps<"
         </>
       )}
     </div>
+  );
+}
+
+// where the states to cover are named (Task 47 builds the section on Sources; owners and admins only, as the page itself)
+function StatesToCover({ admin, sources }: { admin: boolean; sources: string }) {
+  return admin ? (
+    <>
+      Name them on <AppLink href={sources}>Sources</AppLink>, under States to cover.
+    </>
+  ) : (
+    <>An owner or admin names them on the Sources page.</>
   );
 }

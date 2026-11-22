@@ -43,17 +43,21 @@ describe("coverageRows", () => {
     expect(cell(rows({ sources: [source("state", 1)], programs: [program({ status: "closed", seenAt: "2026-11-21" })] }), "state").level).toBe(1);
     // a failing source is neither watched nor checked by hand
     expect(cell(rows({ sources: [source("state", 1, { manual: 0, failing: 1 })], programs: [program()] }), "state")).toMatchObject({ failing: 1, level: 1 });
+    // ruling T46-a (fix round 1, I-1): programs checked this week do not stand for sources nobody checked; five unchecked city pages stay level 1
+    expect(cell(rows({ sources: [source("local", 5)], programs: [1, 2, 3].map(() => program({ coverage: "local" })) }), "local")).toMatchObject({ open: 3, manual: 5, level: 1 });
+    expect(cell(rows({ sources: [source("state", 1)], programs: [program({ status: "upcoming" })] }), "state").level).toBe(1);
   });
 
-  it("every Open program seen within 7 days on a level-2 cell gives level 3", () => {
-    const seen = (seenAt: string) => cell(rows({ sources: [source("state", 1)], programs: [program({ seenAt }), program({ status: "upcoming", seenAt: "2026-11-01" })] }), "state");
-    expect(seen("2026-11-15").level).toBe(3); // 7 days before today
-    expect(seen("2026-11-14").level).toBe(2); // 8 days: checked on time (its re-check is not due), not seen this week
-    // an Upcoming program checked on time makes the cell level 2; with no Open program it is not verified
-    expect(cell(rows({ sources: [source("state", 1)], programs: [program({ status: "upcoming" })] }), "state").level).toBe(2);
-    // most known sources: one program checked on time for five city sources is not most of them
-    expect(cell(rows({ sources: [source("local", 5)], programs: [program({ coverage: "local" })] }), "local").level).toBe(1);
-    expect(cell(rows({ sources: [source("local", 5)], programs: [1, 2, 3].map(() => program({ coverage: "local" })) }), "local").level).toBe(3);
+  it("most known sources checked on their own make level 2; every Open program seen within 7 days then gives level 3", () => {
+    // a connector that synced within 72 hours is Watched (grant_coverage_sources leaves it out of Manual and Failing)
+    const synced = source("state", 1, { manual: 0 });
+    const seen = (seenAt: string) => cell(rows({ sources: [synced], programs: [program({ seenAt }), program({ status: "upcoming", seenAt: "2026-11-01" })] }), "state");
+    expect(seen("2026-11-15")).toMatchObject({ watched: 1, level: 3 }); // 7 days before today
+    expect(seen("2026-11-14").level).toBe(2); // 8 days: not seen this week
+    expect(cell(rows({ sources: [synced] }), "state").level).toBe(2); // checked, and no Open program to verify
+    // most known sources: two of five city sources checked is not most; three is
+    expect(cell(rows({ sources: [source("local", 5, { manual: 3 })], programs: [program({ coverage: "local" })] }), "local")).toMatchObject({ watched: 2, level: 1 });
+    expect(cell(rows({ sources: [source("local", 5, { manual: 2 })], programs: [program({ coverage: "local" })] }), "local")).toMatchObject({ watched: 3, level: 3 });
   });
 
   it("oldestCheck is the oldest seenAt among Open programs", () => {
@@ -69,6 +73,7 @@ describe("coverageRows", () => {
     const r = rows({ sources: [source("state", 1)], programs: [program(), program({ testData: true }), program({ testData: true, status: "closed" })] });
     expect(cell(r, "state")).toMatchObject({ open: 1, closed: 0, known: 1, testData: false });
     expect(cell(r, "state", true)).toMatchObject({ state: "VT", kind: "state", open: 1, closed: 1, known: 0, testData: true, gap: null });
+    expect(cell(r, "state", true).oldestCheck).toBeNull(); // F4 (fix round 1, M-4): test data is never checked against its source
     expect(r.filter((x) => x.testData)).toHaveLength(1); // only where test data exists
     expect(r.indexOf(cell(r, "state", true))).toBe(r.indexOf(cell(r, "state")) + 1); // under its live row
   });
@@ -83,16 +88,23 @@ describe("coverageRows", () => {
 
   it("the applicant-type filter narrows program counts and leaves source counts", () => {
     const input = {
-      sources: [source("state", 2)],
-      programs: [program({ forProfit: true }), program({ forProfit: false }), program({ forProfit: null })],
+      sources: [source("state", 2, { manual: 0 })],
+      programs: [
+        program({ forProfit: true, nonprofit: false }), program({ forProfit: false, nonprofit: true }), program({ forProfit: null, nonprofit: null }),
+        program({ forProfit: false, nonprofit: false }), // fix round 1 (M-1): open to governments only, so in neither count
+      ],
       candidates: [{ state: "VT", coverage: "state" }],
     };
-    expect(cell(rows(input), "state")).toMatchObject({ open: 3, known: 2, candidates: 1 });
+    expect(cell(rows(input), "state")).toMatchObject({ open: 4, known: 2, candidates: 1 });
     const forProfit = cell(rows({ ...input, applicantType: "for_profit" }), "state");
-    expect(forProfit).toMatchObject({ open: 2, known: 2, manual: 2, candidates: 1 });
+    expect(forProfit).toMatchObject({ open: 2, known: 2, watched: 2, candidates: 1 });
     const nonprofit = cell(rows({ ...input, applicantType: "nonprofit" }), "state");
-    expect(nonprofit).toMatchObject({ open: 2, known: 2, manual: 2, candidates: 1 });
-    expect(forProfit.level).toBe(cell(rows(input), "state").level); // the level is the cell's, whoever may apply
+    expect(nonprofit).toMatchObject({ open: 2, known: 2, watched: 2, candidates: 1 });
+    expect(forProfit.level).toBe(3);
+    expect(cell(rows({ ...input, applicantType: "nonprofit", programs: [] }), "state").level).toBe(2);
+    expect(cell(rows({ ...input, applicantType: "nonprofit", programs: input.programs.slice(0, 1) }), "state")).toMatchObject({ open: 0, level: 3 }); // the cell's level, whoever may apply
+    // a program that does not say whether nonprofits may apply stays in their count
+    expect(cell(rows({ programs: [program({ forProfit: true })], applicantType: "nonprofit" }), "state").open).toBe(1);
   });
 
   it("counts leads per state and kind, programs of other states nowhere, and May cover our services across kinds", () => {

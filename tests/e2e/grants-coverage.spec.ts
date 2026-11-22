@@ -5,13 +5,13 @@ import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./hel
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, superuser } from "./users";
 
 // The coverage report (grant intelligence Phase 3 Task 46, spec §12.5, §16.3; task-46-carries.md). This spec's owner and staff S (assigned to
-// its client) join the suite's single agency, whose coverage states are set to Vermont for the run (and put back after). Fixtures (superuser,
+// its client) join the suite's single agency, whose coverage states are set to Vermont for the run (none after: the default). Fixtures (superuser,
 // as the writers leave them): a workforce training program staff checked on its official page two days ago and an owner approved (its state
 // comes from its lead), a test-data record of the same kind in Vermont, one new lead, and a customer whose confirmed state is Vermont. No
 // official source is registered for Vermont. S opens Coverage from the menu: one row per kind of program for Vermont, then May cover our
 // services, the verified program counted with the day it was last seen, the test data in its own labelled row, the fixed sentence under the
-// table, and the applicant-type filter. The customer's Find page shows Vermont's level for each kind and the program's last-seen day. axe passes
-// on both pages, desktop and phone.
+// table, the applicant-type filter, and with no state named the customers' confirmed states (T46-b). The customer's Find page shows Vermont's
+// level for each kind and the program's last-seen day. axe passes on both pages, desktop and phone.
 const ownerEmail = "e2e-grant-coverage-owner@example.com";
 const staffEmail = "e2e-grant-coverage-staff@example.com";
 const CLIENT = "E2E Grant Coverage";
@@ -35,7 +35,6 @@ let clientId = 0;
 let agencyId = 0;
 let workspaceId = 0;
 let base = "";
-let savedStates: string[] | null = null;
 
 async function open(page: Page, path: string) {
   await page.goto(path);
@@ -71,7 +70,6 @@ test.describe.serial("coverage report", () => {
     staff = await signedUp(staffEmail, { role: "staff", clientIds: [clientId] });
     base = `/clients/${clientId}/grants`;
     agencyId = localQuery<{ a: number }>(`select agency_id as a from clients where id = ${clientId}`)[0]!.a;
-    savedStates = localQuery<{ s: string[] }>(`select coverage_states as s from grant_settings where agency_id = ${agencyId}`)[0]?.s ?? null;
     superuser(`insert into grant_settings (agency_id, coverage_states) values (${agencyId}, '{VT}') on conflict (agency_id) do update set coverage_states = '{VT}'`);
 
     // the program: an approved staff grant (as grant_opportunity_review leaves it) with its details, staff's check and the lead it came from
@@ -119,7 +117,8 @@ test.describe.serial("coverage report", () => {
   });
   test.afterAll(async () => {
     await removeAll();
-    superuser(`update grant_settings set coverage_states = '{${(savedStates ?? []).join(",")}}' where agency_id = ${agencyId}`);
+    // fix round 1 (M-7): back to the default, '{}' (no seed and no other spec names states), so a killed run cannot leave Vermont behind for good
+    superuser(`update grant_settings set coverage_states = '{}' where agency_id = ${agencyId}`);
     for (const email of [staffEmail, ownerEmail]) await deleteUserByEmail(email);
   });
 
@@ -159,6 +158,14 @@ test.describe.serial("coverage report", () => {
     await expect(page).toHaveURL(/applicant=for_profit/);
     await expect(kindRow(vermont, "Workforce training")).toContainText("1 open");
     await axe(page);
+
+    // ruling T46-b (spec §22 Q4): with no state named, the report shows the grant customers' confirmed states (Maple Tool Works: Vermont) and says so
+    superuser(`update grant_settings set coverage_states = '{}' where agency_id = ${agencyId}`);
+    await open(page, `${base}/coverage`);
+    await expect(main.getByText("No states are named to cover yet, so this shows the states your grant customers are based in.")).toBeVisible();
+    await expect(kindRow(main.getByRole("table", { name: "Vermont" }), "Workforce training")).toContainText("1 open");
+    await axe(page);
+    superuser(`update grant_settings set coverage_states = '{VT}' where agency_id = ${agencyId}`);
   });
 
   test("the customer's Find page shows Vermont's level for each kind of program and each program's last-seen day", async ({ page }) => {

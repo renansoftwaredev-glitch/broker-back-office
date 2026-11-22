@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(15);
+select plan(26);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -19,17 +19,39 @@ end $$;
 -- grant_sources; a signed-in person in no agency (the nearest a partner comes) gets nothing. Fixtures (superuser; rolled back): agency A has
 -- AO (owner), AA (admin) and AS (staff); 6666 is signed in and in no agency. California's sources: the portal (state, approved), two city pages
 -- approved (one failing), one city page not approved, an economic development office approved and manual only; Nevada has a city page.
+-- Fix round 1 (rulings T46-a, T46-b; M-9): a data feed counts as watched while its last sync is within 72 hours, and a source nobody can read as
+-- failing; public.grant_coverage_default_states(p_agency_id) gives the agency's grant customers' confirmed states. Agency B has BA (admin) and the
+-- client FB. Customers (one workspace each): A1 confirmed Vermont (its earlier New Hampshire superseded), A2 Vermont again, Texas unconfirmed and
+-- Oregon expired, A3 archived in California; B1 confirmed Washington.
 insert into auth.users (id) values ('22222222-2222-2222-2222-222222222222'), ('33333333-3333-3333-3333-333333333333'),
-  ('55555555-5555-5555-5555-555555555555'), ('66666666-6666-6666-6666-666666666666');
-insert into agencies (name) values ('agency-a');
+  ('44444444-4444-4444-4444-444444444444'), ('55555555-5555-5555-5555-555555555555'), ('66666666-6666-6666-6666-666666666666');
+insert into agencies (name) values ('agency-a'), ('agency-b');
 insert into agency_members (agency_id, user_id, role)
   select a.id, v.u::uuid, v.r from agencies a
-  cross join (values ('33333333-3333-3333-3333-333333333333', 'owner'), ('22222222-2222-2222-2222-222222222222', 'admin'),
-                     ('55555555-5555-5555-5555-555555555555', 'staff')) v (u, r);
+  join (values ('agency-a', '33333333-3333-3333-3333-333333333333', 'owner'), ('agency-a', '22222222-2222-2222-2222-222222222222', 'admin'),
+               ('agency-a', '55555555-5555-5555-5555-555555555555', 'staff'), ('agency-b', '44444444-4444-4444-4444-444444444444', 'admin')) v (n, u, r)
+    on v.n = a.name;
+insert into clients (agency_id, name, pack_key) select id, case name when 'agency-a' then 'FA' else 'FB' end, 'funding' from agencies;
+insert into companies (client_id, name)
+  select c.id, v.k from clients c join (values ('FA', 'co-a1'), ('FA', 'co-a2'), ('FA', 'co-a3'), ('FB', 'co-b1')) v (n, k) on v.n = c.name;
+insert into grant_workspaces (client_id, company_id, status, archived_at)
+  select client_id, id, case name when 'co-a3' then 'archived' else 'active' end, case name when 'co-a3' then now() end from companies where name like 'co-%';
+create function pg_temp.fact(p_company text, p_value text, p_state text, p_valid date default null, p_supersedes bigint default null) returns bigint
+language sql as $$
+  insert into grant_facts (client_id, workspace_id, field_key, claim, value, source, state, confirmed_by, confirmed_at, confirm_note, valid_until, supersedes_id)
+  select w.client_id, w.id, 'state', 'Based in ' || p_value, to_jsonb(p_value), 'staff_entry', p_state,
+         case p_state when 'confirmed' then '33333333-3333-3333-3333-333333333333'::uuid end, case p_state when 'confirmed' then now() end,
+         case p_state when 'confirmed' then 'Checked against the state filing (synthetic)' end, p_valid, p_supersedes
+  from grant_workspaces w join companies k on k.id = w.company_id where k.name = p_company
+  returning id
+$$;
+select pg_temp.fact('co-a1', 'VT', 'confirmed', null, pg_temp.fact('co-a1', 'NH', 'confirmed'));
+select pg_temp.fact('co-a2', 'VT', 'confirmed'), pg_temp.fact('co-a2', 'TX', 'unconfirmed'), pg_temp.fact('co-a2', 'OR', 'confirmed', current_date - 1),
+       pg_temp.fact('co-a3', 'CA', 'confirmed'), pg_temp.fact('co-b1', 'WA', 'confirmed');
 
 -- only this file's California sources count (a source an e2e run approved stays out)
 update grant_sources set approved_at = null, approved_by = null where jurisdiction in ('CA', 'NV');
-update grant_sources set approved_at = now(), approved_by = gen_random_uuid(), status = 'available' where key = 'ca_grants_portal';
+update grant_sources set approved_at = now(), approved_by = gen_random_uuid(), status = 'available', last_success_at = null where key = 'ca_grants_portal';
 insert into grant_sources (key, name, coverage, jurisdiction, retrieval, home_url, automation, status, status_reason, last_error_code, approved_at, approved_by)
 values ('cov_ca_city_a', 'City A grants', 'local', 'CA', 'watched_page', 'https://www.city-a.example.gov/grants', 'not_checked', 'available', null, null, now(), gen_random_uuid()),
        ('cov_ca_city_b', 'City B grants', 'local', 'CA', 'watched_page', 'https://www.city-b.example.gov/grants', 'allowed', 'failing', 'The page could not be read.', 'http_500', now(), gen_random_uuid()),
@@ -43,7 +65,9 @@ $$;
 create function pg_temp.counts(p_state text) returns text[] language sql as $$
   select coalesce(array_agg(c.coverage || ' ' || c.known || ' ' || c.manual || ' ' || c.failing order by c.coverage), '{}') from public.grant_coverage_sources(p_state) c
 $$;
-grant execute on function pg_temp.as_user(text), pg_temp.counts(text) to authenticated, anon;
+-- security definer: it looks up an agency the caller may not read
+create function pg_temp.agency(p_name text) returns bigint language sql security definer as $$ select id from public.agencies where name = p_name $$;
+grant execute on function pg_temp.as_user(text), pg_temp.counts(text), pg_temp.agency(text) to authenticated, anon;
 
 -- ---------------------------------------------------------------- the function itself
 
@@ -94,6 +118,52 @@ update grant_sources set approved_at = null, approved_by = null where key = 'ca_
 set local role authenticated;
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select is(pg_temp.counts('CA'), array['economic_development 1 1 0', 'local 3 3 0'], 'a source not approved is not known');
+reset role;
+
+-- ---------------------------------------------------------------- fix round 1: only a checked source counts as checked (T46-a); nobody reads an unavailable one (M-9)
+
+update grant_sources set approved_at = now(), approved_by = gen_random_uuid(), last_success_at = now() - interval '1 hour' where key = 'ca_grants_portal';
+update grant_sources set last_success_at = now() where key = 'cov_ca_city_a';
+insert into grant_sources (key, name, coverage, jurisdiction, retrieval, status, status_reason, approved_at, approved_by)
+values ('cov_ca_econ_feed', 'Economic development feed', 'economic_development', 'CA', 'official_api', 'unavailable', 'Key not set', now(), gen_random_uuid());
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select is(pg_temp.counts('CA'), array['economic_development 2 1 1', 'local 3 3 0', 'state 1 0 0'],
+  'the portal, synced an hour ago, is left out of Manual and Failing (Watched); a page is Manual whatever its date; an approved feed with no key is failing');
+reset role;
+update grant_sources set last_success_at = now() - interval '73 hours' where key = 'ca_grants_portal';
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select is(pg_temp.counts('CA'), array['economic_development 2 1 1', 'local 3 3 0', 'state 1 1 0'], 'a feed last synced more than 72 hours ago is Manual');
+reset role;
+update grant_sources set last_success_at = now(), status = 'failing' where key = 'ca_grants_portal';
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select is(pg_temp.counts('CA'), array['economic_development 2 1 1', 'local 3 3 0', 'state 1 0 1'], 'a feed whose last try failed is failing, whatever its last success');
+reset role;
+
+-- ---------------------------------------------------------------- fix round 1 (T46-b): the customers' confirmed states
+
+select ok((select p.prosecdef and p.proconfig = array['search_path=""'] from pg_proc p where p.oid = 'public.grant_coverage_default_states(bigint)'::regprocedure),
+  'grant_coverage_default_states: security definer, with an empty search path');
+select is(array[has_function_privilege('authenticated', 'public.grant_coverage_default_states(bigint)', 'execute'),
+                has_function_privilege('anon', 'public.grant_coverage_default_states(bigint)', 'execute'),
+                has_function_privilege('service_role', 'public.grant_coverage_default_states(bigint)', 'execute')],
+  array[true, false, false], 'signed-in members call it; anon and the service role do not');
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select is(public.grant_coverage_default_states(pg_temp.agency('agency-a')), array['VT'],
+  'staff get the confirmed states of the agency''s active customers, once each: not superseded, unconfirmed, expired or archived ones, nor another agency''s');
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+select is(public.grant_coverage_default_states(pg_temp.agency('agency-a')), array['VT'], 'the owner gets the same');
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select is(public.grant_coverage_default_states(pg_temp.agency('agency-a')), '{}'::text[], 'a member of another agency gets none of agency A''s');
+select is(public.grant_coverage_default_states(pg_temp.agency('agency-b')), array['WA'], 'and gets its own agency''s');
+select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
+select is(public.grant_coverage_default_states(pg_temp.agency('agency-a')), '{}'::text[], 'a signed-in person in no agency (as a partner) gets none');
+reset role;
+set local role anon;
+select throws_ok($$select public.grant_coverage_default_states(1)$$, '42501', null, 'anon cannot call it');
 reset role;
 
 select * from finish();

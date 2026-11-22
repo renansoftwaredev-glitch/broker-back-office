@@ -20,10 +20,12 @@ export type CoverageRow = {
 };
 
 type SourceCounts = { state: string; coverage: string; known: number; manual: number; failing: number };
-/** One program in one state. `status`: grantStatus's shown status (its underlying one for test data); `seenAt`: the day its official page was last
- *  seen (YYYY-MM-DD); `forProfit`: true when only for-profit businesses are named, false when they are left out, null when both are or it is not
- *  stated. */
-type ProgramIn = { state: string; coverage: string; status: string; seenAt: string | null; forProfit: boolean | null; mayCoverServices: boolean; testData: boolean };
+/** One program in one state. `status`: grantStatus's shown status (its underlying one for test data); `seenAt`: the day it was last seen at its
+ *  official source (YYYY-MM-DD); `forProfit` and `nonprofit`: whether its listed applicant types admit a for-profit business or a nonprofit, null
+ *  when none are listed or the eligibility text decides (fix round 1, M-1: `nonprofit` left out reads as not stated). */
+type ProgramIn = {
+  state: string; coverage: string; status: string; seenAt: string | null; forProfit: boolean | null; nonprofit?: boolean | null; mayCoverServices: boolean; testData: boolean;
+};
 
 const isKind = (k: string): k is CoverageKind => (COVERAGE_KINDS as readonly string[]).includes(k);
 
@@ -39,12 +41,11 @@ function programCounts(programs: readonly ProgramIn[]) {
 
 // Level (spec §12.5): 0 no known source; 1 known; 2 most known sources watched or checked by hand on time; 3 level 2 and every Open program seen
 // within 7 days (at least one: a cell with no Open program verifies nothing).
-// shortcut: no table links a program to the source it came from before 3D-2, so each program in the cell checked on time (Open or Upcoming,
-// not Unverified) stands for one manual source checked by hand; Task 50's watched pages give the sources their own last check.
-function levelOf(known: number, watched: number, manual: number, programs: readonly ProgramIn[], today: string): 0 | 1 | 2 | 3 {
+// Ruling T46-a: only a source with a check of its own counts as checked on time. Until Task 50 records checks of pages (and hand checks), that is
+// a connector that synced within 72 hours, which grant_coverage_sources counts as Watched; a Manual source never lifts a cell above level 1.
+function levelOf(known: number, watched: number, programs: readonly ProgramIn[], today: string): 0 | 1 | 2 | 3 {
   if (known === 0) return 0;
-  const onTime = watched + Math.min(manual, programs.filter((p) => p.status === "open" || p.status === "upcoming").length);
-  if (onTime * 2 <= known) return 1;
+  if (watched * 2 <= known) return 1;
   const open = programs.filter((p) => p.status === "open");
   const week = addDays(today, -7);
   return open.length > 0 && open.every((p) => p.seenAt !== null && p.seenAt.slice(0, 10) >= week) ? 3 : 2;
@@ -67,7 +68,8 @@ export function coverageRows(input: {
   applicantType?: "for_profit" | "nonprofit";
 }): CoverageRow[] {
   const { applicantType: type } = input;
-  const shown = (p: ProgramIn) => !type || (type === "for_profit" ? p.forProfit !== false : p.forProfit !== true);
+  // a program whose listed applicant types leave the type out goes; one that lists none (or leaves it to the text) stays (fix round 1, M-1)
+  const shown = (p: ProgramIn) => !type || (type === "for_profit" ? p.forProfit : p.nonprofit) !== false;
   return input.states.flatMap((state) => {
     const mine = input.programs.filter((p) => p.state === state && isKind(p.coverage));
     const rows: CoverageRow[] = COVERAGE_KINDS.flatMap((kind) => {
@@ -82,9 +84,10 @@ export function coverageRows(input: {
       const row: CoverageRow = {
         state, kind, known, watched, manual, failing, ...programCounts(live.filter(shown)),
         candidates: input.candidates.filter((c) => c.state === state && c.coverage === kind).length,
-        level: levelOf(known, watched, manual, live, input.today), gap: gapOf(kind, known), testData: false,
+        level: levelOf(known, watched, live, input.today), gap: gapOf(kind, known), testData: false,
       };
-      return test.length === 0 ? [row] : [row, { state, kind, ...empty, ...programCounts(test.filter(shown)), testData: true }];
+      // F4 (fix round 1, M-4): a test record is never checked against its source, so its row shows no oldest check
+      return test.length === 0 ? [row] : [row, { state, kind, ...empty, ...programCounts(test.filter(shown)), oldestCheck: null, testData: true }];
     });
     const services = mine.filter((p) => p.mayCoverServices && !p.testData && shown(p));
     return [...rows, { state, kind: "may_cover_services" as const, ...empty, ...programCounts(services), testData: false }];

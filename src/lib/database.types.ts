@@ -7020,6 +7020,9 @@ isOneToOne: false
 "grant_consent_revoke":
 { Args: { "p_id": number }; Returns: undefined
                            },
+"grant_coverage_default_states":
+{ Args: { "p_agency_id": number }; Returns: (string)[]
+                           },
 "grant_coverage_sources":
 { Args: { "p_state": string }; Returns: {
               "coverage": string,"failing": number,"known": number,"manual": number
