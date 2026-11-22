@@ -173,7 +173,7 @@ test("double submit: the same signer posting twice at once (and two tabs, each w
     const r = await prepare("Twice");
     // two tabs: neither had consented before, so each posts consent=on with the signature (the round's consent is taken back)
     if (tabs) ok(await admin.from("signing_signers").update({ status: "viewed" }).eq("id", r.signerId).select("id"), "undo the consent");
-    const fields = tabs ? { consent: "on" } : {};
+    const fields: Record<string, string> = tabs ? { consent: "on" } : {};
     const both = await Promise.all([sign(r, r.token, fields), sign(r, r.token, fields)]);
     expect(both.map((b) => b.status).sort()).toEqual([200, 409]);
     expect(both.find((b) => b.status === 409)!.body).toEqual({ error: "SG005" });
@@ -184,7 +184,7 @@ test("double submit: the same signer posting twice at once (and two tabs, each w
 });
 
 test("void against decline: one ends it, the events agree, and the loser sends nothing", { timeout: 120_000 }, async () => {
-  for (const [first, second] of [[0, 0], [0, 0], [80, 0], [200, 0], [0, 40]]) {
+  for (const [first, second] of [[0, 0], [0, 0], [80, 0], [200, 0], [0, 40]] as const) {
     const r = await prepare("Void or decline");
     const [declined, voided] = await Promise.all([
       sleep(first).then(() => declineRoute(form(`/s/${r.token}/decline`, { reason: "Not what we agreed." }, r.ip), ctx(r.token))).then(answer),
