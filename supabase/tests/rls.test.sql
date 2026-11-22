@@ -446,6 +446,9 @@ insert into grant_program_candidates (owner_agency_id, title, lead_url, lead_sou
   select id, 'A lead', 'https://news.example.com/rls-1', 'news' from agencies where name = 'agency-1';
 insert into grant_program_verifications (owner_agency_id, candidate_id, status_set, contact_note, verified_by)
   select owner_agency_id, id, 'unverifiable', 'No answer yet.', '11111111-1111-1111-1111-111111111111' from grant_program_candidates;
+-- grants P3 Task 49: the public record's watched page and one check (written by grant_watched_page_add and grant_source_check_save only)
+insert into grant_watched_pages (source_key, url, opportunity_id) select 'grants_gov', official_url, id from grant_opportunities where source_id = 'rls-1';
+insert into grant_source_checks (watched_page_id, http_status) select id, 200 from grant_watched_pages;
 
 create temp table fx as
 select
@@ -547,6 +550,7 @@ select is(
                                                      'grant_ai_use_rules', -- grants P3 Task 15: a funder's (shared) or an agency's, no client_id
                                                      'grant_funder_profiles', 'grant_profile_items', 'grant_profile_reviews', -- grants P3 Task 22: research shared or an agency's, no client_id
                                                      'grant_program_details', 'grant_program_candidates', 'grant_program_verifications', -- grants P3 Task 43a: a grant's or an agency's, no client_id
+                                                     'grant_watched_pages', 'grant_source_checks', -- grants P3 Task 49: a public page's or an agency's, no client_id
                                                      'grant_eligibility_findings', -- grants Task 20: a check's, by its workspace (no client_id)
                                                      'grant_jobs', 'grant_research_cache')), -- grants Task 5: the service role's queue (members read codes through grant_job_status); grants P3 Task 21: the research cache, no client_id
   'the same check finds the member''s own client in every client table');
@@ -801,6 +805,7 @@ select is(
                                  'grant_document_consents', -- grants P3 Task 39: written by grant_consent_record and grant_consent_revoke only
                                  'grant_service_disclosures', -- grants P3 Task 47: written by grant_disclosure_record and grant_disclosure_review only
                                  'grant_program_details', 'grant_program_candidates', 'grant_program_verifications', -- grants P3 Task 43a: written by the grant_program_* functions only
+                                 'grant_watched_pages', 'grant_source_checks', -- grants P3 Task 49: written by grant_watched_page_add and grant_source_check_save only
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks',
                                  'grant_eligibility_findings', -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions

@@ -266,6 +266,8 @@ export const AUDIT_LABELS: Record<string, string> = {
   // grants Phase 3 Task 47: grant_disclosure_record and grant_disclosure_review
   "grant_disclosure.record": "Recorded that the client was told a grant may pay for our services",
   "grant_disclosure.review": "Reviewed a disclosure to the client",
+  // grants Phase 3 Task 49: grant_watched_page_add (the platform owner)
+  "grant_watched_page.add": "Started checking an official page automatically",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

@@ -179,6 +179,7 @@ select is(
                                  'grant_document_consents', -- grants P3 Task 39: written by grant_consent_record and grant_consent_revoke only, the service role included
                                  'grant_service_disclosures', -- grants P3 Task 47: written by grant_disclosure_record and grant_disclosure_review only, the service role included
                                  'grant_program_details', 'grant_program_candidates', 'grant_program_verifications', -- grants P3 Task 43a: written by the grant_program_* functions only, the service role included
+                                 'grant_watched_pages', 'grant_source_checks', -- grants P3 Task 49: written by grant_watched_page_add and grant_source_check_save only, the service role included
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks', 'grant_eligibility_findings') -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only, the service role included
                 then 'authenticated:SELECT,service_role:SELECT'
               when c.relname = 'grant_sources' -- grants Task 13: read by owners and admins; the sync updates its state (Phase 3 Task 3: through column
