@@ -34,6 +34,7 @@ describe("clientMenu", () => {
     expect(staff).toContain("/clients/7/grants/knowledge"); // Phase 3 Task 8: every member searches the knowledge
     expect(staff).toContain("/clients/7/grants/programs"); // Phase 3 Task 44: every member checks programs, with its count
     expect(clientMenu(7, { funding: true, grants: true }).flatMap((g) => g.items).find((i) => i.href === "/clients/7/grants/programs")).toMatchObject({ label: "Programs to verify", count: "grantPrograms" });
+    expect(staff).toContain("/clients/7/grants/coverage"); // Phase 3 Task 46: every member reads the coverage report
     expect(staff).not.toContain("/clients/7/grants/review");
     expect(staff).not.toContain("/clients/7/grants/sources");
     expect(staff).not.toContain("/clients/7/grants/retention");

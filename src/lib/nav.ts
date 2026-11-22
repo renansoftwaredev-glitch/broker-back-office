@@ -1,5 +1,5 @@
 import {
-  Archive, Ban, BadgeCheck, Briefcase, Building2, CalendarDays, Crosshair, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, ClipboardCheck, Compass, Database, FilePenLine, Gauge, HandCoins, Handshake, Headset, House, Landmark, Library, ListChecks, type LucideIcon, MessageSquareText, Package, Receipt, ScanSearch, Search, SearchCheck, ScrollText,
+  Archive, Ban, BadgeCheck, Briefcase, Building2, CalendarDays, Crosshair, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, ClipboardCheck, Compass, Database, FilePenLine, Gauge, HandCoins, Handshake, Headset, House, Landmark, Library, ListChecks, type LucideIcon, MapPinned, MessageSquareText, Package, Receipt, ScanSearch, Search, SearchCheck, ScrollText,
   Settings, ShieldAlert, SquareKanban, Star, Tags, Undo2, UserCog, Users, Workflow,
 } from "lucide-react";
 import type { ModuleAccess } from "@/lib/plans/setup";
@@ -69,6 +69,8 @@ export function clientMenu(clientId: number, { funding, audits = false, prospect
               { href: `${base}/grants/programs`, label: "Programs to verify", icon: SearchCheck, below: true, module: "grant_desk" as const, count: "grantPrograms" as const },
               // Phase 3 Task 8 (spec §16.1): the official documents and playbooks, searched; every member reads it, owners and admins add and review
               { href: `${base}/grants/knowledge`, label: "Knowledge", icon: Library, module: "grant_desk" as const },
+              // Phase 3 Task 46 (spec §12.5): what we cover, by state and kind of program; every member reads it
+              { href: `${base}/grants/coverage`, label: "Coverage", icon: MapPinned, module: "grant_desk" as const },
               ...(grantAdmin
                 ? [
                     // Task 22: its count is what waits there for an owner or admin

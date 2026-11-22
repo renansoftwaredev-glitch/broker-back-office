@@ -3,6 +3,7 @@ import Form from "next/form";
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { Collapsible } from "@/components/collapsible";
+import { Section } from "@/components/contact-sections";
 import { SourceLink } from "@/components/grants/source-line";
 import { SaveApplication } from "@/components/grants/application-actions";
 import { StatusBadge } from "@/components/grants/status-badge";
@@ -12,11 +13,17 @@ import { Button } from "@/components/ui/button";
 import { DataList } from "@/components/ui/data-list";
 import { canManageBilling, getClient, getMemberRoles, param, parseId } from "@/lib/data/load";
 import { formatCount, plural } from "@/lib/format";
+import { stateName } from "@/lib/funding/rules";
 import { BULK_MAX, type BulkGroup, bulkCheck, type BulkRow, GROUP_ORDER, REASON_WORDS } from "@/lib/grants/bulk";
-import { getWorkspace } from "@/lib/grants/data";
+import { getWorkspace, loadCoverage, loadFacts, loadLastSeen } from "@/lib/grants/data";
+import { COVERAGE_KINDS, type CoverageRow, LEVEL_WORDS } from "@/lib/grants/discovery/coverage";
+import { buildProfile } from "@/lib/grants/profile";
+import { COVERAGE_WORDS } from "@/lib/grants/program-words";
 import { httpsUrl, plainText } from "@/lib/grants/search";
+import { dateWords } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { localDate } from "@/lib/time";
 
 export async function generateMetadata({ params }: PageProps<"/clients/[clientId]/grants/customers/[workspaceId]/find">) {
   const workspace = await getWorkspace(parseId((await params).workspaceId));
@@ -30,6 +37,8 @@ const groupWords = (g: BulkGroup) => (g === "eligible" ? "Eligible" : REASON_WOR
 // the bounded bulk check (bulkCheck) and lists the eligible ones, then those that need verification grouped by why, each once; Ineligible
 // ones are counted, and Show ineligible (closed by default) lists them with the rules they fail. Nothing is stored until Save starts an application (startApplication), which lands in Applications. The check
 // runs on this page's address (?check=1), so a Save that refreshes the page shows the grant as saved. The layout checks the same as here.
+// Phase 3 Task 46 (spec §12.5; task-46-carries.md carry 2): the coverage level of the customer's confirmed state for each kind of program, and
+// each listed program's last-seen day (the day its official page was seen, not the approval day).
 export default async function FindGrantsPage({ params, searchParams }: PageProps<"/clients/[clientId]/grants/customers/[workspaceId]/find">) {
   const { clientId, workspaceId } = await params;
   const client = await getClient(parseId(clientId));
@@ -38,8 +47,15 @@ export default async function FindGrantsPage({ params, searchParams }: PageProps
   const workspace = await getWorkspace(parseId(workspaceId));
   if (!workspace || workspace.clientId !== client.id) notFound();
   const run = param((await searchParams).check) === "1" && !workspace.archived;
-  const result = run ? await bulkCheck(await createServerSupabase(), workspace.id) : null;
+  const supabase = await createServerSupabase();
+  const [result, facts] = await Promise.all([run ? bulkCheck(supabase, workspace.id) : null, loadFacts(supabase, workspace.id)]);
   const listed = result ? GROUPS.reduce((n, g) => n + result.groups[g].length, 0) : 0;
+  const state = buildProfile(facts, localDate(new Date(), client.timezone)).get("state");
+  const home = state?.confirmed && typeof state.value === "string" ? state.value : null;
+  const [coverage, seen] = await Promise.all([
+    home ? loadCoverage(supabase, client.agency_id, client.timezone, { only: home }) : null,
+    result ? loadLastSeen(supabase, [...GROUPS.flatMap((g) => result.groups[g]), ...result.ineligibleRows], client.timezone) : new Map<number, LastSeen>(),
+  ]);
   const wsBase = `/clients/${client.id}/grants/customers/${workspace.id}`;
 
   return (
@@ -82,21 +98,50 @@ export default async function FindGrantsPage({ params, searchParams }: PageProps
               {GROUPS.filter((g) => result.groups[g].length > 0).map((g) => (
                 <section key={g} aria-labelledby={`group-${g}-heading`} className="flex min-w-0 flex-col gap-2">
                   <h2 id={`group-${g}-heading`} className="section-title">{groupWords(g)} ({formatCount(result.groups[g].length)})</h2>
-                  <GroupList rows={result.groups[g]} group={g} caption={groupWords(g)} workspaceId={workspace.id} clientId={client.id} timeZone={client.timezone} />
+                  <GroupList rows={result.groups[g]} group={g} caption={groupWords(g)} workspaceId={workspace.id} clientId={client.id} timeZone={client.timezone} seen={seen} />
                 </section>
               ))}
               {result.ineligible > 0 && (
-                <Ineligible rows={result.ineligibleRows} skipped={result.skipped} company={workspace.company} clientId={client.id} timeZone={client.timezone} />
+                <Ineligible rows={result.ineligibleRows} skipped={result.skipped} company={workspace.company} clientId={client.id} timeZone={client.timezone} seen={seen} />
               )}
             </>
           )}
         </>
       )}
+
+      <Coverage home={home} rows={coverage?.rows ?? []} company={workspace.company} clientId={client.id} evidence={`${wsBase}/evidence`} />
     </div>
   );
 }
 
-function GroupList({ rows, group, caption, workspaceId, clientId, timeZone }: { rows: BulkRow[]; group: BulkGroup; caption: string; workspaceId: number; clientId: number; timeZone: string }) {
+type LastSeen = { day: string; page: boolean };
+// carry 2: the day the program's official page (or, for an open-data source, its official dataset) was last seen
+const seenWords = (s: LastSeen) => `Last seen ${s.page ? "on the official page" : "in the official data"} ${dateWords(s.day)}`;
+
+// spec §12.5: every customer match screen shows the level of the customer's state for each kind of program; §16.4's standard line says why
+function Coverage({ home, rows, company, clientId, evidence }: { home: string | null; rows: CoverageRow[]; company: string; clientId: number; evidence: string }) {
+  const levels = rows.filter((r): r is CoverageRow & { kind: (typeof COVERAGE_KINDS)[number] } => !r.testData && r.kind !== "may_cover_services");
+  return (
+    <Section id="coverage" title={home ? `How well we cover ${stateName(home)}` : `How well we cover ${company}'s state`}>
+      <p className="max-w-[70ch] text-sm text-muted-foreground">Coverage differs by state and by type of program. The coverage report shows what we watch.</p>
+      {home ? (
+        <ul aria-label="Coverage by kind of program" className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
+          {levels.map((r) => (
+            <li key={r.kind} className="flex min-w-0 flex-col">
+              <span className="font-medium">{COVERAGE_WORDS[r.kind]}</span>
+              <span className="text-muted-foreground">Level {r.level}: {LEVEL_WORDS[r.level]}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="max-w-[70ch] text-sm">Confirm {company}&apos;s state in <AppLink href={evidence}>Evidence</AppLink> to see how well we cover it.</p>
+      )}
+      <AppLink href={`/clients/${clientId}/grants/coverage`} className="w-fit text-sm">Open the coverage report</AppLink>
+    </Section>
+  );
+}
+
+function GroupList({ rows, group, caption, workspaceId, clientId, timeZone, seen }: { rows: BulkRow[]; group: BulkGroup; caption: string; workspaceId: number; clientId: number; timeZone: string; seen: ReadonlyMap<number, LastSeen> }) {
   const grants = `/clients/${clientId}/grants`;
   return (
     <DataList
@@ -114,6 +159,7 @@ function GroupList({ rows, group, caption, workspaceId, clientId, timeZone }: { 
               <span className="flex min-w-0 flex-col gap-1">
                 <AppLink href={`${grants}/${r.id}`} className="font-medium [overflow-wrap:anywhere]">{r.title}</AppLink>
                 {r.funder && <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{r.funder}</span>}
+                {seen.has(r.id) && <span className="text-sm text-muted-foreground">{seenWords(seen.get(r.id)!)}</span>}
                 {also.length > 0 && <span className="text-sm text-muted-foreground">Also: {also.join("; ")}</span>}
               </span>
             );
@@ -134,7 +180,7 @@ function GroupList({ rows, group, caption, workspaceId, clientId, timeZone }: { 
 
 // Show ineligible (ruling T23-b; spec §9.5): closed by default; each grant with every hard rule it fails, its explanation and its citation.
 // Fix wave B (Minor 5): its count includes the grants skipped before the check, whose listed applicant types leave out the customer's type.
-function Ineligible({ rows, skipped, company, clientId, timeZone }: { rows: BulkRow[]; skipped: number; company: string; clientId: number; timeZone: string }) {
+function Ineligible({ rows, skipped, company, clientId, timeZone, seen }: { rows: BulkRow[]; skipped: number; company: string; clientId: number; timeZone: string; seen: ReadonlyMap<number, LastSeen> }) {
   return (
     <Collapsible title={`Show ineligible (${formatCount(rows.length + skipped)})`}>
       {skipped > 0 && (
@@ -151,6 +197,7 @@ function Ineligible({ rows, skipped, company, clientId, timeZone }: { rows: Bulk
             <span className="flex flex-wrap items-start gap-x-4 gap-y-1 text-sm">
               <StatusBadge status={r.status} lastVerifiedAt={r.lastVerifiedAt} timeZone={timeZone} />
               <span className="text-muted-foreground">{r.deadline}</span>
+              {seen.has(r.id) && <span className="text-muted-foreground">{seenWords(seen.get(r.id)!)}</span>}
             </span>
             <ul className="flex flex-col gap-1 text-sm">
               {r.failed.map((f, i) => {

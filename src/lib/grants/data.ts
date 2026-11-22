@@ -15,6 +15,7 @@ import { chunked } from "./bulk";
 import { loadMonthCosts, loadResearchCosts, monthKey } from "./costs";
 import type { FailedJobRow } from "./sources";
 import { type DocumentRecord, type LinkCandidate, offerable, type UnscannedPolicy } from "./documents";
+import { coverageRows } from "./discovery/coverage";
 import { citableFacts, knownFacts } from "./evidence";
 import { FACT_CATALOGUE, type FactKey, type FactRow } from "./facts";
 import { type GuideSnapshot, type GuideStep, guideFor } from "./guide/steps";
@@ -625,6 +626,90 @@ export function programValues(grant: Program["grant"] | null, d: Program["detail
     funds_limited: d?.funds_limited ?? false, funds_quote: d?.funds_quote ?? "", eligible_expense_types: d?.eligible_expense_types ?? [], expense_quote: d?.expense_quote ?? "",
     excluded_expense_types: d?.excluded_expense_types ?? [], excluded_quote: d?.excluded_quote ?? "", coverage: d?.coverage ?? lead?.coverage ?? "",
   };
+}
+
+// ---------------------------------------------------------------- Task 46: coverage (spec §12.5; task-46-carries.md)
+
+// The day a staff program's official page was last seen (carry 2: the check's seen_at, not the approval day): its latest check's pages with a
+// sentence, the earliest of them, as private.grant_program_evidence reads it.
+function seenOf(check: ProgramCheck | undefined): string | null {
+  const days = check ? evidencePages(check.evidence).flatMap((p) => (p.quote?.trim() && p.seenAt ? [p.seenAt] : [])) : [];
+  return days.length === 0 ? null : days.reduce((a, b) => (Date.parse(a) <= Date.parse(b) ? a : b));
+}
+
+// coverage.ts's forProfit from the applicant codes: true when only for-profit businesses (22, 23) are named, false when they are left out, null
+// when nonprofits (12, 13) are named too, or nothing is stated, or the eligibility text decides (25, 99).
+function forProfitOf(codes: readonly string[] | null): boolean | null {
+  if (!codes || codes.length === 0 || codes.some((c) => c === "25" || c === "99")) return null;
+  const forProfit = codes.some((c) => c === "22" || c === "23");
+  return forProfit && codes.some((c) => c === "12" || c === "13") ? null : forProfit;
+}
+
+const COVERAGE_GRANT_COLUMNS =
+  "id, source_key, record_type, data_origin, source_status, close_date, close_at, close_tz, close_time_basis, rolling, archive_date, last_verified_at, review_state, recheck_due, locations, applicant_codes";
+
+/**
+ * The coverage report (spec §12.5), computed on each view (carry 6). States: the agency's coverage_states, or `only` (the Find page's customer's
+ * state). Sources: grant_coverage_sources, counts only (carry 4). Programs: the grants with program details the agency reads (public records and
+ * its own; a private program of another agency never, T43a-b), apart from rejected staff records, each in the states of its lead and its record,
+ * with grantStatus's status (the underlying one for test data, which has its own row) and the day its official page was last seen (a staff
+ * program's check, another source's last sync). Leads: the agency's own that are still worked (new, in review, or tried without an answer).
+ */
+export async function loadCoverage(
+  supabase: Supabase, agencyId: number, timeZone: string, opts: { only?: string; applicantType?: "for_profit" | "nonprofit" } = {}, now = new Date(),
+) {
+  const settings = row(await supabase.from("grant_settings").select("coverage_states, service_expense_types").eq("agency_id", agencyId).maybeSingle(), "load the states to cover");
+  const states = opts.only ? [opts.only] : (settings?.coverage_states ?? []);
+  const services = settings?.service_expense_types ?? [];
+  if (states.length === 0) return { states, services, rows: [] };
+  const [sources, details, leads] = await Promise.all([
+    Promise.all(states.map((state) =>
+      supabase.rpc("grant_coverage_sources", { p_state: state }).then((r) => rows(r, "count the coverage sources").map((s) => ({ ...s, state }))))),
+    // shortcut: every program the agency reads is loaded (California's portal is about 2,000); past tens of thousands, narrow by state in SQL
+    allRows((from, to) => supabase.from("grant_program_details").select(`opportunity_id, coverage, eligible_expense_types, grant_opportunities!inner(${COVERAGE_GRANT_COLUMNS})`)
+      .or(`owner_agency_id.is.null,owner_agency_id.eq.${agencyId}`).order("opportunity_id").range(from, to), "load the programs"),
+    allRows((from, to) => supabase.from("grant_program_candidates").select("id, jurisdiction, coverage, status, opportunity_id").eq("owner_agency_id", agencyId).order("id").range(from, to),
+      "load the program leads"),
+  ]);
+  const wanted = new Set(states);
+  const leadState = new Map(leads.flatMap((l) => (l.opportunity_id !== null && l.jurisdiction ? [[l.opportunity_id, l.jurisdiction] as const] : [])));
+  const grants = details.flatMap((d) => {
+    const g = one(d.grant_opportunities);
+    return g && g.record_type === "opportunity" && g.review_state !== "rejected" ? [{ d, g }] : [];
+  });
+  const checks = await latestChecks(supabase, grants.filter(({ g }) => g.source_key === "staff").map(({ g }) => g.id));
+  const programs = grants.flatMap(({ d, g }) => {
+    const status = grantStatus(g as unknown as StatusInput, now);
+    const testData = g.data_origin !== "live";
+    const seen = g.source_key === "staff" ? seenOf(checks.get(g.id)) : g.last_verified_at;
+    const where = new Set([leadState.get(g.id), ...(g.locations ?? [])].filter((s): s is string => s !== undefined && wanted.has(s)));
+    return [...where].map((state) => ({
+      state, coverage: d.coverage ?? "", status: testData ? status.underlying : status.shown, seenAt: seen ? localDate(new Date(seen), timeZone) : null,
+      forProfit: forProfitOf(g.applicant_codes), mayCoverServices: d.eligible_expense_types.some((t) => services.includes(t)), testData,
+    }));
+  });
+  const candidates = leads.flatMap((l) =>
+    ["new", "in_review", "unverifiable"].includes(l.status) && l.jurisdiction && l.coverage && wanted.has(l.jurisdiction) ? [{ state: l.jurisdiction, coverage: l.coverage }] : []);
+  return {
+    states, services,
+    rows: coverageRows({ states, sources: sources.flat(), programs, candidates, today: localDate(now, timeZone), applicantType: opts.applicantType }),
+  };
+}
+
+/** The customer's Find page (spec §12.5): the day each listed program was last seen at its official source (carry 2): a staff program's official
+ *  page by its latest check, another source's program by its last sync. Never a test record's (F4), and none for a grant with no program details. */
+export async function loadLastSeen(supabase: Supabase, listed: readonly { id: number; sourceKey: string; dataOrigin: string; lastVerifiedAt: string | null }[], timeZone: string) {
+  const live = listed.filter((r) => r.dataOrigin === "live");
+  const found = (await Promise.all(chunked(live.map((r) => r.id)).map((part) =>
+    supabase.from("grant_program_details").select("opportunity_id").in("opportunity_id", part).then((r) => rows(r, "load the programs' details"))))).flat();
+  const programs = new Set(found.map((d) => d.opportunity_id));
+  const checks = await latestChecks(supabase, live.filter((r) => r.sourceKey === "staff" && programs.has(r.id)).map((r) => r.id));
+  const seen = new Map<number, { day: string; page: boolean }>();
+  for (const r of live) {
+    const at = !programs.has(r.id) ? null : r.sourceKey === "staff" ? seenOf(checks.get(r.id)) : r.lastVerifiedAt;
+    if (at) seen.set(r.id, { day: localDate(new Date(at), timeZone), page: r.sourceKey === "staff" });
+  }
+  return seen;
 }
 
 // Phase 3 Task 38 (spec §14, §16.1; ruling T38-f): the strategy briefs waiting for approval, as grant_review_counts counts briefs_waiting:
