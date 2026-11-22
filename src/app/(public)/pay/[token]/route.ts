@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { appUrl } from "@/lib/app-url";
 import { DbError, logCode } from "@/lib/automation/errors";
 import { formatMoney } from "@/lib/money";
-import { anetCredentials, anetFormUrl, hostedPageToken, readPayToken } from "@/lib/payments/providers/authorizenet";
+import { anetCredentials, anetFormUrl, hostedPageToken, payTokenIds, payTokenOk } from "@/lib/payments/providers/authorizenet";
 import { tokenHash } from "@/lib/proposals/token";
 import { perMinute } from "@/lib/rate-limit";
 import { createAdminSupabase } from "@/lib/supabase/admin";
@@ -10,8 +10,9 @@ import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 
 // /pay/<token> (engine Task 41, Ruling EN192 1): the customer's pay page for an invoice or payment link on the client's own Authorize.net
 // account. Authorize.net has no payment link (task-41-verify.md row 8) and its form token lives 15 minutes and must be posted (rows 2, 6,
-// 9), so the link is ours. Outside the proxy (src/proxy.ts): no sign-in, no cookies; the signed token (the client and our reference,
-// made by the server only) is the only check, and the amount is always the invoice's, never the address's. Plain HTML that works without
+// 9), so the link is ours. Outside the proxy (src/proxy.ts): no sign-in, no cookies; the token (the client and our reference, signed by the
+// server with the reference's own key, Task SEC-2, C592) is the only check, and the amount is always the invoice's, never the address's.
+// A link closes 30 days after its invoice was paid or closed, as the invoice's own link (anet_pay_open). Plain HTML that works without
 // JavaScript, naming the business only, never a tool (F rule 12); it holds no card field: the card is typed on Authorize.net's page.
 //   GET   the business, what it is for, the amount due and one "Pay" button. With ?done (Authorize.net's Continue button, row 5) it
 //         thanks the customer and says the payment is being confirmed: it never marks anything paid (the signed webhook does).
@@ -68,7 +69,7 @@ const page = (status: number, title: string, main: string, script = "") => {
   );
 };
 
-// At most PAY_LIMIT clicks a minute per link whose signature reads, counted before the database is read (keyed by the token's hash, never
+// At most PAY_LIMIT clicks a minute per link whose signature reads, counted once its key has checked it (keyed by the token's hash, never
 // the token).
 const PAY_LIMIT = 5;
 const clicks = perMinute(PAY_LIMIT);
@@ -90,13 +91,18 @@ type Found = { clientId: number; ref: string; token: string; db: ScopedDb; busin
 // The token's invoice (ours, on Authorize.net) and the business's name as its invoices show it (Task 34a's setting, else the client's
 // name), or null when there is none to show. A client in Deleted shows nothing.
 async function lookup(token: string): Promise<Found | null> {
-  const ids = readPayToken(token);
+  const ids = payTokenIds(token);
   if (!ids) return null;
   const admin = createAdminSupabase();
+  const db = scopedDb(admin, ids.clientId);
+  // SEC-2 (C592): the reference's key checks the token; null when its invoice is not there or its link closed
+  const open = await db.rpc("anet_pay_open", { p_ref: ids.ref });
+  if (open.error) throw new DbError("read the pay link", open.error.code);
+  const opened = open.data as { key: string | null } | null;
+  if (!opened || !payTokenOk(token, opened.key)) return null;
   const client = await admin.from("clients").select("name, deleted_at").eq("id", ids.clientId).maybeSingle();
   if (client.error) throw new DbError("read the client", client.error.code);
   if (!client.data || client.data.deleted_at !== null) return null;
-  const db = scopedDb(admin, ids.clientId);
   const [invoice, settings] = await Promise.all([
     db.select("invoices", "id, number, status, total_cents, amount_paid_cents, description, title, contact_id").eq("provider", "authorize_net").eq("provider_invoice_id", ids.ref).maybeSingle(),
     db.select("payment_settings", "business_name").maybeSingle(),
@@ -143,11 +149,10 @@ export async function POST(_request: Request, { params }: RouteContext<"/pay/[to
   let clientId: number | undefined;
   try {
     const token = (await params).token;
-    if (!readPayToken(token)) return gone(); // a made-up token is never counted (fix round 1, m1)
+    const found = await lookup(token); // first, so a made-up token is never counted (fix round 1, m1): only its key checks it (SEC-2)
+    if (!found) return gone();
     if (clicks.full(tokenHash(token))) return tooMany();
     clicks.add(tokenHash(token));
-    const found = await lookup(token);
-    if (!found) return gone();
     clientId = found.clientId;
     const { invoice, business, db } = found;
     if (invoice.status === "paid") return paidPage(found);

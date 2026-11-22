@@ -40,12 +40,15 @@ create function pg_temp.inv(p_kind text, p_status text) returns bigint language 
 $$;
 create function pg_temp.tok(p_n text) returns text language sql immutable as $$ select repeat(p_n, 43) $$;
 create function pg_temp.hash(p_n text) returns bytea language sql immutable as $$ select sha256(convert_to(pg_temp.tok(p_n), 'UTF8')) $$;
+-- issued with the record's key now (none here: a key made now would keep the link open for 30 days from now, SEC-1 I1)
 create function pg_temp.issue(p_id bigint, p_n text) returns void language plpgsql as $$
+declare
+  v_key text := (select encode(k.link_key, 'hex') from private.invoice_link_keys k where k.invoice_id = p_id);
 begin
   if (select kind from invoices where id = p_id) = 'estimate' then
-    perform estimate_issue_link((select a from fx), p_id, pg_temp.hash(p_n), link_key((select a from fx), 'invoice', p_id));
+    perform estimate_issue_link((select a from fx), p_id, pg_temp.hash(p_n), v_key);
   else
-    perform invoice_issue_link((select a from fx), p_id, pg_temp.hash(p_n), link_key((select a from fx), 'invoice', p_id));
+    perform invoice_issue_link((select a from fx), p_id, pg_temp.hash(p_n), v_key);
   end if;
 end $$;
 -- the record's status changed p_days ago: the trigger keeps status_changed_at otherwise, so it is off for this one write

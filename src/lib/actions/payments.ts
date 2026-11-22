@@ -1191,7 +1191,8 @@ export async function sendEstimate(input: { invoice_id: number; channel: "sms" |
 
 /** "Extend" (Task 92-5, C97, Task 36 review): an open estimate stays valid for the client's default days more, counted from its valid-until
  *  day, or from today once that passed (before the hourly sweep marked it expired). Its link stays the same; the customer's page shows the
- *  new day. An answered, expired or withdrawn one is copied instead. Members who reach the client's invoices (the money rule EN10). */
+ *  new day. An answered, expired or withdrawn one is copied instead, as is one whose day passed more than 30 days ago (its link closed,
+ *  SEC-2). Members who reach the client's invoices (the money rule EN10). */
 export async function extendEstimate(input: { invoice_id: number }): Promise<ActionResult<{ expires_on: string }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(z.object({ invoice_id: recordId() }), input);
@@ -1200,6 +1201,9 @@ export async function extendEstimate(input: { invoice_id: number }): Promise<Act
     await requireMoney(supabase, estimate.client_id, client.pack_key);
     if (estimate.kind !== "estimate" || estimate.status !== "open") throw fail("Only an open estimate can be extended. Make a copy of it instead.");
     const today = localDate(new Date(), client.timezone);
+    // SEC-2 (C595 m3): its link closed 30 days after its last valid day (SEC-1); Extend never opens it again (the sweep may have missed it)
+    if (estimate.expires_on && estimate.expires_on < addDays(today, -30))
+      throw fail("This estimate's last valid day was more than 30 days ago, so its link is closed. Make a copy of it instead.");
     const from = estimate.expires_on && estimate.expires_on > today ? estimate.expires_on : today;
     const expires = addDays(from, (await invoiceDefaults(supabase, estimate.client_id)).estimateDays);
     // answered or swept meanwhile (both lock the row): nothing changes

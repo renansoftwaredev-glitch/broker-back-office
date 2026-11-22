@@ -60,12 +60,13 @@ begin
     perform invoice_issue_link((select a from fx), p_id, pg_temp.hash(p_n), pg_temp.key(p_id));
   end if;
 end $$;
--- a void or uncollectible invoice's last change was p_days ago (set_updated_at stamps now(), so it is off for this one write)
+-- a void or uncollectible invoice's status changed p_days ago (SEC-2: status_changed_at, which its trigger keeps, so it is off for this one
+-- write)
 create function pg_temp.changed_ago(p_id bigint, p_days int) returns void language plpgsql as $$
 begin
-  alter table invoices disable trigger set_updated_at;
-  update invoices set updated_at = now() - make_interval(days => p_days) where id = p_id;
-  alter table invoices enable trigger set_updated_at;
+  alter table invoices disable trigger invoices_status_changed_at;
+  update invoices set status_changed_at = now() - make_interval(days => p_days) where id = p_id;
+  alter table invoices enable trigger invoices_status_changed_at;
 end $$;
 
 -- ---------------------------------------------------------------- the record's own key
@@ -157,7 +158,7 @@ create temp table void_old as select pg_temp.inv('invoice', 'open') as id;
 select pg_temp.issue((select id from void_old), 'h');
 update invoices set status = 'void' where id = (select id from void_old);
 select is(invoice_view(pg_temp.tok('h'), false) ->> 'status', 'void', 'an invoice voided today says it was voided');
-select pg_temp.changed_ago((select id from void_old), 31); -- a void invoice's last change is its void: nothing changes it after that
+select pg_temp.changed_ago((select id from void_old), 31); -- voided 31 days ago
 select is(invoice_view(pg_temp.tok('h'), false), null, 'one voided 31 days ago no longer opens');
 create temp table open_old as select pg_temp.inv('invoice', 'open') as id;
 select pg_temp.issue((select id from open_old), 'i');

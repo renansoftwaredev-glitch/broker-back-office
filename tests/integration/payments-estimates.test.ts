@@ -529,6 +529,7 @@ test("SEC-2: an estimate whose day passed more than 30 days ago is not extended"
   const { ana, deal } = await customer(shop.c);
   const est = await sent(shop.c, ana, deal, { expires_on: addDays(today(), 2) });
   ok(await admin.from("invoices").update({ expires_on: addDays(today(), -31) }).eq("id", est.id).select("id"), "its day passed 31 days ago");
+  superuserQuery(`update private.invoice_link_keys set created_at = now() - interval '40 days' where invoice_id = ${est.id} returning invoice_id`); // sent long ago
   expect(await extendEstimate({ invoice_id: est.id })).toEqual({
     ok: false,
     error: "This estimate's last valid day was more than 30 days ago, so its link is closed. Make a copy of it instead.",
