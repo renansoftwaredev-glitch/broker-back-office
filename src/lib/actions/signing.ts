@@ -7,11 +7,9 @@ import { issueInPersonLink, issueSigningLink } from "@/lib/signing/link";
 import { ACCESS_CODE_WORDS, codeHash, IDENTITY_CHECKS, type IdentityCheck, isAccessCode } from "@/lib/signing/identity";
 import { randomBytes } from "node:crypto";
 import { PLACEHOLDERS, type PlaceholderContext } from "@/lib/automation/placeholders";
-import {
-  CHOICE_KINDS, type Field, fieldName, fieldsSchema, missingPrefill, prefillValues, signersWithoutSignature, tooNarrowToPrint, tooNarrowWords, tooSmallToPrint, tooSmallWords,
-} from "@/lib/signing/fields";
-import { measureFaces } from "@/lib/signing/fonts";
-import { checkPdf, checkPng, composePdf, fits, pageSizes, type StampField, stampSigned, textToPdf } from "@/lib/signing/pdf";
+import { type Field, fieldsSchema, missingPrefill, prefillValues, signersWithoutSignature } from "@/lib/signing/fields";
+import { boxProblem, type CheckedBox, resaveWords } from "@/lib/signing/boxes";
+import { checkPdf, checkPng, composePdf, type StampField, stampSigned, textToPdf } from "@/lib/signing/pdf";
 import { MAX_LOGO_BYTES, type WrittenDocument, writtenSchema } from "@/lib/signing/document";
 import { type Copies, copiesSchema, MAX_SIGNERS, type Roles, rolesSchema } from "@/lib/signing/signers";
 import { bytea, putSealed, readSealed, removeStored, sha256Hex } from "@/lib/signing/store";
@@ -491,20 +489,9 @@ async function dryRun(bytes: Uint8Array, title: string, client: { name: string; 
   } catch {
     throw fail(UNPREPARED);
   }
-  if (fields.length === 0) return;
-  const sizes = await pageSizes(bytes);
-  // ES-2a fix round 1 (item 6, review R2): a box that prints text holds one line at 6 pt (the editor says the same before saving)
-  const small = fields.find((f) => sizes[f.page - 1] && tooSmallToPrint(f.kind, f.h * sizes[f.page - 1]!.down));
-  if (small) throw fail(tooSmallWords(small));
-  // ES-2a fix round 1b: and one character across (the editor says the same before saving)
-  const narrow = fields.find((f) => sizes[f.page - 1] && tooNarrowToPrint(f.kind, f.w * sizes[f.page - 1]!.across));
-  if (narrow) throw fail(tooNarrowWords(narrow));
-  // Task ES-2a (item 10): every option of a dropdown or a radio group prints in its box at 6 pt or more (the signer cannot shorten one)
-  const choices = fields.filter((f) => CHOICE_KINDS.includes(f.kind));
-  if (choices.length === 0) return;
-  const faces = await measureFaces(choices.flatMap((f) => f.options ?? []).join(""));
-  const long = choices.find((f) => sizes[f.page - 1] && (f.options ?? []).some((value) => !fits(faces, sizes[f.page - 1]!, { kind: f.kind, w: f.w, h: f.h, value })));
-  if (long) throw fail(`An option of "${fieldName(long)}" is too long to print in its box. Make the box bigger or the option shorter.`);
+  // ES-2a fix round 1 (items 6, 10, 1b) and fix round 2: the floors and the options, the editor saying the same before saving (boxes.ts)
+  const problem = await boxProblem(bytes, fields);
+  if (problem) throw fail(problem);
 }
 
 // The values the fields fill in from the record (PREFILL_KEYS, I19), read with the member's session and resolved by the placeholders' own
@@ -715,7 +702,14 @@ export async function archiveSigningTemplate(input: { client_id: number; templat
 }
 
 // The template's file as it was when it was saved (signing_document_key: a live template's document, logged), else TEMPLATE_CHANGED (M8).
-async function checkTemplateFile(db: ReturnType<typeof scopedDb>, admin: ReturnType<typeof createAdminSupabase>, template: { document_id: number; original_sha256: string }, userId: string) {
+// fix round 2 (N3): and its boxes against today's floors and options (boxProblem), so a template saved before them makes no new request; the
+// words name the template to open and save again (the editor and template save then say which box)
+async function checkTemplateFile(
+  db: ReturnType<typeof scopedDb>,
+  admin: ReturnType<typeof createAdminSupabase>,
+  template: { name: string; document_id: number; original_sha256: string; signing_fields: CheckedBox[] },
+  userId: string,
+) {
   let bytes: Uint8Array;
   try {
     bytes = await readSealed(db, admin, template.document_id, userId);
@@ -724,6 +718,8 @@ async function checkTemplateFile(db: ReturnType<typeof scopedDb>, admin: ReturnT
     throw caught;
   }
   if (sha256Hex(bytes) !== template.original_sha256.replace(/^\\x/, "")) throw fail(TEMPLATE_CHANGED);
+  const problem = await boxProblem(bytes, template.signing_fields);
+  if (problem) throw fail(resaveWords(problem, template.name));
 }
 
 const fromTemplateSchema = z.object({
@@ -759,7 +755,7 @@ export async function sendFromTemplate(input: {
     if (!(await businessEmail(db)).sender) throw fail(NO_SENDER);
     const { data: template, error: templateError } = await supabase
       .from("signing_templates")
-      .select("expires_in_days, document_id, original_sha256, roles, signing_fields(prefill, required)")
+      .select("name, expires_in_days, document_id, original_sha256, roles, signing_fields(kind, page, w, h, label, options, prefill, required)")
       .eq("id", data.template_id)
       .eq("client_id", data.client_id)
       .is("archived_at", null)
@@ -832,7 +828,7 @@ export async function sendPartnerDocument(input: { client_id: number; partner_id
     if (!templateId) throw fail(message("PD003"));
     const { data: template, error: templateError } = await supabase
       .from("signing_templates")
-      .select("expires_in_days, document_id, original_sha256")
+      .select("name, expires_in_days, document_id, original_sha256, signing_fields(kind, page, w, h, label, options)")
       .eq("id", templateId)
       .eq("client_id", data.client_id)
       .is("archived_at", null)
@@ -1001,7 +997,7 @@ export async function startBulkSend(input: { client_id: number; template_id: num
     if (!(await businessEmail(db)).sender) throw fail(NO_SENDER);
     const { data: template, error: templateError } = await supabase
       .from("signing_templates")
-      .select("document_id, original_sha256")
+      .select("name, document_id, original_sha256, signing_fields(kind, page, w, h, label, options)")
       .eq("id", data.template_id)
       .eq("client_id", data.client_id)
       .is("archived_at", null)

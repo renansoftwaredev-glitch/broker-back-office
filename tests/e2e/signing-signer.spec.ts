@@ -172,9 +172,9 @@ test("an access code: only the code step until the code passes, without JavaScri
   await js.close();
 });
 
-// ES-2a fix round 1 (item 9, review m3): the fit check runs again when the signer switches to drawing, so a name too long for the typed
-// signature's box stops blocking once the signature is drawn (and blocks again on Type instead).
-test("switching between typing and drawing checks again whether the name fits its box", async ({ browser }) => {
+// ES-2a fix round 2 (I2): a name never blocks the signing (it prints smaller, then cut, and the certificate holds it whole), typed or drawn,
+// so it is never marked (fix round 1's m3 re-check on Draw instead and Type instead has no name to mark any more)
+test("a name longer than its box is never marked, typed or drawn", async ({ browser }) => {
   const token = await seedSigningRequest(clientId, await contract());
   addSigningField(token, "signature", { x: 0.1, y: 0.8, w: 0.1, h: 0.03 });
   const context = await browser.newContext();
@@ -184,13 +184,13 @@ test("switching between typing and drawing checks again whether the name fits it
   await hydrated(page);
   const name = page.getByLabel("Type your name");
   await name.fill("Casey Signerwithaverylongname Andanotherlongfamilyname Thirdname Fourthname");
-  await expect(name).toHaveAttribute("aria-invalid", "true");
-  await expect(page.getByText(/Your name is too long to print in its box/).first()).toBeVisible();
-  await page.getByRole("button", { name: "Draw instead" }).click();
+  await page.waitForTimeout(1_000); // past the fit check's 700 ms wait
   await expect(name).not.toHaveAttribute("aria-invalid", "true");
-  await expect(page.getByText(/Your name is too long to print in its box/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Draw instead" }).click();
   await page.getByRole("button", { name: "Type instead" }).click();
-  await expect(name).toHaveAttribute("aria-invalid", "true");
+  await page.waitForTimeout(1_000);
+  await expect(name).not.toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByText(/too long to print/)).toHaveCount(0);
   await context.close();
 });
 

@@ -747,6 +747,8 @@ export async function pageSizes(original: Uint8Array): Promise<{ across: number;
 
 /** The smallest size a value is printed at [A]: a value that fits its box only below it is refused when the signer signs. */
 export const MIN_FIT_SIZE = 6;
+const CUT_SIZE = 4; // what does not fit even at the smallest size prints cut at this size, ending in "…"
+const NAMED: readonly FieldKind[] = ["name", "initials", "signature"];
 const LEADING = 1.15;
 // a text field, a dropdown's choice and a radio group's choice wrap onto lines; every other kind keeps one line
 const wraps = (kind: FieldKind) => kind === "text" || kind === "dropdown" || kind === "radio";
@@ -757,10 +759,11 @@ const padOf = (width: number, height: number) => Math.min(2, width / 10, height 
  * fits, wrapped onto lines where the kind allows, else null. ES-2a fix round 1 (item 6, review R2): a box under 8 points tall (sent before
  * the editor and the send refused one) goes down to 0.75 x its height instead, so its request is never stuck.
  */
-export function fitValue(pen: Pen, kind: FieldKind, value: string, width: number, height: number): { size: number; lines: string[] } | null {
+// `floor`: the smallest size tried (MIN_FIT_SIZE; a name, initials or a typed signature prints down to CUT_SIZE, fix round 2, I2).
+export function fitValue(pen: Pen, kind: FieldKind, value: string, width: number, height: number, floor = MIN_FIT_SIZE): { size: number; lines: string[] } | null {
   const pad = padOf(width, height);
   const inner = width - 2 * pad;
-  const smallest = Math.min(MIN_FIT_SIZE, height * 0.75);
+  const smallest = Math.min(floor, height * 0.75);
   for (let size = Math.min(height * 0.75, 24); size >= smallest - 1e-9; size -= 0.5) {
     const lines = wraps(kind) ? wrap(value, pen, size, inner) : [pen.clean(value)];
     const wide = lines.some((line) => pen.widthOfTextAtSize(line, size) > inner);
@@ -806,11 +809,12 @@ function drawField(page: PDFPage, field: StampField, faces: Faces, drawing?: PDF
   }
   const pen = facePen(field.kind === "signature" || field.kind === "initials" ? faces.script : faces.regular);
   const value = field.kind === "checkbox" ? "X" : field.value;
-  let fitted = fitValue(pen, field.kind, value, width, height);
+  // fix round 2 (I2): the signer's own name (name, initials, a typed signature) never refused, so it goes smaller first, then is cut
+  let fitted = fitValue(pen, field.kind, value, width, height, NAMED.includes(field.kind) ? CUT_SIZE : MIN_FIT_SIZE);
   if (!fitted) {
     let shown = [...pen.clean(value)];
-    while (shown.length > 1 && pen.widthOfTextAtSize(`${shown.join("")}…`, 4) > width - 2 * pad) shown = shown.slice(0, -1);
-    fitted = { size: 4, lines: [`${shown.join("")}…`] };
+    while (shown.length > 1 && pen.widthOfTextAtSize(`${shown.join("")}…`, CUT_SIZE) > width - 2 * pad) shown = shown.slice(0, -1);
+    fitted = { size: CUT_SIZE, lines: [`${shown.join("")}…`] };
   }
   const { size, lines } = fitted;
   const step = size * LEADING;

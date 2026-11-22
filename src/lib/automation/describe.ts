@@ -131,6 +131,8 @@ export const REASON_TEXT: Record<string, string> = {
   // Task 85b: "Send a document to sign"
   SIGNER_NOT_MEMBER: "a team member who signs the template no longer works on this client",
   TEMPLATE_GONE: "the template was archived or no longer exists",
+  // ES-2a fix round 2 (N3): a template saved before today's box floors or option checks makes no new request
+  TEMPLATE_RESAVE: "a box or an option of the template would not print: open the template and save it again",
   // fix round 1 (M3)
   SIGNING_ALREADY_SENT: "this step had already sent the document, so it was not sent again",
   SIGNER_TWICE: "the same person is a signer of the template twice",

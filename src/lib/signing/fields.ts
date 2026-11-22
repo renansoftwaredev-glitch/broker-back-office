@@ -39,11 +39,15 @@ export const tooSmallToPrint = (kind: FieldKind, heightPoints: number): boolean 
 export const tooSmallWords = (f: { kind: string; page: number; label?: string | null }): string =>
   `"${fieldName(f)}" is too small to print a line of text. Make it at least ${MIN_TEXT_BOX} points tall (about 3 mm).`;
 // ES-2a fix round 1b: and wide enough for one character at 6 pt inside its padding: 8 points (Noto Sans's widest characters, a dash or a
-// CJK one, are 6 points), 12 for a signature or initials, typed in the script face (its widest capitals, Œ and H, are about 9 points)
-export const minTextWidth = (kind: FieldKind): number => (kind === "signature" || kind === "initials" ? 12 : MIN_TEXT_BOX);
+// CJK one, are 6 points), 12 for a typed signature (the script face's widest capitals, Œ and H, are about 9 points). Fix round 2 (I2): a name
+// box 72 points (about 1 inch), initials 30 (three wide script capitals, "WWW", are 24.3 points at 6 pt), a date-signed box 61 (the longest
+// date, "September 30, 2026", is 56.4 points at 6 pt, plus its padding); a name, initials or typed signature then never refuses, it prints
+// smaller, then cut (pdf.ts), and the certificate holds it whole.
+const FLOORS: Partial<Record<FieldKind, [number, string]>> = { signature: [12, "one character"], name: [72, "a name"], initials: [30, "initials"], date_signed: [61, "the date"] };
+export const minTextWidth = (kind: FieldKind): number => FLOORS[kind]?.[0] ?? MIN_TEXT_BOX;
 export const tooNarrowToPrint = (kind: FieldKind, widthPoints: number): boolean => kind !== "checkbox" && widthPoints < minTextWidth(kind);
 export const tooNarrowWords = (f: { kind: FieldKind; page: number; label?: string | null }): string =>
-  `"${fieldName(f)}" is too narrow to print one character. Make it at least ${minTextWidth(f.kind)} points wide (about ${Math.round((minTextWidth(f.kind) * 25.4) / 72)} mm).`;
+  `"${fieldName(f)}" is too narrow to print ${FLOORS[f.kind]?.[1] ?? "one character"}. Make it at least ${minTextWidth(f.kind)} points wide (about ${Math.round((minTextWidth(f.kind) * 25.4) / 72)} mm).`;
 export const MAX_FIELDS = 100; // [A]
 const MAX_PAGES = 100; // as MAX_PDF_PAGES (pdf.ts, which this file must not import: the editor runs in the browser)
 

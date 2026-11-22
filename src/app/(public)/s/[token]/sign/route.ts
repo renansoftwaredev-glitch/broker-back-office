@@ -9,6 +9,8 @@ export const maxDuration = 60; // reading, stamping and sealing up to 10 MB (I8)
 const MAX_BODY = 300_000; // [A]: a drawn signature as a PNG data URL
 const DATA_URL = /^data:image\/png;base64,([A-Za-z0-9+/]+={0,2})$/;
 const CONTROL = /\p{Cc}/u; // every control character, as the database's [[:cntrl:]] may read them (review M2)
+// fix round 2 (N5): an invisible format character (a direction mark or override, a zero-width space, a soft hyphen), as the hand-off refuses
+const HIDDEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
 
 // One form post signs (I2): consent=on (unless already given), the typed name, method typed or drawn (with the drawing as a PNG data
 // URL). In order: the link (open), the body, then signing's sign step (src/lib/signing/steps.ts, Task F1-2d: what was typed checked, the
@@ -27,6 +29,7 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
     const name = String(form.get("name") ?? "").trim();
     const method = form.get("method") === "drawn" ? "drawn" : "typed";
     if (!name || name.length > 200 || CONTROL.test(name)) return signerAnswer(request, token, { error: "NAME" }, 400);
+    if (HIDDEN.test(name)) return signerAnswer(request, token, { error: "NAME_HIDDEN" }, 400);
     let png: Uint8Array | undefined;
     if (method === "drawn") {
       const match = DATA_URL.exec(String(form.get("signature") ?? ""));

@@ -23,6 +23,7 @@ export const maxDuration = 60; // composing, sealing, stamping and storing two P
 
 const DAY = 86_400_000;
 const CONTROL = /\p{Cc}/u; // every control character, as the database's [[:cntrl:]] may read them
+const HIDDEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/u; // fix round 2 (N5): an invisible format character, as /s/ refuses
 // the boxes the applicant ticks with the signature (§12): data sharing (the class grant), the soft credit check, and Trifecta's fee once
 // staff set it (FX-0's text); each is the link's own authorization request, recorded through link_authorize as the authorizations route does
 const BOXES = ["data_sharing", "credit_pull", "fee_terms"];
@@ -93,6 +94,7 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
     if (parsed.data.eRecords !== true) return refuse("E_RECORDS", 400);
     const name = parsed.data.name.trim();
     if (!name || name.length > 200 || CONTROL.test(name)) return refuse("NAME", 400);
+    if (HIDDEN.test(name)) return refuse("NAME_HIDDEN", 400);
     // ES-2a fix round 1 (item 11, review m5): a name the signed copy cannot print is refused here, before any write (signStep checks again)
     if ((await unprintable(name)).length > 0) return refuse("GLYPH", 400);
     if (link.opportunityId === null) return refuse("CLOSED", 409); // EN674 M7: a link with no deal has no application to sign

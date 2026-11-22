@@ -120,21 +120,19 @@ const refusal = (caught: unknown): StepRefusal => {
 const initialsFor = (name: string) => initialsOf(name) || Array.from(name).slice(0, 1).join("");
 
 type Boxed = { id: number; signer_position: number; kind: FieldKind; page: number; w: number | string; h: number | string; prefill: string | null };
-type OwnEntry = { id: number; page: number; entry: FitEntry; byName: boolean };
+type OwnEntry = { id: number; page: number; entry: FitEntry };
 
 /**
- * What this signer would print (Task ES-2a, item 4): their own text, number, dropdown and radio fields' values (by field id; item 10), and
- * their typed name in their name, initials and, when typed, signature boxes.
+ * What this signer would print and could shorten (Task ES-2a, item 4): their own text, number, dropdown and radio fields' values (by field
+ * id; item 10). Fix round 2 (I2): their name (in name, initials and typed signature boxes) is never checked: it prints smaller, then cut.
  */
-export function ownEntries(fields: Boxed[], position: number, values: Record<string, string | boolean>, { name, method }: { name?: string; method?: "typed" | "drawn" }): OwnEntry[] {
+export function ownEntries(fields: Boxed[], position: number, values: Record<string, string | boolean>): OwnEntry[] {
   const out: OwnEntry[] = [];
   for (const f of fields) {
     if (f.signer_position !== position || f.prefill) continue;
-    const box = { w: Number(f.w), h: Number(f.h) };
     const typed = values[String(f.id)];
-    if (["text", "number", "dropdown", "radio"].includes(f.kind) && typeof typed === "string" && typed.trim()) out.push({ id: f.id, page: f.page, entry: { kind: f.kind, ...box, value: typed }, byName: false });
-    else if (name && (f.kind === "name" || f.kind === "initials" || (f.kind === "signature" && method !== "drawn"))) {
-      out.push({ id: f.id, page: f.page, entry: { kind: f.kind, ...box, value: f.kind === "initials" ? initialsFor(name) : name }, byName: true });
+    if (["text", "number", "dropdown", "radio"].includes(f.kind) && typeof typed === "string" && typed.trim()) {
+      out.push({ id: f.id, page: f.page, entry: { kind: f.kind, w: Number(f.w), h: Number(f.h), value: typed } });
     }
   }
   return out;
@@ -147,12 +145,11 @@ export async function unfitEntries(sizes: { across: number; down: number }[], en
   return entries.filter((e) => sizes[e.page - 1] && !fits(faces, sizes[e.page - 1]!, e.entry));
 }
 
-// FIT when a typed field value is too long for its box, FIT_NAME when only the name is; null when everything fits.
-async function unfit(original: Uint8Array, fields: Boxed[], position: number, values: Record<string, string | boolean>, signer: { name: string; method: "typed" | "drawn" }) {
-  const entries = ownEntries(fields, position, values, signer);
+// FIT when a typed field value is too long for its box; null when everything fits.
+async function unfit(original: Uint8Array, fields: Boxed[], position: number, values: Record<string, string | boolean>) {
+  const entries = ownEntries(fields, position, values);
   if (entries.length === 0) return null;
-  const bad = await unfitEntries(await pageSizes(original), entries);
-  return bad.length === 0 ? null : bad.some((e) => !e.byName) ? "FIT" : "FIT_NAME";
+  return (await unfitEntries(await pageSizes(original), entries)).length === 0 ? null : "FIT";
 }
 
 /**
@@ -240,7 +237,7 @@ export async function signStep(
   const original = await readSealed(db, admin, link.originalDocumentId, null);
   if (sha256Hex(original) !== link.originalSha256) return { error: "SG004", status: 409 };
   // Task ES-2a (item 4): every value this signer types prints in its box at 6 pt or more; else nothing is recorded and the page says so
-  const tooLong = await unfit(original, fields, link.position, values, { name, method });
+  const tooLong = await unfit(original, fields, link.position, values);
   if (tooLong) return { error: tooLong, status: 400 };
   const refused = await before?.();
   if (refused) return { error: refused, status: 409 };

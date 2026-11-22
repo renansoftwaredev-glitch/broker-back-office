@@ -18,8 +18,11 @@ import { type PayContext, paymentProvider, paymentRegistry } from "@/lib/payment
 import { type PayAmount, percentOf } from "@/lib/payments/spec";
 import { cancelAtProvider, replacedPlan, SUBSCRIPTION_COLUMNS, type SubscriptionRow } from "@/lib/payments/subscriptions";
 import { newLinkToken } from "@/lib/proposals/token";
+import { boxProblem, type CheckedBox } from "@/lib/signing/boxes";
 import { missingPrefill, prefillValues } from "@/lib/signing/fields";
 import { businessEmail, sendSigningRequest } from "@/lib/signing/mail";
+import { readSealed } from "@/lib/signing/store";
+import { createAdminSupabase } from "@/lib/supabase/admin";
 import { localDate } from "@/lib/time";
 import { appointmentOpen, loadAppointment, loadInvoice, loadInvoiceById } from "./conditions";
 import { contentCheck } from "./content";
@@ -315,13 +318,27 @@ const signingSend: Executor = async (ctx, node, key, step) => {
   if (madeError) throw new DbError("read the step's request", madeError.code);
   if (made) return { status: "done", providerRef: `signing:${(made as { id: number }).id}`, code: "SIGNING_ALREADY_SENT" };
   const deal = ctx.run.subject_type === "opportunity" ? ctx.run.subject_id : null;
-  const { data: fieldData, error: fieldsError } = await ctx.db.select("signing_fields", "prefill, required").eq("template_id", params.template_id);
+  const { data: fieldData, error: fieldsError } = await ctx.db.select("signing_fields", "kind, page, w, h, label, options, prefill, required").eq("template_id", params.template_id);
   if (fieldsError) throw new DbError("read the template's fields", fieldsError.code);
-  const fields = (fieldData ?? []) as { prefill: string | null; required: boolean }[];
+  const fields = (fieldData ?? []) as (CheckedBox & { prefill: string | null; required: boolean })[];
   const placeholders = await placeholderContext(ctx, fields.flatMap((f) => (f.prefill ? [f.prefill] : [])));
   if (missingPrefill(fields, prefillValues(fields, placeholders)).length > 0) throw new ProviderError("MISSING_VALUE", 400, false, null);
   const sender = ctx.providers.email ?? (await businessEmail(ctx.db)).sender;
   if (!sender) throw new ProviderError("NO_EMAIL_SENDER", 400, false, null);
+  // ES-2a fix round 2 (N3): the template's boxes against today's floors and options, as every member's send from it (boxes.ts): one saved
+  // before them makes no new request, and the step fails saying to open the template and save it again
+  const { data: template, error: templateError } = await ctx.db.select("signing_templates", "document_id").eq("id", params.template_id).maybeSingle();
+  if (templateError) throw new DbError("read the template", templateError.code);
+  if (template) {
+    let bytes: Uint8Array;
+    try {
+      bytes = await readSealed(ctx.db, createAdminSupabase(), (template as { document_id: number }).document_id, null);
+    } catch (caught) {
+      if ((caught as { code?: unknown }).code === "SG002") throw new ProviderError("TEMPLATE_GONE", 400, false, null);
+      throw caught;
+    }
+    if (await boxProblem(bytes, fields)) throw new ProviderError("TEMPLATE_RESAVE", 400, false, null);
+  }
 
   const { token, hash } = newLinkToken();
   // a minute over the chosen days, as a member's send
