@@ -48,7 +48,7 @@ const CONFIDENT = {
 function inputs(over: Partial<BriefInputs> = {}): BriefInputs {
   return {
     applicationId: 5, workspaceId: 6, agencyId: 7, opportunityId: 8, profileId: 9, profileInputsHash: "a".repeat(64), opportunityHash: "h-grant", checkId: 10,
-    decision: "needs_verification",
+    funderId: null, decision: "needs_verification",
     findings: [
       { id: 11, requirementId: 21, kind: "applicant_type", outcome: "met", text: "Small businesses may apply; the customer is An LLC", factId: 1, claim_type: "verified_fact", missing: null },
       // its rule (22) is pending, so it is cited by the finding alone (ruling T29-a (c))
@@ -475,6 +475,17 @@ describe("briefInputsHash", () => {
     expect(briefInputsHash(inputs({ facts: [fact({ id: 1 }), fact({ id: 9, supersedes_id: 2, field_key: "desired_amount", value: 5_000_000, claim: "The customer asks for $50,000." })] }))).not.toBe(before);
     expect(briefInputsHash(inputs({ unconfirmed: [], facts: [...inputs().facts, { ...inputs().unconfirmed[0]!, state: "confirmed", confirmed_at: NOW }] }))).not.toBe(before);
     expect(briefInputsHash(inputs({ facts: [fact({ id: 1 })], evidenceGone: [...inputs().evidenceGone, fact({ id: 2, document_id: 71, quote: DISPOSED_QUOTE })] }))).not.toBe(before);
+  });
+
+  // Task 43b (ruling T43a-e): the grant's funder (grant_funder_of) is read by the build (its AI-use rule and research come through it), so
+  // another funder is another key, and the save carries the one the build read so grant_brief_save can mark the brief stale when it changed
+  it("changes with the grant's funder, which the save carries", () => {
+    const before = briefInputsHash(inputs());
+    expect(briefKeyOf(inputs({ funderId: 77 })).funder_id).toBe(77);
+    expect(briefInputsHash(inputs({ funderId: 77 }))).not.toBe(before);
+    expect(briefInputsHash(inputs({ funderId: 78 }))).not.toBe(briefInputsHash(inputs({ funderId: 77 })));
+    expect(assembleBrief(inputs({ funderId: 77 }), []).funder_id).toBe(77);
+    expect(assembleBrief(inputs(), []).funder_id).toBeNull();
   });
 
   it("does not change with the same inputs in another order", () => {

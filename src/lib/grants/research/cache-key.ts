@@ -19,6 +19,8 @@ export type BriefKey = Common & {
   awards: readonly number[];
   /** Task 42c (Gate 3C M-4): the document kinds in hand, which the check reads */
   documents: readonly string[];
+  /** Task 43b (ruling T43a-e): the grant's funder (grant_funder_of), whose AI-use rule and research the build reads */
+  funder_id: number | null;
 };
 
 /** JSON with every object's keys sorted, so key order never changes a key. */

@@ -171,6 +171,12 @@ test.describe.serial("grant review", () => {
   });
 
   test("the owner sees the count on Review and approves the grant there", async ({ page }) => {
+    // Task 43b (ruling T43b-c): an Open grant is approved only after staff check it against its official page; S's check is written as a
+    // fixture, as the verification screen comes in Task 44
+    superuser(`insert into public.grant_program_verifications (owner_agency_id, opportunity_id, status_set, evidence, for_profit_quote, verified_by)
+      select o.owner_agency_id, o.id, 'open', jsonb_build_array(jsonb_build_object('url', o.official_url, 'quote', 'Applications are open until the close date (synthetic).',
+        'seen_at', now())), '${WHO}', u.id
+      from public.grant_opportunities o, auth.users u where o.id = ${grantId} and u.email = '${staffEmail}'`);
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}`);
     await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Review \(\d+ waiting\)$/ }).click();

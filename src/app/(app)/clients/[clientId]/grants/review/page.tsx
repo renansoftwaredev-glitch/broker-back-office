@@ -21,6 +21,11 @@ import { createServerSupabase } from "@/lib/supabase/server";
 export const metadata = { title: "Review" };
 
 const count = (v: unknown) => (Array.isArray(v) ? v.length : 0);
+// Task 43b: what a check found changed on a program's official page (grant_program_details.flags, grant_program_flag's list)
+const FLAG_WORDS: Record<string, string> = {
+  status_word: "its status words changed", date_changed: "its dates changed", amount_changed: "its amounts changed", redirect: "it now leads to another page",
+  not_found: "it could not be found", dns_failure: "its site could not be reached", robots_disallow: "its site no longer allows automatic checks",
+};
 
 // Review (grant spec §3.3, §8, §9.7, §9.8, §10; rulings T12-d, T13-l, T22-a): what waits for the agency's owners and admins, as the menu's
 // count counts it (grant_review_counts). Grants entered by hand, each approved or rejected with a note after its official page is checked;
@@ -30,7 +35,10 @@ const count = (v: unknown) => (Array.isArray(v) ? v.length : 0);
 // Retention; and staff judgements of `other` rules waiting for confirmation (fix round 1, M-1), each linking to its finding on the
 // application, where it is confirmed or rejected. Task 26b: the rules drafted from approved funder research wait with the staff rules, so the
 // page lists every item the menu's count counts. Task 38: the strategy briefs submitted for approval and the documents waiting for their
-// licence check too (briefs_waiting, knowledge_waiting). Owners and admins only: staff get the house 404 before the plan is read, as on Retention;
+// licence check too (briefs_waiting, knowledge_waiting). Task 43b (ruling T43b-b): the programs staff checked against their official page,
+// approved or rejected here like a grant entered by hand (Open or Upcoming only with that page's evidence, GR039); the approved programs whose
+// page was flagged as changed; and the program leads not yet checked (programs_waiting, programs_flagged, candidates_waiting), the last two as
+// lists to open. Owners and admins only: staff get the house 404 before the plan is read, as on Retention;
 // a client off the funding pack is a 404 and one without the grant desk the locked page.
 export default async function ReviewPage({ params }: PageProps<"/clients/[clientId]/grants/review">) {
   const client = await getClient(parseId((await params).clientId));
@@ -54,23 +62,33 @@ export default async function ReviewPage({ params }: PageProps<"/clients/[client
     read: count(r.sources_read), total: reviewSources(r.grant).length, missing: count(r.missing_sources), resolved: r.eligibility_text_resolved,
     complete: r.outcome === "complete", note: r.outcome_note, saved: day(r.reviewed_at), testData: r.grant.data_origin !== "live", // F4 (Task 25)
   }));
-  const waiting = q.grants.length + rules.length + reviews.length + q.rechecks.length + q.disposals.length + q.judgements.length + q.research.length
-    + q.briefs.length + q.knowledge.length;
+  const waiting = q.grants.length + q.programs.length + rules.length + reviews.length + q.rechecks.length + q.flagged.length + q.leads.length
+    + q.disposals.length + q.judgements.length + q.research.length + q.briefs.length + q.knowledge.length;
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <PageHeader
         title="Review"
-        intro="What waits for an owner or admin: grants entered by hand, the rules staff wrote or the funder research drafted, requirement reviews, funder research and strategy briefs to approve, documents whose licence nobody has checked, staff judgements to confirm, grants due for their 30-day re-check and documents due for disposal."
+        intro="What waits for an owner or admin: grants entered by hand and programs staff checked against their official page, the rules staff wrote or the funder research drafted, requirement reviews, funder research and strategy briefs to approve, documents whose licence nobody has checked, staff judgements to confirm, grants due for their re-check, programs whose page changed, program leads not yet checked and documents due for disposal."
         meta={waiting > 0 ? `${plural(waiting, "item")} waiting` : "Nothing waiting"}
       />
 
       <Section id="grants" title={`Grants waiting for review (${q.grants.length})`}>
-        <p className="text-sm text-muted-foreground">Open each official page and check the grant against it. Approving verifies it for 30 days; rejecting tells its author why.</p>
+        <p className="text-sm text-muted-foreground">Open each official page and check the grant against it. One marked Open or Upcoming is approved only once staff have checked it against that page, with its sentence and the date they saw it. Approving verifies it until its re-check; rejecting tells its author what was missing.</p>
         <GrantQueue
           clientId={client.id}
           items={q.grants.map((g) => ({ id: g.id, title: plainText(g.title), funder: g.funder_name ? plainText(g.funder_name) : null, officialUrl: httpsUrl(g.official_url), when: `Entered ${day(g.created_at)}` }))}
           empty="No grant entered by hand waits for review."
+        />
+      </Section>
+
+      {/* Task 43b (spec §12.2 step 3; ruling T43b-b): a program staff checked is approved or rejected here, as the notice of Task 43a says */}
+      <Section id="programs" title={`Programs waiting for review (${q.programs.length})`}>
+        <p className="text-sm text-muted-foreground">Staff checked each program against its official page. Compare it with that page, then approve it or reject it. Rejecting tells its author what was missing.</p>
+        <GrantQueue
+          clientId={client.id}
+          items={q.programs.map((g) => ({ id: g.id, title: plainText(g.title), funder: g.funder_name ? plainText(g.funder_name) : null, officialUrl: httpsUrl(g.official_url), when: `Entered ${day(g.created_at)}` }))}
+          empty="No program waits for review."
         />
       </Section>
 
@@ -169,13 +187,59 @@ export default async function ReviewPage({ params }: PageProps<"/clients/[client
       </Section>
 
       <Section id="rechecks" title={`Re-checks due (${q.rechecks.length})`}>
-        <p className="text-sm text-muted-foreground">Grants entered by hand show Unverified once 30 days pass since their review. Check the official page again, then approve or reject.</p>
+        <p className="text-sm text-muted-foreground">A grant entered by hand shows Unverified once its re-check is due: 30 days after its review, or for a program, 7 days or less after its official page was seen. Check the official page again, then approve or reject.</p>
         <GrantQueue
           clientId={client.id}
           again
           items={q.rechecks.map((g) => ({ id: g.id, title: plainText(g.title), funder: g.funder_name ? plainText(g.funder_name) : null, officialUrl: httpsUrl(g.official_url), when: `Re-check due ${day(g.recheck_due)}` }))}
           empty="No grant is due for its re-check."
         />
+      </Section>
+
+      {/* Task 43b (ruling T43b-b): approved programs whose official page was flagged as changed; a newer check, then an approval, clears it */}
+      <Section id="flagged" title={`Programs whose page changed (${q.flagged.length})`}>
+        <p className="text-sm text-muted-foreground">Each program&apos;s official page changed after it was approved, so it shows as Unverified. Staff check the page again; it then waits under Programs waiting for review.</p>
+        {q.flagged.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No program&apos;s page has changed.</p>
+        ) : (
+          <ul className="flex flex-col" aria-label="Programs whose page changed">
+            {q.flagged.map((f) => (
+              <li key={f.opportunity_id} className="flex min-w-0 flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
+                <AppLink href={`${base}/${f.opportunity_id}`} className="w-fit font-medium [overflow-wrap:anywhere]">{plainText(f.grant.title) || "A program"}</AppLink>
+                {f.grant.data_origin !== "live" && <TestDataTag />}
+                <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+                  Flagged {day(f.flagged_at)} · {f.flags.map((k) => FLAG_WORDS[k] ?? "its page changed").join(", ")}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+
+      {/* Task 43b (ruling T43b-b): program leads new or in review; a lead is never a grant until staff check it against its official page */}
+      <Section id="leads" title={`Program leads to check (${q.leads.length})`}>
+        <p className="text-sm text-muted-foreground">Programs someone found but nobody has checked against the program&apos;s own official page yet. A lead is never shown as a grant.</p>
+        {q.leads.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No program lead waits to be checked.</p>
+        ) : (
+          <ul className="flex flex-col" aria-label="Program leads to check">
+            {q.leads.map((l) => {
+              const links = [["Official page", httpsUrl(l.official_url)], ["Where it was found", httpsUrl(l.lead_url)]] as const;
+              return (
+                <li key={l.id} className="flex min-w-0 flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
+                  <span className="font-medium [overflow-wrap:anywhere]">{plainText(l.title)}</span>
+                  <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{[l.funder_name ? plainText(l.funder_name) : null, `added ${day(l.created_at)}`].filter(Boolean).join(" · ")}</span>
+                  {links.map(([label, href]) => href && (
+                    <a key={label} href={href} target="_blank" rel="noopener noreferrer" className="w-fit text-sm underline underline-offset-2">
+                      {label}
+                      <span className="sr-only"> for {plainText(l.title)} (opens in a new tab)</span>
+                    </a>
+                  ))}
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </Section>
 
       <Section id="disposals" title={`Documents due for disposal (${q.disposals.length})`}>

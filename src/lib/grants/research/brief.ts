@@ -49,6 +49,8 @@ export type BriefInputs = {
   applicationId: number; workspaceId: number; agencyId: number; opportunityId: number;
   /** the grant's current research when the agency approved it; 0 and "" when it did not, so the key changes */
   profileId: number; profileInputsHash: string; opportunityHash: string; checkId: number;
+  /** Task 43b (ruling T43a-e): the grant's funder as grant_funder_of gives it (null: none known), in the key and carried to the save */
+  funderId: number | null;
   decision: "eligible" | "needs_verification";
   /** each with the words the engine wrote for what is missing (its fact key's label, for a fact not on file), and (Task 42d) the engine's
    * cause of an unknown one (null: decided, or saved before the cause was stored) */
@@ -104,6 +106,8 @@ export type BriefSave = {
   /** Task 42d (Minor 5): the numbers the patterns were computed from, which grant_brief_save holds them to; it marks the brief stale when the
    * grant's linked records changed since */
   award_numbers: PatternNumbers | null;
+  /** Task 43b (ruling T43a-e): the funder the build read; grant_brief_save marks the brief stale when grant_funder_of now names another */
+  funder_id: number | null;
   facts_used: { id: number; state: string; confirmed_at: string | null; evidence_gone: boolean }[];
   awards_used: { award_id: number; rule: string }[];
   missing_keys: string[];
@@ -286,7 +290,7 @@ export async function gatherBriefInputs(admin: Admin, applicationId: number): Pr
 
   return {
     applicationId: app.id, workspaceId: app.workspace_id, agencyId: agency, opportunityId: grant.id,
-    profileId: research?.id ?? 0, profileInputsHash: research?.inputs_hash ?? "", opportunityHash: grant.content_hash, checkId: check.id,
+    profileId: research?.id ?? 0, profileInputsHash: research?.inputs_hash ?? "", opportunityHash: grant.content_hash, checkId: check.id, funderId,
     decision: check.decision === "eligible" ? "eligible" : "needs_verification",
     findings, requirements, items, facts, unconfirmed, evidenceGone: evidenceGoneFacts, comparables, patterns: patternsOf(numbers), awardNumbers: numbers,
     heldDocKinds: GRANT_DOC_KINDS.filter((kind) => documentInHand(docs, kind, today)), servicesFederal,
@@ -332,6 +336,7 @@ export const briefKeyOf = (i: BriefInputs): BriefKey => ({
   facts: factsRead(i).map((f) => ({ fact_id: f.id, state: f.state, confirmed_at: f.confirmed_at, evidence_gone: evidenceGone(f) })),
   awards: [...new Set([...i.comparables.map((c) => c.award_id), ...i.patterns.flatMap((p) => p.award_ids)])],
   documents: i.heldDocKinds, // Task 42c: what the check reads as in hand (gap 7)
+  funder_id: i.funderId, // Task 43b (ruling T43a-e)
 });
 
 export const briefInputsHash = (i: BriefInputs): string => cacheKey(briefKeyOf(i));
@@ -616,6 +621,7 @@ export function assembleBrief(i: BriefInputs, drafts: readonly DraftRead[]): Bri
       decision: i.decision, closed: i.risks.closed, confidence: i.risks.confidence ?? "insufficient", modelClaims: modelKept + counted, dropped: counted, testData: i.testData,
     }),
     award_numbers: i.awardNumbers,
+    funder_id: i.funderId,
     facts_used: factsRead(i).map((f) => ({ id: f.id, state: f.state, confirmed_at: f.confirmed_at, evidence_gone: evidenceGone(f) })),
     awards_used: i.comparables,
     missing_keys: [...new Set(claims.flatMap((c) => (c.needed_fact_key === null ? [] : [c.needed_fact_key])))].sort(),

@@ -448,19 +448,21 @@ export async function loadRequirementReview(supabase: Supabase, opportunityId: n
 // entered grants waiting for review, staff and drafted rules waiting for a decision (pending, or approved for an older version of their grant), the
 // requirement reviews of a grant's current version waiting for approval (neither of a rejected staff grant), staff-entered grants past their re-check, and the client's
 // documents due for disposal (loadDueForDisposal exactly), and the staff judgements waiting for confirmation (fix round 1, M-1); Task 38:
-// the strategy briefs waiting for approval and the documents waiting for their licence check.
+// the strategy briefs waiting for approval and the documents waiting for their licence check. Task 43b (ruling T43b-b): the programs waiting
+// for review (a staff grant with program details, apart from the grants entered by hand), the approved programs whose page was flagged (apart
+// from the re-checks) and the program leads new or in review, so each item is listed once, as counted.
 export async function loadReviewQueue(supabase: Supabase, agencyId: number, clientId: number, now = new Date()) {
-  const [grants, rechecks, rules, reviews, disposals, judgements, research, briefs, knowledge] = await Promise.all([
+  const [pending, due, rules, reviews, disposals, judgements, research, briefs, knowledge, flagged, leads] = await Promise.all([
     allRows(
       (from, to) =>
-        supabase.from("grant_opportunities").select("id, title, funder_name, official_url, created_at").eq("owner_agency_id", agencyId).eq("review_state", "pending")
-          .order("id").range(from, to),
+        supabase.from("grant_opportunities").select("id, title, funder_name, official_url, created_at, grant_program_details(opportunity_id)").eq("owner_agency_id", agencyId)
+          .eq("review_state", "pending").order("id").range(from, to),
       "load the grants waiting for review",
     ),
     allRows(
       (from, to) =>
-        supabase.from("grant_opportunities").select("id, title, funder_name, official_url, recheck_due").eq("owner_agency_id", agencyId).eq("review_state", "approved")
-          .lte("recheck_due", now.toISOString()).order("recheck_due").order("id").range(from, to),
+        supabase.from("grant_opportunities").select("id, title, funder_name, official_url, recheck_due, grant_program_details(flagged_at, retired_at)").eq("owner_agency_id", agencyId)
+          .eq("review_state", "approved").lte("recheck_due", now.toISOString()).order("recheck_due").order("id").range(from, to),
       "load the grants due for a re-check",
     ),
     // shortcut: approved rules are read to find those approved for an older version; past a few thousand, compare the versions in SQL
@@ -482,7 +484,25 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
     loadResearchWaiting(supabase, agencyId),
     loadBriefsWaiting(supabase, agencyId),
     loadKnowledgeWaiting(supabase, agencyId),
+    allRows(
+      (from, to) =>
+        supabase.from("grant_program_details").select("opportunity_id, flagged_at, flags, grant_opportunities!inner(title, data_origin, review_state)")
+          .eq("owner_agency_id", agencyId).not("flagged_at", "is", null).is("retired_at", null).eq("grant_opportunities.review_state", "approved")
+          .order("flagged_at").order("opportunity_id").range(from, to),
+      "load the flagged programs",
+    ),
+    allRows(
+      (from, to) =>
+        supabase.from("grant_program_candidates").select("id, title, funder_name, lead_url, official_url, created_at").eq("owner_agency_id", agencyId)
+          .in("status", ["new", "in_review"]).order("id").range(from, to),
+      "load the program leads",
+    ),
   ]);
+  const isProgram = (g: (typeof pending)[number]) => one(g.grant_program_details) !== null;
+  const openFlag = (g: (typeof due)[number]) => {
+    const d = one(g.grant_program_details);
+    return d !== null && d.flagged_at !== null && d.retired_at === null;
+  };
   // Task 25 fix round 1 (I-6, F4): whether each waiting judgement's grant is test data, read through its application (row-level security)
   // the waiting judgements' applications, 200 ids a request (fix wave C)
   const ids = [...new Set(judgements.map((j) => j.application_id))];
@@ -490,8 +510,11 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
     supabase.from("grant_applications").select("id, grant_opportunities(data_origin)").in("id", part).then((r) => rows(r, "load the judgements' grants"))))).flat();
   const origin = new Map(origins.map((a) => [a.id, one(a.grant_opportunities)?.data_origin]));
   return {
-    grants,
-    rechecks,
+    grants: pending.filter((g) => !isProgram(g)),
+    programs: pending.filter(isProgram),
+    rechecks: due.filter((g) => !openFlag(g)),
+    flagged: flagged.map((d) => ({ ...d, grant: one(d.grant_opportunities)! })),
+    leads,
     judgements: judgements.map((j) => ({ ...j, testData: origin.get(j.application_id) !== "live" })), // an origin not read is test data (Minor 1, F4)
     rules: rules.flatMap((q) => {
       const grant = one(q.grant_opportunities);

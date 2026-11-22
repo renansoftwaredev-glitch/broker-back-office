@@ -292,12 +292,23 @@ select is((select count(*) from grant_opportunities where source_key = 'staff'),
 select throws_ok($$select grant_opportunity_review(pg_temp.id('staff1'), 'approved', ' ')$$, '22023', null, 'a review needs its note');
 select throws_ok($$select grant_opportunity_review(pg_temp.id('staff1'), 'pending', 'x')$$, '22023', null, 'a review approves or rejects');
 select throws_ok($$select grant_opportunity_review(pg_temp.id('g'), 'approved', 'x')$$, '42501', null, 'a public record is not reviewed');
+-- Task 43b (ruling T43b-c): an Open staff grant is approved only with staff's check of its official page: its verification row, a fixture
+reset role;
+insert into grant_program_verifications (owner_agency_id, opportunity_id, status_set, evidence, for_profit_quote, verified_by)
+  select owner_agency_id, id, 'open', jsonb_build_array(jsonb_build_object('url', official_url, 'quote', 'Applications are open until December 15, 2026.',
+    'seen_at', now() - interval '1 hour')), 'Small businesses based in Texas may apply.', '44444444-4444-4444-4444-444444444444'
+  from grant_opportunities where id = pg_temp.id('staff1');
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select lives_ok($$select grant_opportunity_review(pg_temp.id('staff1'), 'approved', 'Checked against the funder''s page.')$$, 'the admin approves it');
-select is((select row(review_state, reviewed_by, review_note, recheck_due between now() + interval '29 days' and now() + interval '31 days',
-                      last_verified_at is not null)::text
+reset role;
+select is((select row(review_state, reviewed_by, review_note,
+                      recheck_due = private.grant_program_recheck_due('open', now() - interval '1 hour', close_date, open_date), last_verified_at is not null)::text
            from grant_opportunities where id = pg_temp.id('staff1')),
   '(approved,55555555-5555-5555-5555-555555555555,"Checked against the funder''s page.",t,t)',
-  'approved by the admin, verified now, re-check due in 30 days');
+  'approved by the admin, verified now, re-check due by its check''s window (Task 43b: 7 days after the page was seen, 1 day near the close date)');
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select lives_ok($$select grant_opportunity_review(pg_temp.id('staff1'), 'rejected', 'The funder closed this program.')$$, 'the admin rejects it later');
 select is((select row(review_state, recheck_due, last_verified_at)::text from grant_opportunities where id = pg_temp.id('staff1')),
   '(rejected,,)', 'a rejected grant is no longer verified and has no re-check due');

@@ -214,13 +214,13 @@ export function GrantDecision({ clientId, grant, again = false, onDone }: {
     if (busy || !formRef.current) return;
     const note = String(new FormData(formRef.current).get(`${uid}note`) ?? "");
     if ((await submit(() => reviewManualGrant({ client_id: clientId, opportunity_id: grant.id, state, note }))) === null) return;
-    onDone(state === "approved" ? `Approved ${grant.title}. It is verified for 30 days, and its applications are checked again.` : `Rejected ${grant.title}. Its author is told.`);
+    onDone(state === "approved" ? `Approved ${grant.title}. It is verified until its re-check, and its applications are checked again.` : `Rejected ${grant.title}. Its author is told.`);
   }
 
   return (
     <form ref={formRef} method="post" onSubmit={(event) => event.preventDefault()} noValidate className="flex min-w-0 flex-col gap-2">
       <TextAreaField label="Note" id={`${uid}note`} maxLength={2000} error={fieldErrors.note}
-        hint={again ? "What you checked on the official page this time. Approving starts a new 30 days." : "What you checked on the official page. Its author reads it."} />
+        hint={again ? "What you checked on the official page this time. Approving sets its next re-check." : "What you checked on the official page. Its author reads it."} />
       <FocusedError id={`${uid}error`} message={Object.keys(fieldErrors).length > 0 ? null : error} />
       <div className="flex flex-wrap gap-2">
         <Button type="button" size="sm" variant="outline" focusableWhenDisabled disabled={busy} onClick={() => void decide("approved")}>

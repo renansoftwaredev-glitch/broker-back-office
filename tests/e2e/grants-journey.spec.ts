@@ -442,6 +442,12 @@ test.describe.serial("grant journey", () => {
   });
 
   test("5 (staff-entered): the owner approves the grant and its rules; checking the customer asks for the employee count, with a task", async ({ page }) => {
+    // Task 43b (ruling T43b-c): an Open grant is approved only after staff check it against its official page; S1's check is written as a
+    // fixture, as the verification screen comes in Task 44
+    superuser(`insert into public.grant_program_verifications (owner_agency_id, opportunity_id, status_set, evidence, for_profit_quote, verified_by)
+      select o.owner_agency_id, o.id, 'open', jsonb_build_array(jsonb_build_object('url', o.official_url, 'quote', 'Applications are open until the close date (synthetic).',
+        'seen_at', now())), '${WHO}', u.id
+      from public.grant_opportunities o, auth.users u where o.id = ${staffGrantId} and u.email = '${s1Email}'`);
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/grants/review`);
     const grants = page.getByRole("region", { name: /^Grants waiting for review/ });

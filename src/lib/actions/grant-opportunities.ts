@@ -116,8 +116,9 @@ const reviewSchema = z.object({
 });
 
 /**
- * An owner's or admin's review of a grant entered by hand (spec §9.7): approval verifies it until its 30-day re-check and re-checks its
- * applications; rejection tells its author (both by the database). Approving it again after its re-check is due starts a new 30 days.
+ * An owner's or admin's review of a grant entered by hand (spec §9.7): approval verifies it until its re-check and re-checks its
+ * applications; rejection tells its author (both by the database). Task 43b: Open or Upcoming needs staff's check of its official page (GR039,
+ * in its words through dbFailure); the re-check is then counted from the date that page was seen (spec §12.3), else 30 days.
  */
 export async function reviewManualGrant(input: z.input<typeof reviewSchema>): Promise<ActionResult<{ opportunity_id: number }>> {
   return attempt(async () => {

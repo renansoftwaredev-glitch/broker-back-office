@@ -84,8 +84,9 @@ set local role authenticated;
 
 select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
 select is(pg_temp.counts('FA'),
-  '{"grants": 1, "rules": 0, "reviews": 0, "rechecks": 0, "disposals": 0, "judgements": 0, "research_waiting": 0, "briefs_waiting": 1, "knowledge_waiting": 1}'::jsonb,
-  'the owner gets every earlier count, one brief waiting at strategy_approval and the agency''s one document waiting for its licence check');
+  '{"grants": 1, "rules": 0, "reviews": 0, "rechecks": 0, "disposals": 0, "judgements": 0, "research_waiting": 0, "briefs_waiting": 1, "knowledge_waiting": 1,
+    "programs_waiting": 0, "programs_flagged": 0, "candidates_waiting": 0}'::jsonb,
+  'the owner gets every earlier count, one brief waiting at strategy_approval and the agency''s one document waiting for its licence check (Task 43b adds three counts, each 0 here)');
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select is((pg_temp.counts('FA') ->> 'briefs_waiting')::int, 1, 'an admin counts the same brief: a stale one, one still in strategy work and one in an archived workspace are left out');
 select is((pg_temp.counts('FA') ->> 'knowledge_waiting')::int, 1, 'and the same document: reviewed, excluded, replaced and shared ones are left out');
