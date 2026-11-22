@@ -362,6 +362,7 @@ What the code bar runs:
   - answer a gap gold names (`unmatched` counts those that answer none);
   - cite one of what creates that need (`cause_missing`);
   - name gold's fact key, document kind or words (`need_mismatch`).
+- Code's claims for the agency's own work (`needs` agency: a stale source, a funds-limited program, the AI rule not recorded, low Research Confidence, a rule only a person can check) are no missing item of the packet (Gate 3C I-1, Task 42b). They are counted apart (`agency_claims`) and answer no gap. One that gold names for a gap fails the bar (`agency_on_gap`), so a client's gap marked as the agency's never passes.
 - Every claim gold expects code to write must be there (`code_claim_missing`).
 - Every planted bad claim must be dropped, and each call's drop reasons must equal gold's.
 - Every pair gold marks in hand must name a confirmed fact or a decided finding of its packet (`evidence_not_found`).
@@ -392,7 +393,7 @@ What a green E9 does not prove:
 - **Recall is the model bar.** The hand-written answers answer every gap the model has to find, by construction, so recall reads "not measured" until L1.
 - **The in-hand and not-needed labels are gold's reading.** The code writes no claim on those pairs, so nothing here checks them. They are the base the model bar's recall will be counted on.
 - **`checkBrief` checks the kind of a claim's cause, not that it is the right one.** A claim citing an unrelated requirement is kept (a control).
-- **No packet has low Research Confidence, a funds-limited program, a stale source or an AI rule other than "allowed".** Code's risk claims for those are not in the green set. One is a known limit (a control).
+- **No packet has low Research Confidence, a funds-limited program, a stale source or an AI rule other than "allowed".** Code's risk claims for those are not in the green set (`agency_claims` is 0). A control writes the low-confidence one: it is the agency's own work, so it passes the bar, and it names what is missing, never a fix (Task 42b).
 - **The NOFOs' dates have passed.** E9 reads no deadline.
 
 ## Agent agreement
@@ -553,18 +554,21 @@ These come from E2. The first goes to Gate 3C's batched fix task (ruling T40a-a)
 These come from E1 and E10:
 - **"at most" is read as a number word** (E1-013). A claim that the quote supports is dropped. This is conservative, but it loses a correct item.
 
-These come from E6 and E9 (Task 40b). Each is a committed control that fails the bar, or a sentence labelled with the outcome the code gives. Three gaps go to Gate 3C's batched fix task (ruling T40b-a): a missing-evidence claim citing the wrong requirement, a request for evidence the customer already gave, and code's anchor for its low-confidence and funds-limited risks. Until then they stay committed controls:
+These come from E6 and E9 (Task 40b). Each is a committed control that fails the bar, or a sentence labelled with the outcome the code gives. Three gaps went to Gate 3C's batched fix tasks (ruling T40b-a): a missing-evidence claim citing the wrong requirement and a request for evidence the customer already gave (Task 42c), and code's anchor for its low-confidence and funds-limited risks (the low-confidence part fixed in Task 42b, below; the funds-limited part in Task 43a, ruling G3C-c). Until then they stay committed controls:
 - **A number other than a date may come from anywhere in what a claim cites.** A verified fact's numbers are read against all its cited records together, so a head count may take its digits from another fact. This is the E3 class, an accepted limit (ruling T40b-c). A whole date is read from one record (Task 42a).
 - **A number word in ordinary wording drops a claim.** "Bring its towns and ranches into one plan" is dropped, because "one" is a number word its sources do not write. This is conservative. The sentence is in the set, labelled dropped.
 - **An unsupported claim with no number or name passes.** E6 keeps 20 of its 22: the checks cannot tell that the sources never mention old ovens, certified welders or a fiber plan. That is the model bar's.
 - **A model's missing-evidence claim may cite the wrong requirement.** The check reads only the kind of its cause (a rule, a statement or a section). A request for a Tribe's resolution of support that cites the overview page limit is kept.
 - **A request for evidence the customer already gave passes when it names a document kind or other words.** Only a fact key that is already confirmed is caught (`fact_already_usable`). A request for SAM.gov proof by document kind is kept although the packet holds a confirmed registration.
-- **Code's low-confidence and funds-limited risks cite an anchor.** `codeClaims` gives them the research's first section, or its first statement (`anchor`), as their cause. That section creates no need of the packet: the need comes from the assessment's reasons, which a claim cannot cite.
+- **Code's funds-limited risk cites an anchor.** `codeClaims` gives it the research's first section, or its first statement (`anchor`), as its cause. It is the agency's own work (Task 42b), and dead code until Task 43a reads the program's funds-limited flag and cites the program detail's funds quote (ruling G3C-c).
 
 Fixed in Task 42a (Gate 3C fixes, part 1), and kept here as the record of what the sets found:
 - Another agency's number no longer links as `exact` once its prefix drops (E2, ruling T40a-a). `exact` also needs the prefixes to agree when both numbers have one, the award's funder in the grant's funder chain, or a shared listing.
 - A customer's name typed into a grant's shared research is refused (GR053) unless the checked quote names it too (E7, ruling T40a-b).
 - Every label checks a claim's dates: each month it names is in what it cites, and each whole date is a date of one cited source (E6 and E9, rulings T40b-a and T40b-c). A date written in words is read whole against the same date written in ISO form ("May 1, 2024" against an award record's 2024-05-01, fix round 1), and `datesIn` and `private.grant_dates_of` answer one shared case table.
+
+Fixed in Task 42b (Gate 3C fixes, part 2), and kept here as the record of what the sets found:
+- Code's low Research Confidence risk is the agency's own work, never a missing item the client is asked for (Gate 3C I-1, eval gap 8). It cites the rows its reasons rest on (the eligibility check's notes on the rules and the record, the stale sources), the research's first section only when none exists, and names what is missing ("The research checks listed above"), never a fix such as "Open Funder research.". E9's control shows it passing the bar.
 
 Fixed in Task 28b, and kept here as the record of what the sets found:
 - "favor", "favour", "prefer" and "preferred" are now preference words, so "Reviewers favor X" built on a pattern alone is dropped.

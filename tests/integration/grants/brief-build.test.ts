@@ -313,8 +313,11 @@ it("keeps the claims that fit, with code's own, and offers each call the claims 
   expect(contentOf(second)).toMatch(/\[claim \d+\] criteria, Analysis, not a published rule: The budget is scored, so the budget section needs care\./);
   const built = byText("The narrative must also be strong, since it is scored beside the budget.");
   expect(refs.filter((r) => r.claim_id === built.id && r.kind === "claim").map((r) => r.ref_claim_id)).toContain(byText("The budget is scored, so the budget section needs care.").id);
-  // code's claims: one per finding, the criterion, the patterns with their computation, the budget beside the amount range
-  expect(claims.filter((c) => c.section === "eligibility")).toHaveLength(2);
+  // code's claims: one per decided finding (Gate 3C M-5: the unknown one is no verified fact, only a missing item), the criterion, the patterns
+  // with their computation, the budget beside the amount range
+  const eligibility = claims.filter((c) => c.section === "eligibility");
+  expect(eligibility.map((c) => c.claim_type)).toEqual(["verified_fact"]);
+  expect(eligibility[0]!.text.startsWith("Not yet known")).toBe(false);
   expect(claims.filter((c) => c.section === "criteria" && c.origin === "code").map((c) => c.text)).toEqual([CRITERION]);
   const patterns = claims.filter((c) => c.claim_type === "historical_pattern");
   expect(patterns.length).toBeGreaterThan(0);

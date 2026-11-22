@@ -3,8 +3,9 @@
 // outputs. E3 and E4 read real NOFOs, recorded once under v1/sources. scoreSet is async because E2 runs computePatterns, which is.
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { codeClaims } from "@/lib/grants/research/brief";
 import { numbersOf } from "@/lib/grants/research/claims";
-import { DRAFT_STATUS, type EvalSetKey, scoreSet } from "./score";
+import { DRAFT_STATUS, e9Packets, type EvalSetKey, scoreSet } from "./score";
 
 const V1 = "tests/grants/evals/v1";
 const read = (path: string): Record<string, unknown> => JSON.parse(readFileSync(`${V1}/${path}`, "utf8"));
@@ -516,6 +517,7 @@ describe("e9: missing evidence", () => {
     expect(detail.code_claims).toBeGreaterThan(0);
     expect(detail.model_kept).toBeGreaterThan(0);
     expect(detail.claims).toBe(detail.code_claims! + detail.model_kept!);
+    expect(detail.agency_claims).toBe(0); // no packet holds the agency's own work (README), so every code claim is scored against a gap
     expect(detail.unmatched).toBe(0);
     expect(detail.cause_missing).toBe(0);
     expect(detail.need_mismatch).toBe(0);
@@ -594,9 +596,25 @@ describe("e9: missing evidence", () => {
     expect((await scoreSet("e9", changedGold, changed)).codeBar).toMatchObject({ pass: false, detail: { model_planted: 11, model_planted_dropped: 10, unmatched: 1 } });
   });
 
-  it("fails when code writes a low Research Confidence risk: it cites the research's first section, which creates no need of the packet", async () => {
+  // Gate 3C I-1 with eval gap 8 (Task 42b): this control failed the bar until the low-confidence risk became the agency's own work. It is no
+  // missing item of the packet, so it answers no gap; it cites the check's notes and stale sources its reasons rest on, the research as a whole
+  // only when none exists (as here), and names what is missing, never a fix
+  it("passes when code writes a low Research Confidence risk: the agency's own work, which answers no gap of the packet", async () => {
     const changedGold = copy(gold);
-    (changedGold.packets as Packet[]).find((p) => p.key === "PLAINS")!.confidence = { level: "low", reasons: [{ text: "Only the funder's notice was read.", fix: "A read of the program's other documents" }] };
-    expect((await scoreSet("e9", changedGold, recorded)).codeBar).toMatchObject({ pass: false, detail: { unmatched: 1, cause_missing: 0 } });
+    const fix = "A read of the program's other documents";
+    (changedGold.packets as Packet[]).find((p) => p.key === "PLAINS")!.confidence = { level: "low", reasons: [{ text: "Only the funder's notice was read.", fix }] };
+    expect((await scoreSet("e9", changedGold, recorded)).codeBar).toMatchObject({ pass: true, detail: { unmatched: 0, cause_missing: 0, agency_claims: 1, agency_on_gap: 0 } });
+    const { inputs } = e9Packets(changedGold).find((p) => p.packet.key === "PLAINS")!;
+    const risk = codeClaims(inputs).find((c) => c.key === "code.risks.confidence")!;
+    expect(risk).toMatchObject({ needs: "agency", needed_other: "The research checks listed above", refs: [{ kind: "section", id: inputs.sections[0]!.id, quote: null }] });
+    expect(risk.needed_other).not.toBe(fix);
+  });
+
+  it("fails when code marks as the agency's own work a gap gold names as the client's", async () => {
+    const changedGold = copy(gold);
+    // the gap PLAINS's disposed-of document opens, named by gold for code's claim code.risks.confidence, which is the agency's
+    (changedGold.packets as Packet[]).find((p) => p.key === "PLAINS")!.confidence = { level: "low", reasons: [{ text: "Only the funder's notice was read.", fix: "Open Funder research." }] };
+    (changedGold.pairs as (Pair & { gap: { code_claims: string[] } | null })[]).find((p) => p.packet === "PLAINS" && p.gap?.kind === "document_disposed")!.gap!.code_claims.push("code.risks.confidence");
+    expect((await scoreSet("e9", changedGold, recorded)).codeBar).toMatchObject({ pass: false, detail: { agency_on_gap: 1 } });
   });
 });

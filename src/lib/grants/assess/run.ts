@@ -5,8 +5,10 @@ import "server-only";
 //  * the customer's usable facts only (usableFacts: confirmed, unexpired, not replaced by an edit, the document behind them not disposed of);
 //  * the agency's approved current research (grant_profile_approved_for, grant_profile_visible_items), so removed statements never count and
 //    unclear ones were never stored; without approval, purpose and criteria are not assessed and the count is before_profile (carries 4, 5);
-//  * the newest approved brief (each criterion's and priority's support), else the newest ready one (its gaps and dropped claims), and the
-//    client's confirmations recorded since it was built (Task 33);
+//  * the newest approved brief for each criterion's and priority's support (spec §11.1); the newest built one (ready, approved or stale:
+//    currentBriefs, as the guide and the Strategy page read it) for its gaps, section notes and dropped claims, and the client's confirmations
+//    recorded since it was built (Task 33). Gate 3C I-2 (ruling T37-b): its gaps are closed by openGapIds, with the guide's documents and
+//    usable keys, and the agency's own work is never one (Gate 3C I-1);
 //  * the grant's award records over every link (grant_award_pattern_numbers) and its approved cost-share rules.
 // One test-data flag (the grant, the research, a document version it read or an award record not live) goes to the match and the confidence
 // alike (carry 2). Facts carry no data origin: they are the customer's own. Errors hold codes and ids only.
@@ -23,6 +25,7 @@ import { buildProfile } from "../profile";
 import { canonicalJson } from "../research/cache-key";
 import { criteriaPoints, type ProfileItemDraft, PUBLISHES_NO } from "../research/profile";
 import { sha256Hex } from "../research/split";
+import { currentBriefs, forClient, openGapIds } from "../strategy-state";
 import { assess, type ConfidenceInput, type MatchInput, packageCount, type PackageInput, recipientClassOf, researchConfidence } from "./index";
 import type { Support } from "./match";
 
@@ -68,8 +71,8 @@ export async function runAssessment(admin: Admin, applicationId: number): Promis
       .or(`owner_agency_id.is.null,owner_agency_id.eq.${agency}`).order("id").then((r) => got(r, "read the grant's rules")),
     admin.from("grant_requirement_reviews").select("id").eq("opportunity_id", record.id).eq("owner_agency_id", agency).eq("content_hash", record.content_hash)
       .eq("outcome", "complete").not("approved_at", "is", null).limit(1).then((r) => got(r, "read the requirement review")),
-    admin.from("grant_strategy_briefs").select("id, status, dropped, section_notes, built_at").eq("application_id", app.id).in("status", ["approved", "ready"])
-      .order("version", { ascending: false }).then((r) => got(r, "read the briefs")),
+    admin.from("grant_strategy_briefs").select("id, version, status, dropped, section_notes, built_at").eq("application_id", app.id)
+      .in("status", ["approved", "ready", "stale"]).order("version", { ascending: false }).then((r) => got(r, "read the briefs")),
     admin.rpc("grant_profile_current", { p_opportunity_id: record.id }).then(({ data, error: e }) => {
       if (e) throw new Error(`Could not read the grant's research (database error ${e.code ?? "unknown"})`);
       return data as number | null; // none before the grant's research is ready
@@ -97,20 +100,21 @@ export async function runAssessment(admin: Admin, applicationId: number): Promis
     : [false, [], []];
   const statements = approved ? items : []; // carry 4: only approved research counts
 
-  // the brief: support is judged only in an approved one (spec §11.1); gaps and dropped claims come from the newest built one
+  // the brief: support is judged only in an approved one (spec §11.1); gaps, section notes and dropped claims come from the newest built one,
+  // the brief the guide and the Strategy page read (Gate 3C I-2: after Build the brief again, v2 before its approval, not the approved v1)
   const approvedBrief = briefs.find((b) => b.status === "approved") ?? null;
-  const brief = approvedBrief ?? briefs[0] ?? null;
-  const [claims, refs, signoffs] = brief
-    ? await Promise.all([
-      allRows((from, to) => admin.from("grant_brief_claims").select("id, claim_type, origin, text, needed_fact_key, needed_doc_kind, removed_at").eq("brief_id", brief.id)
-        .order("id").range(from, to), "load the brief's claims"),
-      allRows((from, to) => admin.from("grant_brief_claim_refs").select("claim_id, kind, fact_id, profile_item_id").eq("brief_id", brief.id).order("id").range(from, to),
-        "load the brief's references"),
-      // Task 33 (carry 1): the client's confirmations of this build of the brief, as grant_brief_approve counts them
-      allRows((from, to) => admin.from("grant_step_signoffs").select("step_key").eq("application_id", app.id).eq("kind", "client_confirmed")
-        .gte("recorded_at", brief.built_at!).order("id").range(from, to), "load the client's confirmations"),
-    ])
-    : [[], [], []];
+  const { built: brief } = currentBriefs(briefs);
+  const claimsOf = (briefId: number) => allRows((from, to) => admin.from("grant_brief_claims")
+    .select("id, claim_type, origin, text, needs, needed_fact_key, needed_doc_kind, removed_at").eq("brief_id", briefId).order("id").range(from, to), "load the brief's claims");
+  const [claims, approvedClaims, refs, signoffs] = await Promise.all([
+    brief ? claimsOf(brief.id) : [],
+    approvedBrief && approvedBrief.id !== brief?.id ? claimsOf(approvedBrief.id) : null, // null: the built brief is the approved one
+    approvedBrief ? allRows((from, to) => admin.from("grant_brief_claim_refs").select("claim_id, kind, fact_id, profile_item_id").eq("brief_id", approvedBrief.id)
+      .order("id").range(from, to), "load the brief's references") : [],
+    // Task 33 (carry 1): the client's confirmations of this build of the brief, as grant_brief_approve counts them
+    brief ? allRows((from, to) => admin.from("grant_step_signoffs").select("step_key").eq("application_id", app.id).eq("kind", "client_confirmed")
+      .gte("recorded_at", brief.built_at!).order("id").range(from, to), "load the client's confirmations") : [],
+  ]);
   const confirmed = new Set(signoffs.map((s) => s.step_key));
 
   // the customer: usable facts only, the newest of each key (Review Focus 5). Ruling T31-a (I-2): a key whose newest confirmed fact lost its
@@ -123,7 +127,7 @@ export async function runAssessment(admin: Admin, applicationId: number): Promis
   const evidenced = (factId: number | null) => factId === null || usableIds.has(factId); // a finding on no fact, or on a usable one
 
   // purpose: each scored criterion and each priority or purpose statement, with its support in the approved brief
-  const live = approvedBrief ? claims.filter((c) => c.removed_at === null) : [];
+  const live = approvedBrief ? (approvedClaims ?? claims).filter((c) => c.removed_at === null) : [];
   const refsOf = (claimId: number) => refs.filter((r) => r.claim_id === claimId);
   const support = (itemId: number): Support => {
     const citing = live.filter((c) => refsOf(c.id).some((r) => r.kind === "profile_item" && r.profile_item_id === itemId));
@@ -193,7 +197,15 @@ export async function runAssessment(admin: Admin, applicationId: number): Promis
     return typeof name === "string" && name.trim() !== "" ? name : i.text;
   };
   const kindOf = (i: (typeof statements)[number]) => (i.value as SubmissionValue)?.doc_kind;
-  const gaps = brief ? claims.filter((c) => c.removed_at === null && c.claim_type === "missing_evidence") : [];
+  // the client's missing items (forClient), each open or fixed by openGapIds with the guide's documents and usable keys (ruling T37-b): any usable
+  // fact of its key, a stored reviewer comments document (T39-i), a read document not disposed of
+  const gaps = claims.filter((c) => c.removed_at === null && c.claim_type === "missing_evidence" && forClient(c));
+  const open = new Set(openGapIds(gaps.map((c) => ({ id: c.id, neededFactKey: c.needed_fact_key, neededDocKind: c.needed_doc_kind, needs: c.needs })), {
+    usableKeys: new Set(usable.flatMap((f) => f.field_key ?? [])), // as guideSnapshotOf reads them
+    documents: documents.map((d) => ({ ...d, stored: one(d.vault_documents)?.status === "stored" })),
+    accepted: confirmed,
+    today,
+  }));
   // a missing item the client accepted with a note (evidence:<claim id>) leaves the gaps and counts, in hand, among the confirmations
   const accepted = (c: (typeof gaps)[number]) => confirmed.has(`evidence:${c.id}`);
   const strategyHref = `${applicationHref}/strategy`;
@@ -215,7 +227,7 @@ export async function runAssessment(admin: Admin, applicationId: number): Promis
         items: [
           ...gaps.filter((c) => !accepted(c)).map((c) => ({
             label: c.text,
-            inHand: c.needed_fact_key !== null ? known.has(c.needed_fact_key as FactKey) : c.needed_doc_kind !== null && docInHand(c.needed_doc_kind),
+            inHand: !open.has(c.id),
             href: c.needed_doc_kind !== null ? documentsHref : c.needed_fact_key !== null ? evidenceHref : applicationHref,
           })),
           ...Object.keys((brief?.section_notes ?? {}) as Record<string, unknown>)

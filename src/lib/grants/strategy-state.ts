@@ -5,14 +5,29 @@ import { RECOMMENDATION_WORDS } from "./guide/words";
 export type Recommendation = keyof typeof RECOMMENDATION_WORDS;
 const RANK: readonly Recommendation[] = ["decline", "investigate", "proceed"];
 
+export const BUILT = new Set(["ready", "approved", "stale"]);
+/** The brief a page reads: the newest built one (ready, approved or stale), and a newer one still building or that failed. Gate 3C I-2:
+ *  Readiness reads the same one (assess/run.ts). */
+export function currentBriefs<T extends { version: number; status: string }>(briefs: readonly T[]) {
+  const sorted = [...briefs].sort((a, b) => b.version - a.version);
+  const built = sorted.find((b) => BUILT.has(b.status)) ?? null;
+  const pending = sorted[0] && (sorted[0].status === "building" || sorted[0].status === "failed") ? sorted[0] : null;
+  return { built, pending };
+}
+
+/** Gate 3C I-1: a missing-evidence claim code marks `agency` (a stale source, the AI rule not recorded, low Research Confidence, a person's
+ *  check of a rule) is the agency's own work, never a missing item the client is asked for. */
+export const forClient = (c: { needs: string }) => c.needs !== "agency";
+
 /**
- * The brief's missing items still open, by claim id: neither accepted by the client with a note (`accepted` holds the step keys of this build's
- * client confirmations, evidence:<claim id>) nor fixed: a usable fact of its key, or a read document of its kind on or before its last day
- * (`today`, "YYYY-MM-DD"). A missing item named in words only is fixed by its acceptance alone. Task 39 fix round 1 (ruling T39-i):
- * reviewer comments are never read in Phase 3, so a stored (not disposed) one of them is enough; `stored` is its vault row's status.
+ * The brief's missing items still open, by claim id: the client's items only (forClient), neither accepted by the client with a note
+ * (`accepted` holds the step keys of this build's client confirmations, evidence:<claim id>) nor fixed: a usable fact of its key, or a read
+ * document of its kind on or before its last day (`today`, "YYYY-MM-DD"). A missing item named in words only is fixed by its acceptance alone.
+ * Task 39 fix round 1 (ruling T39-i): reviewer comments are never read in Phase 3, so a stored one of them is enough. Gate 3C I-2: a document
+ * disposed of fixes nothing, read or not (spec §18.3); `stored` is its vault row's status.
  */
 export function openGapIds(
-  gaps: readonly { id: number; neededFactKey: string | null; neededDocKind: string | null }[],
+  gaps: readonly { id: number; neededFactKey: string | null; neededDocKind: string | null; needs: string }[],
   o: {
     usableKeys: ReadonlySet<string>;
     documents: readonly { kind: string; text_status: string; valid_until: string | null; stored: boolean }[];
@@ -20,10 +35,10 @@ export function openGapIds(
     today: string;
   },
 ): number[] {
-  const present = (d: (typeof o.documents)[number]) => (d.kind === "reviewer_feedback" ? d.stored : d.text_status === "read");
+  const present = (d: (typeof o.documents)[number]) => d.stored && (d.kind === "reviewer_feedback" || d.text_status === "read");
   const fixed = (g: (typeof gaps)[number]) => g.neededFactKey !== null ? o.usableKeys.has(g.neededFactKey)
     : g.neededDocKind !== null && o.documents.some((d) => d.kind === g.neededDocKind && present(d) && (d.valid_until === null || d.valid_until >= o.today));
-  return gaps.filter((g) => !o.accepted.has(`evidence:${g.id}`) && !fixed(g)).map((g) => g.id);
+  return gaps.filter((g) => forClient(g) && !o.accepted.has(`evidence:${g.id}`) && !fixed(g)).map((g) => g.id);
 }
 
 export type StrategyInput = {

@@ -15,7 +15,8 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, supe
 // funder; the worker reads the NOFO against the Claude stand-in (the hand-written answers of tests/fixtures/grants/ai/e2e-research-answers.json,
 // as grants-research.spec.ts answers them); S1 saves the research review and A1 approves it, which drafts rules; S1 completes the requirement
 // review and A1 decides each drafted rule and approves it; S1 starts strategy work and builds the brief (the stand-in writes no claim, so the
-// brief holds code's claims only, carry 7); S1 records the client's sign-offs and accepts each missing item, A1 waives the professional review
+// brief holds code's claims only, carry 7); S1 records the client's sign-offs and finds no missing item for the client (Gate 3C I-1: the brief's
+// only ones are the agency's own work, each named, marked and linked to where it is fixed), A1 waives the professional review
 // point by point; S1 submits and A1 approves as Investigate (Proceed is not offered on test data). The application then shows the three
 // assessments as test data, and the guide's last step waits on the test_data block. S2 gets the house 404 at S1's Strategy and application
 // addresses. Every page shows "Test data: not a real funding opportunity" where it shows the grant, and passes axe. Cleanup removes the
@@ -38,6 +39,10 @@ const SECTIONS = [
   "Whether the project budget appears feasible", "Which application risks to resolve", "Proceed, investigate further, or decline",
 ];
 const COUNTIES = "Counties, cities and tribes may apply."; // the drafted applicant rule: it would shut an LLC out, so A1 rejects it
+// Gate 3C I-1: the brief's statements for the agency's own work, none of them a missing item the client is asked for
+const JUDGED = "To decide this rule: Staff judge this requirement by hand against the customer's facts";
+const TEST_RECORD = "To decide this rule: This is test data, not a real funding opportunity";
+const AI_RULE = "Not recorded. No approved rule yet, so we treat it as the strictest"; // RULE_WORDS.not_stated, the risk code writes
 const TEST_DATA_BLOCK = "This grant's records are test data."; // PACKET_BLOCK_WORDS.test_data (src/lib/grants/guide/words.ts)
 const ANSWERS = JSON.parse(readFileSync("tests/fixtures/grants/ai/e2e-research-answers.json", "utf8")) as {
   extract: Record<string, unknown[]>;
@@ -363,7 +368,7 @@ test.describe.serial("grant guided journey", () => {
     await axe(page);
   });
 
-  test("5: S1 records the objectives and budget sign-offs and the client's word on each missing item; A1 records the professional waiver point by point", async ({ browser }) => {
+  test("5: S1 records the objectives and budget sign-offs, and nothing the agency must do is asked of the client; A1 records the professional waiver point by point", async ({ browser }) => {
     test.setTimeout(240_000);
     const staff = await signIn(browser, s1);
     await open(staff, strategy());
@@ -372,15 +377,17 @@ test.describe.serial("grant guided journey", () => {
     await expect(confirmations).toContainText("Objectives confirmed by Bree Synthetic");
     await signoff(staff, "Client confirmation of the budget", "The owner approved the budget by email (synthetic).");
     await expect(confirmations).toContainText("Budget confirmed by Bree Synthetic");
-    // the Ask the client step is done only when each missing item is fixed or accepted with a note (spec §13.2 step 8)
-    const waiting = () => staff.getByRole("list", { name: "Missing items" }).getByRole("listitem")
-      .filter({ has: staff.locator("summary", { hasText: "Record that the client accepts it" }) });
-    for (let left = await waiting().count(); left > 0; left--) {
-      const item = waiting().first();
-      const text = (await item.locator("p").first().innerText()).trim();
-      await signoff(staff, `Accept: ${text}`, "The owner accepts this item as it is for a first look (synthetic).", item.locator("summary"));
-      await expect(waiting()).toHaveCount(left - 1);
+    // the Ask the client step is done only when each missing item is fixed or accepted with a note (spec §13.2 step 8). Gate 3C I-1: the brief's
+    // missing items by name: the agency's own work is none of them. This brief holds no item for the client; the rule staff judge by hand, the
+    // check's note that the grant is test data and the AI rule not recorded stay in the brief, marked for the agency, each with its fix link
+    const brief = staff.getByRole("region", { name: "The strategy brief" });
+    for (const [text, fix] of [[JUDGED, "Open the application"], [TEST_RECORD, "Open the application"], [AI_RULE, "Open Funder research"]] as const) {
+      const row = brief.getByRole("listitem").filter({ hasText: text }).first();
+      await expect(row).toContainText("For your agency");
+      await expect(row.getByRole("link", { name: fix })).toBeVisible();
     }
+    await expect(confirmations.getByRole("list", { name: "Missing items" })).toHaveCount(0);
+    await expect(confirmations.getByText(/^Accept: /)).toHaveCount(0);
     await expect(guide(staff)).toContainText("No missing item is still open.");
     await expect(guide(staff).getByRole("listitem").filter({ hasText: "Ask the client" })).toContainText("Done");
     // staff may only record a grant professional's review, never waive it

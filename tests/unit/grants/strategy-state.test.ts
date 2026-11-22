@@ -6,11 +6,11 @@ import { openGapIds, type StrategyInput, strategyState } from "@/lib/grants/stra
 const TODAY = "2026-11-20";
 describe("openGapIds", () => {
   const gaps = [
-    { id: 1, neededFactKey: "employees", neededDocKind: null },
-    { id: 2, neededFactKey: null, neededDocKind: "support_letter" },
-    { id: 3, neededFactKey: null, neededDocKind: null },
-    { id: 4, neededFactKey: "matching_funds", neededDocKind: null },
-    { id: 5, neededFactKey: null, neededDocKind: "project_budget" },
+    { id: 1, neededFactKey: "employees", neededDocKind: null, needs: "none" },
+    { id: 2, neededFactKey: null, neededDocKind: "support_letter", needs: "none" },
+    { id: 3, neededFactKey: null, neededDocKind: null, needs: "none" },
+    { id: 4, neededFactKey: "matching_funds", neededDocKind: null, needs: "none" },
+    { id: 5, neededFactKey: null, neededDocKind: "project_budget", needs: "none" },
   ];
   const none = { usableKeys: new Set<string>(), documents: [], accepted: new Set<string>(), today: TODAY };
   it("leaves every gap open with nothing fixed or accepted", () => {
@@ -29,7 +29,7 @@ describe("openGapIds", () => {
   });
   // Task 39 fix round 1 (ruling T39-i): reviewer comments are never read in Phase 3, so a stored one closes its gap; a disposed one does not
   it("closes a reviewer comments gap with a stored reviewer comments document, though it is never read", () => {
-    const asked = [{ id: 6, neededFactKey: null, neededDocKind: "reviewer_feedback" }];
+    const asked = [{ id: 6, neededFactKey: null, neededDocKind: "reviewer_feedback", needs: "none" }];
     expect(openGapIds(asked, { ...none, documents: [{ kind: "reviewer_feedback", text_status: "pending", valid_until: null, stored: true }] })).toEqual([]);
     expect(openGapIds(asked, { ...none, documents: [{ kind: "reviewer_feedback", text_status: "pending", valid_until: null, stored: false }] })).toEqual([6]);
     // every other kind still needs its reading: a stored support letter not read leaves its gap open
@@ -37,6 +37,16 @@ describe("openGapIds", () => {
   });
   it("closes a gap the client accepted with a note (evidence:<id>)", () => {
     expect(openGapIds(gaps, { ...none, accepted: new Set(["evidence:3", "objectives"]) })).toEqual([1, 2, 4, 5]);
+  });
+  // Gate 3C I-2: a document disposed of no longer counts, as Readiness and spec §18.3 read it, though its text was read
+  it("leaves a gap open when the only read document of its kind was disposed of", () => {
+    expect(openGapIds(gaps, { ...none, documents: [{ kind: "support_letter", text_status: "read", valid_until: null, stored: false }] })).toEqual([1, 2, 3, 4, 5]);
+  });
+  // Gate 3C I-1: the agency's own to-dos (a stale source, the AI rule not recorded, low Research Confidence, a person's check of a rule) are
+  // never a missing item the client is asked for, so they are never open and never counted
+  it("leaves out the agency's own work, whatever it names", () => {
+    const agency = [{ id: 7, neededFactKey: null, neededDocKind: null, needs: "agency" }, { id: 8, neededFactKey: "employees", neededDocKind: null, needs: "agency" }];
+    expect(openGapIds([...gaps, ...agency], none)).toEqual([1, 2, 3, 4, 5]);
   });
 });
 

@@ -1059,7 +1059,7 @@ function scoreE9(goldIn: unknown, recordedIn: unknown): SetScore {
   const d = {
     packets: gold.packets.length, pairs: 0, in_hand: 0, not_needed: 0, gaps: 0, gaps_with_code_claim: 0, gaps_answered: 0, claims: 0, code_claims: 0,
     model_claims: 0, model_kept: 0, model_planted: 0, model_planted_dropped: 0, unmatched: 0, cause_missing: 0, need_mismatch: 0, code_claim_missing: 0,
-    evidence_not_found: 0, outcome_mismatch: 0, reason_mismatch: 0,
+    evidence_not_found: 0, outcome_mismatch: 0, reason_mismatch: 0, agency_claims: 0, agency_on_gap: 0,
   };
   const ids = new Set<string>();
   for (const { packet, grant, inputs, pairs } of e9Packets(gold)) {
@@ -1091,7 +1091,11 @@ function scoreE9(goldIn: unknown, recordedIn: unknown): SetScore {
     const gapOfCode = (key: string) => pairs.find((p) => p.gap?.code_claims.includes(key))?.id;
     for (const c of codes.filter((x) => x.claim_type === "missing_evidence")) {
       d.code_claims++;
-      score(c, gapOfCode(c.key));
+      // Gate 3C I-1: the agency's own work (needs agency) is no missing item of the packet, so it answers no gap; one gold names for a gap fails
+      if (c.needs === "agency") {
+        d.agency_claims++;
+        if (gapOfCode(c.key) !== undefined) d.agency_on_gap++;
+      } else score(c, gapOfCode(c.key));
     }
     for (const p of pairs) for (const key of p.gap?.code_claims ?? []) if (!codes.some((c) => c.key === key)) d.code_claim_missing++;
 
@@ -1124,7 +1128,7 @@ function scoreE9(goldIn: unknown, recordedIn: unknown): SetScore {
   if (ids.size !== gold.pairs.length + gold.claims.length) fail("Some gold pairs or claims name a packet the set does not have.");
   const pass = d.pairs > 0 && d.gaps > 0 && d.claims > 0 && d.code_claims > 0 && d.model_kept > 0 && d.unmatched === 0 && d.cause_missing === 0
     && d.need_mismatch === 0 && d.code_claim_missing === 0 && d.evidence_not_found === 0 && d.model_planted > 0 && d.model_planted_dropped === d.model_planted
-    && d.outcome_mismatch === 0 && d.reason_mismatch === 0;
+    && d.outcome_mismatch === 0 && d.reason_mismatch === 0 && d.agency_on_gap === 0;
   return { codeBar: { pass, detail: d }, modelBar: modelBar("e9", recorded) };
 }
 

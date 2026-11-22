@@ -82,8 +82,10 @@ export type CallResult = {
 };
 /** A call as stored on the building brief: its kept claims and what the save needs beyond them. */
 export type DraftRead = Omit<CallResult, "kept" | "reasons"> & { claims: ProposedClaim[] };
+/** Gate 3C I-1: code marks its missing-evidence claims that are the agency's own work (needs agency), never one the client is asked for. */
+export type CodeClaim = ProposedClaim & { needs?: "agency" };
 export type BriefSave = {
-  claims: (ProposedClaim & { needs: "none" | "ask_client" | "grant_professional" })[];
+  claims: (ProposedClaim & { needs: "none" | "ask_client" | "grant_professional" | "agency" })[];
   section_notes: Partial<Record<BriefSectionKey, "no_supported_claims" | "all_claims_dropped">>;
   dropped: number;
   recommendation_proposed: "proceed" | "investigate" | "decline" | null;
@@ -300,13 +302,18 @@ export const briefInputsHash = (i: BriefInputs): string => cacheKey(briefKeyOf(i
 // ---------------------------------------------------------------- code's claims
 
 type Ref = [RefKind, number | string];
-const codeClaim = (key: string, section: BriefSectionKey, claim_type: ClaimType, text: string, refs: Ref[], more: Partial<ProposedClaim> = {}): ProposedClaim => ({
+const codeClaim = (key: string, section: BriefSectionKey, claim_type: ClaimType, text: string, refs: Ref[], more: Partial<CodeClaim> = {}): CodeClaim => ({
   key, section, claim_type, origin: "code", text: cut(text, TEXT_MAX), confidence: null, refs: refs.map(([kind, id]) => ({ kind, id, quote: null })), computed: null,
   needed_fact_key: null, needed_doc_kind: null, needed_other: null, ...more,
 });
 const OUTCOME_WORDS: Record<FindingView["outcome"], string> = { met: "Rule met:", not_met: "Rule not met:", unknown: "Not yet known:" };
 const patternKey = (p: ComputedPattern) => `code.pattern.${p.value.pattern_kind}${Object.values(p.value.query.filters).map((v) => `.${v}`).join("")}`;
 const needed = (key: string | null, otherwise: string) => (isFactKey(key) ? { needed_fact_key: key } : { needed_other: cut(otherwise, NEEDED_OTHER_MAX) });
+const AGENCY = { needs: "agency" } as const;
+const CHECK = "A person's check of this rule";
+// findings only the agency acts on: the check's own notes on the grant (its rules not reviewed, its documents not read, its record not
+// verified: decide.ts) and a rule of kind other, which staff judge by hand (comparators.ts other: "it stays agency work")
+const AGENCY_KINDS = new Set(["review", "eligibility_text", "source", "other"]);
 // Fix round 1 (ruling T35-a, I-1): grant_brief_save holds every claim's words to the ban and the sensitive-text guard, code's too, so words
 // copied from a row (a rule, a statement, a recipient's name, a document's title) that trip either are replaced by fixed words pointing at
 // the source the claim cites. The refs stay, the ban stays whole, and the official words still show when the source opens in place.
@@ -326,21 +333,23 @@ export function codeClaimFault(claims: readonly ProposedClaim[]): "text_length" 
 }
 
 /** Code's own claims of sections 1, 3, 4, 7, 10 and 11, every pattern included (spec §10.1, §10.2 step 2). */
-export function codeClaims(i: BriefInputs): ProposedClaim[] {
+export function codeClaims(i: BriefInputs): CodeClaim[] {
   const usable = new Set(i.facts.map((f) => f.id));
   const usableKeys = new Set(i.facts.map((f) => f.field_key));
   const approved = new Set(i.requirements.map((r) => r.id));
   // what a risk that rests on the research as a whole cites: its first section, else its first statement
   const anchor: Ref | null = i.sections[0] ? ["section", i.sections[0].id] : i.items[0] ? ["profile_item", i.items[0].id] : null;
-  const out: ProposedClaim[] = [];
+  const out: CodeClaim[] = [];
 
   // a finding's words, or fixed words: always when it rests on a fact that is not usable, since the engine writes an unconfirmed value beside
   // "not confirmed yet" (fix round 1), and never a value code may not state as verified
   const findingWords = (f: BriefInputs["findings"][number], text: string) =>
     f.factId !== null && !usable.has(f.factId) ? `${OUTCOME_WORDS[f.outcome]} see the finding cited.` : say(text, `${OUTCOME_WORDS[f.outcome]} see the finding cited.`);
 
-  // 1. eligibility: each finding, the usable fact it used, and its rule only when approved now (T29-a (c): a pending rule's finding alone)
+  // 1. eligibility: each decided finding, the usable fact it used, and its rule only when approved now (T29-a (c): a pending rule's finding
+  // alone). Gate 3C M-5: an unknown one is no verified fact (the model's is dropped too, finding_unknown); section 7 names what it needs
   for (const f of i.findings) {
+    if (f.outcome === "unknown") continue;
     const refs: Ref[] = [["finding", f.id]];
     if (f.factId !== null && usable.has(f.factId)) refs.push(["fact", f.factId]);
     if (f.requirementId !== null && approved.has(f.requirementId)) refs.push(["requirement", f.requirementId]);
@@ -366,8 +375,12 @@ export function codeClaims(i: BriefInputs): ProposedClaim[] {
   for (const f of i.findings) {
     if (f.outcome !== "unknown") continue;
     const key = i.unconfirmed.find((u) => u.id === f.factId)?.field_key ?? keyOfLabel(f.missing);
-    const need = key !== null && !usableKeys.has(key) ? needed(key, "") : { needed_other: f.missing ? say(f.missing, "A person's check of this rule", NEEDED_OTHER_MAX) : "A person's check of this rule" };
-    out.push(codeClaim(`code.missing.finding.f${f.id}`, "missing_evidence", "missing_evidence", findingWords(f, `To decide this rule: ${f.text}`), [["finding", f.id]], need));
+    const keyed = key !== null && !usableKeys.has(key);
+    const need = keyed ? needed(key, "") : { needed_other: f.missing ? say(f.missing, CHECK, NEEDED_OTHER_MAX) : CHECK };
+    // Gate 3C I-1: a rule with nothing named for the client to give (a person's check of it) is the agency's work, as AGENCY_KINDS are
+    const agency = AGENCY_KINDS.has(f.kind) || (!keyed && !f.missing);
+    out.push(codeClaim(`code.missing.finding.f${f.id}`, "missing_evidence", "missing_evidence", findingWords(f, `To decide this rule: ${f.text}`), [["finding", f.id]],
+      { ...need, ...(agency ? AGENCY : {}) }));
   }
   // 10. budget: the request beside the amount range over every award record retrieved, never over the comparables (spec §10.1). Fix round 1
   // (M-1): two claims, so neither label borrows from the other: the request a verified fact on its fact, the range code's pattern on its records.
@@ -376,6 +389,7 @@ export function codeClaims(i: BriefInputs): ProposedClaim[] {
   if (request) out.push(codeClaim("code.budget.request", "budget", "verified_fact", `The customer's request is ${formatDollars(request.value as number)}.`, [["fact", request.id]]));
   if (range) out.push(codeClaim("code.budget.range", "budget", "historical_pattern", range.text, range.award_ids.map((id): Ref => ["award", id]), { computed: range.value }));
   // 11. risks: the time left to a stated deadline, unconfirmed facts, stale sources, a funds-limited program, the AI rule, low confidence.
+  // Gate 3C I-1: the last four are the agency's own work (AGENCY), kept here with their fix link and never asked of the client.
   // Fix rounds 1 and 3 (rulings T35-a, T35-c): the time left only from a deadline statement of the approved research, citing it: a submission
   // rule with no typed kind (a page limit, attachment, format or registration is no deadline, whatever date it writes) whose own words write
   // a date on or after today (never its quote, which can hold a posted date). The earliest such date; no day count is stored, since it would
@@ -398,12 +412,13 @@ export function codeClaims(i: BriefInputs): ProposedClaim[] {
     if (section) {
       const text = say(`${s.title} was read longer ago than its freshness window. Check the official page again.`, "A source document is past its check date; see the document cited.");
       out.push(codeClaim(`code.risks.stale.v${s.versionId}`, "risks", "missing_evidence", text, [["section", section.id]],
-        { needed_other: say(`A fresh read of ${s.title}`, "A fresh read of the cited document", NEEDED_OTHER_MAX) }));
+        { needed_other: say(`A fresh read of ${s.title}`, "A fresh read of the cited document", NEEDED_OTHER_MAX), ...AGENCY }));
     }
   }
+  // shortcut: the anchor is its cause until Task 43a reads funds_limited and cites the program detail's funds quote (ruling G3C-c)
   if (i.risks.fundsLimited && anchor) {
     out.push(codeClaim("code.risks.funds", "risks", "missing_evidence", "This program pays only while its funds last, so when the application goes in matters.", [anchor],
-      { needed_other: "Confirmation from the program office that funds remain" }));
+      { needed_other: "Confirmation from the program office that funds remain", ...AGENCY }));
   }
   if (i.needs.aiRule !== "allowed") {
     const words = RULE_WORDS[i.needs.aiRule];
@@ -412,13 +427,23 @@ export function codeClaims(i: BriefInputs): ProposedClaim[] {
     const noted = i.items.find((x) => x.part === "ai_use_rule"); // the profile's own note when the funder publishes no rule
     const cause: Ref | null = noted ? ["profile_item", noted.id] : anchor;
     if (stated && i.needs.aiRule !== "not_stated") out.push(codeClaim("code.risks.ai_rule", "risks", "official_requirement", text, [["profile_item", stated.id]]));
-    else if (cause) out.push(codeClaim("code.risks.ai_rule", "risks", "missing_evidence", text, [cause], { needed_other: "The funder's own words on AI-written text" }));
+    else if (cause) out.push(codeClaim("code.risks.ai_rule", "risks", "missing_evidence", text, [cause], { needed_other: "The funder's own words on AI-written text", ...AGENCY }));
   }
+  // eval gap 8: it cites the rows its reasons rest on (the check's notes on the rules and the record, the stale sources), the research as a whole
+  // only when none exists, and names what is missing, never a reason's fix ("Missing: Open Funder research.")
   const level = i.risks.confidence;
-  if ((level === "low" || level === "insufficient") && anchor) {
+  const causes: Ref[] = [
+    ...i.findings.filter((f) => f.outcome === "unknown" && (f.kind === "review" || f.kind === "source")).map((f): Ref => ["finding", f.id]),
+    ...i.risks.stale.flatMap((s): Ref[] => {
+      const section = i.sections.find((x) => x.versionId === s.versionId);
+      return section ? [["section", section.id]] : [];
+    }),
+  ];
+  const rests = causes.length > 0 ? causes : anchor ? [anchor] : [];
+  if ((level === "low" || level === "insufficient") && rests.length > 0) {
     const why = i.risks.confidenceReasons;
-    out.push(codeClaim("code.risks.confidence", "risks", "missing_evidence", `Research Confidence is ${level}.${why.map((r) => ` ${r.text}`).join("")}`, [anchor],
-      { needed_other: cut(why[0]?.fix ?? "A fuller read of the funder's documents", NEEDED_OTHER_MAX) }));
+    out.push(codeClaim("code.risks.confidence", "risks", "missing_evidence", `Research Confidence is ${level}.${why.map((r) => ` ${r.text}`).join("")}`, rests,
+      { needed_other: "The research checks listed above", ...AGENCY }));
   }
   return out;
 }
@@ -489,7 +514,7 @@ export function readDraft(claims: unknown, dropped: number): DraftRead {
 
 /** grant_brief_save's p (but its research_run_id): code's claims and the four drafts' (spec §10.2 steps 4 to 6, §10.3, §13.2). */
 export function assembleBrief(i: BriefInputs, drafts: readonly DraftRead[]): BriefSave {
-  let claims = [...codeClaims(i), ...drafts.flatMap((d) => d.claims)];
+  let claims: CodeClaim[] = [...codeClaims(i), ...drafts.flatMap((d) => d.claims)];
   // the save refuses a claim reference to a key it does not hold: a model claim built on one that is gone (a code claim of an earlier call
   // whose input changed, say) goes too, and is counted. A code claim is never dropped here: one that does not resolve refuses the save.
   let orphans = 0;
@@ -505,7 +530,8 @@ export function assembleBrief(i: BriefInputs, drafts: readonly DraftRead[]): Bri
   const dropped = drafts.reduce((n, d) => n + d.dropped, 0) + orphans;
   const modelKept = claims.filter((c) => c.origin === "model").length;
   return {
-    claims: claims.map((c) => ({ ...c, needs: needsFor({ section: c.section, fromUnclear: false }, i.needs) })), // unclear items are never stored as statements
+    // unclear items are never stored as statements; only code marks its own work (Gate 3C I-1), and grant_brief_claims checks it
+    claims: claims.map((c) => ({ ...c, needs: c.origin === "code" && c.needs === "agency" ? "agency" : needsFor({ section: c.section, fromUnclear: false }, i.needs) })),
     section_notes: Object.fromEntries(BRIEF_SECTIONS.filter((s) => !present.has(s)).map((s) => [s, proposed.has(s) ? "all_claims_dropped" : "no_supported_claims"])),
     dropped,
     // a proposal stands only with a claim of its section left to say why (fix round 1, concern 5); code writes none there

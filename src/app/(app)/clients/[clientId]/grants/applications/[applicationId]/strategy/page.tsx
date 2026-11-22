@@ -26,7 +26,7 @@ import { loadResearchProgress } from "@/lib/grants/progress";
 import { RULE_WORDS, SCOPE_WORDS, scopeOf } from "@/lib/grants/research/ai-rule";
 import { plainText, sourceName } from "@/lib/grants/search";
 import { ENDED_STAGES } from "@/lib/grants/status";
-import { strategyState } from "@/lib/grants/strategy-state";
+import { forClient, strategyState } from "@/lib/grants/strategy-state";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -97,7 +97,8 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
   const points = snapshot.professionalPoints;
   const professional = professionalOf(signoffs, points.map((p) => p.key));
   const latest = (step: string) => signoffs.find((s) => s.step_key === step && s.kind === "client_confirmed") ?? null;
-  const gaps = claims.filter((c) => c.claimType === "missing_evidence" && !c.removed);
+  // Gate 3C I-1: the client's missing items only; the agency's own work stays in the brief with its fix link
+  const gaps = claims.filter((c) => c.claimType === "missing_evidence" && !c.removed && forClient(c));
   const openGaps = new Set(snapshot.openGapIds);
   const state = strategyState({
     stage: app.stage, decision: snapshot.decision, ended: ended !== null, archived: workspace.archived, closed: snapshot.closed, profileState: snapshot.profileState, admin,
@@ -211,7 +212,7 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
         <BriefSections claims={claims} sectionNotes={(brief.section_notes ?? {}) as Record<string, string>} dropped={brief.dropped}
           comparables={Array.isArray(brief.awards_used) ? brief.awards_used.length : 0} retrieved={page.awardsRetrieved}
           proposed={brief.recommendation_proposed as Recommendation | null} cap={brief.recommendation_cap as Recommendation | null}
-          today={page.today} timeZone={client.timezone} awardsHref={`${base}/${r.id}/research#award-records`} editable={open && status === "ready"} briefId={brief.id}
+          today={page.today} timeZone={client.timezone} researchHref={`${base}/${r.id}/research`} applicationHref={appHref} editable={open && status === "ready"} briefId={brief.id}
           options={page.options} />
       )}
 

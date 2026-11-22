@@ -19,7 +19,7 @@ export const CLAIM_TIPS: Readonly<Record<ClaimType, string>> = {
   reasonable_analysis: "Our own reading, built on the statements it cites. It is not a published rule.",
   missing_evidence: "Something the application still needs, with what creates the need.",
 };
-const NEEDS: Readonly<Record<string, string>> = { ask_client: "Ask the client", grant_professional: "For a grant professional" };
+const NEEDS: Readonly<Record<string, string>> = { ask_client: "Ask the client", grant_professional: "For a grant professional", agency: "For your agency" };
 const TIME_LEFT = "The earliest deadline in the funder's statement is ";
 const page = (p: number | null) => (p === null ? "" : `Page ${p} · `);
 
@@ -93,11 +93,17 @@ function Source({ s, day }: { s: ClaimSource; day: (iso: string) => string }) {
 
 // One statement of the brief (spec §10.1): its label with what the label means, who must read it, its words (terms of art with their
 // tooltips), and its sources opened in place. A pattern's sources are its award records, counted with the list one link away (carry 1). A
-// statement staff removed keeps its words, with why. `removable`: the brief is ready, so staff may remove it with a note.
-export function ClaimRow({ claim, today, timeZone, awardsHref, removable }: { claim: ClaimView; today: string; timeZone: string; awardsHref: string; removable: boolean }) {
+// statement staff removed keeps its words, with why. `removable`: the brief is ready, so staff may remove it with a note. Gate 3C I-1: the
+// agency's own work (needs agency) links to where it is done: a rule's check on the application page, a risk of the research on Funder research.
+export function ClaimRow({ claim, today, timeZone, researchHref, applicationHref, removable }: {
+  claim: ClaimView; today: string; timeZone: string; researchHref: string; applicationHref: string; removable: boolean;
+}) {
   const day = (iso: string) => dayIn(iso, timeZone);
   const left = daysLeft(claim, today);
   const short = claim.text.slice(0, 80);
+  const awardsHref = `${researchHref}#award-records`;
+  const fix = claim.needs !== "agency" ? null
+    : claim.section === "missing_evidence" ? { href: applicationHref, label: "Open the application" } : { href: researchHref, label: "Open Funder research" };
   return (
     <li className={`flex min-w-0 flex-col gap-1.5 border-b py-3 first:pt-0 last:border-b-0 last:pb-0 ${claim.removed ? "text-muted-foreground" : ""}`}>
       <div className="flex flex-wrap items-center gap-2">
@@ -107,7 +113,11 @@ export function ClaimRow({ claim, today, timeZone, awardsHref, removable }: { cl
       </div>
       <p className={`max-w-[75ch] [overflow-wrap:anywhere] ${claim.removed ? "line-through" : ""}`}><Termed text={claim.text} terms={TERM_TOOLTIPS} /></p>
       {left && <p className="text-sm font-medium text-warning">{left}</p>}
-      {claim.neededOther && <p className="text-sm text-muted-foreground">Missing: {claim.neededOther}</p>}
+      {claim.neededOther && (
+        <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+          Missing: {claim.neededOther}{fix && !claim.removed && <> · <AppLink href={fix.href}>{fix.label}</AppLink></>}
+        </p>
+      )}
       {claim.removed && <p className="text-sm">Removed: {claim.removed.note}</p>}
       {/* side by side while closed; an open one takes the whole width */}
       <div className="flex flex-wrap items-start gap-x-6 gap-y-2 [&>details[open]]:basis-full">

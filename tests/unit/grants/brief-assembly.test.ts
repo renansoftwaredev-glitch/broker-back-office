@@ -75,12 +75,24 @@ const refsOf = (c: ProposedClaim) => c.refs.map((r) => `${r.kind}:${r.id}`);
 // ---------------------------------------------------------------- codeClaims
 
 describe("codeClaims", () => {
-  it("writes one eligibility claim per finding: the finding, its usable fact, and its rule only when approved for the current version", () => {
-    const claims = ofSection(codeClaims(inputs()), "eligibility");
-    expect(claims).toHaveLength(3);
+  it("writes one eligibility claim per decided finding: the finding, its usable fact, and its rule only when approved for the current version", () => {
+    // finding 14's rule (22) is pending, so it is cited by the finding alone (ruling T29-a (c))
+    const pending = { id: 14, requirementId: 22, kind: "max_employees", outcome: "not_met" as const, text: "At most 50 employees; the customer has 80", factId: null, claim_type: "verified_fact" as const, missing: null };
+    const claims = ofSection(codeClaims(inputs({ findings: [...inputs().findings, pending] })), "eligibility");
+    expect(claims).toHaveLength(2);
     for (const c of claims) expect(c).toMatchObject({ origin: "code", claim_type: "verified_fact", computed: null });
-    expect(claims.map(refsOf)).toEqual([["finding:11", "fact:1", "requirement:21"], ["finding:12"], ["finding:13"]]);
+    expect(claims.map(refsOf)).toEqual([["finding:11", "fact:1", "requirement:21"], ["finding:14"]]);
     expect(claims[0]!.text).toContain("Small businesses may apply; the customer is An LLC");
+  });
+
+  // Gate 3C M-5: "Not yet known" is no verified fact. The model's same claim is dropped (finding_unknown); section 7 already names what it needs
+  it("never labels an unknown finding a verified fact: it is left out of the eligibility section and written as missing evidence", () => {
+    const claims = codeClaims(inputs());
+    expect(claims.filter((c) => c.claim_type === "verified_fact" && c.text.startsWith("Not yet known"))).toEqual([]);
+    for (const id of [12, 13]) {
+      expect(claims.filter((c) => c.refs.some((r) => r.kind === "finding" && r.id === id)).map((c) => [c.section, c.claim_type]))
+        .toEqual([["missing_evidence", "missing_evidence"]]);
+    }
   });
 
   it("writes one criteria claim per approved criterion, citing it", () => {
@@ -216,12 +228,69 @@ describe("codeClaims", () => {
   it("never prints an unconfirmed fact's value in an unknown finding's claims (the engine writes it beside 'not confirmed yet')", () => {
     const finding = { ...inputs().findings[1]!, text: "Annual revenue of $900,000 in 2025 meets the $100,000 minimum (not confirmed yet)" };
     const claims = codeClaims(inputs({ findings: [inputs().findings[0]!, finding] })).filter((c) => c.refs.some((r) => r.kind === "finding" && r.id === 12));
-    expect(claims.map((c) => c.section)).toEqual(["eligibility", "missing_evidence"]);
+    expect(claims.map((c) => c.section)).toEqual(["missing_evidence"]);
     for (const c of claims) {
       expect(c.text).not.toContain("900,000");
       expect(c.text).toBe("Not yet known: see the finding cited.");
       expect(refsOf(c)).toEqual(["finding:12"]);
     }
+  });
+});
+
+// ---------------------------------------------------------------- the agency's own work (Gate 3C I-1, eval gap 8)
+
+describe("codeClaims: the agency's own work is no client missing item (Gate 3C I-1)", () => {
+  const risks = { closed: false, fundsLimited: false, stale: [], confidence: "high" as const, confidenceReasons: [], today: "2026-11-19" };
+  const LOW = [{ text: "The requirement review for the current version is not approved.", fix: "Open Funder research." }];
+  // the check's own notes on the grant (rules not reviewed, documents not read, the record not verified) and a rule only a person can judge
+  const review = { id: 15, requirementId: null, kind: "review", outcome: "unknown" as const, text: "The full eligibility rules of this grant have not been reviewed yet", factId: null, claim_type: "verified_fact" as const, missing: null };
+  const unread = { ...review, id: 16, text: "2 official documents on eligibility not yet read", missing: "The official documents the review could not get" };
+  const source = { ...review, id: 17, kind: "source", text: "This record is not verified: it was not found on its last check" };
+  // the engine's own words for a rule of kind other with no judgement yet (comparators.ts other): staff judge it, the client gives nothing
+  const judged = { ...review, id: 18, requirementId: 23, kind: "other", text: "Staff judge this requirement by hand against the customer's facts", missing: "A staff judgement of this requirement, citing the fact it rests on" };
+  // a rule with nothing to give in words: its size standard awaits approval (rule_pending)
+  const pending = { ...review, id: 20, requirementId: 24, kind: "small_business_size", text: "Small under the SBA size standard; the program's size standard awaits approval" };
+  const marked = (claims: readonly ProposedClaim[]) => claims.filter((c) => (c as { needs?: string }).needs === "agency");
+
+  it("marks each kind as the agency's: a stale source, a funds-limited program, the AI rule not recorded, low Research Confidence and a person's check of a rule", () => {
+    const kinds = (over: Partial<BriefInputs>) => marked(codeClaims(inputs(over))).map((c) => c.key);
+    expect(kinds({})).toEqual([]);
+    expect(kinds({ risks: { ...risks, stale: [{ versionId: 51, title: "Rural Business NOFO" }] } })).toEqual(["code.risks.stale.v51"]);
+    expect(kinds({ risks: { ...risks, fundsLimited: true } })).toEqual(["code.risks.funds"]);
+    expect(kinds({ needs: { ...inputs().needs, aiRule: "not_stated" } })).toEqual(["code.risks.ai_rule"]);
+    expect(kinds({ risks: { ...risks, confidence: "low", confidenceReasons: LOW } })).toEqual(["code.risks.confidence"]);
+    expect(kinds({ risks: { ...risks, confidence: "insufficient" } })).toEqual(["code.risks.confidence"]);
+    expect(kinds({ findings: [...inputs().findings, review, unread, source, judged, pending] }))
+      .toEqual(["code.missing.finding.f15", "code.missing.finding.f16", "code.missing.finding.f17", "code.missing.finding.f18", "code.missing.finding.f20"]);
+    // every one stays a missing-evidence claim the save takes, in its section
+    const all = marked(codeClaims(inputs({ findings: [...inputs().findings, judged], risks: { ...risks, fundsLimited: true, confidence: "low" }, needs: { ...inputs().needs, aiRule: "not_stated" } })));
+    expect(all).toHaveLength(4);
+    for (const c of all) {
+      expect(c).toMatchObject({ origin: "code", claim_type: "missing_evidence" });
+      expect([c.needed_fact_key, c.needed_doc_kind, c.needed_other].filter((v) => v !== null)).toHaveLength(1);
+    }
+  });
+
+  it("never marks what only the client gives: a document disposed of, a fact not on file or not confirmed, a need named in words", () => {
+    const words = { ...inputs().findings[2]!, id: 19, text: "A for-profit of some kinds may apply", missing: "Whether the organization is a for-profit" };
+    const claims = codeClaims(inputs({ findings: [...inputs().findings, words] }));
+    expect(marked(claims)).toEqual([]);
+    expect(claims.filter((c) => c.claim_type === "missing_evidence").map((c) => c.key)).toEqual([
+      "code.missing.gone.f4", "code.missing.finding.f12", "code.missing.finding.f13", "code.missing.finding.f19", "code.risks.unconfirmed.f3",
+    ]);
+  });
+
+  // eval gap 8: the low-confidence risk cites the rows its reasons rest on, and names what is missing, never a fix ("Open Funder research.")
+  it("gives low Research Confidence its cause, the check's notes and the stale sources, and never prints a fix as what is missing", () => {
+    const at = (over: Partial<BriefInputs>) => codeClaims(inputs(over)).find((c) => c.key === "code.risks.confidence")!;
+    const low = at({ findings: [...inputs().findings, review, source], risks: { ...risks, confidence: "low", confidenceReasons: LOW, stale: [{ versionId: 51, title: "Rural Business NOFO" }] } });
+    expect(refsOf(low)).toEqual(["finding:15", "finding:17", "section:41"]);
+    expect(low.text).toBe("Research Confidence is low. The requirement review for the current version is not approved.");
+    expect(low.needed_other).toBe("The research checks listed above");
+    // with no such row, the research it rests on as a whole (its first section)
+    expect(refsOf(at({ risks: { ...risks, confidence: "insufficient", confidenceReasons: [{ text: "No official document of this grant has been read.", fix: "Open Funder research." }] } })))
+      .toEqual(["section:41"]);
+    for (const c of [low, at({ risks: { ...risks, confidence: "low", confidenceReasons: LOW } })]) expect(LOW.map((r) => r.fix)).not.toContain(c.needed_other);
   });
 });
 
@@ -239,7 +308,7 @@ describe("codeClaims: official and record words that trip the ban", () => {
     expect(byKey("code.eligibility.f11")).toMatchObject({ text: "Rule met: see the finding cited." });
     expect(refsOf(byKey("code.eligibility.f11"))).toEqual(["finding:11", "fact:1", "requirement:21"]);
     expect(byKey("code.eligibility.f14").text).toBe("Rule not met: see the finding cited.");
-    expect(byKey("code.eligibility.f13").text).toBe("Not yet known: see the finding cited.");
+    expect(claims.some((c) => c.key === "code.eligibility.f13")).toBe(false); // an unknown finding is no verified fact (Gate 3C M-5)
     expect(byKey("code.missing.finding.f13")).toMatchObject({ text: "Not yet known: see the finding cited.", needed_fact_key: null, needed_other: "A person's check of this rule" });
     expect(refsOf(byKey("code.missing.finding.f13"))).toEqual(["finding:13"]);
     for (const c of claims) expect(clean(c)).toBe(true);
@@ -528,6 +597,13 @@ describe("assembleBrief", () => {
     const p = assembleBrief(inputs(), d);
     expect(p.claims.some((c) => c.key === "m0.9" || c.key === "m0.10")).toBe(false);
     expect(p.dropped).toBe(4);
+  });
+
+  it("saves the agency's own work as needs agency, and every other claim by its section (Gate 3C I-1)", () => {
+    const i = inputs({ needs: { ...inputs().needs, aiRule: "not_stated" }, risks: { ...inputs().risks, confidence: "low" } });
+    const p = assembleBrief(i, drafts(i));
+    expect(p.claims.filter((c) => c.needs === "agency").map((c) => c.key)).toEqual(["code.risks.ai_rule", "code.risks.confidence"]);
+    for (const c of p.claims.filter((x) => x.needs !== "agency")) expect(c.needs).toBe(c.section === "objectives" ? "ask_client" : c.section === "budget" ? "grant_professional" : "none");
   });
 
   it("stores the point keys only (carry 3), from the AI rule the inputs carry", () => {

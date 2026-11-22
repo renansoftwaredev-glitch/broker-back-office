@@ -106,8 +106,10 @@ const TABLES: Record<string, Row[]> = {
     signoff(4, 64, "objectives", AFTER), signoff(5, 64, "budget", AFTER), signoff(6, 71, "objectives", AFTER), signoff(7, 71, "budget", AFTER),
   ],
   grant_brief_claims: [
-    { id: 601, brief_id: 502, claim_type: "missing_evidence", needed_fact_key: "employees", needed_doc_kind: null, removed_at: null },
-    { id: 602, brief_id: 501, claim_type: "missing_evidence", needed_fact_key: "state", needed_doc_kind: null, removed_at: null },
+    { id: 601, brief_id: 502, claim_type: "missing_evidence", needed_fact_key: "employees", needed_doc_kind: null, needs: "none", removed_at: null },
+    { id: 602, brief_id: 501, claim_type: "missing_evidence", needed_fact_key: "state", needed_doc_kind: null, needs: "none", removed_at: null },
+    // Gate 3C I-1: the agency's own work on the same brief (a stale source, say) is never one of the client's missing items
+    { id: 603, brief_id: 502, claim_type: "missing_evidence", needed_fact_key: null, needed_doc_kind: null, needs: "agency", removed_at: null },
   ],
   grant_facts: [],
   grant_documents: [],
@@ -140,6 +142,14 @@ describe("loadNextSteps", () => {
     expect((await loadNextSteps(fakeDb(late).client as never, 1, [106])).get(106)?.applicationId).toBe(61);
     const undated = { ...TABLES, grant_applications: TABLES.grant_applications!.filter((a) => a.id !== 61 && a.id !== 62) };
     expect((await loadNextSteps(fakeDb(undated).client as never, 1, [106])).get(106)?.applicationId).toBe(63);
+  });
+
+  it("closes Ask the client on the client's items alone: the agency's own work on the brief never waits for the client (Gate 3C I-1)", async () => {
+    const { loadGuideSnapshot } = await import("@/lib/grants/data");
+    const accepted = { ...TABLES, grant_step_signoffs: [...TABLES.grant_step_signoffs!, signoff(8, 3, "evidence:601", AFTER)] };
+    const snapshot = await loadGuideSnapshot(fakeDb(accepted).client as never, 1, 3);
+    expect([snapshot.openEvidence, snapshot.openGapIds]).toEqual([0, []]);
+    expect(nextStep(snapshot)?.key).not.toBe("ask_client");
   });
 
   it("keeps a finished application's workspace, with its last step, Ready for writing, done and with no action (ruling T38-h)", async () => {
