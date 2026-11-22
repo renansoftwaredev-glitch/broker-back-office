@@ -12,12 +12,14 @@ const WRITES = new Set(["insert", "update", "upsert", "delete"]);
 // Exported so a test that needs two clients at once (the signed-in user's and the service role's) can make a second one.
 export class FakeSupabase {
   user: { id: string } | null = { id: "user-1" };
+  aal = "aal2"; // Task SEC-1: the session's assurance level in its claims (begin() asks for aal2)
   calls: Call[] = [];
   private results = new Map<string, Result>();
   private queued = new Map<string, Result[]>();
 
   reset() {
     this.user = { id: "user-1" };
+    this.aal = "aal2";
     this.calls = [];
     this.results.clear();
     this.queued.clear();
@@ -107,7 +109,10 @@ export class FakeSupabase {
 
   client() {
     return {
-      auth: { getUser: async () => ({ data: { user: this.user } }) },
+      auth: {
+        getUser: async () => ({ data: { user: this.user } }),
+        getClaims: async () => ({ data: this.user ? { claims: { sub: this.user.id, aal: this.aal } } : null }),
+      },
       from: (table: string) => this.from(table),
       rpc: (name: string, args: unknown) => this.rpc(name, args),
     };

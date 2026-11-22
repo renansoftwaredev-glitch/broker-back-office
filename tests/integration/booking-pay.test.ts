@@ -26,7 +26,7 @@ import { markAppointment } from "@/lib/actions/appointments";
 import { bookAppointment, cancelAppointment, saveCalendar, saveSchedule, saveService, sendDepositLink, setCalendarMembers } from "@/lib/actions/calendars";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
-import { issueChangeToken } from "@/lib/booking/links";
+import { issueChangeToken, issuePayLink, payToken } from "@/lib/booking/links";
 import { payNow, payView } from "@/lib/booking/pay";
 import { bookOnPage, cancelOnPage, loadStamp } from "@/lib/booking/server";
 import { PAY_WORDS } from "@/lib/booking/words";
@@ -188,6 +188,20 @@ test("the deposit is one rule: the database's equals deposit-caps.ts's (a fixed 
     `select n, private.booking_deposit_cents(p::bigint, f::bigint, b::int, s::text) as cents from (values ${values}) v (n, p, f, b, s) order by n`,
   ) as { n: number; cents: number | string }[];
   expect(rows.map((r) => Number(r.cents))).toEqual(cases.map(([p, f, b, s]) => bookingDepositCents(p, f, b, s)));
+});
+
+// Task SEC-1 (M1): a booking's pay link is the server's HMAC of its ids and the appointment's own key (the database keeps its hash), the
+// same link every time it is given; an old-style link (the ids signed with the secret alone) opens only a booking made before SEC-1.
+test("SEC-1: the pay link is the booking's own key's, the same each time; an old-style one opens only a booking made before SEC-1", async () => {
+  const s = await shop("Keyed");
+  const { token, id } = await book(s, hourAhead(9), ANA);
+  expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(await issuePayLink(scopedDb(admin, s.clientId), s.clientId, id)).toBe(`${APP}/b/pay/${token}`);
+  const old = payToken(s.clientId, id);
+  expect(await payView(old)).toBeNull();
+  superuserExec(`update public.appointments set created_at = now() - interval '1 year' where id = ${id}`);
+  expect((await payView(old))?.appointmentId).toBe(id);
+  expect((await payView(token))?.appointmentId).toBe(id);
 });
 
 test("a paid booking: Pending payment with its time held, one Stripe link however often Pay is pressed, the webhook twice records once, then confirmed with the normal flow", { timeout: 120_000 }, async () => {

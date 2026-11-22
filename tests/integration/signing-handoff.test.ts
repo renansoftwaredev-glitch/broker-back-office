@@ -7,7 +7,7 @@ import { PDFDocument, PDFName, PDFRawStream } from "@pdfme/pdf-lib";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { fromBase64, seal } from "@/lib/vault/crypto";
 import { documentContext } from "@/lib/vault/files";
-import { Fixture, localAdmin, type Member, ok } from "./db";
+import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
 
 process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // FC7: this run's own KEK unless the environment has one
 
@@ -177,6 +177,23 @@ test("a refused hand-off says why, and the link still works", async () => {
   expect(page.status).toBe(303);
   expect(page.headers.get("location")).toBe(`/s/${robin}?error=HAND`);
   expect(await resolveSigningLink(admin, robin)).not.toBeNull();
+});
+
+// Task SEC-1: a typed demo client sends nothing, so its signer's hand-off is refused before anything changes (refuseDemo's rule)
+test("SEC-1: a typed demo client's signer cannot hand the document on, and the link still works", async () => {
+  mail.sent.length = 0;
+  await send();
+  const robin = tokenFor(ROBIN);
+  superuserExec(`insert into public.demo_prospects (agency_id, client_id, business_name, trade) values (${fx.agencyId}, ${clientId}, 'Demo', 'other')`);
+  try {
+    const answer = await handOff(robin, { name: "Jo Lane", email: JO, reason: "Jo signs contracts for our company" });
+    expect(answer.status).toBe(409);
+    expect(await answer.json()).toEqual({ error: "DEMO" });
+    expect(await resolveSigningLink(admin, robin)).not.toBeNull();
+    expect(mail.sent.filter((m) => m.to === JO)).toEqual([]);
+  } finally {
+    superuserExec(`delete from public.demo_prospects where client_id = ${clientId}`);
+  }
 });
 
 test("the sender replaces the signer whose turn it is and a signer still waiting", async () => {
