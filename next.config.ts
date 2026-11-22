@@ -86,9 +86,11 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["@duckdb/node-api"],
   // Task F1-3b (C404): the statement worker's scan opens each PDF in a worker thread whose code is a string (src/lib/funding/statement-scan.ts),
   // so file tracing cannot see its import of pdfjs-dist: the files it loads are listed here for that route
-  // Task ES-2a: the signed copy and the fit check read their fonts and HarfBuzz's subsetter from disk (src/lib/signing/fonts.ts). The Latin
-  // and script fonts go wherever a copy may be stamped (the sign routes, and the send action's dry run on any page); the 14 MB CJK font
-  // only to the routes that stamp a signer's name or check one (a dry run draws sample text only)
+  // Task ES-2a: the signed copy and the fit check read their fonts and HarfBuzz's subsetter from disk (src/lib/signing/fonts.ts). "/**"
+  // puts the Latin and script fonts and the wasm (about 2 MB) in every function, since the send action's dry run can stamp on any page.
+  // The 14 MB CJK font is in /s/** and /d/** by the lines below, and the tracer also follows fonts.ts's own reads into every route that
+  // imports it (ES-2a fix round 1, item 16: 32 of 197 functions in the 2026-11-22 build, 10 of them staff pages that send or show
+  // documents). Fonts load lazily, so the copy costs only bundle size, well under Vercel's 250 MB.
   outputFileTracingIncludes: {
     "/api/statement-worker": ["./node_modules/pdfjs-dist/package.json", "./node_modules/pdfjs-dist/legacy/build/*.mjs"],
     "/**": ["./src/assets/fonts/NotoSans-*.ttf", "./src/assets/fonts/GreatVibes-Regular.ttf", "./node_modules/harfbuzzjs/dist/harfbuzz-subset.wasm"],

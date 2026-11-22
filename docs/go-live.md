@@ -259,6 +259,8 @@ Pay links (`/pay/*`, engine Task 41) and estimate links (`/e/*`, Task 36): if th
 
 Invoice links (`/i/*`, Task 34a), signer links (`/s/*`, Task 84a) and the partner portal (`/partners/*`, Task 94a): the same Firewall rule on each (for example 60 requests a minute per IP; T89 security M5). Each skips the session check (`src/proxy.ts`): the link's token, or the partner's own sign-in, is the only check.
 
+The Verify page's lookup (`/verify/check`, Task ES-2a; security review M3): add a Firewall rule on `/verify/check` too (for example 10 requests a minute per IP). The app's own limit, 10 lookups a minute per address, is kept in memory on each server instance (keyed by the first `x-forwarded-for` address), so it does not hold across instances; the Firewall rule is the shared guard.
+
 **Hosted anywhere but Vercel** (C34): the host, or the proxy in front of the app, must set `x-forwarded-for` to the caller's address. Three things read it:
 - the partner portal's limits (sign-in links and the referral link) count by that address;
 - the connect invite links' "Too many tries" limit (`/c/*`, 120 dead links a minute) counts by it, then by `x-real-ip`;
