@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(85);
+select plan(97);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -88,6 +88,8 @@ select lives_ok(format($$select public.grant_settings_services_save(%s, '{"servi
   pg_temp.agency('agency-a')), 'an admin saves what the agency sells and the states it covers');
 select throws_ok(format($$select public.grant_settings_services_save(%s, '{"service_expense_types": ["printing"]}')$$, pg_temp.agency('agency-a')),
   '23514', null, 'a service outside the expense types is refused');
+select throws_ok(format($$select public.grant_settings_services_save(%s, '{"coverage_states": ["ZZ"]}')$$, pg_temp.agency('agency-a')),
+  '23514', null, 'fix round 1 (M-7): a covered state is one of the STATES list');
 reset role;
 select results_eq($$select service_expense_types, coverage_states, unscanned_policy from grant_settings$$,
   $$values ('{marketing,website}'::text[], '{CA,TX}'::text[], 'ask'::text)$$, 'stored once each, in order, beside the unscanned-file rule (still ask)');
@@ -113,9 +115,12 @@ select throws_ok($$select public.grant_program_candidate_add('{"title": "X", "le
 select throws_ok($$select public.grant_program_candidate_add('{"title": "X", "lead_url": "https://a.example.com", "lead_source": "staff", "note": "EIN 12-3456789 on file"}')$$,
   'CR020', null, 'a note holding an EIN is refused');
 select throws_ok($$select public.grant_program_candidate_add('{"title": "X", "lead_url": "https://a.example.com", "lead_source": "staff", "note": "Harbor Bakery asked about it"}')$$,
-  'GR053', null, 'a note naming one of the agency''s customers is refused: every staff member reads a lead (T43a-a)');
+  'GR055', 'A note on a program is read by everyone in your agency. Leave out the customer''s name.',
+  'a note naming one of the agency''s customers is refused in its own words: every staff member reads a lead (T43a-a; fix round 1, M-8)');
 select throws_ok($$select public.grant_program_candidate_add('{"title": "X", "lead_url": "https://a.example.com", "lead_source": "radio"}')$$,
   '23514', null, 'where a lead came from is one of the listed sources');
+select throws_ok($$select public.grant_program_candidate_add('{"title": "X", "lead_url": "https://a.example.com", "lead_source": "staff", "jurisdiction": "ZZ"}')$$,
+  '23514', null, 'fix round 1 (M-7): a lead''s state is one of the STATES list');
 select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
 select throws_ok($$select public.grant_program_candidate_add('{"title": "X", "lead_url": "https://a.example.com", "lead_source": "staff"}')$$,
   '42501', null, 'a session in no agency adds none');
@@ -162,9 +167,12 @@ select throws_ok(format('select pg_temp.verify(%L)', pg_temp.open_p('Main Street
 select throws_ok(format('select pg_temp.verify(%L)', pg_temp.open_p('Main Street Grant', jsonb_build_object('evidence', jsonb_build_array(
     jsonb_build_object('url', 'https://grants-aggregator.example.com/main-street', 'quote', 'Applications are open now.', 'seen_at', now()))))),
   'GR039', null, 'an aggregator''s page is not the program''s official page (spec §12.4 step 1): GR039');
-select throws_ok(format('select pg_temp.verify(%L)', pg_temp.open_p('Main Street Grant', jsonb_build_object('evidence', jsonb_build_array(
-    jsonb_build_object('url', 'https://business.example.gov/main-street', 'quote', 'Harbor Bakery and others may apply now.', 'seen_at', now()))))),
-  'GR053', null, 'a quote naming one of the agency''s customers is refused (T43a-a: the customer-name guard)');
+select throws_ok(format('select pg_temp.verify(%L)', pg_temp.open_p('Main Street Grant', '{"contact_note": "Harbor Bakery asked us to check it."}')),
+  'GR055', null, 'fix round 1 (M-8): a staff note naming one of the agency''s customers is refused');
+select throws_ok(format('select pg_temp.verify(%L)', pg_temp.open_p('Main Street Grant', jsonb_build_object('status_set', 'closed',
+    'details', jsonb_build_object('expense_quote', pg_temp.words(31))))),
+  'GR054', 'A quote from a program''s page can be at most 30 words. Paste only the sentence that says it.',
+  'fix round 1 (M-4): a 31-word quote on a Closed check gets words of its own, not Open''s');
 select throws_ok(format('select pg_temp.verify(%L)', pg_temp.open_p('Main Street Grant', '{"details": {"funds_limited": true}}')),
   '22023', null, 'Funds limited needs the program''s own words that say so');
 select throws_ok(format('select pg_temp.verify(%L)', pg_temp.open_p('Old Lead')), '22023', null, 'a dismissed lead is not verified');
@@ -231,8 +239,14 @@ select is((select count(*)::int from audit_log where action = 'grant_program.ver
 set local role authenticated;
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select lives_ok(format('select pg_temp.verify(%L)', pg_temp.open_p('Main Street Grant', jsonb_build_object('candidate_id', null, 'opportunity_id', pg_temp.opp(),
-  'details', jsonb_build_object('payment_basis', 'advance')))), 'staff verify the program again from its grant');
+  'details', jsonb_build_object('payment_basis', 'advance'),
+  'evidence', jsonb_build_array(jsonb_build_object('url', 'https://business.example.gov/main-street',
+    'quote', 'Harbor Bakery and other small businesses may apply now.', 'seen_at', now() - interval '1 hour'))))),
+  'staff verify the program again from its grant');
 reset role;
+select is((select v.evidence -> 0 ->> 'quote' from grant_program_verifications v where v.opportunity_id = pg_temp.opp() order by v.id desc limit 1),
+  'Harbor Bakery and other small businesses may apply now.',
+  'fix round 1 (M-8): a quote copied from the official page is kept as it is written, even when it names one of the agency''s customers');
 select results_eq($$select d.funds_limited, d.funds_quote, d.payment_basis, d.eligible_expense_types, o.review_state,
                            (select count(*)::int from grant_requirements q where q.opportunity_id = o.id)
                     from grant_program_details d join grant_opportunities o on o.id = d.opportunity_id where d.opportunity_id = pg_temp.opp()$$,
@@ -273,8 +287,45 @@ update grant_program_details set funds_quote = 'Grants are made until all funds 
 select is(array(select status from grant_strategy_briefs where opportunity_id = pg_temp.opp() order by version), array['stale', 'stale'],
   'every built brief of the grant goes stale when what its program says about funds changes, so none is reused without its funds risk');
 
+-- fix round 1 (M-2, ruling T42c-d): a change during the build never throws the paid work away: the brief is saved, then marked stale
+create function pg_temp.building(p_version int) returns bigint language sql as $$
+  insert into public.grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version, status, inputs_hash, recommendation_cap, requested_by)
+  select client_id, workspace_id, application_id, opportunity_id, p_version, 'building', repeat(chr(96 + p_version), 64), 'investigate', requested_by
+  from public.grant_strategy_briefs where id = pg_temp.brief()
+  returning id $$;
+-- a save of code's funds risk (p_funds), or of a note for each section
+create function pg_temp.save_p(p_funds boolean) returns jsonb language sql as $$
+  select jsonb_build_object(
+    'claims', case when p_funds then jsonb_build_array(jsonb_build_object('key', 'code.risks.funds', 'section', 'risks', 'claim_type', 'missing_evidence',
+      'origin', 'code', 'text', 'This program pays only while its funds last, so when the application goes in matters.',
+      'needed_other', 'Confirmation from the program office that funds remain', 'needs', 'agency',
+      'refs', jsonb_build_array(jsonb_build_object('kind', 'program', 'id', pg_temp.opp())))) else '[]'::jsonb end,
+    'section_notes', (select jsonb_object_agg(s, 'no_supported_claims') from unnest(array['eligibility', 'mission_fit', 'criteria', 'comparable_awards', 'strengths',
+                        'weaknesses', 'missing_evidence', 'objectives', 'positioning', 'budget', 'recommendation', 'risks']) s where p_funds is false or s <> 'risks'),
+    'dropped', 0, 'recommendation_proposed', null, 'recommendation_cap', 'investigate', 'prompt_version', 'brief-2', 'schema_version', 's1') $$;
+create function pg_temp.status_of(p_version int) returns text language sql as $$
+  select status || ': ' || coalesce(stale_reason, '-') from public.grant_strategy_briefs where opportunity_id = pg_temp.opp() and version = p_version $$;
+select pg_temp.building(3);
+update grant_program_details set funds_limited = false, funds_quote = null where opportunity_id = pg_temp.opp(); -- unticked while it was built
+select lives_ok(format($$select grant_brief_save(%s, %L)$$, (select id from grant_strategy_briefs where opportunity_id = pg_temp.opp() and version = 3), pg_temp.save_p(true)),
+  'M-2: a build whose program stopped saying funds are limited while it ran is saved, not refused');
+select is(pg_temp.status_of(3), 'stale: What the program says about its funds changed while it was built.', 'and it is marked out of date at once');
+select pg_temp.building(4);
+update grant_program_details set funds_limited = true, funds_quote = 'Grants are awarded until funds are exhausted.' where opportunity_id = pg_temp.opp();
+select lives_ok(format($$select grant_brief_save(%s, %L)$$, (select id from grant_strategy_briefs where opportunity_id = pg_temp.opp() and version = 4), pg_temp.save_p(false)),
+  'M-2: a build that read the program before funds were limited is saved');
+select is(pg_temp.status_of(4), 'stale: What the program says about its funds changed while it was built.',
+  'and it is marked out of date, so its missing funds risk is never reused');
+-- fix round 1 (M-3): the details' funder changes (a re-verification names another funder): the grant's built briefs were read under the old one
+insert into grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version, status, inputs_hash, built_at, recommendation_cap, requested_by)
+  select client_id, workspace_id, application_id, opportunity_id, 5, 'ready', repeat('f', 64), now(), 'investigate', requested_by from grant_strategy_briefs where id = pg_temp.brief();
+update grant_program_details set funder_id = null where opportunity_id = pg_temp.opp();
+select is(pg_temp.status_of(5), 'stale: The program''s funder changed since it was built.', 'M-3: a change of the details'' funder stales the grant''s built briefs');
+update grant_program_details set funder_id = pg_temp.state_funder() where opportunity_id = pg_temp.opp();
+
 -- ---------------------------------------------------------------- the daily reminders (grants-programs-daily)
 
+select set_config('request.jwt.claims', '', true); -- as pg_cron runs it: nobody is acting
 update grant_opportunities set review_state = 'approved', recheck_due = now() + interval '1 day' where id = pg_temp.opp();
 update grant_program_candidates set created_at = now() - interval '10 days' where title = 'Late lead';
 select is(private.grant_programs_daily(), 2, 'one program due tomorrow and one lead waiting more than 5 business days');
@@ -283,11 +334,16 @@ select is(pg_temp.told('22222222-2222-2222-2222-222222222222', 'grant_program:re
         || '. Open it, compare the page with what we recorded, and verify it again.'], 'the admin is told once which program to check, and by when');
 select is(array[cardinality(pg_temp.told('22222222-2222-2222-2222-222222222222', 'grant_program:candidate_waiting:' || pg_temp.cand('Late lead') || ':%')),
                 cardinality(pg_temp.told('22222222-2222-2222-2222-222222222222', 'grant_program:candidate_waiting:' || pg_temp.cand('Fresh lead') || ':%')),
-                cardinality(pg_temp.told('55555555-5555-5555-5555-555555555555', 'grant_program:%'))], array[1, 0, 0],
-  'a lead older than 5 business days is named; one added today is not, and staff are not told (owners and admins are)');
+                cardinality(pg_temp.told('55555555-5555-5555-5555-555555555555', 'grant_program:candidate_waiting:%')),
+                cardinality(pg_temp.told('55555555-5555-5555-5555-555555555555', 'grant_program:recheck:%'))], array[1, 0, 0, 1],
+  'a lead older than 5 business days is named to owners and admins, one added today is not; the program''s author is told of its re-check too (fix round 1, M-5)');
 select is(private.grant_programs_daily(), 0, 'a second run the same day tells nobody');
 select is((select array[count(*), max(repeats)]::int[] from notifications where engine_key like 'grant_program:recheck:%' or engine_key like 'grant_program:candidate_waiting:%'),
-  array[4, 1], 'and no notice is repeated or marked unread (each of the owner''s and the admin''s two still counts once)');
+  array[5, 1], 'and no notice is repeated or marked unread (the owner''s and the admin''s two and the author''s one each count once)');
+-- fix round 1 (M-5): one re-check reminder per program a day across both jobs: the Phase 2 staff-grant job leaves a program to this one
+update grant_opportunities set recheck_due = now() - interval '1 hour' where id = pg_temp.opp();
+select is(private.grant_staff_recheck_notices(), 0, 'M-5: the staff-grant re-check job tells nobody of a program past its re-check');
+select is((select count(*)::int from notifications where engine_key like 'grant_review:recheck:%'), 0, 'so its author gets this job''s one reminder only');
 select is((select schedule from cron.job where jobname = 'grants-programs-daily'), '30 6 * * *', 'the reminders run daily at 06:30 UTC');
 
 -- ---------------------------------------------------------------- re-check windows (spec §12.3)
@@ -358,9 +414,11 @@ reset role;
 
 select is(array(select private.grant_knowledge_state_local_host(h) from unnest(array['www.energy.ca.gov', 'business.ca.gov', 'ca.gov', 'boston.gov',
     'www.state.nj.us', 'ci.berkeley.ca.us', 'epa.gov', 'www.nsf.gov', 'grants.nih.gov', 'www.army.mil', 'www.fs.fed.us', 'example.org', 'example.us',
-    'nsf.gov.example.org']) h),
-  array[true, true, true, true, true, true, true, false, false, false, false, false, false, false],
-  'a state, county or city host: a .gov host the federal list does not name, or the .us locality namespace (stateLocalHost''s cases)');
+    'nsf.gov.example.org', 'www.sbir.gov', 'essentials.neh.gov', 'id.doe.gov', 'neup.inl.gov', 'health.gov']) h),
+  array[true, true, true, true, true, true, true, false, false, false, false, false, false, false, false, false, false, true, true],
+  'a state, county or city host: a .gov host the federal list does not name, or the .us locality namespace (stateLocalHost''s cases); fix round 1 (M-1): the federal list now names sbir.gov, neh.gov and doe.gov');
+select is(array(select private.grant_knowledge_federal_host(h) from unnest(array['www.sbir.gov', 'essentials.neh.gov', 'id.doe.gov', 'neup.inl.gov', 'epa.gov']) h),
+  array[true, true, true, false, false], 'M-1: the federal bodies the repo names are federal; a contractor-run lab and an unlisted host are not');
 set local role authenticated;
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select public.grant_knowledge_item_add(jsonb_build_object('agency_id', pg_temp.agency('agency-a'), 'scope', 'global', 'doc_type', 'program_page',

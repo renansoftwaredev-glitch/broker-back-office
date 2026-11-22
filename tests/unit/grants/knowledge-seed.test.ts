@@ -37,8 +37,6 @@ const IDENTIFIERS = [
 ];
 // LIVE CHECK 14: research named these non-federal programs; they go through the candidate queue, never the seed
 const NON_FEDERAL = /cambridge|boynton|santa monica|nebraska|ohio|techcred|state sbir match/i;
-// federal bodies whose sites the licence list leaves out (they stay link only until a person records the licence check)
-const OTHER_FEDERAL = ["sbir.gov", "neh.gov"];
 
 // the migration's rows: the JSON list between the $seed$ markers
 function migrationRows(): unknown[] {
@@ -58,7 +56,8 @@ describe("KNOWLEDGE_SEED", () => {
     for (const s of KNOWLEDGE_SEED) {
       expect(s.source_url, s.citation).toMatch(/^https:\/\/[a-z0-9.-]+\//i);
       const h = host(s.source_url);
-      expect([...FEDERAL_DOMAINS, ...OTHER_FEDERAL].some((d) => h === d || h.endsWith(`.${d}`)), `${s.citation}: ${h}`).toBe(true);
+      // Task 43a fix round 1 (M-1): sbir.gov and neh.gov, once left out of the licence list, are on it now
+      expect(FEDERAL_DOMAINS.some((d) => h === d || h.endsWith(`.${d}`)), `${s.citation}: ${h}`).toBe(true);
     }
   });
 

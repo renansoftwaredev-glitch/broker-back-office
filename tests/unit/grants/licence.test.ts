@@ -95,14 +95,25 @@ describe("autoLicence", () => {
       ["www.energy.ca.gov", true], ["business.ca.gov", true], ["ca.gov", true], ["boston.gov", true], ["www.state.nj.us", true], ["ci.berkeley.ca.us", true],
       ["epa.gov", true], ["www.nsf.gov", false], ["grants.nih.gov", false], ["www.army.mil", false], ["www.fs.fed.us", false], ["example.org", false],
       ["example.us", false], ["nsf.gov.example.org", false],
+      // Task 43a fix round 1 (M-1): the federal bodies the repo names are federal now; a contractor-run lab's and an HHS office's sites are not
+      ["www.sbir.gov", false], ["essentials.neh.gov", false], ["id.doe.gov", false], ["neup.inl.gov", true], ["health.gov", true],
     ];
     for (const [host, expected] of hosts) expect(stateLocalHost(host), host).toBe(expected);
     expect(stateLocalHost("WWW.ENERGY.CA.GOV")).toBe(true);
     expect(stateLocalHost("ca.gov.")).toBe(false); // not a plain host name: the address check refuses it already
   });
 
+  // Task 43a fix round 1 (M-1, ruling T43a-d): only federal grant-making bodies the repo itself names are added: sbir.gov and neh.gov (the
+  // knowledge seed's own sources, SBA and the National Endowment for the Humanities) and doe.gov (the Department of Energy, on a recorded
+  // Grants.gov notice, id.doe.gov). epa.gov is named nowhere in the repo, so it stays off the list (link only until the list names it).
+  test("the federal bodies the repo names are public domain; epa.gov, which it does not name, is not", () => {
+    for (const host of ["www.sbir.gov", "essentials.neh.gov", "id.doe.gov"]) expect(autoLicence(host).licence_status, host).toBe("public_domain_us_gov");
+    for (const host of ["epa.gov", "neup.inl.gov", "health.gov"]) expect(autoLicence(host).licence_status, host).toBe("link_only");
+  });
+
   test("the migration's federal list is FEDERAL_DOMAINS", () => {
-    const sql = readFileSync("supabase/migrations/20261115000500_grants_knowledge.sql", "utf8");
+    // Task 43a fix round 1 (M-1): the list's newest SQL body
+    const sql = readFileSync("supabase/migrations/20261115004310_grants_programs_fix.sql", "utf8");
     const list = sql.match(/-- FEDERAL_DOMAINS\r?\n\s*array\[([^\]]+)\]/)?.[1];
     expect(list?.split(",").map((d) => d.trim().replace(/^'|'$/g, ""))).toEqual([...FEDERAL_DOMAINS]);
   });

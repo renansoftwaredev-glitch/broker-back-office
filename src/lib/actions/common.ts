@@ -458,6 +458,10 @@ export const CODE_MESSAGES: Record<string, string> = {
   GR052: "This permission cannot be recorded. Choose the client's signed permission form from this customer's documents, and confirm the client received this as the applicant.",
   // Phase 3 Task 42a (Gate 3C I-6): grant_profile_item_add, for a statement naming one of the agency's customers that its checked quote does not
   GR053: "Write only what the funder's document says. This statement names one of your customers.",
+  // Phase 3 Task 43a fix round 1 (M-4): grant_program_verify, for a program's quote over 30 words (Open's own evidence keeps GR039)
+  GR054: "A quote from a program's page can be at most 30 words. Paste only the sentence that says it.",
+  // Phase 3 Task 43a fix round 1 (M-8): the program writers, for a staff note naming one of the agency's customers
+  GR055: "A note on a program is read by everyone in your agency. Leave out the customer's name.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

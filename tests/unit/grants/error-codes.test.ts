@@ -58,6 +58,8 @@ test("Phase 3's codes say exactly what the Phase 3 global constraints say", () =
     GR051: "This grant's funder research is test data. Build briefs from live research only.", // Task 29 fix round 1 (T29-a, M-3)
     GR052: "This permission cannot be recorded. Choose the client's signed permission form from this customer's documents, and confirm the client received this as the applicant.", // Task 39 (T39-a)
     GR053: "Write only what the funder's document says. This statement names one of your customers.", // Task 42a (Gate 3C I-6)
+    GR054: "A quote from a program's page can be at most 30 words. Paste only the sentence that says it.", // Task 43a fix round 1 (M-4)
+    GR055: "A note on a program is read by everyone in your agency. Leave out the customer's name.", // Task 43a fix round 1 (M-8)
   };
   for (const [code, text] of Object.entries(words)) expect(CODE_MESSAGES[code], code).toBe(text);
   expect(raised).toContain("GR048"); // T15-h: the AI-rule writers raise it for a link-only document
@@ -66,4 +68,6 @@ test("Phase 3's codes say exactly what the Phase 3 global constraints say", () =
   expect(raised).toContain("GR051"); // T29-a M-3: grant_brief_request, for a live grant whose approved research is test data
   expect(raised).toContain("GR052"); // T39-a: grant_consent_record, for every input it refuses
   expect(raised).toContain("GR053"); // Task 42a: grant_profile_item_add, for a statement naming one of the agency's customers
+  expect(raised).toContain("GR054"); // Task 43a fix round 1 (M-4): a program's quote over 30 words, but Open's evidence (GR039)
+  expect(raised).toContain("GR055"); // Task 43a fix round 1 (M-8): a staff note on a program naming one of the agency's customers
 });

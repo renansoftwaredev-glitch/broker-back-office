@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
 import { NV_REASONS } from "@/lib/grants/eligibility";
-import { FACT_CATALOGUE } from "@/lib/grants/facts";
+import { FACT_CATALOGUE, STATES } from "@/lib/grants/facts";
 import { bannedWords, BRIEF_SECTIONS, CLAIM_TYPES, CODE_REF_KINDS, REF_KINDS } from "@/lib/grants/research/claims";
 import { SHOWN_BY_FACT } from "@/lib/grants/strategy-state";
 
@@ -20,6 +20,14 @@ const listsAfter = (name: string, source = sql) =>
     (m[1] ?? "").split(",").map((v) => v.trim().replace(/^'|'$/g, "")));
 
 describe("the brief tables' closed lists equal the TypeScript ones", () => {
+  // Task 43a fix round 1 (M-7): a lead's jurisdiction and the agency's coverage_states take only the STATES list (facts.ts), in both checks
+  it("the states a lead and the covered states take (20261115004310)", () => {
+    const fix43 = readFileSync("supabase/migrations/20261115004310_grants_programs_fix.sql", "utf8");
+    const lists = [...fix43.matchAll(/-- STATES \(facts\.ts\)\r?\n[^\n]*?(?: in \(|array\[)([^)\]]*)/g)]
+      .map((m) => (m[1] ?? "").split(",").map((v) => v.trim().replace(/^'|'$/g, "")));
+    expect(lists).toEqual([[...STATES], [...STATES]]);
+  });
+
   // Task 43a (ruling G3C-c): grant_brief_claim_refs.kind gains program, which code's own claims alone cite
   it("the reference kinds code may cite (20261115004300)", () => {
     const programs = readFileSync("supabase/migrations/20261115004300_grants_programs.sql", "utf8");
