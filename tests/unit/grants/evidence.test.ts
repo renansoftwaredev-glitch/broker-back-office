@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import type { FactRecord } from "@/lib/grants/data";
-import { DISPOSED_QUOTE, evidenceFilter, evidenceGone, evidenceGroups, factViews, filterGroups, usableFacts } from "@/lib/grants/evidence";
+import { citableFacts, DISPOSED_QUOTE, evidenceFilter, evidenceGone, evidenceGroups, factViews, filterGroups, usableFacts } from "@/lib/grants/evidence";
 
 const S1 = "44444444-4444-4444-4444-444444444444";
 const fact = (over: Partial<FactRecord> & Pick<FactRecord, "id">): FactRecord => ({
@@ -139,6 +139,20 @@ test("usableFacts: confirmed and unexpired facts whose evidence is there; a conf
   expect(usable.map((f) => f.id)).toEqual([1, 7, 9]);
   expect(gone.map((f) => f.id)).toEqual([6]);
   expect(usable[0]).toBe(list[0]); // the rows given, not copies
+});
+
+// Task 42d fix round 1 (I-4, ruling T42b-b): what a verified fact may cite, for the brief (briefFacts) and the Strategy page's "Add a statement"
+// options alike, as grant_claim_valid holds it: a usable fact that is its key's newest (knownFacts), and a staff judgement (no key)
+test("citableFacts: a key's newest usable fact only, never an older value or one a newer fact that lost its document displaced", () => {
+  const confirmed = { state: "confirmed" as const, confirmed_by: S1, confirmed_at: "2026-11-14T16:00:00Z", confirm_note: "seen" };
+  const list = [
+    fact({ id: 1, ...confirmed, field_key: "employees", value: { count: 12, basis: "employees" }, claim: "12 employees", created_at: "2026-11-01T00:00:00Z" }),
+    fact({ id: 2, ...confirmed, field_key: "employees", value: { count: 15, basis: "employees" }, claim: "15 employees", created_at: "2026-11-05T00:00:00Z" }),
+    fact({ id: 3, ...confirmed, created_at: "2026-11-01T00:00:00Z" }), // state TX, older
+    fact({ id: 4, ...confirmed, value: "OK", claim: "State: OK", source: "document", document_id: 70, location: "page 3", quote: DISPOSED_QUOTE, created_at: "2026-11-05T00:00:00Z" }),
+    fact({ id: 5, ...confirmed, field_key: null, value: { outcome: "met" }, claim: "A staff judgement" }),
+  ];
+  expect(citableFacts(list, "2026-11-14").map((f) => f.id)).toEqual([2, 5]);
 });
 
 test("usableFacts: a confirmed fact replaced by an edit is not usable, and its edit is (task-31-carries.md note 3)", () => {

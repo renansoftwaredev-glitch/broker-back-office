@@ -1,5 +1,6 @@
 // Phase 3 Task 37 fix round 1 (task-37-review.md I-2, I-3, M-6, M-7; rulings T37-b, T37-c): the Strategy page's state, pure, and the one
 // definition of an open missing item, which the guide's count, the "Missing items" list and the "Still open" list all read.
+import { STAFF_LOOKED_UP } from "./facts";
 import { RECOMMENDATION_WORDS } from "./guide/words";
 
 export type Recommendation = keyof typeof RECOMMENDATION_WORDS;
@@ -18,6 +19,15 @@ export function currentBriefs<T extends { version: number; status: string }>(bri
 /** Gate 3C I-1: a missing-evidence claim code marks `agency` (a stale source, the AI rule not recorded, low Research Confidence, a person's
  *  check of a rule) is the agency's own work, never a missing item the client is asked for. */
 export const forClient = (c: { needs: string }) => c.needs !== "agency";
+
+/** Gate 3C I-1 and ruling G3C-g: where the agency does its own work (needs agency): a fact staff look up and confirm (STAFF_LOOKED_UP) on the
+ *  customer's Evidence page; a rule's check (the missing-evidence section) on the application; a risk of the research on Funder research. */
+export function agencyFixOf(claim: { needs: string; section: string; neededFactKey: string | null },
+  hrefs: { applicationHref: string; researchHref: string; evidenceHref: string }): { href: string; label: string } | null {
+  if (claim.needs !== "agency") return null;
+  if (claim.neededFactKey !== null && (STAFF_LOOKED_UP as readonly string[]).includes(claim.neededFactKey)) return { href: hrefs.evidenceHref, label: "Open Evidence" };
+  return claim.section === "missing_evidence" ? { href: hrefs.applicationHref, label: "Open the application" } : { href: hrefs.researchHref, label: "Open Funder research" };
+}
 
 type HeldDocument = { kind: string; text_status: string; valid_until: string | null; stored: boolean };
 /** A workspace document of `kind` in hand on `today` ("YYYY-MM-DD"): stored (never one disposed of, spec §18.3), read, and on or before its last

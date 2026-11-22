@@ -26,10 +26,10 @@ import { type ComparableCandidate, selectComparables } from "../awards/comparabl
 import type { RecipientClass } from "../awards/normalized";
 import { type ComputedPattern, formatDollars, PATTERN_MIN_AWARDS, type PatternNumbers, patternNumbers, patternsOf } from "../awards/patterns";
 import type { FactRecord } from "../data";
-import { evidenceGone, knownFacts, usableFacts } from "../evidence";
+import { citableFacts, evidenceGone, knownFacts, usableFacts } from "../evidence";
 import { GRANT_DOC_KINDS } from "../documents";
 import { datesIn, holdsId } from "../extract/quote-check";
-import { type EntityType, FACT_CATALOGUE, type FactKey } from "../facts";
+import { type EntityType, FACT_CATALOGUE, type FactKey, STAFF_LOOKED_UP } from "../facts";
 import type { Citation, FindingView, ProfileItemView, RequirementView } from "../handoff/types";
 import { type Admin, JobError } from "../jobs/queue";
 import { isStale, licenceAllows } from "../knowledge/licence";
@@ -308,14 +308,13 @@ export async function gatherBriefInputs(admin: Admin, applicationId: number): Pr
  */
 export function briefFacts(rows: readonly FactRecord[], used: ReadonlySet<number>, today: string): Pick<BriefInputs, "facts" | "unconfirmed" | "evidenceGone"> {
   const replaced = new Set(rows.map((f) => f.supersedes_id));
-  const { usable, evidenceGone: gone } = usableFacts(rows, today);
-  const known = knownFacts(rows, today);
+  const { evidenceGone: gone } = usableFacts(rows, today);
   const pending = rows.filter((f) => f.state === "unconfirmed" && !replaced.has(f.id));
   const order = Object.keys(FACT_CATALOGUE);
   const rank = (f: FactRecord) => (used.has(f.id) ? 0 : 1) * (order.length + 1) + (f.field_key === null ? order.length : order.indexOf(f.field_key));
   // T23-e: a staff judgement (no key) counts only when a finding used it
   const relevant = (list: FactRecord[]) => list.filter((f) => f.field_key !== null || used.has(f.id)).sort((a, b) => rank(a) - rank(b) || a.id - b.id);
-  const facts = relevant(usable.filter((f) => f.field_key === null || known.get(f.field_key as FactKey)?.factId === f.id)).slice(0, BRIEF_FACTS_MAX);
+  const facts = relevant(citableFacts(rows, today)).slice(0, BRIEF_FACTS_MAX);
   const unconfirmed = relevant(pending).slice(0, BRIEF_FACTS_MAX - facts.length);
   return { facts, unconfirmed, evidenceGone: relevant(gone).slice(0, BRIEF_FACTS_MAX - facts.length - unconfirmed.length) };
 }
@@ -425,9 +424,12 @@ export function codeClaims(i: BriefInputs): CodeClaim[] {
     const key = i.unconfirmed.find((u) => u.id === f.factId)?.field_key ?? keyOfLabel(f.missing);
     const keyed = key !== null && !usableKeys.has(key);
     const need = keyed ? needed(key, "") : { needed_other: f.missing ? say(f.missing, CHECK, NEEDED_OTHER_MAX) : CHECK };
+    // the fact the gap is about: the one it names, or (another NAICS code, a date not yet in effect) the one on file it was read from
+    const about = key ?? i.facts.find((x) => x.id === f.factId)?.field_key ?? null;
     // Gate 3C I-1: a rule with nothing named for the client to give (a person's check of it) is the agency's work, as AGENCY_KINDS are;
-    // Task 42d: and so is one whose cause is the rule's or the record's (CAUSE_OWNER)
-    const agency = AGENCY_KINDS.has(f.kind) || (!keyed && !f.missing) || (f.cause != null && CAUSE_OWNER[f.cause] === "agency");
+    // Task 42d: and so is one whose cause is the rule's or the record's (CAUSE_OWNER), or a fact staff look up (STAFF_LOOKED_UP, fix round 1 I-2)
+    const agency = AGENCY_KINDS.has(f.kind) || (!keyed && !f.missing) || (f.cause != null && CAUSE_OWNER[f.cause] === "agency")
+      || (about !== null && (STAFF_LOOKED_UP as readonly string[]).includes(about));
     out.push(codeClaim(`code.missing.finding.f${f.id}`, "missing_evidence", "missing_evidence", findingWords(f, `To decide this rule: ${f.text}`), [["finding", f.id]],
       { ...need, ...(agency ? AGENCY : {}) }));
   }
@@ -453,8 +455,9 @@ export function codeClaims(i: BriefInputs): CodeClaim[] {
   }
   for (const f of i.unconfirmed) {
     if (!isFactKey(f.field_key)) continue;
+    // ruling G3C-g: a fact staff look up (STAFF_LOOKED_UP) is theirs to confirm too, never the client's
     out.push(codeClaim(`code.risks.unconfirmed.f${f.id}`, "risks", "missing_evidence", `${labelOf(f.field_key)} is on file but not confirmed. Confirm it against a document before relying on it.`,
-      [["fact", f.id]], { needed_fact_key: f.field_key }));
+      [["fact", f.id]], { needed_fact_key: f.field_key, ...((STAFF_LOOKED_UP as readonly string[]).includes(f.field_key) ? AGENCY : {}) }));
   }
   for (const s of i.risks.stale) {
     const section = i.sections.find((x) => x.versionId === s.versionId);

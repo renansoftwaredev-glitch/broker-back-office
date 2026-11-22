@@ -48,6 +48,11 @@ export const CHECKING_WORDS = {
   source_changed: "Needs checking: its source document changed",
   licence_ended: "Needs checking: its source document's licence has ended",
 } as const;
+/** Task 42d fix round 1 (M-4): whether a rule that needs checking says its licence ended. A marked rule says why it was marked
+ *  (source_changed_reason: the daily run's "licence_ended", as its notice to the owners), so a term moved later never changes its story until
+ *  the rule is checked again; one not marked yet, its item's term. */
+export const saysLicenceEnded = (sourceChangedAt: string | null, reason: string | null, item: { licence_expires_on: string | null } | null, today: string) =>
+  sourceChangedAt !== null ? reason === "licence_ended" : licenceEnded(item, today);
 /** The words for rules that need checking: the licence ended only when it ended for every one of them. */
 export const checkingWords = (rules: readonly { licenceEnded: boolean }[]) =>
   rules.length > 0 && rules.every((r) => r.licenceEnded) ? CHECKING_WORDS.licence_ended : CHECKING_WORDS.source_changed;

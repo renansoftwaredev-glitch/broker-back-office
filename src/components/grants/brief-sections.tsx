@@ -72,7 +72,7 @@ function Comparables({ n, m, children }: { n: number; m: number; children: React
 // for this section." and the reason); how many statements the checks removed; the comparables under Award records; the recommendation the
 // brief proposes and the most it allows, with the line that it predicts nothing. `editable`: the brief is ready, so staff add a statement or
 // remove one with a note.
-export function BriefSections({ claims, sectionNotes, dropped, comparables, retrieved, proposed, cap, today, timeZone, researchHref, applicationHref, editable, briefId, options }: {
+export function BriefSections({ claims, sectionNotes, dropped, comparables, retrieved, proposed, cap, today, timeZone, researchHref, applicationHref, evidenceHref, editable, briefId, options }: {
   claims: readonly ClaimView[];
   sectionNotes: Readonly<Record<string, string>>;
   dropped: number;
@@ -85,6 +85,8 @@ export function BriefSections({ claims, sectionNotes, dropped, comparables, retr
   /** the grant's Funder research page, and the application's page: where the agency's own work is done (Gate 3C I-1) */
   researchHref: string;
   applicationHref: string;
+  /** the customer's Evidence page, where staff enter and confirm the facts they look up (ruling G3C-g) */
+  evidenceHref: string;
   editable: boolean;
   briefId: number;
   options: { items: readonly { id: number; text: string }[]; facts: readonly { id: number; text: string }[] };
@@ -92,7 +94,7 @@ export function BriefSections({ claims, sectionNotes, dropped, comparables, retr
   const statements = (key: BriefSectionKey) => claims.filter((c) => c.section === key);
   const rows = (list: readonly ClaimView[]) => (
     <ul className="flex flex-col">
-      {list.map((c) => <ClaimRow key={c.id} claim={c} today={today} timeZone={timeZone} researchHref={researchHref} applicationHref={applicationHref} removable={editable} />)}
+      {list.map((c) => <ClaimRow key={c.id} claim={c} today={today} timeZone={timeZone} researchHref={researchHref} applicationHref={applicationHref} evidenceHref={evidenceHref} removable={editable} />)}
     </ul>
   );
   const opt = (kind: RefKind, list: readonly { id: number; text: string }[]) => list.map((x) => ({ kind, id: x.id, text: x.text }));

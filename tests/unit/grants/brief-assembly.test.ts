@@ -6,6 +6,7 @@ import { AI_MODELS } from "@/lib/ai/step";
 import { formatDollars, patternSentence, type ComputedPattern, type PatternNumbers, type PatternValue } from "@/lib/grants/awards/patterns";
 import type { FactRecord } from "@/lib/grants/data";
 import { DISPOSED_QUOTE } from "@/lib/grants/evidence";
+import { STAFF_LOOKED_UP } from "@/lib/grants/facts";
 import type { Citation, ProfileItemView } from "@/lib/grants/handoff/types";
 import { NV_REASONS, type NvReason } from "@/lib/grants/eligibility";
 import {
@@ -306,6 +307,30 @@ describe("codeClaims: the agency's own work is no client missing item (Gate 3C I
     const claims = codeClaims(inputs({ findings: [who, size, before] }));
     expect(marked(claims).map((c) => c.key)).toEqual(["code.missing.finding.f27", "code.missing.finding.f28"]);
     expect(claims.find((c) => c.key === "code.missing.finding.f30")).toMatchObject({ needed_other: "Who may apply is not recorded" });
+  });
+
+  // Task 42d fix round 1 (I-2, ruling T42b-a): the SBA size standard is a fact staff look up and cite (facts.ts STAFF_LOOKED_UP), never one
+  // the client gives, so each of its gaps is the agency's: not on file, for another NAICS code, or not yet in effect (comparators.ts sbaNaics)
+  it("marks the SBA size standard's gaps the agency's, though the engine's cause is a missing fact", () => {
+    const std = fact({ id: 40, field_key: "size_standard", claim: "SBA size standard for NAICS 541511", value: { naics: "541511", basis: "employees", limit: 150,
+      effective_on: "2027-01-01", source_url: "https://www.sba.gov/size-standards" } });
+    const finding = (id: number, missing: string, factId: number | null) => ({ id, requirementId: 26, kind: "small_business_size", outcome: "unknown" as const,
+      text: "Needs the SBA size standard for this customer's NAICS code", factId, claim_type: "verified_fact" as const, missing, cause: "missing_facts" as NvReason | null });
+    const employees = { ...finding(44, "Employees", null), kind: "max_employees", text: "Needs at most 50 employees; not on file: Employees" };
+    const claims = codeClaims(inputs({ facts: [...inputs().facts, std], findings: [
+      finding(41, "SBA size standard", null), finding(42, "The SBA size standard for NAICS 541512", 40), finding(43, "The SBA size standard in effect today", 40), employees,
+    ] }));
+    expect(marked(claims).map((c) => c.key)).toEqual(["code.missing.finding.f41", "code.missing.finding.f42", "code.missing.finding.f43"]);
+    expect(claims.find((c) => c.key === "code.missing.finding.f44")).toMatchObject({ needed_fact_key: "employees" }); // the client's own
+    expect(STAFF_LOOKED_UP).toEqual(["size_standard"]);
+  });
+  // ruling G3C-g: staff also confirm the size standard they looked up, so one on file but not confirmed is the agency's work too
+  it("marks an unconfirmed SBA size standard the agency's to confirm, and any other unconfirmed fact the client's", () => {
+    const std = fact({ id: 45, field_key: "size_standard", claim: "SBA size standard for NAICS 541511", state: "unconfirmed", confirmed_at: null,
+      value: { naics: "541511", basis: "employees", limit: 150, effective_on: "2024-01-01", source_url: "https://www.sba.gov/size-standards" } });
+    const claims = codeClaims(inputs({ unconfirmed: [...inputs().unconfirmed, std] }));
+    expect(claims.find((c) => c.key === "code.risks.unconfirmed.f45")).toMatchObject({ needs: "agency", needed_fact_key: "size_standard" });
+    expect(claims.find((c) => c.key === "code.risks.unconfirmed.f3")).not.toHaveProperty("needs"); // annual revenue: the client's
   });
 
   it("never marks what only the client gives: a document disposed of, a fact not on file or not confirmed, a need named in words", () => {

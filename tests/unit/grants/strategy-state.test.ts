@@ -1,7 +1,7 @@
 // Phase 3 Task 37 fix round 1 (task-37-review.md I-2, I-3, M-6, M-7; rulings T37-b, T37-c): the Strategy page's state as one pure function, and
 // the one definition of an open missing item that the guide's count, the "Missing items" list and the "Still open" list all read.
 import { describe, expect, it } from "vitest";
-import { openGapIds, type StrategyInput, strategyState } from "@/lib/grants/strategy-state";
+import { agencyFixOf, openGapIds, type StrategyInput, strategyState } from "@/lib/grants/strategy-state";
 
 const TODAY = "2026-11-20";
 describe("openGapIds", () => {
@@ -55,6 +55,20 @@ describe("openGapIds", () => {
   it("leaves out the agency's own work, whatever it names", () => {
     const agency = [{ id: 7, neededFactKey: null, neededDocKind: null, needs: "agency" }, { id: 8, neededFactKey: "employees", neededDocKind: null, needs: "agency" }];
     expect(openGapIds([...gaps, ...agency], none)).toEqual([1, 2, 3, 4, 5]);
+  });
+});
+
+// Gate 3C I-1, ruling G3C-g: the agency's own work links to where it is done: a fact staff look up (the SBA size standard) on the customer's
+// Evidence page, where facts are entered and confirmed; a rule's check on the application; a risk of the research on Funder research
+describe("agencyFixOf", () => {
+  const hrefs = { applicationHref: "/a", researchHref: "/r", evidenceHref: "/e" };
+  const claim = (over: Partial<{ needs: string; section: string; neededFactKey: string | null }>) => ({ needs: "agency", section: "missing_evidence", neededFactKey: null, ...over });
+  it("opens Evidence for a staff-looked-up fact, the application for a rule's check, Funder research for a risk, and nothing for the client's", () => {
+    expect(agencyFixOf(claim({ section: "risks", neededFactKey: "size_standard" }), hrefs)).toEqual({ href: "/e", label: "Open Evidence" });
+    expect(agencyFixOf(claim({ neededFactKey: "size_standard" }), hrefs)).toEqual({ href: "/e", label: "Open Evidence" });
+    expect(agencyFixOf(claim({}), hrefs)).toEqual({ href: "/a", label: "Open the application" });
+    expect(agencyFixOf(claim({ section: "risks" }), hrefs)).toEqual({ href: "/r", label: "Open Funder research" });
+    expect(agencyFixOf(claim({ needs: "ask_client", neededFactKey: "size_standard" }), hrefs)).toBeNull();
   });
 });
 

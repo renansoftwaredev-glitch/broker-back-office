@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { mapDetail, mapSearchHit } from "@/lib/grants/connectors/grants-gov-legacy";
 import type { NormalizedOpportunity } from "@/lib/grants/connectors/normalized";
 import { mapListing } from "@/lib/grants/connectors/sam-listings";
-import { findingCauses } from "@/lib/grants/check-service";
+import { findingCauses, ruleComparisons } from "@/lib/grants/check-service";
 import {
   checkEligibility, type EligibilityInput, type EligibilityResult, type Judgement, NV_REASONS, type NvReason, type Requirement, type ReviewSummary,
 } from "@/lib/grants/eligibility";
@@ -125,19 +125,27 @@ describe("eligibility benchmark v1", () => {
     for (const { c, got } of rows) expect({ id: c.id, decision: got.decision, reasons: [...got.reasons].sort() }).toEqual({ id: c.id, ...c.expected, reasons: [...c.expected.reasons].sort() });
   });
 
-  // Task 42d (ruling T42b-a): the cause runCheck stores with each finding (findingCauses) is the engine's own: every unknown finding has one,
-  // a decided one none, and a NEEDS VERIFICATION check's hard findings give exactly its reasons (but rule_pending and facts_to_confirm, which a
-  // pending rule or a rule not met on an unconfirmed fact add with no unknown finding)
-  it("gives each unknown finding the engine's own cause, which add up to the reasons", () => {
+  // Task 42d (ruling T42b-a): the cause runCheck stores with each finding (findingCauses) is the engine's own. GUARD of the twin (ruling G3C-f):
+  // findingCauses and ruleComparisons (check-service.ts) copy decide.ts's context and note reasons, and this fails, on any benchmark case, when
+  // a rule finding is not the comparison its cause is read from (its outcome and words), when an unknown finding has no cause or a decided one
+  // has one, or when the causes do not add up to exactly the engine's reasons (with rule_pending for a pending rule and facts_to_confirm for a
+  // hard rule decided on a fact not yet confirmed, the two reasons decide.ts adds with no unknown finding)
+  it("gives each finding the engine's own cause, and the causes add up to exactly the engine's reasons", () => {
     for (const c of cases) {
       const input = inputOf(c);
       const got = checkEligibility(input);
       const causes = findingCauses(input, got.findings);
+      const rules = ruleComparisons(input);
+      for (const f of got.findings.filter((x) => x.requirement_id !== null)) {
+        const r = rules.get(f.requirement_id!);
+        expect({ outcome: r?.outcome, explanation: r?.explanation, missing: r?.missing, fact_id: r?.fact_id }, `${c.id}: rule ${f.requirement_id}`)
+          .toEqual({ outcome: f.outcome, explanation: f.explanation, missing: f.missing, fact_id: f.fact_id });
+      }
       expect(causes.map((x) => x === null), c.id).toEqual(got.findings.map((f) => f.outcome !== "unknown"));
-      if (got.decision !== "needs_verification") continue;
-      const hard = new Set(got.findings.flatMap((f, n) => (f.severity === "hard" && causes[n] ? [causes[n]] : [])));
-      expect([...hard].filter((r) => !got.reasons.includes(r)), c.id).toEqual([]);
-      expect(got.reasons.filter((r) => !hard.has(r) && r !== "rule_pending" && r !== "facts_to_confirm"), c.id).toEqual([]);
+      const expected = new Set<NvReason>(got.findings.flatMap((f, n) => (f.severity === "hard" && causes[n] ? [causes[n]] : [])));
+      if (input.requirements.some((r) => !r.approved)) expected.add("rule_pending");
+      if (got.findings.some((f) => f.severity === "hard" && f.outcome !== "unknown" && f.action?.includes("Confirm this fact"))) expected.add("facts_to_confirm");
+      expect([...got.reasons].sort(), c.id).toEqual(got.decision === "needs_verification" ? [...expected].sort() : []);
     }
   });
 });

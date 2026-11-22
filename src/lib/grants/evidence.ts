@@ -165,3 +165,11 @@ export function knownFacts<T extends FactRow & Pick<FactRecord, "document_id" | 
   const ids = new Set(usable.map((f) => f.id));
   return new Map([...buildProfile([...usable, ...gone], today)].filter(([, entry]) => ids.has(entry.factId)));
 }
+
+/** Task 42d fix round 1 (I-4, ruling T42b-b): the facts a verified fact may cite, as private.grant_claim_valid holds a staff one to them: the
+ *  usable facts that are their key's newest (knownFacts), and the staff judgements (no key). The brief (briefFacts) and the Strategy page's
+ *  "Add a statement" options both read it, so neither offers a value the database refuses. */
+export function citableFacts<T extends FactRow & Pick<FactRecord, "document_id" | "quote">>(facts: readonly T[], today: string): T[] {
+  const known = new Set([...knownFacts(facts, today).values()].map((e) => e.factId));
+  return usableFacts(facts, today).usable.filter((f) => f.field_key === null || known.has(f.id));
+}

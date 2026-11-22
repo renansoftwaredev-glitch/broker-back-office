@@ -3,7 +3,7 @@
 // source stopped holding it, its cited item's licence term ended, or the item cannot be read (it fails closed, as the gate).
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { CHECKING_WORDS, checkingWords, licenceEnded, ruleNeedsChecking } from "@/lib/grants/research/ai-rule";
+import { CHECKING_WORDS, checkingWords, licenceEnded, ruleNeedsChecking, saysLicenceEnded } from "@/lib/grants/research/ai-rule";
 
 const TODAY = "2026-11-20";
 const inTerm = { licence_expires_on: null };
@@ -33,6 +33,16 @@ it("says the licence ended when every rule needing checking has a cited item who
   const notice = readFileSync("supabase/migrations/20261115004225_grants_gate_fix_three_b.sql", "utf8").replaceAll("''", "'"); // SQL doubles the apostrophe
   expect(notice).toContain("An AI rule needs checking: its source document's licence has ended.");
   expect(`An AI rule ${CHECKING_WORDS.licence_ended.replace("Needs", "needs")}.`).toBe("An AI rule needs checking: its source document's licence has ended.");
+});
+// Task 42d fix round 1 (M-4): a marked rule's words follow the reason stored with its mark, so a licence moved later does not turn "its licence
+// has ended" (the owners' notice) into "its source document changed"; an unmarked rule's follow its item's term
+it("says why a rule needs checking from the reason stored with its mark, and from its item's term before it is marked", () => {
+  const extended = { licence_expires_on: "2099-01-01" };
+  expect(saysLicenceEnded("2026-11-19T06:00:00Z", "licence_ended", extended, TODAY)).toBe(true);
+  expect(saysLicenceEnded("2026-11-19T06:00:00Z", "source_changed", { licence_expires_on: "2026-11-19" }, TODAY)).toBe(false);
+  expect(saysLicenceEnded("2026-11-19T06:00:00Z", null, extended, TODAY)).toBe(false); // marked before a reason was stored
+  expect(saysLicenceEnded(null, null, { licence_expires_on: "2026-11-19" }, TODAY)).toBe(true); // ended by date, before the daily run marks it
+  expect(saysLicenceEnded(null, null, extended, TODAY)).toBe(false);
 });
 it("a strict rule never needs checking: it only limits", () => {
   expect(ruleNeedsChecking("prohibited", "2026-11-19T10:00:00Z", null, TODAY)).toBe(false);

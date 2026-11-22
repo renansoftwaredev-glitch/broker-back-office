@@ -3,13 +3,13 @@
 // Structured outputs take no "any" type, so a typed value comes back as JSON text and is checked against its key's schema afterwards
 // (quote-check.ts); the SBA size standard is never read from a document (staff look it up and cite it, spec §7.1).
 import { z } from "zod";
-import { ENTITY_TYPES, FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
+import { ENTITY_TYPES, FACT_CATALOGUE, type FactKey, STAFF_LOOKED_UP } from "@/lib/grants/facts";
 import type { PageText } from "./text";
 
 export const EXTRACT_MAX_FACTS = 60; // [A] spec §16; grant_facts_save_extracted holds the same cap
 
-type ExtractKey = Exclude<FactKey, "size_standard">;
-const EXTRACT_KEYS = Object.keys(FACT_CATALOGUE).filter((key) => key !== "size_standard") as [ExtractKey, ...ExtractKey[]];
+type ExtractKey = Exclude<FactKey, (typeof STAFF_LOOKED_UP)[number]>;
+const EXTRACT_KEYS = Object.keys(FACT_CATALOGUE).filter((key) => !(STAFF_LOOKED_UP as readonly string[]).includes(key)) as [ExtractKey, ...ExtractKey[]];
 
 export const factsAnswerSchema = z.strictObject({
   facts: z

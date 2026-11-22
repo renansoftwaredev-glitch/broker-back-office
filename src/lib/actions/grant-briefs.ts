@@ -25,6 +25,15 @@ const NOTHING_TO_REBUILD = "This brief waits for its decision. It is built again
 // Task 42d (task-42c-review.md Minor 7): the page offers Research this funder only for research not started or stuck building, so the words
 // name no button: the page read again shows what to do next
 const RESEARCH_UNREAD = "We could not check the grant's research. Open this page again to see what to do next.";
+// Task 42d fix round 1 (M-3): grant_brief_claim_add's 23514 names its reason (private.grant_claim_valid's code) in its text; the reasons Task 42d
+// added are said plainly on the field to change, every other one in the general words
+const LABEL_FAULT = "What it rests on does not fit this label. A verified fact rests on a confirmed fact; an official requirement on the funder's statement; an analysis on another statement.";
+const FAULT_WORDS: Readonly<Record<string, { field: "needed_other" | "refs"; words: string }>> = {
+  fact_already_usable: { field: "needed_other", words: "The customer already gave this: it is a confirmed fact. Cite the fact instead of asking for it." },
+  document_already_held: { field: "needed_other", words: "This document is already in hand, so it is not missing. Say what is still missing instead." },
+  fact_not_usable: { field: "refs", words: "This fact is not the customer's current confirmed value. Tick the newest confirmed fact instead." },
+};
+const faultOf = (message: string | undefined) => FAULT_WORDS[/\(([a-z_]+)\)\.?$/.exec(message ?? "")?.[1] ?? ""] ?? { field: "refs" as const, words: LABEL_FAULT };
 // GR031 from a staff claim (fix round 1, T37-a): the claim may cite a fact, a finding or another statement, so the words name no document
 const NOT_IN_SOURCES = "This number is not in the sources you cited. Write each number as a cited source writes it.";
 
@@ -131,7 +140,10 @@ export async function addClaim(input: z.input<typeof claimSchema>): Promise<Acti
     });
     if (error?.code === "GR044") throw invalid({ text: CODE_MESSAGES.GR044! });
     if (error?.code === "GR031") throw invalid({ text: NOT_IN_SOURCES });
-    if (error?.code === "23514") throw invalid({ refs: "What it rests on does not fit this label. A verified fact rests on a confirmed fact; an official requirement on the funder's statement; an analysis on another statement." });
+    if (error?.code === "23514") {
+      const { field, words } = faultOf(error.message);
+      throw invalid({ [field]: words });
+    }
     if (error?.code === "22023") throw fail("Statements are added to a ready brief, before it is approved.");
     if (error) throw dbFailure(error, "add the statement"); // CR020 in its own words
     refresh();

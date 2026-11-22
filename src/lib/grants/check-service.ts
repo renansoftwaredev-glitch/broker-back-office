@@ -13,8 +13,8 @@ import type { Json } from "@/lib/database.types";
 import { localDate } from "@/lib/time";
 import { emailsById } from "@/lib/team/users";
 import {
-  checkEligibility, compare, type CompareContext, eligibilityTooLong, type EligibilityInput, type EligibilityResult, ENGINE_VERSION, type Finding, type Judgement,
-  type NvReason, type Requirement, type ReviewSummary,
+  checkEligibility, compare, type CompareContext, type Comparison, eligibilityTooLong, type EligibilityInput, type EligibilityResult, ENGINE_VERSION, type Finding,
+  type Judgement, type NvReason, type Requirement, type ReviewSummary,
 } from "./eligibility";
 import type { FactKey } from "./facts";
 import { type Admin, JobError } from "./jobs/queue";
@@ -122,25 +122,35 @@ export function evaluate(record: EngineRecord, rules: readonly RequirementRow[],
   return { review, statusInput, status, input, result: checkEligibility(input) };
 }
 
-/**
- * Task 42d (ruling T42b-a): the engine's cause of each finding's unknown outcome (its NvReason), null for a decided one, in the findings'
- * order. A rule's is the one its comparator gives (the engine's own compare, on the context checkEligibility builds); each of the check's
- * notes on the grant carries one reason (decide.ts): the rules not reviewed (a review note with no missing words) or documents not read (one
- * with them), the text not turned into rules, the record not verified, and who may apply not recorded (words) or built from no codes (none).
- * The engine is not changed; the benchmark test holds these causes to its reasons.
- */
-export function findingCauses(input: EligibilityInput, findings: readonly Finding[]): (NvReason | null)[] {
+// TWIN of the engine (ruling G3C-f): ruleComparisons and findingCauses copy checkEligibility's compare context (decide.ts:21-25, :81) and the
+// reason each of its notes adds (decide.ts:31-78), because the engine is never changed in Phase 3. The guard is the benchmark sweep in
+// tests/unit/grants/benchmark.test.ts ("gives each finding the engine's own cause..."): it fails when a rule finding's words differ from
+// ruleComparisons' or when the causes stop adding up to exactly the engine's reasons, on every benchmark case. When a later phase may change
+// the engine, export these rules from decide.ts and delete this copy (carried to the final review and the merge notes).
+
+/** Each rule's comparison as checkEligibility makes it (the engine's own compare on its context), by requirement id. */
+export function ruleComparisons(input: EligibilityInput): Map<number, Comparison> {
   const requirements = [...input.requirements].sort((a, b) => a.id - b.id);
   const ctx: CompareContext = {
     profile: input.profile, today: input.today.slice(0, 10), requirements, recordCodes: input.record.applicant_codes, judgements: input.judgements,
     // as checkEligibility reads it: a review of this version that resolved the text, never a cut copy
     textResolved: input.review !== null && input.review.hashMatches && input.review.textResolved && !eligibilityTooLong(input.record.eligibility_text),
   };
+  return new Map(requirements.map((r) => [r.id, compare(r, ctx)]));
+}
+
+/**
+ * Task 42d (ruling T42b-a): the engine's cause of each finding's unknown outcome (its NvReason), null for a decided one, in the findings'
+ * order. A rule's is the one its comparison gives (ruleComparisons); each of the check's notes on the grant carries one reason (decide.ts): the
+ * rules not reviewed (a review note with no missing words) or documents not read (one with them), the text not turned into rules, the record
+ * not verified, and who may apply not recorded (words) or built from no codes (none). A twin of the engine: see above.
+ */
+export function findingCauses(input: EligibilityInput, findings: readonly Finding[]): (NvReason | null)[] {
+  const rules = ruleComparisons(input);
   return findings.map((f) => {
     if (f.outcome !== "unknown") return null;
     if (f.requirement_id !== null) {
-      const rule = requirements.find((r) => r.id === f.requirement_id);
-      const c = rule ? compare(rule, ctx) : null;
+      const c = rules.get(f.requirement_id);
       return c?.outcome === "unknown" ? c.cause : null;
     }
     if (f.kind === "review") return f.missing === null ? "not_reviewed" : "missing_documents";

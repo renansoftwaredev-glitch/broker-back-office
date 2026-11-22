@@ -430,6 +430,31 @@ test.describe.serial("grant funder research", () => {
     await ownerContext.close();
   });
 
+  // Task 42d fix round 1 (M-4): a rule the daily run marked because its source's licence ended keeps that story after the term is moved later,
+  // as the owners were told ("An AI rule needs checking: its source document's licence has ended."); it never reads as a changed document
+  test("a rule marked because its licence ended still says so after the term is moved later", async ({ page }) => {
+    const item = `(select id from public.grant_knowledge_items where source_url = '${PREFIX}/ai-notice.pdf')`;
+    // the term moved later first, then the rule as the daily run left it: marked, with its reason (the run had stopped storing the text)
+    superuser(`update public.grant_knowledge_items set licence_expires_on = current_date + 365 where id = ${item}`);
+    superuser(`insert into public.grant_ai_use_rules (opportunity_id, owner_agency_id, rule, section_id, quote, source_url, item_id, recorded_by, approved_by, approved_at,
+                                                    source_changed_at, source_changed_reason)
+      select ${grantId}, c.agency_id, 'allowed', s.id, 'Applications that are substantially written by generative AI tools will not be accepted', '${PREFIX}/ai-notice.pdf',
+             s.item_id, u.id, u.id, now(), now(), 'licence_ended'
+      from public.clients c, public.grant_knowledge_sections s, auth.users u where c.id = ${clientId} and s.item_id = ${item} and u.email = '${ownerEmail}' limit 1`);
+    try {
+      await loginWithMfa(page, owner);
+      await open(page, research(grantId));
+      const rule = page.getByRole("region", { name: "Rule on AI-written text" }).getByRole("list", { name: "In force" }).getByRole("listitem")
+        .filter({ hasText: "Recorded as Allowed" });
+      await expect(rule).toContainText("Recorded as Allowed. Needs checking: its source document's licence has ended");
+      await expect(rule).not.toContainText("its source document changed");
+      await axe(page);
+    } finally {
+      superuser(`delete from public.grant_ai_use_rules where opportunity_id = ${grantId} and rule = 'allowed'`);
+      superuser(`update public.grant_knowledge_items set licence_expires_on = null where id = ${item}`);
+    }
+  });
+
   test("the platform owner records and approves the funder's own AI rule on Sources, and it binds the grant", async ({ page }) => {
     superuser(`update private.platform_settings set own_agency_id = (select agency_id from clients where id = ${clientId})`);
     await loginWithMfa(page, owner);

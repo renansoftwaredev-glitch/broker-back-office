@@ -11,7 +11,7 @@ vi.mock("@/lib/supabase/server", async () => {
 vi.mock("next/cache", () => ({ refresh: () => void refreshed.n++ }));
 vi.mock("@/lib/actions/grant-research", () => ({ startFunderResearch: vi.fn(async () => ({ ok: true, data: { documents: true, listings: 0, awardsBlocked: false, incomplete: false, limitReached: false } })) }));
 
-import { startStrategy } from "@/lib/actions/grant-briefs";
+import { addClaim, startStrategy } from "@/lib/actions/grant-briefs";
 import { startFunderResearch } from "@/lib/actions/grant-research";
 import { failure, fake } from "./fake-supabase";
 
@@ -48,6 +48,21 @@ test("startStrategy: a failed read after the move still reads the page again and
   fake.fail("grant_funder_profiles.select", failure("57014")); // the read of research still building
   expect(await startStrategy({ application_id: 5 })).toMatchObject({ ok: true, data: { research: { ok: false } } });
   expect(refreshed.n).toBe(2);
+});
+
+// Task 42d fix round 1 (M-3): grant_brief_claim_add refuses a statement whose sources do not fit its label (23514) with the reason in its
+// words; the reasons Task 42d added are said plainly, with what to do instead, and every other reason in the general words
+test("addClaim: a statement asking for what is in hand, or resting on an older value, is refused in plain words on its own field", async () => {
+  fake.ok("grant_strategy_briefs.select", { id: 9, application_id: 5, status: "ready" });
+  const add = async (reason: string, claim_type: "missing_evidence" | "verified_fact" = "missing_evidence") => {
+    fake.fail("rpc.grant_brief_claim_add", failure("23514", `This statement's sources do not fit its label (${reason}).`));
+    return addClaim({ brief_id: 9, section: claim_type === "missing_evidence" ? "missing_evidence" : "strengths", claim_type, text: "Ask the customer for it.",
+      needed_other: claim_type === "missing_evidence" ? "Amount wanted" : null, refs: [{ kind: "requirement", id: 3 }] });
+  };
+  expect(await add("fact_already_usable")).toMatchObject({ ok: false, fieldErrors: { needed_other: "The customer already gave this: it is a confirmed fact. Cite the fact instead of asking for it." } });
+  expect(await add("document_already_held")).toMatchObject({ ok: false, fieldErrors: { needed_other: "This document is already in hand, so it is not missing. Say what is still missing instead." } });
+  expect(await add("fact_not_usable", "verified_fact")).toMatchObject({ ok: false, fieldErrors: { refs: "This fact is not the customer's current confirmed value. Tick the newest confirmed fact instead." } });
+  expect(await add("missing_cause")).toMatchObject({ ok: false, fieldErrors: { refs: expect.stringMatching(/^What it rests on does not fit this label\./) } });
 });
 
 test("startStrategy: a refused move moves nothing and reads nothing after it", async () => {

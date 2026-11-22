@@ -183,8 +183,9 @@ select is(array[pg_temp.missing('staff', '{"needed_doc_kind": "support_letter"}'
 
 -- ---------------------------------------------------------------- item 9: a verified fact cites the newest fact of its key
 
+-- Task 42d fix round 1 (M-1): a person's claim is held to the newest value here; a code or model claim at the save (grants_p3_gate_fix_seven)
 create function pg_temp.verified(p_fact text) returns text language sql as $$
-  select pg_temp.valid(jsonb_build_object('claim_type', 'verified_fact', 'origin', 'model', 'text', 'The customer has its staff.', 'needed_fact_key', null,
+  select pg_temp.valid(jsonb_build_object('claim_type', 'verified_fact', 'origin', 'staff', 'text', 'The customer has its staff.', 'needed_fact_key', null,
                                           'needed_doc_kind', null, 'needed_other', null),
                        jsonb_build_array(jsonb_build_object('kind', 'fact', 'fact_id', pg_temp.fact(p_fact)))) $$;
 select is(array[pg_temp.verified('The customer has 11 employees.'), pg_temp.verified('The customer has 12 employees.'), pg_temp.verified('Founded on June 15, 2009.')],
@@ -237,9 +238,9 @@ select throws_ok(format($$select grant_brief_save(%s, %L)$$, pg_temp.brief(2), p
 select lives_ok(format($$select grant_brief_save(%s, %L)$$, pg_temp.brief(2), pg_temp.save_p((select n from read_then), (select n from read_then))),
   'item 8: with the numbers the build read, the save keeps the paid work');
 select is((select b.status || ': ' || b.stale_reason from grant_strategy_briefs b where b.version = 2),
-  'stale: The award records linked to this grant changed while this brief was built.',
+  'stale: The award records linked to this grant changed while it was built.', -- fix round 1 (I-3): the reason the notice tells too
   'and the brief is out of date, so it is built again before it is approved');
-select is((select count(*)::int from notifications n where n.engine_key like 'grant_brief_awards:%'), 1, 'the workspace''s staff are told once');
+select is((select count(*)::int from notifications n where n.engine_key like 'grant_brief_stale_at_save:%'), 1, 'the workspace''s staff are told once');
 -- the worker's numbers carry no as_of (patterns.ts Answer drops it), so the same numbers without it are no change
 insert into grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version, status, inputs_hash, recommendation_cap)
   select a.client_id, a.workspace_id, a.id, a.opportunity_id, 3, 'building', repeat('f', 64), 'investigate' from grant_applications a;
