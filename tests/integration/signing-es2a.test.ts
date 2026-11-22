@@ -1,0 +1,255 @@
+// Task ES-2a, phase 1 end to end against the local Supabase and its Storage: the last signature stores a sealed copy (PAdES, the install's
+// one seal key, reused), the Verify lookup answers for that copy's fingerprint (and only title, status and signer count), the signer link's
+// posts are limited per link, a value too long for its box refuses the signing and records nothing, and the certificate prints the audit
+// trail's fingerprint (the chain head the signature continues), the how-to-check paragraph and a Unicode name. Email goes to a fake sender.
+import { createHash, createVerify, randomBytes, randomUUID, X509Certificate } from "node:crypto";
+import forge from "node-forge";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
+import { pdfText } from "./pdf-text";
+
+process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // FC7: this run's own KEK unless the environment has one
+
+const session = vi.hoisted(() => ({ client: null as unknown }));
+vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+const mail = vi.hoisted(() => ({ sent: [] as { to: string; subject: string; body: string }[] }));
+vi.mock("@/lib/connectors/email", () => ({
+  emailSenderFor: () => ({
+    send: async (m: { to: string; subject: string; body: string }) => {
+      mail.sent.push(m);
+      return { providerId: `fake-${mail.sent.length}` };
+    },
+  }),
+}));
+
+import { POST as consentRoute } from "@/app/(public)/s/[token]/consent/route";
+import { POST as fitRoute } from "@/app/(public)/s/[token]/fit/route";
+import { POST as signRoute } from "@/app/(public)/s/[token]/sign/route";
+import { POST as viewRoute } from "@/app/(public)/s/[token]/view/route";
+import { POST as verifyRoute } from "@/app/(public)/verify/check/route";
+import { sendForSignature } from "@/lib/actions/signing";
+import { appUrl } from "@/lib/app-url";
+import { readSealed } from "@/lib/signing/store";
+import { scopedDb } from "@/lib/sync/scoped-db";
+
+const admin = localAdmin();
+const stamp = randomUUID().slice(0, 8);
+let fx: Fixture;
+let clientId = 0;
+let owner: Member;
+let n = 0;
+
+const UNICODE = "Łukasz 山田";
+const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+const hex = (bytea: string | null) => bytea?.replace(/^\\x/, "") ?? null;
+const words = (text: string) => text.replace(/\s+/g, " ");
+const tokenOf = (body: string) => /\/s\/([A-Za-z0-9_-]{43})/.exec(body)?.[1] ?? "";
+const ctx = (token: string) => ({ params: Promise.resolve({ token }) });
+const post = (path: string, fields: Record<string, string>, { ip = "203.0.113.20", json = true } = {}) => {
+  const body = new URLSearchParams(fields).toString();
+  return new Request(`http://localhost:3100${path}`, {
+    method: "POST",
+    body,
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      "content-length": String(Buffer.byteLength(body)),
+      "user-agent": "Integration",
+      "x-forwarded-for": ip,
+      ...(json && { accept: "application/json" }),
+    },
+  });
+};
+const answer = async (r: Response) => ({ status: r.status, body: (await r.json()) as Record<string, unknown> });
+
+type Sent = { requestId: number; signerId: number; token: string; title: string };
+
+// a typed document for a new contact (first name, last name), sent by the owner, with fields if given
+async function send(name: string, first: string, last: string, fields?: unknown[]): Promise<Sent> {
+  n += 1;
+  const email = `es2a-${stamp}-${n}@example.com`;
+  const contactId = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: first, last_name: last, email }).select("id").single(), "make a contact").id;
+  session.client = owner.client;
+  const title = `${name} ${stamp}-${n}`;
+  const sent = await sendForSignature({
+    client_id: clientId, contact_id: contactId, opportunity_id: null, title, source: "text", body: "The terms.",
+    expires_in_days: 30, remind_every_days: 0, not_excluded: true, ...(fields && { fields: fields as never }),
+  });
+  if (!sent.ok) throw new Error(sent.error);
+  const signer = ok(await admin.from("signing_signers").select("id").eq("request_id", sent.data.request_id).single(), "read the signer");
+  return { requestId: sent.data.request_id, signerId: signer.id, token: tokenOf(mail.sent.findLast((m) => m.to === email)!.body), title };
+}
+const consent = async (s: Sent, ip?: string) => expect((await consentRoute(post(`/s/${s.token}/consent`, { consent: "on" }, { ip }), ctx(s.token))).status).toBe(200);
+const sign = (s: Sent, name: string, fields: Record<string, string> = {}, ip?: string) =>
+  signRoute(post(`/s/${s.token}/sign`, { method: "typed", name, ...fields }, { ip }), ctx(s.token)).then(answer);
+const requestOf = async (s: Sent) => ok(await admin.from("signing_requests").select("status, signed_document_id, signed_sha256").eq("id", s.requestId).single(), "read the request");
+const copyOf = async (s: Sent) => readSealed(scopedDb(admin, clientId), admin, (await requestOf(s)).signed_document_id!, null);
+const chain = async (s: Sent) =>
+  ok(await admin.from("signing_events").select("chain_seq, kind, signer_id, prev_sha256, sha256").eq("request_id", s.requestId).order("chain_seq"), "read the chain");
+
+// What a reader checks of the seal, from the file alone (tests/unit/signing/seal.test.ts's check): the byte range covers the file but the
+// signature, the CMS's message digest is that range's SHA-256, the signature verifies over the signed attributes with the certificate's key.
+function sealOf(file: Uint8Array) {
+  const text = Buffer.from(file).toString("latin1");
+  const range = /\/ByteRange\s*\[\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*\]/.exec(text)!.slice(1).map(Number) as [number, number, number, number];
+  const signedBytes = Buffer.concat([Buffer.from(file.subarray(range[0], range[0] + range[1])), Buffer.from(file.subarray(range[2], range[2] + range[3]))]);
+  const contents = text.slice(range[0] + range[1] + 1, range[2] - 1); // the CMS, then zeros padding the placeholder
+  const cms = forge.asn1.fromDer(forge.util.hexToBytes(contents), { parseAllBytes: false } as unknown as boolean); // by its DER length: the CMS may end in a zero byte of its own
+  const parts = (((cms.value as forge.asn1.Asn1[])[1]!.value as forge.asn1.Asn1[])[0]!.value as forge.asn1.Asn1[]);
+  const certificateDer = Buffer.from(forge.asn1.toDer((parts[3]!.value as forge.asn1.Asn1[])[0]!).getBytes(), "binary");
+  const signerInfo = (parts[4]!.value as forge.asn1.Asn1[])[0]!.value as forge.asn1.Asn1[];
+  const signedAttributes = signerInfo[3]!;
+  const digestAttribute = (signedAttributes.value as forge.asn1.Asn1[]).find(
+    (a) => forge.asn1.derToOid((a.value as forge.asn1.Asn1[])[0]!.value as string) === "1.2.840.113549.1.9.4",
+  )!;
+  const digest = ((((digestAttribute.value as forge.asn1.Asn1[])[1]!.value as forge.asn1.Asn1[])[0]!.value as string));
+  const verifier = createVerify("sha256");
+  verifier.update(Buffer.from(forge.asn1.toDer(forge.asn1.create(forge.asn1.Class.UNIVERSAL, forge.asn1.Type.SET, true, signedAttributes.value as forge.asn1.Asn1[])).getBytes(), "binary"));
+  const certificate = new X509Certificate(certificateDer);
+  return {
+    subFilter: /\/SubFilter\s*\/([\w.]+)/.exec(text)![1]!,
+    covers: range[0] === 0 && range[2] + range[3] === file.length,
+    digestOk: Buffer.from(digest, "binary").equals(createHash("sha256").update(signedBytes).digest()),
+    signatureOk: verifier.verify(certificate.publicKey, Buffer.from(signerInfo[5]!.value as string, "binary")),
+    certificate,
+  };
+}
+
+const sealKeys = () =>
+  superuserQuery(
+    "select count(*)::int as n, bool_and(position('PRIVATE KEY'::bytea in sealed_key) = 0 and position('-----BEGIN'::bytea in sealed_key) = 0) as hidden, min(certificate_pem) as pem from private.signing_seal_keys",
+  )[0] as { n: number; hidden: boolean; pem: string };
+
+let first: Sent; // signed in the first test; the Verify and certificate tests read its copy
+let firstCopy: Uint8Array;
+
+beforeAll(async () => {
+  fx = await Fixture.create(admin);
+  clientId = (await fx.client(`Sign ES-2a ${stamp}`, { connect: false })).id;
+  ok(await admin.from("messaging_settings").upsert({ client_id: clientId, email_provider: "gmail" }, { onConflict: "client_id" }).select("client_id"), "choose Gmail");
+  ok(await admin.from("connections").insert({ client_id: clientId, provider: "google", status: "connected", account_ref: "office@es2a.example" }).select("id"), "connect Gmail");
+  owner = await fx.member("owner");
+});
+
+afterAll(async () => {
+  const files = ok(await admin.from("vault_documents").select("storage_path").eq("client_id", clientId), "list the files");
+  if (files.length > 0) await admin.storage.from("vault").remove(files.map((f) => f.storage_path));
+  await fx?.cleanup();
+});
+
+test("the last signature stores a sealed copy: its stored SHA-256 is the file's, and the PAdES seal verifies with the install's one key", async () => {
+  first = await send("Sealed", "Robin", "Signer");
+  await consent(first);
+  expect(await sign(first, "Robin Signer")).toEqual({ status: 200, body: { done: "signed" } });
+  const request = await requestOf(first);
+  expect(request.status).toBe("signed");
+  firstCopy = await copyOf(first);
+  expect(hex(request.signed_sha256)).toBe(sha256(firstCopy));
+  const seal = sealOf(firstCopy);
+  expect(seal).toMatchObject({ subFilter: "ETSI.CAdES.detached", covers: true, digestOk: true, signatureOk: true });
+
+  // one key for the install, its private part sealed (no PEM, no "PRIVATE KEY"), and the copy carries its certificate
+  const key = sealKeys();
+  expect(key).toMatchObject({ n: 1, hidden: true });
+  expect(seal.certificate.raw.equals(new X509Certificate(key.pem).raw)).toBe(true);
+
+  // a second request is sealed with the same key; no second key is made
+  const second = await send("Sealed again", "Robin", "Again");
+  await consent(second);
+  expect((await sign(second, "Robin Again")).status).toBe(200);
+  const again = sealOf(await copyOf(second));
+  expect(again).toMatchObject({ digestOk: true, signatureOk: true });
+  expect(again.certificate.raw.equals(seal.certificate.raw)).toBe(true);
+  expect(sealKeys().n).toBe(1);
+});
+
+test("Verify: the copy's fingerprint matches with title, status and signer count only; another, a malformed one, a form, and the 11th a minute", async () => {
+  const ip = "203.0.113.30";
+  const check = (body: unknown, from = ip) => {
+    const json = JSON.stringify(body);
+    const headers = { "content-type": "application/json", "content-length": String(Buffer.byteLength(json)), accept: "application/json", "x-forwarded-for": from };
+    return verifyRoute(new Request("http://localhost:3100/verify/check", { method: "POST", body: json, headers }));
+  };
+  const fingerprint = sha256(firstCopy);
+  expect(await answer(await check({ sha256: fingerprint }))).toEqual({ status: 200, body: { match: true, title: first.title, status: "signed", signers: 1 } });
+  expect(await answer(await check({ sha256: fingerprint.toUpperCase() }))).toMatchObject({ status: 200, body: { match: true } }); // case does not matter
+  expect(await answer(await check({ sha256: sha256(randomBytes(32)) }))).toEqual({ status: 200, body: { match: false } });
+  expect((await check({ sha256: "not a fingerprint" })).status).toBe(400);
+  expect((await check({ sha256: fingerprint.slice(1) })).status).toBe(400);
+
+  // the paste form without JavaScript gets a page
+  const page = await verifyRoute(post("/verify/check", { sha256: fingerprint }, { ip, json: false }));
+  expect([page.status, page.headers.get("content-type")]).toEqual([200, "text/html; charset=utf-8"]);
+  const html = await page.text();
+  expect(html).toContain("This file matches");
+  expect(html).not.toContain("Robin");
+
+  for (let i = 0; i < 4; i += 1) expect((await check({ sha256: fingerprint })).status).toBe(200); // the 7th to 10th lookups
+  const slowed = await check({ sha256: fingerprint });
+  expect([slowed.status, slowed.headers.get("retry-after")]).toEqual([429, "60"]);
+  // another address is not slowed
+  expect((await check({ sha256: fingerprint }, "203.0.113.31")).status).toBe(200);
+});
+
+test("post limits: the 31st post in a minute on one link is slowed (429 to a script, back to the page to a form); another link is not", async () => {
+  const ip = "203.0.113.40";
+  const slowed = await send("Limits", "Robin", "Limit");
+  const other = await send("Limits other", "Robin", "Other");
+  const view = (s: Sent, json = true) => viewRoute(post(`/s/${s.token}/view`, {}, { ip, json }), ctx(s.token));
+  for (let i = 0; i < 30; i += 1) expect((await view(slowed)).status).toBe(200);
+  const refused = await view(slowed);
+  expect([refused.status, refused.headers.get("retry-after"), await refused.json()]).toEqual([429, "60", { error: "SLOW" }]);
+  const page = await view(slowed, false);
+  expect([page.status, page.headers.get("location")]).toEqual([303, `/s/${slowed.token}?error=SLOW`]);
+  expect(await answer(await view(other))).toEqual({ status: 200, body: { done: "viewed" } });
+});
+
+test("fit: a value or a name too long for its box at 6 pt refuses the signing (FIT, FIT_NAME) and records nothing; /fit names it", async () => {
+  const s = await send("Fit", "Robin", "Fit", [
+    { signer_position: 1, kind: "signature", page: 1, x: 0.1, y: 0.8, w: 0.1, h: 0.015, required: true },
+    { signer_position: 1, kind: "text", page: 1, x: 0.1, y: 0.7, w: 0.1, h: 0.015, required: true, label: "Company" },
+  ]);
+  const textId = ok(await admin.from("signing_fields").select("id").eq("request_id", s.requestId).eq("kind", "text").single(), "read the field").id;
+  await consent(s);
+  const long = "Wide Words Company ".repeat(15).trim();
+  const longName = "Robin Signerwithaverylongname Andanotherlongfamilyname Thirdname";
+  const fit = (name: string, value: string) => fitRoute(post(`/s/${s.token}/fit`, { name, method: "typed", [`field-${textId}`]: value }), ctx(s.token)).then(answer);
+
+  expect(await fit("Al", long)).toEqual({ status: 200, body: { long: [textId], name: false } });
+  expect(await fit(longName, "Acme")).toEqual({ status: 200, body: { long: [], name: true } });
+  expect(await fit("Al", "Acme")).toEqual({ status: 200, body: { long: [], name: false } });
+
+  expect(await sign(s, "Al", { [`field-${textId}`]: long })).toEqual({ status: 400, body: { error: "FIT" } });
+  expect(await sign(s, longName, { [`field-${textId}`]: "Acme" })).toEqual({ status: 400, body: { error: "FIT_NAME" } });
+  // nothing was recorded: no fields_filled or signed event, the field empty, the signer not signed
+  const kinds = ok(await admin.from("signing_events").select("kind").eq("signer_id", s.signerId), "read the events").map((e) => e.kind);
+  expect(kinds).not.toContain("fields_filled");
+  expect(kinds).not.toContain("signed");
+  expect(ok(await admin.from("signing_fields").select("value, filled_at").eq("id", textId).single(), "read the field")).toEqual({ value: null, filled_at: null });
+  expect(ok(await admin.from("signing_signers").select("status").eq("id", s.signerId).single(), "read the signer").status).toBe("consented");
+  expect((await requestOf(s)).status).not.toBe("signed");
+
+  // what fits signs
+  expect(await sign(s, "Al", { [`field-${textId}`]: "Acme" })).toEqual({ status: 200, body: { done: "signed" } });
+});
+
+test("certificate: the audit trail's fingerprint is the chain head the signature continues, with the how-to-check paragraph", async () => {
+  const events = await chain(first);
+  events.forEach((e, i) => expect([e.chain_seq, e.prev_sha256]).toEqual([i + 1, i === 0 ? null : events[i - 1]!.sha256]));
+  const signed = events.findLast((e) => e.kind === "signed")!;
+  const before = events.filter((e) => e.chain_seq < signed.chain_seq).at(-1)!;
+  expect(signed.prev_sha256).toBe(before.sha256);
+  const text = words(await pdfText(firstCopy));
+  expect(text).toContain(`Audit trail fingerprint: ${hex(before.sha256)}`);
+  expect(text).toContain("How to check this record");
+  expect(appUrl("/verify")).toMatch(/^https?:\/\/[^/]+\/verify$/);
+  expect(text).toContain(`open ${appUrl("/verify")} and drop the file on the page`);
+});
+
+test("a Unicode name signs and prints as typed in the sealed copy", async () => {
+  const s = await send("Unicode", "Łukasz", "山田");
+  await consent(s);
+  expect(await sign(s, UNICODE)).toEqual({ status: 200, body: { done: "signed" } });
+  const copy = await copyOf(s);
+  expect(hex((await requestOf(s)).signed_sha256)).toBe(sha256(copy));
+  expect(words(await pdfText(copy))).toContain(UNICODE);
+});
