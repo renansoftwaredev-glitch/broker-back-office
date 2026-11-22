@@ -180,9 +180,9 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
     await issueSigningHash(db, made.signer_id!, signer.hash, new Date(Date.now() + DAY + 60_000).toISOString(), made.email!);
     const signing = await resolveSigningLink(admin, signer.token);
     if (!signing || signing.mode !== "open") return refuse("RETRY", 409);
-    const consentRefused = await consentStep(db, signing, who, disclosure); // C448: the portal's own disclosure, as step 5 shows it
-    if (consentRefused) return refuse(consentRefused, 409);
-    const signed = await signStep(db, admin, signing, signer.token, { name, method: "typed", field: () => null }, who, { portal: true });
+    // C448: the portal's own disclosure, as step 5 shows it; recorded only once the name is accepted (ES-2a fix round 1, as /s/ since item 14)
+    const before = () => consentStep(db, signing, who, disclosure);
+    const signed = await signStep(db, admin, signing, signer.token, { name, method: "typed", field: () => null }, who, { portal: true, before });
     if ("error" in signed) return refuse(signed.error, signed.status);
     return linkReply({ done: "signed" });
   });
@@ -262,9 +262,8 @@ async function signAgreement(
   await issueSigningHash(db, made.signer_id!, signer.hash, new Date(Date.now() + DAY + 60_000).toISOString(), made.email!);
   const signing = await resolveSigningLink(admin, signer.token);
   if (!signing || signing.mode !== "open") return refuse("RETRY", 409);
-  const consentRefused = await consentStep(db, signing, who, disclosure);
-  if (consentRefused) return refuse(consentRefused, 409);
-  const signed = await signStep(db, admin, signing, signer.token, { name, method: "typed", field: () => null }, who, { portal: true });
+  const before = () => consentStep(db, signing, who, disclosure); // recorded only once the name is accepted (ES-2a fix round 1)
+  const signed = await signStep(db, admin, signing, signer.token, { name, method: "typed", field: () => null }, who, { portal: true, before });
   if ("error" in signed) return refuse(signed.error, signed.status);
   await authorize(db, token, requestId, who);
   return null;
