@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { PDFDocument } from "@pdfme/pdf-lib";
 import { expect, test } from "@playwright/test";
 import { axe, hydrated } from "./helpers";
-import { corruptSignedCopy, createClientAsAdmin, deleteClientsNamed, seedSigningRequest, signingEventKinds, signingMethods } from "./users";
+import { corruptSignedCopy, createClientAsAdmin, deleteClientsNamed, seedSigningRequest, setSigningAccessCode, signingEventKinds, signingMethods } from "./users";
 
 // The signer link, /s/<token> (engine Task 84a), opened in fresh browser contexts with no login. Each test seeds its own request with the
 // service role (the send form is Task 84b).
@@ -129,4 +129,45 @@ test("the signer page and the document carry their header sets", async ({ reques
   expect(changed.status()).toBe(409);
   expect(changed.headers()["content-type"]).toBe("text/plain; charset=utf-8");
   expect(await changed.text()).toBe(`This file has changed since it was signed. Contact ${CLIENT}.`);
+});
+
+// Task ES-2a (item 8): a signer with an access code sees only the code step, a plain form that works without JavaScript, until it passes.
+test("an access code: only the code step until the code passes, without JavaScript, and it passes axe", async ({ browser }) => {
+  const token = await seedSigningRequest(clientId, await contract());
+  setSigningAccessCode(token, "BLUE7731");
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const page = await context.newPage();
+  await page.goto(`/s/${token}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(TITLE);
+  await expect(page.getByRole("heading", { level: 2, name: "Confirm it is you" })).toBeVisible();
+  await expect(page.locator("iframe")).toHaveCount(0); // no document, no fields, no signing form
+  await expect(page.getByLabel("Type your name")).toHaveCount(0);
+  const direct = await page.request.get(`/s/${token}/document`, { maxRedirects: 0 });
+  expect([direct.status(), direct.headers().location]).toEqual([303, `/s/${token}?error=IDENTITY`]);
+  await page.getByLabel("Access code").fill("blue 7730");
+  await page.getByRole("button", { name: "Open the document" }).click();
+  await expect(page).toHaveURL(new RegExp(`/s/${token}\\?error=CODE_WRONG$`));
+  await expect(page.getByRole("status")).toHaveText("That code is not right. Check it and try again.");
+  await expect(page.getByText("4 tries left before this link locks.")).toBeVisible();
+  await page.getByLabel("Access code").fill("blue-7731");
+  await page.getByRole("button", { name: "Open the document" }).click();
+  await expect(page).toHaveURL(new RegExp(`/s/${token}\\?done=identity$`));
+  await page.getByLabel("I agree to use electronic records and signatures for this document, and I could open and read it above.").check();
+  await page.getByLabel("Type your name").fill("Casey Signer");
+  await page.getByRole("button", { name: "Sign and agree" }).click();
+  await expect(page).toHaveURL(/\?done=signed$/);
+  expect(await signingEventKinds(token)).toEqual(expect.arrayContaining(["identity_failed", "identity_passed", "signed"]));
+  await context.close();
+
+  // with JavaScript, the code step passes axe, and opening it records nothing (a link scanner's GET)
+  const other = await seedSigningRequest(clientId, await contract());
+  setSigningAccessCode(other, "GREEN42");
+  const js = await browser.newContext();
+  const shown = await js.newPage();
+  await shown.goto(`/s/${other}`);
+  await hydrated(shown);
+  await expect(shown.getByLabel("Access code")).toBeVisible();
+  await axe(shown);
+  expect(await signingEventKinds(other)).toEqual(["sent"]);
+  await js.close();
 });

@@ -80,6 +80,12 @@ const EVENT_WORDS: Record<string, string> = {
   copy_sent: "Signed copy emailed",
   copy_not_sent: "Signed copy not emailed",
   deadline_changed: "Deadline changed",
+  // Task ES-2a (item 8): the identity check
+  code_sent: "Code emailed",
+  code_not_sent: "Code not emailed",
+  identity_passed: "Identity check passed",
+  identity_failed: "Wrong code typed",
+  identity_locked: "Link locked after 5 wrong codes",
 };
 
 /** The device in a few words: the browser's own text, cut to 80 characters (it is what the signer's browser sent). */
@@ -102,6 +108,9 @@ export function SigningEvents({ events, timeZone, hosts = new Map() }: { events:
             {e.kind === "handed_off" && <p className="text-sm [overflow-wrap:anywhere]">{handoffWords(e.detail)}</p>}
             {e.kind === "deadline_changed" && isRecord(e.detail) && typeof e.detail.to === "string" && (
               <p className="text-sm">{`The link works until ${formatDateTime(e.detail.to, timeZone)}${e.detail.revived === true ? ", again after it had expired" : ""}.`}</p>
+            )}
+            {e.kind === "identity_passed" && isRecord(e.detail) && (
+              <p className="text-sm">{e.detail.check === "access_code" ? "With the access code the sender gave them" : "With a code emailed to them"}</p>
             )}
             {e.who && <p className="text-sm">{e.who}</p>}
             {host && e.kind === "signed" && <p className="text-sm">{`Signed in person, hosted by ${host}`}</p>}

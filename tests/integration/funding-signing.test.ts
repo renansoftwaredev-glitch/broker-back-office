@@ -43,6 +43,7 @@ vi.mock("@/lib/proposals/token", async (actual) => {
 
 import { POST as answersRoute } from "@/app/(public)/d/[token]/answers/route";
 import { POST as portalSign } from "@/app/(public)/d/[token]/sign/route";
+import { POST as codeRoute } from "@/app/(public)/s/[token]/code/route";
 import { GET as documentRoute } from "@/app/(public)/s/[token]/document/route";
 import { POST as consentRoute } from "@/app/(public)/s/[token]/consent/route";
 import { POST as signRoute } from "@/app/(public)/s/[token]/sign/route";
@@ -83,14 +84,22 @@ const json = (path: string, body: unknown) => {
     headers: { origin: "null", "content-type": "application/json", "content-length": String(Buffer.byteLength(text)), "user-agent": "Portal browser", "x-forwarded-for": "203.0.113.9" },
   });
 };
-const form = (path: string, fields: Record<string, string>) => {
+const form = (path: string, fields: Record<string, string>, cookie?: string) => {
   const body = new URLSearchParams(fields).toString();
   return new Request(`${APP}${path}`, {
     method: "POST",
     body,
-    headers: { "content-type": "application/x-www-form-urlencoded", "content-length": String(Buffer.byteLength(body)), "user-agent": "Integration", accept: "application/json" },
+    headers: { "content-type": "application/x-www-form-urlencoded", "content-length": String(Buffer.byteLength(body)), "user-agent": "Integration", accept: "application/json", ...(cookie && { cookie }) },
   });
 };
+// Task ES-2a (item 8): a funding document's /s/ link asks for an emailed code first; this asks for one, types it and returns the cookie
+async function passCode(token: string): Promise<string> {
+  expect(await (await codeRoute(form(`/s/${token}/code`, { action: "send" }), ctx(token))).json()).toEqual({ done: "code_sent" });
+  const code = /\b(\d{6})\b/.exec(mail.sent.at(-1)!.body)![1]!;
+  const passed = await codeRoute(form(`/s/${token}/code`, { action: "check", code }), ctx(token));
+  expect(await passed.clone().json()).toEqual({ done: "identity" });
+  return passed.headers.get("set-cookie")!.split(";")[0]!;
+}
 
 // the text drawn on every page of a PDF, as a reader extracts it (Task ES-2a: the signed copy draws with Unicode fonts)
 const drawnText = pdfText;
@@ -225,7 +234,8 @@ test("link to signed: signing's request with no invite email, consent to the por
   // the signed copy, by the done email's own link: the original's pages, the signature page and the certificate with the portal's words
   const copyToken = TOKEN.exec(emails[0]!.body)![1]!;
   expect((await resolveSigningLink(admin, copyToken))?.mode).toBe("copy");
-  const copy = await documentRoute(new Request(`${APP}/s/${copyToken}/document`, { headers: { "user-agent": "Integration" } }), ctx(copyToken));
+  const cookie = await passCode(copyToken); // ES-2a (item 8): a funding document's copy link is checked too
+  const copy = await documentRoute(new Request(`${APP}/s/${copyToken}/document`, { headers: { "user-agent": "Integration", cookie } }), ctx(copyToken));
   const bytes = new Uint8Array(await copy.arrayBuffer());
   expect(sha256(bytes)).toBe((request!.signed_sha256 as string).replace(/^\\x/, ""));
   const text = await drawnText(bytes);
@@ -236,7 +246,7 @@ test("link to signed: signing's request with no invite email, consent to the por
   expect(events.every((e) => !ANY_TOKEN.test(JSON.stringify(e.detail)))).toBe(true);
   expect(JSON.stringify(logged)).not.toMatch(ANY_TOKEN);
   // the route minted the signer's token first, then signing's done email a fresh one: the signer token went nowhere
-  expect(minted.tokens).toHaveLength(2);
+  expect(minted.tokens).toHaveLength(3); // and the third, the code step's cookie (ES-2a, item 8)
   expect(copyToken).toBe(minted.tokens[1]);
   expect(mail.sent.some((m) => m.body.includes(minted.tokens[0]!))).toBe(false);
   expect(await resolveSigningLink(admin, minted.tokens[0]!)).toBeNull(); // and it no longer opens anything
@@ -341,8 +351,11 @@ test("an application staff emailed and the signer signed on /s/ ends the link's 
   const sent = await sendApplicationToSign({ opportunity_id: f.deal });
   if (!sent.ok) throw new Error(sent.error);
   const token = TOKEN.exec(mail.sent.at(-1)!.body)![1]!;
-  expect(await (await consentRoute(form(`/s/${token}/consent`, { consent: "on" }), ctx(token))).json()).toEqual({ done: "consented" });
-  expect(await (await signRoute(form(`/s/${token}/sign`, { name: "Lee Reyes", method: "typed" }), ctx(token))).json()).toEqual({ done: "signed" });
+  // ES-2a (item 8): a funding application asks for an emailed code by default; until it passes, the /s/ routes refuse
+  expect(await (await consentRoute(form(`/s/${token}/consent`, { consent: "on" }), ctx(token))).json()).toEqual({ error: "IDENTITY" });
+  const cookie = await passCode(token);
+  expect(await (await consentRoute(form(`/s/${token}/consent`, { consent: "on" }, cookie), ctx(token))).json()).toEqual({ done: "consented" });
+  expect(await (await signRoute(form(`/s/${token}/sign`, { name: "Lee Reyes", method: "typed" }, cookie), ctx(token))).json()).toEqual({ done: "signed" });
   expect(mail.sent.at(-1)!.subject).toBe("Signed: Business funding application");
   expect(await application(f.linkId)).toBe("done");
 });

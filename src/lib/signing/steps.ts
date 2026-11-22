@@ -38,6 +38,7 @@ type EventRow = {
     disclosure_sha256?: string;
     dest?: string;
     host?: string;
+    check?: "access_code" | "email_code"; // Task ES-2a (item 8): identity_passed
     // a hand-off (Task 87)
     from_name?: string | null;
     from_email?: string | null;
@@ -87,6 +88,13 @@ function auditHead(rows: EventRow[]): { sha256: string; events: number } | undef
 
 // Whether the signer saw the document before signing (I14, review I3): opened it themselves (or fetched it some way not named), else saw it in
 // the signing page's frame, else neither.
+// Task ES-2a (item 8): the identity check the signer passed last before signing (a pass after it, opening the signed copy, is not counted).
+function passed(rows: EventRow[]): StampSigner["identity"] {
+  const before = rows.slice(0, rows.findIndex((e) => e.kind === "signed") + 1 || rows.length);
+  const pass = before.findLast((e) => e.kind === "identity_passed" && e.detail?.check);
+  return pass ? { check: pass.detail.check!, at: new Date(pass.at) } : null;
+}
+
 function seen(rows: EventRow[]): "opened" | "shown" | null {
   const opened = rows.filter((e) => e.kind === "opened");
   if (opened.some((e) => e.detail?.dest !== "iframe")) return "opened";
@@ -376,6 +384,7 @@ async function stampLast(db: ScopedDb, admin: Admin, link: SigningLink, signers:
       png: mine ? png : s.method === "drawn" && s.signature_document_id ? await readSealed(db, admin, s.signature_document_id, null) : undefined,
       signedAt: mine ? signedAt : new Date(s.signed_at!),
       opened: seen(current),
+      identity: passed(current),
       consent: { version: consented.disclosure_version ?? DISCLOSURE_VERSION, sha256: consented.disclosure_sha256 ?? "" },
       events,
       inPersonHost: mine ? host(link.inPerson?.host) : host(own.findLast((e) => e.kind === "signed")?.detail?.host),

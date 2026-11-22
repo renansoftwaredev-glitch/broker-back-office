@@ -1,6 +1,6 @@
 // Test-only helpers: service-role access to the local Supabase and its mail catcher. Never import from app code.
 import { execFileSync } from "node:child_process";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID, scryptSync } from "node:crypto";
 import { PDFDocument } from "@pdfme/pdf-lib";
 import { createClient } from "@supabase/supabase-js";
 import { Secret, TOTP } from "otpauth";
@@ -791,6 +791,16 @@ export async function corruptSignedCopy(token: string): Promise<void> {
 }
 
 // The events of the link's signer, oldest first, as "kind" or "kind:dest" when the event says how the document was seen.
+// Task ES-2a (item 8): gives the signer of this link an access code (hashed as src/lib/signing/identity.ts does: scrypt of the code without
+// spaces or dashes, upper case, with a random salt), as the send form would; the checks table is private, so the superuser writes it.
+export function setSigningAccessCode(token: string, code: string): void {
+  const salt = randomBytes(16);
+  const hash = scryptSync(code.replace(/[\s-]/g, "").toUpperCase(), salt, 32);
+  superuser(
+    `insert into private.signing_identities (signer_id, client_id, check_kind, access_salt, access_hash) select id, client_id, 'access_code', decode('${salt.toString("hex")}', 'hex'), decode('${hash.toString("hex")}', 'hex') from public.signing_signers where token_hash = decode('${tokenHash(token).slice(2)}', 'hex') returning signer_id`,
+  );
+}
+
 export async function signingEventKinds(token: string): Promise<string[]> {
   const admin = adminClient();
   const signer = must(await admin.from("signing_signers").select("id").eq("token_hash", tokenHash(token)).single(), "find the signer");

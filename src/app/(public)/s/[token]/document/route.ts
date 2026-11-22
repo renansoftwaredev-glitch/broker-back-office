@@ -79,5 +79,5 @@ export async function GET(request: Request, { params }: RouteContext<"/s/[token]
     }
     await note("downloaded");
     return pdf(bytes);
-  });
+  }, { request }); // Task ES-2a (item 8): the identity check reads the cookie
 }

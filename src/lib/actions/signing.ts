@@ -4,6 +4,8 @@ import { z } from "zod";
 import { clientCopyProblem, isStatusOnly } from "@/lib/automation/content";
 import { businessEmail, sendSigningRequest, sendSigningTurn, tellStopped } from "@/lib/signing/mail";
 import { issueInPersonLink, issueSigningLink } from "@/lib/signing/link";
+import { ACCESS_CODE_WORDS, codeHash, IDENTITY_CHECKS, type IdentityCheck, isAccessCode } from "@/lib/signing/identity";
+import { randomBytes } from "node:crypto";
 import { PLACEHOLDERS, type PlaceholderContext } from "@/lib/automation/placeholders";
 import { CHOICE_KINDS, type Field, fieldName, fieldsSchema, missingPrefill, prefillValues, signersWithoutSignature } from "@/lib/signing/fields";
 import { measureFaces } from "@/lib/signing/fonts";
@@ -45,6 +47,13 @@ const ACTIVE = "This PDF has scripts, actions or attached files. Print it to PDF
 const UNPREPARED = "This PDF could not be prepared for signing. Print it to PDF first, then upload it again.";
 const message = (code: keyof typeof CODE_MESSAGES) => CODE_MESSAGES[code]!;
 
+// Task ES-2a (item 8): each signer's identity check, by position; an access code comes with the code the sender will give them
+const identitySchema = z
+  .array(z.object({ position: z.int().min(1).max(MAX_SIGNERS), check: z.enum(IDENTITY_CHECKS), code: z.string().max(100).optional() }))
+  .max(MAX_SIGNERS)
+  .refine((list) => list.every((e) => e.check !== "access_code" || isAccessCode(e.code ?? "")), ACCESS_CODE_WORDS);
+type Identity = z.infer<typeof identitySchema>;
+
 const sendSchema = z
   .object({
     client_id: recordId(),
@@ -61,6 +70,7 @@ const sendSchema = z
     // Task 85b: a one-off send with fields on the pages (each signer then needs a signature field, SG010)
     fields: fieldsSchema.optional(),
     copies: copiesSchema.optional(), // Task ES-2a (item 10)
+    identity: identitySchema.optional(), // Task ES-2a (item 8)
   })
   .refine((v) => v.source !== "upload" || v.document_id !== undefined, { path: ["document_id"], message: message("SG002") })
   .refine((v) => v.source !== "text" || (v.body ?? "").trim().length > 0, { path: ["body"], message: "Type the document's text" });
@@ -112,6 +122,8 @@ export async function sendForSignature(input: {
   fields?: z.input<typeof fieldsSchema>;
   // Task ES-2a (item 10): people who get the signed copy and never sign
   copies?: Copies;
+  // Task ES-2a (item 8): each signer's identity check (left out: none)
+  identity?: { position: number; check: IdentityCheck; code?: string }[];
 }): Promise<ActionResult<{ request_id: number; emailed: boolean; copied: boolean }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(sendSchema, input);
@@ -182,10 +194,34 @@ export async function sendForSignature(input: {
       ...(fields.length > 0 && { p_fields: fields }),
     });
     if (error || requestId === null) throw sendRefused(error ?? {});
+    await setIdentity(supabase, data.client_id, requestId, data.identity);
     const copied = await addCopies(supabase, data.client_id, requestId, data.copies);
     const emailed = await emailLink(db, requestId, expiresAt, client, false);
     return { ok: true, data: { request_id: requestId, emailed, copied } };
   });
+}
+
+/**
+ * Task ES-2a (item 8): the signers' identity checks, stored right after the request is made and before any email goes (signing_identity_set;
+ * signing_create keeps its arguments). An access code is hashed here (scrypt, a new salt each) and never stored or logged in clear. If
+ * storing fails, the request is voided at once, so nothing is ever emailed without the check the sender chose, and the sender is told.
+ */
+async function setIdentity(supabase: Supabase, clientId: number, requestId: number, identity: Identity | undefined) {
+  const checks = (identity ?? []).filter((e) => e.check !== "none");
+  if (checks.length === 0) return;
+  const entries = await Promise.all(
+    checks.map(async (e) => {
+      if (e.check !== "access_code") return { position: e.position, check: e.check };
+      const salt = randomBytes(16);
+      return { position: e.position, check: e.check, salt: salt.toString("hex"), hash: (await codeHash(e.code!, salt)).toString("hex") };
+    }),
+  );
+  const { error } = await supabase.rpc("signing_identity_set", { p_client_id: clientId, p_request_id: requestId, p_checks: entries });
+  if (!error) return;
+  console.error("signing: the identity checks were not saved", { code: error.code });
+  const { error: voidError } = await supabase.rpc("signing_void", { p_client_id: clientId, p_request_id: requestId, p_reason: "The identity check could not be saved." });
+  if (voidError) console.error("signing: a request without its identity check was not voided", { code: voidError.code });
+  throw fail("Could not save the identity check, so nothing was sent. Please try again.");
 }
 
 // Task ES-2a (item 10): a person who signs gets the signed copy already, so they are not one of the copies too.
@@ -643,6 +679,7 @@ const fromTemplateSchema = z.object({
   contact_id: recordId("Choose a contact"),
   opportunity_id: recordId().nullable(),
   copies: copiesSchema.optional(), // Task ES-2a (item 10)
+  identity_all: z.enum(["none", "email_code"]).optional(), // Task ES-2a (item 8): every signer's check (an access code is per person)
 });
 
 /**
@@ -656,6 +693,7 @@ export async function sendFromTemplate(input: {
   contact_id: number;
   opportunity_id: number | null;
   copies?: Copies;
+  identity_all?: "none" | "email_code";
 }): Promise<ActionResult<{ request_id: number; emailed: boolean; copied: boolean }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(fromTemplateSchema, input);
@@ -694,6 +732,10 @@ export async function sendFromTemplate(input: {
       p_not_excluded: true, // confirmed when the template was saved
     });
     if (error || requestId === null) throw sendRefused(error ?? {});
+    if (data.identity_all === "email_code") {
+      const roles = rolesSchema.safeParse(template.roles);
+      await setIdentity(supabase, data.client_id, requestId, (roles.success ? roles.data : [{ position: 1 }]).map((r) => ({ position: r.position, check: "email_code" as const })));
+    }
     const copied = await addCopies(supabase, data.client_id, requestId, data.copies);
     const emailed = await emailLink(db, requestId, expiresAt, client, false);
     return { ok: true, data: { request_id: requestId, emailed, copied } };

@@ -421,6 +421,8 @@ export type StampSigner = {
   inPersonHost?: string;
   // Task 87: each hand-off of this place, oldest first (the signer handed it on, or the sender replaced them)
   handoffs?: Handoff[];
+  // Task ES-2a (item 8): the identity check this signer passed before signing, and when (null or left out: the link alone)
+  identity?: { check: "access_code" | "email_code"; at: Date } | null;
 };
 
 /** One hand-off of a signer's place (Task 87): when, from whom, to whom, by whom and why. */
@@ -485,12 +487,26 @@ const EVENT_WORDS: Record<string, string> = {
   handed_off: "Handed to someone else", // Task 87
   portal: "Signed in the portal, no email sent", // Task F1-2d (m8): the request made where the applicant signs
   deadline_changed: "Deadline changed", // Task ES-2a (item 10)
+  // Task ES-2a (item 8)
+  code_sent: "Code emailed",
+  code_not_sent: "Code not emailed",
+  identity_passed: "Identity check passed",
+  identity_failed: "Wrong code typed",
+  identity_locked: "Link locked after 5 wrong codes",
 };
 
 const utc = (at: Date) => `${at.toISOString().slice(0, 19).replace("T", " ")} UTC`;
 const local = (at: Date, timeZone: string) =>
   new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "long", timeZone }).format(at);
 const inPerson = (host: string) => `Signed in person on the business's device, hosted by ${host}`;
+// Task ES-2a (item 8): how the signer showed who they are before the document opened
+function identityLine(signer: StampSigner): string {
+  if (signer.inPersonHost) return "Identity check: not asked, signed in person on the business's device with the host present";
+  if (signer.events[0]?.kind === "portal") return "Identity check: not asked, signed in the applicant's own portal";
+  if (!signer.identity) return "Identity check: none, the emailed link alone";
+  const how = signer.identity.check === "access_code" ? "an access code the sender gave them" : `a code emailed to ${signer.email}`;
+  return `Identity check: ${how}, passed ${utc(signer.identity.at)}`;
+}
 const inOrder = (signers: StampSigner[]) => [...signers].sort((a, b) => a.position - b.position);
 
 // A field's value as the certificate prints it: a ticked box in words, anything else whole.
@@ -519,6 +535,7 @@ export function certificateLines(input: StampInput & { pages: number }): string[
         "",
         `Signer ${signer.position} (${signer.role}): ${signer.name} <${signer.email}>`,
         ...(signer.handoffs ?? []).map((h) => `Handed from ${h.fromName} <${h.fromEmail}> to ${h.toName} <${h.toEmail}> by ${h.byName}: ${h.reason} (${utc(h.at)})`),
+        identityLine(signer),
         `Agreement to electronic records: version ${signer.consent.version}, text SHA-256 ${signer.consent.sha256}`,
         // C425 (F1-2e): a request made in the portal (its first event) is signed on the page that shows the application's answers; the
         // certificate says only what the system knows (fix round 1, M2): shown, not read

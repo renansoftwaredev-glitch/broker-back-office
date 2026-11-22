@@ -6825,6 +6825,12 @@ isOneToOne: false
 "signing_bulk_send":
 { Args: { "p_client_id": number,"p_item_id": number,"p_lock": string,"p_token_hash": string }; Returns: Json
                            },
+"signing_code_message_begin":
+{ Args: { "p_body": string,"p_client_id": number,"p_code_hash": string,"p_code_salt": string,"p_signer_id": number,"p_subject": string,"p_token_hash": string }; Returns: Json
+                           },
+"signing_code_message_finish":
+{ Args: { "p_client_id": number,"p_error_code": string,"p_message_id": number,"p_permanent"?: boolean,"p_provider_id": string,"p_signer_id": number }; Returns: undefined
+                           },
 "signing_complete":
 { Args: { "p_client_id": number,"p_date_signed"?: string,"p_initials"?: string,"p_ip": string,"p_method": string,"p_next_token_hash"?: string,"p_signature_document_id"?: number,"p_signed_at": string,"p_signed_document_id": number,"p_signed_name": string,"p_signed_sha256": string,"p_signer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: undefined
                            },
@@ -6885,6 +6891,15 @@ isOneToOne: false
 { Args: { "p_limit": number }; Returns: {
               "client_id": number,"kind": string,"signer_id": number
             }[]
+                           },
+"signing_identity_set":
+{ Args: { "p_checks": Json,"p_client_id": number,"p_request_id": number }; Returns: number
+                           },
+"signing_identity_state":
+{ Args: { "p_client_id": number,"p_session_hash": string,"p_signer_id": number,"p_token_hash": string }; Returns: Json
+                           },
+"signing_identity_try":
+{ Args: { "p_client_id": number,"p_hash": string,"p_ip": string,"p_session_hash": string,"p_signer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: string
                            },
 "signing_in_person_cancel":
 { Args: { "p_actor": string,"p_client_id": number,"p_signer_id": number }; Returns: undefined

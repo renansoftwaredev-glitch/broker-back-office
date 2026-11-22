@@ -1,0 +1,94 @@
+import "server-only";
+import { randomInt, scrypt } from "node:crypto";
+import { isLinkToken, newLinkToken, tokenHash } from "@/lib/proposals/token";
+import type { ScopedDb } from "@/lib/sync/scoped-db";
+import { bytea } from "./store";
+import type { SigningLink } from "./link";
+
+// Task ES-2a (item 8): the signer's identity check before the document opens (the database's private.signing_identities, through its
+// definers). An access code the sender gives the signer themselves, or a 6-digit code emailed when the signer asks for one. Codes are
+// hashed here with scrypt and a random salt per code (16 bytes; the salt is stored, never the code), so a stolen table does not give the
+// codes back cheaply. A browser that passes gets a cookie scoped to the link's own path, holding a random value whose SHA-256 the signer's
+// row keeps for 12 hours [A]; a new link (Send again, a reminder, a hand-off) is checked again. Nothing here logs a code or a cookie.
+
+export type IdentityCheck = "none" | "access_code" | "email_code";
+export const IDENTITY_CHECKS: readonly IdentityCheck[] = ["none", "access_code", "email_code"];
+
+/** A code as it is hashed: no spaces or dashes, upper case (an access code is read out by phone; case and spacing do not matter). */
+export const normalCode = (code: string) => code.replace(/[\s-]/g, "").toUpperCase();
+/** An access code the sender may give: 4 to 20 letters (A to Z) or numbers once spaces and dashes are left out [A]. */
+export const isAccessCode = (code: string) => /^[A-Z0-9]{4,20}$/.test(normalCode(code));
+export const ACCESS_CODE_WORDS = "Use 4 to 20 letters or numbers for each access code.";
+/** The emailed one-time code: 6 random digits. */
+export const emailCode = () => String(randomInt(0, 1_000_000)).padStart(6, "0");
+
+/** The code's scrypt hash (32 bytes) with `salt` (16 bytes). */
+export const codeHash = (code: string, salt: Uint8Array): Promise<Buffer> =>
+  new Promise((resolve, reject) => scrypt(normalCode(code), salt, 32, (error, key) => (error ? reject(error) : resolve(key))));
+
+// ---------------------------------------------------------------- the browser that passed
+
+export const IDENTITY_COOKIE = "signer_check";
+const PASS_SECONDS = 12 * 60 * 60; // as signing_identity_try's 12 hours
+
+/** The Set-Cookie of a browser that passed: only this link's path sends it back; Secure in production (local dev runs on http). */
+export const sessionCookie = (token: string, value: string) =>
+  `${IDENTITY_COOKIE}=${value}; Path=/s/${token}; Max-Age=${PASS_SECONDS}; HttpOnly; SameSite=Lax${process.env.NODE_ENV === "production" ? "; Secure" : ""}`;
+
+/** The pass cookie's value from a Cookie header, when it has the shape of one (a link-token-like 43 characters), else null. */
+export function sessionFrom(header: string | null): string | null {
+  for (const part of header?.split(";") ?? []) {
+    const [name, value] = part.trim().split("=");
+    if (name === IDENTITY_COOKIE && isLinkToken(value)) return value;
+  }
+  return null;
+}
+
+/** "r****@example.com": the page says where a code goes without showing the whole address to whoever holds the link. */
+export function maskEmail(email: string | null): string {
+  const at = email?.indexOf("@") ?? -1;
+  if (!email || at < 1) return "your email address";
+  return `${email[0]}${"*".repeat(Math.max(1, Math.min(at - 1, 8)))}${email.slice(at)}`;
+}
+
+// ---------------------------------------------------------------- the check's state and a try
+
+export type IdentityState = { check: IdentityCheck; passed: boolean; locked: boolean; codeLive: boolean; salt: string | null; triesLeft: number };
+const failure = (what: string, code: string | undefined) => Object.assign(new Error(`Could not ${what}`), { code });
+
+/** Where the signer's check stands for this link and this browser's cookie value (`session`). Reads only. */
+export async function identityState(db: ScopedDb, link: SigningLink, session: string | null): Promise<IdentityState> {
+  const { data, error } = await db.rpc("signing_identity_state", {
+    p_signer_id: link.signerId,
+    p_token_hash: link.hash,
+    p_session_hash: (session ? tokenHash(session) : null) as string,
+  });
+  if (error) throw failure("read the identity check", error.code);
+  const d = (data ?? {}) as { check?: IdentityCheck; passed?: boolean; locked?: boolean; code_live?: boolean; salt?: string | null; tries_left?: number };
+  return { check: d.check ?? "none", passed: !!d.passed, locked: !!d.locked, codeLive: !!d.code_live, salt: d.salt ?? null, triesLeft: d.tries_left ?? 5 };
+}
+
+/** Whether the document may open: no check, the host's device (the host is present), or this browser passed. */
+export const identityOpen = (state: IdentityState, link: SigningLink) => !!link.inPerson || state.check === "none" || state.passed;
+
+/**
+ * A typed code: hashed with the check's salt and tried by the database (which counts it, and locks the link at the 5th wrong one). On a
+ * pass, the new cookie's value for this browser.
+ */
+export async function tryCode(db: ScopedDb, link: SigningLink, code: string, who: { ip: string | null; userAgent: string | null }) {
+  const state = await identityState(db, link, null);
+  if (state.locked) return { outcome: "locked" as const };
+  if (!state.salt) return { outcome: "no_code" as const };
+  const session = newLinkToken();
+  const { data, error } = await db.rpc("signing_identity_try", {
+    p_signer_id: link.signerId,
+    p_token_hash: link.hash,
+    p_hash: bytea(await codeHash(code, Buffer.from(state.salt, "hex"))),
+    p_session_hash: session.hash,
+    p_ip: who.ip as string,
+    p_user_agent: who.userAgent as string,
+  });
+  if (error) throw failure("check a code", error.code);
+  const outcome = data as "passed" | "wrong" | "locked" | "no_code";
+  return outcome === "passed" ? { outcome, session: session.token } : { outcome };
+}

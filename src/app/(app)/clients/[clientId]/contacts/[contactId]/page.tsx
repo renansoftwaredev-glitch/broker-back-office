@@ -526,6 +526,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
                   excluded={EXCLUDED_KINDS}
                   team={teamOptions}
                   templates={templates}
+                  identityDefault={client.pack_key === "funding" ? "email_code" : "none"} // Task ES-2a (item 8)
                 />
               </Collapsible>
             )}

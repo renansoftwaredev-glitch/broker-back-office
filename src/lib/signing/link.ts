@@ -5,6 +5,7 @@ import { isLinkToken, newLinkToken, tokenHash } from "@/lib/proposals/token";
 import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
 import { perMinute } from "@/lib/rate-limit";
 import { linkReply } from "@/lib/vault/link";
+import { identityOpen, identityState, sessionFrom } from "./identity";
 
 // The signer link, /s/<token> (Task 84a), copied from the document link (src/lib/vault/link.ts): a random 256-bit token of which only the
 // SHA-256 is stored (Ruling EN148, an exception to Global Constraint §11, as /d/ and /p/), so expiry, a paper request, Send again and
@@ -195,27 +196,37 @@ function tooMany(request: Request, token: string): Response {
   return answer;
 }
 
-// Runs one of the link's routes: the token first (a dead or malformed one is Not found, the same for every case), then, for a post (given
-// its request), the limits, then `run` with the link and the client's scopedDb. A failure `run` does not answer itself gets a retry
+// Runs one of the link's routes: the token first (a dead or malformed one is Not found, the same for every case), then, for a post, the
+// limits, then (Task ES-2a, item 8) the signer's identity check: until this browser passed it (its cookie), every route answers IDENTITY
+// (LOCKED once 5 wrong codes locked the link), a 403 to a script and the page's code step to a form or a plain GET; the code route itself
+// passes `identity: false`. Then `run` with the link and the client's scopedDb. A failure `run` does not answer itself gets a retry
 // message; the log gets the error's code only.
 export async function signingRoute(
   admin: SupabaseClient<Database>,
   token: string,
   what: string,
   run: (link: SigningLink, db: ScopedDb) => Promise<Response>,
-  post?: { request: Request; bucket?: keyof typeof LIMITS },
+  options?: { request: Request; bucket?: keyof typeof LIMITS; identity?: false },
 ) {
   try {
     const link = await resolveSigningLink(admin, token);
     if (!link) return linkReply({ error: "Not found" }, 404);
-    if (post) {
-      const limits = LIMITS[post.bucket ?? "post"];
-      const address = `ip:${caller(post.request).ip ?? "unknown"}`;
-      if (limits.link.full(link.hash) || limits.address.full(address)) return tooMany(post.request, token);
+    if (options?.request.method === "POST") {
+      const limits = LIMITS[options.bucket ?? "post"];
+      const address = `ip:${caller(options.request).ip ?? "unknown"}`;
+      if (limits.link.full(link.hash) || limits.address.full(address)) return tooMany(options.request, token);
       limits.link.add(link.hash);
       limits.address.add(address);
     }
-    return await run(link, scopedDb(admin, link.clientId));
+    const db = scopedDb(admin, link.clientId);
+    if (options?.identity !== false && !link.inPerson) {
+      const state = await identityState(db, link, sessionFrom(options?.request.headers.get("cookie") ?? null));
+      if (!identityOpen(state, link)) {
+        const refusal = { error: state.locked ? "LOCKED" : "IDENTITY" };
+        return options ? signerAnswer(options.request, token, refusal, 403) : linkReply(refusal, 403);
+      }
+    }
+    return await run(link, db);
   } catch (error) {
     console.error(`signing link: could not ${what}`, { code: (error as { code?: unknown })?.code ?? "UNEXPECTED" });
     return linkReply({ error: "Try again" }, 500);
@@ -249,6 +260,14 @@ export const SIGNER_ERRORS: Record<string, string> = {
   // Task ES-2a (item 10)
   NUMBER: "Type a number in each number field, such as 1250 or 12.5, with no commas or spaces.",
   CHOICE: "Choose one of the options in each list.",
+  // Task ES-2a (item 8): the identity check
+  IDENTITY: "Confirm it is you first. Type your code, then you can open the document.",
+  CODE_WRONG: "That code is not right. Check it and try again.",
+  CODE_EXPIRED: "That code has expired or was already used. Ask for a new code.",
+  LOCKED: "Too many wrong codes, so this link is locked. Ask the sender for a new link.",
+  CODE_SOON: "We just emailed you a code. Wait a minute before you ask for another.",
+  CODE_MANY: "We emailed the most codes this link allows. Ask the sender for a new link.",
+  CODE_NOT_SENT: "We could not email you a code just now. Try again later, or contact the sender.",
 };
 
 /**

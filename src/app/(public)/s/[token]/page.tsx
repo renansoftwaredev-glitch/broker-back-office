@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 import { DocumentFrame, SignaturePad, ViewNotice } from "@/components/signature-pad";
@@ -8,8 +9,10 @@ import { fieldName, fieldsForSigner, valueWords } from "@/lib/signing/fields";
 import { buttonVariants } from "@/components/ui/button";
 import { formatDateTime } from "@/lib/format";
 import { CONSENT_LINE, disclosureText } from "@/lib/signing/disclosure";
-import { handOffAllowed, MAX_HANDOFFS, resolveSigningLink, SIGNER_ERRORS, signingLinkPath } from "@/lib/signing/link";
+import { handOffAllowed, MAX_HANDOFFS, resolveSigningLink, SIGNER_ERRORS, type SigningLink, signingLinkPath } from "@/lib/signing/link";
 import { resolveCopyLink } from "@/lib/signing/copies";
+import { IDENTITY_COOKIE, identityOpen, identityState, type IdentityState, maskEmail } from "@/lib/signing/identity";
+import { isLinkToken } from "@/lib/proposals/token";
 import { businessEmail } from "@/lib/signing/mail";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -20,6 +23,8 @@ import { scopedDb } from "@/lib/sync/scoped-db";
 // Task 85a: "Decline to sign" beside "Ask for paper instead"; a signer who signed while others still have to sees how far it got. Task 87:
 // "Someone else should sign this" hands the place to another person (a form that works without JavaScript).
 // Task ES-2a (item 10): a token that is no signer's may be a copy-only recipient's, which only ever shows the signed copy.
+// Task ES-2a (item 8): a signer with an identity check sees only the code step (no document, no fields) until this browser passed it; the
+// GET never sends a code (the signer asks for one with a post).
 const resolve = cache((token: string) => resolveSigningLink(createAdminSupabase(), token));
 const resolveCopy = cache((token: string) => resolveCopyLink(createAdminSupabase(), token));
 
@@ -68,6 +73,11 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
   }
   const link = found;
   const error = typeof query.error === "string" && Object.hasOwn(SIGNER_ERRORS, query.error) ? SIGNER_ERRORS[query.error] : null;
+  if (!link.inPerson) {
+    const session = (await cookies()).get(IDENTITY_COOKIE)?.value;
+    const identity = await identityState(scopedDb(createAdminSupabase(), link.clientId), link, isLinkToken(session) ? session : null);
+    if (!identityOpen(identity, link)) return <CodeStep link={link} identity={identity} base={base} error={error ?? null} sent={query.done === "code_sent"} />;
+  }
 
   if (link.mode === "between") {
     // Task 85a: this signer signed; the others have not all signed yet
@@ -282,6 +292,72 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
           </form>
         </details>
       </div>
+    </main>
+  );
+}
+
+// The code step (Task ES-2a, item 8): plain forms that work without JavaScript, each input labelled, the outcome in a status region.
+function CodeStep({ link, identity, base, error, sent }: { link: SigningLink; identity: IdentityState; base: string; error: string | null; sent: boolean }) {
+  const note = error ?? (sent ? "We emailed you a code. It works for 10 minutes." : null);
+  const tries = `${identity.triesLeft} ${identity.triesLeft === 1 ? "try" : "tries"} left before this link locks.`;
+  const input = "min-h-11 rounded-md border border-border bg-card px-3 text-base";
+  return (
+    <main className="mx-auto flex w-full max-w-[72ch] flex-col gap-4 px-4 py-10 [overflow-wrap:anywhere] sm:px-6">
+      <p className="meta">{`From ${link.business}`}</p>
+      <h1 className="page-title">{link.title}</h1>
+      <div role="status" aria-live="polite" className={error ? "font-medium text-destructive" : note ? "font-medium" : "sr-only"}>
+        {note ?? ""}
+      </div>
+      <h2 className="section-title">Confirm it is you</h2>
+      {identity.locked ? (
+        <p>{`This link is locked after 5 wrong codes. Ask ${link.business} to send you a new link.`}</p>
+      ) : identity.check === "access_code" ? (
+        <form method="post" action={`${base}/code`} className="card flex flex-col gap-4 p-4">
+          <p className="text-sm">{`${link.business} gave you an access code for this document. It is not in the email. Type it to open the document.`}</p>
+          <input type="hidden" name="action" value="check" />
+          <div className="flex flex-col gap-1">
+            <label htmlFor="identity-code" className="text-sm font-medium">
+              Access code
+            </label>
+            <input id="identity-code" name="code" required maxLength={40} autoComplete="off" autoCapitalize="characters" spellCheck={false} aria-describedby="identity-tries" className={input} />
+            <p id="identity-tries" className="meta">{tries}</p>
+          </div>
+          <button type="submit" className={BUTTON + " self-start"}>
+            Open the document
+          </button>
+        </form>
+      ) : identity.codeLive ? (
+        <>
+          <form method="post" action={`${base}/code`} className="card flex flex-col gap-4 p-4">
+            <input type="hidden" name="action" value="check" />
+            <div className="flex flex-col gap-1">
+              <label htmlFor="identity-code" className="text-sm font-medium">
+                {`The 6-digit code we emailed to ${maskEmail(link.email)}`}
+              </label>
+              <input id="identity-code" name="code" required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" aria-describedby="identity-tries" className={input} />
+              <p id="identity-tries" className="meta">{tries}</p>
+            </div>
+            <button type="submit" className={BUTTON + " self-start"}>
+              Open the document
+            </button>
+          </form>
+          <form method="post" action={`${base}/code`} className="flex flex-col gap-2">
+            <input type="hidden" name="action" value="send" />
+            <p className="text-sm">No email? Check your spam folder, or ask for a new code. Only the newest code works.</p>
+            <button type="submit" className={OUTLINE + " self-start"}>
+              Email me a new code
+            </button>
+          </form>
+        </>
+      ) : (
+        <form method="post" action={`${base}/code`} className="card flex flex-col gap-4 p-4">
+          <input type="hidden" name="action" value="send" />
+          <p className="text-sm">{`To open this document, confirm it is you. We will email a 6-digit code to ${maskEmail(link.email)}.`}</p>
+          <button type="submit" className={BUTTON + " self-start"}>
+            Email me a code
+          </button>
+        </form>
+      )}
     </main>
   );
 }

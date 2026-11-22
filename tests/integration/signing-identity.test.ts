@@ -237,7 +237,7 @@ test("the send form's access code is checked before anything is made", async () 
       client_id: clientId, contact_id: contactId, opportunity_id: null, title: `Bad ${stamp}`, source: "text", body: "The terms.",
       expires_in_days: 30, remind_every_days: 0, not_excluded: true, identity: [{ position: 1, check: "access_code", code: bad }],
     });
-    expect(refused).toMatchObject({ ok: false, error: "Use 4 to 20 letters or numbers for each access code." });
+    expect(refused).toMatchObject({ ok: false, fieldErrors: { identity: "Use 4 to 20 letters or numbers for each access code." } });
   }
   expect(ok(await admin.from("signing_requests").select("id").eq("client_id", clientId).like("title", "Bad%"), "read")).toHaveLength(0);
 });

@@ -266,7 +266,7 @@ test("two signers fill their own fields and the final PDF draws every field", as
   ]);
   // the signed copy draws every field on the pages (no separate signature page), then the certificate lists the fields filled
   const copy = await readSealed(scopedDb(admin, clientId), admin, request.signed_document_id!, null);
-  expect((await PDFDocument.load(copy)).getPageCount()).toBe(3);
+  expect((await PDFDocument.load(copy)).getPageCount()).toBe(4); // ES-2a (item 8): the identity line of each signer runs the certificate on to a second page
   const text = await drawnText(copy);
   for (const value of ["Robin Signer", "Acme LLC", "X", "Bo Partner", "BP", "Director"]) expect(text, value).toContain(value);
   expect(text).not.toContain("Other Inc");

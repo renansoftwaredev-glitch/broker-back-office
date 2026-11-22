@@ -6,7 +6,10 @@ import { type EmailSender, emailSenderFor } from "@/lib/connectors/email";
 import { footedPlain, tellFooterMissing } from "@/lib/funding/footer";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { newLinkToken } from "@/lib/proposals/token";
+import { randomBytes } from "node:crypto";
+import { codeHash, emailCode } from "./identity";
 import { issueSigningHash, signingLinkPath } from "./link";
+import { bytea } from "./store";
 
 // The signing emails (Task 84a; Task 85a adds the next signer's turn and the cancelled email), plain text, through the client's own email
 // sender: each goes through signing_message_begin (the send gate; the stored copy has the link masked) and signing_message_finish. Every
@@ -229,6 +232,68 @@ export async function tellCopies(db: ScopedDb, requestId: number, m: { clientId:
     }
   }
   return sent;
+}
+
+/**
+ * Task ES-2a (item 8): the signer's one-time code, when they ask for it on the signer page (never by the page itself): 6 digits for 10
+ * minutes, made and hashed here, sent through the send gate as every signing email (signing_code_message_begin; a typed demo client sends
+ * nothing). The stored copy says "[code]" where the email has the digits, so no copy keeps the code. TOO_SOON, TOO_MANY and LOCKED come back
+ * as the code when no email may go.
+ */
+const CODE_MARK = "[code]";
+export async function sendSigningCode(db: ScopedDb, m: { clientId: number; signerId: number; linkHash: string; title: string; business: string; name: string | null }): Promise<SigningMail> {
+  const from = await businessEmail(db);
+  if (!from.sender) return { sent: false, code: "NO_EMAIL_SENDER" };
+  const code = emailCode();
+  const salt = randomBytes(16);
+  const subject = `Your code for "${m.title}"`;
+  const footer = await footed(
+    db,
+    m.signerId,
+    [
+      hello(m.name),
+      "",
+      `Your code to open "${m.title}" from ${m.business} is ${CODE_MARK}`,
+      "",
+      "Type it on the signing page. It works for 10 minutes, once.",
+      "",
+      "If you did not ask for a code, you can ignore this email. Nobody can open the document without it.",
+      "",
+      m.business,
+    ].join("\n"),
+  );
+  const { data, error } = await db.rpc("signing_code_message_begin", {
+    p_signer_id: m.signerId,
+    p_token_hash: m.linkHash,
+    p_code_salt: bytea(salt),
+    p_code_hash: bytea(await codeHash(code, salt)),
+    p_subject: subject,
+    p_body: footer.body,
+  });
+  if (error) throw failure("start a code email", error.code);
+  const begun = data as { go: boolean; reason?: string; message_id?: number; to?: string };
+  if (!begun.go || !begun.message_id || !begun.to) return { sent: false, code: begun.reason ?? "BLOCKED" };
+  let providerId: string | null = null;
+  let failed: string | null = null;
+  let permanent = false;
+  try {
+    const body = footer.body.replace(CODE_MARK, () => code);
+    providerId = (await from.sender.send({ clientId: m.clientId, to: begun.to, subject, body, ...(from.replyTo && { replyTo: from.replyTo }) })).providerId;
+  } catch (caught) {
+    const kind = classify(caught, "at_most_once"); // as a signer's: unknown is never sent again
+    failed = kind === "unknown" ? "OUTCOME_UNKNOWN" : String((caught as { code?: unknown })?.code ?? "SEND_FAILED").slice(0, 64);
+    permanent = kind === "permanent";
+  }
+  if (providerId !== null && !failed && footer.warn) await tellFooterMissing(db, m.clientId, Date.now());
+  const { error: finishError } = await db.rpc("signing_code_message_finish", {
+    p_signer_id: m.signerId,
+    p_message_id: begun.message_id,
+    p_provider_id: providerId as string,
+    p_error_code: failed as string,
+    p_permanent: permanent,
+  });
+  if (finishError) throw failure("record a code email", finishError.code);
+  return failed ? { sent: false, code: failed } : { sent: true };
 }
 
 export type Stopped = "voided" | "declined" | "paper_requested";
