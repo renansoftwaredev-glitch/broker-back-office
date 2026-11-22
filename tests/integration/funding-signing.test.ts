@@ -4,9 +4,9 @@
 // sign by email (sendApplicationToSign) and a later portal sign of the same answers reuses that request and ends its emailed link; the deal
 // page's read (getApplicationState). Emails go to a fake sender (the client's settings point at a connected Gmail account never called).
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { decodePDFRawStream, PDFArray, PDFDocument, type PDFRawStream } from "@pdfme/pdf-lib";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
+import { pdfText } from "./pdf-text";
 
 process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // FC7: this run's own KEK unless the environment has one
 
@@ -92,20 +92,8 @@ const form = (path: string, fields: Record<string, string>) => {
   });
 };
 
-// the text drawn on every page of a PDF (hex strings, as pdf-lib writes them), decoded
-async function drawnText(bytes: Uint8Array): Promise<string> {
-  const doc = await PDFDocument.load(bytes);
-  return doc
-    .getPages()
-    .map((page) => {
-      const contents = page.node.Contents();
-      const streams = contents instanceof PDFArray ? Array.from({ length: contents.size() }, (_, i) => contents.lookup(i)) : [contents];
-      return streams
-        .map((s) => [...new TextDecoder("latin1").decode(decodePDFRawStream(s as PDFRawStream).decode()).matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)].map((m) => Buffer.from(m[1]!, "hex").toString("latin1")).join(" "))
-        .join(" ");
-    })
-    .join("\n");
-}
+// the text drawn on every page of a PDF, as a reader extracts it (Task ES-2a: the signed copy draws with Unicode fonts)
+const drawnText = pdfText;
 
 // A funding file with its portal link: the deal's answers, the two boxes and the application asked; the token as the emailed link holds it.
 async function file(first: string) {

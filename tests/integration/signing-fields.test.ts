@@ -3,11 +3,12 @@
 // (the service role through signing_send_from_template, review C2); two signers fill their own fields and sign, and the signed copy draws
 // every field; the template's PDF opens only through vault_open with a code in this sign-in (C490). Email goes to a fake sender.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { decodePDFRawStream, PDFArray, PDFDocument, type PDFRawStream } from "@pdfme/pdf-lib";
+import { PDFDocument } from "@pdfme/pdf-lib";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { fromBase64, seal } from "@/lib/vault/crypto";
 import { documentContext } from "@/lib/vault/files";
 import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
+import { pdfText } from "./pdf-text";
 import { publishWorkflow, tick } from "./engine-fixture";
 
 process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // FC7: this run's own KEK unless the environment has one
@@ -75,20 +76,8 @@ async function pdf(): Promise<Uint8Array> {
   return doc.save();
 }
 
-// the text drawn on every page of a PDF, as pdf-lib writes it (hex strings), decoded
-async function drawnText(bytes: Uint8Array): Promise<string> {
-  const doc = await PDFDocument.load(bytes);
-  const parts: string[] = [];
-  for (const page of doc.getPages()) {
-    const contents = page.node.Contents();
-    const streams = contents instanceof PDFArray ? Array.from({ length: contents.size() }, (_, i) => contents.lookup(i)) : [contents];
-    for (const stream of streams) {
-      const text = new TextDecoder("latin1").decode(decodePDFRawStream(stream as PDFRawStream).decode());
-      for (const match of text.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)) parts.push(Buffer.from(match[1]!, "hex").toString("latin1"));
-    }
-  }
-  return parts.join("\n");
-}
+// the text drawn on every page of a PDF, as a reader extracts it (Task ES-2a: the signed copy draws with Unicode fonts)
+const drawnText = pdfText;
 
 const field = (signer_position: number, kind: string, page: number, y: number, extra: Record<string, unknown> = {}) => ({ signer_position, kind, page, x: 0.1, y, w: 0.3, h: 0.05, required: true, ...extra });
 

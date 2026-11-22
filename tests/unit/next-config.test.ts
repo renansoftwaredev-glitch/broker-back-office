@@ -42,7 +42,7 @@ test("the /p/, /d/, /s/, /i/, /e/, /partners/, /c/ and /b/ routes send the priva
     { source: "/p/:token", headers: PRIVATE },
     { source: "/d/:path*", headers: PRIVATE }, // the document link page and its routes (Funding Task 12)
     { source: "/s/:token", headers: PRIVATE }, // the signer page (Task 84a, I1)
-    { source: "/s/:token/:action(view|consent|sign|paper|decline|hand-off)", headers: PRIVATE }, // Task 87: hand-off
+    { source: "/s/:token/:action(view|consent|sign|paper|decline|hand-off|fit)", headers: PRIVATE }, // Task 87: hand-off; Task ES-2a: fit
     { source: "/s/:token/document", headers: SIGNING_DOCUMENT }, // the PDF, framed by the signer page only
     { source: "/i/:token", headers: PRIVATE }, // the customer's invoice (Task 34a)
     { source: "/e/:path*", headers: PRIVATE }, // the customer's estimate and its answer route (Task 36)
