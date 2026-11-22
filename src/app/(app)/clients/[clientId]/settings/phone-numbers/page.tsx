@@ -2,7 +2,7 @@ import Link from "next/link";
 import { type DncList, DncLists } from "@/components/dnc-lists";
 import { NumberPorting, type PortChecklist } from "@/components/number-porting";
 import { AddNumber, CallsAbroadSwitch, type PhoneNumberRow, PhoneNumberItem } from "@/components/phone-numbers";
-import { twilioOff } from "@/lib/automation/content";
+import { isStatusOnly, twilioOff } from "@/lib/automation/content";
 import { PORT_STEPS, PORT_WORDS } from "@/lib/calls/porting";
 import { getAgencyRole, getClient, getClientPowers, parseId, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
@@ -73,7 +73,9 @@ export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[
           </h2>
           <p className="meta max-w-prose">
             The numbers this business texts and calls from, in its own Twilio account. The default is used when nothing else picks a number: a
-            conversation that never texted, and a call to someone who never texted. Workflow texts let Twilio pick among them.
+            conversation that never texted, and a call to someone who never texted.{" "}
+            {/* F2-N fix round 1 (review M1): funding sends no workflow texts; its status updates and reminders are the ones Twilio routes */}
+            {isStatusOnly(client.pack_key) ? "Status updates and reminders let Twilio pick among them." : "Workflow texts let Twilio pick among them."}
           </p>
         </div>
         {twilioOff(client.pack_key) ? (

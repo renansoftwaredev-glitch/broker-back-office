@@ -19,7 +19,7 @@ import { allowedLine, INVALID_WORDS as GOOGLE_INVALID_WORDS, notAllowedLine } fr
 import { RESEND_INVALID_WORDS, repliesLine } from "@/lib/connectors/resend/spec";
 import { STRIPE_INVALID_WORDS } from "@/lib/connectors/stripe/spec";
 import { A2P_STATUS_WORDS, type A2pStatus } from "@/lib/connectors/twilio/a2p-checks";
-import { CALLS_BILLED, textBackLine, TWILIO_INVALID_WORDS } from "@/lib/connectors/twilio/spec";
+import { CALLS_BILLED, textBackLine, TWILIO_FUNDING_DOES, TWILIO_INVALID_WORDS } from "@/lib/connectors/twilio/spec";
 
 // The connection cards of a client's Connections page (engine Task 15), one per CONNECTOR_CARDS entry: its status in words, what it does,
 // who bills for it, and what must happen first (one row each since Task 98-4e). Every member sees them; owners and admins also get a card's own connect button (Google,
@@ -159,8 +159,10 @@ function Row({ card, connection, hidden, facts, clientId, admin }: {
 }) {
   const status = cardStatus(card, facts);
   const chip = <Chip tone={statusTone(status)} dot>{status}</Chip>;
-  const lead = firstSentence(card.does);
-  const rest = card.does.slice(lead.length).trim();
+  // F2-N fix round 1 (review I1): a status-only pack that sees Twilio (funding) gets words with no workflow texts in them
+  const does = card.key === "twilio" && isStatusOnly(facts.packKey ?? null) ? TWILIO_FUNDING_DOES : card.does;
+  const lead = firstSentence(does);
+  const rest = does.slice(lead.length).trim();
   if (isWebhookCard(card)) {
     // nothing to open: its webhooks are made in the Webhooks card below
     return (

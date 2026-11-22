@@ -30,6 +30,8 @@ export type NeedsStatus = {
   // email. ghlOnly: texts through GoHighLevel only (credit repair, twilioOff; Ruling EN962: funding may text through Twilio too)
   statusOnly?: boolean;
   ghlOnly?: boolean;
+  // F2-N fix round 1 (review I3): a funding client, whose workflow texts never go (only queued status updates and reminders text, F1-1)
+  funding?: boolean;
 };
 
 const actions = (def: Def) => walkNodes(def).flatMap(({ node }) => (node.type === "action" ? [node] : []));
@@ -126,7 +128,7 @@ export function workflowNeeds(def: Def, status: NeedsStatus): string[] {
   if (needs.has("sms_provider")) {
     const all = actions(def).filter((node) => node.kind === "send_sms");
     // a status-only client's texts that gate 2a always refuses (Task 30 fix round 1, M1): they never go as texts, whatever is connected
-    const refused = status.statusOnly ? all.filter((node) => node.purpose !== "transactional" || !node.content_class) : [];
+    const refused = status.statusOnly ? all.filter((node) => status.funding || node.purpose !== "transactional" || !node.content_class) : [];
     const texts = all.filter((node) => !refused.includes(node));
     // every text goes by email (Task 30): until A2P is approved the gate refuses them (gate 5) and the email goes instead; after it, a
     // text with no connection fails at the sender, so no email is promised (M2)
@@ -141,6 +143,7 @@ export function workflowNeeds(def: Def, status: NeedsStatus): string[] {
       if (status.a2p !== "approved") out.push(emailed ? "Texts go by email until the texting registration is approved" : "Texts wait until the texting registration is approved");
     }
     if (refused.length && refused.every((node) => byEmail.has(node))) out.push(refused.length === 1 ? "This text goes by email" : "These texts go by email");
+    else if (refused.length && status.funding) out.push("Workflow texts never go to funding customers. Give each text an email.");
     else if (refused.length) out.push("Only status, document, stip and appointment texts go to this client's customers");
   }
   if (needs.has("payment_provider") && !status.payments && !(status.paymentManual && !paymentSteps(def))) out.push("Connect a payment provider");

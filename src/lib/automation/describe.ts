@@ -40,11 +40,15 @@ export const REASON_TEXT: Record<string, string> = {
   TAGS_FULL: "the contact has 50 tags, the most a contact can hold", // Task 92-8 fix round 1 (I-1): "tag when it goes" has no room
   COUNSEL_HOLD: "messages for this client are paused",
   TEXT_BACK_BLOCKED: "after a call, only the missed-call reply can text",
-  SMS_PROVIDER_NOT_ALLOWED: "this client's texts go only through its GoHighLevel account",
+  // F2-N fix round 1 (review I2): credit repair, and a client with no provider it may use (no sending row, or one set to Telnyx)
+  SMS_PROVIDER_NOT_ALLOWED: "texting is not set up with a provider this client may use (credit repair texts go only through GoHighLevel)",
   SMS_CONTENT_CLASS: "only status texts can go to this client's customers",
   SMS_NOT_A_CLIENT: "they have no deal, so they get no status texts",
   // Task F1-1 (funding spec §9, §10): FN002's words for the gate's refusal, and FN001 (a funding marketing email with no footer)
-  FUNDING_TEXT_NOT_ALLOWED: "funding texts are status updates and appointment reminders only, to people who agreed to texts",
+  // Ruling EN968 (F2-N fix round 1): a person's own text goes (FUNDING_TEXT_OFFER when it reads as an offer); the rest is a workflow's or
+  // the system's, which text only the queued status updates and appointment reminders
+  FUNDING_TEXT_NOT_ALLOWED: "funding workflows text only status updates and appointment reminders",
+  FUNDING_TEXT_OFFER: "offers and amounts go to funding customers by email, not text",
   FN001: "the business address is missing from Broker profile, and funding marketing emails must show it",
   DEMO_CLIENT: "this is a typed demo client, so no calls or messages go out", // Task DS-9 (C541): the gate's block for a demo prospect's client
   GATE_ERROR: "the sending rules could not be checked",

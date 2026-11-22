@@ -87,7 +87,7 @@ export async function sendContactMessage(input: MessageInput): Promise<ActionRes
       ...(data.from && { from: data.from }),
       ...(data.cc?.length && { cc: data.cc }),
       ...(data.bcc?.length && { bcc: data.bcc }),
-      ...(aiAssist && { aiAssist: aiAssist.assist, aiNonce: aiAssist.nonce }),
+      ...(aiAssist ? { aiAssist: aiAssist.assist, aiNonce: aiAssist.nonce } : { typed: true }), // Ruling EN968: the person's own words
     });
   });
 }

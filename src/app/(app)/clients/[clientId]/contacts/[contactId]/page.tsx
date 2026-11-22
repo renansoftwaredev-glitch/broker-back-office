@@ -287,7 +287,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
             {vault && <ReferredBy clientId={clientId} contactId={contactId} />}
           </span>
         }
-        message={demo ? null : <SendMessageForm contactId={contactId} hasPhone={contact.phone !== null} statusOnly={isStatusOnly(client.pack_key)} channel={startOnEmail ? "email" : undefined} />}
+        message={demo ? null : <SendMessageForm contactId={contactId} hasPhone={contact.phone !== null} statusOnly={isStatusOnly(client.pack_key)} funding={client.pack_key === "funding"} channel={startOnEmail ? "email" : undefined} />}
         note={<NoteForm clientId={clientId} contactId={contactId} />}
         task={<TaskForm clientId={clientId} contactId={contactId} timeZone={client.timezone} userId={userId} />}
         edit={<EditContactForm clientId={clientId} contactId={contactId} fields={fieldDefs} tagOptions={tagChoices} values={values} />}

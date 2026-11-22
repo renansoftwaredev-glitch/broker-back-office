@@ -97,6 +97,7 @@ export async function clientFacts(supabase: Supabase, clientId: number) {
     connected: new Set([...live, ...(hooks.length ? ["webhooks"] : [])]),
     statusOnly: isStatusOnly(business.pack_key), // gate 2a's clients (Task 30 fix round 1, M1)
     ghlOnly: twilioOff(business.pack_key), // credit repair: GoHighLevel only (Ruling EN962)
+    funding: business.pack_key === "funding", // its workflow texts never go (review I3)
   };
   const context: PlaceholderContext = {
     client: { name: business.name, timezone: business.timezone, booking_url: bookingLink(bookingPage, business.booking_url), review_url: business.review_url },

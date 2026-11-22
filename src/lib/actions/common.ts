@@ -78,7 +78,9 @@ export const CODE_MESSAGES: Record<string, string> = {
   // Task F1-1 (funding spec §18.4): a funding marketing email with no business address on the broker profile (src/lib/funding/footer.ts;
   // transactional mail still goes), and the send gate's FUNDING_TEXT_NOT_ALLOWED (a funding text that is no status update or reminder)
   FN001: "Add the business address in Broker profile first: funding marketing emails must show it.",
-  FN002: "Funding texts are status updates and appointment reminders only, to people who agreed to texts. Use email or a call.",
+  // Ruling EN968 (F2-N fix round 1): a person's own text goes to anyone who agreed to texts unless it reads as an offer (FUNDING_TEXT_OFFER)
+  FN002:
+    "On funding, your own texts go to people who agreed to texts, with no offers or amounts, and workflows text only status updates and appointment reminders. Use email for the rest.",
   // Task F1-2b (funding spec §15.2, §18.4): a message whose template needs the link goes only after a person approves it in the Send dialog
   // (queueClientMessage says it as NEEDS_APPROVAL; client_messages' {link} check refuses the row)
   FN003: "This message needs a person's approval before it goes.",

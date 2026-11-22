@@ -9,6 +9,8 @@ import { control, FormError, SelectField, TextField } from "@/components/text-fi
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { useSubmit } from "@/components/use-submit";
+import { FUNDING_TEXT_HINT, STATUS_ONLY_HINT } from "@/components/request-payment";
+import { recordConsent } from "@/lib/actions/consents";
 import { addConversationNote, suggestReply } from "@/lib/actions/conversations";
 import { scheduleMessage, sendContactMessage } from "@/lib/actions/messages";
 import type { Snippet } from "@/lib/conversations/inbox";
@@ -62,6 +64,7 @@ export type ComposerProps = {
   demo: boolean;
   snippets: Snippet[];
   statusOnly: boolean;
+  funding?: boolean; // Ruling EN968: a person's own text goes to anyone who agreed to texts, with no offer or amount
   name: string;
   // the people a note may mention: the client's team but the person writing (Task R4a-3)
   team: { userId: string; email: string }[];
@@ -103,7 +106,7 @@ function slashAt(text: string, caret: number): { start: number; query: string } 
 type Option = { key: string; text: string; title: ReactNode; detail: string | null };
 
 export function Composer(props: ComposerProps) {
-  const { contactId, conversationId, userId, timeZone, off, numbers, emailFrom, snippets, statusOnly, name, team } = props;
+  const { contactId, conversationId, userId, timeZone, off, numbers, emailFrom, snippets, statusOnly, funding = false, name, team } = props;
   const router = useRouter();
   const id = useId();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
@@ -114,6 +117,7 @@ export function Composer(props: ComposerProps) {
   const [copies, setCopies] = useState(false);
   const [notice, setNotice] = useState("");
   const [offer, setOffer] = useState(false);
+  const [agree, setAgree] = useState(false); // Ruling EN968: a text refused for want of text consent offers "They agreed to texts"
   const [picker, setPicker] = useState<{ start: number; query: string; active: number } | null>(null);
   const [later, setLater] = useState<{ at: string; quiet: string | null } | null>(null);
   const body = useRef<HTMLTextAreaElement>(null);
@@ -356,16 +360,30 @@ export function Composer(props: ComposerProps) {
     if (busy || off[by]) return;
     setNotice("");
     setOffer(false);
+    setAgree(false);
     let emailInstead = false;
+    let consent = false;
     const done = await submit(async () => {
       // the suggestion the words came from, when it was written for this channel (Task R4c-1)
       const suggestion = suggested?.channel === by && suggested.proof ? { text: suggested.text, proof: suggested.proof } : null;
       const result = await sendContactMessage({ ...message(by), request_id: crypto.randomUUID(), suggestion });
       emailInstead = !result.ok && result.emailInstead === true && off.email === null;
+      consent = !result.ok && result.consent === true;
       return result;
     });
     setOffer(emailInstead);
+    setAgree(consent);
     if (done) sent(done.status === "demo" ? "Demo: not sent." : "Sent.");
+  }
+
+  // Ruling EN968: the person's word that the contact agreed to texts, recorded as the contact page's consent form records it, then the text
+  async function agreed() {
+    if (busy) return;
+    setNotice("");
+    const recorded = await submit(() => recordConsent(contactId, "sms", "transactional", "granted", "staff", "They agreed to texts (pressed in Conversations)"));
+    if (!recorded) return;
+    setAgree(false);
+    await send("sms");
   }
 
   async function schedule(at: string) {
@@ -425,6 +443,13 @@ export function Composer(props: ComposerProps) {
             </Button>
           </div>
         </section>
+      )}
+      {agree && channel === "sms" && (
+        <p className="flex flex-wrap items-center gap-2 text-sm">
+          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void agreed()}>
+            They agreed to texts
+          </Button>
+        </p>
       )}
       {offer && (
         <p className="flex flex-wrap items-center gap-2 text-sm">
@@ -618,7 +643,7 @@ export function Composer(props: ComposerProps) {
           )}
         </div>
         {!noting && short && <p className="text-sm text-warning">{COMPOSE_WORDS.shortener}</p>}
-        {!noting && statusOnly && channel === "sms" && <p className="meta">Texts to this client&apos;s contacts are status updates only. Send offers by email.</p>}
+        {!noting && statusOnly && channel === "sms" && <p className="meta">{funding ? FUNDING_TEXT_HINT : STATUS_ONLY_HINT}</p>}
       </div>
 
       {!noting && later && (

@@ -127,6 +127,10 @@ export type OneOff = {
   // goes only for status_update and appointment_reminder). Set only by src/lib/connectors/client-messages.ts, from the queued row, never
   // from a request, a workflow step, Auto-pilot or a person (tests/unit/funding/text-key.test.ts pins it; message_begin refuses it with one)
   queuedTemplate?: TemplateKey;
+  // Ruling EN968 (F2-N fix round 1): a person's own typed text (the composer's and the contact page's Send, Send later's drain), never a
+  // suggestion's, Auto-pilot's or a payment request's. On a funding account the gate lets it go to anyone who agreed to texts unless it
+  // reads as an offer (FUNDING_TEXT_OFFER); message_begin refuses it with anything but a member's own transactional text
+  typed?: boolean;
   // Task F2-A0 (funding spec G5): marketing, an offer email of client-messages.ts only (server code, from the template's class, never from a
   // request): the content gate's Reg Z terms, the contact's unsubscribe line and one-click pair, the footer or FN001, the gate's marketing consent
   purpose?: "marketing";
@@ -279,6 +283,7 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
     ...(message.system === "booking" && { appointment_id: message.appointmentId }),
     ...(message.receptionistSession && { receptionist_session: message.receptionistSession, from: message.from ?? null }),
     ...(message.queuedTemplate && { template: message.queuedTemplate }),
+    ...(message.typed && channel === "sms" && { typed: true }),
   };
   // EN279: a copy to a contact of this client follows that contact's email opt-out and Do not disturb, refused like the gate refuses (an
   // address that is no contact's goes). Checked for a new request only: one already begun is message_begin's to answer.
@@ -384,6 +389,7 @@ const MESSAGE_WORDS: Record<string, string> = {
   CONNECTION_MISSING: "No account is connected to send this. An owner can connect one in Settings, Connections.",
   CONNECTION_INVALID: "The account that sends this needs to be connected again. An owner can do it in Settings, Connections.",
   ALREADY_FAILED: "This message was not sent. Close the form and open it again to send a new one.",
+  FUNDING_TEXT_OFFER: "Send offers and amounts by email, not text.", // Ruling EN968
 };
 
 /** A refused one-off message in words, with the email offer for a text. */
@@ -415,5 +421,10 @@ export async function oneOffAction(db: ScopedDb, to: Recipient, message: OneOff)
   return answer(result, message.channel, to.client.timezone);
 }
 
-const answer = (result: Extract<OneOffResult, { ok: false }>, channel: Channel, timeZone: string) =>
-  ({ ok: false as const, error: oneOffWords(result, channel, timeZone), ...(result.emailInstead && { emailInstead: true }) });
+// consent (Ruling EN968): a text refused for want of text consent, so the composer offers "They agreed to texts"
+const answer = (result: Extract<OneOffResult, { ok: false }>, channel: Channel, timeZone: string) => ({
+  ok: false as const,
+  error: oneOffWords(result, channel, timeZone),
+  ...(result.emailInstead && { emailInstead: true }),
+  ...(result.code === "NO_CONSENT" && channel === "sms" && { consent: true }),
+});

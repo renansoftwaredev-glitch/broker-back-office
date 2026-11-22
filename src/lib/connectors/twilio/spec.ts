@@ -21,6 +21,11 @@ export const twilioCard: ConnectorCard = {
   afterDisconnect: "Disconnected. We deleted the saved Auth Token and asked Twilio to delete the key and app we made for calls in the browser. Change the Auth Token in your Twilio Console too.",
 };
 
+// F2-N fix round 1 (review I1; Rulings EN962, EN968): a funding account's card, which never promises workflow texts (gate 2a refuses them
+// there) and names calls: the team's own texts, the queued status updates and appointment reminders.
+export const TWILIO_FUNDING_DOES =
+  "Sends your team's own texts, status updates and appointment reminders, and makes and takes calls, from the client's own Twilio account and numbers. Shows when each text is delivered. If you change the Auth Token in Twilio, connect again with the new one.";
+
 // A connection Twilio stopped, in words for the card. One neutral message for every "not active" answer (EN111: a wrong or changed
 // token, an account suspended or closed, error 20005 whatever its cause); 21608 is the business profile (EN112).
 export const INACTIVE_WORDS = "Twilio stopped this account. Fix it in your Twilio Console, then press Check again.";

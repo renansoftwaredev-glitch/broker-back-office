@@ -88,6 +88,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
         emailing: ready.email || demo, // fix round 1, M5: Email is off, with why, when no email account is connected
         demo,
         statusOnly: isStatusOnly(client.pack_key),
+        funding: client.pack_key === "funding",
         business: client.name,
         team: teamOptions.filter((m) => m.userId !== userId), // a note mentions others (Task R4a-3)
         suggest,
@@ -182,12 +183,13 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
 function composerProps(
   thread: Thread,
   data: Awaited<ReturnType<typeof readComposer>>,
-  { userId, timeZone, texting, emailing, statusOnly, business, demo, team, suggest }: {
+  { userId, timeZone, texting, emailing, statusOnly, funding, business, demo, team, suggest }: {
     userId: string;
     timeZone: string;
     texting: boolean;
     emailing: boolean;
     statusOnly: boolean;
+    funding: boolean;
     business: string;
     demo: boolean;
     team: ComposerProps["team"];
@@ -221,6 +223,7 @@ function composerProps(
     replySubject: (subject && !/^re:/i.test(subject) ? `Re: ${subject}` : subject).slice(0, 200),
     snippets: data.snippets,
     statusOnly,
+    funding,
     name: contactName(contact),
     firstFrom: first ? business : null,
     demo,
