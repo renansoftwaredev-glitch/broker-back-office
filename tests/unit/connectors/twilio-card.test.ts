@@ -75,6 +75,11 @@ describe("the Twilio card", () => {
     expect(funding).not.toContain("does not use Twilio texting");
     // gate 2a refuses a funding client's missed-call text (its texts are about the client's own file), so the card does not promise one
     expect(funding).not.toContain("We text callers you miss");
+    // fix round 1 (review I1): nor workflow texts, which gate 2a refuses there; it names what goes, and calls (Ruling EN968: the team's own texts)
+    expect(funding).toContain("Sends your team&#x27;s own texts, status updates and appointment reminders, and makes and takes calls, from the client&#x27;s own Twilio account and numbers.");
+    expect(funding).toContain("Shows when each text is delivered.");
+    expect(funding).not.toContain("Sends workflow texts");
+    expect(card(panel([]))).toContain("Sends workflow texts");
     expect(card(panel([]))).toContain("We text callers you miss");
     expect(card(panel([], { packKey: "credit-repair" }))).toBe("");
     expect(CONNECTOR_CARDS.find((c) => c.key === "twilio")).toMatchObject({

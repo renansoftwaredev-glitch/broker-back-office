@@ -188,11 +188,12 @@ test("a status-only client is told to turn on GoHighLevel texting, and a text ga
   expect(workflowNeeds(def([visit]), { ...credit, sms: true, a2p: "approved" })).toEqual([]);
   // one it refuses with no email fallback: the plain rule
   expect(workflowNeeds(def([sms]), credit)).toEqual(["Only status, document, stip and appointment texts go to this client's customers"]);
-  // EN962: a funding client set to Twilio is told to set up texting; set to GoHighLevel, to turn it on; the texts it refuses are the same
-  const twilio = { ...credit, ghlOnly: false, sending: { email_provider: "gmail", sms_provider: "twilio" } };
-  expect(workflowNeeds(def([visit, ask]), twilio)).toEqual(["Set up texting for this client (email goes until then)", "Texts go by email until the texting registration is approved", "This text goes by email"]);
-  expect(workflowNeeds(def([visit]), { ...twilio, sending: { email_provider: "gmail", sms_provider: "ghl" } })[0]).toBe("Turn on GoHighLevel texting (email goes until then)");
-  expect(workflowNeeds(def([sms]), twilio)).toEqual(["Only status, document, stip and appointment texts go to this client's customers"]);
+  // EN962 and fix round 1 (review I3): a funding workflow's texts never go, whatever is connected (only queued status updates and
+  // appointment reminders text there, F1-1), so no line asks to set texting up
+  const funding = { ...credit, ghlOnly: false, funding: true, sending: { email_provider: "gmail", sms_provider: "twilio" } };
+  expect(workflowNeeds(def([visit, ask]), funding)).toEqual(["These texts go by email"]);
+  expect(workflowNeeds(def([visit]), { ...funding, sms: true, a2p: "approved" })).toEqual(["This text goes by email"]);
+  expect(workflowNeeds(def([sms]), funding)).toEqual(["Workflow texts never go to funding customers. Give each text an email."]);
 });
 
 // Task 36: "Send an estimate" needs the sender of the channel it names

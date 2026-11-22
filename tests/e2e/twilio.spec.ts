@@ -131,6 +131,9 @@ test.describe.serial("twilio", () => {
     await openConnection(twilioCard);
     await expect(twilioCard).toContainText("Not connected");
     await expect(twilioCard).not.toContainText("We text callers you miss"); // gate 2a refuses a funding client's missed-call text
+    // fix round 1 (review I1): no workflow texts promised; the team's own texts, status updates, reminders and calls (EN968)
+    await expect(twilioCard).toContainText("Sends your team's own texts, status updates and appointment reminders, and makes and takes calls");
+    await expect(twilioCard).not.toContainText("Sends workflow texts");
     await twilioCard.getByLabel("Account SID").fill(account.sid);
     await twilioCard.getByLabel("Auth Token").fill(account.token);
     await twilioCard.getByRole("button", { name: "Connect", exact: true }).click();
@@ -144,6 +147,9 @@ test.describe.serial("twilio", () => {
     await page.goto(`/clients/${fundingId}/settings/phone-numbers`);
     await expect(page.getByRole("heading", { name: "Phone numbers", level: 2 })).toBeVisible();
     await expect(page.getByText("No numbers yet.")).toBeVisible();
+    // fix round 1 (review M1): on funding, status updates and reminders (not workflow texts) let Twilio pick a number
+    await expect(page.getByText("Status updates and reminders let Twilio pick among them.", { exact: false })).toBeVisible();
+    await expect(page.getByText("Workflow texts let Twilio pick among them.", { exact: false })).toHaveCount(0);
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "the page does not scroll sideways").toBe(true);
   });

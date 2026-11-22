@@ -1955,6 +1955,20 @@ export async function seedDemoConversation(clientId: number): Promise<number> {
   return mara;
 }
 
+// F2-N fix round 1 (Ruling EN968): the client on the funding pack (a demo agency's, so a send is recorded, never sent) and Fay, who texted in
+// and never agreed to texts, where it is afternoon now. Removed with the agency.
+export async function seedFundingTexter(clientId: number): Promise<number> {
+  const admin = adminClient();
+  const zones = ["Pacific/Honolulu", "America/Los_Angeles", "America/Chicago", "America/Sao_Paulo", "Europe/London", "Europe/Moscow", "Asia/Kolkata", "Asia/Shanghai", "Australia/Sydney", "Pacific/Auckland"];
+  const hourIn = (timeZone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
+  const timezone = zones.find((z) => hourIn(z) >= 12 && hourIn(z) <= 17);
+  if (!timezone) throw new Error("no zone is in the afternoon now");
+  must(await admin.from("clients").update({ pack_key: "funding" }).eq("id", clientId).select("id"), "put the client on the funding pack");
+  const fay = must(await admin.from("contacts").insert({ client_id: clientId, first_name: "Fay", last_name: "Funding", phone: "+13125550184", timezone }).select("id").single(), "add Fay").id;
+  await seedInboundText(clientId, fay, "Did you get my statements?");
+  return fay;
+}
+
 // Task R4a-3: four customers for notes, search, bulk actions, export and live updates. Ann, Ben and Cy texted (unread); Dot was emailed (read).
 // Nobody owns them. Removed with the client.
 export async function seedTeamInbox(clientId: number): Promise<{ ann: number; ben: number; cy: number; dot: number }> {

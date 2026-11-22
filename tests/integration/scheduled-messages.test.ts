@@ -12,6 +12,7 @@ vi.mock("next/cache", () => ({ refresh: () => undefined })); // the composer's p
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { attachTwilioNumbers, connectTwilio } from "@/lib/actions/connections";
+import { recordConsent } from "@/lib/actions/consents";
 import { scheduleMessage, sendContactMessage } from "@/lib/actions/messages";
 import { drainScheduled } from "@/lib/conversations/drain";
 import { deliveryWords } from "@/lib/conversations/status";
@@ -37,8 +38,8 @@ const openZone = () => {
 
 // A client texting through its own Twilio account with one number on its service, A2P approved; a contact who agreed to texts and has a
 // conversation (their text in).
-async function texting(name: string): Promise<{ clientId: number; contactId: number; account: MockAccount; number: string }> {
-  const clientId = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `${name} ${randomUUID().slice(0, 6)}` }).select("id").single(), "make a client").id;
+async function texting(name: string, pack: string | null = null): Promise<{ clientId: number; contactId: number; account: MockAccount; number: string }> {
+  const clientId = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `${name} ${randomUUID().slice(0, 6)}`, pack_key: pack }).select("id").single(), "make a client").id;
   const account = twilio.addAccount();
   const number = twilio.addNumber(account, `+1312555${String(Math.floor(1000 + Math.random() * 9000))}`);
   session.client = owner.client;
@@ -110,6 +111,31 @@ test("a scheduled text goes once, from the chosen number, as the member who sche
   // later drains find nothing more to send
   expect(await drain()).toBe(0);
   expect(sendsOf(account)).toHaveLength(1);
+});
+
+// F2-N fix round 1 (Ruling EN968; Renan: "Yes i should be able to text call anyone i want"): a person's own text on a funding account goes
+// through its Twilio, now and by Send later, to anyone who agreed to texts (Ana has no deal); one that reads as an offer is refused in words
+// and nothing goes; to a contact with no text consent the refusal says so (consent: the composer's "They agreed to texts"), and once the
+// consent is recorded through the existing path it goes
+test("a funding account's own texts go through Twilio, now and later; an offer is refused; a missing consent is recorded, then it goes", async () => {
+  const { clientId, contactId, account, number } = await texting("Funding typed", "funding");
+  const text = (contact: number, body: string) => sendContactMessage({ contact_id: contact, channel: "sms", subject: "", body, from: number, request_id: randomUUID() });
+  session.client = owner.client;
+  expect(await text(contactId, "Got your statements, thanks")).toMatchObject({ ok: true });
+  expect(account.messages.map((m) => m.body)).toEqual([expect.stringContaining("Got your statements, thanks")]);
+  expect(await text(contactId, "Your offer: $50,000 at a 1.35 factor")).toEqual({ ok: false, error: "Send offers and amounts by email, not text." });
+  expect(account.messages).toHaveLength(1);
+  const later = await scheduleDue(clientId, contactId, number, "Can you send the June statement?");
+  await drain();
+  expect(ok(await admin.from("scheduled_messages").select("status").eq("id", later).single(), "read the row").status).toBe("sent");
+  expect(account.messages).toHaveLength(2);
+
+  const bea = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Bea", phone: "+12125550189", timezone: openZone() }).select("id").single(), "add Bea").id;
+  session.client = owner.client;
+  expect(await text(bea, "Thanks!")).toEqual({ ok: false, error: "This contact has not agreed to texts.", consent: true });
+  expect(await recordConsent(bea, "sms", "transactional", "granted", "staff")).toMatchObject({ ok: true });
+  expect(await text(bea, "Thanks!")).toMatchObject({ ok: true });
+  expect(account.messages).toHaveLength(3);
 });
 
 test("a text the provider refuses records the provider's code, on the row and on its message", async () => {

@@ -15,6 +15,7 @@ import {
   seedComposer,
   seedConversations,
   seedDemoConversation,
+  seedFundingTexter,
   seedInboundText,
   seedSigningSender,
   seedTeamInbox,
@@ -599,6 +600,49 @@ test.describe.serial("conversations", () => {
       await composerOf(page, "Mara Demo").locator("label", { hasText: /^Text$/ }).click();
       await expect(composerOf(page, "Mara Demo").getByRole("combobox", { name: "Message" })).toHaveValue("");
       await axe(page);
+    } finally {
+      await deleteAgency(made.agencyId);
+      await deleteUserByEmail(demoEmail);
+    }
+  });
+
+  // F2-N fix round 1 (Ruling EN968; Renan: "Yes i should be able to text call anyone i want"): on a funding account a person's own text goes
+  // to anyone who agreed to texts; one that reads as an offer is refused in plain words; with no text consent, "They agreed to texts" records
+  // it in one press and sends. A demo agency's client, so every gate runs and the send is recorded, never sent.
+  test("a funding account's own texts: the rule above Send, an offer refused, and They agreed to texts records the consent and sends", async ({ page }) => {
+    const demoEmail = "e2e-conversations-funding@example.com";
+    const made = await createMemberInDemoAgency(demoEmail);
+    try {
+      const demo = { email: demoEmail, password: made.password, totpSecret: await enrollTotp(demoEmail, made.password) };
+      await seedFundingTexter(made.clientId); // the client on the funding pack, and Fay, who texted in and never agreed to texts
+      await seedDemoConversation(made.clientId); // Mara agreed to texts
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await loginWithMfa(page, demo);
+      const demoInbox = `/clients/${made.clientId}/conversations`;
+      await open(page, `${demoInbox}?c=${await conversationId(page, demoInbox, "Mara Demo")}`);
+      const mara = composerOf(page, "Mara Demo");
+      await mara.locator("label", { hasText: /^Text$/ }).click();
+      await expect(mara.getByText("Texts go only to people who agreed to texts. Send offers and amounts by email.")).toBeVisible();
+      await mara.getByRole("combobox", { name: "Message" }).fill("Your offer: $50,000 at a 1.35 factor");
+      await mara.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(mara.getByRole("alert")).toContainText("Send offers and amounts by email, not text.");
+      await mara.getByRole("combobox", { name: "Message" }).fill("Got your statements, thanks.");
+      await mara.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(mara.getByText("Demo: not sent.", { exact: true })).toBeVisible();
+      await axe(page);
+
+      await open(page, `${demoInbox}?c=${await conversationId(page, demoInbox, "Fay Funding")}`);
+      const box = composerOf(page, "Fay Funding");
+      await box.getByRole("combobox", { name: "Message" }).fill("Can you send the June statement?");
+      await box.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(box.getByRole("alert")).toHaveText("This contact has not agreed to texts.");
+      await axe(page);
+      await box.getByRole("button", { name: "They agreed to texts" }).click();
+      await expect(box.getByText("Demo: not sent.", { exact: true })).toBeVisible();
+      await expect(page.getByRole("region", { name: /^Messages and calls with Fay Funding/ })).toContainText("Can you send the June statement?");
+      await expect(box.getByRole("button", { name: "They agreed to texts" })).toHaveCount(0);
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect(await fits(page), "no sideways scroll at 390 px").toBe(true);
     } finally {
       await deleteAgency(made.agencyId);
       await deleteUserByEmail(demoEmail);

@@ -307,6 +307,20 @@ test("Twilio refuses the call: it is marked not connected and the person reads w
   expect(ok(await admin.from("calls").select("id").eq("client_id", clientId), "the calls")).toHaveLength(1); // nothing new written
 });
 
+// F2-N fix round 1 (review M4): a credit-repair client's Call is refused on the server too, here one whose Twilio account is still connected
+// from before (C01); a funding account's Call rings as on any other pack (Ruling EN962)
+test("a credit-repair client's Call is refused on the server and nothing rings; a funding client's rings", async () => {
+  const credit = await callingClient("Calls Credit");
+  ok(await admin.from("clients").update({ pack_key: "credit-repair" }).eq("id", credit.clientId).select("id"), "credit repair, its Twilio still connected");
+  expect(await as(owner, () => startCall({ clientId: credit.clientId, contactId: credit.ann }))).toEqual({ ok: false, error: MY_CALLS_WORDS.notSetUp });
+  expect(credit.account.calls).toHaveLength(0);
+  expect(ok(await admin.from("calls").select("id").eq("client_id", credit.clientId), "the calls")).toEqual([]);
+  const funding = await callingClient("Calls Funding");
+  ok(await admin.from("clients").update({ pack_key: "funding" }).eq("id", funding.clientId).select("id"), "funding");
+  expect(await as(owner, () => startCall({ clientId: funding.clientId, contactId: funding.ann }))).toMatchObject({ ok: true, data: { demo: false, cellEnding: "0190" } });
+  expect(funding.account.calls).toHaveLength(1);
+});
+
 test("a demo agency's Call is recorded Demo and never reaches Twilio (EN283)", async () => {
   const demo = await fx.member("owner");
   ok(await admin.from("agencies").update({ is_demo: true }).eq("id", fx.agencyId).select("id"), "make the agency a demo");
