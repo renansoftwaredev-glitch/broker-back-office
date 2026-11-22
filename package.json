@@ -57,7 +57,7 @@
     "eslint-config-next": "16.4.6",
     "happy-dom": "21.0.4",
     "otpauth": "9.5.2",
-    "shadcn": "4.21.4",
+    "shadcn": "4.23.0",
     "supabase": "2.120.0",
     "tailwindcss": "4.3.3",
     "tsx": "4.23.15",
