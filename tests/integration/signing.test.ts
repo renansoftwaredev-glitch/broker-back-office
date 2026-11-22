@@ -111,7 +111,7 @@ afterAll(async () => {
 test("sending emails one link and the stored message has no token", async () => {
   mail.sent.length = 0;
   const sent = await send(contract.id);
-  expect(sent).toEqual({ ok: true, data: { request_id: expect.any(Number), emailed: true } });
+  expect(sent).toEqual({ ok: true, data: { request_id: expect.any(Number), emailed: true, copied: true } }); // Task ES-2a (item 10): no copies asked for, so none failed
   expect(mail.sent).toHaveLength(1);
   expect(mail.sent[0]!.to).toBe("robin@example.com");
   expect(mail.sent[0]!.body).toContain('"Ask for paper instead"');
@@ -128,7 +128,7 @@ test("sending emails one link and the stored message has no token", async () => 
 test("a staff upload is checked and hashed before sending and the bytes never leave the action", async () => {
   const sent = await send(contract.id);
   if (!sent.ok) throw new Error(sent.error);
-  expect(Object.keys(sent.data).sort()).toEqual(["emailed", "request_id"]);
+  expect(Object.keys(sent.data).sort()).toEqual(["copied", "emailed", "request_id"]);
   const row = ok(await admin.from("signing_requests").select("original_sha256, page_count, original_document_id, source").eq("id", sent.data.request_id).single(), "read the request");
   expect(row).toEqual({ original_sha256: `\\x${sha256(original)}`, page_count: 2, original_document_id: contract.id, source: "upload" });
   const broken = await upload(new TextEncoder().encode("%PDF-1.7\nnot really a pdf"));
@@ -295,7 +295,7 @@ test("a link of a Deleted client is not found", async () => {
 test("a lost send outcome stays unknown and is not made due again", async () => {
   mail.fail = true;
   const sent = await send(contract.id);
-  expect(sent).toEqual({ ok: true, data: { request_id: expect.any(Number), emailed: false } });
+  expect(sent).toEqual({ ok: true, data: { request_id: expect.any(Number), emailed: false, copied: true } });
   if (!sent.ok) return;
   const signer = ok(await admin.from("signing_signers").select("id").eq("request_id", sent.data.request_id).single(), "read the signer");
   const messages = ok(await admin.from("messages").select("status").eq("client_id", clientId).eq("kind", "signing_request").order("id", { ascending: false }).limit(1), "read the message");

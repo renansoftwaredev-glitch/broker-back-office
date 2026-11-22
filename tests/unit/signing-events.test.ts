@@ -10,3 +10,20 @@ test("the portal event reads as signed in the portal, with no email sent", () =>
   );
   expect(html).toMatch(/<p class="font-medium">Signed in the portal, no email sent<\/p>/); // never the bare kind
 });
+
+// Task ES-2a (item 10): a copy recipient's and a deadline's events in words
+test("copy and deadline events read in words, the deadline with its new day", () => {
+  const at = "2026-11-22T15:00:00Z";
+  const html = renderToStaticMarkup(
+    createElement(SigningEvents, {
+      events: [
+        { kind: "copy_added", at, ip: null, user_agent: null, detail: { copy: 1 } },
+        { kind: "copy_sent", at, ip: null, user_agent: null, detail: { copy: 1 } },
+        { kind: "deadline_changed", at, ip: null, user_agent: null, detail: { to: "2026-12-01T05:59:00Z", revived: true } },
+      ],
+      timeZone: "America/Chicago",
+    }),
+  );
+  for (const words of ["Added to get a copy", "Signed copy emailed", "Deadline changed"]) expect(html).toContain(words);
+  expect(html).toMatch(/The link works until [^<]+, again after it had expired\./);
+});

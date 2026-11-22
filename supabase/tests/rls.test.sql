@@ -284,6 +284,8 @@ insert into signing_fields (client_id, request_id, signer_position, kind, page, 
 -- Task 87: a bulk send per client from its template, with an item per contact (written by the bulk functions only)
 insert into signing_bulk_sends (client_id, template_id, title, selection_label, total) select client_id, id, 'Agreement', 'Picked', 1 from signing_templates;
 insert into signing_bulk_items (client_id, bulk_id, contact_id) select b.client_id, b.id, k.id from signing_bulk_sends b join contacts k on k.client_id = b.client_id;
+-- Task ES-2a (item 10): a copy-only recipient per request (written by its definers only; members read every column but the link's hash)
+insert into signing_copies (client_id, request_id, position, email) select client_id, id, 1, 'copy@example.com' from signing_requests;
 -- appointments (Task 22): one per contact, members write them like tasks
 insert into appointments (client_id, contact_id, title, starts_at, ends_at) select client_id, id, 'Visit', now() + interval '1 day', now() + interval '25 hours' from contacts;
 -- Task R5d-1: a paid booking's deposit per appointment (written by its definers and the service role only; members read, the Calendar shows it)
@@ -668,6 +670,7 @@ select is(
                                  'vault_value_reviews', -- F1-2a: written by link_vault_value_set and vault_value_review_decide only
                                  'statement_reads', 'statement_periods', 'statement_flags', 'statement_figures', -- F1-3b: written by the reader's definers only
                                  'funding_watches', -- F2-E: written by the watch's trigger and definers only
+                                 'signing_copies', -- ES-2a (item 10): written by its definers only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'

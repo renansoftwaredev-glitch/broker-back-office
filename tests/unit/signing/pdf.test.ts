@@ -358,6 +358,16 @@ test("the certificate lists each signer's fields filled and when", async () => {
   expect(lines).toContain("Field filled: Initials, page 2, 2026-10-13 15:30:00 UTC");
 });
 
+// Task ES-2a (item 10)
+test("the certificate names each copy-only recipient and prints a chosen option or a number as filled", async () => {
+  const fields = [fieldOf({ kind: "dropdown", label: "Plan", value: "Growth plan" }), fieldOf({ kind: "number", label: "Seats", value: "-12.5" })];
+  const lines = certificateLines({ ...(await input({ fields, copies: [{ name: "Lee Counsel", email: "counsel@example.com" }, { name: null, email: "boss@example.com" }] })), pages: 3 }).join("\n");
+  expect(lines).toContain("Copy sent to: Lee Counsel <counsel@example.com> (does not sign)");
+  expect(lines).toContain("Copy sent to: boss@example.com (does not sign)");
+  expect(lines).toContain("Field filled: Plan, page 1, 2026-10-13 15:20:00 UTC: Growth plan");
+  expect(lines).toContain("Field filled: Seats, page 1, 2026-10-13 15:20:00 UTC: -12.5");
+});
+
 // ---------------------------------------------------------------- Task 85b fix round 1 (task-85b-review.md I2, I3, M2, M5, M8)
 
 // The text drawn on a page as a reader extracts it (Task ES-2a: the copy draws with embedded Unicode fonts, through their ToUnicode maps).

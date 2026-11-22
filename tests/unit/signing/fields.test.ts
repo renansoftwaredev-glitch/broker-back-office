@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
 import { PLACEHOLDERS } from "@/lib/automation/placeholders";
 import {
-  dateSignedText, FIELD_KINDS, fieldName, fieldSchema, fieldsForSigner, fieldsSchema, initialsOf, MAX_FIELDS, missingPrefill, missingRequired, PREFILL_KEYS,
-  prefillValues, signersWithoutSignature,
+  dateSignedText, FIELD_KINDS, fieldName, fieldSchema, fieldsForSigner, fieldsSchema, initialsOf, isNumberValue, MAX_FIELDS, missingPrefill, missingRequired,
+  PREFILL_KEYS, prefillValues, signersWithoutSignature,
 } from "@/lib/signing/fields";
 
 const box = { page: 1, x: 0.1, y: 0.2, w: 0.3, h: 0.05 };
@@ -14,7 +14,7 @@ const words = (value: unknown) => {
 
 test("limits: 100 fields, 10 signers, boxes inside the page", () => {
   expect(MAX_FIELDS).toBe(100);
-  expect(FIELD_KINDS).toEqual(["signature", "initials", "name", "date_signed", "text", "checkbox"]);
+  expect(FIELD_KINDS).toEqual(["signature", "initials", "name", "date_signed", "text", "checkbox", "number", "dropdown", "radio"]);
   expect(words(field())).toBeNull();
   expect(fieldsSchema.safeParse(Array.from({ length: 100 }, () => field())).success).toBe(true);
   expect(fieldsSchema.safeParse(Array.from({ length: 101 }, () => field())).success).toBe(false);
@@ -36,6 +36,26 @@ test("limits: 100 fields, 10 signers, boxes inside the page", () => {
   expect(words(field({ kind: "text", label: "x".repeat(81) }))).toEqual(["Use 80 characters or fewer"]);
 });
 
+// Task ES-2a (item 10)
+test("a dropdown and a radio group carry 1 to 20 options, each 1 to 80 characters, no two the same; other kinds keep none", () => {
+  expect(fieldSchema.parse(field({ kind: "dropdown", options: [" Small ", "Large"] })).options).toEqual(["Small", "Large"]);
+  expect(fieldSchema.parse(field({ kind: "radio", options: ["Card"] })).options).toEqual(["Card"]);
+  expect(words(field({ kind: "dropdown" }))).toEqual(["Give the list at least one option"]);
+  expect(words(field({ kind: "radio", options: [] }))).toEqual(["Give the list at least one option"]);
+  expect(words(field({ kind: "dropdown", options: Array.from({ length: 21 }, (_, i) => `Option ${i}`) }))).toEqual(["Use at most 20 options"]);
+  expect(words(field({ kind: "dropdown", options: ["x".repeat(81)] }))).toEqual(["Use 80 characters or fewer for each option"]);
+  expect(words(field({ kind: "dropdown", options: ["Yes", "yes"] }))).toEqual(["Use each option once"]);
+  expect(words(field({ kind: "dropdown", options: ["  "] }))).toEqual(["Leave no option empty"]);
+  expect(words(field({ kind: "dropdown", options: ["Tab\there"] }))).toEqual(["Leave out line breaks and special characters"]);
+  expect(fieldSchema.parse(field({ kind: "text", options: ["ignored"] })).options).toBeNull();
+  expect(fieldSchema.parse(field({ kind: "number" })).options).toBeNull();
+});
+
+test("a number is an optional minus, digits and an optional decimal part, at most 15 digits, with no separators", () => {
+  for (const ok of ["0", "1250", "-12.5", "0.75", "123456789012345", "-1234567890.12345"]) expect(isNumberValue(ok), ok).toBe(true);
+  for (const bad of ["", "1,250", "1 250", "+5", "1e5", ".5", "5.", "--1", "1.2.3", "1234567890123456", "12a", "١٢"]) expect(isNumberValue(bad), bad).toBe(false);
+});
+
 test("missingRequired lists empty required text and checkbox fields only", () => {
   const fields = [
     { id: 1, kind: "signature", required: true },
@@ -50,6 +70,10 @@ test("missingRequired lists empty required text and checkbox fields only", () =>
   expect(missingRequired(fields, { 2: "Acme", 4: "yes", 7: "" })).toEqual([7]);
   expect(missingRequired(fields, { 2: "   ", 4: "yes", 7: "yes" })).toEqual([2]);
   expect(missingRequired(fields, { 2: "Acme", 4: "yes", 7: "yes" })).toEqual([]);
+  // Task ES-2a (item 10): a required number, dropdown or radio group too
+  const more = [{ id: 8, kind: "number", required: true }, { id: 9, kind: "dropdown", required: true }, { id: 10, kind: "radio", required: false }] as const;
+  expect(missingRequired(more, {})).toEqual([8, 9]);
+  expect(missingRequired(more, { 8: "3", 9: "Small" })).toEqual([]);
 });
 
 test("every prefill key has a placeholder resolver", () => {
