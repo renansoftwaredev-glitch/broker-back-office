@@ -213,6 +213,17 @@ test("a refused sign leaves nothing behind: no request, no document, no permissi
   expect(await application(f.linkId)).toBe("needed");
 });
 
+// ES-2a fix round 1 (as /s/ since item 14, review m8): a name the copy cannot print is refused before the portal's consent is recorded
+test("ES-2a fix 1: a portal sign refused for its name (GLYPH) records no view and no consent", async () => {
+  const f = await file("Gil");
+  const response = await sign(f, { name: "Gil 😀 Reyes" });
+  expect([response.status, ((await response.json()) as { error: string }).error]).toEqual([400, "GLYPH"]);
+  const kinds = (await Promise.all((await requestsOf(f.deal)).map((r) => eventsOf(r.id)))).flat().map((e) => e.kind);
+  expect(kinds).not.toContain("viewed");
+  expect(kinds).not.toContain("consented");
+  expect(kinds).not.toContain("signed");
+});
+
 // ES-2a fix round 1 (item 1, security review I1): the portal asks the emailed code before it signs, with the signer link's rules, by plain
 // form posts (no JavaScript); without a browser that passed, Sign and send is IDENTITY and nothing is written
 test("ES-2a fix 1: the portal signs nothing until this browser typed the code emailed to the link's contact", async () => {
