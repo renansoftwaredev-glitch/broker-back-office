@@ -15,7 +15,7 @@ import { pickNumber } from "@/lib/calls/words";
 import { campaignRows } from "@/lib/connectors/twilio/a2p";
 import { campaignStatus } from "@/lib/connectors/twilio/a2p-checks";
 import { settingsForm } from "@/lib/connectors/twilio/numbers";
-import { NUMBER_STATE_WORDS, numberWords, oneAddressWords } from "@/lib/connectors/twilio/spec";
+import { forgetWords, NUMBER_STATE_WORDS, numberWords, oneAddressWords } from "@/lib/connectors/twilio/spec";
 
 const n = (state: "ours" | "elsewhere" | "free", where: string | null = null) => ({ provider_ref: "PN1", e164: "+13125550301", name: "Main line", state, where, action: null });
 
@@ -91,4 +91,11 @@ test("the Connections card points to Settings, Phone numbers for the account's n
   expect(html).not.toContain("Numbers in this Twilio account");
   expect(html).not.toContain("Reading the numbers in this Twilio account");
   expect(html).not.toContain("Use these numbers");
+});
+
+test("fix round 2 (re-review N2): Clear asks first, saying where a gone number's texts went and what Clear forgets", () => {
+  expect(forgetWords("+13125550302", "ghl.example.test")).toBe(
+    "Forget what +13125550302 had before? Its texts went to ghl.example.test. If it is still in another Twilio account, connect that account here and press Move back instead.",
+  );
+  expect(forgetWords("+13125550302", null)).toBe("Forget what +13125550302 had before? If it is still in another Twilio account, connect that account here and press Move back instead.");
 });

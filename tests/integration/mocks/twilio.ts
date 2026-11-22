@@ -27,6 +27,7 @@
 //                                                                         StatusCallbackMethod; the fields not sent are kept): 200 with the app
 //   GET|POST /v1/Services, GET|POST /v1/Services/{MG}, GET|POST /v1/Services/{MG}/PhoneNumbers   Messaging Services
 //   DELETE /v1/Services/{MG}/PhoneNumbers/{PN}                            a number off the service (F2-O, a move back): 204 with no body
+//   GET  /v1/Services/{MG}/PhoneNumbers/{PN}                              one sender of the service, 404 when it is not on it (F2-O round 2)
 //   GET  /v1/PhoneNumbers/Countries/US                                    the monthly price per number type
 //   GET|POST /v2/Services, POST /v2/Services/{GA}                         Intelligence Services (intelligence.twilio.com; Task R4b-3): UniqueName
 //                                                                         unique per account (else 409, 20001), WebhookUrl, AutoTranscribe …
@@ -140,8 +141,9 @@ export type TwilioMock = {
   recordings: Map<string, { account: string; status: string; body: Buffer }>;
   /** When set, adding a number to a Messaging Service changes its voice_url to this (to show the app reads it back, EN143). */
   voiceOnAttach: string | null;
-  /** F2-O fix round 1: the next answers for a number's update (IncomingPhoneNumbers/{PN} POST) instead of applying it, in order. */
-  failNumberUpdate: MockAnswer[];
+  /** F2-O fix round 1: the next answers for a number's update (IncomingPhoneNumbers/{PN} POST) instead of applying it, in order; null
+   *  applies that one as usual (fix round 2: a later update fails, an earlier one goes). */
+  failNumberUpdate: (MockAnswer | null)[];
   /** F2-O fix round 1 (review m7b): an empty SmsApplicationSid or VoiceApplicationSid leaves the app in place, as if Twilio ignored it. */
   keepAppOnEmpty: boolean;
   /** F2-O fix round 1 (review m3): at most this many numbers in one page of a service's PhoneNumbers (Twilio pages; the app reads one). */
@@ -500,6 +502,12 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
       };
       account.services.push(service);
       return json(response, 201, serviceJson(account, service));
+    }
+    if ((m = /^\/v1\/Services\/(MG[0-9a-f]{32})\/PhoneNumbers\/(PN[0-9a-f]{32})$/.exec(path)) && method === "GET") {
+      const service = account.services.find((s) => s.sid === m![1]);
+      const n = account.numbers.find((x) => x.sid === m![2]);
+      if (!service || !n || !service.numbers.includes(n.sid)) return error(response, 404, 20404, "The requested resource was not found");
+      return json(response, 200, { sid: n.sid, phone_number: n.phone_number, service_sid: service.sid, account_sid: account.sid });
     }
     if ((m = /^\/v1\/Services\/(MG[0-9a-f]{32})\/PhoneNumbers\/(PN[0-9a-f]{32})$/.exec(path)) && method === "DELETE") {
       const service = account.services.find((s) => s.sid === m![1]);
