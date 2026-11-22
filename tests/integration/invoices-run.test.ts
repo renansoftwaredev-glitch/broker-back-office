@@ -159,7 +159,7 @@ test("SEC-1: an invoice's link is its own key's; Copy link gives the sent link; 
   const fresh = /\/i\/([A-Za-z0-9_-]{43})$/.exec(renewed.data.link)?.[1];
   expect(fresh).toMatch(/^[A-Za-z0-9_-]{43}$/);
   expect(fresh).not.toBe(token);
-  expect(ok(await admin.rpc("invoice_view", { p_token: token, p_record: false }), "read the old link")).toBeNull();
+  expect(await admin.rpc("invoice_view", { p_token: token, p_record: false })).toMatchObject({ data: null, error: null });
   expect(ok(await admin.rpc("invoice_view", { p_token: fresh!, p_record: false }), "read the new link")).toMatchObject({ status: "open" });
   expect(await send(id)).toMatchObject({ ok: true });
   expect(linkIn(email.sent[1]!.body)).toBe(fresh);

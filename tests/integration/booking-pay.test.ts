@@ -549,7 +549,7 @@ test("Book from the record: the team asks for the deposit by email through the s
   must(await sendDepositLink({ appointmentId: id, channel: "email", requestId })); // the same request again: sent once
   expect(mail.sent).toHaveLength(1);
   expect(mail.sent[0]).toMatchObject({ to: "dee@example.test", subject: expect.stringMatching(/^Your deposit for Record /) });
-  const token = /http:\/\/app\.example\.test\/b\/pay\/([A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43})/.exec(mail.sent[0]!.body)?.[1];
+  const token = /http:\/\/app\.example\.test\/b\/pay\/([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/.exec(mail.sent[0]!.body)?.[1]; // SEC-1: the booking's keyed pay link
   expect(token).toBeDefined();
   const stored = ok(await admin.from("messages").select("body").eq("client_id", s.clientId).eq("channel", "email"), "read the message");
   expect(stored).toHaveLength(1);

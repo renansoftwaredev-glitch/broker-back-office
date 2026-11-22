@@ -26,6 +26,9 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
   return signingRoute(createAdminSupabase(), token, "hand a document on", async (link, db) => {
     const json = request.headers.get("accept")?.includes("application/json");
     if (link.mode !== "open" || link.inPerson) return signerAnswer(request, token, { error: "SG005" }, 409);
+    // SEC-1: a typed demo client sends nothing, so nothing is handed on (refuseDemo's rule, read with the service role)
+    const { data: demo, error: demoError } = await db.rpc("client_is_demo", {});
+    if (demoError || demo) return signerAnswer(request, token, { error: demoError ? "RETRY" : "DEMO" }, 409);
     const form = await request.formData().catch(() => null);
     if (!form) return signerAnswer(request, token, { error: "RETRY" }, 400);
     const name = String(form.get("name") ?? "").trim();

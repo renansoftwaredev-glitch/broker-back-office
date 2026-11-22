@@ -6,7 +6,7 @@
 // (payment_record_manual, payment_void_manual) in the member's name; a fee line through fee_invoice (the money power).
 import { z } from "zod";
 import { isStatusOnly } from "@/lib/automation/content";
-import { DbError, ProviderError } from "@/lib/automation/errors";
+import { DbError, logCode, ProviderError } from "@/lib/automation/errors";
 import { oneOffAction, oneOffProblem, recipientOf } from "@/lib/automation/one-off";
 import type { Json, TablesUpdate } from "@/lib/database.types";
 import { MAX_VALUE_CENTS, formatMoney, toCents } from "@/lib/money";
@@ -896,7 +896,7 @@ export async function sendInvoice(input: { invoice_id: number; channel: "sms" | 
       try {
         link = await issueInvoiceLink(db, invoice.client_id, invoice.id);
       } catch (error) {
-        console.error("invoice: no link", { code: (error as { code?: string }).code ?? (error instanceof Error ? error.message : "UNEXPECTED"), clientId: invoice.client_id });
+        console.error("invoice: no link", { code: logCode(error), clientId: invoice.client_id });
         throw fail("The invoice link could not be made. Please try again.");
       }
       const sent = await oneOffAction(db, to, {
@@ -1075,7 +1075,7 @@ export async function markInvoiceSent(input: { invoice_id: number }): Promise<Ac
       try {
         await issueInvoiceLink(db, invoice.client_id, invoice.id);
       } catch (error) {
-        console.error("invoice: no link", { code: (error as { code?: string }).code ?? (error instanceof Error ? error.message : "UNEXPECTED"), clientId: invoice.client_id });
+        console.error("invoice: no link", { code: logCode(error), clientId: invoice.client_id });
         throw fail("The invoice link could not be made. Please try again.");
       }
       const now = new Date().toISOString();
@@ -1161,7 +1161,7 @@ export async function sendEstimate(input: { invoice_id: number; channel: "sms" |
       try {
         link = await issueEstimateLink(db, estimate.client_id, estimate.id);
       } catch (error) {
-        console.error("estimate: no link", { code: (error as { code?: string }).code ?? (error instanceof Error ? error.message : "UNEXPECTED"), clientId: estimate.client_id });
+        console.error("estimate: no link", { code: logCode(error), clientId: estimate.client_id });
         throw fail("The estimate link could not be made. Please try again.");
       }
       const sent = await oneOffAction(db, to, { ...message, values: estimateValues(estimate, link), masked: { link: "[estimate link]", ...(statusOnly && { amount: "[amount]" }) } });
@@ -1216,6 +1216,32 @@ export async function estimateLink(input: { invoice_id: number }): Promise<Actio
     } catch (error) {
       console.error("estimate: no link", { code: (error as { code?: string }).code ?? "UNEXPECTED", clientId: estimate.client_id });
       throw fail("The estimate link could not be made. Please try again.");
+    }
+  });
+}
+
+/**
+ * "Make a new link" (Task SEC-1): an owner or admin turns off a sent invoice's or estimate's customer link (one that went to the wrong
+ * person, or was passed on) and gets its new link to copy. invoice_link_renew gives the record a new key and clears the old link's hash at
+ * once; the new link is issued as Send and Copy link issue it, and every later Send carries it.
+ */
+export async function renewLink(input: { invoice_id: number }): Promise<ActionResult<{ link: string }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(z.object({ invoice_id: recordId() }), input);
+    const record = await readInvoice(supabase, data.invoice_id);
+    await requireMoney(supabase, record.client_id, await clientPack(supabase, record.client_id));
+    await requireClientAdmin(supabase, userId, record.client_id);
+    const estimate = record.kind === "estimate";
+    if (record.kind !== "invoice" && !estimate) throw fail(NOT_FOUND);
+    if (record.status === "draft" || record.status === "void") throw fail(`Send the ${estimate ? "estimate" : "invoice"} first; its link is made then.`);
+    const db = scopedDb(createAdminSupabase(), record.client_id);
+    const { error } = await db.rpc("invoice_link_renew", { p_invoice_id: record.id });
+    if (error) throw dbFailure(error, "turn off the old link");
+    try {
+      return { ok: true, data: { link: await (estimate ? issueEstimateLink : issueInvoiceLink)(db, record.client_id, record.id) } };
+    } catch (failure) {
+      console.error("payments: the new link was not issued", { code: logCode(failure), clientId: record.client_id });
+      throw fail("The old link is off, but the new one could not be made. Press Copy link to make it.");
     }
   });
 }

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { openLastFour } from "@/lib/actions/programs";
 import { openVaultItem } from "@/lib/actions/vault";
 import { fromBase64, unseal } from "@/lib/vault/crypto";
-import { documentContext } from "@/lib/vault/files";
+import { documentContext, openedType } from "@/lib/vault/files";
 
 // One vault item to open: a document (downloaded) or a number (shown). `name` is the file name or the kind of number. An application
 // pack (Task 22) asks for `copy` (a Copy button beside the number) and, for a question about the last 4 SSN digits, `lastFour`: the server
@@ -107,16 +107,21 @@ export function VaultOpenDialog({ item, onClose }: { item: VaultItem; onClose: (
       return setBusy(false);
     }
     setStatus("Downloading…");
+    let name: string;
     try {
       const response = await fetch(data.url, { cache: "no-store" });
       if (!response.ok) throw new Error("download failed");
       const plain = await unseal(fromBase64(data.key), new Uint8Array(await response.arrayBuffer()), documentContext(item.id, data.class));
-      saveFile(plain, data.file_name, dialog.current!);
+      // SEC-1: the bytes are checked again here, and the file is named by what they are (the upload's own check)
+      const ext = openedType(plain, data.mime);
+      if (ext === null) return stop("This file is not the type it was saved as, so it was not downloaded. Ask an owner to check it.");
+      name = data.file_name.replace(/\.[a-z]+$/, "") + `.${ext}`;
+      saveFile(plain, name, dialog.current!);
     } catch {
       return stop("Could not download the file. Try again.");
     }
     setStep("done");
-    setStatus(`Downloaded ${data.file_name}.`);
+    setStatus(`Downloaded ${name}.`);
     setBusy(false);
   }
 

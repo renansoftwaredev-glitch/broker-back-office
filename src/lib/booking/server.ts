@@ -6,6 +6,7 @@ import { cache } from "react";
 import { z } from "zod";
 import { appUrl } from "@/lib/app-url";
 import { stripBidi } from "@/lib/bidi";
+import { logCode } from "@/lib/automation/errors";
 import { readRecipient, sendOneOff } from "@/lib/automation/one-off";
 import { writeNow } from "@/lib/automation/google-writes";
 import { busyBeforeBooking } from "@/lib/connectors/google/busy";
@@ -18,7 +19,7 @@ import { isLinkToken, LINK_TOKEN, newLinkToken, tokenHash } from "@/lib/proposal
 import { isRecord } from "@/lib/record";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
-import { eventUid, issueChangeToken, payToken } from "./links";
+import { eventUid, issueChangeToken, issuePayToken } from "./links";
 import { type BookAnswer, type BookingQuestion, BOOKING_WORDS, PAY_WORDS, consentText, consentWords, isMonth, isZone, monthSpan, moveSequence, stepMonth, todayIn, whenWords, zoneTitle } from "./words";
 
 // Task R5b-2 (spec R5b; Rulings EN368 amendments 2 and 4, EN389, EN391): the public booking page's server side. Visitors have no session;
@@ -309,7 +310,7 @@ export async function bookOnPage(raw: unknown): Promise<BookAnswer> {
   // round 1 (m3): its `with` is null, where a real booking names who took it; accepted: telling it apart costs a bot a booking it never
   // made, and naming the next person here would read the calendar's order for every bot
   // Task R5d-1: for a paid booking, the pay page of a token nobody holds (it reads as expired), the same shape a real one gets
-  if (input.trap !== "") return view.depositCents ? { ok: true, booked: { ...(booked(null) as Extract<BookAnswer, { ok: true }>).booked, pay: `/b/pay/${newLinkToken().token.slice(0, 11)}.${newLinkToken().token}` } } : booked(newLinkToken().token);
+  if (input.trap !== "") return view.depositCents ? { ok: true, booked: { ...(booked(null) as Extract<BookAnswer, { ok: true }>).booked, pay: `/b/pay/${newLinkToken().token}` } } : booked(newLinkToken().token);
   if (view.depositCents && !view.payReady) return refused(PAY_WORDS.noPay); // Task R5d-1: no provider takes it now
   if (input.repeat && !view.repeat) return refused(BOOKING_WORDS.repeatOff); // fix 1 (M4): turned off before Book: never one visit unasked
   if (holdsSensitive([input.name, input.email, input.address, input.notes, ...Object.values(input.answers).flat()])) return refused(BOOKING_WORDS.sensitive);
@@ -362,7 +363,7 @@ export async function bookOnPage(raw: unknown): Promise<BookAnswer> {
   // (the Meet link comes with the confirmation)
   if (made?.pay && made.appointment_id) {
     const answer = booked(null, text(made.with)) as Extract<BookAnswer, { ok: true }>;
-    return { ok: true, booked: { ...answer.booked, pay: `/b/pay/${payToken(view.clientId, made.appointment_id)}` } };
+    return { ok: true, booked: { ...answer.booked, pay: `/b/pay/${await issuePayToken(scopedDb(admin, view.clientId), view.clientId, made.appointment_id)}` } };
   }
   // Task R5b-3: the booking's reschedule and cancel links, shown on the booked step (the same links its messages carry)
   const change = made?.appointment_id ? await changeTokenFor(scopedDb(admin, view.clientId), view.clientId, made.appointment_id) : null;
@@ -383,7 +384,7 @@ async function changeTokenFor(db: ScopedDb, clientId: number, appointmentId: num
   try {
     return await issueChangeToken(db, clientId, appointmentId);
   } catch (error) {
-    console.error("booking page: the change links were not made", { code: (error as { code?: string; message?: string })?.code ?? (error as Error)?.message, clientId });
+    console.error("booking page: the change links were not made", { code: logCode(error), clientId });
     return null;
   }
 }

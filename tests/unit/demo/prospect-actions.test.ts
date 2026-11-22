@@ -23,7 +23,7 @@ function query(table: string): unknown {
   return chain;
 }
 const fake = {
-  auth: { getUser: async () => (log.push("sign in"), { data: { user: { id: "user-1" } } }) },
+  auth: { getClaims: async () => (log.push("sign in"), { data: { claims: { sub: "user-1", aal: "aal2" } } }) }, // SEC-1: aal2 claims
   from: (table: string) => (log.push(`read ${table}`), query(table)),
   rpc: async (name: string) => (log.push(`call ${name}`), { data: CALLS[name] ?? null, error: null }),
 };

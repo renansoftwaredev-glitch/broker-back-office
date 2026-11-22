@@ -4964,8 +4964,17 @@ isOneToOne: false
 "booking_page_view":
 { Args: { "p_calendar": string,"p_client": string }; Returns: Json
                            },
+"booking_pay_find":
+{ Args: { "p_hash": string }; Returns: Json
+                           },
+"booking_pay_issue":
+{ Args: { "p_appointment_id": number,"p_client_id": number,"p_hash": string }; Returns: undefined
+                           },
 "booking_pay_keep":
 { Args: { "p_appointment_id": number,"p_client_id": number,"p_provider": string,"p_provider_invoice_id": string,"p_url": string }; Returns: string
+                           },
+"booking_pay_legacy":
+{ Args: { "p_appointment_id": number,"p_client_id": number }; Returns: boolean
                            },
 "booking_pay_ready":
 { Args: { "p_client_id": number }; Returns: boolean
@@ -5833,6 +5842,9 @@ isOneToOne: false
 "invoice_issue_token":
 { Args: { "p_client_id": number,"p_invoice_id": number,"p_token_hash": string }; Returns: undefined
                            },
+"invoice_link_renew":
+{ Args: { "p_client_id": number,"p_invoice_id": number }; Returns: undefined
+                           },
 "invoice_remove_draft":
 { Args: { "p_actor": string,"p_client_id": number,"p_invoice_id": number,"p_lease"?: string }; Returns: boolean
                            },
@@ -5934,6 +5946,9 @@ isOneToOne: false
                            },
 "link_items_held":
 { Args: { "p_client_id": number,"p_link_id": number }; Returns: (string)[]
+                           },
+"link_key":
+{ Args: { "p_client_id": number,"p_id": number,"p_kind": string }; Returns: string
                            },
 "link_new_link_request":
 { Args: { "p_token_hash": string }; Returns: undefined

@@ -49,8 +49,14 @@ export const one = <T>(value: T | T[] | null | undefined): T | null => (Array.is
 // The session's verified claims (null without a valid session), checked once per render: the (app) layout and getUserId share it.
 export const getClaims = cache(async () => (await (await createServerSupabase()).auth.getClaims()).data);
 
-// The signed-in user's id, from the session's verified claims. The (app) layout has already required a full MFA session.
-export const getUserId = cache(async () => (await getClaims())?.claims.sub ?? redirect("/login"));
+// The signed-in user's id, from the session's verified claims. The (app) layout requires a full MFA session too, but a page renders beside
+// its layout, so a read that goes on with the service role after this never runs for a password-only session (Task SEC-1).
+export const getUserId = cache(async () => {
+  const claims = (await getClaims())?.claims;
+  if (!claims?.sub) redirect("/login");
+  if (claims.aal !== "aal2") redirect("/mfa");
+  return claims.sub;
+});
 
 export type MemberRole = { agency_id: number; role: Role };
 const isMemberRole = (row: { agency_id: number; role: string }): row is MemberRole => (ROLES as readonly string[]).includes(row.role);

@@ -201,6 +201,7 @@ const againSchema = z.object({ client_id: recordId(), request_id: recordId() });
 export async function sendSigningAgain(input: { client_id: number; request_id: number }): Promise<ActionResult<{ emailed: boolean }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(againSchema, input);
+    await refuseDemo(supabase, data.client_id); // SEC-1: a typed demo client emails no one
     const client = await memberClient(supabase, data.client_id);
     const db = scopedDb(createAdminSupabase(), data.client_id);
     if (!(await businessEmail(db)).sender) throw fail(NO_SENDER);
@@ -224,6 +225,7 @@ const voidSchema = z.object({
 export async function voidSigning(input: { client_id: number; request_id: number; reason: string }): Promise<ActionResult<{ told: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(voidSchema, input);
+    await refuseDemo(supabase, data.client_id); // SEC-1: a typed demo client emails no one (a void tells every signer)
     const client = await memberClient(supabase, data.client_id);
     const { error } = await supabase.rpc("signing_void", { p_client_id: data.client_id, p_request_id: data.request_id, p_reason: data.reason });
     if (error?.code === "CR007") throw fail("Only the sender, an owner or an admin can void this document.");
@@ -260,6 +262,7 @@ const replaceSchema = z.object({
 export async function replaceSigner(input: { client_id: number; signer_id: number; name: string; email: string; reason: string }): Promise<ActionResult<{ emailed: boolean | null }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(replaceSchema, input);
+    await refuseDemo(supabase, data.client_id); // SEC-1: a typed demo client emails no one
     const client = await memberClient(supabase, data.client_id);
     const db = scopedDb(createAdminSupabase(), data.client_id);
     const { data: signer, error: signerError } = await supabase.from("signing_signers").select("request_id").eq("id", data.signer_id).eq("client_id", data.client_id).maybeSingle();

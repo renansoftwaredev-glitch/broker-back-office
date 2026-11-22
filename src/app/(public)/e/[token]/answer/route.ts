@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logCode } from "@/lib/automation/errors";
 import { endPage } from "@/lib/signing/link";
 import { answerCounted, answerLimited, openAcceptedInvoice } from "@/lib/payments/estimates";
 import { isLinkToken } from "@/lib/proposals/token";
@@ -53,7 +54,7 @@ async function finish(admin: ReturnType<typeof createAdminSupabase>, clientId: n
     if (error) throw Object.assign(new Error("CLIENT_READ"), { code: error.code });
     await openAcceptedInvoice(db, invoiceId, client?.pack_key ?? null);
   } catch (failure) {
-    console.error("estimate link: the invoice was not opened", { code: (failure as { code?: unknown })?.code ?? (failure instanceof Error ? failure.message : "UNEXPECTED"), clientId });
+    console.error("estimate link: the invoice was not opened", { code: logCode(failure), clientId });
     await tell(admin, clientId, invoiceId, "failed");
   }
 }

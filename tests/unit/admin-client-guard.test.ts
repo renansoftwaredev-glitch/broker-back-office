@@ -761,10 +761,13 @@ test("the booking page calls the service-role client only for its definers, and 
 // cross-client claims, and the booker's contact for the refund message (readRecipient, then sendOneOff through scopedDb).
 const BOOKING_PAY_DIRECT_CALLS = [
   "src/lib/booking/pay.ts: from clients",
+  "src/lib/booking/pay.ts: handed to payIds", // Task SEC-1: the pay token's booking, by its kept hash or an old-style link's rule
   "src/lib/booking/pay.ts: handed to readRecipient",
   "src/lib/booking/pay.ts: handed to tellRefunded", // a refund made at the provider: the booker told
   "src/lib/booking/pay.ts: handed to tellRefunded", // fix round 1 M5: nothing left to refund (refunded already): done, the booker told
   "src/lib/booking/pay.ts: rpc booking_holds_release",
+  "src/lib/booking/pay.ts: rpc booking_pay_find", // SEC-1: a pay link's booking by its hash (cross-client: the hash names it)
+  "src/lib/booking/pay.ts: rpc booking_pay_legacy", // SEC-1: an old-style link opens only a booking made before SEC-1
   "src/lib/booking/pay.ts: rpc booking_pay_view",
   "src/lib/booking/pay.ts: rpc booking_refunds_claim",
 ];

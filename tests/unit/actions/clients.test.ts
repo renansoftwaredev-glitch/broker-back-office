@@ -16,7 +16,7 @@ const supabase = vi.hoisted(() => ({
 
 vi.mock("@/lib/supabase/server", () => ({
   createServerSupabase: async () => ({
-    auth: { getUser: async () => ({ data: { user: supabase.user } }) },
+    auth: { getClaims: async () => ({ data: supabase.user ? { claims: { sub: supabase.user.id, aal: "aal2" } } : null }) }, // SEC-1: aal2 claims
     from: (table: string) => ({
       select: () =>
         table === "packs"

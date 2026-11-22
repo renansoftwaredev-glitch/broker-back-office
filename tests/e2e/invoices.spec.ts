@@ -247,8 +247,15 @@ test.describe.serial("invoices", () => {
     expect(account.emails).toHaveLength(sent);
     await menuAction(page, `Actions for ${copy}`, `Copy link to ${copy}`);
     await expect(invoices.getByText(`${copy}: the customer's link is copied.`)).toBeVisible();
+    const first = await page.evaluate(() => navigator.clipboard.readText());
+    expect(first).toMatch(/\/i\/[A-Za-z0-9_-]{43}$/);
+    // Task SEC-1: Make a new link turns the copied link off and copies the new one
+    page.once("dialog", (dialog) => void dialog.accept());
+    await menuAction(page, `Actions for ${copy}`, `Make a new link to ${copy}`);
+    await expect(invoices.getByText(`${copy}: the new link is copied.`)).toBeVisible();
     const link = await page.evaluate(() => navigator.clipboard.readText());
     expect(link).toMatch(/\/i\/[A-Za-z0-9_-]{43}$/);
+    expect(link).not.toBe(first);
     page.once("dialog", (dialog) => void dialog.accept());
     await menuAction(page, `Actions for ${copy}`, `Void ${copy}`);
     await expect(invoices.getByText(`${copy} is void.`)).toBeFocused();
@@ -262,6 +269,8 @@ test.describe.serial("invoices", () => {
       await expect(customer.getByRole("heading", { level: 1 })).toHaveText("Acme Heating");
       await expect(customer.locator("main")).toHaveText("Acme HeatingThis invoice was voided.");
       await axe(customer);
+      await customer.goto(first); // the link before the new one opens nothing
+      await expect(customer.getByRole("heading", { level: 1 })).toHaveText("Link not active");
     } finally {
       await fresh.close();
     }

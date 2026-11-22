@@ -104,6 +104,14 @@ export function isPlainText(bytes: Uint8Array): boolean {
   }
 }
 
+// Task SEC-1: a file opened from the vault, checked again after unsealing: the extension of what its bytes are when that is the type its
+// row names (the upload's own check, sniffType or isPlainText), else null, and the file is not handed over.
+export function openedType(bytes: Uint8Array, mime: string): string | null {
+  const real = sniffType(bytes.subarray(0, 16)) ?? (isPlainText(bytes) ? "text/plain" : null);
+  if (real === null || real !== mime) return null;
+  return real === "text/plain" ? "txt" : UPLOAD_TYPES[real];
+}
+
 const FILE_EXTENSIONS: readonly string[] = [...Object.values(UPLOAD_TYPES), "txt"];
 
 // "bank-statement-2.pdf". The uploaded file's own name is never used: the class must be on the list, n a whole number >= 1

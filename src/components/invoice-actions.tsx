@@ -7,7 +7,7 @@ import { EllipsisVertical } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { dayWords } from "@/components/invoice-plan";
-import { copyInvoice, estimateLink, extendEstimate, invoiceLink, markInvoiceSent, removeDraftInvoice, sendEstimate, sendInvoice, voidInvoice } from "@/lib/actions/payments";
+import { copyInvoice, estimateLink, extendEstimate, invoiceLink, markInvoiceSent, removeDraftInvoice, renewLink, sendEstimate, sendInvoice, voidInvoice } from "@/lib/actions/payments";
 import type { ActionResult } from "@/lib/actions/result";
 
 // What a member does with one invoice (engine Task 34a, ghl-gaps #5): Send (a draft: made at the default provider when it hosts invoices,
@@ -19,6 +19,7 @@ import type { ActionResult } from "@/lib/actions/result";
 // Copy link once sent, Withdraw (its link then says so, and its follow-up ends) and Remove a draft; no payment.
 // Task 92-5 (C97): an estimate is copied like an invoice (into a new draft estimate; the next action of an expired or declined one), and an
 // open one is extended (valid for the client's default days more; the next action once its day passed).
+// Task SEC-1: Make a new link (owners and admins, once sent): the customer's link stops at once and the new one is copied.
 
 export type ActionInvoice = {
   id: number;
@@ -89,14 +90,16 @@ export function InvoiceActions({ invoice, admin, busy, sending, onSend, removals
     setWorking(false);
   }
 
-  async function copyLink() {
+  async function copyLink(renew = false) {
+    if (renew && !window.confirm(`Make a new link for ${name}? The link the customer has stops working at once, and the new one is copied for you to send.`)) return;
     setWorking(true);
     try {
-      const result = await (isEstimate ? estimateLink : invoiceLink)({ invoice_id: invoice.id });
+      const result = await (renew ? renewLink : isEstimate ? estimateLink : invoiceLink)({ invoice_id: invoice.id });
       if (!result.ok) onError(result.error);
       else {
         const copied = await navigator.clipboard?.writeText(result.data.link).then(() => true, () => false);
-        onDone(copied ? `${name}: the customer's link is copied.` : `${name}: the customer's link is ${result.data.link}`);
+        const which = renew ? "new link" : "customer's link";
+        onDone(copied ? `${name}: the ${which} is copied.` : `${name}: the ${which} is ${result.data.link}`);
       }
     } catch {
       onError("Could not reach the server. Check your connection and try again.");
@@ -108,7 +111,7 @@ export function InvoiceActions({ invoice, admin, busy, sending, onSend, removals
 
   // Task 98-2b (audit S5): one action shows, the one this invoice needs next (Send a draft, Record a payment on an open invoice, else Send
   // again); every other action waits in the invoice's ⋮ menu. Each keeps its own words and its name with the invoice's number.
-  type Key = "send" | "record" | "change" | "copy-link" | "mark-sent" | "copy" | "extend" | "withdraw" | "void" | "remove";
+  type Key = "send" | "record" | "change" | "copy-link" | "new-link" | "mark-sent" | "copy" | "extend" | "withdraw" | "void" | "remove";
   type Act = { key: Key; label: string; name: string; destructive?: boolean };
   const acts: Act[] = [];
   const sendable = onSend !== null && (isInvoice || (isEstimate && invoice.status !== "partially_paid")) && !part && (draft || OPEN.has(invoice.status)) && !sending;
@@ -116,6 +119,8 @@ export function InvoiceActions({ invoice, admin, busy, sending, onSend, removals
   if (record) acts.push({ key: "record", label: "Record a payment", name: `Record a payment on ${name}` });
   if (editable) acts.push({ key: "change", label: "Change", name: `Change ${name}` });
   if ((isInvoice || isEstimate) && invoice.sent_at && invoice.status !== "void") acts.push({ key: "copy-link", label: "Copy link", name: `Copy link to ${name}` });
+  if (admin && (isInvoice || isEstimate) && invoice.sent_at && invoice.status !== "void" && invoice.status !== "draft")
+    acts.push({ key: "new-link", label: "Make a new link", name: `Make a new link to ${name}`, destructive: true });
   // review M5: a Manual draft handed over another way opens with no message (owners and admins)
   if (admin && isInvoice && editable && invoice.provider === "manual") acts.push({ key: "mark-sent", label: "Mark as sent", name: `Mark as sent: ${name}` });
   if ((isInvoice || isEstimate) && !part) acts.push({ key: "copy", label: "Make a copy", name: `Make a copy of ${name}` });
@@ -130,6 +135,7 @@ export function InvoiceActions({ invoice, admin, busy, sending, onSend, removals
     else if (key === "record") record?.open(from);
     else if (key === "change") onChange(from as HTMLButtonElement);
     else if (key === "copy-link") void copyLink();
+    else if (key === "new-link") void copyLink(true);
     else if (key === "mark-sent") void act(() => markInvoiceSent({ invoice_id: invoice.id }), () => `${name} is marked as sent. No message went to the customer.`);
     else if (key === "copy") void act(() => copyInvoice({ invoice_id: invoice.id }), (data) => `${data.number} was made as a draft from ${name}.`);
     else if (key === "extend") void act(() => extendEstimate({ invoice_id: invoice.id }), (data) => `${name} is now valid until ${dayWords(data.expires_on)}.`);

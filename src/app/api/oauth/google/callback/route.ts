@@ -56,8 +56,10 @@ export async function GET(request: NextRequest) {
   const query = request.nextUrl.searchParams;
   const { clientHint, state } = parseStateParam(query.get("state"));
   const supabase = await createServerSupabase();
-  const { data: auth } = await supabase.auth.getUser();
-  if (!auth.user) {
+  // SEC-1: a full MFA session (aal2), from the session's verified claims, as every action asks; anything else signs in again
+  const { data: claims } = await supabase.auth.getClaims();
+  const userId = claims?.claims.aal === "aal2" ? claims.claims.sub : null;
+  if (!userId) {
     const response = NextResponse.redirect(new URL("/login", request.url), 303);
     response.headers.set("Cache-Control", "no-store");
     return response;
@@ -72,11 +74,11 @@ export async function GET(request: NextRequest) {
   const clientId = asked.client_id;
   if (asked.provider === OUTREACH_PROVIDER) {
     const db = scopedDb(createAdminSupabase(), clientId);
-    return mailboxBack(request, clientId, await finishMailboxConnect(db, clientId, { keys: asked.scopes, code: query.get("code"), denied: query.has("error"), userId: auth.user.id }));
+    return mailboxBack(request, clientId, await finishMailboxConnect(db, clientId, { keys: asked.scopes, code: query.get("code"), denied: query.has("error"), userId: userId }));
   }
   if (asked.provider === PERSON_PROVIDER) {
     const db = scopedDb(createAdminSupabase(), clientId);
-    return personBack(request, clientId, await finishPersonConnect(db, clientId, auth.user.id, { code: query.get("code"), denied: query.has("error") }));
+    return personBack(request, clientId, await finishPersonConnect(db, clientId, userId, { code: query.get("code"), denied: query.has("error") }));
   }
 
   // 2. Google's own answer
@@ -98,7 +100,7 @@ export async function GET(request: NextRequest) {
   // 4-5. what Google granted of what was asked for, then the row, the token and the email sender, for this client only (shared with the
   // invite's callback, Task 69)
   const db = scopedDb(createAdminSupabase(), clientId);
-  const outcome = await storeGoogleConnection(db, clientId, exchanged, asked.scopes, auth.user.id, "google callback");
+  const outcome = await storeGoogleConnection(db, clientId, exchanged, asked.scopes, userId, "google callback");
   if (outcome === "scopes") return back(request, clientId, "error=scopes");
   if (outcome !== "saved") return back(request, clientId, "error=google");
 

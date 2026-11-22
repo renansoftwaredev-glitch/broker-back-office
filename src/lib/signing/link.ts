@@ -209,6 +209,7 @@ export const SIGNER_ERRORS: Record<string, string> = {
   REASON: "Use 500 characters or fewer for the reason, with no special characters.",
   DRAWING: "Draw your signature again, or type your name instead.",
   RETRY: "Something went wrong. Please try again.",
+  DEMO: "This is a typed demo client, so no calls or messages go out.", // SEC-1: DEMO_WORDS.refused, the hand-off of a demo client's signer
 };
 
 /**

@@ -89,6 +89,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   FN004: "Choose bank statements saved on this deal.",
   // Task F2-N fix round 2 (re-review M6): Send later's refusal of a funding text that reads as an offer (scheduleMessage adds the match)
   FN012: "Send offers and amounts by email, not text.",
+  FN013: "A funding or credit-repair contact's date of birth is kept in the vault: save it under Numbers on the contact's page.", // SEC-1
   FN011: "No other fee text is published. Ask an owner to publish one in Settings › Authorizations.", // F2-B: "Another fee" never takes the agreement's
   FN005: "The monthly AI limit for this client is reached. Raise it in Sending settings, or type the numbers by hand.",
   FN006: "This file is over 60 pages. Upload each statement on its own.",
@@ -403,8 +404,8 @@ export function dbFailure(error: DbError, what: string): ActionError {
   if (error.code === "42501") return fail("You do not have access to this client. Sign in again with MFA and retry.");
   if (error.code === "23503") return fail("A linked record does not exist for this client.");
   if (error.code === "23505") return fail("That already exists.");
-  // Code and message only: Postgres puts row values in `details`, never in `message`, and the details stay out of logs.
-  console.error(`could not ${what}`, { code: error.code, message: error.message });
+  // The code only (SEC-1): a database's message can quote a value too (a check or a raise names it), so no text goes to the logs.
+  console.error(`could not ${what}`, { code: error.code });
   return fail(`Could not ${what}. Please try again.`);
 }
 
@@ -430,7 +431,17 @@ export function changes<T extends Record<string, unknown>>(row: T): Partial<T> {
 
 // ---------------------------------------------------------------- input and session
 
-// Validates the input, then resolves the signed-in user. Failures end the action through `attempt`.
+// Task SEC-1: the signed-in user of a full MFA session (aal2), from the session's verified claims. Row-level security asks for aal2 too, but
+// an action may go on with the service role once its member checks pass, so every entry point that resolves a user asks here first.
+export const MFA_WORDS = "Sign in again with the code from your authenticator app, then try again.";
+export async function sessionUserId(supabase: Supabase): Promise<string> {
+  const { data } = await supabase.auth.getClaims();
+  if (!data?.claims.sub) throw fail("Sign in to continue.");
+  if (data.claims.aal !== "aal2") throw fail(MFA_WORDS);
+  return data.claims.sub;
+}
+
+// Validates the input, then resolves the signed-in user (aal2). Failures end the action through `attempt`.
 export async function begin<S extends z.ZodType>(schema: S, input: unknown) {
   const parsed = schema.safeParse(input);
   if (!parsed.success) {
@@ -439,9 +450,7 @@ export async function begin<S extends z.ZodType>(schema: S, input: unknown) {
     throw invalid(fieldErrors);
   }
   const supabase = await createServerSupabase();
-  const { data: auth } = await supabase.auth.getUser();
-  if (!auth.user) throw fail("Sign in to continue.");
-  return { data: parsed.data as z.output<S>, supabase, userId: auth.user.id };
+  return { data: parsed.data as z.output<S>, supabase, userId: await sessionUserId(supabase) };
 }
 
 // ---------------------------------------------------------------- input fields

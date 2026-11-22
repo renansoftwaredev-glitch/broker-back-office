@@ -27,7 +27,7 @@ import { TRADE_FACTS, TRADES, type Trade } from "@/lib/demo/trades";
 import { toCents } from "@/lib/money";
 import { wordProblem } from "@/lib/receptionist/checks";
 import { createServerSupabase } from "@/lib/supabase/server";
-import { attempt, CODE_MESSAGES, dbFailure, fail, invalid, phone, planSetArgs, recordId, type Supabase, timeZone } from "./common";
+import { attempt, CODE_MESSAGES, dbFailure, fail, invalid, phone, planSetArgs, recordId, sessionUserId, type Supabase, timeZone } from "./common";
 import type { ActionResult } from "./result";
 
 const CALENDAR = { name: "Service visits", slug: "service-visits" }; // D-e 2
@@ -62,13 +62,12 @@ export type SiteNotice = { read: boolean; words: string };
 // DM001's words before anything else is read or made.
 async function ownerSession(): Promise<{ supabase: Supabase; userId: string; agencyId: number }> {
   const supabase = await createServerSupabase();
-  const { data: auth } = await supabase.auth.getUser();
-  if (!auth.user) throw fail("Sign in to continue.");
-  const { data, error } = await supabase.from("agency_members").select("agency_id").eq("user_id", auth.user.id).eq("role", "owner");
+  const userId = await sessionUserId(supabase); // SEC-1: a full MFA session (aal2)
+  const { data, error } = await supabase.from("agency_members").select("agency_id").eq("user_id", userId).eq("role", "owner");
   if (error) throw dbFailure(error, "check your role");
   if (!data?.length) throw fail(CODE_MESSAGES.DM001!);
   if (data.length > 1) throw fail("Your account owns more than one agency, which is not supported yet.");
-  return { supabase, userId: auth.user.id, agencyId: data[0]!.agency_id };
+  return { supabase, userId, agencyId: data[0]!.agency_id };
 }
 
 // The prospect, read with the member's own session: none unless they own its agency.

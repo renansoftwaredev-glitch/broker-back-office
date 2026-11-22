@@ -7,7 +7,7 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { appUrl } from "@/lib/app-url";
-import { payLink } from "@/lib/booking/links";
+import { issuePayLink } from "@/lib/booking/links";
 import { whenWords, zoneTitle } from "@/lib/booking/words";
 import { changeMessage, EVERY_MAX, moveLines, type PlanVisit, SERIES_WORDS } from "@/lib/calendars/series";
 import { oneOffAction, recipientOf } from "@/lib/automation/one-off";
@@ -679,7 +679,8 @@ export async function sendDepositLink(input: z.input<typeof depositSchema>): Pro
     if (waitError) throw dbFailure(waitError, "read the deposit");
     if (waiting?.state !== "pending") throw fail("This booking does not wait for a deposit now.");
     const zone = row.timezone ?? to.client.timezone;
-    return oneOffAction(scopedDb(createAdminSupabase(), to.clientId), to, {
+    const db = scopedDb(createAdminSupabase(), to.clientId);
+    return oneOffAction(db, to, {
       system: "booking",
       appointmentId: data.appointmentId,
       channel: data.channel,
@@ -687,7 +688,7 @@ export async function sendDepositLink(input: z.input<typeof depositSchema>): Pro
       body: data.channel === "sms" ? DEPOSIT_WORDS.sms : DEPOSIT_WORDS.email,
       requestId: data.requestId,
       userId,
-      values: { link: payLink(row.client_id, data.appointmentId), when: `${whenWords(row.starts_at, zone)} (${zoneTitle(zone)})` },
+      values: { link: await issuePayLink(db, row.client_id, data.appointmentId), when: `${whenWords(row.starts_at, zone)} (${zoneTitle(zone)})` },
       masked: { link: "[pay link]" },
       contentClass: "appointment",
     });
