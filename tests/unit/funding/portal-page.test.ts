@@ -372,7 +372,7 @@ test("F2-C2: an owner's link gets the owner's steps with the owner's own copy, n
   expect(steps).toMatchObject({ business: "Example Plumbing", details: { asked: true, done: false }, document: OWNER_DOCUMENT, certification: CERTIFICATION });
   expect((steps?.boxes as { requestId: number }[]).map((b) => b.requestId)).toEqual([4, 5]);
   expect(steps?.shown).toBe(`hash of ${JSON.stringify([OWNER_DOCUMENT, steps?.disclosure])}`);
-  expect(find(steps?.identity as ReactNode, PortalCodeStep)?.props).toMatchObject({ action: `/d/${"t".repeat(43)}/code` }); // ES-2a fix 1
+  expect(find(steps?.identity as ReactNode, PortalCodeStep)?.props).toMatchObject({ base: `/d/${"t".repeat(43)}/code` }); // ES-2a fix 1
   // EN908 (M5): the page leads with who listed them, on which business's application
   expect(steps?.intro).toBe("Dana Whitfield listed you as an owner on Brightline Plumbing LLC's application. Add your details and a photo of your ID, then read it and sign.");
   // EN913: a deal with no company of its own names its contact's (the application's legal name), as the application does
@@ -434,7 +434,7 @@ test("ES-2a fix 1: step 5 carries the code step, with this browser's cookie and 
   cookie.value = "c".repeat(43);
   const steps = find(await render({ code_error: "CODE_WRONG" }), ApplicationSteps)?.props;
   const step = find(steps?.identity as ReactNode, PortalCodeStep)?.props;
-  expect(step).toMatchObject({ action: `/d/${"t".repeat(43)}/code`, notice: { error: "That code is not right. Check it and try again.", sent: false } });
+  expect(step).toMatchObject({ base: `/d/${"t".repeat(43)}/code`, notice: { error: "That code is not right. Check it and try again.", sent: false } });
   expect(identity.calls.map((c) => c.slice(1))).toEqual([["t".repeat(43), "c".repeat(43)]]);
   // a cookie that is not a token's shape is never looked up; an unknown outcome says nothing
   cookie.value = "not a token";

@@ -21,9 +21,9 @@ const INPUT = "min-h-11 w-40 rounded-md border border-current bg-transparent px-
 /**
  * ES-2a fix round 1 (item 1): the portal's emailed code before the Sign button (drawn on the server, so it works without JavaScript): plain
  * forms posting to /d/<token>/code, each input labelled, the outcome in a status region. The page's GET never sends a code; the client asks
- * for one. Once this browser passed, one line says so and the Sign button works. `action` is /d/<token>/code.
+ * for one. Once this browser passed, one line says so and the Sign button works. `base` is /d/<token>/code (the action of every form).
  */
-export function PortalCodeStep({ action, state, notice, level = 2 }: { action: string; state: LinkIdentityState; notice: { error: string | null; sent: boolean }; level?: 2 | 3 }) {
+export function PortalCodeStep({ base, state, notice, level = 2 }: { base: string; state: LinkIdentityState; notice: { error: string | null; sent: boolean }; level?: 2 | 3 }) {
   const Heading = level === 2 ? "h2" : "h3";
   const to = maskEmail(state.email);
   const note = notice.error ?? (notice.sent ? "We emailed you a code. It works for 10 minutes." : null);
@@ -45,7 +45,7 @@ export function PortalCodeStep({ action, state, notice, level = 2 }: { action: s
         <p className="text-sm">Too many wrong codes, so signing is locked on this link. Ask your funding specialist for a new link.</p>
       ) : state.codeLive ? (
         <>
-          <form method="post" action={action} className="flex flex-col gap-3">
+          <form method="post" action={base} className="flex flex-col gap-3">
             <input type="hidden" name="action" value="check" />
             <div className="flex flex-col gap-1">
               <label htmlFor="portal-code" className="text-sm font-medium">
@@ -60,7 +60,7 @@ export function PortalCodeStep({ action, state, notice, level = 2 }: { action: s
               Confirm the code
             </button>
           </form>
-          <form method="post" action={action} className="flex flex-col gap-2">
+          <form method="post" action={base} className="flex flex-col gap-2">
             <input type="hidden" name="action" value="send" />
             <p className="text-sm">No email? Check your spam folder, or ask for a new code. Only the newest code works.</p>
             <button type="submit" className={OUTLINE}>
@@ -69,7 +69,7 @@ export function PortalCodeStep({ action, state, notice, level = 2 }: { action: s
           </form>
         </>
       ) : (
-        <form method="post" action={action} className="flex flex-col gap-3">
+        <form method="post" action={base} className="flex flex-col gap-3">
           <input type="hidden" name="action" value="send" />
           <p className="text-sm">{`Before you sign, confirm it is you. We will email a 6-digit code to ${to}.`}</p>
           <button type="submit" className={BUTTON}>

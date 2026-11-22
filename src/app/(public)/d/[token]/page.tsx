@@ -75,7 +75,7 @@ export default async function DocumentLinkPage({ params, searchParams }: PagePro
   const identity = async (level?: 3) => {
     const session = (await cookies()).get(IDENTITY_COOKIE)?.value;
     const state = await linkIdentityState(db, token, isLinkToken(session) ? session : null);
-    return <PortalCodeStep action={`/d/${token}/code`} state={state} notice={codeNotice(query.code_error, query.code)} level={level} />;
+    return <PortalCodeStep base={`/d/${token}/code`} state={state} notice={codeNotice(query.code_error, query.code)} level={level} />;
   };
   const [view, portal] = await Promise.all([linkView(db, link), portalView(db, link, token)]);
   const funding = portal.pack === "funding";
