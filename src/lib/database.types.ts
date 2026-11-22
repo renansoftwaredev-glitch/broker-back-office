@@ -3951,14 +3951,14 @@ isOneToOne: false
                   ]
                 },"signing_requests": {
                   Row: {
-                    "answers_sha256": string | null,"client_id": number,"contact_id": number | null,"created_at": string,"engine_key": string | null,"expires_in_days": number,"id": number,"opportunity_id": number | null,"original_document_id": number,"original_sha256": string,"page_count": number,"purpose": string | null,"remind_every_days": number,"sent_at": string,"sent_by": string | null,"signed_at": string | null,"signed_document_id": number | null,"signed_sha256": string | null,"source": string,"status": string,"template_id": number | null,"title": string,"updated_at": string,"voided_reason": string | null
+                    "answers_sha256": string | null,"client_id": number,"contact_id": number | null,"created_at": string,"engine_key": string | null,"expires_in_days": number,"id": number,"opportunity_id": number | null,"original_document_id": number,"original_sha256": string,"page_count": number,"purpose": string | null,"remind_every_days": number,"sealed": boolean,"sent_at": string,"sent_by": string | null,"signed_at": string | null,"signed_document_id": number | null,"signed_sha256": string | null,"source": string,"status": string,"template_id": number | null,"title": string,"updated_at": string,"voided_reason": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "answers_sha256"?: string | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"engine_key"?: string | null,"expires_in_days"?: number,"id"?: never,"opportunity_id"?: number | null,"original_document_id": number,"original_sha256": string,"page_count": number,"purpose"?: string | null,"remind_every_days"?: number,"sent_at"?: string,"sent_by"?: string | null,"signed_at"?: string | null,"signed_document_id"?: number | null,"signed_sha256"?: string | null,"source": string,"status"?: string,"template_id"?: number | null,"title": string,"updated_at"?: string,"voided_reason"?: string | null
+                    "answers_sha256"?: string | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"engine_key"?: string | null,"expires_in_days"?: number,"id"?: never,"opportunity_id"?: number | null,"original_document_id": number,"original_sha256": string,"page_count": number,"purpose"?: string | null,"remind_every_days"?: number,"sealed"?: boolean,"sent_at"?: string,"sent_by"?: string | null,"signed_at"?: string | null,"signed_document_id"?: number | null,"signed_sha256"?: string | null,"source": string,"status"?: string,"template_id"?: number | null,"title": string,"updated_at"?: string,"voided_reason"?: string | null
                   }
                   Update: {
-                    "answers_sha256"?: string | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"engine_key"?: string | null,"expires_in_days"?: number,"id"?: never,"opportunity_id"?: number | null,"original_document_id"?: number,"original_sha256"?: string,"page_count"?: number,"purpose"?: string | null,"remind_every_days"?: number,"sent_at"?: string,"sent_by"?: string | null,"signed_at"?: string | null,"signed_document_id"?: number | null,"signed_sha256"?: string | null,"source"?: string,"status"?: string,"template_id"?: number | null,"title"?: string,"updated_at"?: string,"voided_reason"?: string | null
+                    "answers_sha256"?: string | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"engine_key"?: string | null,"expires_in_days"?: number,"id"?: never,"opportunity_id"?: number | null,"original_document_id"?: number,"original_sha256"?: string,"page_count"?: number,"purpose"?: string | null,"remind_every_days"?: number,"sealed"?: boolean,"sent_at"?: string,"sent_by"?: string | null,"signed_at"?: string | null,"signed_document_id"?: number | null,"signed_sha256"?: string | null,"source"?: string,"status"?: string,"template_id"?: number | null,"title"?: string,"updated_at"?: string,"voided_reason"?: string | null
                   }
                   Relationships: [
                     {
@@ -6814,6 +6814,9 @@ isOneToOne: false
 { Args: Record<PropertyKey, never>; Returns: {
               "client_id": number,"signed": number
             }[]
+                           },
+"signing_audit_head":
+{ Args: { "p_client_id": number,"p_request_id": number }; Returns: Json
                            },
 "signing_bulk_claim":
 { Args: { "p_limit": number }; Returns: {

@@ -96,7 +96,7 @@ test("the certificate prints the audit trail's fingerprint and how to check the 
 
 // ES-2a fix round 1, items 6, 10 and 11
 test("item 10: a typed signature the script font cannot print whole prints wholly in Noto Sans, measured the same way", async () => {
-  for (const value of ["Αλέξανδρος", "Ann 李", "Дмитрий"]) {
+  for (const value of ["Αλέξανδρος", "Ann 李", "Zoë Ψ"]) {
     const faces = await measureFaces(value);
     expect(faces.script.widthOfTextAtSize(value, 10), value).toBe(faces.regular.widthOfTextAtSize(value, 10));
   }

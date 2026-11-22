@@ -11,9 +11,9 @@ const DATA_URL = /^data:image\/png;base64,([A-Za-z0-9+/]+={0,2})$/;
 const CONTROL = /\p{Cc}/u; // every control character, as the database's [[:cntrl:]] may read them (review M2)
 
 // One form post signs (I2): consent=on (unless already given), the typed name, method typed or drawn (with the drawing as a PNG data
-// URL). In order: the link (open), the body, the view and the consent if missing (SG003 without consent), then signing's sign step
-// (src/lib/signing/steps.ts, Task F1-2d: the fields, the original checked against its hash, the drawing, signing_complete, the signed copy
-// and the emails). A form gets a 303 back to the page (an in-person session, whose link is one use, gets its own short page); a script
+// URL). In order: the link (open), the body, then signing's sign step (src/lib/signing/steps.ts, Task F1-2d: what was typed checked, the
+// original checked against its hash, then the consent if missing (SG003 without consent; ES-2a fix round 1, item 14: only once nothing
+// typed is refused), the fields, the drawing, signing_complete, the signed copy and the emails). A form gets a 303 back to the page (an in-person session, whose link is one use, gets its own short page); a script
 // gets JSON.
 export async function POST(request: Request, { params }: RouteContext<"/s/[token]/sign">) {
   if (!smallBody(request, MAX_BODY)) return linkNotFound();
@@ -36,11 +36,9 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
     if (!consent && link.status !== "consented") return signerAnswer(request, token, { error: "SG003" }, 400);
 
     const who = caller(request);
-    if (consent && link.status !== "consented") {
-      const refused = await consentStep(db, link, who);
-      if (refused) return signerAnswer(request, token, { error: refused }, 409);
-    }
-    const signed = await signStep(db, admin, link, token, { name, method, png, field: (key) => form.get(key) }, who);
+    // ES-2a fix round 1 (item 14): the consent is recorded only once what was typed is accepted, so a refusal records nothing
+    const before = consent && link.status !== "consented" ? () => consentStep(db, link, who) : undefined;
+    const signed = await signStep(db, admin, link, token, { name, method, png, field: (key) => form.get(key) }, who, { before });
     if ("error" in signed) return signerAnswer(request, token, { error: signed.error }, signed.status);
     return answered(request, token, link);
   }, { request });

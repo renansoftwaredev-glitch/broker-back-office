@@ -1,8 +1,9 @@
 "use client";
 
 import { useState, useSyncExternalStore } from "react";
+import { matchWords } from "@/lib/signing/verify-words";
 
-type Answer = { match: false } | { match: true; title: string; status: string; signers: number };
+type Answer = { match: false } | { match: true; title: string; status: string; signers: number; sealed: boolean };
 type State = { kind: "idle" } | { kind: "busy" } | { kind: "done"; answer: Answer; sha256: string } | { kind: "error"; words: string };
 
 const MAX_BYTES = 50 * 1024 * 1024; // [A] the largest file the page hashes (a signed copy is at most about 11 MB)
@@ -59,7 +60,7 @@ export function VerifyForm() {
           (state.answer.match ? (
             <>
               <p className="font-medium">This file matches.</p>
-              <p className="text-sm">{`It is the signed copy of "${state.answer.title}" (${state.answer.status === "signed" ? "signed" : state.answer.status}, ${state.answer.signers} ${state.answer.signers === 1 ? "signer" : "signers"}), exactly as it was sealed.`}</p>
+              <p className="text-sm">{matchWords(state.answer)}</p>
             </>
           ) : (
             <>

@@ -8,8 +8,10 @@ import { degrees } from "@pdfme/pdf-lib";
 // and Great Vibes for a typed signature, so Polish, Vietnamese, Greek, Cyrillic and CJK names print as typed (the standard PDF fonts print
 // only Windows-1252). Each PDF embeds only the characters it draws: the font is cut with HarfBuzz (pdf-lib's own subsetting writes fonts
 // some readers cannot open), with its layout features dropped, so each character is one glyph and its width is the glyph's advance (the
-// fit check below measures the same way). Right-to-left and shaped scripts (Arabic, Hebrew, Thai, Indic) are not handled: a character no
-// font has prints as U+FFFD.
+// fit check below measures the same way). Right-to-left and shaped scripts (Arabic, Hebrew, Thai, Indic) and emoji are not handled.
+// ES-2a fix round 1 (item 11, review m5): the CJK font is read only for Chinese, Japanese and Korean characters; a signer's name or entry
+// holding a character no embedded font prints is refused when they sign (unprintable), and anything else (a name from the record, the
+// title) prints such a character as its code, such as [U+05D0], never as U+FFFD.
 // The loading, subsetting and run splitting follow SignuDoc's src/lib/services/pdf-fonts.ts (MIT, Copyright (c) 2026 Nyllon Software;
 // THIRD_PARTY_NOTICES.md). The font files and their OFL licences are in src/assets/fonts.
 
@@ -44,7 +46,6 @@ function load(name: FontName): Promise<Loaded> {
 
 // ---------------------------------------------------------------- what is drawn
 
-const REPLACEMENT = 0xfffd;
 const SPACE = /[\s\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/u;
 // controls, soft hyphen, zero-width and direction characters, the byte-order mark, variation selectors, lone surrogates
 const INVISIBLE = /[\p{Cc}\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\p{Cs}]/u;
@@ -60,8 +61,16 @@ export function drawable(text: string): string {
 const BASELINE = [
   ...Array.from({ length: 0x7f - 0x20 }, (_, i) => 0x20 + i),
   ...Array.from({ length: 0x100 - 0xa1 }, (_, i) => 0xa1 + i),
-  0x2013, 0x2014, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2026, REPLACEMENT,
+  0x2013, 0x2014, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2026,
 ];
+// The characters the CJK font is read for (item 11): Han, kana, Hangul, Bopomofo, CJK punctuation, enclosed and compatibility forms, and
+// the half- and full-width forms.
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\u{3000}-\u{303f}\u{3200}-\u{33ff}\u{ff00}-\u{ffef}]/u;
+const isCjk = (c: string) => CJK.test(c);
+// what the CJK font draws: its CJK characters, and the space that stays with them
+const cjkDraws = (cp: number) => cp === 0x20 || isCjk(String.fromCodePoint(cp));
+// How a character no font prints is drawn: its code, in characters every font here has
+const codeOf = (cp: number) => `[U+${cp.toString(16).toUpperCase().padStart(4, "0")}]`;
 
 // ---------------------------------------------------------------- HarfBuzz
 
@@ -131,25 +140,32 @@ async function subset(bytes: Uint8Array, codePoints: Iterable<number>): Promise<
 
 // ---------------------------------------------------------------- faces
 
-type Member = { characters: ReadonlySet<number>; metrics: Metrics; font?: PDFFont };
+type Member = { characters: { has(cp: number): boolean }; metrics: Metrics; font?: PDFFont };
 export type Run = { member: Member; text: string };
 export type DrawOptions = { x: number; y: number; size: number; color?: Color; rotate?: Rotation };
 
-/** A font with fallbacks: each character is drawn by the first font that has it, else as U+FFFD. Widths are glyph advances. */
+/**
+ * A font with fallbacks: each character is drawn by the first font that has it, else as its code ([U+05D0]). Widths are glyph advances.
+ * A whole face (the typed signature's, item 10) draws a value in its first font only when that font has every character of it; else the
+ * whole value goes to the fallbacks, so a name never mixes the script with Noto Sans.
+ */
 export class Face {
-  constructor(private readonly members: Member[]) {}
+  constructor(private readonly members: Member[], private readonly whole = false) {}
 
   runs(text: string): Run[] {
+    const shown = drawable(text);
+    const first = this.members[0]!;
+    const members = this.whole && this.members.length > 1 && [...shown].some((c) => c !== " " && !first.characters.has(c.codePointAt(0)!)) ? this.members.slice(1) : this.members;
     const runs: Run[] = [];
-    for (const c of drawable(text)) {
+    for (const c of shown) {
       const cp = c.codePointAt(0)!;
       const last = runs.at(-1);
       // a space stays with the text before it
-      let member = cp === 0x20 && last ? last.member : this.members.find((m) => m.characters.has(cp));
+      let member = cp === 0x20 && last ? last.member : members.find((m) => m.characters.has(cp));
       let drawn = c;
       if (!member) {
-        member = this.members.find((m) => m.characters.has(REPLACEMENT)) ?? this.members[0]!;
-        drawn = member.characters.has(REPLACEMENT) ? "�" : "?";
+        member = members.find((m) => m.characters.has(0x5b)) ?? members[0]!; // the code is ASCII: the first font with it
+        drawn = codeOf(cp);
       }
       if (last && last.member === member) last.text += drawn;
       else runs.push({ member, text: drawn });
@@ -157,13 +173,16 @@ export class Face {
     return runs;
   }
 
-  widthOfTextAtSize(text: string, size: number): number {
+  // a run's width: its glyphs' advances in its own font
+  private static width(run: Run, size: number): number {
     let units = 0;
-    for (const run of this.runs(text)) {
-      const m = run.member.metrics;
-      for (const c of run.text) units += m.glyphForCodePoint(c.codePointAt(0)!).advanceWidth / m.unitsPerEm;
-    }
+    const m = run.member.metrics;
+    for (const c of run.text) units += m.glyphForCodePoint(c.codePointAt(0)!).advanceWidth / m.unitsPerEm;
     return units * size;
+  }
+
+  widthOfTextAtSize(text: string, size: number): number {
+    return this.runs(text).reduce((sum, run) => sum + Face.width(run, size), 0);
   }
 
   /** Draws the text from (x, y) along its baseline, turned by `rotate` with the page (a run after another follows the turned line). */
@@ -172,7 +191,7 @@ export class Face {
     for (const run of this.runs(text)) {
       if (!run.member.font) throw new Error("A face measured only cannot draw");
       page.drawText(run.text, { x, y, size, font: run.member.font, color, rotate: rotate ?? degrees(0) });
-      const width = this.widthOfTextAtSize(run.text, size);
+      const width = Face.width(run, size);
       x += width * Math.cos(angle);
       y += width * Math.sin(angle);
     }
@@ -197,25 +216,46 @@ export async function embedFaces(doc: PDFDocument, text: unknown): Promise<Faces
   const wanted = codePoints(text, new Set(BASELINE));
   doc.registerFontkit(fontkit);
   const [regular, bold, script] = await Promise.all([load("regular"), load("bold"), load("script")]);
-  const cjk = [...wanted].some((cp) => !regular.characters.has(cp) && cp !== REPLACEMENT) ? await load("cjk") : null;
-  const member = async (font: Loaded): Promise<Member> => {
-    const characters = new Set([...wanted].filter((cp) => font.characters.has(cp)));
+  const cjk = [...wanted].some((cp) => needsCjk(regular, cp)) ? await load("cjk") : null;
+  const member = async (font: Loaded, only?: (cp: number) => boolean): Promise<Member> => {
+    const characters = new Set([...wanted].filter((cp) => font.characters.has(cp) && (!only || only(cp))));
     return { characters, metrics: font.font, font: await doc.embedFont(await subset(font.bytes, characters)) };
   };
   const r = await member(regular);
-  const fallbacks = cjk ? [await member(cjk)] : [];
+  const fallbacks = cjk ? [await member(cjk, cjkDraws)] : [];
   return {
     regular: new Face([r, ...fallbacks]),
     bold: new Face([await member(bold), r, ...fallbacks]),
-    script: new Face([await member(script), r, ...fallbacks]),
+    script: new Face([await member(script), r, ...fallbacks], true),
   };
+}
+
+// A character Noto Sans lacks that the CJK font is read for
+const needsCjk = (regular: Loaded, cp: number) => !regular.characters.has(cp) && isCjk(String.fromCodePoint(cp));
+
+/**
+ * The characters of `text` no embedded font prints (item 11), each once, in order: neither in Noto Sans nor a CJK character the CJK font
+ * has. The sign post refuses a name or an entry holding one.
+ */
+export async function unprintable(text: string): Promise<string[]> {
+  const regular = await load("regular");
+  const missing = [...new Set(drawable(text))].filter((c) => c !== " " && !regular.characters.has(c.codePointAt(0)!));
+  if (missing.length === 0) return [];
+  const cjk = missing.some(isCjk) ? await load("cjk") : null;
+  return missing.filter((c) => !(isCjk(c) && cjk?.characters.has(c.codePointAt(0)!)));
 }
 
 /** The same faces for measuring `text` only (the fit check): nothing embedded, widths as drawn; the CJK font read only when it needs it. */
 export async function measureFaces(text: string): Promise<Faces> {
   const [regular, bold, script] = await Promise.all([load("regular"), load("bold"), load("script")]);
-  const needed = [...drawable(text)].some((c) => !regular.characters.has(c.codePointAt(0)!));
+  const needed = [...drawable(text)].some((c) => needsCjk(regular, c.codePointAt(0)!));
   const m = (font: Loaded): Member => ({ characters: font.characters, metrics: font.font });
-  const fallbacks = needed ? [m(await load("cjk"))] : [];
-  return { regular: new Face([m(regular), ...fallbacks]), bold: new Face([m(bold), m(regular), ...fallbacks]), script: new Face([m(script), m(regular), ...fallbacks]) };
+  // the CJK font prints its CJK characters only, as embedFaces cuts it
+  const cjk = needed ? await load("cjk") : null;
+  const fallbacks: Member[] = cjk ? [{ characters: { has: (cp) => cjk.characters.has(cp) && cjkDraws(cp) }, metrics: cjk.font }] : [];
+  return {
+    regular: new Face([m(regular), ...fallbacks]),
+    bold: new Face([m(bold), m(regular), ...fallbacks]),
+    script: new Face([m(script), m(regular), ...fallbacks], true),
+  };
 }

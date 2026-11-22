@@ -256,6 +256,8 @@ export const SIGNER_ERRORS: Record<string, string> = {
   SLOW: "Too many tries in a minute. Wait a minute, then try again.",
   FIT: "An entry is too long to print in its box on the document. Shorten it, then sign again.",
   FIT_NAME: "Your name is too long to print in its box on the document. Type a shorter form of it, for example without a middle name, then sign again.",
+  // ES-2a fix round 1 (item 11)
+  GLYPH: "Your name or an entry has a character the document cannot print, such as an emoji or Hebrew or Arabic letters. Type it without that character, for example in Latin letters, then sign again.",
   DEMO: "This is a typed demo client, so no calls or messages go out.", // SEC-1: DEMO_WORDS.refused, the hand-off of a demo client's signer
   // Task ES-2a (item 10)
   NUMBER: "Type a number in each number field, such as 1250 or 12.5, with no commas or spaces.",

@@ -316,7 +316,9 @@ test("item 12 (m6): the certificate's fingerprint and event count cover every ev
   const text = words(await pdfText(await copyOf(s)));
   expect(text).toContain(`Audit trail fingerprint: ${before.sha256}`);
   expect(text).toContain(`chained over the ${before.n} events recorded for this request before the last signature`);
-  expect(head()).toMatchObject({ kind: "signed", prev: before.sha256 });
+  expect(superuserQuery(`select encode(prev_sha256, 'hex') as prev from public.signing_events where request_id = ${Number(s.requestId)} and kind = 'signed'`)).toEqual([
+    { prev: before.sha256 },
+  ]);
 });
 
 test("item 4 (M4): a copy signed before the seal shipped matches with plain words, never 'exactly as it was sealed'", async () => {

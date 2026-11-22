@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { PLACEHOLDERS, type PlaceholderContext } from "@/lib/automation/placeholders";
+import { findSensitive } from "@/lib/funding/sensitive";
 import { MAX_SIGNERS } from "./signers";
 
 // Fields on a document's pages (Task 85b), pure, so the field editor, the signer page, the actions, the engine step and the tests share
@@ -27,9 +28,16 @@ export const FILLED_KINDS: readonly FieldKind[] = ["text", "checkbox", "number",
 export const CHOICE_KINDS: readonly FieldKind[] = ["dropdown", "radio"];
 export const MAX_OPTIONS = 20; // [A]
 // a number as typed: an optional minus, digits, an optional decimal point with digits after it, at most 15 digits; no thousands
-// separators (private.signing_number_ok)
+// separators (private.signing_number_ok). ES-2a fix round 1 (item 13): and none the database's masking would change (a card's number,
+// signing_field_fill's redact_text check), found by the same rules (findSensitive is private.sensitive_kind's twin)
 const NUMBER = /^-?[0-9]+(\.[0-9]+)?$/;
-export const isNumberValue = (value: string): boolean => NUMBER.test(value) && value.replace(/[-.]/g, "").length <= 15;
+export const isNumberValue = (value: string): boolean => NUMBER.test(value) && value.replace(/[-.]/g, "").length <= 15 && findSensitive(value) === null;
+// ES-2a fix round 1 (item 6, review R2): every kind but a checkbox prints its value as a line of text, which must fit at 6 pt (MIN_FIT_SIZE):
+// a box at least 8 points tall (the first size tried is 0.75 x the height). A checkbox's mark may sit in a smaller box.
+export const MIN_TEXT_BOX = 8;
+export const tooSmallToPrint = (kind: FieldKind, heightPoints: number): boolean => kind !== "checkbox" && heightPoints < MIN_TEXT_BOX;
+export const tooSmallWords = (f: { kind: string; page: number; label?: string | null }): string =>
+  `"${fieldName(f)}" is too small to print a line of text. Make it at least ${MIN_TEXT_BOX} points tall (about 3 mm).`;
 export const MAX_FIELDS = 100; // [A]
 const MAX_PAGES = 100; // as MAX_PDF_PAGES (pdf.ts, which this file must not import: the editor runs in the browser)
 

@@ -8,7 +8,7 @@ import { DISCLOSURE_VERSION, disclosureSha256, disclosureText, PORTAL_DISCLOSURE
 import { CHOICE_KINDS, dateSignedText, FILLED_KINDS, type FieldKind, initialsOf, isNumberValue, SIGNED_KINDS } from "./fields";
 import { type SigningLink, signerCode } from "./link";
 import { appUrl } from "@/lib/app-url";
-import { measureFaces } from "./fonts";
+import { measureFaces, unprintable } from "./fonts";
 import { businessEmail, sendSigningDone, sendSigningTurn, tellCopies } from "./mail";
 import { type CertificateEvent, type FitEntry, fits, pageSizes, type StampSigner, stampSigned } from "./pdf";
 import { sealSigned } from "./seal";
@@ -22,7 +22,7 @@ type Admin = ReturnType<typeof createAdminSupabase>;
 export type Caller = { ip: string | null; userAgent: string | null };
 export type StepRefusal = { error: string; status: number };
 
-const MAX_EVENTS = 2000; // ponytail: the certificate counts at most this many events of a request; a signer has a few dozen
+const MAX_EVENTS = 2000; // ponytail: the certificate lists at most this many events of a request (the API answers 1,000); a signer has a few dozen
 
 type EventRow = {
   signer_id: number;
@@ -82,10 +82,13 @@ type FieldRow = {
   filled_at: string | null;
 };
 
-// The audit trail's fingerprint (Task ES-2a, item 7): the chain head (the request's newest chained event) and how many events it covers.
-function auditHead(rows: EventRow[]): { sha256: string; events: number } | undefined {
-  const head = rows.reduce<EventRow | null>((best, e) => (e.chain_seq !== null && (best === null || e.chain_seq > best.chain_seq!) ? e : best), null);
-  return head?.sha256 ? { sha256: head.sha256.replace(/^\\x/, ""), events: head.chain_seq! } : undefined;
+// The audit trail's fingerprint (Task ES-2a, item 7): the chain head (the request's newest event) and how many events it covers, from
+// every event of the request, read in the database (ES-2a fix round 1, item 12: never from the capped list stampLast reads).
+async function auditHead(db: ScopedDb, requestId: number): Promise<{ sha256: string; events: number } | undefined> {
+  const { data, error } = await db.rpc("signing_audit_head", { p_request_id: requestId });
+  if (error) throw failure("read the audit trail's head", error.code);
+  const head = data as { sha256: string; events: number } | null;
+  return head ? { sha256: head.sha256, events: Number(head.events) } : undefined;
 }
 
 // Whether the signer saw the document before signing (I14, review I3): opened it themselves (or fetched it some way not named), else saw it in
@@ -191,8 +194,10 @@ export type SignInput = {
   field: (name: string) => FormDataEntryValue | null; // the signer's own text and checkbox fields, as posted (field-<id>)
 };
 // portal: the signer signed through a token the server made and never sent (the portal's sign route): their signed-copy email carries a
-// fresh link to it, as a signer in person gets, without "This link replaces the one we sent before" (they were sent none)
-export type SignOptions = { portal?: boolean };
+// fresh link to it, as a signer in person gets, without "This link replaces the one we sent before" (they were sent none).
+// before: ES-2a fix round 1 (item 14, review m8): run once what the signer typed is accepted (numbers, options, printable, fits) and before
+// anything of the signing is recorded (the sign route's consent); its refusal code ends the post with 409.
+export type SignOptions = { portal?: boolean; before?: () => Promise<string | null> };
 
 /**
  * The signature, after the consent: the signer's own fields (filled first; a required one left empty is SG008), the original read again and
@@ -207,7 +212,7 @@ export async function signStep(
   token: string,
   { name, method, png, field }: SignInput,
   { ip, userAgent }: Caller,
-  { portal = false }: SignOptions = {},
+  { portal = false, before }: SignOptions = {},
 ): Promise<{ done: true } | StepRefusal> {
   const who = { p_ip: ip as string, p_user_agent: userAgent as string };
 
@@ -226,11 +231,17 @@ export async function signStep(
     if (CHOICE_KINDS.includes(f.kind) && !(f.options ?? []).includes(value)) return { error: "CHOICE", status: 400 };
   }
 
+  // ES-2a fix round 1 (item 11, review m5): the name and every value print in the copy's fonts (no emoji, Hebrew or Arabic), never as a
+  // stand-in; else nothing is recorded and the page says so
+  if ((await unprintable([name, ...typed.map((f) => String(values[String(f.id)]))].join(" "))).length > 0) return { error: "GLYPH", status: 400 };
+
   const original = await readSealed(db, admin, link.originalDocumentId, null);
   if (sha256Hex(original) !== link.originalSha256) return { error: "SG004", status: 409 };
   // Task ES-2a (item 4): every value this signer types prints in its box at 6 pt or more; else nothing is recorded and the page says so
   const tooLong = await unfit(original, fields, link.position, values, { name, method });
   if (tooLong) return { error: tooLong, status: 400 };
+  const refused = await before?.();
+  if (refused) return { error: refused, status: 409 };
 
   if (typed.length > 0) {
     const { error } = await db.rpc("signing_field_fill", { p_signer_id: link.signerId, p_token_hash: link.hash, p_values: values });
@@ -421,7 +432,7 @@ async function stampLast(db: ScopedDb, admin: Admin, link: SigningLink, signers:
     timeZone: link.timeZone,
     originalSha256: link.originalSha256,
     requestRef: String(link.requestId),
-    audit: auditHead(rows),
+    audit: await auditHead(db, link.requestId),
     verifyUrl: appUrl("/verify"),
     copies: (copyData ?? []) as { name: string | null; email: string }[],
     signers: stampSigners,

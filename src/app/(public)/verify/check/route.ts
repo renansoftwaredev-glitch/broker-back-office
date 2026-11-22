@@ -1,5 +1,6 @@
 import { caller, endPage } from "@/lib/signing/link";
 import { perMinute } from "@/lib/rate-limit";
+import { matchWords } from "@/lib/signing/verify-words";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { linkNotFound, linkReply, smallBody } from "@/lib/vault/link";
 
@@ -11,13 +12,13 @@ const LOOKUPS_PER_MINUTE = 10;
 const lookups = perMinute(LOOKUPS_PER_MINUTE);
 const HEX = /^[0-9a-f]{64}$/;
 
-type VerifyAnswer = { match: false } | { match: true; title: string; status: string; signers: number };
+type VerifyAnswer = { match: false } | { match: true; title: string; status: string; signers: number; sealed: boolean };
 
 async function lookup(sha256: string): Promise<VerifyAnswer> {
   const { data, error } = await createAdminSupabase().rpc("signing_verify", { p_sha256: `\\x${sha256}` });
   if (error) throw Object.assign(new Error("Could not check a file"), { code: error.code });
-  const found = data as { title: string; status: string; signers: number } | null;
-  return found ? { match: true, title: found.title, status: found.status, signers: Number(found.signers) } : { match: false };
+  const found = data as { title: string; status: string; signers: number; sealed: boolean } | null;
+  return found ? { match: true, title: found.title, status: found.status, signers: Number(found.signers), sealed: found.sealed === true } : { match: false };
 }
 
 export async function POST(request: Request) {
@@ -38,7 +39,7 @@ export async function POST(request: Request) {
     const answer = await lookup(sha256);
     if (json) return linkReply(answer);
     return answer.match
-      ? endPage("This file matches", `It is the signed copy of "${answer.title}" (${answer.status === "signed" ? "signed" : answer.status}, ${answer.signers} ${answer.signers === 1 ? "signer" : "signers"}), exactly as it was sealed.`)
+      ? endPage("This file matches", matchWords(answer))
       : endPage("No match", "This fingerprint is not a signed copy made here. The file may have been changed after it was signed, or it was signed somewhere else.");
   } catch (error) {
     console.error("verify: could not check a file", { code: (error as { code?: unknown })?.code ?? "UNEXPECTED" });

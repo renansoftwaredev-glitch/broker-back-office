@@ -751,12 +751,14 @@ const padOf = (width: number, height: number) => Math.min(2, width / 10, height 
 
 /**
  * How a value prints in a box `width` by `height` points: the largest size from min(0.75 x height, 24) down to MIN_FIT_SIZE at which it
- * fits, wrapped onto lines where the kind allows, else null.
+ * fits, wrapped onto lines where the kind allows, else null. ES-2a fix round 1 (item 6, review R2): a box under 8 points tall (sent before
+ * the editor and the send refused one) goes down to 0.75 x its height instead, so its request is never stuck.
  */
 export function fitValue(pen: Pen, kind: FieldKind, value: string, width: number, height: number): { size: number; lines: string[] } | null {
   const pad = padOf(width, height);
   const inner = width - 2 * pad;
-  for (let size = Math.min(height * 0.75, 24); size >= MIN_FIT_SIZE; size -= 0.5) {
+  const smallest = Math.min(MIN_FIT_SIZE, height * 0.75);
+  for (let size = Math.min(height * 0.75, 24); size >= smallest - 1e-9; size -= 0.5) {
     const lines = wraps(kind) ? wrap(value, pen, size, inner) : [pen.clean(value)];
     const wide = lines.some((line) => pen.widthOfTextAtSize(line, size) > inner);
     if (!wide && (lines.length === 1 || lines.length * size * LEADING <= height - 2 * pad)) return { size, lines };
