@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { PLACEHOLDERS } from "@/lib/automation/placeholders";
 import {
   dateSignedText, FIELD_KINDS, fieldName, fieldSchema, fieldsForSigner, fieldsSchema, initialsOf, isNumberValue, MAX_FIELDS, missingPrefill, missingRequired,
-  PREFILL_KEYS, prefillValues, signersWithoutSignature,
+  MIN_TEXT_BOX, PREFILL_KEYS, prefillValues, signersWithoutSignature, tooSmallToPrint, tooSmallWords,
 } from "@/lib/signing/fields";
 
 const box = { page: 1, x: 0.1, y: 0.2, w: 0.3, h: 0.05 };
@@ -54,6 +54,24 @@ test("a dropdown and a radio group carry 1 to 20 options, each 1 to 80 character
 test("a number is an optional minus, digits and an optional decimal part, at most 15 digits, with no separators", () => {
   for (const ok of ["0", "1250", "-12.5", "0.75", "123456789012345", "-1234567890.12345"]) expect(isNumberValue(ok), ok).toBe(true);
   for (const bad of ["", "1,250", "1 250", "+5", "1e5", ".5", "5.", "--1", "1.2.3", "1234567890123456", "12a", "١٢"]) expect(isNumberValue(bad), bad).toBe(false);
+});
+
+test("ES-2a fix round 1 (item 13): a number the database's masking would change (a card's: Amex, Diners, Luhn-valid) is no number", () => {
+  for (const card of ["378282246310005", "-371449635398431", "30569309025904", "30569309025904.5"]) expect(isNumberValue(card), card).toBe(false);
+  // the same lengths and prefixes failing Luhn, and a 15-digit number of no network, stay numbers
+  for (const ok of ["378282246310006", "30569309025905", "123456789012345", "999999999999999"]) expect(isNumberValue(ok), ok).toBe(true);
+});
+
+test("ES-2a fix round 1 (item 6): a box that prints text must hold one line at 6 pt (8 points tall); a checkbox may be smaller", () => {
+  expect(MIN_TEXT_BOX).toBe(8);
+  for (const kind of ["signature", "initials", "name", "date_signed", "text", "number", "dropdown", "radio"] as const) {
+    expect(tooSmallToPrint(kind, 7.9), kind).toBe(true);
+    expect(tooSmallToPrint(kind, 8), kind).toBe(false);
+  }
+  expect(tooSmallToPrint("checkbox", 4)).toBe(false);
+  expect(tooSmallWords({ kind: "text", page: 2, label: "Company" })).toBe(
+    '"Company, page 2" is too small to print a line of text. Make it at least 8 points tall (about 3 mm).',
+  );
 });
 
 test("missingRequired lists empty required text and checkbox fields only", () => {

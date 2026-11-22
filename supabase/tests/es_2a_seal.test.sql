@@ -42,8 +42,8 @@ select is((select count(*) from private.signing_seal_keys), 1::bigint, '... and 
 -- ---------------------------------------------------------------- the Verify lookup
 
 select ok(not has_function_privilege('anon', 'public.signing_verify(bytea)', 'execute'), 'anon calls the lookup only through the Verify route');
-select is(public.signing_verify(sha256(convert_to('A1', 'UTF8'))), jsonb_build_object('title', 'A agreement 1', 'status', 'signed', 'signers', 2),
-          'a signed copy''s SHA-256 answers its title, status and how many signed, nothing else');
+select is(public.signing_verify(sha256(convert_to('A1', 'UTF8'))), jsonb_build_object('title', 'A agreement 1', 'status', 'signed', 'signers', 2, 'sealed', false),
+          'a signed copy''s SHA-256 answers its title, status and how many signed and whether it is sealed (ES-2a fix round 1: inserted signed, so not), nothing else');
 select is(public.signing_verify(sha256(convert_to('nope', 'UTF8'))), null, 'any other hash matches nothing');
 select is(public.signing_verify('\x00'::bytea), null, 'a value that is not a SHA-256 matches nothing');
 update clients set deleted_at = now() where name = 'B';

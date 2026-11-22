@@ -170,7 +170,7 @@ test("Verify: the copy's fingerprint matches with title, status and signer count
     return verifyRoute(new Request("http://localhost:3100/verify/check", { method: "POST", body: json, headers }));
   };
   const fingerprint = sha256(firstCopy);
-  expect(await answer(await check({ sha256: fingerprint }))).toEqual({ status: 200, body: { match: true, title: first.title, status: "signed", signers: 1 } });
+  expect(await answer(await check({ sha256: fingerprint }))).toEqual({ status: 200, body: { match: true, title: first.title, status: "signed", signers: 1, sealed: true } });
   expect(await answer(await check({ sha256: fingerprint.toUpperCase() }))).toMatchObject({ status: 200, body: { match: true } }); // case does not matter
   expect(await answer(await check({ sha256: sha256(randomBytes(32)) }))).toEqual({ status: 200, body: { match: false } });
   expect((await check({ sha256: "not a fingerprint" })).status).toBe(400);
@@ -181,6 +181,7 @@ test("Verify: the copy's fingerprint matches with title, status and signer count
   expect([page.status, page.headers.get("content-type")]).toEqual([200, "text/html; charset=utf-8"]);
   const html = await page.text();
   expect(html).toContain("This file matches");
+  expect(html).toContain("exactly as it was sealed");
   expect(html).not.toContain("Robin");
 
   for (let i = 0; i < 4; i += 1) expect((await check({ sha256: fingerprint })).status).toBe(200); // the 7th to 10th lookups
@@ -252,4 +253,84 @@ test("a Unicode name signs and prints as typed in the sealed copy", async () => 
   const copy = await copyOf(s);
   expect(hex((await requestOf(s)).signed_sha256)).toBe(sha256(copy));
   expect(words(await pdfText(copy))).toContain(UNICODE);
+});
+
+// ---------------------------------------------------------------- ES-2a fix round 1 (EN995)
+
+const signerEvents = async (s: Sent) => ok(await admin.from("signing_events").select("kind").eq("signer_id", s.signerId).order("id"), "read the events");
+const signerStatus = async (s: Sent) => ok(await admin.from("signing_signers").select("status").eq("id", s.signerId).single(), "read the signer").status;
+const fieldIds = async (s: Sent) =>
+  Object.fromEntries(ok(await admin.from("signing_fields").select("id, kind").eq("request_id", s.requestId), "read the fields").map((f) => [f.kind, f.id]));
+const BOXES = [
+  { signer_position: 1, kind: "signature", page: 1, x: 0.1, y: 0.8, w: 0.3, h: 0.03, required: true },
+  { signer_position: 1, kind: "text", page: 1, x: 0.1, y: 0.7, w: 0.1, h: 0.015, required: false, label: "Company" },
+  { signer_position: 1, kind: "number", page: 1, x: 0.1, y: 0.6, w: 0.3, h: 0.03, required: false, label: "Amount" },
+];
+
+test("item 14 (m8): a refusal for what was typed (fit, printability, number) posted with the consent records nothing, not even the consent", async () => {
+  const s = await send("Nothing recorded", "Robin", "Nothing", BOXES);
+  const ids = await fieldIds(s);
+  const before = (await signerEvents(s)).map((e) => e.kind);
+  const signWith = (name: string, fields: Record<string, string>) =>
+    signRoute(post(`/s/${s.token}/sign`, { consent: "on", method: "typed", name, ...fields }), ctx(s.token)).then(answer);
+  expect(await signWith("Al", { [`field-${ids.text}`]: "Wide Words Company ".repeat(15).trim() })).toEqual({ status: 400, body: { error: "FIT" } });
+  expect(await signWith("Dana כהן", {})).toEqual({ status: 400, body: { error: "GLYPH" } });
+  expect(await signWith("Al", { [`field-${ids.text}`]: "Acme 😀" })).toEqual({ status: 400, body: { error: "GLYPH" } });
+  expect(await signWith("Al", { [`field-${ids.number}`]: "378282246310005" })).toEqual({ status: 400, body: { error: "NUMBER" } }); // never RETRY
+  expect((await signerEvents(s)).map((e) => e.kind)).toEqual(before);
+  expect(await signerStatus(s)).not.toBe("consented");
+  // what fits, prints and is a number signs, with the consent in the same post
+  expect(await signWith("Al", { [`field-${ids.text}`]: "Acme", [`field-${ids.number}`]: "1250" })).toEqual({ status: 200, body: { done: "signed" } });
+  expect((await signerEvents(s)).map((e) => e.kind)).toContain("consented");
+});
+
+test("item 6 (R2): a send with a text box under 8 points tall is refused with plain words, and nothing goes out", async () => {
+  await expect(send("Too small", "Robin", "Small", [BOXES[0], { ...BOXES[1], h: 0.009 }])).rejects.toThrow(
+    '"Company, page 1" is too small to print a line of text. Make it at least 8 points tall (about 3 mm).',
+  );
+});
+
+test("item 6 (R2): a box already out under 8 points tall still signs, its value printed at 0.75 x its height", async () => {
+  const s = await send("Small box out", "Robin", "Out", BOXES);
+  const ids = await fieldIds(s);
+  superuserQuery(`update public.signing_fields set h = 0.008 where id = ${Number(ids.text)} returning id`); // 6.3 pt, as made before this shipped
+  await consent(s);
+  expect(await sign(s, "Al", { [`field-${ids.text}`]: "Acme" })).toEqual({ status: 200, body: { done: "signed" } });
+  expect(words(await pdfText(await copyOf(s)))).toContain("Acme");
+});
+
+test("item 12 (m6): the certificate's fingerprint and event count cover every event, past the 2,000 the app once read", async () => {
+  const s = await send("Many events", "Robin", "Many");
+  superuserQuery(
+    `select count(private.signing_event(client_id, id, 'viewed', '203.0.113.9', 'Integration', email)) from public.signing_signers, generate_series(1, 2100) where id = ${Number(s.signerId)}`,
+  );
+  await consent(s);
+  // read as the superuser: the API answers at most 1,000 rows
+  const head = () =>
+    superuserQuery(
+      `select encode(sha256, 'hex') as sha256, encode(prev_sha256, 'hex') as prev, kind, (select count(*)::int from public.signing_events where request_id = ${Number(s.requestId)}) as n from public.signing_events where request_id = ${Number(s.requestId)} order by chain_seq desc limit 1`,
+    )[0] as { sha256: string; prev: string; kind: string; n: number };
+  const before = head();
+  expect(before.n).toBeGreaterThan(2100);
+  expect(await sign(s, "Robin Many")).toEqual({ status: 200, body: { done: "signed" } });
+  const text = words(await pdfText(await copyOf(s)));
+  expect(text).toContain(`Audit trail fingerprint: ${before.sha256}`);
+  expect(text).toContain(`chained over the ${before.n} events recorded for this request before the last signature`);
+  expect(head()).toMatchObject({ kind: "signed", prev: before.sha256 });
+});
+
+test("item 4 (M4): a copy signed before the seal shipped matches with plain words, never 'exactly as it was sealed'", async () => {
+  superuserQuery(`update public.signing_requests set sealed = false where id = ${Number(first.requestId)} returning id`);
+  const fingerprint = sha256(firstCopy);
+  const json = JSON.stringify({ sha256: fingerprint });
+  const headers = { "content-type": "application/json", "content-length": String(Buffer.byteLength(json)), accept: "application/json", "x-forwarded-for": "203.0.113.33" };
+  expect(await answer(await verifyRoute(new Request("http://localhost:3100/verify/check", { method: "POST", body: json, headers })))).toEqual({
+    status: 200,
+    body: { match: true, title: first.title, status: "signed", signers: 1, sealed: false },
+  });
+  const html = await (await verifyRoute(post("/verify/check", { sha256: fingerprint }, { ip: "203.0.113.33", json: false }))).text();
+  expect(html).toContain("This file matches");
+  expect(html).toContain("unchanged since it was signed");
+  expect(html).not.toContain("sealed");
+  superuserQuery(`update public.signing_requests set sealed = true where id = ${Number(first.requestId)} returning id`);
 });

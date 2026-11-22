@@ -1,6 +1,6 @@
 import { PDFDict, PDFDocument, PDFName } from "@pdfme/pdf-lib";
 import { expect, test } from "vitest";
-import { measureFaces } from "@/lib/signing/fonts";
+import { measureFaces, unprintable } from "@/lib/signing/fonts";
 import { certificateLines, facePen, fitValue, fits, MIN_FIT_SIZE, type StampInput, stampSigned, textToPdf } from "@/lib/signing/pdf";
 
 // Task ES-2a (items 3, 4 and 7): the signed copy prints every name and value as typed, in fonts cut to what it draws; a value wraps and
@@ -93,3 +93,34 @@ test("the certificate prints the audit trail's fingerprint and how to check the 
   expect(lines.join("\n")).toContain("open https://app.example/verify and drop the file on the page");
 });
 
+
+// ES-2a fix round 1, items 6, 10 and 11
+test("item 10: a typed signature the script font cannot print whole prints wholly in Noto Sans, measured the same way", async () => {
+  for (const value of ["Αλέξανδρος", "Ann 李", "Дмитрий"]) {
+    const faces = await measureFaces(value);
+    expect(faces.script.widthOfTextAtSize(value, 10), value).toBe(faces.regular.widthOfTextAtSize(value, 10));
+  }
+  const latin = await measureFaces("Ann Lee");
+  expect(latin.script.widthOfTextAtSize("Ann Lee", 10)).not.toBe(latin.regular.widthOfTextAtSize("Ann Lee", 10)); // Great Vibes has it all
+});
+
+test("item 11: the characters no embedded font prints (Hebrew, Arabic, emoji) are named; Latin, Greek, Cyrillic and CJK are not", async () => {
+  expect(await unprintable("Łukasz Αλέξανδρος Дмитрий 山田 太郎 김민준 ｱ")).toEqual([]);
+  expect(await unprintable("Dana כהן 😀 محمد 😀")).toEqual(["כ", "ה", "ן", "😀", "م", "ح", "د"]);
+});
+
+test("item 11: a copy with Hebrew or an emoji never embeds the CJK font, and prints each such character as its code, never U+FFFD", async () => {
+  const bytes = await stampSigned(await input(["Dana כהן 😀"]));
+  expect(await fontNames(bytes)).not.toMatch(/NotoSansCJK/);
+  const text = await pageText(bytes);
+  expect(text).not.toContain("�");
+  expect(text).toContain("Dana [U+05DB][U+05D4][U+05DF] [U+1F600]");
+});
+
+test("item 6: a box made before boxes had to be 8 points tall still prints one line, at 0.75 x its height", async () => {
+  const pen = facePen((await measureFaces("Al")).regular);
+  expect(fitValue(pen, "name", "Al", 60, 7)).toEqual({ size: 5.25, lines: ["Al"] });
+  expect(fitValue(pen, "text", "Al", 60, 4)).toEqual({ size: 3, lines: ["Al"] });
+  expect(fitValue(pen, "text", "Al", 60, 8)!.size).toBe(MIN_FIT_SIZE);
+  expect(fitValue(pen, "name", "Wolfeschlegelsteinhausenbergerdorff", 60, 7)).toBeNull(); // still too wide
+});
