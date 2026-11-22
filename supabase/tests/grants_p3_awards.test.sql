@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(121);
+select plan(123);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -390,6 +390,20 @@ select public.grant_award_links_rebuild(pg_temp.g('p3a-private'));
 reset role;
 select is((select match_level from grant_award_links where award_id = pg_temp.w('ASST_NON_2') and opportunity_id = pg_temp.g('p3a-private')), 'exact',
   'a grant number with no prefix still links it exact by the number (the accepted limit: no prefix to compare)');
+-- Task 42a fix round 1 (task-42a-review.md M-1): where the rebuild and linkLevel differ. ASST_NON_6, read in 93.855's pass, writes 24-580 and has
+-- no funder (its agency maps to none) and no listing of NSF 24-580's. linkLevel, given the numbers as written, calls it exact: the award's
+-- number has no prefix to disagree. The database cannot know which prefix the stored number lost, so the rebuild, holding a number-only
+-- match on a prefixed grant number to the funder chain, links nothing: the stricter twin, a missed link and never a wrong one.
+set local role service_role;
+select public.grant_award_upsert('{"source_id": "ASST_NON_6", "award_number": "6", "awarding_agency": "An Agency No Code Maps", "assistance_listings": ["93.855"],
+  "official_url": "https://www.usaspending.gov/award/6", "data_origin": "live", "retrieved_from": "https://api.usaspending.gov"}'::jsonb);
+select public.grant_award_upsert('{"source_id": "ASST_NON_6", "detail": true, "opportunity_number": "24-580"}'::jsonb);
+select public.grant_award_links_rebuild(pg_temp.g('p3a-1'));
+reset role;
+select is(private.grant_award_link_level('24-580', '{93.855}', null, 'NSF 24-580', '{47.084}', pg_temp.d('us:nsf')), 'exact',
+  'linkLevel''s twin calls the pair exact on the numbers as written');
+select is((select count(*)::int from grant_award_links where award_id = pg_temp.w('ASST_NON_6') and opportunity_id = pg_temp.g('p3a-1')), 0,
+  'the rebuild offers it no link: by number alone on a prefixed grant number, only with its funder in the grant''s chain');
 
 -- ---------------------------------------------------------------- Gate 3A M-4: each writer checks its own source's approval (GR029)
 

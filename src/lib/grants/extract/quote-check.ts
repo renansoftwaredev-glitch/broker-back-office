@@ -32,7 +32,7 @@ export const holdsId = (text: string) => ID_NUMBER.some((pattern) => pattern.tes
 const DOLLAR_KEYS = new Set<FactKey>(["affiliate_receipts", "matching_funds", "desired_amount"]);
 const DATE_KEYS = new Set<FactKey>(["founded_on", "project_start", "project_end"]);
 export const MONTH = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
-const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+export const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 export const unsep = (quote: string) => quote.replace(/(?<=\d)[,   ](?=\d{3}(?!\d))/g, "");
 const numbersIn = (quote: string): number[] => [...unsep(quote).matchAll(/\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
 // a dollar key's numbers also as read with a multiplier word right after (thousand/K, million/M); other keys never use it
@@ -53,23 +53,33 @@ function yearsIn(quote: string): Set<number> {
   }
   return out;
 }
-/** The dates a text writes, as YYYY-MM-DD (ISO, US numeric month first, and month names). */
-export function datesIn(quote: string): Set<string> {
+/**
+ * Each date a text writes, with the words that write it, read with each whitespace run as one space: ISO, US numeric (month first) and
+ * month-name forms, as YYYY-MM-DD. private.grant_date_matches is its twin (tests/fixtures/grants/twin-cases.json pins both).
+ */
+export function dateMatches(quote: string): { whole: string; date: string }[] {
   const text = quote.replace(/\s+/g, " ");
-  const out = new Set<string>();
-  const add = (y: string, m: string | number, d: string) => {
+  const out: { whole: string; date: string }[] = [];
+  const add = (whole: string, y: string, m: string | number, d: string) => {
     // Task 35 fix round 3 (N-2): a month outside 1 to 12, a day outside 1 to 31 or a day the month lacks (Feb 30) is no date
     const at = new Date(Date.UTC(Number(y), Number(m) - 1, Number(d)));
     if (Number(m) < 1 || at.getUTCMonth() !== Number(m) - 1 || at.getUTCDate() !== Number(d)) return;
-    out.add(`${y}-${String(m).padStart(2, "0")}-${d.padStart(2, "0")}`);
+    out.push({ whole, date: `${y}-${String(m).padStart(2, "0")}-${d.padStart(2, "0")}` });
   };
   const month = (name: string) => MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1;
-  for (const m of text.matchAll(/(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)/g)) add(m[1]!, m[2]!, m[3]!);
-  for (const m of text.matchAll(/(?<!\d)(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?!\d)/g)) add(m[3]!, m[1]!, m[2]!);
-  for (const m of text.matchAll(new RegExp(`\\b(${MONTH})\\.? (\\d{1,2})(?:st|nd|rd|th)?,? (\\d{4})(?!\\d)`, "gi"))) add(m[3]!, month(m[1]!), m[2]!);
-  for (const m of text.matchAll(new RegExp(`(?<!\\d)(\\d{1,2})(?:st|nd|rd|th)? (?:of )?(${MONTH})\\.?,? (\\d{4})(?!\\d)`, "gi"))) add(m[3]!, month(m[2]!), m[1]!);
+  for (const m of text.matchAll(/(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)/g)) add(m[0], m[1]!, m[2]!, m[3]!);
+  for (const m of text.matchAll(/(?<!\d)(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?!\d)/g)) add(m[0], m[3]!, m[1]!, m[2]!);
+  for (const m of text.matchAll(new RegExp(`\\b(${MONTH})\\.? (\\d{1,2})(?:st|nd|rd|th)?,? (\\d{4})(?!\\d)`, "gi"))) add(m[0], m[3]!, month(m[1]!), m[2]!);
+  for (const m of text.matchAll(new RegExp(`(?<!\\d)(\\d{1,2})(?:st|nd|rd|th)? (?:of )?(${MONTH})\\.?,? (\\d{4})(?!\\d)`, "gi"))) add(m[0], m[3]!, month(m[2]!), m[1]!);
   return out;
 }
+/** The dates a text writes, as YYYY-MM-DD (ISO, US numeric month first, and month names). */
+export function datesIn(quote: string): Set<string> {
+  return new Set(dateMatches(quote).map((d) => d.date));
+}
+/** The text with each whitespace run one space and each date it writes taken out (one space each), so its other numbers are read alone. */
+export const withoutDates = (text: string): string =>
+  [...new Set(dateMatches(text).map((d) => d.whole))].reduce((t, whole) => t.split(whole).join(" "), text.replace(/\s+/g, " "));
 /** Whether the quote writes the value's numbers, date or code; true for every other key. */
 export function literalIn(key: FactKey, value: unknown, quote: string): boolean {
   const numbers = numbersIn(quote);

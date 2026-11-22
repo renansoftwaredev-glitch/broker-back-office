@@ -61,6 +61,7 @@ const ctx = (): BriefContext => ({
     [40, { text: "Award record: Prairie Fiber LLC, $180,000, fiscal year 2025" }],
     [41, { text: "Award record: Red River Networks, $240,000, fiscal year 2024" }],
     [42, { text: "Award record: Panhandle Data Co, $95,000, fiscal year 2023" }],
+    [43, { text: "Award record: Prairie Fiber LLC (KS), $180,000, awarded 2024-05-01." }], // Task 42a fix round 1 (M-4): brief.ts's award text
   ]),
   sections: new Map([
     [50, { text: SECTION_TEXT, char_start: 1_000, pageStarts: [0], maxQuoteWords: null, quoteAllowed: true }],
@@ -268,6 +269,16 @@ describe("checkBrief: whole dates in every label (Task 42a, Gate 3C I-5, eval ga
   it("drops a verified fact whose date takes its day from another cited fact, and keeps the founding fact's own date", () => {
     expect(verdict(claim({ text: "The customer was founded on June 21, 2009.", refs: [ref("fact", 13), ref("fact", 14)] }))).toBe("numbers_not_in_sources");
     expect(verdict(claim({ text: "The customer was founded on June 15, 2009 and has 21 affiliate employees.", refs: [ref("fact", 13), ref("fact", 14)] }))).toBe("kept");
+  });
+  it("reads a date written in words against the same date written in ISO form (fix round 1, M-4)", () => {
+    // its day "1" is read whole, against "01"; "May" is the month of 2024-05-01
+    expect(verdict(claim({ text: "Prairie Fiber LLC was awarded $180,000 on May 1, 2024.", refs: [ref("award", 43)] }))).toBe("kept");
+    expect(verdict(claim({ text: "Prairie Fiber LLC was awarded $180,000 on May 2, 2024.", refs: [ref("award", 43)] }))).toBe("numbers_not_in_sources");
+    const analysis = (text: string) => verdict(claim({ section: "comparable_awards", claim_type: "reasonable_analysis", text, refs: [ref("award", 43), ref("profile_item", 30)] }));
+    expect(analysis("The May 2024 award to a firm that met the cost share suggests the share can be met.")).toBe("kept");
+    expect(analysis("The June 2024 award to a firm that met the cost share suggests the share can be met.")).toBe("numbers_not_in_sources");
+    // a date's own numbers are read only as the date: "5 employees" is not held by a source's 2024-05-01
+    expect(verdict(claim({ text: "Prairie Fiber LLC has 5 employees.", refs: [ref("award", 43)] }))).toBe("numbers_not_in_sources");
   });
   it("drops an official requirement whose date is pieced together inside its one source", () => {
     // rule 21 writes March, 15 and 2027, but its date is March 3, 2027

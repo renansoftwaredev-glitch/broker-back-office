@@ -7,7 +7,7 @@ import { STATES } from "@/lib/funding/rules";
 import type { Assessment } from "@/lib/grants/assess";
 import { PATTERN_MIN_AWARDS } from "@/lib/grants/awards/patterns";
 import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
-import { datesIn, holdsId, MONTH } from "@/lib/grants/extract/quote-check";
+import { datesIn, holdsId, MONTH, MONTHS as MONTH_KEYS, withoutDates } from "@/lib/grants/extract/quote-check";
 import { FACT_CATALOGUE } from "@/lib/grants/facts";
 import {
   bannedWords, hasNumberOrNumberWord, numbersOf, numberWordsOf, PREFERENCE_WORDS, REF_KINDS, type BriefSectionKey, type ClaimType, type RefKind,
@@ -66,12 +66,17 @@ const monthsOf = (text: string, claim: boolean) =>
 /**
  * Every number and month the claim writes is written by one of the sources (fix round 1, I-2), and each whole date it writes (datesIn: ISO,
  * US and month-name forms) is a date of ONE source, never pieced from several (Task 42a, Gate 3C I-5; spec §6.1 S8). A source is the texts of
- * one cited record, as grant_claim_valid reads a cited row. Every label reads dates (gap 5).
+ * one cited record, as grant_claim_valid reads a cited row. Every label reads dates (gap 5). Fix round 1 (M-4): a source's months include
+ * the month of each date it writes ("May" for 2024-05-01), and the claim's own dates are read only whole, so their day "1" is never read
+ * alone against a source's "01" (withoutDates; grant_claim_valid does the same with grant_without_dates).
  */
 const numbersIn = (text: string, sources: readonly (readonly string[])[]) => {
-  const held = new Set(sources.flat().flatMap((t) => [...said(cleanQuote(t)), ...monthsOf(t, false)]));
   const dated = sources.map((s) => new Set(s.flatMap((t) => [...datesIn(t)])));
-  return [...said(text), ...monthsOf(text, true)].every((n) => held.has(n)) && [...datesIn(text)].every((d) => dated.some((s) => s.has(d)));
+  const held = new Set([
+    ...sources.flat().flatMap((t) => [...said(cleanQuote(t)), ...monthsOf(t, false)]),
+    ...dated.flatMap((s) => [...s].map((d) => MONTH_KEYS[Number(d.slice(5, 7)) - 1]!)),
+  ]);
+  return [...said(withoutDates(text)), ...monthsOf(text, true)].every((n) => held.has(n)) && [...datesIn(text)].every((d) => dated.some((s) => s.has(d)));
 };
 
 // shortcut: a capitalised word stands for a proper name (fix round 1, I-2). A name the records write another way ("DOE" for "Department of

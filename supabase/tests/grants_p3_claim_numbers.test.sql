@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(18);
+select plan(20);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -160,8 +160,36 @@ select throws_ok(format($$select grant_brief_claim_add(%s, %L)$$, pg_temp.id('br
     pg_temp.claim('official_requirement', 'Applications are due March 16, 2027.', 'requirement', pg_temp.id('due'))),
   'GR031', null, 'an official requirement holds each whole date to a date its one source writes (not 16 and 2027 apart)');
 reset role;
-select is(array(select d from private.grant_dates_of('Due 2027-03-16, 3/2/2027, March 16th 2027, 2 Mar. 2027, Feb. 30, 2027 and 13/1/2027.') d order by 1),
-  array['2027-03-02', '2027-03-16'], 'grant_dates_of reads ISO, US and month-name dates as datesIn does, and no day a month lacks');
+-- grant_dates_of and datesIn answer one shared case table: grants_p3_twin_cases.test.sql (fix round 1, M-6)
+
+-- Task 42a fix round 1 (task-42a-review.md M-3, M-4): an award record's words carry its award date, and a date written in words matches the
+-- same date written in ISO form, its day "1" read whole against "01": the staff path judges it as checkBrief judges the model's claim
+insert into grant_awards (source_id, official_url, content_hash, retrieved_from, data_origin, recipient_name, recipient_state, amount_obligated_cents,
+                          fiscal_year, award_date)
+values ('num-aw-1', 'https://www.usaspending.gov/award/num-aw-1', 'x', 'https://api.usaspending.gov', 'live', 'Prairie Fiber LLC', 'KS', 18000000, 2024, '2024-05-01');
+insert into ids select 'award', id from grant_awards where source_id = 'num-aw-1';
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select ok(grant_brief_claim_add(pg_temp.id('brief'),
+    pg_temp.claim('verified_fact', 'Prairie Fiber LLC was awarded $180,000 on May 1, 2024.', 'award', pg_temp.id('award'))) > 0,
+  'a staff claim writing an award''s date in words, as its record writes it in ISO form, is accepted');
+select throws_ok(format($$select grant_brief_claim_add(%s, %L)$$, pg_temp.id('brief'),
+    pg_temp.claim('verified_fact', 'Prairie Fiber LLC was awarded $180,000 on May 2, 2024.', 'award', pg_temp.id('award'))),
+  'GR031', null, 'and one that moves its day is refused');
+reset role;
+-- an analysis on a pattern writes no number, and so no date either, though a date is read whole (code's pattern claim, written here)
+insert into grant_brief_claims (client_id, workspace_id, brief_id, section, position, claim_type, text, origin, computed)
+select client_id, workspace_id, id, 'comparable_awards', 0, 'historical_pattern', 'In the 3 award records retrieved, 2 went to small businesses.', 'code',
+       '{"m": 3, "n": 2}'
+from grant_strategy_briefs where id = pg_temp.id('brief');
+insert into ids select 'pattern', id from grant_brief_claims where brief_id = pg_temp.id('brief') and claim_type = 'historical_pattern';
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select throws_ok(format($$select grant_brief_claim_add(%s, %L)$$, pg_temp.id('brief'),
+    jsonb_build_object('section', 'comparable_awards', 'claim_type', 'reasonable_analysis', 'text', 'Since May 1, 2024, these awards have gone to small businesses.',
+                       'refs', jsonb_build_array(jsonb_build_object('kind', 'claim', 'id', pg_temp.id('pattern'))))),
+  'GR031', null, 'an analysis on a pattern that writes a date is refused');
+reset role;
 
 select * from finish();
 rollback;

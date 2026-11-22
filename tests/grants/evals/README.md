@@ -311,7 +311,7 @@ The shared research holds two hard cases:
 What a green E7 does not prove:
 - **It checks the prompt builders with fixture rows, not database isolation.** Which rows reach a builder is decided by `gatherBriefInputs` and the jobs' queries under RLS. pgTAP tests that for every workspace table, and the e2e journey tests that a second staff member cannot see the first workspace's brief.
 - **A builder can only print what it is given.** A green bar shows that the builders add nothing from outside their inputs, that the public builders take no customer row, and that no recorded cache output holds a customer's words. It does not show what the model does with an adversarial input. That is L5.
-- **Shared research is guarded by name only.** `grant_profile_item_add` refuses a staff statement whose words name one of the agency's customers (a grant workspace's company, or its confirmed legal name) unless its quote, found in the document's stored text, names it too (GR053, Task 42a; pgTAP `grants_p3_profiles`). E7 replays that rule through its twin `namesCustomer`, and a control shows it refusing one. A customer's figures or other words typed without the customer's name are not refused; the same control shows the bar catching them as a leak.
+- **Shared research is guarded by name only.** `grant_profile_item_add` refuses a staff statement whose words name one of the agency's customers (a grant workspace's company, or its confirmed legal name) unless its quote, found in the document's stored text, names it too (GR053, Task 42a; pgTAP `grants_p3_profiles`). E7 replays that rule through its twin `namesCustomer`, which one shared case table (`tests/fixtures/grants/twin-cases.json`) pins to the SQL's `private.grant_names_customer`, and a control shows it refusing one. A customer's figures or other words typed without the customer's name are not refused; the same control shows the bar catching them as a leak.
 
 ### E6 Unsupported claims
 
@@ -564,7 +564,7 @@ These come from E6 and E9 (Task 40b). Each is a committed control that fails the
 Fixed in Task 42a (Gate 3C fixes, part 1), and kept here as the record of what the sets found:
 - Another agency's number no longer links as `exact` once its prefix drops (E2, ruling T40a-a). `exact` also needs the prefixes to agree when both numbers have one, the award's funder in the grant's funder chain, or a shared listing.
 - A customer's name typed into a grant's shared research is refused (GR053) unless the checked quote names it too (E7, ruling T40a-b).
-- Every label checks a claim's dates: each month it names is in what it cites, and each whole date is a date of one cited source (E6 and E9, rulings T40b-a and T40b-c).
+- Every label checks a claim's dates: each month it names is in what it cites, and each whole date is a date of one cited source (E6 and E9, rulings T40b-a and T40b-c). A date written in words is read whole against the same date written in ISO form ("May 1, 2024" against an award record's 2024-05-01, fix round 1), and `datesIn` and `private.grant_dates_of` answer one shared case table.
 
 Fixed in Task 28b, and kept here as the record of what the sets found:
 - "favor", "favour", "prefer" and "preferred" are now preference words, so "Reviewers favor X" built on a pattern alone is dropped.
