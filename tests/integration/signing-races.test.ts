@@ -123,7 +123,9 @@ async function expectNothingSigned(r: Round) {
 }
 
 // the delays before the rival starts, one per round: at once, then later and later into the signing (reading, stamping, sealing, storing)
-const DELAYS = [0, 0, 150, 400, 800, 2500];
+// the words a losing staff action answers with (SG005): never a deadlock's "Please try again"
+const GONE = "This document can no longer be signed.";
+const DELAYS = [0, 25, 50, 75, 100, 150, 250, 1000];
 const won: Record<string, string[]> = {};
 const record = (race: string, winner: string) => (won[race] ??= []).push(winner);
 
@@ -152,7 +154,7 @@ test("void against the last signature: exactly one wins, and the loser leaves no
     if (signed.status === 200) {
       record("void-vs-sign", "sign");
       expect(signed.body).toEqual({ done: "signed" });
-      expect(voided).toMatchObject({ ok: false, error: expect.stringMatching(/\w+ \w+/) });
+      expect(voided).toMatchObject({ ok: false, error: GONE });
       await expectSigned(r);
     } else {
       record("void-vs-sign", "void");
@@ -201,7 +203,7 @@ test("void against decline: one ends it, the events agree, and the loser sends n
     } else {
       record("void-vs-decline", "decline");
       expect(declined.body).toEqual({ done: "declined" });
-      expect(voided).toMatchObject({ ok: false, error: expect.stringMatching(/\w+ \w+/) });
+      expect(voided).toMatchObject({ ok: false, error: GONE });
       expect(request.status).toBe("declined");
       expect(events).toContain("declined");
       expect(events).not.toContain("voided");
@@ -226,7 +228,7 @@ test("Send again against a signature on the old link: never a signed request wit
     expect(signed.status === 200 && again.ok).toBe(false);
     if (signed.status === 200) {
       record("again-vs-sign", "sign");
-      expect(again).toMatchObject({ ok: false, error: expect.stringMatching(/\w+ \w+/) });
+      expect(again).toMatchObject({ ok: false, error: GONE });
       await expectSigned(r);
       expect(mailsAbout(r.title, "Please sign")).toHaveLength(asked); // no new link went out
       const events = await kinds(r);
