@@ -9,6 +9,7 @@ import { pollA2p, pollSharedA2p } from "./a2p";
 import { asHold, type TwilioAuth, twilioCall, twilioCredentials } from "./client";
 import { inboundUrl } from "./inbound";
 import { readNumber } from "./numbers";
+import { voiceStepUrl } from "./voice";
 import { applyTwilioStatus } from "./sms";
 
 export type TwilioAccount = { status: string; type: string };
@@ -65,9 +66,9 @@ async function recheckStuck(db: ScopedDb, auth: TwilioAuth, now: number, deadlin
 // names a number found pointed elsewhere on Health, until a later reading finds it here or it is moved back. One read per number; a number
 // gone from the account, or a read that fails, is skipped (logged by code).
 async function checkMoved(db: ScopedDb, auth: TwilioAuth, deadline: number): Promise<void> {
-  const [moves, recorded] = await Promise.all([db.rpc("twilio_number_moves_of", {}), db.select("phone_numbers", "provider_ref").eq("provider", "twilio")]);
+  const [moves, recorded] = await Promise.all([db.rpc("twilio_number_moves_of", {}), db.select("phone_numbers", "provider_ref, voice_on").eq("provider", "twilio")]);
   if (moves.error || recorded.error) throw new ProviderError(`DB_${(moves.error ?? recorded.error)!.code ?? "unknown"}`.slice(0, 64), null, false, null);
-  const mine = new Set(((recorded.data ?? []) as { provider_ref: string }[]).map((n) => n.provider_ref));
+  const mine = new Map(((recorded.data ?? []) as { provider_ref: string; voice_on: boolean }[]).map((n) => [n.provider_ref, n.voice_on]));
   let inbound: string;
   try {
     inbound = inboundUrl();
@@ -78,7 +79,11 @@ async function checkMoved(db: ScopedDb, auth: TwilioAuth, deadline: number): Pro
     if (!mine.has(move.provider_ref) || Date.now() >= deadline - 1_000) continue;
     try {
       const n = await readNumber(auth, move.provider_ref);
-      const checked = await db.rpc("twilio_number_move_checked", { p_provider_ref: move.provider_ref, p_here: n.sms_url === inbound && !n.sms_application_sid });
+      // fix round 2 (re-review N6): its calls too, as the move's own read-back, while it takes calls here (Calls off puts the other app's
+      // call setup back on purpose)
+      const texts = n.sms_url === inbound && !n.sms_application_sid;
+      const calls = !mine.get(move.provider_ref) || (n.voice_url === voiceStepUrl("in") && !n.voice_application_sid);
+      const checked = await db.rpc("twilio_number_move_checked", { p_provider_ref: move.provider_ref, p_here: texts && calls });
       if (checked.error) throw new DbError("mark the moved number", checked.error.code);
     } catch (error) {
       const held = asHold(error);

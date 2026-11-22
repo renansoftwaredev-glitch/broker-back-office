@@ -69,6 +69,11 @@ export const oneAddressWords = (name: string, host: string | null) =>
   ` To get them here, open Messaging, then Services, then ${name}, then Integration in your Twilio Console, and under Incoming Messages ` +
   `choose "Defer to sender's webhook". Numbers without their own messaging address then stop getting texts there, so check those first. ` +
   `Move here is off until then.`;
+// Fix round 2 (re-review N2): the question before Clear on a stored move whose number left this account: what it forgets, and where the
+// number's texts went before, since it may still point here in another account
+export const forgetWords = (e164: string, was: string | null) =>
+  `Forget what ${e164} had before?${was ? ` Its texts went to ${was}.` : ""} If it is still in another Twilio account, connect that account here ` +
+  `and press Move back instead.`;
 // A service's A2P campaign, as Twilio reads it, in the list of services
 export const CAMPAIGN_WORDS: Record<A2pStatus, string> = {
   approved: "A2P approved",

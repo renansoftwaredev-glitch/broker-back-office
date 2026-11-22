@@ -17,7 +17,7 @@ import {
 } from "@/lib/actions/connections";
 import type { ActionResult } from "@/lib/actions/result";
 import { A2P_STATUS_LABELS } from "@/lib/connectors/twilio/a2p-checks";
-import { CAMPAIGN_WORDS, MOVE_WARNING, NUMBER_WARNING, numberWords, oneAddressWords, type TwilioNumber } from "@/lib/connectors/twilio/spec";
+import { CAMPAIGN_WORDS, forgetWords, MOVE_WARNING, NUMBER_WARNING, numberWords, oneAddressWords, type TwilioNumber } from "@/lib/connectors/twilio/spec";
 
 const OFFLINE = "Could not reach the server. Check your connection and try again.";
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
@@ -33,6 +33,7 @@ export function TwilioAccountNumbers({ clientId }: { clientId: number }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   const [services, setServices] = useState<TwilioServiceRow[] | null>(null);
+  const [forgetting, setForgetting] = useState<string | null>(null); // fix round 2 (N2): the gone move whose Clear asks first
   const titleId = useId();
   const errorId = useId();
 
@@ -109,17 +110,37 @@ export function TwilioAccountNumbers({ clientId }: { clientId: number }) {
             <ul aria-label="Moved here before, no longer in this Twilio account" className="flex flex-col gap-2">
               {view.gone.map((m) => (
                 <li key={m.provider_ref} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm">
-                  <span className="min-w-0 [overflow-wrap:anywhere]">{m.e164}: moved here before, no longer in this Twilio account</span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => void act(() => moveTwilioNumberBack({ client_id: clientId, provider_ref: m.provider_ref }), (d) => `Cleared: ${d.e164}.`)}
-                  >
-                    Clear
-                    <span className="sr-only"> {m.e164}</span>
-                  </Button>
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                    {m.e164}: moved here before, no longer in this Twilio account{m.was && `; its texts went to ${m.was}`}
+                  </span>
+                  {forgetting === m.provider_ref ? (
+                    <span role="group" aria-label={`Clear ${m.e164}?`} className="flex w-full flex-col gap-2">
+                      <span>{forgetWords(m.e164, m.was)}</span>
+                      <span className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          size="sm"
+                          disabled={busy}
+                          autoFocus
+                          onClick={() => {
+                            setForgetting(null);
+                            void act(() => moveTwilioNumberBack({ client_id: clientId, provider_ref: m.provider_ref }), (d) => `Cleared: ${d.e164}.`);
+                          }}
+                        >
+                          Yes, forget it
+                        </Button>
+                        <Button type="button" variant="outline" size="sm" onClick={() => setForgetting(null)}>
+                          Cancel
+                        </Button>
+                      </span>
+                    </span>
+                  ) : (
+                    <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setForgetting(m.provider_ref)}>
+                      Clear
+                      <span className="sr-only"> {m.e164}</span>
+                    </Button>
+                  )}
                 </li>
               ))}
             </ul>

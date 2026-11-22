@@ -150,6 +150,17 @@ export const settingsForm = (b: Partial<NumberSettings>): Record<string, string>
 export const pointNumber = (auth: TwilioAuth, sid: string, form: Record<string, string>) =>
   twilioCall(auth, "api", `/2010-04-01/Accounts/${auth.accountSid}/IncomingPhoneNumbers/${sid}.json`, { method: "POST", form });
 
+/** Whether the number is one of this service's senders (one read, whatever the service's size: fix round 2, re-review N3). */
+export async function onService(auth: TwilioAuth, serviceSid: string, numberSid: string): Promise<boolean> {
+  try {
+    await twilioCall(auth, "messaging", `/v1/Services/${serviceSid}/PhoneNumbers/${numberSid}`);
+    return true;
+  } catch (error) {
+    if (error instanceof ProviderError && error.status === 404) return false;
+    throw error;
+  }
+}
+
 /** Takes a number off a Messaging Service (the move back of one the CRM added); one already off it is fine. */
 export async function detachNumber(auth: TwilioAuth, serviceSid: string, numberSid: string): Promise<void> {
   try {
