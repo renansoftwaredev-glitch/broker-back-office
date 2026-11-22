@@ -47,7 +47,7 @@ export const SETUP_STEPS: readonly SetupStep[] = [
   {
     id: "monitor",
     title: "Monitor identity (only for watched pages).",
-    lead: "Set `GRANT_MONITOR_AGENT_NAME` (for example the agency's name plus \"GrantMonitor\") and `GRANT_MONITOR_CONTACT_URL` (a public page on the agency's own site that says what the monitor is and how to reach you) in Vercel. Until both are set, pages are checked by hand.",
+    lead: "Set `GRANT_MONITOR_AGENT_NAME` (one word of letters, \"-\" and \"_\", for example \"TrifectaGrantMonitor\": no spaces and no version number) and `GRANT_MONITOR_CONTACT_URL` (a public page on the agency's own site that says what the monitor is and how to reach you) in Vercel. Until both are set, pages are checked by hand.",
     items: [],
   },
   {

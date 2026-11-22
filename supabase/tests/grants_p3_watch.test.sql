@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(38);
+select plan(39);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -49,8 +49,17 @@ create function pg_temp.page_id(p_grant text) returns bigint language sql securi
   select w.id from public.grant_watched_pages w join public.grant_opportunities o on o.id = w.opportunity_id where o.source_id = p_grant
 $$;
 create function pg_temp.save(p jsonb) returns bigint language sql as $$ select public.grant_source_check_save(p) $$;
-grant execute on function pg_temp.as_user(text), pg_temp.opp(text), pg_temp.add(text, text, text), pg_temp.page_id(text), pg_temp.save(jsonb)
-  to authenticated, service_role;
+-- fix round 1 (review M4): the checks of a grant's page that p_user reads, signed in as p_user (run as authenticated)
+create function pg_temp.checks_read(p_user text, p_grant text) returns int language plpgsql as $$
+declare
+  v int;
+begin
+  perform pg_temp.as_user(p_user);
+  select count(*)::int into v from public.grant_source_checks c where c.watched_page_id = pg_temp.page_id(p_grant);
+  return v;
+end $$;
+grant execute on function pg_temp.as_user(text), pg_temp.opp(text), pg_temp.add(text, text, text), pg_temp.page_id(text), pg_temp.save(jsonb),
+  pg_temp.checks_read(text, text) to authenticated, service_role;
 
 -- ---------------------------------------------------------------- the functions and the tables
 
@@ -162,6 +171,11 @@ select results_eq($$select w.last_hash = repeat('b', 64), w.last_status, w.robot
                     from grant_watched_pages w where w.id = pg_temp.page_id('wp-a')$$,
   $$values (true, null::int, 'allowed'::text, 1, true, true, true, '{closed,paused}'::text[])$$,
   'the page keeps the last read''s hash and fingerprint (status words sorted) and its robots status, counts the failure and is next due one interval later');
+set local role authenticated;
+select is(array[pg_temp.checks_read('22222222-2222-2222-2222-222222222222', 'wp-a'), pg_temp.checks_read('44444444-4444-4444-4444-444444444444', 'wp-a'),
+                pg_temp.checks_read('55555555-5555-5555-5555-555555555555', 'wp-a')],
+  array[3, 0, 0], 'fix round 1 (M4): agency A''s admin reads the 3 checks of A''s page; agency B''s admin and agency A''s staff each read 0');
+reset role;
 
 -- ---------------------------------------------------------------- the trim (180 days)
 

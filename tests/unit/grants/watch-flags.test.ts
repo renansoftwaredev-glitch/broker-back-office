@@ -30,13 +30,50 @@ describe("mainText and mainTextHash", () => {
 });
 
 describe("watchFingerprint", () => {
-  it("hashes the sorted, distinct, normalized dates and amounts; none found hashes the empty list", () => {
+  it("hashes the sorted, distinct, canonical dates and amounts; none found hashes the empty list", () => {
     const empty = sha256Hex("");
     expect(watchFingerprint("No dates or money here.")).toEqual({ datesHash: empty, amountsHash: empty, statusWords: [] });
     const a = watchFingerprint("Due March 5, 2027 or Jan. 2. Up to $5,000 or $ 1.5 million.");
-    expect(a.datesHash).toBe(sha256Hex(["jan. 2", "march 5, 2027"].join("\n")));
-    expect(a.amountsHash).toBe(sha256Hex(["$1.5million", "$5,000"].join("\n")));
+    expect(a.datesHash).toBe(sha256Hex(["--01-02", "2027-03-05"].join("\n"))); // yyyy-mm-dd, or --mm-dd with no year
+    expect(a.amountsHash).toBe(sha256Hex(["150000000", "500000"].join("\n"))); // whole cents
     expect(watchFingerprint("$1.5 million, then $5,000, then $5,000 again; due jan. 2 or MARCH  5, 2027.")).toEqual(a); // order, repeats, case, spaces
+  });
+
+  // fix round 1 (ruling T49-c, review I1): a value written another way is the same token, so a reformatted page raises nothing
+  const datesHash = (text: string) => watchFingerprint(text).datesHash;
+  const amountsHash = (text: string) => watchFingerprint(text).amountsHash;
+
+  it("one date written in several ways gives one hash, and a real change another", () => {
+    const one = sha256Hex("2027-03-31");
+    for (const text of ["March 31, 2027", "Mar. 31, 2027", "Mar 31 2027", "March 31st, 2027", "March 31,2027", "31 March 2027", "31 Mar. 2027",
+      "3/31/2027", "03/31/2027", "3/31/27", "2027-03-31", "MARCH  31, 2027"]) {
+      expect(datesHash(`Applications close ${text}.`), text).toBe(one);
+    }
+    expect(datesHash("Applications close April 1, 2027.")).not.toBe(one);
+    expect(datesHash("Applications close March 31, 2028.")).not.toBe(one);
+    expect(datesHash("Round 2 March 31, 2027.")).toBe(one); // a number before the month is not its day
+  });
+
+  it("a range gives both dates with the year; a date with no year gives --mm-dd; a month and year gives yyyy-mm", () => {
+    expect(datesHash("Workshops Jan 10–12, 2027.")).toBe(sha256Hex(["2027-01-10", "2027-01-12"].join("\n")));
+    expect(datesHash("Workshops Jan 10 - 12, 2027.")).toBe(datesHash("Workshops January 10–12, 2027."));
+    expect(changeFlags(prior("Workshops Jan 10–12, 2027."), page("Workshops Jan 10–12, 2028."))).toEqual(["date_changed"]);
+    expect(datesHash("Due March 31.")).toBe(sha256Hex("--03-31"));
+    expect(datesHash("Opens June 2027.")).toBe(sha256Hex("2027-06"));
+    expect(datesHash("Due 13/45/2027 or February 30.")).toBe(sha256Hex("")); // not a date
+  });
+
+  it("one amount written in several ways gives one hash, and a real change another", () => {
+    const k25 = sha256Hex("2500000");
+    for (const text of ["$25,000", "$25000", "$25,000.00", "$25K", "$25k", "$25 thousand", "$ 25,000"]) {
+      expect(amountsHash(`Awards up to ${text}.`), text).toBe(k25);
+    }
+    expect(amountsHash("Awards up to $25,001.")).not.toBe(k25);
+    expect(amountsHash("A $1.5M fund.")).toBe(amountsHash("A $1.5 million fund."));
+    expect(amountsHash("A $1.5M fund.")).toBe(sha256Hex("150000000"));
+    expect(amountsHash("A $2B fund.")).toBe(amountsHash("A $2 billion fund."));
+    expect(amountsHash("A $1.5M fund.")).not.toBe(amountsHash("A $1.6M fund."));
+    expect(amountsHash("Pay $5 more.")).toBe(sha256Hex("500")); // "more" is no suffix
   });
 
   it("lists the status words found, of the four, in their fixed order", () => {
@@ -118,5 +155,12 @@ describe("monitorAgent", () => {
   it("names the monitor and where to reach its owner when both are set", () => {
     expect(monitorAgent({ GRANT_MONITOR_AGENT_NAME: " ExampleGrantMonitor ", GRANT_MONITOR_CONTACT_URL: "https://agency.example.com/monitor" }))
       .toBe("ExampleGrantMonitor (+https://agency.example.com/monitor)");
+  });
+
+  it("is null unless the name is one product token (RFC 9309 §2.2.1), so a site's rules for it are never missed", () => {
+    const contact = { GRANT_MONITOR_CONTACT_URL: "https://agency.example.com/monitor" };
+    expect(monitorAgent({ ...contact, GRANT_MONITOR_AGENT_NAME: "Example GrantMonitor" })).toBeNull(); // a space
+    expect(monitorAgent({ ...contact, GRANT_MONITOR_AGENT_NAME: "ExampleGrantMonitor/1.0" })).toBeNull(); // a version
+    expect(monitorAgent({ ...contact, GRANT_MONITOR_AGENT_NAME: "Example_Grant-Monitor" })).toBe("Example_Grant-Monitor (+https://agency.example.com/monitor)");
   });
 });
