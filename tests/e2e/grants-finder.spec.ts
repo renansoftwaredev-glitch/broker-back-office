@@ -26,6 +26,7 @@ const LOAN = "Small Business Microloan Program (synthetic e2e)";
 const CLOSED = "Harbor Restoration Grant (synthetic e2e)";
 const SIMULATED = "Coastal Workforce Grant (synthetic e2e)";
 const CA_LOI = "California Small Farm Water Grant (synthetic e2e)";
+const CA_PLAIN = "California Library Literacy Grant (synthetic e2e)";
 const TEST_DATA = "Test data: not a real funding opportunity";
 const FINDER_PURPOSE = "Find grants for your customers by keyword, funder, Assistance Listing or cost share, then open one to check a customer against its rules.";
 const GRANT_PURPOSE =
@@ -316,18 +317,20 @@ test.describe.serial("grant finder", () => {
   // Phase 3 Task 45 (ruling T45-b): the California Grants Portal does not say which deadline its date is when a letter of intent is required.
   // A simulated record, as the sync writes one from a mock, with its program details as the sync sets them.
   test("a California grant whose date may be the letter-of-intent deadline says so beside the close date", async ({ page }) => {
-    const ca = JSON.stringify({
-      source_key: "ca_grants_portal", source_id: "e2e-finder-ca-loi", data_origin: "simulated", retrieved_from: "http://127.0.0.1:9", title: CA_LOI,
-      funder_name: "Synthetic California Agency", official_url: "https://www.example.ca.gov/e2e-finder-ca-loi", instruments: ["grant"], source_status: "active",
-      close_date: movedClose, close_date_text: `${movedClose} 16:00:00`, locations: ["CA"],
-    }).replaceAll("'", "''");
-    superuser(`do $$ declare v bigint; begin
-      select id into v from public.grant_opportunity_upsert('${ca}'::jsonb);
-      perform public.grant_program_details_set(v, '{"deadline_kind": "loi", "coverage": "state"}');
-    end $$`);
-    const [made] = localQuery<{ id: number }>(`select id from grant_opportunities where source_key = 'ca_grants_portal' and source_id = 'e2e-finder-ca-loi'`);
+    const ca = (sourceId: string, title: string, kind: "loi" | "not_stated") => `do $$ declare v bigint; begin
+      select id into v from public.grant_opportunity_upsert('${JSON.stringify({
+        source_key: "ca_grants_portal", source_id: sourceId, data_origin: "simulated", retrieved_from: "http://127.0.0.1:9", title,
+        funder_name: "Synthetic California Agency", official_url: `https://www.example.ca.gov/${sourceId}`, instruments: ["grant"], source_status: "active",
+        close_date: movedClose, close_date_text: `${movedClose} 16:00:00`, locations: ["CA"],
+      }).replaceAll("'", "''")}'::jsonb);
+      perform public.grant_program_details_set(v, '{"deadline_kind": "${kind}", "coverage": "state"}');
+    end $$`;
+    superuser(ca("e2e-finder-ca-loi", CA_LOI, "loi"));
+    superuser(ca("e2e-finder-ca-plain", CA_PLAIN, "not_stated"));
+    const made = Object.fromEntries(localQuery<{ id: number; source_id: string }>(`select id, source_id from grant_opportunities where source_key = 'ca_grants_portal' and source_id like 'e2e-finder-ca-%'`)
+      .map((r) => [r.source_id, r.id]));
     await loginWithMfa(page, owner);
-    await open(page, `${base}/${made!.id}`);
+    await open(page, `${base}/${made["e2e-finder-ca-loi"]}`);
     const main = page.getByRole("main");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(CA_LOI);
     await expect(main.getByRole("note").filter({ hasText: TEST_DATA })).toBeVisible();
@@ -338,7 +341,11 @@ test.describe.serial("grant finder", () => {
     await axe(page);
     await shots(page, "grant-detail-ca-loi");
 
-    // a grant whose details say nothing of the kind shows no such line
+    // fix round 1 (M-5): a California grant whose details say not_stated shows no such line, nor does a grant with no details row
+    await open(page, `${base}/${made["e2e-finder-ca-plain"]}`);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(CA_PLAIN);
+    await expect(page.getByRole("main").getByRole("region", { name: "Status and deadline" })).toContainText("time not stated");
+    await expect(page.getByRole("main")).not.toContainText("letter-of-intent");
     await open(page, `${base}/${ids["e2e-finder-grant"]}`);
     await expect(page.getByRole("main")).not.toContainText("letter-of-intent");
   });

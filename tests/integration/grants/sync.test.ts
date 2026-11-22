@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vite
 import type { Tables } from "@/lib/database.types";
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
 import { enqueueGrantJob } from "@/lib/grants/jobs/queue";
+import { CA_MAX_PAGES } from "@/lib/grants/jobs/sync-ca-portal";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
 import { grantStatus, type StatusInput } from "@/lib/grants/status";
 import { dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, trackTestTrigger } from "../db";
@@ -421,7 +422,7 @@ it("California: one sync of the recorded page stores its rows as simulated, neve
   ca.rows = recordedCa();
   await caDay();
   expect(ca.requests.map((r) => `${r.method} ${r.path} ${JSON.stringify(r.query)} ${r.userAgent}`)).toEqual([
-    `GET /api/3/action/datastore_search {"resource_id":"111c8c88-21f6-453c-ae2c-b4785a0624f5","limit":"100","offset":"0"} TrifectaCRM-grants/1.0`,
+    `GET /api/3/action/datastore_search {"resource_id":"111c8c88-21f6-453c-ae2c-b4785a0624f5","limit":"100","offset":"0","sort":"_id"} TrifectaCRM-grants/1.0`,
   ]);
   const stored = await caRows();
   expect(stored).toHaveLength(97); // the recorded page's 100 rows less the 3 whose GrantURL is http
@@ -457,16 +458,18 @@ it("California: a dataset over one page is read a page a job, the next a second 
   vi.spyOn(console, "error").mockImplementation(() => {});
   caApprove(true);
   const since = new Date().toISOString();
-  ca.rows = [...recordedCa(), ...recordedCa().slice(0, 20).map((r) => ({ ...r, PortalID: 900_000 + Number(r.PortalID) }))];
+  // fix round 1 (M-3): the 20 rows added last by _id come first in the store's own order; sorted by _id they are page 2's
+  ca.rows = [...recordedCa().slice(0, 20).map((r, i) => ({ ...r, _id: 101 + i, PortalID: 900_000 + Number(r.PortalID) })), ...recordedCa()];
   ca.requests.length = 0;
   await caDay();
+  expect((await caRows()).filter((r) => Number(r.source_id) >= 900_000)).toHaveLength(0);
   const next = (await jobsSince("sync_ca_portal", since)).find((j) => j.status === "queued");
   expect(next).toMatchObject({ payload: { offset: 100 }, dedupe_key: `sync_ca_portal:${today()}:100` });
   const due = ok(await admin.from("grant_jobs").select("run_after").eq("id", next!.id).single(), "read the next page's job").run_after;
   expect(Date.parse(due) - ca.requests[0]!.at).toBeGreaterThanOrEqual(1_000); // at most one request a second
   superuserExec(`update public.grant_jobs set run_after = now() where id = ${next!.id}`);
   await drain();
-  expect(ca.requests.map((r) => r.query.offset)).toEqual(["0", "100"]);
+  expect(ca.requests.map((r) => `${r.query.offset} ${r.query.sort}`)).toEqual(["0 _id", "100 _id"]);
   expect((await caRows()).filter((r) => Number(r.source_id) >= 900_000)).toHaveLength(20);
   expect(await source("ca_grants_portal")).toMatchObject({ status: "available", records: 117 });
 });
@@ -480,4 +483,41 @@ it("California: with the source not approved the job makes no call", async () =>
   expect(ca.requests).toEqual([]);
   expect(ok(await admin.from("grant_jobs").select("status, attempts, last_error_code").eq("id", job).single(), "read the job"))
     .toEqual({ status: "failed", attempts: 1, last_error_code: "source_not_approved" });
+});
+
+// Task 45 fix round 1 (ruling T45-e, M-2): a page whose every row the mapper refuses (here a new status word) is a shape change: the source
+// shows failing and the job retries; nothing is stored, and the source is never called available
+it("California: a page none of whose rows parses shows the source failing, never available", async () => {
+  vi.stubEnv("CA_GRANTS_BASE_URL", ca.url);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  caApprove(true);
+  ca.rows = recordedCa().map((r) => ({ ...r, PortalID: 700_000 + Number(r.PortalID), Status: "open for applications" }));
+  const job = await enqueueGrantJob(admin, { kind: "sync_ca_portal", payload: { offset: 0 } });
+  await drain();
+  expect(ok(await admin.from("grant_jobs").select("status, last_error_code").eq("id", job).single(), "read the job")).toEqual({ status: "queued", last_error_code: "shape" });
+  expect(await source("ca_grants_portal")).toMatchObject({ status: "failing", last_error_code: "shape" });
+  expect((await caRows()).filter((r) => Number(r.source_id) >= 700_000 && Number(r.source_id) < 800_000)).toEqual([]);
+});
+
+// Task 45 fix round 1 (ruling T45-e, M-7): the daily sync reads at most CA_MAX_PAGES pages; the last one it may read is saved, then it stops
+// with too_many_pages (not tried again), with the reason on the Sources page, and queues no more
+it("California: a dataset over the daily page cap keeps the pages read and stops with too_many_pages", async () => {
+  vi.stubEnv("CA_GRANTS_BASE_URL", ca.url);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  caApprove(true);
+  const since = new Date().toISOString();
+  const page = recordedCa();
+  ca.rows = Array.from({ length: CA_MAX_PAGES * 100 + 100 }, (_, i) => ({ ...page[i % 100], _id: i + 1, PortalID: 800_000 + i }));
+  ca.requests.length = 0;
+  const last = (CA_MAX_PAGES - 1) * 100; // the cap's last page, as the run reaches it
+  const job = await enqueueGrantJob(admin, { kind: "sync_ca_portal", payload: { offset: last }, dedupeKey: `sync_ca_portal:${today()}:${last}` });
+  await drain();
+  expect(ca.requests.map((r) => r.query.offset)).toEqual([String(last)]);
+  expect((await caRows()).filter((r) => Number(r.source_id) >= 800_000 + last && Number(r.source_id) < 800_000 + last + 100)).toHaveLength(97); // the page was saved
+  expect(ok(await admin.from("grant_jobs").select("status, attempts, last_error_code").eq("id", job).single(), "read the job"))
+    .toEqual({ status: "failed", attempts: 1, last_error_code: "too_many_pages" });
+  expect((await jobsSince("sync_ca_portal", since)).filter((j) => j.status === "queued")).toEqual([]);
+  const state = await source("ca_grants_portal");
+  expect(state).toMatchObject({ status: "failing", last_error_code: "too_many_pages" });
+  expect(state.status_reason).toBe(`The California Grants Portal lists more than ${CA_MAX_PAGES} pages of grants; the daily sync reads ${CA_MAX_PAGES} (the grants on them are kept).`);
 });

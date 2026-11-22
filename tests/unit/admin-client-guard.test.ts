@@ -749,6 +749,7 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/sync-ca-portal.ts: handed to setSourceState", // the last page: available
   "src/lib/grants/jobs/sync-ca-portal.ts: handed to sourceFailed", // a failed page
   "src/lib/grants/jobs/sync-ca-portal.ts: handed to sourceFailed", // a page whose every row was refused
+  "src/lib/grants/jobs/sync-ca-portal.ts: handed to sourceFailed", // fix round 1 (M-7): too_many_pages
   "src/lib/grants/jobs/sync-ca-portal.ts: handed to sourceRecords",
   "src/lib/grants/jobs/sync-ca-portal.ts: rpc grant_program_details_set", // a stored row's program details
   "src/lib/grants/jobs/sync-ca-portal.ts: rpc grant_source_usable", // GR029's gate, before any request

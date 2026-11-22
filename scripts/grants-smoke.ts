@@ -853,14 +853,24 @@ export async function cleanup(ctx: Ctx, admin: Admin): Promise<void> {
     detail: `${run.cleanup.length - failed.length - held} deleted, ${held} kept because another record refers to it, ${failed.length} failed${failed.length > 0 ? `: ${failed.map((c) => c.source_id).join(", ")}` : ""}` });
 }
 
-async function main(): Promise<number> {
-  let args: { target?: string; keep?: boolean; only?: string } = {};
+/** The run's arguments, or null for anything but --target local with optional --keep and --only ca_grants_portal (the usage is shown). */
+export function smokeArgs(argv: string[]): { keep: boolean; only: "ca_grants_portal" | undefined } | null {
+  let v: { target?: string; keep?: boolean; only?: string };
   try {
-    args = parseArgs({ options: { target: { type: "string" }, keep: { type: "boolean" }, only: { type: "string" } }, strict: true }).values;
+    v = parseArgs({ args: argv, options: { target: { type: "string" }, keep: { type: "boolean" }, only: { type: "string" } }, strict: true }).values;
   } catch {
-    args = {};
+    return null;
   }
-  if (args.target !== "local" || (args.only !== undefined && args.only !== "ca_grants_portal")) throw new Refusal(`Usage: ${COMMAND} [--keep] [--only ca_grants_portal]`);
+  if (v.target !== "local" || (v.only !== undefined && v.only !== "ca_grants_portal")) return null;
+  return { keep: v.keep === true, only: v.only };
+}
+
+/** The report's file: a run with --only writes its own, beside the full run's of the day and never over it. */
+export const reportPath = (date: string, only: string | undefined): string => `docs/grants/smoke/${date}-phase-3${only ? `-${only}` : ""}.md`;
+
+async function main(): Promise<number> {
+  const args = smokeArgs(process.argv.slice(2));
+  if (!args) throw new Refusal(`Usage: ${COMMAND} [--keep] [--only ca_grants_portal]`);
   try {
     process.loadEnvFile(".env.local");
   } catch {
@@ -882,7 +892,7 @@ async function main(): Promise<number> {
   const secrets = secretValues(env);
   const startedAt = new Date().toISOString();
   const ctx: Ctx = {
-    run: { date: startedAt.slice(0, 10), startedAt, finishedAt: startedAt, checks: [], calls: [], coverage: [], notes: [], keep: args.keep === true, cleanup: [], sources: [], only: args.only },
+    run: { date: startedAt.slice(0, 10), startedAt, finishedAt: startedAt, checks: [], calls: [], coverage: [], notes: [], keep: args.keep, cleanup: [], sources: [], only: args.only },
     step: "start", tap: null, refused: [], onTap: null, touched: new Map(), jobsBefore: 0, nextKey: "", codes: new Map(), fundersBefore: 0,
   };
   guardFetch(ctx, new URL(env.NEXT_PUBLIC_SUPABASE_URL!).origin);
@@ -909,7 +919,7 @@ async function main(): Promise<number> {
   ctx.run.finishedAt = new Date().toISOString();
   const report = renderReport(ctx.run);
   assertNoSecrets(report, secrets);
-  const file = `docs/grants/smoke/${ctx.run.date}-phase-3${args.only ? `-${args.only}` : ""}.md`;
+  const file = reportPath(ctx.run.date, args.only);
   mkdirSync("docs/grants/smoke", { recursive: true });
   writeFileSync(file, report);
   const failed = ctx.run.checks.filter((c) => c.result === "fail").length;

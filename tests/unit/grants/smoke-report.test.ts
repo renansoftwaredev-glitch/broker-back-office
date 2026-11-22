@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   allowedRequest, assertNoSecrets, checkSyncRows, cleanup, cleanupOutcomes, compareSearchDetail, createdFunders, deleteSql, fieldCoverage, funderDeleteSql, funderOutcomes,
-  keyedSourceRows, keyOf, opportunityFields, ownJobs, refusedOverrides, renderReport, secretValues, superuserDelete, writtenRows, type Run, type SourceRow, type SyncRow,
+  keyedSourceRows, keyOf, opportunityFields, ownJobs, refusedOverrides, renderReport, reportPath, secretValues, smokeArgs, superuserDelete, writtenRows, type Run, type SourceRow,
+  type SyncRow,
 } from "../../../scripts/grants-smoke";
 
 // Grant intelligence Task 26 (spec §13.1; R5, F4): the smoke run's pure parts. The live run itself is never part of a test.
@@ -392,4 +393,24 @@ describe("main's guard order", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   }, 90_000);
+});
+
+// Phase 3 Task 45 fix round 1 (ruling T45-e, M-5): --only runs the California check alone and names its own report
+describe("the arguments", () => {
+  it("needs --target local; takes --keep and --only ca_grants_portal; refuses any other value or flag", () => {
+    expect(smokeArgs(["--target", "local"])).toEqual({ keep: false, only: undefined });
+    expect(smokeArgs(["--target", "local", "--keep"])).toEqual({ keep: true, only: undefined });
+    expect(smokeArgs(["--target", "local", "--only", "ca_grants_portal"])).toEqual({ keep: false, only: "ca_grants_portal" });
+    for (const bad of [[], ["--target", "staging"], ["--only", "ca_grants_portal"], ["--target", "local", "--only", "sam_listings"], ["--target", "local", "--only"], ["--target", "local", "--all"]]) {
+      expect(smokeArgs(bad), bad.join(" ")).toBeNull();
+    }
+  });
+  it("a run with --only writes its own report beside the full run's, never over it", () => {
+    expect(reportPath("2026-11-22", undefined)).toBe("docs/grants/smoke/2026-11-22-phase-3.md");
+    expect(reportPath("2026-11-22", "ca_grants_portal")).toBe("docs/grants/smoke/2026-11-22-phase-3-ca_grants_portal.md");
+  });
+  it("the report's command line shows --only", () => {
+    const run: Run = { date: "2026-11-22", startedAt: "s", finishedAt: "f", checks: [], calls: [], coverage: [], notes: [], keep: false, cleanup: [], sources: [], only: "ca_grants_portal" };
+    expect(renderReport(run)).toContain("scripts/grants-smoke.ts --target local --only ca_grants_portal`");
+  });
 });

@@ -55,9 +55,13 @@ describe("mapCaRow", () => {
     expect(mapCaRow(byId(194472))!.details).toEqual({ deadline_kind: "loi", coverage: "state" }); // recorded LOI "Yes"
     expect(mapCaRow({ ...first(), LOI: "No" })!.details.deadline_kind).toBe("not_stated");
   });
-  it("an ApplicantType holding Business gives codes 22 and 23", () => {
+  it("an ApplicantType of Business gives codes 22 and 23", () => {
     expect(mapCaRow(byId(192465))!.opportunity.applicant_codes).toEqual(["22", "23"]); // recorded "Business"
-    expect(mapCaRow({ ...first(), ApplicantType: "Business; Nonprofit" })!.opportunity.applicant_codes).toEqual(["12", "13", "20", "22", "23"]);
+  });
+  it("ruling T45-e (M-8): every other ApplicantType gives no codes, Business among others included, so no hard rule rests on a broad guess", () => {
+    for (const other of ["Nonprofit", "Public Agency", "Individual", "Tribal Government", "Other Legal Entity", "Business; Nonprofit", "Business; Individual; Public Agency"]) {
+      expect(mapCaRow({ ...first(), ApplicantType: other })!.opportunity.applicant_codes, other).toEqual([]);
+    }
   });
   it("an ApplicantType value absent from value-lists.json gives no codes, so the check stays Needs verification", () => {
     expect(mapCaRow({ ...first(), ApplicantType: "Business; Charter School" })!.opportunity.applicant_codes).toEqual([]);
@@ -83,9 +87,9 @@ describe("mapCaRow", () => {
 });
 
 describe("the value maps are built only from value-lists.json", () => {
-  it("CA_APPLICANT_TO_CODE has exactly the recorded ApplicantType items, each to Grants.gov codes", () => {
-    expect(Object.keys(CA_APPLICANT_TO_CODE).sort()).toEqual(lists.fields.ApplicantType!.items);
-    expect(CA_APPLICANT_TO_CODE.Business).toEqual(["22", "23"]);
+  it("CA_APPLICANT_TO_CODE maps only Business, a recorded ApplicantType item, to Grants.gov codes 22 and 23 (ruling T45-e, M-8)", () => {
+    expect(CA_APPLICANT_TO_CODE).toEqual({ Business: ["22", "23"] });
+    for (const item of Object.keys(CA_APPLICANT_TO_CODE)) expect(lists.fields.ApplicantType!.items).toContain(item);
     for (const codes of Object.values(CA_APPLICANT_TO_CODE)) for (const c of codes) expect(Object.keys(APPLICANT_CODES)).toContain(c);
   });
   it("CA_MATCHING_REQUIRED has exactly the recorded MatchingFunds values", () => {
@@ -110,7 +114,8 @@ describe("caPortal().page", () => {
   it("asks for one page by limit and offset, and maps it: total, rows, and the rows it could not store counted", async () => {
     const seen: string[] = [];
     const result = await caPortal({ fetchImpl: serve(seen) }).page(0);
-    expect(seen).toEqual(["http://127.0.0.1:9/api/3/action/datastore_search?resource_id=111c8c88-21f6-453c-ae2c-b4785a0624f5&limit=100&offset=0 TrifectaCRM-grants/1.0"]);
+    // M-3: sorted by _id, so the page boundaries hold (CKAN's default order, stated)
+    expect(seen).toEqual(["http://127.0.0.1:9/api/3/action/datastore_search?resource_id=111c8c88-21f6-453c-ae2c-b4785a0624f5&limit=100&offset=0&sort=_id TrifectaCRM-grants/1.0"]);
     expect(result.total).toBe(2035);
     expect(result.rows).toHaveLength(97);
     expect(result.skipped).toBe(3); // http official pages: the record needs an https one
@@ -131,6 +136,13 @@ describe("caPortal().page", () => {
       { ...page.response, result: { ...result, records: records.slice(0, 10) } }, // a short page before the last
       { help: "x" },
     ]) await expect(caPortal({ fetchImpl: serve([], () => body) }).page(0)).rejects.toMatchObject({ code: "CA_GRANTS_SHAPE" });
+  });
+  it("M-2: a page whose every row the mapper refuses is a shape change, not an empty page", async () => {
+    const body = { ...page.response, result: { ...page.response.result, records: records.map((r) => ({ ...r, Status: "open" })) } };
+    await expect(caPortal({ fetchImpl: serve([], () => body) }).page(0)).rejects.toMatchObject({ code: "CA_GRANTS_SHAPE" });
+    // rows that parse but have no https official page are not a shape change
+    const http = { ...page.response, result: { ...page.response.result, total: 1, records: [byId(182706)] } };
+    expect(await caPortal({ fetchImpl: serve([], () => http) }).page(0)).toMatchObject({ rows: [], skipped: 1, total: 1 });
   });
   it("the last page may be short", async () => {
     const body = { ...page.response, result: { ...page.response.result, offset: 2000, total: 2035, records: records.slice(0, 35) } };

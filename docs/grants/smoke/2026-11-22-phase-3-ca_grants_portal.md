@@ -1,7 +1,7 @@
 # Grants smoke run, 2026-11-22
 
 - Command: `npx tsx --conditions=react-server scripts/grants-smoke.ts --target local --only ca_grants_portal`
-- Started 2026-11-22T15:40:21.262Z, finished 2026-11-22T15:40:22.956Z (UTC).
+- Started 2026-11-22T16:07:03.477Z, finished 2026-11-22T16:07:04.969Z (UTC).
 - Database: this worktree's local Supabase stack (the local-only guard passed first).
 - Result: 2 pass, 0 fail, 0 not run, 0 owed.
 - No key value is written here: keys are reported only as set or not set.
@@ -17,7 +17,7 @@
 
 | Source | Endpoint | Time (UTC) | HTTP | Fields present | Missing | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| ca_grants_portal | tests/fixtures/grants/ca-portal/page-1.json (recorded 2026-11-22T14:52:15Z, served to the client: data.ca.gov not called) | none | none | source_id, title, funder_name, official_url, instruments, source_status, open_date, close_date, close_date_text, rolling, award_floor_cents, award_ceiling_cents, total_funding_cents, cost_sharing, applicant_codes, eligibility_text, locations, description | none | pass |
+| ca_grants_portal | tests/fixtures/grants/ca-portal/page-1.json (recorded 2026-11-22T14:52:15Z, served to the client: data.ca.gov not called) | none | none | source_id, title, funder_name, official_url, instruments, source_status, open_date, close_date, close_date_text, rolling, award_floor_cents, award_ceiling_cents, total_funding_cents, cost_sharing, eligibility_text, locations, description | applicant_codes | pass |
 
 ## Endpoints called
 
@@ -27,7 +27,7 @@ No endpoint was called.
 
 | Record | From | Fields present | Present | Missing |
 | --- | --- | --- | --- | --- |
-| 194916 | ca_grants_portal (recorded page) | 18 | source_id, title, funder_name, official_url, instruments, source_status, open_date, close_date, close_date_text, rolling, award_floor_cents, award_ceiling_cents, total_funding_cents, cost_sharing, applicant_codes, eligibility_text, locations, description | none |
+| 194916 | ca_grants_portal (recorded page) | 17 | source_id, title, funder_name, official_url, instruments, source_status, open_date, close_date, close_date_text, rolling, award_floor_cents, award_ceiling_cents, total_funding_cents, cost_sharing, eligibility_text, locations, description | applicant_codes |
 
 ## Rows this run wrote (ruling T26-a)
 

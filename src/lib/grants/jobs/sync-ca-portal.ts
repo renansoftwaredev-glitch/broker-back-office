@@ -3,13 +3,16 @@ import "server-only";
 // pg_cron grants-ca-portal-daily queues offset 0 at 09:30 UTC (dedupe key sync_ca_portal:<date>), and only while the source is approved;
 // each page that has more queues the next a second later (sync_ca_portal:<date>:<offset>), so the portal gets at most one request a second.
 //  * A source the platform owner has not approved is never called: the job ends failed (source_not_approved, not retried), as the award and
-//    document jobs do, and grant_job_failed says so as a setup step.
+//    document jobs do, and grant_job_failed tells only the platform owner, as a setup step (fix round 1, M-1).
 //  * Each row is upserted whole (detail: true) with originFor's data_origin and retrieved_from (F4: a mock's rows are simulated, never
 //    verified); a changed one queues its re-check (saveRecord). Then its program details (grant_program_details_set, ruling T45-a): whether
 //    the date may be a letter-of-intent deadline, and the coverage (state). A California record is a public record under the 72-hour rule,
 //    not a staff program: no verification row, no flag.
-//  * A page whose every row the database refuses is a shape change (shape, retried). A failed request shows the source failing with its
-//    code; the job retries with the backoff, and its final failure tells the owners and admins once a day. Stored rows are never deleted.
+//  * A page none of whose rows parses (ca-portal.ts), or whose every row the database refuses, is a shape change (shape, retried). A failed
+//    request shows the source failing with its code; the job retries with the backoff, and its final failure tells the owners and admins once
+//    a day. Stored rows are never deleted.
+//  * Fix round 1 (M-7): at most CA_MAX_PAGES pages a day. The cap's last page is saved; when the portal holds more, the sync stops there with
+//    too_many_pages (not retried) and the reason on the Sources page, as the SAM.gov sync does.
 //  * The last page records the source available with its record count of that origin. Rows the portal no longer lists stay as they were and
 //    show Unverified after 72 hours.
 // Safe to run twice: an upsert of the same record and the same details change nothing, and a queued page is deduped.
@@ -20,6 +23,8 @@ import { enqueueGrantJob, type GrantJobHandler, JobError } from "./queue";
 import { saveRecord } from "./sync-grants-gov";
 
 const GAP_MS = 1_000; // the next page's request at least a second after this one's
+/** The most pages one daily sync reads (fix round 1, M-7): 5,000 rows, about 2.5 times the 2,035 recorded [A]. */
+export const CA_MAX_PAGES = 50;
 const dbError = (what: string, error: { code?: string }) => new Error(`Could not ${what} (database error ${error.code ?? "unknown"})`);
 
 export const syncCaPortal: GrantJobHandler = async (job, { admin, deadline }) => {
@@ -48,6 +53,10 @@ export const syncCaPortal: GrantJobHandler = async (job, { admin, deadline }) =>
   if (page.rows.length > 0 && saved === 0) throw await sourceFailed(admin, "ca_grants_portal", new JobError("shape", true));
 
   const next = offset + CA_PAGE_SIZE;
+  if (next < page.total && next >= CA_MAX_PAGES * CA_PAGE_SIZE) {
+    const reason = `The California Grants Portal lists more than ${CA_MAX_PAGES} pages of grants; the daily sync reads ${CA_MAX_PAGES} (the grants on them are kept).`;
+    throw await sourceFailed(admin, "ca_grants_portal", new JobError("too_many_pages", false), reason);
+  }
   if (next < page.total) {
     await enqueueGrantJob(admin, {
       kind: "sync_ca_portal", payload: { offset: next }, dedupeKey: `sync_ca_portal:${new Date().toISOString().slice(0, 10)}:${next}`, runAfter: new Date(Date.now() + GAP_MS),

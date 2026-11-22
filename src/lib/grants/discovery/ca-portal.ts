@@ -3,9 +3,10 @@
 // 2026-11-22 (LIVE CHECK 6, tests/fixtures/grants/ca-portal): 37 fields (the datastore's _id and 36 portal columns), paged by limit and offset
 // (CKAN's own docs: limit defaults to 100, at most 32,000 unless the site sets less; the answer echoes both, so a cap shows), Status exactly
 // active, closed or forecasted. The value lists of Type, ApplicantType, MatchingFunds, Status and LOI were read across the whole dataset
-// (value-lists.json); the maps below hold exactly those values, and a value they do not know maps to nothing. Every row is parsed with zod: a
-// row that fails (no PortalID, an unknown status) is skipped and counted; an answer that is not the page asked for throws. Requests carry no
-// customer data and a generic client name; one request a job, the next page queued a second later (sync-ca-portal.ts).
+// (value-lists.json); the maps below hold only values from those lists, and a value they do not know maps to nothing. Every row is parsed with
+// zod: a row that fails (no PortalID, an unknown status) is skipped and counted, a page none of whose rows parses throws, and so does an answer
+// that is not the page asked for. Requests carry no customer data and a generic client name; one request a job, the next page queued a second
+// later (sync-ca-portal.ts).
 import { z } from "zod";
 import { ProviderError } from "@/lib/automation/errors";
 import { testBase } from "@/lib/connectors/test-override";
@@ -20,20 +21,11 @@ const TIMEOUT_MS = 30_000;
 const HEADERS = { Accept: "application/json", "User-Agent": "TrifectaCRM-grants/1.0" };
 
 /**
- * The recorded ApplicantType items to Grants.gov's applicant codes (spec §5.1), each read as broadly as its words allow, so the hard
- * applicant rule built from them never rejects an applicant on a guess: a business may be small or not (22, 23); a nonprofit may hold
- * 501(c)(3) or not, or be a private college (12, 13, 20); a public agency is any level of government, a school district, a public college or a
- * housing authority; a tribal government may or may not be federally recognized (07, 11); another legal entity is decided by the eligibility
- * text (25). A row naming any item not listed here gets no code at all (the check then says Needs verification).
+ * The recorded ApplicantType items that map to Grants.gov's applicant codes (spec §5.1): only Business, a business small or not (22, 23;
+ * ruling T45-e, M-8). A row naming any other item, alone or beside Business, gets no code at all: its applicant type stays not stated, so no
+ * hard applicant rule rests on a broad guess and the check says Needs verification.
  */
-export const CA_APPLICANT_TO_CODE: Readonly<Record<string, readonly string[]>> = {
-  Business: ["22", "23"],
-  Individual: ["21"],
-  Nonprofit: ["12", "13", "20"],
-  "Other Legal Entity": ["25"],
-  "Public Agency": ["00", "01", "02", "04", "05", "06", "08"],
-  "Tribal Government": ["07", "11"],
-};
+export const CA_APPLICANT_TO_CODE: Readonly<Record<string, readonly string[]>> = { Business: ["22", "23"] };
 
 /** The recorded MatchingFunds values: whether a match is required. A value not listed is not stated (null). */
 export const CA_MATCHING_REQUIRED: Readonly<Record<string, boolean>> = {
@@ -119,7 +111,8 @@ export function caPortal(opts: { fetchImpl?: typeof fetch } = {}) {
   return {
     async page(offset: number, deadline?: number): Promise<{ rows: CaRow[]; total: number; skipped: number }> {
       if (!Number.isSafeInteger(offset) || offset < 0 || offset % CA_PAGE_SIZE !== 0) throw new RangeError("Offsets are whole pages from 0.");
-      const query = new URLSearchParams({ resource_id: RESOURCE, limit: String(CA_PAGE_SIZE), offset: String(offset) });
+      // M-3: sorted by _id (CKAN's default, stated), so a page's boundary never depends on the store's order
+      const query = new URLSearchParams({ resource_id: RESOURCE, limit: String(CA_PAGE_SIZE), offset: String(offset), sort: "_id" });
       // the override is refused in production when set (Task 89)
       const body = await callSource("ca_grants", `${testBase("CA_GRANTS_BASE_URL") ?? ORIGIN}/api/3/action/datastore_search?${query}`, { method: "GET", headers: HEADERS }, {
         timeoutMs: TIMEOUT_MS, deadline, fetchImpl: opts.fetchImpl,
@@ -131,7 +124,10 @@ export function caPortal(opts: { fetchImpl?: typeof fetch } = {}) {
       if (limit !== CA_PAGE_SIZE || echoed !== offset || records.length !== Math.min(CA_PAGE_SIZE, Math.max(0, total - offset))) {
         throw new ProviderError("CA_GRANTS_SHAPE", 200, true, null);
       }
-      const rows = records.map(mapCaRow).filter((m): m is CaRow => m !== null && m.opportunity.official_url !== null);
+      const mapped = records.map(mapCaRow);
+      // M-2: rows none of which parses are a changed shape (a status word, the id's type), never an empty page that leaves the source available
+      if (records.length > 0 && mapped.every((m) => m === null)) throw new ProviderError("CA_GRANTS_SHAPE", 200, true, null);
+      const rows = mapped.filter((m): m is CaRow => m !== null && m.opportunity.official_url !== null);
       return { rows, total, skipped: records.length - rows.length };
     },
   };
