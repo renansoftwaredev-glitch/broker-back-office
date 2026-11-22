@@ -1282,3 +1282,11 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
 - Task 46: complete (ed9847a5, 1e8cb8cf, 8139451b).
 - Gate 3C full e2e, try 1: stopped before any test on the Next.js security-upgrade notice (webServer exit 1). Rerun of the same command; the upgrade is Renan's call and is never run.
 - Gate 3C full e2e, try 2: started (the webServer continued past the upgrade reminder). Carries for Tasks 47 (updated), 49 and 50 written meanwhile.
+- Gate 3C full e2e, try 2 (2026-11-22, 17:51Z to about 19:15Z, HEAD 2d6561e7 app code, --workers=1, mock ports 4792/4788): 707 passed, 11 failed, 1 skipped, 62 did not run (1.4 h). No grant spec failed. hq.spec passed in full (G3B-c's cron health row has cleared).
+  - 3 failures are the G3A-h overlay: design.spec:375 (href https://nextjs.org/docs/messages/version-staleness), loading.spec:100 and navigation.spec:47 (locator.click timeout 45 s).
+  - 5 failures had no demo data: demo-audit, demo-funding, demo-readiness, owner-interview and readiness-page ("No demo ... run npm run demo:seed"). The controller's clean `db reset` after 42d cleared the demo seed. Environment.
+  - 3 failures hit EADDRINUSE 127.0.0.1:4696 (the default Resend mock port): partners:92, payments:174, resend:38. Another worktree's run held it at that time; nothing held it afterwards. Environment; the same shared-default-port carry as Gate 3B's 4688.
+  - Rerun alone, after `npm run demo:seed`, with RESEND_MOCK_PORT=4796, at 1 worker (the first try stopped on the upgrade notice; same command again): those 8 files 44/44 passed. That covers their 8 failures and the tests behind them that did not run.
+  - The rest of the 62 that did not run sit after the 3 overlay failures in the same serial files. They stay unverified until the Next.js security upgrade (G3A-h, Renan's call).
+- Lock: released 2026-11-22T19:23Z (our line only); parent told.
+- Gate 3C: closed. Non-e2e suites as recorded at 00b0631c and in each 42a-42d and 43a-46 task line; full e2e as above. Carries to the final review and the merge notes: the default mock ports (4688, 4692, 4696) are shared by every worktree, so parallel lanes collide; demo specs need `npm run demo:seed` after any `db reset`.
