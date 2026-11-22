@@ -459,3 +459,17 @@ test("the certificate names each hand-off from and to, and marks the earlier per
   expect(plain).not.toContain("Handed ");
   expect(plain).not.toContain("| for ");
 });
+
+test("Task ES-2a (item 8): the certificate says which identity check each signer passed and when, or that none was asked", async () => {
+  const at = new Date("2026-11-22T15:04:05.000Z");
+  const lines = async (one: Partial<Signer>) => certificateLines({ ...(await input({}, one)), pages: 1 }).join("\n");
+  expect(await lines({ identity: { check: "access_code", at } })).toContain("Identity check: an access code the sender gave them, passed 2026-11-22 15:04:05 UTC");
+  expect(await lines({ email: "ann@example.com", identity: { check: "email_code", at } })).toContain("Identity check: a code emailed to ann@example.com, passed 2026-11-22 15:04:05 UTC");
+  expect(await lines({ identity: null })).toContain("Identity check: none, the emailed link alone");
+  expect(await lines({ inPersonHost: "mia@example.com", identity: { check: "email_code", at } })).toContain(
+    "Identity check: not asked, signed in person on the business's device with the host present",
+  );
+  const portal: CertificateEvent = { kind: "portal", at: at.toISOString(), ip: null, userAgent: null, email: null };
+  expect(await lines({ events: [portal] })).toContain("Identity check: not asked, signed in the applicant's own portal");
+  expect(await lines({ events: [{ ...portal, kind: "identity_passed" }] })).toContain("Identity check passed");
+});
