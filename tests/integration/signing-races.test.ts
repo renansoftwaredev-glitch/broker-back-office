@@ -4,7 +4,9 @@
 // request still chains (each prev_sha256 is the previous event's sha256 in chain_seq order, no gaps). Each race runs a few rounds; the
 // rival starts after a different delay each round, so both sides get to win. Scenarios ported from SignuDoc's
 // src/lib/certificate-race.dbtest.ts (MIT, Copyright (c) 2026 Nyllon Software), as tests of our own code. Email goes to a fake sender.
+import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
+import { promisify } from "node:util";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { Fixture, localAdmin, type Member, ok } from "./db";
 
@@ -303,19 +305,59 @@ const count = async (p: Pair, kind: string) => (await kinds(p)).filter((k) => k 
 // [signer 2 starts after, the rival starts after] in ms: at once, the rival later and later, then signer 2 later, so either side gets to go first
 const ROUNDS = [[0, 0], [0, 0], [0, 25], [0, 100], [0, 200], [100, 0], [250, 0], [500, 0]] as const;
 
-test("2 signers: void against signer 2's decline: one ends it, never a deadlock", { timeout: 240_000 }, async () => {
-  for (const [late, delay] of ROUNDS) {
+// R1's window held open, so a round does not depend on timing: a third session holds the request's row ("row": the last signature locks it
+// after signer 2's row and before signer 1's) or the event chain's lock ("chain": a decline or paper request takes it after signer 2's row and
+// before stopping signer 1's), signer 2's step starts and waits there, the rival starts and waits too, then the session lets go. Without the
+// one lock per request taken first, signer 2's step held signer 2's row and the rival signer 1's: a deadlock (40P01) every time.
+const run = promisify(execFile);
+const query = async <T>(sql: string) =>
+  JSON.parse((await run(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json", sql])).stdout) as T[];
+async function until(what: string, sql: string) {
+  const end = Date.now() + 60_000;
+  while ((await query<{ n: number }>(sql))[0]!.n === 0) {
+    if (Date.now() > end) throw new Error(`never ${what}`);
+    await sleep(100);
+  }
+}
+async function held<A, B>(p: Pair, at: "row" | "chain", act: () => Promise<A>, rival: () => Promise<B>): Promise<[A, B]> {
+  const marker = `60.${String(Math.floor(Math.random() * 1e6)).padStart(6, "0")}`; // names the holding session in pg_stat_activity
+  const lock = at === "row" ? `perform 1 from public.signing_requests where id = ${p.requestId} for update`
+    : `perform pg_advisory_xact_lock(hashtextextended('signing_events_chain:' || ${p.requestId}, 0))`;
+  const holding = run(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json",
+    `do $hold$ begin ${lock}; perform pg_sleep(${marker}); end $hold$`]).catch(() => undefined); // cancelled below: its locks go with it
+  const holder = `select pid from pg_stat_activity where query like '%pg_sleep(${marker})%' and pid <> pg_backend_pid()`;
+  // the sessions waiting behind the holder, directly or behind one that waits for it
+  const waiting = (n: number) =>
+    `with recursive w (pid) as (select a.pid from pg_stat_activity a where exists (select 1 from (${holder}) h where h.pid = any (pg_blocking_pids(a.pid)))
+     union select a.pid from pg_stat_activity a join w on w.pid = any (pg_blocking_pids(a.pid))) select (count(*) >= ${n})::int as n from w`;
+  await until("held the lock", `select count(*)::int as n from (${holder}) h`);
+  const acting = act();
+  await until("saw signer 2's step wait", waiting(1));
+  const rivalling = rival();
+  await until("saw the rival wait", waiting(2));
+  await query(`select pg_cancel_backend(pid) from (${holder}) h`);
+  await holding;
+  return Promise.all([acting, rivalling]);
+}
+type Start = readonly [number, number] | "held";
+const STARTS: readonly Start[] = [...ROUNDS, "held"];
+const race = <A, B>(p: Pair, start: Start, at: "row" | "chain", act: (p: Pair) => Promise<A>, rival: (p: Pair) => Promise<B>): Promise<[A, B]> =>
+  start === "held" ? held(p, at, () => act(p), () => rival(p)) : Promise.all([sleep(start[0]).then(() => act(p)), sleep(start[1]).then(() => rival(p))]);
+const won2 = (start: Start, winner: string) => (start === "held" ? `${winner} (held)` : winner);
+
+test("2 signers: void against signer 2's decline: one ends it, never a deadlock", { timeout: 300_000 }, async () => {
+  for (const start of STARTS) {
     const p = await preparePair("Void or decline 2");
-    const [declined, voided] = await Promise.all([sleep(late).then(() => declineSecond(p)), sleep(delay).then(() => voidIt(p))]);
+    const [declined, voided] = await race(p, start, "chain", declineSecond, voidIt);
     expect((declined.status === 200) !== voided.ok).toBe(true); // exactly one
     const request = await requestOf(p);
     if (voided.ok) {
-      record("2-void-vs-decline", "void");
+      record("2-void-vs-decline", won2(start, "void"));
       expect([[404, "Not found"], [409, "SG005"]]).toContainEqual([declined.status, declined.body.error]);
       expect(request.status).toBe("voided");
       expect([await count(p, "voided"), await count(p, "declined")]).toEqual([1, 0]);
     } else {
-      record("2-void-vs-decline", "decline");
+      record("2-void-vs-decline", won2(start, "decline"));
       expect(declined.body).toEqual({ done: "declined" });
       expect(voided).toMatchObject({ ok: false, error: GONE });
       expect(request.status).toBe("declined");
@@ -325,19 +367,19 @@ test("2 signers: void against signer 2's decline: one ends it, never a deadlock"
   }
 });
 
-test("2 signers: void against signer 2's last signature: one wins, never a deadlock", { timeout: 240_000 }, async () => {
-  for (const [late, delay] of ROUNDS) {
+test("2 signers: void against signer 2's last signature: one wins, never a deadlock", { timeout: 300_000 }, async () => {
+  for (const start of STARTS) {
     const p = await preparePair("Void or sign 2");
-    const [signed, voided] = await Promise.all([sleep(late).then(() => signSecond(p)), sleep(delay).then(() => voidIt(p))]);
+    const [signed, voided] = await race(p, start, "row", signSecond, voidIt);
     expect((signed.status === 200) !== voided.ok).toBe(true); // exactly one
     const request = await requestOf(p);
     if (signed.status === 200) {
-      record("2-void-vs-sign", "sign");
+      record("2-void-vs-sign", won2(start, "sign"));
       expect(voided).toMatchObject({ ok: false, error: GONE });
       expect(request.status).toBe("signed");
       expect([await count(p, "signed"), await count(p, "voided")]).toEqual([1, 0]);
     } else {
-      record("2-void-vs-sign", "void");
+      record("2-void-vs-sign", won2(start, "void"));
       expect([[404, "Not found"], [409, "SG005"]]).toContainEqual([signed.status, signed.body.error]);
       expect(request.status).toBe("voided");
       expect(request.signed_document_id).toBeNull();
@@ -348,18 +390,18 @@ test("2 signers: void against signer 2's last signature: one wins, never a deadl
 });
 
 // a new deadline does not stop the request: signer 2's press always goes through; the deadline lands first, or is refused (SG005) after it
-for (const [what, act, done, status] of [
-  ["decline", declineSecond, "declined", "declined"],
-  ["last signature", signSecond, "signed", "signed"],
+for (const [what, act, done, status, at] of [
+  ["decline", declineSecond, "declined", "declined", "chain"],
+  ["last signature", signSecond, "signed", "signed", "row"],
 ] as const) {
-  test(`2 signers: deadline change against signer 2's ${what}: one after the other, never a deadlock`, { timeout: 240_000 }, async () => {
-    for (const [late, delay] of ROUNDS) {
+  test(`2 signers: deadline change against signer 2's ${what}: one after the other, never a deadlock`, { timeout: 300_000 }, async () => {
+    for (const start of STARTS) {
       const p = await preparePair(`Deadline or ${what}`);
-      const [acted, moved] = await Promise.all([sleep(late).then(() => act(p)), sleep(delay).then(() => moveDeadline(p))]);
+      const [acted, moved] = await race(p, start, at, act, moveDeadline);
       expect(acted).toEqual({ status: 200, body: { done } });
-      if (moved.ok) record(`2-deadline-vs-${status}`, "both");
+      if (moved.ok) record(`2-deadline-vs-${status}`, won2(start, "both"));
       else {
-        record(`2-deadline-vs-${status}`, status);
+        record(`2-deadline-vs-${status}`, won2(start, status));
         expect(moved).toMatchObject({ ok: false, error: GONE });
       }
       expect((await requestOf(p)).status).toBe(status);
@@ -373,15 +415,15 @@ for (const [what, act, done, status, kind] of [
   ["decline", declineSecond, "declined", "declined", "declined"],
   ["paper request", paperSecond, "paper", "paper_requested", "paper_requested"],
 ] as const) {
-  test(`2 signers: signer 1's link noting a download against signer 2's ${what}: one after the other, never a deadlock`, { timeout: 240_000 }, async () => {
-    for (const [late, delay] of ROUNDS) {
+  test(`2 signers: signer 1's link noting a download against signer 2's ${what}: one after the other, never a deadlock`, { timeout: 300_000 }, async () => {
+    for (const start of STARTS) {
       const p = await preparePair(`Note or ${what}`);
       const hash = (await resolveSigningLink(admin, p.firstToken))!.hash; // read before the race: a stop takes the link away
-      const [acted, noted] = await Promise.all([sleep(late).then(() => act(p)), sleep(delay).then(() => noteFirst(p, hash))]);
+      const [acted, noted] = await race(p, start, "chain", act, (q) => noteFirst(q, hash));
       expect(acted).toEqual({ status: 200, body: { done } });
       // before the stop the note is written (true); after it signer 1's link is dead (SG005); never anything else
       expect([{ noted: true, code: null }, { noted: null, code: "SG005" }]).toContainEqual(noted);
-      record(`2-note-vs-${status}`, noted.noted ? "both" : status);
+      record(`2-note-vs-${status}`, won2(start, noted.noted ? "both" : status));
       expect((await requestOf(p)).status).toBe(status);
       expect(await count(p, kind)).toBe(1);
       const first = ok(await admin.from("signing_events").select("kind").eq("signer_id", p.firstId).order("id"), "read signer 1's events").map((e) => e.kind);
@@ -391,3 +433,56 @@ for (const [what, act, done, status, kind] of [
     }
   });
 }
+
+test("2 signers: signer 2 posting the last signature twice at once signs once", { timeout: 240_000 }, async () => {
+  for (const [late, delay] of [[0, 0], [0, 0], [0, 25], [0, 100], [100, 0]] as const) {
+    const p = await preparePair("Twice 2");
+    const both = await Promise.all([sleep(late).then(() => signSecond(p)), sleep(delay).then(() => signSecond(p))]);
+    expect(both.map((b) => b.status).sort()).toEqual([200, 409]);
+    expect(both.find((b) => b.status === 409)!.body).toEqual({ error: "SG005" });
+    record("2-double-submit", "once");
+    expect((await requestOf(p)).status).toBe("signed");
+    expect(await count(p, "signed")).toBe(1);
+    await expectChained(p);
+  }
+});
+
+test("2 signers: Send again against signer 2's last signature: never a signed request with a fresh link, never two live links", { timeout: 300_000 }, async () => {
+  const toSecond = (p: Pair) => mail.sent.filter((m) => m.to === p.email);
+  for (const [late, delay] of [...ROUNDS, [0, 1000], [0, 2000]] as const) {
+    const p = await preparePair("Again or sign 2");
+    const asked = toSecond(p).length;
+    const [signed, again] = await Promise.all([
+      sleep(late).then(() => signSecond(p)),
+      sleep(delay).then(() => {
+        session.client = owner.client;
+        return sendSigningAgain({ client_id: clientId, request_id: p.requestId });
+      }),
+    ]);
+    expect(signed.status === 200 && again.ok).toBe(false);
+    if (signed.status === 200) {
+      record("2-again-vs-sign", "sign");
+      expect(again).toMatchObject({ ok: false, error: GONE });
+      expect((await requestOf(p)).status).toBe("signed");
+      expect(await count(p, "signed")).toBe(1);
+      const events = await kinds(p);
+      expect(events.slice(events.indexOf("signed")).filter((k) => k === "sent" || k === "link_sent")).toEqual([]); // no new link after it
+      expect((await resolveSigningLink(admin, p.token))?.mode).toBe("copy");
+    } else {
+      record("2-again-vs-sign", "again");
+      expect(again).toMatchObject({ ok: true, data: { emailed: true } });
+      expect([[404, "Not found"], [409, "SG005"]]).toContainEqual([signed.status, signed.body.error]);
+      expect((await requestOf(p)).status).toBe("partly_signed");
+      expect(await count(p, "signed")).toBe(0);
+      // one live link: the old one is dead, the new one opens; and it signs
+      expect(toSecond(p).length).toBe(asked + 1);
+      const fresh = tokenOf(toSecond(p).at(-1)!.body);
+      expect(fresh).not.toBe(p.token);
+      expect(await resolveSigningLink(admin, p.token)).toBeNull();
+      expect((await resolveSigningLink(admin, fresh))?.mode).toBe("open");
+      expect(await sign(p, fresh, { consent: "on" })).toEqual({ status: 200, body: { done: "signed" } });
+      expect((await requestOf(p)).status).toBe("signed");
+    }
+    await expectChained(p);
+  }
+});
