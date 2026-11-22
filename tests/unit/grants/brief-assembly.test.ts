@@ -3,12 +3,13 @@
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 import { AI_MODELS } from "@/lib/ai/step";
-import { formatDollars, patternSentence, type ComputedPattern, type PatternValue } from "@/lib/grants/awards/patterns";
+import { formatDollars, patternSentence, type ComputedPattern, type PatternNumbers, type PatternValue } from "@/lib/grants/awards/patterns";
 import type { FactRecord } from "@/lib/grants/data";
 import { DISPOSED_QUOTE } from "@/lib/grants/evidence";
 import type { Citation, ProfileItemView } from "@/lib/grants/handoff/types";
+import { NV_REASONS, type NvReason } from "@/lib/grants/eligibility";
 import {
-  assembleBrief, briefFacts, type BriefInputs, briefContext, briefInputsHash, briefKeyOf, checkCall, codeClaimFault, codeClaims, readDraft, toDraft,
+  assembleBrief, briefFacts, type BriefInputs, briefContext, briefInputsHash, briefKeyOf, CAUSE_OWNER, checkCall, codeClaimFault, codeClaims, readDraft, toDraft,
 } from "@/lib/grants/research/brief";
 import { researchConfidence } from "@/lib/grants/assess";
 import { cacheKey } from "@/lib/grants/research/cache-key";
@@ -279,6 +280,34 @@ describe("codeClaims: the agency's own work is no client missing item (Gate 3C I
     }
   });
 
+  // Task 42d (ruling T42b-a): the engine's cause of an unknown finding (its NvReason, stored on grant_eligibility_findings) says who can act on
+  // it: a rule or a record missing or unclear is the agency's research work; a customer's fact missing or not confirmed is the client's. A
+  // finding of a kind 42b does not mark, with words for the client, so only its cause can tell
+  const OWNERS = {
+    not_reviewed: "agency", missing_documents: "agency", text_unresolved: "agency", source_stale: "agency", rule_pending: "agency",
+    missing_facts: "client", facts_to_confirm: "client",
+  } as const;
+  it("names who acts on each cause in one table", () => {
+    expect(CAUSE_OWNER).toEqual(OWNERS);
+    expect(Object.keys(CAUSE_OWNER).sort()).toEqual([...NV_REASONS].sort());
+  });
+  it.each(Object.entries(OWNERS))("an unknown finding caused by %s is the %s's", (cause, owner) => {
+    const f = { id: 25, requirementId: 26, kind: "applicant_type", outcome: "unknown" as const, text: "Eligible applicants: small businesses", factId: null,
+      claim_type: "verified_fact" as const, missing: "Who may apply is not recorded", cause: cause as NvReason };
+    const c = codeClaims(inputs({ findings: [f] })).find((x) => x.key === "code.missing.finding.f25")!;
+    expect(c.needs === "agency" ? "agency" : "client").toBe(owner);
+  });
+  it("marks the journey's rule gaps the agency's: who may apply not recorded, the program's size standard; a row saved before the cause reads as before", () => {
+    const who = { id: 27, requirementId: null, kind: "applicant_type", outcome: "unknown" as const, text: "No approved rule of this grant says who may apply",
+      factId: null, claim_type: "verified_fact" as const, missing: "Who may apply is not recorded", cause: "text_unresolved" as NvReason | null };
+    const size = { ...who, id: 28, requirementId: 29, kind: "small_business_size", text: "Small under the program's size standard; the program's size standard is not identified",
+      missing: "The program's size standard" };
+    const before = { ...who, id: 30, cause: null };
+    const claims = codeClaims(inputs({ findings: [who, size, before] }));
+    expect(marked(claims).map((c) => c.key)).toEqual(["code.missing.finding.f27", "code.missing.finding.f28"]);
+    expect(claims.find((c) => c.key === "code.missing.finding.f30")).toMatchObject({ needed_other: "Who may apply is not recorded" });
+  });
+
   it("never marks what only the client gives: a document disposed of, a fact not on file or not confirmed, a need named in words", () => {
     const words = { ...inputs().findings[2]!, id: 19, text: "A for-profit of some kinds may apply", missing: "Whether the organization is a for-profit" };
     const claims = codeClaims(inputs({ findings: [...inputs().findings, words] }));
@@ -424,7 +453,7 @@ describe("briefInputsHash", () => {
 
 describe("the brief prompt", () => {
   it("has its versions, kind, effort and the four calls' sections, which with code's sections cover all twelve", () => {
-    expect([PROMPT_VERSION, SCHEMA_VERSION, KIND, EFFORT]).toEqual(["brief-1", "s1", "grant_brief", "high"]);
+    expect([PROMPT_VERSION, SCHEMA_VERSION, KIND, EFFORT]).toEqual(["brief-2", "s1", "grant_brief", "high"]); // brief-2: Task 42d, the evidence in hand
     expect(BRIEF_CALLS).toEqual([["mission_fit", "criteria", "strengths"], ["comparable_awards", "weaknesses", "missing_evidence"], ["objectives", "positioning"], ["budget", "risks", "recommendation"]]);
     expect(new Set([...BRIEF_CALLS.flat(), "eligibility"])).toEqual(new Set(BRIEF_SECTIONS));
   });
@@ -452,6 +481,18 @@ describe("the brief prompt", () => {
     expect(text).toContain('fact key "annual_revenue"');
     // the fact whose document was disposed of is never offered
     expect(text).not.toContain("Located in Texas");
+  });
+
+  // Task 42d (task-42c-review.md Minor 3): the model is told what is already in hand, so it does not ask for it (checkBrief drops such a claim)
+  it("lists the fact keys and document kinds in hand, the ones checkBrief reads, and tells the model never to ask for them", () => {
+    const i = inputs({ heldDocKinds: ["business_plan", "support_letter"] });
+    const text = briefInput(1, i, []);
+    expect(text).toContain('Evidence in hand (never ask for it in missing_evidence): fact keys "entity_type", "desired_amount"; document kinds "business_plan", "support_letter"');
+    const ctx = briefContext(i, []);
+    expect([...ctx.usableKeys]).toEqual(["entity_type", "desired_amount"]);
+    expect([...ctx.heldDocKinds]).toEqual(["business_plan", "support_letter"]);
+    expect(briefInput(1, inputs({ facts: [], heldDocKinds: [] }), [])).toContain("Evidence in hand (never ask for it in missing_evidence): (none)");
+    expect(SYSTEM).toMatch(/never names a fact key or a document kind listed as in hand/);
   });
 
   it("names the call's sections, numbers the claims so far from 1, says where the model's own numbers start, and escapes <", () => {
@@ -486,8 +527,19 @@ describe("briefFacts and the brief's fact keys", () => {
   it("leaves out a usable fact whose key's newest confirmed fact lost its document, and keeps that one as missing evidence", () => {
     expect(read.facts.map((f) => f.id)).toEqual([1]);
     expect(read.evidenceGone.map((f) => f.id)).toEqual([903]);
-    // with the newer fact usable, both stay: the key is known
-    expect(briefFacts(ROWS.map((f) => (f.id === 903 ? { ...f, quote: "We employ 15 people." } : f)), new Set(), "2026-11-19").facts.map((f) => f.id)).toEqual([1, 902, 903]);
+    // with the newer fact usable, the key is known by it alone (Task 42d, task-42c-review.md Minor 8): the older value is no fact the brief states
+    expect(briefFacts(ROWS.map((f) => (f.id === 903 ? { ...f, quote: "We employ 15 people." } : f)), new Set(), "2026-11-19").facts.map((f) => f.id)).toEqual([1, 903]);
+  });
+
+  // Task 42d (task-42c-review.md Minor 8; ruling T42b-b): a verified fact cites only the newest-fact value of its key
+  it("refuses a model claim that states an older value of a known key as a verified fact, and keeps the newest", () => {
+    const both = briefFacts(ROWS.map((f) => (f.id === 903 ? { ...f, quote: "We employ 15 people." } : f)), new Set(), "2026-11-19");
+    const j = inputs({ ...both, findings: [] });
+    const state = (id: number, words: string) => checkCall(0, answer([
+      { section: "strengths", claim_type: "verified_fact", text: words, refs: [{ kind: "fact", id, quote: null }] },
+    ]), j, codeClaims(j));
+    expect(state(902, "The customer has 12 employees.")).toMatchObject({ kept: [], reasons: { fact_not_usable: 1 } });
+    expect(state(903, "The customer has 15 employees.").kept).toHaveLength(1);
   });
 
   it("asks for the key, and refuses a model claim that states the older value as a usable fact", () => {
@@ -587,8 +639,21 @@ describe("checkCall", () => {
     const out = checkCall(3, answer([{ section: "budget", claim_type: "reasonable_analysis", text: "Keep the request within the ceiling.", refs: [{ kind: "profile_item", id: 33, quote: null }] }], { recommendation: "decline" }), inputs(), codes);
     const draft = toDraft(out);
     expect(readDraft(JSON.parse(JSON.stringify(draft.claims)), draft.dropped)).toEqual({
-      claims: out.kept, dropped: out.dropped, proposed: out.proposed, recommendation: "decline",
+      claims: out.kept, dropped: out.dropped, held: 0, proposed: out.proposed, recommendation: "decline",
     });
+  });
+
+  // Task 42d (Minor 3): a draft keeps how many of its drops asked for evidence already in hand, so the cap can leave them out
+  it("stores the call's held-evidence drops with its draft", () => {
+    const out = checkCall(1, answer([
+      { section: "missing_evidence", claim_type: "missing_evidence", text: "Ask the customer for the amount wanted.", refs: [{ kind: "profile_item", id: 33, quote: null }], needed_fact_key: "desired_amount" },
+      { section: "missing_evidence", claim_type: "missing_evidence", text: "Ask for the business plan.", refs: [{ kind: "profile_item", id: 33, quote: null }], needed_doc_kind: "business_plan" },
+      { section: "weaknesses", claim_type: "verified_fact", text: "The customer has 40 employees.", refs: [{ kind: "fact", id: 1, quote: null }] },
+    ]), inputs({ heldDocKinds: ["business_plan"] }), codes);
+    expect(out.reasons).toEqual({ fact_already_usable: 1, document_already_held: 1, numbers_not_in_sources: 1 });
+    const draft = toDraft(out);
+    expect(readDraft(draft.claims, draft.dropped)).toMatchObject({ dropped: 3, held: 2 });
+    expect(readDraft([], 0).held).toBe(0); // a call not stored
   });
 });
 
@@ -653,6 +718,28 @@ describe("assembleBrief", () => {
     expect(assembleBrief(inputs({ decision: "eligible", testData: true }), clean).recommendation_cap).toBe("investigate");
     expect(assembleBrief(inputs({ decision: "eligible", risks: { ...eligible.risks, confidence: "low" } }), clean).recommendation_cap).toBe("investigate");
     expect(assembleBrief(inputs({ decision: "eligible", risks: { ...eligible.risks, closed: true } }), clean).recommendation_cap).toBe("decline");
+  });
+
+  // Task 42d (task-42c-review.md Minor 3): a request for evidence already in hand is dropped, but never lowers the cap: a customer who gave many
+  // documents is not sent to Investigate further for it. The dropped count shown stays every drop.
+  it("leaves held-evidence drops out of the cap's count, and keeps them in the dropped count", () => {
+    const eligible = inputs({ decision: "eligible", heldDocKinds: ["business_plan"] });
+    const held = drafts(eligible);
+    held[1] = { ...held[1]!, dropped: held[1]!.dropped + 2, held: 2 }; // two requests for evidence in hand: 4 of 10 dropped, 2 of 8 counted
+    const p = assembleBrief(eligible, held);
+    expect(p.dropped).toBe(4);
+    expect(p.recommendation_cap).toBe("proceed");
+    const other = drafts(eligible);
+    other[1] = { ...other[1]!, dropped: other[1]!.dropped + 2, held: 1 }; // one of the two is another drop: 3 of 9 counted
+    expect(assembleBrief(eligible, other).recommendation_cap).toBe("investigate");
+  });
+
+  // Task 42d (task-42c-review.md Minor 5): the save carries the numbers the patterns were computed from, so grant_claim_valid checks them
+  // against what this build read, and the save marks the brief stale when the linked set changed since
+  it("carries the award numbers the build read", () => {
+    const numbers = { award_ids: [101, 102, 103], m: 3, capped: false, listings: ["10.351"], fiscal_years: [2025], kinds: {} } as unknown as PatternNumbers;
+    expect(assembleBrief(inputs({ awardNumbers: numbers }), drafts()).award_numbers).toEqual(numbers);
+    expect(assembleBrief(inputs(), drafts()).award_numbers).toBeNull();
   });
 
   it("drops and counts a model claim whose claim reference no longer resolves, and what builds on it", () => {

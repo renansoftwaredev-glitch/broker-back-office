@@ -4,7 +4,7 @@ import { AppLink } from "@/components/app-link";
 import { Collapsible } from "@/components/collapsible";
 import { Section } from "@/components/contact-sections";
 import { AiLimitNotice, aiLimitWords, reserveCents } from "@/components/grants/ai-limit-notice";
-import { NEEDS_CHECKING, RuleChip } from "@/components/grants/ai-rule-panel";
+import { RuleChip } from "@/components/grants/ai-rule-panel";
 import { AssessmentsRow } from "@/components/grants/assessments-row";
 import { BriefApproveForm, type Recommendation } from "@/components/grants/brief-approve-form";
 import { BriefSections } from "@/components/grants/brief-sections";
@@ -208,7 +208,7 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
         <p className="flex flex-wrap items-center gap-2 text-sm">
           Rule on AI-written text:{" "}
           {rule.effective !== "not_stated" && rule.stale
-            ? <span className="font-medium text-warning">Recorded as {RULE_WORDS[rule.effective].label}. {NEEDS_CHECKING}.</span>
+            ? <span className="font-medium text-warning">Recorded as {RULE_WORDS[rule.effective].label}. {rule.checking}.</span>
             : <RuleChip rule={rule.effective} />}
           <span className="text-muted-foreground">{SCOPE_WORDS[scopeOf(rule.stale ? "not_stated" : rule.effective)]}</span>
         </p>

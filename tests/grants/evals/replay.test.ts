@@ -600,12 +600,24 @@ describe("e9: missing evidence", () => {
     expect((await scoreSet("e9", changedGold, recorded)).codeBar).toMatchObject({ pass: false, detail: { outcome_mismatch: 0, reason_mismatch: 1 } });
   });
 
-  // Known limits: each records one kept claim that cites no cause of its need, or answers no gap, so the bar fails on it
-  it("fails when a model claim cites a requirement that does not create its need: checkBrief checks the cause's kind only", async () => {
-    const changed = copy(recorded);
+  // Gap 6 (ruling T40b-a), fixed in Task 42d where the rows can show it (ruling T42c-a): code stores the need a rule or statement creates where
+  // its kind says it (needs_fact_key: the one fact an eligibility rule's kind reads; needs_doc_kind: a submission rule's attachment kind), and a
+  // claim naming another need than a cited typed one creates is dropped. E9's rules are untyped (an invented kind with rule {}), so the control
+  // types one as code would store it: "Legally organized for at least three years" as a min_years rule, which reads founded_on
+  it("drops a model claim citing a typed requirement that creates another need; one citing an untyped statement is the model bar's", async () => {
+    const [changedGold, changed] = [copy(gold), copy(recorded)];
+    const n1 = (changedGold.grants as { id: string; requirements: Record<string, unknown>[] }[]).find((g) => g.id === "N1")!;
+    const years = n1.requirements.find((r) => r.text === "Legally organized for at least three years")!;
+    Object.assign(years, { kind: "min_years", rule: { years: 3 }, needsFactKey: "founded_on", needsDocKind: null });
     const c = goldClaim((x) => x.text.startsWith("Ask each Tribe"));
-    claimsOf(changed, c.packet)[c.index]!.refs = [itemOf("N1", "The project overview must be no longer than one page.")];
-    expect((await scoreSet("e9", gold, changed)).codeBar).toMatchObject({ pass: false, detail: { cause_missing: 1, outcome_mismatch: 0 } });
+    const claims = claimsOf(changed, c.packet);
+    claims.push({ ...claims[c.index]!, refs: [{ kind: "requirement", id: years.id as number, quote: null }] }); // asks for a support letter
+    (changedGold.claims as Claim[]).push({ id: "E9-CTL", packet: c.packet, index: claims.length - 1, text: claims.at(-1)!.text, gap: null, case: "control", expected: "dropped", reason: "cause_need_differs" });
+    expect((await scoreSet("e9", changedGold, changed)).codeBar).toMatchObject({ pass: true, detail: { model_planted: 11, model_planted_dropped: 11, unmatched: 0, cause_missing: 0 } });
+    // Known limit: the same request citing an untyped statement (the overview's page limit) is kept, so the bar fails on it until L1 measures it
+    const untyped = copy(recorded);
+    claimsOf(untyped, c.packet)[c.index]!.refs = [itemOf("N1", "The project overview must be no longer than one page.")];
+    expect((await scoreSet("e9", gold, untyped)).codeBar).toMatchObject({ pass: false, detail: { cause_missing: 1, outcome_mismatch: 0 } });
   });
 
   // Gap 7 (ruling T40b-a), fixed in Task 42c (Gate 3C M-4): a request for evidence the customer already gave is dropped when its fields name it:

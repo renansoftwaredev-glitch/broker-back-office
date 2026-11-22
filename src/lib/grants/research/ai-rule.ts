@@ -36,5 +36,18 @@ export const LINK_ONLY_RULES: readonly AiUseRule[] = ["prohibited", "no_substant
  */
 export function ruleNeedsChecking(rule: AiUseRule, sourceChangedAt: string | null, item: { licence_expires_on: string | null } | null, today: string): boolean {
   if (scopeOf(rule) !== "full_drafting") return false;
-  return sourceChangedAt !== null || item === null || (item.licence_expires_on !== null && item.licence_expires_on < today);
+  return sourceChangedAt !== null || item === null || licenceEnded(item, today);
 }
+
+/** Task 42d (ruling T42c-c): whether a rule's cited item's licence term ended before `today` (an item the caller cannot read: not known). */
+export const licenceEnded = (item: { licence_expires_on: string | null } | null, today: string) =>
+  item !== null && item.licence_expires_on !== null && item.licence_expires_on < today;
+/** What a rule that needs checking says: its licence ended, in the words of the owners' notice (grant_research_daily, 20261115004225), or its
+ *  source document changed. */
+export const CHECKING_WORDS = {
+  source_changed: "Needs checking: its source document changed",
+  licence_ended: "Needs checking: its source document's licence has ended",
+} as const;
+/** The words for rules that need checking: the licence ended only when it ended for every one of them. */
+export const checkingWords = (rules: readonly { licenceEnded: boolean }[]) =>
+  rules.length > 0 && rules.every((r) => r.licenceEnded) ? CHECKING_WORDS.licence_ended : CHECKING_WORDS.source_changed;

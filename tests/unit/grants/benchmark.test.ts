@@ -5,7 +5,10 @@ import { describe, expect, it } from "vitest";
 import { mapDetail, mapSearchHit } from "@/lib/grants/connectors/grants-gov-legacy";
 import type { NormalizedOpportunity } from "@/lib/grants/connectors/normalized";
 import { mapListing } from "@/lib/grants/connectors/sam-listings";
-import { checkEligibility, type EligibilityResult, type Judgement, NV_REASONS, type NvReason, type Requirement, type ReviewSummary } from "@/lib/grants/eligibility";
+import { findingCauses } from "@/lib/grants/check-service";
+import {
+  checkEligibility, type EligibilityInput, type EligibilityResult, type Judgement, NV_REASONS, type NvReason, type Requirement, type ReviewSummary,
+} from "@/lib/grants/eligibility";
 import type { FactKey, FactRow } from "@/lib/grants/facts";
 import { buildProfile } from "@/lib/grants/profile";
 import { grantStatus, type StatusInput } from "@/lib/grants/status";
@@ -57,7 +60,7 @@ function sourceRules(o: NormalizedOpportunity): Omit<Requirement, "id">[] {
   ];
 }
 
-function run(c: Case): EligibilityResult {
+function inputOf(c: Case): EligibilityInput {
   const live = { data_origin: "live", last_verified_at: "2026-11-14T20:00:00Z", review_state: null, recheck_due: null } as const;
   let status: StatusInput;
   let record: { official_url: string; eligibility_text: string | null; applicant_codes: string[] };
@@ -92,8 +95,9 @@ function run(c: Case): EligibilityResult {
       confirmedBy: j.confirmed ? "owner@example.com" : null, confirmNote: j.confirmed ? "Checked against the official page (synthetic)" : null,
     }];
   }));
-  return checkEligibility({ requirements, profile, status: grantStatus(status, NOW), review: c.review, record, today: TODAY, judgements });
+  return { requirements, profile, status: grantStatus(status, NOW), review: c.review, record, today: TODAY, judgements };
 }
+const run = (c: Case): EligibilityResult => checkEligibility(inputOf(c));
 
 describe("eligibility benchmark v1", () => {
   it("covers every reason, every hard rule kind and at least 20 cases", () => {
@@ -119,5 +123,21 @@ describe("eligibility benchmark v1", () => {
     });
     console.log([`benchmark v1: ${agree}/${rows.length} cases agree (${pct(agree, rows.length)})`, ...lines].join("\n"));
     for (const { c, got } of rows) expect({ id: c.id, decision: got.decision, reasons: [...got.reasons].sort() }).toEqual({ id: c.id, ...c.expected, reasons: [...c.expected.reasons].sort() });
+  });
+
+  // Task 42d (ruling T42b-a): the cause runCheck stores with each finding (findingCauses) is the engine's own: every unknown finding has one,
+  // a decided one none, and a NEEDS VERIFICATION check's hard findings give exactly its reasons (but rule_pending and facts_to_confirm, which a
+  // pending rule or a rule not met on an unconfirmed fact add with no unknown finding)
+  it("gives each unknown finding the engine's own cause, which add up to the reasons", () => {
+    for (const c of cases) {
+      const input = inputOf(c);
+      const got = checkEligibility(input);
+      const causes = findingCauses(input, got.findings);
+      expect(causes.map((x) => x === null), c.id).toEqual(got.findings.map((f) => f.outcome !== "unknown"));
+      if (got.decision !== "needs_verification") continue;
+      const hard = new Set(got.findings.flatMap((f, n) => (f.severity === "hard" && causes[n] ? [causes[n]] : [])));
+      expect([...hard].filter((r) => !got.reasons.includes(r)), c.id).toEqual([]);
+      expect(got.reasons.filter((r) => !hard.has(r) && r !== "rule_pending" && r !== "facts_to_confirm"), c.id).toEqual([]);
+    }
   });
 });

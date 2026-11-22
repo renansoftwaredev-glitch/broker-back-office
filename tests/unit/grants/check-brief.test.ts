@@ -287,6 +287,33 @@ describe("checkBrief: missing evidence (§6.4 row 5)", () => {
     expect(inWords("Annual revenue")).toBe("kept"); // on file but not confirmed
     expect(inWords("The amount wanted, in writing from the board")).toBe("kept");
   });
+  // Task 42d (eval gap 6, ruling T42c-a): a cited rule or statement whose need code stored (needs_fact_key, needs_doc_kind: the fact an
+  // eligibility rule's kind reads, a submission rule's attachment kind) creates that need only. A claim naming another fact key or document
+  // kind is dropped; an untyped cause, and a need named in words, are not compared (the model bar at L1 measures them)
+  it("drops one naming another need than a cited typed rule or statement creates, and keeps an untyped cause or a need in words", () => {
+    const base = ctx();
+    const typed: BriefContext = {
+      ...base,
+      requirements: new Map([...base.requirements, [22, { text: "Needs at most 50 employees.", needsFactKey: "employees", needsDocKind: null }],
+        [23, { text: "Needs: registered in SAM.gov.", needsFactKey: "registrations", needsDocKind: null }]]),
+      profileItems: new Map([...base.profileItems, [34, { claim_type: "official_requirement", text: "Attach a letter of support from the county.", quote: null, needsFactKey: null, needsDocKind: "support_letter" }]]),
+      usableKeys: new Set(["desired_amount"]),
+    };
+    const asking = (refs: ProposedClaim["refs"], need: Partial<ProposedClaim>) =>
+      verdict(missing({ text: "Ask the customer for it.", refs, needed_fact_key: null, ...need }), typed);
+    expect(asking([ref("requirement", 22)], { needed_fact_key: "employees" })).toBe("kept");
+    expect(asking([ref("requirement", 22)], { needed_fact_key: "founded_on" })).toBe("cause_need_differs");
+    expect(asking([ref("requirement", 22)], { needed_doc_kind: "support_letter" })).toBe("cause_need_differs");
+    expect(asking([ref("profile_item", 34)], { needed_doc_kind: "support_letter" })).toBe("kept");
+    expect(asking([ref("profile_item", 34)], { needed_doc_kind: "project_budget" })).toBe("cause_need_differs");
+    // a registration document is evidence the registrations fact shows (SHOWN_BY_FACT), so it is that rule's need
+    expect(asking([ref("requirement", 23)], { needed_doc_kind: "registration" })).toBe("kept");
+    // any cited typed cause of another need drops it, beside one of its own
+    expect(asking([ref("profile_item", 34), ref("requirement", 22)], { needed_doc_kind: "support_letter" })).toBe("cause_need_differs");
+    // not compared: an untyped rule, and a need in words
+    expect(asking([ref("requirement", 20)], { needed_doc_kind: "support_letter" })).toBe("kept");
+    expect(asking([ref("requirement", 22)], { needed_other: "A letter from the county" })).toBe("kept");
+  });
   it("names exactly one thing, from the closed lists the tables check (carry 7)", () => {
     expect(verdict(missing({ needed_doc_kind: "project_budget" }))).toBe("missing_names_one");
     expect(verdict(missing({ needed_fact_key: null }))).toBe("missing_names_one");

@@ -26,18 +26,24 @@ type HeldDocument = { kind: string; text_status: string; valid_until: string | n
 export const documentInHand = (documents: readonly HeldDocument[], kind: string, today: string) =>
   documents.some((d) => d.kind === kind && d.stored && (d.kind === "reviewer_feedback" || d.text_status === "read") && (d.valid_until === null || d.valid_until >= today));
 
+/** Task 42c (eval gap 7; E9's need rule, "a registration or a document"): a document kind a confirmed fact also shows. The one table: checkBrief,
+ *  openGapIds (Task 42d, ruling T42c-b) and, in SQL, private.grant_evidence_held and private.grant_need_differs read it (twin-cases.json
+ *  `shown_by_fact` pins the copy). Any other kind is in hand only as the document itself. */
+export const SHOWN_BY_FACT: Readonly<Record<string, string>> = { registration: "registrations" };
+
 /**
  * The brief's missing items still open, by claim id: the client's items only (forClient), neither accepted by the client with a note
  * (`accepted` holds the step keys of this build's client confirmations, evidence:<claim id>) nor fixed: its key known (`knownKeys`, the keys of
- * knownFacts: ruling T42b-b, T31-a), or a document of its kind in hand (documentInHand; `stored` is its vault row's status). A missing item named
- * in words only is fixed by its acceptance alone.
+ * knownFacts: ruling T42b-b, T31-a), or a document of its kind in hand (documentInHand; `stored` is its vault row's status) or, for a kind a fact
+ * shows (SHOWN_BY_FACT, Task 42d), that fact's key known. A missing item named in words only is fixed by its acceptance alone.
  */
 export function openGapIds(
   gaps: readonly { id: number; neededFactKey: string | null; neededDocKind: string | null; needs: string }[],
   o: { knownKeys: ReadonlySet<string>; documents: readonly HeldDocument[]; accepted: ReadonlySet<string>; today: string },
 ): number[] {
+  const shownBy = (kind: string) => Object.hasOwn(SHOWN_BY_FACT, kind) && o.knownKeys.has(SHOWN_BY_FACT[kind]!);
   const fixed = (g: (typeof gaps)[number]) => g.neededFactKey !== null ? o.knownKeys.has(g.neededFactKey)
-    : g.neededDocKind !== null && documentInHand(o.documents, g.neededDocKind, o.today);
+    : g.neededDocKind !== null && (documentInHand(o.documents, g.neededDocKind, o.today) || shownBy(g.neededDocKind));
   return gaps.filter((g) => forClient(g) && !o.accepted.has(`evidence:${g.id}`) && !fixed(g)).map((g) => g.id);
 }
 

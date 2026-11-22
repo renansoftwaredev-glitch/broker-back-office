@@ -4,8 +4,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
+import { NV_REASONS } from "@/lib/grants/eligibility";
 import { FACT_CATALOGUE } from "@/lib/grants/facts";
 import { bannedWords, BRIEF_SECTIONS, CLAIM_TYPES, REF_KINDS } from "@/lib/grants/research/claims";
+import { SHOWN_BY_FACT } from "@/lib/grants/strategy-state";
 
 const sql = readFileSync("supabase/migrations/20261115002900_grants_briefs.sql", "utf8");
 // fix round 1 (ruling T29-a (a)): needed_fact_key's list is re-made here, with every fact key
@@ -25,6 +27,18 @@ describe("the brief tables' closed lists equal the TypeScript ones", () => {
     // grant_documents.kind, grant_retention_policies.applies_kind and grant_brief_claims.needed_doc_kind
     expect(listsAfter("GRANT_DOC_KINDS", consents)).toEqual([[...GRANT_DOC_KINDS], [...GRANT_DOC_KINDS], [...GRANT_DOC_KINDS]]);
     expect(listsAfter("FACT_CATALOGUE", fix)).toEqual([Object.keys(FACT_CATALOGUE)]);
+  });
+
+  // Task 42d: a finding's cause (NV_REASONS), the needs stored on rules and statements, and the two literal tables the SQL twins carry
+  const five = readFileSync("supabase/migrations/20261115004230_grants_gate_fix_five.sql", "utf8");
+  const jsonAfter = (name: string) => [...five.matchAll(new RegExp(`-- ${name} \\([a-z-]+\\.ts\\)\\n[^']*'(\\{.*?\\})'::jsonb`, "g"))]
+    .map((m) => JSON.parse((m[1] ?? "").replaceAll("''", "'")) as unknown);
+  it("the cause, the stored needs, SHOWN_BY_FACT and the fact names (20261115004230)", () => {
+    expect(listsAfter("NV_REASONS", five)).toEqual([[...NV_REASONS]]);
+    expect(listsAfter("FACT_CATALOGUE", five)).toEqual([Object.keys(FACT_CATALOGUE), Object.keys(FACT_CATALOGUE)]);
+    expect(listsAfter("GRANT_DOC_KINDS", five)).toEqual([[...GRANT_DOC_KINDS], [...GRANT_DOC_KINDS]]);
+    expect(jsonAfter("SHOWN_BY_FACT")).toEqual([SHOWN_BY_FACT, SHOWN_BY_FACT]);
+    expect(jsonAfter("FACT_LABELS")).toEqual([Object.fromEntries(Object.entries(FACT_CATALOGUE).map(([key, spec]) => [spec.label.toLowerCase(), key]))]);
   });
 });
 

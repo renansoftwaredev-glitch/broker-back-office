@@ -1,14 +1,12 @@
 import { Collapsible } from "@/components/collapsible";
 import { dayIn } from "@/lib/format";
 import type { AiRuleView } from "@/lib/grants/data";
-import { type AiUseRule, RULE_WORDS, SCOPE_WORDS, scopeOf } from "@/lib/grants/research/ai-rule";
+import { type AiUseRule, CHECKING_WORDS, RULE_WORDS, SCOPE_WORDS, scopeOf } from "@/lib/grants/research/ai-rule";
 import { AiRuleForm, ApproveRule, type RuleDocument, type RuleTarget } from "./ai-rule-form";
 import { SourceLink } from "./source-line";
 import { TermTip } from "./term-tip";
 
 export const NOT_RECORDED = "We have not recorded this funder's rule on AI-written text. Find it in the funder's documents and record it.";
-/** Task 37 (carry 3): a rule that opens drafting whose source changed, or whose licence term ended, is never shown as in force. */
-export const NEEDS_CHECKING = "Needs checking: its source document changed";
 const host = (url: string) => (URL.canParse(url) ? new URL(url).hostname : url);
 const tone = (rule: AiUseRule | "not_stated") => (rule === "not_stated" ? "warning" : scopeOf(rule) === "full_drafting" ? "success" : "neutral");
 
@@ -25,6 +23,8 @@ type ListProps = {
   replace?: { target: RuleTarget; documents: readonly RuleDocument[] };
 };
 
+// Task 37 (carry 3): a rule that opens drafting whose source changed, or whose licence term ended, is never shown as in force; Task 42d
+// (ruling T42c-c): one whose licence ended says so (CHECKING_WORDS), as the owners' notice does.
 // Rules as a list: each with its words, whose rule it is, the funder's sentence (confirmed by its recorder when the document's text is not
 // stored), the funder's own disclosure words, its official page and dates; Approve for a waiting rule, Replace this rule for one in force,
 // each only for those who may (the database checks again).
@@ -39,7 +39,7 @@ export function AiRuleList({ rules, title, clientId, timeZone, may, replace }: L
           <li key={r.id} className="flex min-w-0 flex-col gap-1.5 border-b py-3 first:pt-0 last:border-b-0 last:pb-0">
             <div className="flex flex-wrap items-center gap-2">
               {r.approvedAt && r.needsChecking
-                ? <span className="text-sm font-medium text-warning">Recorded as {RULE_WORDS[r.rule].label}. {NEEDS_CHECKING}</span>
+                ? <span className="text-sm font-medium text-warning">Recorded as {RULE_WORDS[r.rule].label}. {CHECKING_WORDS[r.licenceEnded ? "licence_ended" : "source_changed"]}</span>
                 : <RuleChip rule={r.rule} />}
               <span className="text-sm text-muted-foreground">
                 {r.level === "funder" ? `${r.funder ?? "The funder"}'s rule, for all its grants` : "Recorded by your agency for this grant"}
@@ -83,7 +83,7 @@ export function AiRuleList({ rules, title, clientId, timeZone, may, replace }: L
 export function AiRulePanel({ clientId, opportunityId, rules, documents, admin, operator, timeZone, suggestion = null }: {
   clientId: number;
   opportunityId: number;
-  rules: { inForce: AiRuleView[]; waiting: AiRuleView[]; effective: AiUseRule | "not_stated"; stale: boolean };
+  rules: { inForce: AiRuleView[]; waiting: AiRuleView[]; effective: AiUseRule | "not_stated"; stale: boolean; checking: string };
   documents: readonly RuleDocument[];
   admin: boolean;
   operator: boolean;
@@ -99,7 +99,7 @@ export function AiRulePanel({ clientId, opportunityId, rules, documents, admin, 
       {rules.effective === "not_stated" ? (
         <p className="text-sm font-medium">{NOT_RECORDED}</p>
       ) : rules.stale ? (
-        <p className="text-sm font-medium text-warning">Recorded as {RULE_WORDS[rules.effective].label}. {NEEDS_CHECKING}. Check the funder&apos;s document, then record the rule again.</p>
+        <p className="text-sm font-medium text-warning">Recorded as {RULE_WORDS[rules.effective].label}. {rules.checking}. Check the funder&apos;s document, then record the rule again.</p>
       ) : (
         <p className="flex flex-wrap items-center gap-2 text-sm font-medium">In force for this grant: <RuleChip rule={rules.effective} /></p>
       )}

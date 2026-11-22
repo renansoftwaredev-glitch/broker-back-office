@@ -5,7 +5,8 @@
 //    agency sees it (grant_profile_visible_items, so a removed statement is never read); the customer's usable facts (at most
 //    BRIEF_FACTS_MAX, the ones the findings used first), unconfirmed ones apart, and those whose document was disposed of; the comparable
 //    award records and the patterns over every linked one; and what the professional points, the risks and the cap read. Task 42c: the
-//    facts follow knownFacts (briefFacts, ruling T42b-c), the document kinds in hand, and the numbers the patterns were computed from.
+//    facts follow knownFacts (briefFacts, ruling T42b-c), the document kinds in hand, and the numbers the patterns were computed from. Task
+//    42d: each finding's cause, the need stored on each rule and statement, and a known key's newest fact only.
 //  * briefInputsHash: the brief's own cache key within its application (spec §6.6). It holds every fact read with its state, so an edit, a
 //    confirmation or a disposal is a new key.
 //  * codeClaims: sections 1, 3, 4, 7, 10 and 11 written from rows (spec §10.2 step 2). They never pass through checkBrief (ruling T34-a):
@@ -20,6 +21,7 @@ import { AI_MODELS } from "@/lib/ai/step";
 import { allRows, one } from "@/lib/data/load";
 import { localDate } from "@/lib/time";
 import { CONFIDENCE_REASONS, type ConfidenceLevel, recipientClassOf } from "../assess";
+import type { NvReason } from "../eligibility";
 import { type ComparableCandidate, selectComparables } from "../awards/comparables";
 import type { RecipientClass } from "../awards/normalized";
 import { type ComputedPattern, formatDollars, PATTERN_MIN_AWARDS, type PatternNumbers, patternNumbers, patternsOf } from "../awards/patterns";
@@ -34,7 +36,7 @@ import { isStale, licenceAllows } from "../knowledge/licence";
 import { documentInHand } from "../strategy-state";
 import { type AiUseRule, RULE_WORDS } from "./ai-rule";
 import { type BriefKey, cacheKey } from "./cache-key";
-import { type BriefContext, checkBrief, type ProposedClaim, recommendationCap } from "./check-brief";
+import { type BriefContext, checkBrief, type ProposedClaim, recommendationCap, type StoredNeed } from "./check-brief";
 import { bannedWords, BRIEF_SECTIONS, type briefAnswerSchema, type BriefSectionKey, type ClaimType, type ProfilePart, type RefKind } from "./claims";
 import { type NeedsContext, needsFor, professionalPoints } from "./needs";
 import { BRIEF_CALLS, BRIEF_MAX_CLAIMS_PER_SECTION, EFFORT, factText, PROMPT_VERSION, SCHEMA_VERSION } from "./prompts/brief";
@@ -48,10 +50,12 @@ export type BriefInputs = {
   /** the grant's current research when the agency approved it; 0 and "" when it did not, so the key changes */
   profileId: number; profileInputsHash: string; opportunityHash: string; checkId: number;
   decision: "eligible" | "needs_verification";
-  /** each with the words the engine wrote for what is missing (its fact key's label, for a fact not on file) */
-  findings: (FindingView & { missing: string | null })[];
-  requirements: RequirementView[];
-  items: ProfileItemView[];
+  /** each with the words the engine wrote for what is missing (its fact key's label, for a fact not on file), and (Task 42d) the engine's
+   * cause of an unknown one (null: decided, or saved before the cause was stored) */
+  findings: (FindingView & { missing: string | null; cause?: NvReason | null })[];
+  /** Task 42d (eval gap 6): each rule and statement with the need code stored on it (StoredNeed) */
+  requirements: (RequirementView & StoredNeed)[];
+  items: (ProfileItemView & StoredNeed)[];
   facts: FactRecord[]; unconfirmed: FactRecord[]; evidenceGone: FactRecord[];
   comparables: { award_id: number; rule: string }[];
   patterns: ComputedPattern[];
@@ -88,7 +92,7 @@ export type CallResult = {
   recommendation: "proceed" | "investigate" | "decline" | null;
 };
 /** A call as stored on the building brief: its kept claims and what the save needs beyond them. */
-export type DraftRead = Omit<CallResult, "kept" | "reasons"> & { claims: ProposedClaim[] };
+export type DraftRead = Omit<CallResult, "kept" | "reasons"> & { claims: ProposedClaim[]; held: number };
 /** Gate 3C I-1: code marks its missing-evidence claims that are the agency's own work (needs agency), never one the client is asked for. */
 export type CodeClaim = ProposedClaim & { needs?: "agency" };
 export type BriefSave = {
@@ -97,6 +101,9 @@ export type BriefSave = {
   dropped: number;
   recommendation_proposed: "proceed" | "investigate" | "decline" | null;
   recommendation_cap: "proceed" | "investigate" | "decline";
+  /** Task 42d (Minor 5): the numbers the patterns were computed from, which grant_brief_save holds them to; it marks the brief stale when the
+   * grant's linked records changed since */
+  award_numbers: PatternNumbers | null;
   facts_used: { id: number; state: string; confirmed_at: string | null; evidence_gone: boolean }[];
   awards_used: { award_id: number; rule: string }[];
   missing_keys: string[];
@@ -154,10 +161,10 @@ export async function gatherBriefInputs(admin: Admin, applicationId: number): Pr
   const versionIds = research?.source_version_ids ?? [];
 
   const [findingRows, factRows, ruleRows, itemRows, versions, sectionRows, links, numbers, scope, assessment, funderId, documents] = await Promise.all([
-    admin.from("grant_eligibility_findings").select("id, requirement_id, kind, outcome, fact_id, explanation, missing").eq("check_id", check.id).order("id")
+    admin.from("grant_eligibility_findings").select("id, requirement_id, kind, outcome, fact_id, explanation, missing, cause").eq("check_id", check.id).order("id")
       .then((r) => got(r, "read the check's findings")),
     allRows((from, to) => admin.from("grant_facts").select(FACT_COLUMNS).eq("workspace_id", app.workspace_id).order("id").range(from, to), "load the grant facts"),
-    admin.from("grant_requirements").select("id, kind, rule, requirement_text, severity, origin, approved_hash, profile_item_id").eq("opportunity_id", grant.id)
+    admin.from("grant_requirements").select("id, kind, rule, requirement_text, severity, origin, approved_hash, profile_item_id, needs_fact_key, needs_doc_kind").eq("opportunity_id", grant.id)
       .eq("review_state", "approved").or(`owner_agency_id.is.null,owner_agency_id.eq.${agency}`).order("id").then((r) => got(r, "read the grant's rules")),
     research ? allRows((from, to) => admin.rpc("grant_profile_visible_items", { p_profile_id: research.id, p_agency_id: agency }).range(from, to), "load the research's statements") : [],
     versionIds.length === 0 ? [] : admin.from("grant_knowledge_versions")
@@ -205,19 +212,19 @@ export async function gatherBriefInputs(admin: Admin, applicationId: number): Pr
     if (!s || !version || !doc || quote === null) return null;
     return { sectionId: s.id, quote, page: page ?? s.page_from, title: doc.title, url: version.final_url ?? doc.source_url, retrievedAt: version.retrieved_at, licenceStatus: doc.licence_status };
   };
-  const items: ProfileItemView[] = itemRows.map((i) => ({
+  const items: BriefInputs["items"] = itemRows.map((i) => ({
     id: i.id, part: i.part as ProfilePart, claim_type: i.claim_type as ClaimType, text: i.text, value: i.value ?? null, citation: citationOf(i.section_id, i.quote, i.page),
-    awardIds: i.award_ids, buildsOn: i.builds_on,
+    awardIds: i.award_ids, buildsOn: i.builds_on, needsFactKey: i.needs_fact_key, needsDocKind: i.needs_doc_kind,
   }));
   // ruling T29-a (c): a rule counts only when approved for the grant as it is now
   const rules = ruleRows.filter((r) => r.origin === "source_field" || r.approved_hash === grant.content_hash);
-  const requirements: RequirementView[] = rules.map((r) => ({
+  const requirements: BriefInputs["requirements"] = rules.map((r) => ({
     id: r.id, kind: r.kind, rule: r.rule, text: r.requirement_text, severity: r.severity as RequirementView["severity"],
-    citation: items.find((i) => i.id === r.profile_item_id)?.citation ?? null, claim_type: "official_requirement",
+    citation: items.find((i) => i.id === r.profile_item_id)?.citation ?? null, claim_type: "official_requirement", needsFactKey: r.needs_fact_key, needsDocKind: r.needs_doc_kind,
   }));
   const findings = findingRows.map((f) => ({
     id: f.id, requirementId: f.requirement_id, kind: f.kind, outcome: f.outcome as FindingView["outcome"], text: f.explanation, factId: f.fact_id,
-    claim_type: "verified_fact" as const, missing: f.missing,
+    claim_type: "verified_fact" as const, missing: f.missing, cause: f.cause as NvReason | null,
   }));
 
   // the sections the claims may quote, each with its item's licence as grant_claim_valid reads it (fix round 1 of Task 34, I-3)
@@ -295,7 +302,9 @@ export async function gatherBriefInputs(admin: Admin, applicationId: number): Pr
  * The facts a brief reads: usable ones (the findings' first, then by the catalogue's order), unconfirmed ones apart, then those with no
  * evidence left, BRIEF_FACTS_MAX in all. `used` holds the facts the check's findings used. Task 42c (ruling T42b-c; T42b-b, T31-a): a usable
  * fact counts only while its key is known (knownFacts), so when a key's newest confirmed fact lost its document the older value it displaced
- * never comes back; codeClaims then asks for the key, and briefContext's usableKeys (fact_already_usable) no longer holds it. Pure.
+ * never comes back; codeClaims then asks for the key, and briefContext's usableKeys (fact_already_usable) no longer holds it. Task 42d
+ * (task-42c-review.md Minor 8, ruling T42b-b): and only the key's newest fact (the one knownFacts keeps), so an older value of a known key is
+ * never stated as a verified fact either; grant_claim_valid holds a cited fact to the same rule (private.grant_known_fact_ids). Pure.
  */
 export function briefFacts(rows: readonly FactRecord[], used: ReadonlySet<number>, today: string): Pick<BriefInputs, "facts" | "unconfirmed" | "evidenceGone"> {
   const replaced = new Set(rows.map((f) => f.supersedes_id));
@@ -306,7 +315,7 @@ export function briefFacts(rows: readonly FactRecord[], used: ReadonlySet<number
   const rank = (f: FactRecord) => (used.has(f.id) ? 0 : 1) * (order.length + 1) + (f.field_key === null ? order.length : order.indexOf(f.field_key));
   // T23-e: a staff judgement (no key) counts only when a finding used it
   const relevant = (list: FactRecord[]) => list.filter((f) => f.field_key !== null || used.has(f.id)).sort((a, b) => rank(a) - rank(b) || a.id - b.id);
-  const facts = relevant(usable.filter((f) => f.field_key === null || known.has(f.field_key as FactKey))).slice(0, BRIEF_FACTS_MAX);
+  const facts = relevant(usable.filter((f) => f.field_key === null || known.get(f.field_key as FactKey)?.factId === f.id)).slice(0, BRIEF_FACTS_MAX);
   const unconfirmed = relevant(pending).slice(0, BRIEF_FACTS_MAX - facts.length);
   return { facts, unconfirmed, evidenceGone: relevant(gone).slice(0, BRIEF_FACTS_MAX - facts.length - unconfirmed.length) };
 }
@@ -338,6 +347,21 @@ const CHECK = "A person's check of this rule";
 // findings only the agency acts on: the check's own notes on the grant (its rules not reviewed, its documents not read, its record not
 // verified: decide.ts) and a rule of kind other, which staff judge by hand (comparators.ts other: "it stays agency work")
 const AGENCY_KINDS = new Set(["review", "eligibility_text", "source", "other"]);
+/**
+ * Task 42d (rulings T42b-a, T42c-d): who acts on an unknown finding, by the engine's cause (NvReason, stored on grant_eligibility_findings):
+ * the rule or the grant's record missing or unclear is the agency's research work, fixed on the application's page; the customer's fact
+ * missing or not confirmed is the client's. Its kind (AGENCY_KINDS) and "nothing named" still mark it too, and a finding saved before the
+ * cause was stored reads by those alone.
+ */
+export const CAUSE_OWNER: Readonly<Record<NvReason, "agency" | "client">> = {
+  not_reviewed: "agency", // the requirement review is not approved for this version
+  missing_documents: "agency", // official documents the review could not get
+  text_unresolved: "agency", // the funder's words not turned into rules: "Who may apply is not recorded", "The program's size standard"
+  source_stale: "agency", // the grant's record not verified
+  rule_pending: "agency", // a rule awaiting approval
+  missing_facts: "client", // a fact not on file, or not as the rule needs it
+  facts_to_confirm: "client", // a fact on file but not confirmed
+};
 // Fix round 1 (ruling T35-a, I-1): grant_brief_save holds every claim's words to the ban and the sensitive-text guard, code's too, so words
 // copied from a row (a rule, a statement, a recipient's name, a document's title) that trip either are replaced by fixed words pointing at
 // the source the claim cites. The refs stay, the ban stays whole, and the official words still show when the source opens in place.
@@ -401,8 +425,9 @@ export function codeClaims(i: BriefInputs): CodeClaim[] {
     const key = i.unconfirmed.find((u) => u.id === f.factId)?.field_key ?? keyOfLabel(f.missing);
     const keyed = key !== null && !usableKeys.has(key);
     const need = keyed ? needed(key, "") : { needed_other: f.missing ? say(f.missing, CHECK, NEEDED_OTHER_MAX) : CHECK };
-    // Gate 3C I-1: a rule with nothing named for the client to give (a person's check of it) is the agency's work, as AGENCY_KINDS are
-    const agency = AGENCY_KINDS.has(f.kind) || (!keyed && !f.missing);
+    // Gate 3C I-1: a rule with nothing named for the client to give (a person's check of it) is the agency's work, as AGENCY_KINDS are;
+    // Task 42d: and so is one whose cause is the rule's or the record's (CAUSE_OWNER)
+    const agency = AGENCY_KINDS.has(f.kind) || (!keyed && !f.missing) || (f.cause != null && CAUSE_OWNER[f.cause] === "agency");
     out.push(codeClaim(`code.missing.finding.f${f.id}`, "missing_evidence", "missing_evidence", findingWords(f, `To decide this rule: ${f.text}`), [["finding", f.id]],
       { ...need, ...(agency ? AGENCY : {}) }));
   }
@@ -492,8 +517,10 @@ export function briefContext(i: BriefInputs, earlier: readonly ProposedClaim[]):
     usableKeys: keys(i.facts),
     heldDocKinds: new Set(i.heldDocKinds),
     findings: new Map(i.findings.map((f) => [f.id, { text: f.text, outcome: f.outcome }])),
-    requirements: new Map(i.requirements.map((r) => [r.id, { text: r.text }])),
-    profileItems: new Map(i.items.map((item) => [item.id, { claim_type: item.claim_type, text: item.text, quote: item.citation?.quote ?? null }])),
+    requirements: new Map(i.requirements.map((r) => [r.id, { text: r.text, needsFactKey: r.needsFactKey ?? null, needsDocKind: r.needsDocKind ?? null }])),
+    profileItems: new Map(i.items.map((item) => [item.id, {
+      claim_type: item.claim_type, text: item.text, quote: item.citation?.quote ?? null, needsFactKey: item.needsFactKey ?? null, needsDocKind: item.needsDocKind ?? null,
+    }])),
     awards: new Map(i.awards.map((a) => [a.id, { text: a.text }])),
     awardNumbers: i.awardNumbers,
     sections: new Map(i.sections.map((s) => [s.id, { text: s.text, char_start: s.char_start, pageStarts: s.pageStarts, maxQuoteWords: s.maxQuoteWords, quoteAllowed: s.quoteAllowed }])),
@@ -533,16 +560,19 @@ export function checkCall(call: 0 | 1 | 2 | 3, answer: BriefAnswer, i: BriefInpu
 }
 
 // A draft is the call's kept claims and, last, one entry with what the save needs from the call beyond them. grant_brief_draft_put takes a list.
-type DraftMeta = { meta: true; proposed: BriefSectionKey[]; recommendation: CallResult["recommendation"] };
+// held (Task 42d, Minor 3): how many of its drops asked for evidence already in hand, which the cap leaves out
+type DraftMeta = { meta: true; proposed: BriefSectionKey[]; recommendation: CallResult["recommendation"]; held: number };
+const HELD_REASONS = ["fact_already_usable", "document_already_held"] as const;
 export const toDraft = (r: CallResult): { claims: (ProposedClaim | DraftMeta)[]; dropped: number } => ({
-  claims: [...r.kept, { meta: true, proposed: r.proposed, recommendation: r.recommendation }], dropped: r.dropped,
+  claims: [...r.kept, { meta: true, proposed: r.proposed, recommendation: r.recommendation, held: HELD_REASONS.reduce((n, k) => n + (r.reasons[k] ?? 0), 0) }],
+  dropped: r.dropped,
 });
 const isMeta = (e: unknown): e is DraftMeta => typeof e === "object" && e !== null && (e as { meta?: unknown }).meta === true;
 /** A stored draft, or none (no claims) for a call not stored. */
 export function readDraft(claims: unknown, dropped: number): DraftRead {
   const list: unknown[] = Array.isArray(claims) ? claims : [];
   const meta = list.find(isMeta);
-  return { claims: list.filter((e) => !isMeta(e)) as ProposedClaim[], dropped, proposed: meta?.proposed ?? [], recommendation: meta?.recommendation ?? null };
+  return { claims: list.filter((e) => !isMeta(e)) as ProposedClaim[], dropped, held: meta?.held ?? 0, proposed: meta?.proposed ?? [], recommendation: meta?.recommendation ?? null };
 }
 
 // ---------------------------------------------------------------- the save
@@ -563,6 +593,8 @@ export function assembleBrief(i: BriefInputs, drafts: readonly DraftRead[]): Bri
   const present = new Set(claims.map((c) => c.section));
   const proposed = new Set(drafts.flatMap((d) => d.proposed));
   const dropped = drafts.reduce((n, d) => n + d.dropped, 0) + orphans;
+  // Task 42d (Minor 3): a request for evidence already in hand is dropped but never counts toward the cap, as a claim or as a drop
+  const counted = dropped - drafts.reduce((n, d) => n + d.held, 0);
   const modelKept = claims.filter((c) => c.origin === "model").length;
   return {
     // unclear items are never stored as statements; only code marks its own work (Gate 3C I-1), and grant_brief_claims checks it
@@ -572,8 +604,9 @@ export function assembleBrief(i: BriefInputs, drafts: readonly DraftRead[]): Bri
     // a proposal stands only with a claim of its section left to say why (fix round 1, concern 5); code writes none there
     recommendation_proposed: present.has("recommendation") ? (drafts[3]?.recommendation ?? null) : null,
     recommendation_cap: recommendationCap({
-      decision: i.decision, closed: i.risks.closed, confidence: i.risks.confidence ?? "insufficient", modelClaims: modelKept + dropped, dropped, testData: i.testData,
+      decision: i.decision, closed: i.risks.closed, confidence: i.risks.confidence ?? "insufficient", modelClaims: modelKept + counted, dropped: counted, testData: i.testData,
     }),
+    award_numbers: i.awardNumbers,
     facts_used: factsRead(i).map((f) => ({ id: f.id, state: f.state, confirmed_at: f.confirmed_at, evidence_gone: evidenceGone(f) })),
     awards_used: i.comparables,
     missing_keys: [...new Set(claims.flatMap((c) => (c.needed_fact_key === null ? [] : [c.needed_fact_key])))].sort(),

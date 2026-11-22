@@ -237,7 +237,9 @@ insert into grant_requirements (opportunity_id, owner_agency_id, kind, requireme
                (pg_temp.agency('agency-a'), 'A rule approved for an older version', 'Section 3', 'staff', 'approved', null, 'h-before'),
                (pg_temp.agency('agency-b'), 'Agency B''s rule', 'Section 3', 'staff', 'approved', null, 'h-b-pub')) v (owner, t, sec, origin, state, derived, approved);
 
--- W1's facts: usable, unconfirmed, evidence gone (its document disposed of), past its last day, rejected, and one an edit replaced; and one of W2
+-- W1's facts: usable, unconfirmed, evidence gone (its document disposed of), past its last day, rejected, and one an edit replaced; and one of W2.
+-- Task 42d (Minor 8, ruling T42b-b): the gone fact is the older of the two confirmed state facts, so the usable one is its key's newest, the one
+-- fact of the key a verified fact may cite (a newer fact that lost its document would leave the key unknown)
 insert into vault_documents (client_id, company_id, class, file_name, mime, size_bytes, status, source, storage_path)
   select w.client_id, w.company_id, 'grant_evidence', 'filing-1.pdf', 'application/pdf', 10, 'stored', 'staff', w.client_id || '/' || gen_random_uuid()
   from grant_workspaces w where w.id = pg_temp.ws('K1');
@@ -248,12 +250,13 @@ select set_config('app.grant_disposing', 'on', true);
 update vault_documents set status = 'disposed', disposed_at = now() where file_name = 'filing-1.pdf';
 select set_config('app.grant_disposing', '', true);
 insert into grant_facts (client_id, workspace_id, field_key, claim, value, source, document_id, location, quote, state, confirmed_by, confirmed_at,
-                         confirm_note, rejected_by, rejected_at, valid_until)
+                         confirm_note, rejected_by, rejected_at, valid_until, created_at)
   select w.client_id, w.id, 'state', v.claim, '"TX"', v.src, case when v.src = 'document' then (select id from vault_documents where file_name = 'filing-1.pdf') end,
          case when v.src = 'document' then 'page 1' end, case when v.src = 'document' then '[document disposed]' end, v.state,
          case when v.state <> 'unconfirmed' then '55555555-5555-5555-5555-555555555555'::uuid end, case when v.state <> 'unconfirmed' then now() end,
          case when v.state <> 'unconfirmed' then 'Seen on the filing' end,
-         case when v.state = 'rejected' then '55555555-5555-5555-5555-555555555555'::uuid end, case when v.state = 'rejected' then now() end, v.until
+         case when v.state = 'rejected' then '55555555-5555-5555-5555-555555555555'::uuid end, case when v.state = 'rejected' then now() end, v.until,
+         now() - case when v.claim = 'Gone fact' then interval '1 day' else interval '0' end
   from (values ('K1', 'Usable fact', 'staff_entry', 'confirmed', null::date), ('K1', 'Unconfirmed fact', 'staff_entry', 'unconfirmed', null),
                ('K1', 'Gone fact', 'document', 'confirmed', null), ('K1', 'Lapsed fact', 'staff_entry', 'confirmed', '2020-01-01'),
                ('K1', 'Rejected fact', 'staff_entry', 'rejected', null), ('K1', 'Replaced fact', 'staff_entry', 'confirmed', null),

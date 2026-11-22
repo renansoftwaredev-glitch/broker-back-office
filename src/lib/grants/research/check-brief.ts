@@ -6,9 +6,10 @@
 import { STATES } from "@/lib/funding/rules";
 import type { Assessment } from "@/lib/grants/assess";
 import { PATTERN_MIN_AWARDS, type PatternNumbers, patternValue } from "@/lib/grants/awards/patterns";
-import { GRANT_DOC_KINDS, type GrantDocKind } from "@/lib/grants/documents";
+import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
 import { datesIn, holdsId, MONTH, MONTHS as MONTH_KEYS, withoutDates } from "@/lib/grants/extract/quote-check";
-import { FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
+import { FACT_CATALOGUE } from "@/lib/grants/facts";
+import { SHOWN_BY_FACT } from "@/lib/grants/strategy-state";
 import {
   bannedWords, hasNumberOrNumberWord, numbersOf, numberWordsOf, PREFERENCE_WORDS, REF_KINDS, type BriefSectionKey, type ClaimType, type RefKind,
 } from "./claims";
@@ -23,6 +24,10 @@ export type ProposedClaim = {
   computed: unknown | null; needed_fact_key: string | null; needed_doc_kind: string | null; needed_other: string | null;
 };
 
+/** Task 42d (eval gap 6, ruling T42c-a): the need code stored on a rule or statement (needs_fact_key, needs_doc_kind), where its kind says it:
+ * the fact an eligibility rule's kind reads, a submission rule's attachment kind. Absent or both null: untyped. */
+export type StoredNeed = { needsFactKey?: string | null; needsDocKind?: string | null };
+
 /** What the claims may cite, each as the brief's agency may cite it. */
 export type BriefContext = {
   /** usable facts only (usableFacts: confirmed, unexpired, not replaced by an edit, evidence not gone) */
@@ -35,9 +40,9 @@ export type BriefContext = {
   /** the findings of the application's current check (latest_check_id) only, each with its outcome (carry 3) */
   findings: ReadonlyMap<number, { text: string; outcome: "met" | "not_met" | "unknown" }>;
   /** rules approved for the grant as it is now */
-  requirements: ReadonlyMap<number, { text: string }>;
+  requirements: ReadonlyMap<number, { text: string } & StoredNeed>;
   /** the approved profile's statements as the agency sees them; a carried-forward statement is cited here, never by its old section (carry 2) */
-  profileItems: ReadonlyMap<number, { claim_type: ClaimType; text: string; quote: string | null }>;
+  profileItems: ReadonlyMap<number, { claim_type: ClaimType; text: string; quote: string | null } & StoredNeed>;
   /** the award records linked to the grant */
   awards: ReadonlyMap<number, { text: string }>;
   /** Task 42c (Gate 3C M-1, M-2): what grant_award_pattern_numbers gives over every award record linked to the grant; null when not read */
@@ -59,15 +64,44 @@ const KINDS: ReadonlySet<string> = new Set(REF_KINDS);
 const FACT_KEYS: ReadonlySet<string> = new Set(Object.keys(FACT_CATALOGUE));
 const DOC_KINDS: ReadonlySet<string> = new Set(GRANT_DOC_KINDS);
 const PREFERENCE = new RegExp(`\\b(?:${PREFERENCE_WORDS.join("|")})\\b`, "i");
-// Task 42c (Gate 3C M-4, eval gap 7): a registration is evidence a confirmed fact shows (E9's need rule: "a registration or a document"); a
-// document of any other kind is in hand only as the document itself
-const SHOWN_BY_FACT: Partial<Record<GrantDocKind, FactKey>> = { registration: "registrations" };
 // a need in words that is exactly a fact's name ("Amount wanted"), as the engine writes a missing fact (keyOfLabel in brief.ts)
 const KEY_OF_NAME = new Map(Object.entries(FACT_CATALOGUE).map(([key, spec]) => [spec.label.toLowerCase(), key]));
 const keyNamed = (words: string) => KEY_OF_NAME.get(words.trim().replace(/\.$/, "").toLowerCase()) ?? null;
+// a document kind a confirmed fact also shows (SHOWN_BY_FACT: E9's need rule, "a registration or a document"), or null
+const shownBy = (kind: string | null) => (kind !== null && Object.hasOwn(SHOWN_BY_FACT, kind) ? SHOWN_BY_FACT[kind]! : null);
 
-/** A resolved reference: its kind, its label when it is a claim or a statement, its texts, and a section's quote or a finding's outcome. */
-type Cited = { kind: RefKind; claim_type: ClaimType | null; texts: string[]; quoted: boolean; outcome: string | null };
+/**
+ * Task 42c (Gate 3C M-4, eval gap 7), made a twin in Task 42d (ruling T42c-b): a request for evidence the customer already gave, as far as the
+ * claim's fields name it: a usable fact's key, a document of its kind in hand, a registration its confirmed fact shows, or words that are
+ * exactly a usable fact's name. private.grant_evidence_held answers the same cases (twin-cases.json `held`) for a staff claim.
+ */
+export function heldEvidence(c: Pick<ProposedClaim, "needed_fact_key" | "needed_doc_kind" | "needed_other">, usableKeys: ReadonlySet<string>,
+  heldDocKinds: ReadonlySet<string>): "fact_already_usable" | "document_already_held" | null {
+  if (c.needed_fact_key !== null && usableKeys.has(c.needed_fact_key)) return "fact_already_usable";
+  if (c.needed_doc_kind !== null && heldDocKinds.has(c.needed_doc_kind)) return "document_already_held";
+  const fact = shownBy(c.needed_doc_kind);
+  const named = c.needed_other === null ? null : keyNamed(c.needed_other);
+  return (fact !== null && usableKeys.has(fact)) || (named !== null && usableKeys.has(named)) ? "fact_already_usable" : null;
+}
+
+/**
+ * Task 42d (eval gap 6, ruling T42c-a): whether a missing-evidence claim names another need than a cited rule or statement creates. Only a
+ * stored need is compared, and only with a claim that names a fact key or a document kind: an untyped row may create any need, and a need in
+ * words is never read as a key (both are the model bar's at L1). A document kind a fact shows (SHOWN_BY_FACT) is that fact's need.
+ * private.grant_need_differs answers the same cases (twin-cases.json `need_differs`).
+ */
+export function needDiffers(c: Pick<ProposedClaim, "needed_fact_key" | "needed_doc_kind">, row: StoredNeed): boolean {
+  const key = row.needsFactKey ?? null;
+  const doc = row.needsDocKind ?? null;
+  if ((key === null && doc === null) || (c.needed_fact_key === null && c.needed_doc_kind === null)) return false;
+  const same = c.needed_fact_key !== null ? c.needed_fact_key === key || c.needed_fact_key === shownBy(doc)
+    : c.needed_doc_kind === doc || (key !== null && shownBy(c.needed_doc_kind) === key);
+  return !same;
+}
+
+/** A resolved reference: its kind, its label when it is a claim or a statement, its texts, a section's quote or a finding's outcome, and a
+ * rule's or a statement's stored need (Task 42d). */
+type Cited = { kind: RefKind; claim_type: ClaimType | null; texts: string[]; quoted: boolean; outcome: string | null; need: StoredNeed | null };
 
 /** The numbers and number words a sentence writes (the one number rule, Task 28b). */
 const said = (text: string) => [...numbersOf(text), ...numberWordsOf(text)];
@@ -106,15 +140,16 @@ function cite(ref: ProposedClaim["refs"][number], self: string, ctx: BriefContex
   if (!KINDS.has(ref.kind)) return "ref_kind";
   if (typeof ref.id !== (ref.kind === "claim" ? "string" : "number")) return "ref_id";
   if (ref.quote !== null && ref.kind !== "section") return "ref_quote"; // the refs table stores a quote on a section reference only
-  const row = (claim_type: ClaimType | null, texts: string[], outcome: string | null = null): Cited => ({ kind: ref.kind, claim_type, texts, quoted: false, outcome });
+  const row = (claim_type: ClaimType | null, texts: string[], outcome: string | null = null, need: StoredNeed | null = null): Cited =>
+    ({ kind: ref.kind, claim_type, texts, quoted: false, outcome, need });
   const id = ref.id as number;
   switch (ref.kind) {
     case "fact": { const f = ctx.facts.get(id); return f ? row(null, [f.text]) : "fact_not_usable"; }
     case "finding": { const f = ctx.findings.get(id); return f ? row(null, [f.text], f.outcome) : "finding_not_found"; }
-    case "requirement": { const r = ctx.requirements.get(id); return r ? row(null, [r.text]) : "requirement_not_approved"; }
+    case "requirement": { const r = ctx.requirements.get(id); return r ? row(null, [r.text], null, r) : "requirement_not_approved"; }
     case "profile_item": {
       const i = ctx.profileItems.get(id);
-      return i ? row(i.claim_type, i.quote === null ? [i.text] : [i.text, i.quote]) : "profile_item_not_approved";
+      return i ? row(i.claim_type, i.quote === null ? [i.text] : [i.text, i.quote], null, i) : "profile_item_not_approved";
     }
     case "award": { const a = ctx.awards.get(id); return a ? row(null, [a.text]) : "award_not_found"; }
     case "section": {
@@ -203,17 +238,15 @@ function fault(c: ProposedClaim, ctx: BriefContext, claims: ReadonlyMap<string, 
       if (c.needed_fact_key !== null && !FACT_KEYS.has(c.needed_fact_key)) return "needed_fact_key";
       if (c.needed_doc_kind !== null && !DOC_KINDS.has(c.needed_doc_kind)) return "needed_doc_kind";
       if (c.needed_other !== null && (c.needed_other.trim().length === 0 || c.needed_other.trim().length > NEEDED_OTHER_MAX)) return "needed_other";
-      if (c.needed_fact_key !== null && ctx.usableKeys.has(c.needed_fact_key)) return "fact_already_usable";
-      // Task 42c (Gate 3C M-4, eval gap 7): evidence the customer already gave, as far as the claim's fields name it: a document of its kind in
-      // hand, a registration its confirmed fact shows, or words that are exactly a usable fact's name
-      if (c.needed_doc_kind !== null && ctx.heldDocKinds.has(c.needed_doc_kind)) return "document_already_held";
-      const shownBy = c.needed_doc_kind === null ? undefined : SHOWN_BY_FACT[c.needed_doc_kind as GrantDocKind];
-      const named = c.needed_other === null ? null : keyNamed(c.needed_other);
-      if ((shownBy !== undefined && ctx.usableKeys.has(shownBy)) || (named !== null && ctx.usableKeys.has(named))) return "fact_already_usable";
+      // Task 42c (Gate 3C M-4, eval gap 7): evidence the customer already gave (heldEvidence; its SQL twin holds a staff claim to it)
+      const held = heldEvidence(c, ctx.usableKeys, ctx.heldDocKinds);
+      if (held !== null) return held;
       // what creates the need; a fact (evidence gone) or a finding (an unknown one) only for code's own
       if (!cited.some((r) => r.kind === "requirement" || r.kind === "profile_item" || r.kind === "section" || (c.origin === "code" && (r.kind === "fact" || r.kind === "finding")))) {
         return "missing_cause";
       }
+      // Task 42d (eval gap 6): a cited rule or statement whose stored need is another (needDiffers), as grant_claim_valid
+      if (cited.some((r) => r.need !== null && needDiffers(c, r.need))) return "cause_need_differs";
       return fromCited();
     }
     default:

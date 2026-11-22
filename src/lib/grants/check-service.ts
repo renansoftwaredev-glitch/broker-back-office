@@ -4,14 +4,18 @@ import "server-only";
 // now; runs the pure engine (checkEligibility), the status (grantStatus) and readiness; and saves it all through grant_check_save (service
 // role only, ruling P7), which moves the stage, opens the missing-information task (its words are the database's: ruling T20-b) and tells
 // the staff what changed (the database decides those under the application's lock, so concurrent re-checks agree). The pure parts below
-// build the engine's input and the "What changed" words.
+// build the engine's input and the "What changed" words. Task 42d (ruling T42b-a): each finding is saved with the engine's cause of its unknown
+// outcome (findingCauses), so the brief can tell the agency's own gaps from the client's.
 // Logs and errors hold codes and ids only.
 import type { Supabase } from "@/lib/actions/common";
 import { allRows, one } from "@/lib/data/load";
 import type { Json } from "@/lib/database.types";
 import { localDate } from "@/lib/time";
 import { emailsById } from "@/lib/team/users";
-import { checkEligibility, ENGINE_VERSION, type EligibilityResult, type Judgement, type Requirement, type ReviewSummary } from "./eligibility";
+import {
+  checkEligibility, compare, type CompareContext, eligibilityTooLong, type EligibilityInput, type EligibilityResult, ENGINE_VERSION, type Finding, type Judgement,
+  type NvReason, type Requirement, type ReviewSummary,
+} from "./eligibility";
 import type { FactKey } from "./facts";
 import { type Admin, JobError } from "./jobs/queue";
 import { buildJudgements, buildProfile, type JudgementRow, type ProfileEntry } from "./profile";
@@ -111,11 +115,40 @@ export function evaluate(record: EngineRecord, rules: readonly RequirementRow[],
   const reviewed = current?.deadline_at && current.deadline_tz ? { at: current.deadline_at, tz: current.deadline_tz } : null;
   const statusInput = { ...record, reviewed_deadline: reviewed } as unknown as StatusInput; // the table's checks hold these unions
   const status = grantStatus(statusInput, now);
-  const result = checkEligibility({
+  const input: EligibilityInput = {
     requirements: engineRequirements(rules, record.content_hash), profile, status, review: reviewSummary(review, record), today, judgements,
     record: { official_url: record.official_url, eligibility_text: record.eligibility_text, applicant_codes: record.applicant_codes },
+  };
+  return { review, statusInput, status, input, result: checkEligibility(input) };
+}
+
+/**
+ * Task 42d (ruling T42b-a): the engine's cause of each finding's unknown outcome (its NvReason), null for a decided one, in the findings'
+ * order. A rule's is the one its comparator gives (the engine's own compare, on the context checkEligibility builds); each of the check's
+ * notes on the grant carries one reason (decide.ts): the rules not reviewed (a review note with no missing words) or documents not read (one
+ * with them), the text not turned into rules, the record not verified, and who may apply not recorded (words) or built from no codes (none).
+ * The engine is not changed; the benchmark test holds these causes to its reasons.
+ */
+export function findingCauses(input: EligibilityInput, findings: readonly Finding[]): (NvReason | null)[] {
+  const requirements = [...input.requirements].sort((a, b) => a.id - b.id);
+  const ctx: CompareContext = {
+    profile: input.profile, today: input.today.slice(0, 10), requirements, recordCodes: input.record.applicant_codes, judgements: input.judgements,
+    // as checkEligibility reads it: a review of this version that resolved the text, never a cut copy
+    textResolved: input.review !== null && input.review.hashMatches && input.review.textResolved && !eligibilityTooLong(input.record.eligibility_text),
+  };
+  return findings.map((f) => {
+    if (f.outcome !== "unknown") return null;
+    if (f.requirement_id !== null) {
+      const rule = requirements.find((r) => r.id === f.requirement_id);
+      const c = rule ? compare(rule, ctx) : null;
+      return c?.outcome === "unknown" ? c.cause : null;
+    }
+    if (f.kind === "review") return f.missing === null ? "not_reviewed" : "missing_documents";
+    if (f.kind === "eligibility_text") return "text_unresolved";
+    if (f.kind === "source") return "source_stale";
+    if (f.kind === "applicant_type") return f.missing === null ? "source_stale" : "text_unresolved";
+    return null;
   });
-  return { review, statusInput, status, result };
 }
 
 // the record's columns the engine reads (staff cannot read grant_sources: T13-j, so runCheck alone, on the service role, adds its name)
@@ -178,7 +211,8 @@ export async function runCheck(db: Admin, applicationId: number, trigger: CheckT
   // who confirmed each judgement, as its explanation says (T23-e); the service role reads the emails
   const emails = await emailsById(db, (facts as JudgementRow[]).flatMap((f) => (f.requirement_id !== null && f.confirmed_by ? [f.confirmed_by] : [])));
   const judgements = buildJudgements(facts as JudgementRow[], (id) => emails.get(id) ?? null, today);
-  const { review, statusInput, status, result } = evaluate(record, rules as RequirementRow[], reviews, profile, today, now, judgements);
+  const { review, statusInput, status, input, result } = evaluate(record, rules as RequirementRow[], reviews, profile, today, now, judgements);
+  const causes = findingCauses(input, result.findings);
   const ready = readiness(statusInput, app.prep_days, now);
   const source = one(record.grant_sources)?.name ?? "The source";
 
@@ -191,7 +225,7 @@ export async function runCheck(db: Admin, applicationId: number, trigger: CheckT
       ...[...profile.values()].map((f) => ({ fact_id: f.factId, key: f.key, state: f.confirmed ? "confirmed" : "unconfirmed", value: f.value })),
       ...[...judgements].map(([requirementId, j]) => ({ fact_id: j.factId, key: null, requirement_id: requirementId, state: j.stale ? "stale" : j.confirmed ? "confirmed" : "unconfirmed", value: { outcome: j.outcome } })),
     ],
-    findings: result.findings,
+    findings: result.findings.map((f, n) => ({ ...f, cause: causes[n] })),
     what_changed: whatChanged(trigger, changes.length > 0 ? { fields: changes.flatMap((c) => c.fields), detected_at: changes[0]!.detected_at, source } : null),
   };
   const saved = await db.rpc("grant_check_save", { p_application_id: app.id, p: p as unknown as Json });

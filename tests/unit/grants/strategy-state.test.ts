@@ -35,6 +35,14 @@ describe("openGapIds", () => {
     // every other kind still needs its reading: a stored support letter not read leaves its gap open
     expect(openGapIds(gaps, { ...none, documents: [{ kind: "support_letter", text_status: "pending", valid_until: null, stored: true }] })).toEqual([1, 2, 3, 4, 5]);
   });
+  // Task 42d (ruling T42c-b): a registration is shown by its confirmed fact (SHOWN_BY_FACT, the table checkBrief reads), so a staff claim asking
+  // for a registration document is not left open while the registrations fact is known; no other kind is closed by a fact
+  it("closes a registration document gap with the registrations fact known, and no other kind by a fact", () => {
+    const asked = [{ id: 9, neededFactKey: null, neededDocKind: "registration", needs: "none" }, ...gaps];
+    expect(openGapIds(asked, { ...none, knownKeys: new Set(["registrations"]) })).toEqual([1, 2, 3, 4, 5]);
+    expect(openGapIds(asked, none)).toEqual([9, 1, 2, 3, 4, 5]);
+    expect(openGapIds(asked, { ...none, knownKeys: new Set(["support_letter", "project_budget"]) })).toEqual([9, 1, 2, 3, 4, 5]);
+  });
   it("closes a gap the client accepted with a note (evidence:<id>)", () => {
     expect(openGapIds(gaps, { ...none, accepted: new Set(["evidence:3", "objectives"]) })).toEqual([1, 2, 4, 5]);
   });

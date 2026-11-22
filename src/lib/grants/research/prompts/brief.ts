@@ -9,7 +9,7 @@ import type { ProposedClaim } from "../check-brief";
 import { CLAIM_LABELS, CLAIM_TYPES, NUMBER_WORDS, PREFERENCE_WORDS } from "../claims";
 import { escapeSource } from "./extract";
 
-export const PROMPT_VERSION = "brief-1";
+export const PROMPT_VERSION = "brief-2"; // Task 42d (Minor 3): the input lists the evidence in hand
 export const SCHEMA_VERSION = "s1";
 export const KIND = "grant_brief";
 export const EFFORT = "high";
@@ -39,7 +39,7 @@ export const SYSTEM = [
       `holds no number that is not in what it cites. When it cites a historical pattern it holds no number at all: no digit and none of the words ${quoted(NUMBER_WORDS)}.`,
     '"missing_evidence": something the application needs that is not in hand. It names exactly one of needed_fact_key (a customer fact key), ' +
       'needed_doc_kind (a kind of document) or needed_other (a few words), sets the other two to null, and cites the rule, statement or ' +
-      "requirement that creates the need. It never names a fact key the customer already has confirmed.",
+      "requirement that creates the need. It never names a fact key or a document kind listed as in hand.",
     'refs: each source as { kind, id, quote }, 1 to 10 of them. kind is "fact", "finding", "requirement", "profile_item", "award" or "claim", and ' +
       "id is the number shown in the input beside that source ([fact 7] is kind \"fact\", id 7; [item 31] is kind \"profile_item\", id 31; " +
       "[claim 4] is kind \"claim\", id 4). quote: always null.",
@@ -70,6 +70,12 @@ export const factText = (f: Pick<FactRecord, "field_key" | "claim" | "quote">): 
 /** A published statement's words and, when it has one, its quote. */
 export const itemText = (i: BriefInputs["items"][number]): string => `${i.text}${i.citation ? ` (quote: "${i.citation.quote}")` : ""}`;
 
+const inHand = (i: BriefInputs) => {
+  const keys = [...new Set(i.facts.flatMap((f) => (f.field_key === null ? [] : [f.field_key])))];
+  const parts = [keys.length ? `fact keys ${quoted(keys)}` : null, i.heldDocKinds.length ? `document kinds ${quoted(i.heldDocKinds)}` : null].filter(Boolean);
+  return parts.length ? parts.join("; ") : "(none)";
+};
+
 /**
  * Call `call`'s input: the sections to write, then every input with its id inside <document> delimiters, every "<" escaped. `earlier` are
  * the claims kept so far, numbered from 1 in that order (the job keeps the same order); the model's own claims follow them.
@@ -92,6 +98,8 @@ export function briefInput(call: 0 | 1 | 2 | 3, inputs: BriefInputs, earlier: re
     list(inputs.facts.map((f) => `[fact ${f.id}] ${e(factText(f))}`)),
     "Customer facts not yet confirmed (missing_evidence only, by fact key):",
     list(inputs.unconfirmed.map((f) => `- fact key "${f.field_key ?? "other"}": ${e(factText(f))}`)),
+    // Task 42d (task-42c-review.md Minor 3): what checkBrief reads as in hand (its usableKeys and heldDocKinds), so the model is not dropped for it
+    `Evidence in hand (never ask for it in missing_evidence): ${inHand(inputs)}`,
     "Comparable award records:",
     list(inputs.awards.map((a) => `[award ${a.id}] ${e(a.text)} (${e(inputs.comparables.find((c) => c.award_id === a.id)?.rule ?? "")})`)),
     "Claims so far:",

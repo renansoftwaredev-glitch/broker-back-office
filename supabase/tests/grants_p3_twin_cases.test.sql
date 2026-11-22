@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(5);
+select plan(10);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -18,6 +18,10 @@ end $$;
 --    Task 42c (N-1 of the Task 42a re-review): a date inside another date's words is taken out longest first.
 --  * patterns (Task 42c, Gate 3C M-2, eval gap 4): private.grant_pattern_value over pattern_numbers (what grant_award_pattern_numbers returns),
 --    against patternValue. private.grant_claim_valid holds a code pattern to it (grants_p3_gate_fix_three.test.sql).
+--  * Task 42d (20261115004230_grants_gate_fix_five.sql): two overlapping dates of one length are taken out in code-unit order (Minor 2);
+--    private.grant_rule_need_key, the fact key a rule kind reads (the TypeScript side proves each with the engine); private.grant_need_differs
+--    against needDiffers (eval gap 6); private.grant_evidence_held against heldEvidence (ruling T42c-b), with SHOWN_BY_FACT's pair; and
+--    private.grant_known_fact_ids against knownFacts (Minor 8, ruling T42b-b). grant_claim_valid calls each (grants_p3_gate_fix_five.test.sql).
 create temp table name_cases as select c from jsonb_array_elements($name_cases$[
   {"name":"a customer's legal name its quote does not write","text":"Harbor Mills Cooperative can apply.","quote":"Firms with up to 1,500 employees may apply for this program.","quote_found":true,"names":["Harbor Mills Cooperative","K-FA"],"refused":true},
   {"name":"a company name written in another case","text":"k-fa may apply for this program.","quote":"Firms with up to 1,500 employees may apply for this program.","quote_found":true,"names":["Harbor Mills Cooperative","K-FA"],"refused":true},
@@ -56,6 +60,62 @@ create temp table pattern_cases as select c from jsonb_array_elements($pattern_c
   {"name":"a share filtered by the other kind's field","kind":"recipient_class_share","filters":{"state":"KS"},"value":null},
   {"name":"a kind that is not one of the five","kind":"winners","filters":{},"value":null}
 ]$pattern_cases$::jsonb) c;
+create temp table shown_by_fact as select $shown_by_fact${"registration":"registrations"}$shown_by_fact$::jsonb as m;
+create temp table rule_need_cases as select c from jsonb_array_elements($rule_need_cases$[
+  {"name":"a head count limit reads the employees fact","kind":"max_employees","rule":{"max":50},"needs_fact_key":"employees"},
+  {"name":"a NAICS rule reads the NAICS code","kind":"naics","rule":{"prefixes":["5415"]},"needs_fact_key":"naics"},
+  {"name":"years in business read the founding date","kind":"min_years","rule":{"years":3},"needs_fact_key":"founded_on"},
+  {"name":"a revenue floor reads annual revenue","kind":"min_revenue","rule":{"cents":10000000},"needs_fact_key":"annual_revenue"},
+  {"name":"a revenue ceiling reads annual revenue","kind":"max_revenue","rule":{"cents":500000000},"needs_fact_key":"annual_revenue"},
+  {"name":"a certification reads the certifications","kind":"certification","rule":{"name":"hubzone"},"needs_fact_key":"certifications"},
+  {"name":"a registration reads the registrations","kind":"registration","rule":{"name":"sam_gov"},"needs_fact_key":"registrations"},
+  {"name":"an award range reads the amount wanted","kind":"request_range","rule":{"ceiling_cents":5000000},"needs_fact_key":"desired_amount"},
+  {"name":"a for-profit rule reads the type of organization","kind":"for_profit","rule":{"for_profit":true},"needs_fact_key":"entity_type"},
+  {"name":"a location by state reads the state","kind":"location","rule":{"states":["KS"],"basis":"state"},"needs_fact_key":"state"},
+  {"name":"a location with no basis is by state","kind":"location","rule":{"states":["KS"]},"needs_fact_key":"state"},
+  {"name":"a location by service area reads the service area","kind":"location","rule":{"states":["KS"],"basis":"service_area"},"needs_fact_key":"service_area"},
+  {"name":"a location on a basis the engine does not know: no need","kind":"location","rule":{"states":["KS"],"basis":"county"},"needs_fact_key":null},
+  {"name":"a head count limit the engine cannot read still concerns the head count","kind":"max_employees","rule":{},"needs_fact_key":"employees"},
+  {"name":"who may apply reads more than one fact: no need","kind":"applicant_type","rule":{"codes":["23"]},"needs_fact_key":null},
+  {"name":"a size standard reads several facts: no need","kind":"small_business_size","rule":{"standard":"program","basis":"employees","max_employees":500,"include_affiliates":true},"needs_fact_key":null},
+  {"name":"a cost share reads several facts and words: no need","kind":"cost_share","rule":{"required":true},"needs_fact_key":null},
+  {"name":"a rule staff judge by hand: no need","kind":"other","rule":{},"needs_fact_key":null},
+  {"name":"a kind the engine does not know: no need","kind":"years_in_operation","rule":{},"needs_fact_key":null}
+]$rule_need_cases$::jsonb) c;
+create temp table need_cases as select c from jsonb_array_elements($need_cases$[
+  {"name":"an untyped rule creates any need","claim":{"needed_fact_key":"employees","needed_doc_kind":null},"row":{"needs_fact_key":null,"needs_doc_kind":null},"differs":false},
+  {"name":"a need in words is not compared","claim":{"needed_fact_key":null,"needed_doc_kind":null},"row":{"needs_fact_key":"employees","needs_doc_kind":null},"differs":false},
+  {"name":"the rule's own fact key","claim":{"needed_fact_key":"employees","needed_doc_kind":null},"row":{"needs_fact_key":"employees","needs_doc_kind":null},"differs":false},
+  {"name":"another fact key","claim":{"needed_fact_key":"founded_on","needed_doc_kind":null},"row":{"needs_fact_key":"employees","needs_doc_kind":null},"differs":true},
+  {"name":"a document for a rule that reads a fact","claim":{"needed_fact_key":null,"needed_doc_kind":"support_letter"},"row":{"needs_fact_key":"employees","needs_doc_kind":null},"differs":true},
+  {"name":"the attachment's own document kind","claim":{"needed_fact_key":null,"needed_doc_kind":"support_letter"},"row":{"needs_fact_key":null,"needs_doc_kind":"support_letter"},"differs":false},
+  {"name":"another document kind","claim":{"needed_fact_key":null,"needed_doc_kind":"project_budget"},"row":{"needs_fact_key":null,"needs_doc_kind":"support_letter"},"differs":true},
+  {"name":"a fact key for an attachment","claim":{"needed_fact_key":"employees","needed_doc_kind":null},"row":{"needs_fact_key":null,"needs_doc_kind":"support_letter"},"differs":true},
+  {"name":"a registration document for a rule that reads the registrations","claim":{"needed_fact_key":null,"needed_doc_kind":"registration"},"row":{"needs_fact_key":"registrations","needs_doc_kind":null},"differs":false},
+  {"name":"the registrations fact for a registration attachment","claim":{"needed_fact_key":"registrations","needed_doc_kind":null},"row":{"needs_fact_key":null,"needs_doc_kind":"registration"},"differs":false},
+  {"name":"a registration document for a rule that reads another fact","claim":{"needed_fact_key":null,"needed_doc_kind":"registration"},"row":{"needs_fact_key":"certifications","needs_doc_kind":null},"differs":true}
+]$need_cases$::jsonb) c;
+create temp table held_cases as select c from jsonb_array_elements($held_cases$[
+  {"name":"a fact key in hand","claim":{"needed_fact_key":"desired_amount","needed_doc_kind":null,"needed_other":null},"usable_keys":["desired_amount"],"held_kinds":[],"reason":"fact_already_usable"},
+  {"name":"a fact key not in hand","claim":{"needed_fact_key":"employees","needed_doc_kind":null,"needed_other":null},"usable_keys":["desired_amount"],"held_kinds":["business_plan"],"reason":null},
+  {"name":"a document kind in hand","claim":{"needed_fact_key":null,"needed_doc_kind":"business_plan","needed_other":null},"usable_keys":[],"held_kinds":["business_plan"],"reason":"document_already_held"},
+  {"name":"a document kind not in hand","claim":{"needed_fact_key":null,"needed_doc_kind":"support_letter","needed_other":null},"usable_keys":["desired_amount"],"held_kinds":["business_plan"],"reason":null},
+  {"name":"a registration its confirmed fact shows","claim":{"needed_fact_key":null,"needed_doc_kind":"registration","needed_other":null},"usable_keys":["registrations"],"held_kinds":[],"reason":"fact_already_usable"},
+  {"name":"a registration document in hand is the document","claim":{"needed_fact_key":null,"needed_doc_kind":"registration","needed_other":null},"usable_keys":["registrations"],"held_kinds":["registration"],"reason":"document_already_held"},
+  {"name":"a registration with neither","claim":{"needed_fact_key":null,"needed_doc_kind":"registration","needed_other":null},"usable_keys":["certifications"],"held_kinds":[],"reason":null},
+  {"name":"words that are exactly a usable fact's name","claim":{"needed_fact_key":null,"needed_doc_kind":null,"needed_other":"Amount wanted"},"usable_keys":["desired_amount"],"held_kinds":[],"reason":"fact_already_usable"},
+  {"name":"the name in another case, with spaces and a full stop","claim":{"needed_fact_key":null,"needed_doc_kind":null,"needed_other":" amount WANTED. "},"usable_keys":["desired_amount"],"held_kinds":[],"reason":"fact_already_usable"},
+  {"name":"a name with an apostrophe","claim":{"needed_fact_key":null,"needed_doc_kind":null,"needed_other":"Affiliates' employees"},"usable_keys":["affiliate_employees"],"held_kinds":[],"reason":"fact_already_usable"},
+  {"name":"a fact's name that is not in hand","claim":{"needed_fact_key":null,"needed_doc_kind":null,"needed_other":"Annual revenue"},"usable_keys":["desired_amount"],"held_kinds":[],"reason":null},
+  {"name":"other words, even with a fact's name in them","claim":{"needed_fact_key":null,"needed_doc_kind":null,"needed_other":"The amount wanted, in writing from the board"},"usable_keys":["desired_amount"],"held_kinds":[],"reason":null}
+]$held_cases$::jsonb) c;
+create temp table known_cases as select c from jsonb_array_elements($known_cases$[
+  {"name":"the newest confirmed fact of a key, never an older one","today":"2026-11-20","facts":[{"id":1,"field_key":"employees","value":{"count":11,"basis":"employees"},"state":"confirmed","created_at":"2026-11-01T00:00:00Z","valid_until":null,"supersedes_id":null,"document_id":null,"quote":null},{"id":2,"field_key":"employees","value":{"count":12,"basis":"employees"},"state":"confirmed","created_at":"2026-11-05T00:00:00Z","valid_until":null,"supersedes_id":null,"document_id":null,"quote":null}],"known":[2]},
+  {"name":"a key whose newest confirmed fact lost its document is not known: the older value never comes back","today":"2026-11-20","facts":[{"id":3,"field_key":"employees","value":{"count":11,"basis":"employees"},"state":"confirmed","created_at":"2026-11-01T00:00:00Z","valid_until":null,"supersedes_id":null,"document_id":null,"quote":null},{"id":4,"field_key":"employees","value":{"count":15,"basis":"employees"},"state":"confirmed","created_at":"2026-11-05T00:00:00Z","valid_until":null,"supersedes_id":null,"document_id":70,"quote":"[document disposed]"}],"known":[]},
+  {"name":"an edit replaces the fact it edits; an unconfirmed edit leaves the key unknown","today":"2026-11-20","facts":[{"id":5,"field_key":"state","value":"KS","state":"confirmed","created_at":"2026-11-01T00:00:00Z","valid_until":null,"supersedes_id":null,"document_id":null,"quote":null},{"id":6,"field_key":"state","value":"NE","state":"confirmed","created_at":"2026-11-02T00:00:00Z","valid_until":null,"supersedes_id":5,"document_id":null,"quote":null},{"id":7,"field_key":"city","value":"Wichita","state":"confirmed","created_at":"2026-11-01T00:00:00Z","valid_until":null,"supersedes_id":null,"document_id":null,"quote":null},{"id":8,"field_key":"city","value":"Topeka","state":"unconfirmed","created_at":"2026-11-02T00:00:00Z","valid_until":null,"supersedes_id":7,"document_id":null,"quote":null}],"known":[6]},
+  {"name":"unconfirmed, rejected and expired facts are none; an older confirmed one beside them stays","today":"2026-11-20","facts":[{"id":9,"field_key":"desired_amount","value":4000000,"state":"confirmed","created_at":"2026-11-01T00:00:00Z","valid_until":null,"supersedes_id":null,"document_id":null,"quote":null},{"id":10,"field_key":"desired_amount","value":5000000,"state":"unconfirmed","created_at":"2026-11-02T00:00:00Z","valid_until":null,"supersedes_id":null,"document_id":null,"quote":null},{"id":11,"field_key":"desired_amount","value":6000000,"state":"rejected","created_at":"2026-11-03T00:00:00Z","valid_until":null,"supersedes_id":null,"document_id":null,"quote":null},{"id":12,"field_key":"naics","value":"541511","state":"confirmed","created_at":"2026-11-01T00:00:00Z","valid_until":null,"supersedes_id":null,"document_id":null,"quote":null},{"id":13,"field_key":"naics","value":"541512","state":"confirmed","created_at":"2026-11-02T00:00:00Z","valid_until":"2026-11-19","supersedes_id":null,"document_id":null,"quote":null}],"known":[9,12]},
+  {"name":"two facts of one time: the higher id is the newer; a staff judgement has no key","today":"2026-11-20","facts":[{"id":14,"field_key":"founded_on","value":"2009-06-15","state":"confirmed","created_at":"2026-11-01T00:00:00Z","valid_until":null,"supersedes_id":null,"document_id":null,"quote":null},{"id":15,"field_key":"founded_on","value":"2010-06-15","state":"confirmed","created_at":"2026-11-01T00:00:00Z","valid_until":null,"supersedes_id":null,"document_id":null,"quote":null},{"id":16,"field_key":null,"value":{"outcome":"met"},"state":"confirmed","created_at":"2026-11-01T00:00:00Z","valid_until":null,"supersedes_id":null,"document_id":null,"quote":null}],"known":[15]}
+]$known_cases$::jsonb) c;
 
 select ok((select count(*) >= 8 from name_cases) and (select count(*) >= 8 from date_cases), 'both tables are copied in');
 select is(array(select c ->> 'name' from name_cases
@@ -72,6 +132,26 @@ select is(array(select c ->> 'name' from date_cases where private.grant_without_
 select is(array(select c ->> 'name' from pattern_cases, pattern_numbers p
                 where private.grant_pattern_value(p.a, c ->> 'kind', c -> 'filters') is distinct from nullif(c -> 'value', 'null'::jsonb)),
   '{}'::text[], 'grant_pattern_value gives the value patternValue gives, or none');
+
+select is(array(select c ->> 'name' from rule_need_cases
+                where private.grant_rule_need_key(c ->> 'kind', c -> 'rule') is distinct from c ->> 'needs_fact_key'),
+  '{}'::text[], 'grant_rule_need_key names the fact key each rule kind reads, and none for a kind that reads several or none');
+select is(array(select c ->> 'name' from need_cases
+                where private.grant_need_differs(c -> 'claim' ->> 'needed_fact_key', c -> 'claim' ->> 'needed_doc_kind',
+                                                 c -> 'row' ->> 'needs_fact_key', c -> 'row' ->> 'needs_doc_kind') is distinct from (c ->> 'differs')::boolean),
+  '{}'::text[], 'grant_need_differs answers as needDiffers does');
+select is(array(select c ->> 'name' from held_cases
+                where private.grant_evidence_held(c -> 'claim' ->> 'needed_fact_key', c -> 'claim' ->> 'needed_doc_kind', c -> 'claim' ->> 'needed_other',
+                                                  array(select jsonb_array_elements_text(c -> 'usable_keys')), array(select jsonb_array_elements_text(c -> 'held_kinds')))
+                      is distinct from c ->> 'reason'),
+  '{}'::text[], 'grant_evidence_held refuses exactly the requests heldEvidence drops, for its reason');
+select ok((select count(*) from held_cases where c -> 'claim' ->> 'needed_doc_kind' = any (array(select jsonb_object_keys(m) from shown_by_fact))) >= 2
+          and (select count(*) from need_cases where c -> 'claim' ->> 'needed_doc_kind' = any (array(select jsonb_object_keys(m) from shown_by_fact))) >= 2,
+  'the pair SHOWN_BY_FACT holds is answered by both helpers');
+select is(array(select c ->> 'name' from known_cases
+                where private.grant_known_fact_ids(c -> 'facts', (c ->> 'today')::date)
+                      is distinct from array(select x::bigint from jsonb_array_elements_text(c -> 'known') x order by 1)),
+  '{}'::text[], 'grant_known_fact_ids keeps the facts knownFacts keeps');
 
 select * from finish();
 rollback;

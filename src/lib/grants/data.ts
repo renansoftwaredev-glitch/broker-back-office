@@ -20,7 +20,7 @@ import { FACT_CATALOGUE, type FactKey, type FactRow } from "./facts";
 import { type GuideSnapshot, type GuideStep, guideFor } from "./guide/steps";
 import { isStale } from "./knowledge/licence";
 import { cannotReadReason } from "./knowledge/words";
-import { type AiUseRule, ruleNeedsChecking, strictest } from "./research/ai-rule";
+import { type AiUseRule, checkingWords, licenceEnded, ruleNeedsChecking, strictest } from "./research/ai-rule";
 import type { BriefSectionKey, ClaimType, ProfilePart } from "./research/claims";
 import { pointText } from "./research/needs";
 import * as INFER from "./research/prompts/infer";
@@ -796,6 +796,8 @@ export type AiRuleView = {
   approvedAt: string | null;
   /** Task 37 (carry 3): a rule that opens drafting whose source changed or whose cited item's licence term ended, as the gate reads it */
   needsChecking: boolean;
+  /** Task 42d (ruling T42c-c): its cited item's licence term ended, so its words say so (checkingWords) */
+  licenceEnded: boolean;
 };
 const RULE_COLUMNS =
   "id, funder_id, rule, quote, attested, source_url, disclosure_text, recorded_at, approved_at, source_changed_at, funder:grant_funders(name), item:grant_knowledge_items!grant_ai_use_rules_item_id_fkey(licence_expires_on)";
@@ -809,7 +811,7 @@ type RuleRow = {
 const ruleView = (r: RuleRow, today = new Date().toISOString().slice(0, 10)): AiRuleView => ({
   id: r.id, level: r.funder_id === null ? "grant" : "funder", funderId: r.funder_id, funder: one(r.funder)?.name ?? null, rule: r.rule as AiUseRule, quote: r.quote, attested: r.attested,
   sourceUrl: r.source_url, disclosureText: r.disclosure_text, recordedAt: r.recorded_at, approvedAt: r.approved_at,
-  needsChecking: ruleNeedsChecking(r.rule as AiUseRule, r.source_changed_at, one(r.item), today),
+  needsChecking: ruleNeedsChecking(r.rule as AiUseRule, r.source_changed_at, one(r.item), today), licenceEnded: licenceEnded(one(r.item), today),
 });
 
 // The AI rules that bind one grant for one agency (spec §4.4.1, §8.4): every funder-level rule of its funder and the funders above it, and the
@@ -826,8 +828,10 @@ export async function loadAiRules(supabase: Supabase, opportunityId: number, age
   ).map((r) => ruleView(r as RuleRow));
   const inForce = found.filter((r) => r.approvedAt !== null);
   const effective = strictest(inForce.map((r) => r.rule));
-  const stale = effective !== "not_stated" && inForce.filter((r) => r.rule === effective).every((r) => r.needsChecking);
-  return { inForce, waiting: found.filter((r) => r.approvedAt === null), effective, stale };
+  const strictestInForce = inForce.filter((r) => r.rule === effective);
+  const stale = effective !== "not_stated" && strictestInForce.every((r) => r.needsChecking);
+  // Task 42d (ruling T42c-c): what the stale rule says, its licence ended or its source changed
+  return { inForce, waiting: found.filter((r) => r.approvedAt === null), effective, stale, checking: checkingWords(strictestInForce) };
 }
 
 // The grant's funder and every funder above it, nearest first (none when no funder code maps it); grant_funder_of and grant_funder_chain read
@@ -844,8 +848,8 @@ async function funderChainOf(supabase: Supabase, opportunityId: number): Promise
 // "Rule on AI-written text" on a grant's page (spec §15.10: the rule shows there too), for the client's agency: the strictest rule in force,
 // and (Task 37 carry 3; fix round 1, M-2) whether it needs checking, so it is shown as recorded and needing checking, never as in force.
 export async function loadGrantAiRule(supabase: Supabase, opportunityId: number, agencyId: number) {
-  const { effective, stale } = await loadAiRules(supabase, opportunityId, agencyId, await funderChainOf(supabase, opportunityId));
-  return { effective, stale };
+  const { effective, stale, checking } = await loadAiRules(supabase, opportunityId, agencyId, await funderChainOf(supabase, opportunityId));
+  return { effective, stale, checking };
 }
 
 export type ResearchSource = {
