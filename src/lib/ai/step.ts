@@ -13,7 +13,7 @@ import { z } from "zod";
 import { AI_INPUT_KEYS, AUTOPILOT_INPUT_KEYS, REPLY_INPUT_KEYS } from "@/lib/automation/catalog";
 import { testBase } from "@/lib/connectors/test-override";
 import { KNOWLEDGE_BUDGET } from "@/lib/receptionist/knowledge-words";
-import { fundingSafe } from "./funding-input";
+import { fundingSafe, fundingSafeJson } from "./funding-input";
 import { linkLike, SCHEME_LINK } from "./link-like";
 import { aiCostMicrocents } from "./prices";
 
@@ -102,7 +102,8 @@ export function aiBlocked(off: boolean, facts: AiFacts | null): "AI_PACK_EXCLUDE
   // Review M8: the count of written replies is taken atomically (usage_take, row lock) before each call; this dollar backstop is read
   // before the call, so steps in flight at once can pass it by at most one tick's claims (CLAIM_BATCH 25) times the dearest call (about
   // $0.06 on Sonnet, $0.12 on Opus; more if a fallback is priced at the dearest row). No reservation in SQL is needed for that bound.
-  if (facts.cap_cents !== null && facts.used_microcents >= facts.cap_cents * 1_000_000) return "AI_CAP_REACHED";
+  // F2-P fix round 1 (review M3): a cap that is not there (undefined) is $0, so nothing is called (fail closed); null is none (ours)
+  if (facts.cap_cents !== null && !(facts.used_microcents < (facts.cap_cents ?? 0) * 1_000_000)) return "AI_CAP_REACHED";
   return null;
 }
 
@@ -155,8 +156,9 @@ export type RunAiStepInput = ({ kind: Exclude<AiKind, "reply" | "outreach_draft"
   instructions?: string; // draft
   model?: "default" | "opus";
   // Ruling EN970 (F2-P): the client is on funding, so every input value is passed through fundingSafe first (no SSN, ITIN, EIN, birth
-  // date, account or routing number, or statement line reaches the model). Every caller says it (tests/unit/ai/funding-input.test.ts)
-  funding?: boolean;
+  // date, account or routing number, or statement line reaches the model). Required (fix round 1, review I3): every caller says it, and
+  // tests/unit/ai/funding-input.test.ts lists where it may be a plain false
+  funding: boolean;
   client?: Anthropic;
 };
 
@@ -209,6 +211,17 @@ export function usageOf(model: string, usage: Usage): AiUsage {
     tokens: { input: parts.reduce((sum, p) => sum + p.input, 0), output: parts.reduce((sum, p) => sum + p.output, 0) },
     costMicrocents: parts.reduce((sum, p) => sum + aiCostMicrocents(p.model, p), 0),
   };
+}
+
+// F2-P fix round 1 (review I3): a structured call's JSON input with every string stripped (fundingSafeJson); text that is not JSON as text
+function safeJson(input: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(input);
+  } catch {
+    return fundingSafe(input);
+  }
+  return JSON.stringify(fundingSafeJson(parsed));
 }
 
 /** Whether a call can be made at all: a client handed in (tests), else Trifecta's key (Task 92 C84: checked before a written reply is taken). */
@@ -274,13 +287,23 @@ const STRUCTURED_MAX_TOKENS = 8_192;
  * whole system prompt; `input` is the data, JSON, sent inside input tags. `timeoutMs` (R6b-3): that call's own time limit, with no retry,
  * whichever client makes it (a timeout is AI_NO_ANSWER). Only a failed call's API reason is logged here (failure, C535).
  */
-export async function runAiStructured<T>(step: { kind: "outreach_draft" | "fact_check" | "site_facts"; system: string; input: string; schema: z.ZodType<T>; client?: Anthropic; timeoutMs?: number }): Promise<{
+export async function runAiStructured<T>(step: {
+  kind: "outreach_draft" | "fact_check" | "site_facts";
+  system: string;
+  input: string;
+  schema: z.ZodType<T>;
+  // F2-P fix round 1 (review I3): the client is on funding, so every string of the JSON input passes fundingSafe first (as runAiStep's)
+  funding: boolean;
+  client?: Anthropic;
+  timeoutMs?: number;
+}): Promise<{
   output: T;
   model: string;
   tokens: { input: number; output: number };
   costMicrocents: number;
 }> {
-  const answered = await ask({ client: step.client, model: AI_MODELS[step.kind], system: step.system, data: step.input, schema: step.schema, maxTokens: STRUCTURED_MAX_TOKENS, timeoutMs: step.timeoutMs });
+  const data = step.funding ? safeJson(step.input) : step.input;
+  const answered = await ask({ client: step.client, model: AI_MODELS[step.kind], system: step.system, data, schema: step.schema, maxTokens: STRUCTURED_MAX_TOKENS, timeoutMs: step.timeoutMs });
   const parsed = step.schema.safeParse(answered.raw);
   if (!parsed.success) throw new AiError("AI_BAD_OUTPUT", null, null, answered.usage);
   return { ...answered.out, output: parsed.data };
@@ -291,8 +314,10 @@ export async function runAiStep(
 ): Promise<{ output: string; model: string; tokens: { input: number; output: number }; costMicrocents: number; handover?: AutoHandover | null }> {
   const model = step.model === "opus" ? AI_MODELS.opus : AI_MODELS[step.kind];
   const labels = (step.labels ?? []).map((label) => label.trim().toLowerCase());
+  const safe = step.funding ? fundingSafe : (text: string) => text;
+  // F2-P fix round 1 (review M2): a draft's instructions are stripped too before they enter the system prompt
   const task =
-    step.kind === "classify" ? TASKS.classify(labels) : step.kind === "draft" ? TASKS.draft(step.instructions ?? "") : step.kind === "call" ? TASKS.call() : step.kind === "reply" ? TASKS.reply(step.channel) : step.kind === "autopilot" ? TASKS.autopilot() : TASKS.summarize();
+    step.kind === "classify" ? TASKS.classify(labels) : step.kind === "draft" ? TASKS.draft(safe(step.instructions ?? "")) : step.kind === "call" ? TASKS.call() : step.kind === "reply" ? TASKS.reply(step.channel) : step.kind === "autopilot" ? TASKS.autopilot() : TASKS.summarize();
   const system = [
     "You write for a small business, inside its customer system.",
     "Rules you always follow:",
@@ -304,7 +329,6 @@ export async function runAiStep(
   // a call summary reads its transcript only; a reply its own keys; every other kind the whitelisted values only (never a transcript)
   const keys: readonly string[] = step.kind === "call" ? ["call.transcript"] : step.kind === "autopilot" ? AUTOPILOT_INPUT_KEYS : step.kind === "reply" ? REPLY_INPUT_KEYS : AI_INPUT_KEYS;
   const cap = (name: string) => (step.kind === "call" ? TRANSCRIPT_MAX : name === "business.knowledge" ? KNOWLEDGE_MAX : INPUT_MAX);
-  const safe = step.funding ? fundingSafe : (text: string) => text;
   const input = Object.fromEntries(keys.flatMap((name) => (typeof step.input[name] === "string" ? [[name, safe(step.input[name]).slice(0, cap(name))]] : [])));
   const { raw, usage, out } = await ask({ client: step.client, model, system, data: JSON.stringify(input), schema: SCHEMAS[step.kind], maxTokens: MAX_TOKENS });
   const bad = () => new AiError("AI_BAD_OUTPUT", null, null, usage);
@@ -400,6 +424,8 @@ export async function* streamReceptionist(p: {
   facts: Record<string, string>;
   tools: Anthropic.Tool[];
   turns: readonly ReceptionistTurn[];
+  // F2-P fix round 1 (review I3): the client is on funding, so each caller turn and each fact passes fundingSafe first
+  funding: boolean;
   client?: Anthropic;
   signal?: AbortSignal;
 }): AsyncGenerator<ReceptionistEvent> {
@@ -410,7 +436,8 @@ export async function* streamReceptionist(p: {
   if (first === -1) throw new AiError("AI_BAD_OUTPUT");
   const messages: Anthropic.MessageParam[] = p.turns
     .slice(first, last + 1)
-    .map((turn) => (turn.who === "caller" ? { role: "user", content: `<input>\n${turn.text.replace(/</g, "\\u003c")}\n</input>` } : { role: "assistant", content: turn.text }));
+    .map((turn) => (turn.who === "caller" ? { role: "user", content: `<input>\n${(p.funding ? fundingSafe(turn.text) : turn.text).replace(/</g, "\\u003c")}\n</input>` } : { role: "assistant", content: turn.text }));
+  const facts = p.funding ? Object.fromEntries(Object.entries(p.facts).map(([key, value]) => [key, fundingSafe(value)])) : p.facts;
   let model: string = AI_MODELS.receptionist;
   const usage: Usage = {};
   let streamed = 0; // characters of text and tool input, to estimate the output of a cancelled call
@@ -421,7 +448,7 @@ export async function* streamReceptionist(p: {
       {
         model,
         max_tokens: RECEPTIONIST_MAX_TOKENS,
-        system: [{ type: "text", text: p.system, cache_control: { type: "ephemeral" } }, { type: "text", text: asData(p.facts) }],
+        system: [{ type: "text", text: p.system, cache_control: { type: "ephemeral" } }, { type: "text", text: asData(facts) }],
         messages,
         tools: p.tools,
         tool_choice: { type: "auto", disable_parallel_tool_use: true },

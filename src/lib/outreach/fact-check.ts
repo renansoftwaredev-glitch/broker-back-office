@@ -61,7 +61,8 @@ const emailAnswer = z.strictObject({ verdict, reason });
 type Passed<T> = { output: T; usage: AiUsage } | { code: string; usage: AiUsage | null };
 async function ask<T>(system: string, input: unknown, schema: z.ZodType<T>, client: Anthropic | undefined, timeoutMs: number): Promise<Passed<T>> {
   try {
-    const out = await runAiStructured({ kind: "fact_check", system, input: JSON.stringify(input), schema, client, timeoutMs });
+    // funding: false: a prospecting email of Trifecta's own ai-agency account (OB001)
+    const out = await runAiStructured({ kind: "fact_check", system, input: JSON.stringify(input), schema, funding: false, client, timeoutMs });
     return { output: out.output, usage: out };
   } catch (failure) {
     // any failure is a check that did not run (fail closed); a billed one keeps its cost

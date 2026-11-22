@@ -15,8 +15,15 @@ const WORD = "(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)";
 const SPOKEN = new RegExp(`\\b${WORD}(?:[\\s,.-]+${WORD}){7,}\\b`, "gi");
 // 8 or more digits, with single spaces, dashes or dots between them (CARD_PATTERN's joining)
 const DIGITS = /\d(?:[ .-]?\d){7,}/g;
-/** A line with card numbers, SSNs and any other long run of digits or number words removed (also used by Suggest reply, Task R4c-1). */
-export const mask = (line: string) => stripSensitive(line).text.replace(SPOKEN, "[removed]").replace(DIGITS, "[removed]");
+// Task F2-P fix round 1 (review I1): what a number is written with never hides it: fullwidth digits read as digits (NFKC), hidden characters
+// dropped, every dash and the minus sign read as "-", and a dash or dot with spaces around it between digits joined ("123 - 45 - 6789").
+const HIDDEN = /[​-‍⁠﻿]/g;
+const DASHES = /[‐-―−]/g;
+const SPACED = /(\d)[ \t]*([-.])[ \t]*(?=\d)/g;
+export const foldNumbers = (text: string) => text.normalize("NFKC").replace(HIDDEN, "").replace(DASHES, "-").replace(SPACED, "$1$2");
+/** A line with card numbers, SSNs and any other long run of digits or number words removed (also used by Suggest reply, Task R4c-1), read
+ *  folded (foldNumbers). */
+export const mask = (line: string) => stripSensitive(foldNumbers(line)).text.replace(SPOKEN, "[removed]").replace(DIGITS, "[removed]");
 
 export function transcriptText(sentences: readonly Sentence[], direction: "in" | "out"): string {
   const spoken = sentences.filter((s) => s.transcript.trim() !== "").toSorted((a, b) => a.sentence_index - b.sentence_index);

@@ -624,7 +624,7 @@ describe("site_facts (§4.5)", () => {
     const create = vi.fn(async (params: { model: string }) => ({
       model: params.model, stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ area: "Allentown" }) }], usage: { input_tokens: 900, output_tokens: 40 },
     }));
-    const out = await runAiStructured({ kind: "site_facts", system: "Read it.", input: "{}", schema: z.object({ area: z.string() }), client: { beta: { messages: { create } } } as unknown as Anthropic });
+    const out = await runAiStructured({ kind: "site_facts", system: "Read it.", input: "{}", schema: z.object({ area: z.string() }), funding: false, client: { beta: { messages: { create } } } as unknown as Anthropic });
     expect(out).toMatchObject({ output: { area: "Allentown" }, model: "claude-haiku-5-5" });
     const sent = create.mock.calls[0]![0] as Record<string, unknown>;
     expect([sent.model, sent.fallbacks]).toEqual(["claude-haiku-5-5", undefined]);

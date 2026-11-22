@@ -322,7 +322,8 @@ export async function writeOutreachDraft(p: DraftContext & {
     const callId = taken.data as number;
     made++;
     try {
-      const out = await runAiStructured({ kind: "outreach_draft", system: systemFor(p.step, p.guardrails), input: inputFor(p, p.step, problems), schema: draftStructureSchema, client: p.client });
+      // funding: false: prospecting runs only in Trifecta's own ai-agency account (OB001)
+      const out = await runAiStructured({ kind: "outreach_draft", system: systemFor(p.step, p.guardrails), input: inputFor(p, p.step, problems), schema: draftStructureSchema, funding: false, client: p.client });
       await p.spend(out);
       const result = await runChecks({ structure: out.output, sheet: p.sheet, ctx: p.ctx, render: p.render, fact });
       const checkId = await saveCheck(p.db, { leadId: p.leadId, key: p.key, result });

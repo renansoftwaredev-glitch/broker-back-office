@@ -142,7 +142,8 @@ async function run(c: Case, live: boolean): Promise<{ problem: string | null; us
   const io: TextIO = {
     model: (turns, callFacts) => {
       asks += 1;
-      return c.scripted ? c.scripted(turns, callFacts) : live ? streamReceptionist({ system, facts: { ...facts, ...callFacts }, tools, turns }) : standIn(turns, callFacts);
+      // funding: false: the eval runs the demo line's made-up home-services cases, never a client's calls
+      return c.scripted ? c.scripted(turns, callFacts) : live ? streamReceptionist({ system, facts: { ...facts, ...callFacts }, tools, turns, funding: false }) : standIn(turns, callFacts);
     },
     tool: (request) => {
       requested.push(request);

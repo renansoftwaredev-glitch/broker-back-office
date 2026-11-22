@@ -171,7 +171,7 @@ export async function sayLine(db: ScopedDb, line: DemoLine, input: { session: st
     }
     system ??= demoSystem(line.prospect, ai!.never, await loadKnowledge(db, { business, timeZone: line.zone }));
     try {
-      yield* streamReceptionist({ system, facts: { ...(ctx.hours ? { "business.hours": ctx.hours } : {}), ...callFacts }, tools, turns, client: opts.client });
+      yield* streamReceptionist({ system, facts: { ...(ctx.hours ? { "business.hours": ctx.hours } : {}), ...callFacts }, tools, turns, funding: line.packKey === "funding", client: opts.client });
     } catch (error) {
       if (!(error instanceof AiError)) console.error("typed demo: model call failed", { session: row!.id, code: failureCode(error) });
       throw error;

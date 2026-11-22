@@ -153,7 +153,8 @@ export async function prefillFromSite(p: { supabase: Supabase; clientId: number;
   let text = "";
   for (const page of pages) text += `${text ? "\n\n" : ""}Page${page.title ? ` "${page.title}"` : ""}:\n${page.body}`;
   try {
-    const out = await runAiStructured({ kind: "site_facts", system: SYSTEM, input: JSON.stringify({ business: p.business, pages: text.slice(0, DATA_MAX) }), schema: RAW_FACTS, timeoutMs: AI_TIMEOUT_MS });
+    // funding: false: a demo prospect's own website pages, before any client record exists
+    const out = await runAiStructured({ kind: "site_facts", system: SYSTEM, input: JSON.stringify({ business: p.business, pages: text.slice(0, DATA_MAX) }), schema: RAW_FACTS, funding: false, timeoutMs: AI_TIMEOUT_MS });
     await spent(out);
     const facts = keptFacts(out.output, p.business);
     const empty = facts.hours.length === 0 && facts.services.length === 0 && facts.area === null;
