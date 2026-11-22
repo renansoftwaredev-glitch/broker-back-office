@@ -1,6 +1,7 @@
 // The engine end to end against the local Supabase (Task 9): runEngine claims due runs and walks them through the step functions of
 // Task 7. Each test makes its own client(s) of the fixture agency, publishes workflows as the service role, and moves time with `now`
 // (the steps' clock) while making waiting runs due in the database (the claim's clock is the database's).
+import type Anthropic from "@anthropic-ai/sdk";
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import { z } from "zod";
@@ -13,7 +14,7 @@ import { splitPath, splitSeed } from "@/lib/automation/split";
 import type { SafePost } from "@/lib/automation/net";
 import type { Json, TablesInsert } from "@/lib/database.types";
 import { addDays, localDate } from "@/lib/time";
-import { Fixture, localAdmin, type Member, ok } from "./db";
+import { asOwnAgency, Fixture, localAdmin, type Member, ok } from "./db";
 import { fakeEmail, fakeSms, publishVersion, publishWorkflow, tick } from "./engine-fixture";
 
 const admin = localAdmin();
@@ -647,6 +648,46 @@ test("a funding workflow's status text goes by its email instead", async () => {
   expect(ok(await admin.from("enrollment_events").select("kind, reason_code").eq("enrollment_id", (await runOf(workflowId)).id).eq("kind", "blocked"), "read the run log"))
     .toEqual([{ kind: "blocked", reason_code: "FUNDING_TEXT_NOT_ALLOWED" }]);
   expect((await runOf(workflowId)).status).toBe("completed");
+});
+
+// Task F2-P (Ruling EN970): our own agency's funding client's workflow texts its own words to a contact with a deal and text consent; one that
+// reads as an offer goes by its email instead (FUNDING_TEXT_OFFER). Its AI step runs with no add-on, on the last text with the birth date
+// taken out
+test("our own funding client's workflow texts its own words through the offer check, and its AI step runs on stripped input", async () => {
+  const restore = asOwnAgency(fx.agencyId);
+  try {
+    const c = await fundingClient("Our Funding");
+    ok(await admin.from("messaging_settings").insert({ client_id: c.id, sms_provider: "ghl", a2p_status: "approved", a2p_provider: "ghl", email_provider: "gmail" }).select("client_id"), "text through GHL");
+    const create = vi.fn(async (params: { model: string }) => ({ model: params.model, stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ label: "question" }) }], usage: { input_tokens: 10, output_tokens: 5 } }));
+    const ai = { beta: { messages: { create } } } as unknown as Anthropic;
+    const { workflowId } = await publishWorkflow(
+      fx,
+      c,
+      flow([created], [
+        { id: "n_sort0001", type: "action", kind: "ai_classify", params: { labels: "question, other", source: "message.last_inbound", tag: false } },
+        { id: "n_text0001", type: "action", kind: "send_sms", purpose: "transactional", content_class: "status", params: { body: "Hi {{contact.first_name}}, we got your statements." } },
+        {
+          id: "n_text0002", type: "action", kind: "send_sms", purpose: "transactional", content_class: "status",
+          params: { body: "Your offer is ready, call us.", email_fallback: { subject: "Your file", body: "Please call us about your file." } },
+        },
+      ]),
+    );
+    const contactId = await contact(c.id, { first_name: "Dana", phone: "+12125550187", email: "dana@example.test", timezone: openZone() });
+    ok(await admin.from("consents").insert({ client_id: c.id, contact_id: contactId, channel: "sms", purpose: "transactional", status: "granted", source: "test" }).select("id"), "record consent");
+    ok(await admin.from("opportunities").insert({ client_id: c.id, pipeline_id: c.pipelineId, stage_id: c.openStage, contact_id: contactId, name: "Line of credit" }).select("id"), "make a deal");
+    ok(await admin.from("messages").insert({ client_id: c.id, contact_id: contactId, channel: "sms", direction: "in", status: "received", body: "Any news? DOB 01/15/1980" }).select("id"), "Dana's text");
+    const [sms, mail] = [fakeSms(), fakeEmail()];
+    await tick({ providers: { sms: sms.sender, email: mail.sender, ai } });
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(create.mock.calls[0]![0])).not.toContain("1980");
+    expect(sms.sent).toEqual([{ to: "+12125550187", body: "Our Funding: Hi Dana, we got your statements. Reply STOP to opt out." }]);
+    expect(mail.sent).toEqual([{ to: "dana@example.test", subject: "Your file", body: "Please call us about your file." }]);
+    expect(ok(await admin.from("enrollment_events").select("kind, reason_code").eq("enrollment_id", (await runOf(workflowId)).id).eq("kind", "blocked"), "read the run log"))
+      .toEqual([{ kind: "blocked", reason_code: "FUNDING_TEXT_OFFER" }]);
+    expect((await runOf(workflowId)).status).toBe("completed");
+  } finally {
+    restore();
+  }
 });
 
 test("a funding step whose own text names AI becomes a task and nothing is sent", async () => {

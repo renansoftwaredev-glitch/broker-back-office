@@ -20,7 +20,7 @@ import { sendContactMessage } from "@/lib/actions/messages";
 import { requestPayment } from "@/lib/actions/payments";
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import type { PaymentProvider, PaymentRegistry } from "@/lib/payments/provider";
-import { Fixture, localAdmin, type Member, ok } from "./db";
+import { asOwnAgency, Fixture, localAdmin, type Member, ok } from "./db";
 import { fakeEmail, fakeSms, publishWorkflow, tick } from "./engine-fixture";
 
 const admin = localAdmin();
@@ -248,6 +248,26 @@ test("a funding client's payment request keeps neither the link nor the amount i
   expect(message!.body).toContain("[amount]");
   expect(message!.body).not.toContain(link!.hosted_url!);
   expect(message!.body).not.toContain("125.50");
+});
+
+// Task F2-P (Ruling EN970): our own agency's funding client keeps the real amount in the stored copy; the link stays masked
+test("our own funding client's payment request keeps the amount in the stored copy, never the link", async () => {
+  const restore = asOwnAgency(fx.agencyId);
+  try {
+    const c = await client("Our funding pay", { pack: "funding" });
+    const k = await contact(c);
+    const [email, payments] = [fakeEmail(), fakePayments()];
+    Object.assign(fakes, { email: email.sender, registry: payments.registry });
+    expect(await pay(k, "email")).toMatchObject({ ok: true, data: { status: "sent" } });
+    const [link] = await linksOf(c);
+    const [message] = await messagesOf(c);
+    expect(message!.body).toContain("Pay here: [payment link]");
+    expect(message!.body).toContain("$125.50");
+    expect(message!.body).not.toContain("[amount]");
+    expect(message!.body).not.toContain(link!.hosted_url!);
+  } finally {
+    restore();
+  }
 });
 
 // Fix round 1 (review M1, M3, M7; ruling EN187)

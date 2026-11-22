@@ -16,7 +16,7 @@ import { attachTwilioNumbers, connectTwilio, saveNumberCalls } from "@/lib/actio
 import { SERVICE_NAME, summarizeCall, sweepTranscripts } from "@/lib/calls/transcripts";
 import { twilioSignature } from "@/lib/connectors/twilio/signature";
 import { scopedDb } from "@/lib/sync/scoped-db";
-import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
+import { asOwnAgency, Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
 import { type MockAccount, type MockNumber, type MockSentence, startTwilioMock, type TwilioMock } from "./mocks/twilio";
 
 const admin = localAdmin();
@@ -221,6 +221,29 @@ test("a voicemail under two seconds is not sent to Twilio; Twilio refusing the r
   expect((await rowOf(again.callId))?.status).toBe("requested");
 });
 
+// Task F2-P (Ruling EN970): our own agency's funding client gets the call summary, with no add-on, from a transcript with the birth date
+// and the account number taken out
+test("our own funding client's call is summarized from the transcript with what funding never sends to the model taken out", async () => {
+  const restore = asOwnAgency(fx.agencyId);
+  try {
+    const c = await recordingClient("Transcripts ours");
+    const call = await recorded(c, "RecordVerb", "30");
+    const t = c.account.transcripts.find((x) => x.source_sid === call.recording)!;
+    t.status = "completed";
+    t.sentences = [{ sentence_index: 0, media_channel: 1, transcript: "My date of birth is March 3, 1975 and the account number 4421 is the business one." }];
+    expect(await hook(ready(c.account, t.sid), c.account.token)).toBe(200);
+    await admin.from("call_transcripts").update({ summary_skip: null }).eq("call_id", call.callId);
+    const ai = fakeAi();
+    await summarizeCall(scopedDb(admin, c.clientId), call.callId, { statusOnly: true, funding: true, ai: ai.client });
+    expect((await rowOf(call.callId))?.summary).not.toBeNull();
+    const sent = JSON.stringify(ai.create.mock.calls[0]![0]);
+    expect(sent).not.toMatch(/1975|4421/);
+    expect(sent).toContain("My date of birth is [removed] and the account number [removed] is the business one.");
+  } finally {
+    restore();
+  }
+});
+
 test("no summary for a funding client (nothing read, nothing called), at the plan's limit, at the dollar cap; a refused answer is counted and says why", async () => {
   const c = await recordingClient("Transcripts guards");
   await withAddon(c.clientId);
@@ -238,6 +261,11 @@ test("no summary for a funding client (nothing read, nothing called), at the pla
   const funding = await done();
   await summarizeCall(db, funding, { statusOnly: true, ai: ai.client });
   expect(await rowOf(funding)).toMatchObject({ body: expect.stringContaining("Contact:"), summary: null, summary_skip: "AI_PACK_EXCLUDED" });
+  expect(ai.create).not.toHaveBeenCalled();
+  // Task F2-P (Ruling EN970): a funding client of another agency (this one is not ours here) is still refused, said to be on funding
+  const other = await done();
+  await summarizeCall(db, other, { statusOnly: true, funding: true, ai: ai.client });
+  expect((await rowOf(other))?.summary_skip).toBe("AI_PACK_EXCLUDED");
   expect(ai.create).not.toHaveBeenCalled();
 
   ok(await admin.from("messaging_settings").update({ ai_monthly_cap_cents: 0 }).eq("client_id", c.clientId).select("client_id"), "set the cap to nothing");

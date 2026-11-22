@@ -23,7 +23,7 @@ import { handleInboundSms } from "@/lib/connectors/sms-inbound";
 import { drainAiReplies } from "@/lib/conversations/autopilot";
 import { HANDOVER_WORDS } from "@/lib/conversations/autopilot-rules";
 import { scopedDb } from "@/lib/sync/scoped-db";
-import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
+import { asOwnAgency, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
 import { type AnthropicMock, startAnthropicMock } from "./mocks/anthropic";
 import { type MockAccount, startTwilioMock, type TwilioMock } from "./mocks/twilio";
 
@@ -798,6 +798,33 @@ test("Claude does not answer: tried again on the next claim, and the plan's writ
   expect(aiCalls()).toBe(2);
   expect(c.account.messages).toHaveLength(1);
   expect(await used()).toBe(1);
+});
+
+// Task F2-P (Ruling EN970): our own agency's funding client is answered: no AI add-on needed, the model reads the thread with the birth date
+// taken out, and the text goes through the same gates as a person's own (consent, STOP, quiet hours, the offer check); an offer is never sent
+test("our own funding client's text is answered through the gates, from a thread with what funding never sends taken out", async () => {
+  const restore = asOwnAgency(fx.agencyId);
+  try {
+    const c = await client("Our funding");
+    ok(await admin.from("clients").update({ pack_key: "funding" }).eq("id", c.clientId).select("id"), "make it a funding client");
+    ok(await admin.from("client_billing").update({ ai_addon: null }).eq("client_id", c.clientId).select("client_id"), "no AI add-on");
+    expect(await textIn(c, "Did you get my statements? My DOB is 01/15/1980.")).toBe("reply");
+    expect(await sweep()).toBe(1);
+    expect(vi.mocked(runAiStep).mock.calls[0]![0]).toMatchObject({ kind: "autopilot", funding: true });
+    expect(claude.bodies.at(-1)).not.toContain("1980");
+    expect(claude.bodies.at(-1)).toContain("My DOB is [removed]");
+    expect(c.account.messages).toHaveLength(1);
+    expect(c.account.messages[0]!.body).toContain(REPLY);
+    expect((await autoMessages(c))[0]).toMatchObject({ ai_assist: "auto", status: "sent" });
+
+    claude.answer = { action: "reply", text: "Good news: your offer is ready to review.", reason: "none" };
+    expect(await textIn(c, "Any news on my file?")).toBe("reply");
+    await sweep();
+    expect(c.account.messages).toHaveLength(1); // the offer is never sent: a person is told
+    expect((await conversation(c)).ai_pause).not.toBeNull();
+  } finally {
+    restore();
+  }
 });
 
 test("never for a funding client, a healthcare pack, a demo agency or a client without AI, even with the switch on", async () => {
