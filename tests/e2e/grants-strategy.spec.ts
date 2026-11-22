@@ -626,5 +626,14 @@ test.describe.serial("grant strategy", () => {
     await expect(page.getByRole("button", { name: "Research this funder" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Start strategy research" })).toHaveCount(0);
     await axe(page);
+    // Task 42d (task-42c-review.md Minor 1): the words are the action's only: leaving the page and coming back (in-app, so the grants layout and
+    // its words stay mounted) shows none of them, and focus is not moved to the empty line
+    await page.getByRole("link", { name: /^Back to / }).first().click();
+    await expect(page).not.toHaveURL(/\/strategy$/);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/strategy$/);
+    await expect(page.getByRole("button", { name: "Research this funder" })).toBeVisible();
+    await expect(page.locator("#action-status")).toHaveText("");
+    await expect(page.locator("#action-status")).not.toBeFocused();
   });
 });

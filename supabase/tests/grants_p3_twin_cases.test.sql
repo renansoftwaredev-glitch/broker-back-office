@@ -42,7 +42,8 @@ create temp table date_cases as select c from jsonb_array_elements($date_cases$[
   {"name":"a year under 100 is read as 19xx for the leap day","text":"0096-02-29 and 0099-02-29","dates":["0096-02-29"],"rest":"  and 0099-02-29"},
   {"name":"numbers but no date","text":"16 pages by 2027","dates":[],"rest":"16 pages by 2027"},
   {"name":"a date inside another date's words: the longest is taken out first","text":"Due 1/2/2027 or 11/2/2027.","dates":["2027-01-02","2027-11-02"],"rest":"Due   or  ."},
-  {"name":"the shorter date written first","text":"From 2/1/2027 to 12/1/2027","dates":["2027-02-01","2027-12-01"],"rest":"From   to  "}
+  {"name":"the shorter date written first","text":"From 2/1/2027 to 12/1/2027","dates":["2027-02-01","2027-12-01"],"rest":"From   to  "},
+  {"name":"two dates of one length that overlap: code-unit order breaks the tie","text":"1/2/2027-2-3","dates":["2027-01-02","2027-02-03"],"rest":" -2-3"}
 ]$date_cases$::jsonb) c;
 create temp table pattern_numbers as select $pattern_numbers${"award_ids":[11,12,13,14],"m":4,"capped":false,"listings":["10.351"],"fiscal_years":[2024,2025],"kinds":{"recipient_class_share":{"n":3,"numbers":{"small_business":2,"nonprofit":1,"no_class":1}},"amount_range":{"n":4,"numbers":{"p10_cents":100000,"median_cents":250000,"p90_cents":400000}},"state_share":{"n":4,"numbers":{"KS":3,"NE":1,"no_state":0}},"awards_per_fiscal_year":{"n":4,"numbers":{"2024":1,"2025":3,"no_year":0}},"repeat_recipients":{"n":1,"numbers":{"recipients":3,"repeat_recipients":1,"no_recipient":0}}}}$pattern_numbers$::jsonb as a;
 create temp table pattern_cases as select c from jsonb_array_elements($pattern_cases$[

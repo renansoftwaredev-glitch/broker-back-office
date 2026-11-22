@@ -39,7 +39,7 @@ test("startStrategy: with no research on the grant, the move and the research st
 test("startStrategy: a failed read after the move still reads the page again and says the research did not start", async () => {
   fake.fail("rpc.grant_profile_current", failure("57014"));
   expect(await startStrategy({ application_id: 5 })).toEqual({
-    ok: true, data: { research: { ok: false, error: "We could not check the grant's research. Choose Research this funder on this page to start it." } },
+    ok: true, data: { research: { ok: false, error: "We could not check the grant's research. Open this page again to see what to do next." } },
   });
   expect(research).not.toHaveBeenCalled();
   expect(refreshed.n).toBe(1);

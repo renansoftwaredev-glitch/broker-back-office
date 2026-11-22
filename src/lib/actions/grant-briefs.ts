@@ -22,7 +22,9 @@ const ARCHIVED = "This grant workspace is archived. An owner or admin can restor
 const NO_DECISION = "Check eligibility before starting strategy work.";
 const NOT_IN_STRATEGY = "Start strategy research on this application before building its brief.";
 const NOTHING_TO_REBUILD = "This brief waits for its decision. It is built again only once it is out of date or approved as Investigate further.";
-const RESEARCH_UNREAD = "We could not check the grant's research. Choose Research this funder on this page to start it.";
+// Task 42d (task-42c-review.md Minor 7): the page offers Research this funder only for research not started or stuck building, so the words
+// name no button: the page read again shows what to do next
+const RESEARCH_UNREAD = "We could not check the grant's research. Open this page again to see what to do next.";
 // GR031 from a staff claim (fix round 1, T37-a): the claim may cite a fact, a finding or another statement, so the words name no document
 const NOT_IN_SOURCES = "This number is not in the sources you cited. Write each number as a cited source writes it.";
 
