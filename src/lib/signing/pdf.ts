@@ -1,6 +1,7 @@
-import { degrees, PDFArray, PDFDict, PDFDocument, type PDFFont, type PDFImage, PDFName, type PDFObject, type PDFPage, PDFStream, rgb, StandardFonts } from "@pdfme/pdf-lib";
+import { type Color, degrees, PDFArray, PDFDict, PDFDocument, type PDFFont, type PDFImage, PDFName, type PDFObject, type PDFPage, PDFStream, rgb, type Rotation, StandardFonts } from "@pdfme/pdf-lib";
 import { PLACEHOLDERS } from "@/lib/automation/placeholders";
 import { type Run, type TextBlockType, type WRITE_FIELD_KINDS, type WrittenDocument, winAnsi } from "./document";
+import { drawable, embedFaces, type Face, type Faces } from "./fonts";
 
 export { winAnsi }; // in document.ts since Task 88 fix round 1 (the writer warns about characters the PDF cannot print)
 import { FIELD_WORDS, fieldName, type FieldKind, type PrefillKey } from "./fields";
@@ -8,8 +9,9 @@ import { FIELD_WORDS, fieldName, type FieldKind, type PrefillKey } from "./field
 // The signing PDFs (Task 84a), pure so the routes, the send action and the tests share them: checking an uploaded PDF before it is sent,
 // turning typed text into a PDF, and building the signed copy (the original pages, flat, with a footer; a signature page; a certificate).
 // Every PDF made here names the business as its producer and creator, never the tool that made it (I6), and holds no script, form or
-// attached file (I8). Only the standard fonts are used.
-// ponytail: winAnsi() prints "?" for characters outside Windows-1252 (the events keep the exact text); embed a Unicode font with fontkit when a client needs it.
+// attached file (I8). The signed copy draws with Noto Sans, Noto Sans CJK and Great Vibes (Task ES-2a, src/lib/signing/fonts.ts), so every
+// name and value prints as typed; a document typed or written in the app keeps the standard fonts (the writer warns about characters
+// outside Windows-1252, winAnsi).
 
 export const MAX_PDF_BYTES = 10 * 1024 * 1024; // [A]
 export const MAX_PDF_PAGES = 100; // [A]
@@ -104,27 +106,44 @@ function setMetadata(doc: PDFDocument, title: string, business: string) {
   doc.setSubject("");
 }
 
-// The lines `text` takes at this size and width: words wrapped, a word longer than the width cut by character. Already winAnsi'd.
-function wrap(text: string, font: PDFFont, size: number, width: number): string[] {
+// What text is written with: a standard font (its text through winAnsi) or a Unicode face (Task ES-2a).
+type Pen = {
+  clean: (text: string) => string;
+  widthOfTextAtSize: (text: string, size: number) => number;
+  draw: (page: PDFPage, text: string, o: { x: number; y: number; size: number; color?: Color; rotate?: Rotation }) => void;
+};
+const standardPen = (font: PDFFont): Pen => ({
+  clean: winAnsi,
+  widthOfTextAtSize: (text, size) => font.widthOfTextAtSize(text, size),
+  draw: (page, text, o) => page.drawText(text, { ...o, font }),
+});
+export const facePen = (face: Face): Pen => ({
+  clean: drawable,
+  widthOfTextAtSize: (text, size) => face.widthOfTextAtSize(text, size),
+  draw: (page, text, o) => face.draw(page, text, o),
+});
+
+// The lines `text` takes at this size and width: words wrapped, a word longer than the width cut by character (by code point, Task ES-2a:
+// never inside a surrogate pair). Already cleaned for the pen.
+function wrap(text: string, font: Pen, size: number, width: number): string[] {
   const lines: string[] = [];
   for (const paragraph of text.split(/\r?\n/)) {
     let line = "";
-    for (const word of winAnsi(paragraph).split(" ")) {
+    for (const word of font.clean(paragraph).split(" ")) {
       const next = line ? `${line} ${word}` : word;
       if (font.widthOfTextAtSize(next, size) <= width) {
         line = next;
         continue;
       }
       if (line) lines.push(line);
-      line = "";
-      let rest = word;
-      while (font.widthOfTextAtSize(rest, size) > width) {
+      let rest = [...word];
+      while (rest.length > 1 && font.widthOfTextAtSize(rest.join(""), size) > width) {
         let cut = rest.length - 1;
-        while (cut > 1 && font.widthOfTextAtSize(rest.slice(0, cut), size) > width) cut -= 1;
-        lines.push(rest.slice(0, cut));
+        while (cut > 1 && font.widthOfTextAtSize(rest.slice(0, cut).join(""), size) > width) cut -= 1;
+        lines.push(rest.slice(0, cut).join(""));
         rest = rest.slice(cut);
       }
-      line = rest;
+      line = rest.join("");
     }
     lines.push(line);
   }
@@ -132,7 +151,7 @@ function wrap(text: string, font: PDFFont, size: number, width: number): string[
 }
 
 // Writes lines down pages, starting on `page` at `y`, adding pages as they fill; refuses past MAX_PDF_PAGES. Returns where it ended.
-function writeLines(doc: PDFDocument, start: { page: PDFPage; y: number }, lines: string[], font: PDFFont, size: number) {
+function writeLines(doc: PDFDocument, start: { page: PDFPage; y: number }, lines: string[], font: Pen, size: number) {
   let { page, y } = start;
   const step = size * 1.4;
   for (const line of lines) {
@@ -141,7 +160,7 @@ function writeLines(doc: PDFDocument, start: { page: PDFPage; y: number }, lines
       page = doc.addPage(LETTER);
       y = LETTER[1] - MARGIN;
     }
-    if (line) page.drawText(line, { x: MARGIN, y, size, font, color: rgb(0, 0, 0) });
+    if (line) font.draw(page, line, { x: MARGIN, y, size, color: rgb(0, 0, 0) });
     y -= step;
   }
   return { page, y };
@@ -150,8 +169,8 @@ function writeLines(doc: PDFDocument, start: { page: PDFPage; y: number }, lines
 /** A typed document as a PDF: the title, who it is from, and the body wrapped onto Letter pages. Over 100 pages throws RangeError("SG007"). */
 export async function textToPdf(title: string, body: string, business: string): Promise<Uint8Array> {
   const doc = await PDFDocument.create({ updateMetadata: false });
-  const regular = await doc.embedFont(StandardFonts.Helvetica);
-  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const regular = standardPen(await doc.embedFont(StandardFonts.Helvetica));
+  const bold = standardPen(await doc.embedFont(StandardFonts.HelveticaBold));
   const first = doc.addPage(LETTER);
   let at = writeLines(doc, { page: first, y: LETTER[1] - MARGIN }, wrap(business, regular, 10, WIDTH), regular, 10);
   at = writeLines(doc, { page: at.page, y: at.y - 6 }, wrap(title, bold, 16, WIDTH), bold, 16);
@@ -436,6 +455,10 @@ export type StampInput = {
   signers: StampSigner[];
   // with fields, each signer signs in their boxes and the signature page is left out; with none, Task 85a's signature page
   fields?: StampField[];
+  // Task ES-2a (item 7): the audit trail's fingerprint, the SHA-256 chain head of the request's events recorded before this signature (the
+  // signing's own event continues the chain), and the Verify page's address for "How to check this record"
+  audit?: { sha256: string; events: number };
+  verifyUrl?: string;
 };
 
 const EVENT_WORDS: Record<string, string> = {
@@ -520,6 +543,21 @@ export function certificateLines(input: StampInput & { pages: number }): string[
         ...(more > 0 ? [`and ${more} more, kept with the request`] : []),
       ];
     }),
+    // Task ES-2a (item 7): the audit trail's fingerprint, and how anyone holding the file can check it
+    ...(input.audit
+      ? [
+          "",
+          `Audit trail fingerprint: ${input.audit.sha256}`,
+          `(SHA-256 chained over the ${input.audit.events} ${input.audit.events === 1 ? "event" : "events"} recorded for this request before the last signature, in order; each event the request records stores the one before it, and the last signature's own event continues the chain)`,
+        ]
+      : []),
+    ...(input.verifyUrl
+      ? [
+          "",
+          "How to check this record",
+          `This file is sealed with a digital signature, so a PDF reader's signature panel shows whether anything in it changed after it was signed. To check that it is the file that was signed, open ${input.verifyUrl} and drop the file on the page: your browser works out the file's SHA-256 fingerprint and sends only that, never the file, and the page says whether it matches a document signed through ${input.business}. The same fingerprint is in the email everyone got when the document was signed. A copy that was changed in any way, even by one character, does not match.`,
+        ]
+      : []),
   ];
 }
 
@@ -540,16 +578,18 @@ export async function stampSigned(input: StampInput): Promise<Uint8Array> {
     page.node.delete(PDFName.of("AA"));
   }
   const doc = await PDFDocument.create({ updateMetadata: false });
-  const regular = await doc.embedFont(StandardFonts.Helvetica);
-  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
-  const script = await doc.embedFont(StandardFonts.TimesRomanItalic);
-  const footer = winAnsi(`Signed electronically · Ref ${input.requestRef}`);
+  const footer = `Signed electronically · Ref ${input.requestRef}`;
+  const certificate = certificateLines({ ...input, pages: source.getPageCount() });
+  // Task ES-2a (item 3): every character the copy draws, each font embedded as a subset of them
+  const faces = await embedFaces(doc, [footer, certificate, input, signatureWords(input)]);
+  const regular = facePen(faces.regular);
+  const bold = facePen(faces.bold);
 
   // ponytail: links on the original pages are dropped with the scripts (markup is refused at send); keep plain URI links if clients ask.
   const pages = await doc.copyPages(source, source.getPageIndices());
   for (const page of pages) {
     doc.addPage(page);
-    page.drawText(footer, { x: 24, y: 12, size: 8, font: regular, color: rgb(0.2, 0.2, 0.2) });
+    regular.draw(page, footer, { x: 24, y: 12, size: 8, color: rgb(0.2, 0.2, 0.2) });
   }
 
   const fields = input.fields ?? [];
@@ -561,17 +601,15 @@ export async function stampSigned(input: StampInput): Promise<Uint8Array> {
       const page = pages[field.page - 1];
       // fix round 1 (M8): a field never silently left out of the signed copy
       if (!page) throw new Error("FIELD_PAGE");
-      drawField(page, field, { regular, script, drawing: drawings.get(field.signerPosition) });
+      drawField(page, field, faces, drawings.get(field.signerPosition));
     }
   } else {
-    await signaturePages(doc, input, { regular, bold, script });
+    await signaturePages(doc, input, faces);
   }
 
   // the certificate
-  const certificate = doc.addPage(LETTER);
-  const at = writeLines(doc, { page: certificate, y: LETTER[1] - MARGIN }, ["Signing certificate"], bold, 16);
-  const lines = certificateLines({ ...input, pages: source.getPageCount() }).flatMap((line) => wrap(line, regular, 8, WIDTH));
-  writeLines(doc, { page: at.page, y: at.y - 6 }, lines, regular, 8);
+  const at = writeLines(doc, { page: doc.addPage(LETTER), y: LETTER[1] - MARGIN }, ["Signing certificate"], bold, 16);
+  writeLines(doc, { page: at.page, y: at.y - 6 }, certificate.flatMap((line) => wrap(line, regular, 8, WIDTH)), regular, 8);
 
   setMetadata(doc, input.title, input.business);
   return doc.save();
@@ -579,7 +617,17 @@ export async function stampSigned(input: StampInput): Promise<Uint8Array> {
 
 // The signature pages (Task 85a; with no fields): every signer in order, with their drawing or their typed name; a new page when the next one
 // would not fit.
-async function signaturePages(doc: PDFDocument, input: StampInput, { regular, bold, script }: { regular: PDFFont; bold: PDFFont; script: PDFFont }) {
+// The words of the signature pages for one signer (also counted for the fonts' subsets).
+const signerWords = (signer: StampSigner, timeZone: string) => [
+  `${signer.name} (${signer.email})`,
+  `Signed ${local(signer.signedAt, timeZone)} (${utc(signer.signedAt)})`,
+  ...signedFrom(signer.events),
+  ...(signer.inPersonHost ? [inPerson(signer.inPersonHost)] : []),
+];
+const signatureWords = (input: StampInput) => [`${input.title}, from ${input.business}`, ...input.signers.flatMap((s) => [`Signer ${s.position}, ${s.role}`, ...signerWords(s, input.timeZone)])];
+
+async function signaturePages(doc: PDFDocument, input: StampInput, faces: Faces) {
+  const [regular, bold] = [facePen(faces.regular), facePen(faces.bold)];
   let at = writeLines(doc, { page: doc.addPage(LETTER), y: LETTER[1] - MARGIN }, [input.signers.length === 1 ? "Signature" : "Signatures"], bold, 16);
   at = writeLines(doc, { page: at.page, y: at.y - 6 }, wrap(`${input.title}, from ${input.business}`, regular, 11, WIDTH), regular, 11);
   let { page, y } = at;
@@ -590,7 +638,7 @@ async function signaturePages(doc: PDFDocument, input: StampInput, { regular, bo
       y = LETTER[1] - MARGIN;
     }
     if (input.signers.length > 1) {
-      page.drawText(winAnsi(`Signer ${signer.position}, ${signer.role}`), { x: MARGIN, y: y - 11, size: 11, font: bold });
+      bold.draw(page, `Signer ${signer.position}, ${signer.role}`, { x: MARGIN, y: y - 11, size: 11 });
       y -= 17;
     }
     y -= 12;
@@ -600,19 +648,17 @@ async function signaturePages(doc: PDFDocument, input: StampInput, { regular, bo
       y -= image.height * scale;
       page.drawImage(image, { x: MARGIN, y, width: image.width * scale, height: image.height * scale });
     } else {
+      // Task ES-2a: the typed name in the script face, made smaller (down to 12 pt) until it fits the 300-point line
+      let size = 28;
+      while (size > 12 && faces.script.widthOfTextAtSize(signer.name, size) > 300) size -= 1;
       y -= 28;
-      page.drawText(winAnsi(signer.name), { x: MARGIN, y, size: 28, font: script });
+      faces.script.draw(page, signer.name, { x: MARGIN, y, size });
     }
     page.drawLine({ start: { x: MARGIN, y: y - 6 }, end: { x: MARGIN + 300, y: y - 6 }, thickness: 0.5 });
     at = writeLines(
       doc,
       { page, y: y - 24 },
-      [
-        ...wrap(`${signer.name} (${signer.email})`, regular, 11, WIDTH),
-        `Signed ${local(signer.signedAt, input.timeZone)} (${utc(signer.signedAt)})`,
-        ...signedFrom(signer.events),
-        ...(signer.inPersonHost ? wrap(inPerson(signer.inPersonHost), regular, 11, WIDTH) : []),
-      ].map(winAnsi),
+      signerWords(signer, input.timeZone).flatMap((line) => wrap(line, regular, 11, WIDTH)),
       regular,
       11,
     );
@@ -658,41 +704,90 @@ function shownBox(page: PDFPage): { x: number; y: number; width: number; height:
   return x1 > x0 && y1 > y0 ? { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } : { x: media.x0, y: media.y0, width: media.x1 - media.x0, height: media.y1 - media.y0 };
 }
 
+// The page as displayed, in points (after /Rotate, inside the CropBox).
+function displayed(page: PDFPage): { across: number; down: number } {
+  const crop = shownBox(page);
+  return page.getRotation().angle % 180 === 0 ? { across: crop.width, down: crop.height } : { across: crop.height, down: crop.width };
+}
+
+/** Each page's displayed size in points (Task ES-2a: the fit check measures a field's box with them). */
+export async function pageSizes(original: Uint8Array): Promise<{ across: number; down: number }[]> {
+  return (await PDFDocument.load(original, LOAD)).getPages().map(displayed);
+}
+
+// ---------------------------------------------------------------- text fitting (Task ES-2a, item 4)
+
+/** The smallest size a value is printed at [A]: a value that fits its box only below it is refused when the signer signs. */
+export const MIN_FIT_SIZE = 6;
+const LEADING = 1.15;
+// a text field wraps onto lines; every other kind keeps one line
+const wraps = (kind: FieldKind) => kind === "text";
+const padOf = (width: number, height: number) => Math.min(2, width / 10, height / 10);
+
+/**
+ * How a value prints in a box `width` by `height` points: the largest size from min(0.75 x height, 24) down to MIN_FIT_SIZE at which it
+ * fits, wrapped onto lines where the kind allows, else null.
+ */
+export function fitValue(pen: Pen, kind: FieldKind, value: string, width: number, height: number): { size: number; lines: string[] } | null {
+  const pad = padOf(width, height);
+  const inner = width - 2 * pad;
+  for (let size = Math.min(height * 0.75, 24); size >= MIN_FIT_SIZE; size -= 0.5) {
+    const lines = wraps(kind) ? wrap(value, pen, size, inner) : [pen.clean(value)];
+    const wide = lines.some((line) => pen.widthOfTextAtSize(line, size) > inner);
+    if (!wide && (lines.length === 1 || lines.length * size * LEADING <= height - 2 * pad)) return { size, lines };
+  }
+  return null;
+}
+
+/** An entry to check: a field's kind, its box as fractions of its page, and the value it would print. */
+export type FitEntry = { kind: FieldKind; w: number; h: number; value: string };
+
+/** Whether each entry fits its box at MIN_FIT_SIZE or more, measured with the faces the copy draws with (a page's displayed size). */
+export function fits(faces: Faces, page: { across: number; down: number }, entry: FitEntry): boolean {
+  const face = entry.kind === "signature" || entry.kind === "initials" ? faces.script : faces.regular;
+  return fitValue(facePen(face), entry.kind, entry.value, entry.w * page.across, entry.h * page.down) !== null;
+}
+
 // One field in its box: a checkbox's mark, a drawn signature as the signer's image, anything else (initials too, fix round 1 M2) as text
-// sized to the box. It is turned with the page, so it reads upright as displayed, and starts from the box's displayed bottom-left corner.
-// A value too long for its box at 4 pt is cut and ends in "…"; the certificate holds it whole (fix round 1, I2).
-function drawField(page: PDFPage, field: StampField, fonts: { regular: PDFFont; script: PDFFont; drawing?: PDFImage }) {
+// fitted to the box (Task ES-2a: wrapped and made smaller down to 6 pt). It is turned with the page, so it reads upright as displayed, and
+// starts from the box's displayed top-left corner. A value that does not fit even at 6 pt (only one the signer did not type: the signer
+// page refuses theirs) prints on one line at 4 pt, cut and ending in "…"; the certificate holds it whole (fix round 1, I2).
+function drawField(page: PDFPage, field: StampField, faces: Faces, drawing?: PDFImage) {
   if (!field.value) return;
   const crop = shownBox(page);
   const angle = (((page.getRotation().angle % 360) + 360) % 360);
   const box: PageBox = { ...crop, rotation: angle };
-  const across = angle % 180 === 0 ? crop.width : crop.height; // the page as displayed, in points
-  const down = angle % 180 === 0 ? crop.height : crop.width;
+  const { across, down } = displayed(page);
   const width = field.w * across;
   const height = field.h * down;
   const rotate = degrees(angle);
-  const pad = Math.min(2, width / 10, height / 10);
+  const pad = padOf(width, height);
   // a point `dx` points right of and `dy` points above the box's displayed bottom-left corner
   const from = (dx: number, dy: number) => pagePoint(box, field.x + dx / across, field.y + field.h - dy / down);
 
-  if (field.kind === "signature" && fonts.drawing) {
-    const image = fonts.drawing;
-    const scale = Math.min((width - 2 * pad) / image.width, (height - 2 * pad) / image.height);
+  if (field.kind === "signature" && drawing) {
+    const scale = Math.min((width - 2 * pad) / drawing.width, (height - 2 * pad) / drawing.height);
     const [x, y] = from(pad, pad);
-    page.drawImage(image, { x, y, width: image.width * scale, height: image.height * scale, rotate });
+    page.drawImage(drawing, { x, y, width: drawing.width * scale, height: drawing.height * scale, rotate });
     return;
   }
-  const font = field.kind === "signature" || field.kind === "initials" ? fonts.script : fonts.regular;
-  let shown = field.kind === "checkbox" ? "X" : winAnsi(field.value);
-  let size = Math.max(4, Math.min(height * 0.75, 24));
-  while (size > 4 && font.widthOfTextAtSize(shown, size) > width - 2 * pad) size -= 0.5;
-  if (font.widthOfTextAtSize(shown, size) > width - 2 * pad) {
-    while (shown.length > 1 && font.widthOfTextAtSize(`${shown}…`, size) > width - 2 * pad) shown = shown.slice(0, -1);
-    shown = `${shown}…`;
+  const pen = facePen(field.kind === "signature" || field.kind === "initials" ? faces.script : faces.regular);
+  const value = field.kind === "checkbox" ? "X" : field.value;
+  let fitted = fitValue(pen, field.kind, value, width, height);
+  if (!fitted) {
+    let shown = [...pen.clean(value)];
+    while (shown.length > 1 && pen.widthOfTextAtSize(`${shown.join("")}…`, 4) > width - 2 * pad) shown = shown.slice(0, -1);
+    fitted = { size: 4, lines: [`${shown.join("")}…`] };
   }
-  const dx = field.kind === "checkbox" ? Math.max(pad, (width - font.widthOfTextAtSize(shown, size)) / 2) : pad;
-  const [x, y] = from(dx, Math.max(pad, (height - size) / 2) + size * 0.2);
-  page.drawText(shown, { x, y, size, font, rotate, color: rgb(0, 0, 0) });
+  const { size, lines } = fitted;
+  const step = size * LEADING;
+  // the lines as one block, centred in the box's height
+  const top = height - Math.max(pad, (height - (size + (lines.length - 1) * step)) / 2);
+  lines.forEach((line, i) => {
+    const dx = field.kind === "checkbox" ? Math.max(pad, (width - pen.widthOfTextAtSize(line, size)) / 2) : pad;
+    const [x, y] = from(dx, top - size * 0.8 - i * step);
+    pen.draw(page, line, { x, y, size, rotate, color: rgb(0, 0, 0) });
+  });
 }
 
 // ---------------------------------------------------------------- a drawn signature

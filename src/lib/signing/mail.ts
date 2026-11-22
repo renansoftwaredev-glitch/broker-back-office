@@ -154,7 +154,7 @@ export function sendSigningDone(db: ScopedDb, m: Common & { signedSha256: string
     `Download your signed copy here for the next 90 days: ${appUrl(signingLinkPath(m.token))}`,
     ...(m.replaces ? [REPLACES] : []),
     "",
-    `The signed file's SHA-256 fingerprint is ${m.signedSha256}. Any change to the file would change it.`,
+    `The signed file's SHA-256 fingerprint is ${m.signedSha256}. Any change to the file would change it. To check a copy, drop it on ${appUrl("/verify")}.`, // Task ES-2a
     "",
     `To ask for paper instead, reply to this email and ${m.business} will send you a paper copy of the signed document free of charge.`,
     "",

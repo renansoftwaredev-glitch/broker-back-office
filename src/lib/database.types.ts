@@ -3861,14 +3861,14 @@ isOneToOne: false
                   ]
                 },"signing_events": {
                   Row: {
-                    "at": string,"client_id": number,"created_at": string,"detail": NonNullable<Json>,"email": string | null,"id": number,"ip": string | null,"kind": string,"signer_id": number,"updated_at": string,"user_agent": string | null
+                    "at": string,"chain_seq": number,"client_id": number,"created_at": string,"detail": NonNullable<Json>,"email": string | null,"id": number,"ip": string | null,"kind": string,"prev_sha256": string | null,"request_id": number,"sha256": string,"signer_id": number,"updated_at": string,"user_agent": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "at"?: string,"client_id": number,"created_at"?: string,"detail"?: NonNullable<Json>,"email"?: string | null,"id"?: never,"ip"?: string | null,"kind": string,"signer_id": number,"updated_at"?: string,"user_agent"?: string | null
+                    "at"?: string,"chain_seq": number,"client_id": number,"created_at"?: string,"detail"?: NonNullable<Json>,"email"?: string | null,"id"?: never,"ip"?: string | null,"kind": string,"prev_sha256"?: string | null,"request_id": number,"sha256": string,"signer_id": number,"updated_at"?: string,"user_agent"?: string | null
                   }
                   Update: {
-                    "at"?: string,"client_id"?: number,"created_at"?: string,"detail"?: NonNullable<Json>,"email"?: string | null,"id"?: never,"ip"?: string | null,"kind"?: string,"signer_id"?: number,"updated_at"?: string,"user_agent"?: string | null
+                    "at"?: string,"chain_seq"?: number,"client_id"?: number,"created_at"?: string,"detail"?: NonNullable<Json>,"email"?: string | null,"id"?: never,"ip"?: string | null,"kind"?: string,"prev_sha256"?: string | null,"request_id"?: number,"sha256"?: string,"signer_id"?: number,"updated_at"?: string,"user_agent"?: string | null
                   }
                   Relationships: [
                     {
@@ -6872,11 +6872,24 @@ isOneToOne: false
 "signing_replace_signer":
 { Args: { "p_client_id": number,"p_email": string,"p_name": string,"p_reason": string,"p_signer_id": number }; Returns: Json
                            },
+"signing_seal_key":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "certificate_pem": string,"id": number,"kek_version": string,"sealed_key": string,"wrapped_key": string
+            }[]
+                           },
+"signing_seal_key_put":
+{ Args: { "p_certificate_pem": string,"p_kek_version": string,"p_sealed_key": string,"p_wrapped_key": string }; Returns: {
+              "certificate_pem": string,"id": number,"kek_version": string,"sealed_key": string,"wrapped_key": string
+            }[]
+                           },
 "signing_send_from_template":
 { Args: { "p_client_id": number,"p_contact_id": number,"p_engine_key": string,"p_expires_at": string,"p_opportunity_id": number,"p_template_id": number,"p_token_hash": string,"p_workflow_id": number }; Returns: number
                            },
 "signing_template_save":
 { Args: { "p_client_id": number,"p_content"?: Json,"p_document_id": number,"p_expires_in_days": number,"p_fields": Json,"p_logo"?: string,"p_name": string,"p_not_excluded": boolean,"p_original_sha256": string,"p_page_count": number,"p_remind_every_days": number,"p_roles": Json,"p_template_id": number,"p_title": string }; Returns: number
+                           },
+"signing_verify":
+{ Args: { "p_sha256": string }; Returns: Json
                            },
 "signing_viewed":
 { Args: { "p_client_id": number,"p_ip": string,"p_signer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: undefined

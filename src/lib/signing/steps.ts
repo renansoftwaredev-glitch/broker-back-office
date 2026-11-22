@@ -7,8 +7,11 @@ import { loadFundingContact } from "@/lib/funding/footer";
 import { DISCLOSURE_VERSION, disclosureSha256, disclosureText, PORTAL_DISCLOSURE_VERSION, portalDisclosureText } from "./disclosure";
 import { dateSignedText, type FieldKind, initialsOf, SIGNED_KINDS } from "./fields";
 import { type SigningLink, signerCode } from "./link";
+import { appUrl } from "@/lib/app-url";
+import { measureFaces } from "./fonts";
 import { businessEmail, sendSigningDone, sendSigningTurn } from "./mail";
-import { type CertificateEvent, type StampSigner, stampSigned } from "./pdf";
+import { type CertificateEvent, type FitEntry, fits, pageSizes, type StampSigner, stampSigned } from "./pdf";
+import { sealSigned } from "./seal";
 import { bytea, readSealed, removeSigned, sha256Hex, storeSignature, storeSigned } from "./store";
 
 // Signing's consent and sign steps (moved here once from /s/[token]/consent and /s/[token]/sign, Task F1-2d, funding spec §12, I12), so the
@@ -23,6 +26,8 @@ const MAX_EVENTS = 2000; // ponytail: the certificate counts at most this many e
 
 type EventRow = {
   signer_id: number;
+  chain_seq: number | null; // Task ES-2a (item 7): the request's hash chain
+  sha256: string | null;
   kind: string;
   at: string;
   ip: string | null;
@@ -73,6 +78,12 @@ type FieldRow = {
   filled_at: string | null;
 };
 
+// The audit trail's fingerprint (Task ES-2a, item 7): the chain head (the request's newest chained event) and how many events it covers.
+function auditHead(rows: EventRow[]): { sha256: string; events: number } | undefined {
+  const head = rows.reduce<EventRow | null>((best, e) => (e.chain_seq !== null && (best === null || e.chain_seq > best.chain_seq!) ? e : best), null);
+  return head?.sha256 ? { sha256: head.sha256.replace(/^\\x/, ""), events: head.chain_seq! } : undefined;
+}
+
 // Whether the signer saw the document before signing (I14, review I3): opened it themselves (or fetched it some way not named), else saw it in
 // the signing page's frame, else neither.
 function seen(rows: EventRow[]): "opened" | "shown" | null {
@@ -82,6 +93,45 @@ function seen(rows: EventRow[]): "opened" | "shown" | null {
 }
 
 const failure = (what: string, code: string | undefined) => Object.assign(new Error(`Could not ${what}`), { code });
+
+// fix round 1 (M1): the initials the signed copy shows, by code points (EN155 N2)
+const initialsFor = (name: string) => initialsOf(name) || Array.from(name).slice(0, 1).join("");
+
+type Boxed = { id: number; signer_position: number; kind: FieldKind; page: number; w: number | string; h: number | string; prefill: string | null };
+type OwnEntry = { id: number; page: number; entry: FitEntry; byName: boolean };
+
+/**
+ * What this signer would print (Task ES-2a, item 4): their own text fields' typed values (by field id), and their typed name in their name,
+ * initials and, when typed, signature boxes.
+ */
+export function ownEntries(fields: Boxed[], position: number, values: Record<string, string | boolean>, { name, method }: { name?: string; method?: "typed" | "drawn" }): OwnEntry[] {
+  const out: OwnEntry[] = [];
+  for (const f of fields) {
+    if (f.signer_position !== position || f.prefill) continue;
+    const box = { w: Number(f.w), h: Number(f.h) };
+    const typed = values[String(f.id)];
+    if (f.kind === "text" && typeof typed === "string" && typed.trim()) out.push({ id: f.id, page: f.page, entry: { kind: f.kind, ...box, value: typed }, byName: false });
+    else if (name && (f.kind === "name" || f.kind === "initials" || (f.kind === "signature" && method !== "drawn"))) {
+      out.push({ id: f.id, page: f.page, entry: { kind: f.kind, ...box, value: f.kind === "initials" ? initialsFor(name) : name }, byName: true });
+    }
+  }
+  return out;
+}
+
+/** The entries that would print below MIN_FIT_SIZE on pages of these displayed sizes (a field past the last page is left to FIELD_PAGE). */
+export async function unfitEntries(sizes: { across: number; down: number }[], entries: OwnEntry[]): Promise<OwnEntry[]> {
+  if (entries.length === 0) return [];
+  const faces = await measureFaces(entries.map((e) => e.entry.value).join(""));
+  return entries.filter((e) => sizes[e.page - 1] && !fits(faces, sizes[e.page - 1]!, e.entry));
+}
+
+// FIT when a typed field value is too long for its box, FIT_NAME when only the name is; null when everything fits.
+async function unfit(original: Uint8Array, fields: Boxed[], position: number, values: Record<string, string | boolean>, signer: { name: string; method: "typed" | "drawn" }) {
+  const entries = ownEntries(fields, position, values, signer);
+  if (entries.length === 0) return null;
+  const bad = await unfitEntries(await pageSizes(original), entries);
+  return bad.length === 0 ? null : bad.some((e) => !e.byName) ? "FIT" : "FIT_NAME";
+}
 
 /**
  * The consent box (consent=on): agreement to electronic records for this document, with the disclosure's version and the SHA-256 of its
@@ -150,14 +200,18 @@ export async function signStep(
   if (fieldsError) throw failure("read the fields", fieldsError.code);
   const fields = (fieldData ?? []) as unknown as FieldRow[];
   const typed = fields.filter((f) => f.signer_position === link.position && (f.kind === "text" || f.kind === "checkbox") && !f.prefill);
-  if (typed.length > 0) {
-    const values = Object.fromEntries(typed.map((f) => [String(f.id), f.kind === "checkbox" ? field(`field-${f.id}`) !== null : String(field(`field-${f.id}`) ?? "").slice(0, 500)]));
-    const { error } = await db.rpc("signing_field_fill", { p_signer_id: link.signerId, p_token_hash: link.hash, p_values: values });
-    if (error) return { error: signerCode(error) ?? "RETRY", status: error.code === "SG008" ? 400 : 409 };
-  }
+  const values = Object.fromEntries(typed.map((f) => [String(f.id), f.kind === "checkbox" ? field(`field-${f.id}`) !== null : String(field(`field-${f.id}`) ?? "").slice(0, 500)]));
 
   const original = await readSealed(db, admin, link.originalDocumentId, null);
   if (sha256Hex(original) !== link.originalSha256) return { error: "SG004", status: 409 };
+  // Task ES-2a (item 4): every value this signer types prints in its box at 6 pt or more; else nothing is recorded and the page says so
+  const tooLong = await unfit(original, fields, link.position, values, { name, method });
+  if (tooLong) return { error: tooLong, status: 400 };
+
+  if (typed.length > 0) {
+    const { error } = await db.rpc("signing_field_fill", { p_signer_id: link.signerId, p_token_hash: link.hash, p_values: values });
+    if (error) return { error: signerCode(error) ?? "RETRY", status: error.code === "SG008" ? 400 : 409 };
+  }
 
   const { data: signerData, error: signersError } = await db
     .select("signing_signers", "id, position, role, name, email, signed_name, method, signed_at, signature_document_id, expires_at")
@@ -169,7 +223,7 @@ export async function signStep(
   // one time for the signed copy and the record (review M4)
   const signedAt = new Date();
   // fix round 1 (M1): the initials and the date the signed copy shows, made once here and stored as they are
-  const initials = initialsOf(name) || Array.from(name).slice(0, 1).join(""); // by code points (EN155 N2)
+  const initials = initialsFor(name);
   const dateSigned = dateSignedText(signedAt, link.timeZone);
   const drawing = png ? await storeSignature(db, admin, link, png) : undefined;
   const complete = (extra: { p_signed_document_id?: number; p_signed_sha256?: string; p_next_token_hash?: string }) =>
@@ -218,7 +272,9 @@ export async function signStep(
   // cannot be made, this signer's drawing goes again (fix round 1, M6)
   let stored: { id: number; sha256: string };
   try {
-    stored = await storeSigned(db, admin, link, await stampLast(db, admin, link, signers, original, { name, method, png, signedAt, ip, userAgent, initials, dateSigned }));
+    // Task ES-2a (item 1): sealed last, so the stored SHA-256 is the sealed file's
+    const stamped = await stampLast(db, admin, link, signers, original, { name, method, png, signedAt, ip, userAgent, initials, dateSigned });
+    stored = await storeSigned(db, admin, link, await sealSigned(admin, stamped, link.business));
   } catch (caught) {
     await removeSigned(db, admin, drawing);
     // fix round 1 (M8): a field on a page the document does not have is never left out of the copy; the signing waits for a new link
@@ -273,7 +329,7 @@ async function stampLast(db: ScopedDb, admin: Admin, link: SigningLink, signers:
   if (fieldsError) throw failure("read the fields", fieldsError.code);
   const fields = (fieldData ?? []) as unknown as FieldRow[];
   const { data: eventData, error: eventsError } = await db
-    .select("signing_events", "signer_id, kind, at, ip, user_agent, email, detail")
+    .select("signing_events", "signer_id, kind, at, ip, user_agent, email, detail, chain_seq, sha256")
     .in("signer_id", signers.map((s) => s.id))
     .order("id")
     .limit(MAX_EVENTS);
@@ -324,6 +380,8 @@ async function stampLast(db: ScopedDb, admin: Admin, link: SigningLink, signers:
     timeZone: link.timeZone,
     originalSha256: link.originalSha256,
     requestRef: String(link.requestId),
+    audit: auditHead(rows),
+    verifyUrl: appUrl("/verify"),
     signers: stampSigners,
     // Task 85b: every field in its box; this signer's own signing fields take what signing_complete stores for them in a moment
     fields: fields.map((f) => {

@@ -128,6 +128,7 @@ export const APP_ROUTES: readonly string[] = [
   "/partners/[code]/sign-in",
   "/partners/[code]/sign-in/[token]",
   "/s/[token]",
+  "/verify",
   "/set-password",
   "/tasks",
 ];

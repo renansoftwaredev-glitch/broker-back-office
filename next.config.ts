@@ -60,7 +60,7 @@ const nextConfig: NextConfig = {
       { source: "/p/:token", headers: PRIVATE_LINK },
       { source: "/d/:path*", headers: PRIVATE_LINK },
       { source: "/s/:token", headers: PRIVATE_LINK },
-      { source: "/s/:token/:action(view|consent|sign|paper|decline|hand-off)", headers: PRIVATE_LINK },
+      { source: "/s/:token/:action(view|consent|sign|paper|decline|hand-off|fit)", headers: PRIVATE_LINK },
       { source: "/s/:token/document", headers: SIGNING_DOCUMENT },
       { source: "/i/:token", headers: PRIVATE_LINK }, // the customer's invoice (Task 34a)
       { source: "/e/:path*", headers: PRIVATE_LINK }, // the customer's estimate and its answer route (Task 36)
@@ -86,7 +86,15 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["@duckdb/node-api"],
   // Task F1-3b (C404): the statement worker's scan opens each PDF in a worker thread whose code is a string (src/lib/funding/statement-scan.ts),
   // so file tracing cannot see its import of pdfjs-dist: the files it loads are listed here for that route
-  outputFileTracingIncludes: { "/api/statement-worker": ["./node_modules/pdfjs-dist/package.json", "./node_modules/pdfjs-dist/legacy/build/*.mjs"] },
+  // Task ES-2a: the signed copy and the fit check read their fonts and HarfBuzz's subsetter from disk (src/lib/signing/fonts.ts). The Latin
+  // and script fonts go wherever a copy may be stamped (the sign routes, and the send action's dry run on any page); the 14 MB CJK font
+  // only to the routes that stamp a signer's name or check one (a dry run draws sample text only)
+  outputFileTracingIncludes: {
+    "/api/statement-worker": ["./node_modules/pdfjs-dist/package.json", "./node_modules/pdfjs-dist/legacy/build/*.mjs"],
+    "/**": ["./src/assets/fonts/NotoSans-*.ttf", "./src/assets/fonts/GreatVibes-Regular.ttf", "./node_modules/harfbuzzjs/dist/harfbuzz-subset.wasm"],
+    "/s/**": ["./src/assets/fonts/NotoSansCJKjp-Regular.ttf"],
+    "/d/**": ["./src/assets/fonts/NotoSansCJKjp-Regular.ttf"],
+  },
   turbopack: {
     rules: {
       "*.css": {

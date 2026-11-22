@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 import { DocumentFrame, SignaturePad, ViewNotice } from "@/components/signature-pad";
+import { FitCheck } from "@/components/signing-fit";
 import { type FilledField, FilledFields, InitialsPreview, type SignerField, SignerFields, SignerPages } from "@/components/signing-fields-form";
 import { fieldName, fieldsForSigner, valueWords } from "@/lib/signing/fields";
 import { buttonVariants } from "@/components/ui/button";
@@ -68,7 +69,13 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
         <div className="flex flex-col gap-1">
           <p className="text-sm font-medium">The signed file&apos;s SHA-256 fingerprint</p>
           <p className="font-mono text-sm break-all">{link.signedSha256}</p>
-          <p className="meta">Any change to the file would change this fingerprint.</p>
+          <p className="meta">
+            Any change to the file would change this fingerprint. To check a copy later, drop it on the{" "}
+            <a href="/verify" className="underline underline-offset-4 hover:no-underline">
+              Verify page
+            </a>
+            .
+          </p>
         </div>
         <p className="text-sm">{`Would you like it on paper? Reply to the email from ${link.business}, and they will send you a paper copy free of charge.`}</p>
       </main>
@@ -181,6 +188,7 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
           {hasInitials && <InitialsPreview />}
         </div>
         <SignaturePad />
+        <FitCheck />
         <button type="submit" className={BUTTON + " self-start"}>
           Sign and agree
         </button>

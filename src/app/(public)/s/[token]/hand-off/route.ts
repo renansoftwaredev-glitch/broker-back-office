@@ -72,5 +72,5 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
       `Handed to ${name}`,
       `${emailed ? `We emailed ${name} a link to sign "${link.title}".` : `${name} will get a link to sign "${link.title}" by email.`} ${link.business} has been told. This link no longer works.`,
     );
-  });
+  }, { request });
 }

@@ -43,7 +43,7 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
     const signed = await signStep(db, admin, link, token, { name, method, png, field: (key) => form.get(key) }, who);
     if ("error" in signed) return signerAnswer(request, token, { error: signed.error }, signed.status);
     return answered(request, token, link);
-  });
+  }, { request });
 }
 
 // Signed: back to the page (it now shows how far the document got), or, in person, a page asking for the device back (the link was one use).

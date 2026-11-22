@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
 import { isLinkToken, newLinkToken, tokenHash } from "@/lib/proposals/token";
 import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
+import { perMinute } from "@/lib/rate-limit";
 import { linkReply } from "@/lib/vault/link";
 
 // The signer link, /s/<token> (Task 84a), copied from the document link (src/lib/vault/link.ts): a random 256-bit token of which only the
@@ -178,12 +179,43 @@ export function caller(request: Request): { ip: string | null; userAgent: string
   return { ip: ip ? ip.slice(0, 100) : null, userAgent: request.headers.get("user-agent")?.slice(0, 400) || null };
 }
 
-// Runs one of the link's routes: the token first (a dead or malformed one is Not found, the same for every case), then `run` with the
-// link and the client's scopedDb. A failure `run` does not answer itself gets a retry message; the log gets the error's code only.
-export async function signingRoute(admin: SupabaseClient<Database>, token: string, what: string, run: (link: SigningLink, db: ScopedDb) => Promise<Response>) {
+// Task ES-2a (item 5): the link's posts, at most POSTS_PER_MINUTE a minute per link and IP_POSTS_PER_MINUTE per address [A], counted once
+// the token is accepted (rate-limit.ts: made-up tokens never enter the map); the fit check, which runs while the signer types, has its own.
+export const POSTS_PER_MINUTE = 30;
+export const IP_POSTS_PER_MINUTE = 60;
+const LIMITS = {
+  post: { link: perMinute(POSTS_PER_MINUTE), address: perMinute(IP_POSTS_PER_MINUTE) },
+  fit: { link: perMinute(POSTS_PER_MINUTE * 2), address: perMinute(IP_POSTS_PER_MINUTE * 2) },
+};
+
+// The answer to a post past its limit: JSON 429 to a script, the page with the words to a form.
+function tooMany(request: Request, token: string): Response {
+  const answer = signerAnswer(request, token, { error: "SLOW" }, 429);
+  answer.headers.set("Retry-After", "60");
+  return answer;
+}
+
+// Runs one of the link's routes: the token first (a dead or malformed one is Not found, the same for every case), then, for a post (given
+// its request), the limits, then `run` with the link and the client's scopedDb. A failure `run` does not answer itself gets a retry
+// message; the log gets the error's code only.
+export async function signingRoute(
+  admin: SupabaseClient<Database>,
+  token: string,
+  what: string,
+  run: (link: SigningLink, db: ScopedDb) => Promise<Response>,
+  post?: { request: Request; bucket?: keyof typeof LIMITS },
+) {
   try {
     const link = await resolveSigningLink(admin, token);
-    return link ? await run(link, scopedDb(admin, link.clientId)) : linkReply({ error: "Not found" }, 404);
+    if (!link) return linkReply({ error: "Not found" }, 404);
+    if (post) {
+      const limits = LIMITS[post.bucket ?? "post"];
+      const address = `ip:${caller(post.request).ip ?? "unknown"}`;
+      if (limits.link.full(link.hash) || limits.address.full(address)) return tooMany(post.request, token);
+      limits.link.add(link.hash);
+      limits.address.add(address);
+    }
+    return await run(link, scopedDb(admin, link.clientId));
   } catch (error) {
     console.error(`signing link: could not ${what}`, { code: (error as { code?: unknown })?.code ?? "UNEXPECTED" });
     return linkReply({ error: "Try again" }, 500);
@@ -209,6 +241,10 @@ export const SIGNER_ERRORS: Record<string, string> = {
   REASON: "Use 500 characters or fewer for the reason, with no special characters.",
   DRAWING: "Draw your signature again, or type your name instead.",
   RETRY: "Something went wrong. Please try again.",
+  // Task ES-2a
+  SLOW: "Too many tries in a minute. Wait a minute, then try again.",
+  FIT: "An entry is too long to print in its box on the document. Shorten it, then sign again.",
+  FIT_NAME: "Your name is too long to print in its box on the document. Type a shorter form of it, for example without a middle name, then sign again.",
   DEMO: "This is a typed demo client, so no calls or messages go out.", // SEC-1: DEMO_WORDS.refused, the hand-off of a demo client's signer
 };
 

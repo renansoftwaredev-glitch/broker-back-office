@@ -49,6 +49,8 @@ const ALLOWED = [
   // Task 84a (ruling 53): the signer link has no user, like /d/; its helpers read the sealed contract and store the signed copy, and the
   // send action reads the member's own upload (signing_document_key checks the member uploaded it) and calls the service-role steps
   "src/app/(public)/s/**",
+  // Task ES-2a: the Verify page's lookup by a file's SHA-256 (signing_verify, the service role's only): no user, like /s/
+  "src/app/(public)/verify/**",
   "src/lib/signing/**",
   "src/lib/actions/signing.ts",
   // Task 84b (Ruling EN149): the staff download of a signed copy. vault_open, with the member's own session, checks the vault power, a
