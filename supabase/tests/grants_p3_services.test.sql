@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(66);
+select plan(75);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -385,6 +385,51 @@ select is((select count(*)::int from grant_service_disclosures where opportunity
 select throws_ok($$select grant_disclosure_record(pg_temp.told('K1', 'g-pb'))$$, '42501', null, 'and none is recorded on such a grant');
 reset role;
 
+-- ---------------------------------------------------------------- built briefs go stale when the services inputs change (fix round 1, I-1)
+
+-- B1 (E, agency A, on g-sv) ready again; B2 ready on N (agency A, g-no: equipment only); BS ready on S (agency S, g-sv). A sells crm and website, S
+-- website. No session acts (the people told are all of each workspace's staff).
+select set_config('request.jwt.claims', '', true);
+update grant_strategy_briefs set status = 'ready', stale_reason = null where id = pg_temp.id('b1');
+insert into grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version, status, inputs_hash, built_at, recommendation_proposed,
+                                   recommendation_cap)
+  select a.client_id, a.workspace_id, a.id, a.opportunity_id, 1, 'ready', repeat('c', 64), now(), 'investigate', 'investigate'
+  from grant_applications a where a.id in (pg_temp.app('K1', 'g-no'), pg_temp.app('KS', 'g-sv'));
+insert into ids select case when application_id = pg_temp.app('K1', 'g-no') then 'b2' else 'bs' end, id from grant_strategy_briefs
+  where application_id in (pg_temp.app('K1', 'g-no'), pg_temp.app('KS', 'g-sv'));
+delete from notifications;
+create function pg_temp.briefs() returns text language sql security definer as $$
+  select string_agg(i.name || ':' || b.status, ' ' order by i.name) from ids i join public.grant_strategy_briefs b on b.id = i.id where i.name in ('b1', 'b2', 'bs') $$;
+create function pg_temp.ready() returns void language sql security definer as $$
+  update public.grant_strategy_briefs set status = 'ready', stale_reason = null where id in (pg_temp.id('b1'), pg_temp.id('b2'), pg_temp.id('bs')) $$;
+select is(pg_temp.briefs(), 'b1:ready b2:ready bs:ready', 'three ready briefs');
+-- a write that changes no value
+update grant_settings set service_expense_types = service_expense_types, updated_at = now() where agency_id = (select id from agencies where name = 'agency-a');
+update grant_program_details set eligible_expense_types = eligible_expense_types, quotes_required = quotes_required,
+  approved_provider_required = approved_provider_required, updated_at = now() where opportunity_id in (pg_temp.grant_id('g-sv'), pg_temp.grant_id('g-no'));
+select is(pg_temp.briefs(), 'b1:ready b2:ready bs:ready', 'an update that changes no value marks nothing stale');
+-- the program's buying rules
+update grant_program_details set quotes_required = 3 where opportunity_id in (pg_temp.grant_id('g-sv'), pg_temp.grant_id('g-no'));
+select is(pg_temp.briefs(), 'b1:stale b2:ready bs:stale',
+  'a change of a program''s buying rules marks its briefs stale where it may cover the agency''s services (A''s and S''s on g-sv), not on g-no, which no one sells');
+select is((select stale_reason from grant_strategy_briefs where id = pg_temp.id('b1')), 'The program''s expense types or buying rules changed since it was built.',
+  'with its reason');
+select is(pg_temp.notes('grant_brief_stale:program_buying:' || pg_temp.grant_id('g-sv')), 'AS, AT', 'and the workspace''s staff are told');
+-- what the agency sells
+select pg_temp.ready();
+update grant_settings set service_expense_types = '{crm}' where agency_id = (select id from agencies where name = 'agency-a');
+select is(pg_temp.briefs(), 'b1:stale b2:ready bs:ready',
+  'dropping a type marks stale the agency''s briefs on grants that pay for it; another agency''s and an unrelated grant''s stay ready');
+select is((select stale_reason from grant_strategy_briefs where id = pg_temp.id('b1')), 'What we sell changed since it was built.', 'with its reason');
+select pg_temp.ready();
+update grant_settings set service_expense_types = '{crm,equipment}' where agency_id = (select id from agencies where name = 'agency-a');
+select is(pg_temp.briefs(), 'b1:ready b2:stale bs:ready', 'adding a type a program pays for marks its briefs stale too');
+-- the first save of an agency's list inserts its row
+select pg_temp.ready();
+delete from grant_settings where agency_id = (select id from agencies where name = 'agency-s');
+insert into grant_settings (agency_id, service_expense_types) select id, '{website}' from agencies where name = 'agency-s';
+select is(pg_temp.briefs(), 'b1:ready b2:ready bs:stale', 'and so does the first list an agency saves');
+
 -- ---------------------------------------------------------------- the writers' grants (ruling P7)
 
 select is((select string_agg(p.proname || ':' || has_function_privilege('authenticated', p.oid, 'execute') || ',' || has_function_privilege('anon', p.oid, 'execute')
@@ -394,8 +439,10 @@ select is((select string_agg(p.proname || ':' || has_function_privilege('authent
   'grant_disclosure_record:true,false,false grant_disclosure_review:true,false,false', 'the writers are the members'' only (P7)');
 select is((select string_agg(p.proname || ':' || has_function_privilege('authenticated', p.oid, 'execute') || ',' || has_function_privilege('service_role', p.oid, 'execute'), ' ' order by p.proname)
            from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-           where n.nspname = 'private' and p.proname in ('grant_may_cover_services', 'grant_strategy_guard')),
-  'grant_may_cover_services:false,false grant_strategy_guard:false,false', 'and the private helpers no API role calls');
+           where n.nspname = 'private' and p.proname in ('grant_may_cover_services', 'grant_program_details_services_stale', 'grant_settings_services_stale',
+                                                          'grant_strategy_guard')),
+  'grant_may_cover_services:false,false grant_program_details_services_stale:false,false grant_settings_services_stale:false,false grant_strategy_guard:false,false',
+  'and the private helpers and trigger functions no API role calls');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname in ('public', 'private') and p.proname in ('grant_application_stage_move', 'grant_brief_submit', 'grant_brief_request')
              and p.prosrc ~ 'grant_service_disclosures'), 0,

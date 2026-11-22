@@ -5,10 +5,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  CFR_200_318, CFR_200_319, cites2Cfr200, DISCLOSURE_TEXT, DISCLOSURE_VERSION, EXPENSE_TYPES, mayCoverServices, PAYMENT_BASES, paymentWords, servicesRiskClaim,
+  CFR_200_318, CFR_200_319, cites2Cfr200, DISCLOSURE_TEXT, DISCLOSURE_VERSION, EXPENSE_TYPES, mayCoverServices, namesFederalBuyingRules, PAYMENT_BASES, paymentWords,
+  servicesRiskClaim,
 } from "@/lib/grants/discovery/services";
 import { EXPENSE_WORDS } from "@/lib/grants/program-words";
-import { type BriefInputs, codeClaimFault } from "@/lib/grants/research/brief";
+import { type BriefInputs, codeClaimFault, type Ref } from "@/lib/grants/research/brief";
 import { bannedWords } from "@/lib/grants/research/claims";
 
 describe("mayCoverServices", () => {
@@ -59,20 +60,20 @@ describe("cites2Cfr200", () => {
   });
 });
 
-// a brief's inputs, as far as the services risk reads them: the research's first section is what creates the need
-const inputs = (over: Partial<BriefInputs> = {}): BriefInputs => ({
-  opportunityId: 8, sections: [{ id: 41, versionId: 51, text: "The program pays for websites and training.", char_start: 0, pageStarts: [0], maxQuoteWords: null, quoteAllowed: true }],
-  items: [], services: { federal: false, quotesRequired: 3, approvedProvider: "yes" }, ...over,
-} as unknown as BriefInputs);
+// what the services risk reads of a brief's inputs, and what codeClaims passes as its cause (the research's section)
+type Services = NonNullable<BriefInputs["services"]>;
+const risk = (services: Services | null | undefined, cause: Ref | null = ["section", 41]) => servicesRiskClaim({ services }, cause);
+const NON_FEDERAL: Services = { federal: false, quotesRequired: 3, approvedProvider: "yes" };
 
 describe("servicesRiskClaim", () => {
-  it("is none when the grant may not cover our services", () => {
-    expect(servicesRiskClaim(inputs({ services: null }))).toBeNull();
-    expect(servicesRiskClaim(inputs({ services: undefined }))).toBeNull();
+  it("is none when the grant may not cover our services, or nothing creates the need", () => {
+    expect(risk(null)).toBeNull();
+    expect(risk(undefined)).toBeNull();
+    expect(risk(NON_FEDERAL, null)).toBeNull();
   });
 
   it("for a federal award names 2 CFR 200.318(c)(1) and 200.319(b) in LIVE CHECK 16's words, says the client may have to buy competitively, and is for a grant professional", () => {
-    const c = servicesRiskClaim(inputs({ services: { federal: true, quotesRequired: 3, approvedProvider: "yes" } }))!;
+    const c = risk({ federal: true, quotesRequired: 3, approvedProvider: "yes" })!;
     expect(c).toMatchObject({ key: "code.risks.services", section: "risks", claim_type: "missing_evidence", origin: "code", needs: "grant_professional", computed: null });
     expect(c.text).toContain("2 CFR 200.318(c)(1)");
     expect(c.text).toContain("200.319(b)");
@@ -84,41 +85,44 @@ describe("servicesRiskClaim", () => {
       url: "https://www.ecfr.gov/api/renderer/v1/content/enhanced/current/title-2?part=200&section=200.318" });
     expect(CFR_200_319).toEqual({ cite: "2 CFR 200.319(b)", quote: "must be excluded from competing on those procurements",
       url: "https://www.ecfr.gov/api/renderer/v1/content/enhanced/current/title-2?part=200&section=200.319" });
-    // exactly one need, named in words, and what creates it: the research's own document (grant_claim_valid's missing_evidence rule)
+    // exactly one need, named in words, and what creates it: the cause it is given (grant_claim_valid's missing_evidence rule)
     expect([c.needed_fact_key, c.needed_doc_kind]).toEqual([null, null]);
     expect(c.needed_other).toMatch(/^The client's choice of vendor/);
     expect(c.refs).toEqual([{ kind: "section", id: 41, quote: null }]);
+    expect(risk(NON_FEDERAL, ["profile_item", 31])!.refs).toEqual([{ kind: "profile_item", id: 31, quote: null }]);
   });
 
   it("for a program whose documents do not cite 2 CFR 200 names only the program's quote, vendor and related-party rules", () => {
-    const c = servicesRiskClaim(inputs())!;
+    const c = risk(NON_FEDERAL)!;
     expect(c).toMatchObject({ section: "risks", claim_type: "missing_evidence", origin: "code" });
     expect(c.needs).toBeUndefined(); // a client item, like any other risk (needsFor: none)
     expect(c.text).not.toContain("CFR");
     expect(c.text).not.toContain("competitively");
     expect(c.text).toContain("3 competing quotes");
     expect(c.text).toContain("approved list");
-    expect(c.text).toContain("related party");
+    expect(c.text).toContain("related-party");
   });
 
   it("states each rule as the program's details record it, and fits the save's word rules in every case", () => {
-    const words = (quotesRequired: number | null, approvedProvider: "yes" | "no" | "not_stated", federal = false) =>
-      servicesRiskClaim(inputs({ services: { federal, quotesRequired, approvedProvider } }))!;
-    expect(words(null, "not_stated").text).toContain("states no number of competing quotes");
+    const words = (quotesRequired: number | null, approvedProvider: "yes" | "no" | "not_stated", federal = false) => risk({ federal, quotesRequired, approvedProvider })!;
+    // fix round 1 (M-2): a blank count is not recorded, never stated by the program
+    expect(words(null, "not_stated").text).toContain("No number of competing quotes is recorded for the program.");
     expect(words(0, "no").text).toContain("requires no competing quotes");
-    expect(words(1, "no").text).toContain("1 competing quote,");
+    expect(words(1, "no").text).toContain("1 competing quote.");
     expect(words(2, "no").text).toContain("does not limit which vendors");
     expect(words(2, "not_stated").text).toContain("does not say if it has an approved vendor list");
     for (const federal of [false, true]) {
-      for (const q of [null, 0, 1, 12]) {
+      for (const q of [null, 0, 1, 12, 100]) {
         for (const p of ["yes", "no", "not_stated"] as const) expect(codeClaimFault([words(q, p, federal)]), `${federal} ${q} ${p}`).toBeNull();
       }
     }
   });
 
-  it("cites the research's first statement when it read no section, and is none with neither (nothing creates the need)", () => {
-    const item = { id: 31, part: "criterion", claim_type: "official_requirement", text: "Scored on the narrative.", value: null, citation: null, awardIds: [], buildsOn: [] };
-    expect(servicesRiskClaim(inputs({ sections: [], items: [item] as BriefInputs["items"] }))!.refs).toEqual([{ kind: "profile_item", id: 31, quote: null }]);
-    expect(servicesRiskClaim(inputs({ sections: [], items: [] }))).toBeNull();
+  it("names its federal variant, whose two CFR sections the claim row links, and nothing else (fix round 1, M-1)", () => {
+    const federal = risk({ ...NON_FEDERAL, federal: true })!;
+    expect(namesFederalBuyingRules(federal)).toBe(true);
+    expect(namesFederalBuyingRules(risk(NON_FEDERAL)!)).toBe(false);
+    expect(namesFederalBuyingRules({ ...federal, origin: "model" })).toBe(false);
+    expect(namesFederalBuyingRules({ ...federal, section: "budget" })).toBe(false);
   });
 });

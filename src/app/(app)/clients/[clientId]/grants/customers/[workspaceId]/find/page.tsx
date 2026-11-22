@@ -39,9 +39,9 @@ const groupWords = (g: BulkGroup) => (g === "eligible" ? "Eligible" : REASON_WOR
 // ones are counted, and Show ineligible (closed by default) lists them with the rules they fail. Nothing is stored until Save starts an application (startApplication), which lands in Applications. The check
 // runs on this page's address (?check=1), so a Save that refreshes the page shows the grant as saved. The layout checks the same as here.
 // Phase 3 Task 46 (spec §12.5; task-46-carries.md carry 2): the coverage level of the customer's confirmed state for each kind of program, and
-// each listed program's last-seen day (the day its official page was seen, not the approval day). Task 47 (spec §12.6): "Only grants that may
-// cover our services" keeps the programs that pay for what we sell, in the same order; it needs the list of what we sell and the customer's
-// confirmed state (state and local programs are for businesses there). Each such program says how it pays.
+// each listed program's last-seen day (the day its official page was seen, not the approval day). Task 47 (spec §12.6): "May cover our
+// services", the Finder's filter, keeps the programs that pay for what we sell, in the same order; it needs the list of what we sell and the
+// customer's confirmed state (state and local programs serve businesses in their state). Each such program says how it pays.
 export default async function FindGrantsPage({ params, searchParams }: PageProps<"/clients/[clientId]/grants/customers/[workspaceId]/find">) {
   const { clientId, workspaceId } = await params;
   const client = await getClient(parseId(clientId));
@@ -58,7 +58,7 @@ export default async function FindGrantsPage({ params, searchParams }: PageProps
   const home = state?.confirmed && typeof state.value === "string" ? state.value : null;
   const matches = result ? await loadServiceMatches(supabase, client.agency_id) : null;
   const servicesBlock = !servicesOn || !matches ? null : matches.services.length === 0 ? "Tell us what you sell first (Sources, Services we sell)."
-    : home === null ? `Confirm ${workspace.company}'s state in Evidence first. Programs that may cover our services are mostly state and local, so this filter needs it.` : null;
+    : home === null ? `Confirm ${workspace.company}'s state in Evidence first. State and local programs serve businesses in their state, so this filter needs the confirmed state.` : null;
   // the filter narrows each list and keeps its order; records skipped before the check are not known by id, so it leaves them out of the count
   const keep = (r: BulkRow) => !servicesOn || matches!.programs.has(r.id);
   const shown = result && servicesOn && !servicesBlock
@@ -90,7 +90,7 @@ export default async function FindGrantsPage({ params, searchParams }: PageProps
           </p>
           <label className="flex min-h-6 items-center gap-2 text-sm">
             <input type="checkbox" name="services" value="1" defaultChecked={servicesOn} className="size-4 accent-primary" />
-            Only grants that may cover our services
+            May cover our services
             <span className="text-muted-foreground">(programs that pay for what we sell)</span>
           </label>
           <div>

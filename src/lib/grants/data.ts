@@ -1668,8 +1668,11 @@ async function disclosureStates(supabase: Supabase, agencyId: number, apps: read
   const details = sold.length === 0 ? [] : await byIds(grantIds, (part) => supabase.from("grant_program_details").select("opportunity_id, eligible_expense_types")
     .in("opportunity_id", part).then((r) => rows(r, "load the programs' expense types")));
   const covers = new Set(details.filter((d) => mayCoverServices(d.eligible_expense_types, sold)).map((d) => d.opportunity_id));
-  const told = await byIds([...covers], (part) => allRows((from, to) => supabase.from("grant_service_disclosures").select("id, workspace_id, opportunity_id, second_reviewed_at")
-    .in("opportunity_id", part).eq("disclosure_version", DISCLOSURE_VERSION).order("id").range(from, to), "load the disclosures"));
+  // fix round 1 (M-5): only the workspaces of the applications shown, chunked as the grant ids are
+  const spaces = [...new Set(apps.map((a) => a.workspace_id))];
+  const told = await byIds([...covers], (part) => byIds(spaces, (ws) => allRows((from, to) => supabase.from("grant_service_disclosures")
+    .select("id, workspace_id, opportunity_id, second_reviewed_at").in("opportunity_id", part).in("workspace_id", ws).eq("disclosure_version", DISCLOSURE_VERSION)
+    .order("id").range(from, to), "load the disclosures")));
   return (a: { workspace_id: number; opportunity_id: number }) => ({
     mayCover: covers.has(a.opportunity_id),
     reviewed: told.some((d) => d.workspace_id === a.workspace_id && d.opportunity_id === a.opportunity_id && d.second_reviewed_at !== null),

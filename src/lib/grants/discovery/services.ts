@@ -3,7 +3,7 @@
 // twin the strategy guard reads). Before staff discuss such a grant with the client they record that the client was told, in DISCLOSURE_TEXT's
 // words, and a second person reviews it (grant_disclosure_record, grant_disclosure_review); until then the database refuses strategy work
 // (GR037, GR038). The brief of such an application gets code's own risk claim (servicesRiskClaim). Pure; no I/O.
-import type { BriefInputs, CodeClaim } from "../research/brief";
+import type { BriefInputs, CodeClaim, Ref } from "../research/brief";
 
 /** The expense types a program may pay for and an agency may sell (grant_program_details' and grant_settings' checks, 20261115004300). */
 export const EXPENSE_TYPES = ["software", "crm", "website", "ecommerce", "marketing", "advertising", "training", "equipment", "consulting", "other"] as const;
@@ -54,8 +54,9 @@ export type ServicesRisk = { federal: boolean; quotesRequired: number | null; ap
 const VENDOR_WORDS: Readonly<Record<ServicesRisk["approvedProvider"], string>> = {
   yes: "pays only vendors on its approved list", no: "does not limit which vendors it pays", not_stated: "does not say if it has an approved vendor list",
 };
+// fix round 1 (M-2): a blank count is a missing record (staff left it blank), never a statement of the program's
 const quoteWords = (n: number | null) =>
-  n === null ? "The program states no number of competing quotes" : n === 0 ? "The program requires no competing quotes"
+  n === null ? "No number of competing quotes is recorded for the program" : n === 0 ? "The program requires no competing quotes"
   : `The program requires ${n} competing quote${n === 1 ? "" : "s"}`;
 
 /**
@@ -63,19 +64,24 @@ const quoteWords = (n: number | null) =>
  * program's quote, vendor and related-party rules; for a federal award, or a program whose documents cite 2 CFR 200, also 2 CFR 200.318(c)(1)
  * and 200.319(b) in LIVE CHECK 16's words, that the client may have to buy the service competitively from someone else, and marked for a grant
  * professional. It is the client's item (ruling T42b-a's test: the client chooses and buys from a vendor; telling them is the agency's part,
- * which the disclosure already holds), accepted by the client with a note. What creates the need is the research's own document: its first
- * section, else its first statement (a program reference would read as the funds risk, which grant_brief_save compares with funds_limited).
- * Null when the grant may not cover our services, or the research holds neither.
+ * which the disclosure already holds), accepted by the client with a note. What creates the need is the research's own document, `cause`:
+ * codeClaims passes its anchor (fix round 1, M-1: the section that cites 2 CFR 200 when one does, else the research's first section, else its
+ * first statement; a program reference would read as the funds risk, which grant_brief_save compares with funds_limited). Null when the grant
+ * may not cover our services, or there is no cause.
  */
-export function servicesRiskClaim(i: BriefInputs): CodeClaim | null {
+export function servicesRiskClaim(i: Pick<BriefInputs, "services">, cause: Ref | null): CodeClaim | null {
   const s = i.services;
-  const cause = i.sections[0] ? { kind: "section" as const, id: i.sections[0].id } : i.items[0] ? { kind: "profile_item" as const, id: i.items[0].id } : null;
   if (!s || !cause) return null;
-  const rules = `This grant may pay for services we sell. ${quoteWords(s.quotesRequired)}, ${VENDOR_WORDS[s.approvedProvider]}, and its rule on buying from a related party, such as the firm that helped with the application, is not recorded.`;
-  const federal = ` Federal buying rules may apply: under ${CFR_200_318.cite} the recipient "${CFR_200_318.quote}", and under ${CFR_200_319.cite.replace("2 CFR ", "")} a contractor that drafts the specifications "${CFR_200_319.quote}". So the client may have to buy the service competitively from someone else.`;
+  const rules = `This grant may pay for services we sell. ${quoteWords(s.quotesRequired)}. It ${VENDOR_WORDS[s.approvedProvider]}, and its rule on related-party vendors, such as the firm helping with the application, is not recorded.`;
+  const federal = ` Federal buying rules may apply: under ${CFR_200_318.cite} a recipient "${CFR_200_318.quote}", and under ${CFR_200_319.cite.replace("2 CFR ", "")} a contractor that drafts specifications "${CFR_200_319.quote}". So the client may have to buy the service competitively from someone else.`;
   return {
     key: "code.risks.services", section: "risks", claim_type: "missing_evidence", origin: "code", text: s.federal ? rules + federal : rules, confidence: null,
-    refs: [{ ...cause, quote: null }], computed: null, needed_fact_key: null, needed_doc_kind: null,
+    refs: [{ kind: cause[0], id: cause[1], quote: null }], computed: null, needed_fact_key: null, needed_doc_kind: null,
     needed_other: "The client's choice of vendor, made knowing these buying rules", ...(s.federal ? { needs: "grant_professional" as const } : {}),
   };
 }
+
+/** The services risk's federal variant (only code writes a risk naming 2 CFR 200.318(c)(1)): the claim row links both CFR sections (fix round 1,
+ *  M-1). A stored claim keeps no key, so this reads what code wrote. */
+export const namesFederalBuyingRules = (c: { origin: string; section: string; text: string }): boolean =>
+  c.origin === "code" && c.section === "risks" && c.text.includes(CFR_200_318.cite);

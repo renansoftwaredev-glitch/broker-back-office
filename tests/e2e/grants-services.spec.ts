@@ -1,5 +1,5 @@
 import { type Browser, expect, type Page, test } from "@playwright/test";
-import { DISCLOSURE_TEXT } from "@/lib/grants/discovery/services";
+import { CFR_200_318, CFR_200_319, DISCLOSURE_TEXT, servicesRiskClaim } from "@/lib/grants/discovery/services";
 import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, superuser } from "./users";
 
@@ -194,6 +194,28 @@ test.describe.serial("grants that may cover our services", () => {
     await page.getByRole("dialog", { name: "Start strategy research?" }).getByRole("button", { name: "Start" }).click();
     await expect(page.getByText("Strategy work started.")).toBeVisible();
     expect(stage()).toBe("strategy_in_progress");
+    await axe(page);
+  });
+
+  // fix round 1 (M-1): a brief's federal services risk (as code writes it; the worker builds none in this spec) links the two CFR sections it quotes
+  test("the federal services risk links 2 CFR 200.318 and 200.319 among its sources", async ({ page }) => {
+    const risk = servicesRiskClaim({ services: { federal: true, quotesRequired: 2, approvedProvider: "no" } }, ["section", 1])!;
+    write(`do $$ declare v_brief bigint; begin
+      insert into grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version, status, inputs_hash, built_at, profile_id,
+                                         eligibility_check_id, recommendation_proposed, recommendation_cap, professional_points, test_data)
+      select a.client_id, a.workspace_id, a.id, a.opportunity_id, 1, 'ready', repeat('e', 64), now(),
+             (select id from grant_funder_profiles where opportunity_id = a.opportunity_id), a.latest_check_id, 'investigate', 'investigate', '["services_federal"]', true
+      from grant_applications a where a.id = ${appId} returning id into v_brief;
+      insert into grant_brief_claims (client_id, workspace_id, brief_id, section, position, claim_type, text, origin, needs, needed_other)
+      select client_id, workspace_id, id, 'risks', 0, 'missing_evidence', ${lit(risk.text)}, 'code', 'grant_professional', ${lit(risk.needed_other!)}
+      from grant_strategy_briefs where id = v_brief;
+    end $$`);
+    await loginWithMfa(page, s1);
+    await open(page, `/clients/${clientId}/grants/applications/${appId}/strategy`);
+    const row = page.getByRole("region", { name: "The strategy brief" }).getByRole("listitem").filter({ hasText: "Federal buying rules may apply" }).first();
+    await row.locator("summary", { hasText: "Sources" }).click();
+    await expect(row.getByRole("link", { name: /^2 CFR 200\.318\(c\)\(1\)/ })).toHaveAttribute("href", CFR_200_318.url);
+    await expect(row.getByRole("link", { name: /^2 CFR 200\.319\(b\)/ })).toHaveAttribute("href", CFR_200_319.url);
     await axe(page);
   });
 });

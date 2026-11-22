@@ -362,7 +362,7 @@ export const briefInputsHash = (i: BriefInputs): string => cacheKey(briefKeyOf(i
 
 // ---------------------------------------------------------------- code's claims
 
-type Ref = [CodeRefKind, number | string];
+export type Ref = [CodeRefKind, number | string];
 const codeClaim = (key: string, section: BriefSectionKey, claim_type: ClaimType, text: string, refs: Ref[], more: Partial<CodeClaim> = {}): CodeClaim => ({
   key, section, claim_type, origin: "code", text: cut(text, TEXT_MAX), confidence: null, refs: refs.map(([kind, id]) => ({ kind, id, quote: null })), computed: null,
   needed_fact_key: null, needed_doc_kind: null, needed_other: null, ...more,
@@ -413,8 +413,9 @@ export function codeClaims(i: BriefInputs): CodeClaim[] {
   const usable = new Set(i.facts.map((f) => f.id));
   const usableKeys = new Set(i.facts.map((f) => f.field_key));
   const approved = new Set(i.requirements.map((r) => r.id));
-  // what a risk that rests on the research as a whole cites: its first section, else its first statement
-  const anchor: Ref | null = i.sections[0] ? ["section", i.sections[0].id] : i.items[0] ? ["profile_item", i.items[0].id] : null;
+  // what a risk that rests on the research as a whole cites: the section named (its first when none is), else its first statement
+  const anchorOf = (section = i.sections[0]): Ref | null => (section ? ["section", section.id] : i.items[0] ? ["profile_item", i.items[0].id] : null);
+  const anchor = anchorOf();
   const out: CodeClaim[] = [];
 
   // a finding's words, or fixed words: always when it rests on a fact that is not usable, since the engine writes an unconfirmed value beside
@@ -502,8 +503,8 @@ export function codeClaims(i: BriefInputs): CodeClaim[] {
     out.push(codeClaim("code.risks.funds", "risks", "missing_evidence", "This program pays only while its funds last, so when the application goes in matters.",
       [["program", i.opportunityId]], { needed_other: "Confirmation from the program office that funds remain", ...AGENCY }));
   }
-  // Task 47 (spec §12.6): a grant that may cover the services we sell
-  const services = servicesRiskClaim(i);
+  // Task 47 (spec §12.6): a grant that may cover the services we sell; fix round 1 (M-1): cited by the section that cites 2 CFR 200, when one does
+  const services = servicesRiskClaim(i, anchorOf(i.sections.find((s) => cites2Cfr200(s.text))));
   if (services) out.push(services);
   if (i.needs.aiRule !== "allowed") {
     const words = RULE_WORDS[i.needs.aiRule];

@@ -3,6 +3,7 @@ import { Collapsible } from "@/components/collapsible";
 import { dayIn, plural } from "@/lib/format";
 import { formatDollars } from "@/lib/grants/awards/patterns";
 import type { ClaimSource, ClaimView } from "@/lib/grants/data";
+import { CFR_200_318, CFR_200_319, namesFederalBuyingRules } from "@/lib/grants/discovery/services";
 import { datesIn } from "@/lib/grants/extract/quote-check";
 import { FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
 import { TERM_TOOLTIPS } from "@/lib/grants/guide/words";
@@ -106,7 +107,7 @@ function Source({ s, day }: { s: ClaimSource; day: (iso: string) => string }) {
 // statement staff removed keeps its words, with why. `removable`: the brief is ready, so staff may remove it with a note. Gate 3C I-1: the
 // agency's own work (needs agency) links to where it is done (agencyFixOf): a fact staff look up on Evidence (ruling G3C-g), a risk resting on
 // the program's details on the program's page (Task 43a), a rule's check on the application page, a risk of the research on Funder research;
-// one that names a fact key says its name.
+// one that names a fact key says its name. Task 47 fix round 1 (M-1): the services risk's federal variant links the two CFR sections it quotes.
 export function ClaimRow({ claim, today, timeZone, researchHref, applicationHref, evidenceHref, programHref, removable }: {
   claim: ClaimView; today: string; timeZone: string; researchHref: string; applicationHref: string; evidenceHref: string; programHref: string; removable: boolean;
 }) {
@@ -141,6 +142,14 @@ export function ClaimRow({ claim, today, timeZone, researchHref, applicationHref
               </p>
             )}
             {claim.sources.map((s, i) => <div key={i} className="flex min-w-0 flex-col gap-1 border-l pl-3"><Source s={s} day={day} /></div>)}
+            {namesFederalBuyingRules(claim) && (
+              <div className="flex min-w-0 flex-col gap-1 border-l pl-3">
+                <p><span className="font-medium">Federal buying rules quoted:</span></p>
+                <p className="text-muted-foreground">
+                  <SourceLink href={CFR_200_318.url}>{CFR_200_318.cite}</SourceLink> · <SourceLink href={CFR_200_319.url}>{CFR_200_319.cite}</SourceLink>
+                </p>
+              </div>
+            )}
             {claim.awardCount === null && claim.sources.length === 0 && <p className="text-muted-foreground">Its sources are no longer on file.</p>}
           </div>
         </Collapsible>

@@ -827,6 +827,16 @@ describe("the services risk (Task 47)", () => {
     expect(codeClaimFault(codeClaims(services(true)))).toBeNull();
   });
 
+  // fix round 1 (M-1): the anchor of the risks, preferring the section that made the grant federal by citing 2 CFR 200
+  it("cites the section that cites 2 CFR 200 when one does, else the first section, else the first statement, else nothing", () => {
+    const cited = (over: Partial<BriefInputs>) => codeClaims({ ...services(true), ...over }).filter((c) => c.key === "code.risks.services").map(refsOf);
+    const cfr = { ...inputs().sections[0]!, id: 42, text: "Recipients follow 2 CFR 200 when they buy goods and services." };
+    expect(cited({ sections: [inputs().sections[0]!, cfr] })).toEqual([["section:42"]]);
+    expect(cited({})).toEqual([["section:41"]]);
+    expect(cited({ sections: [] })).toEqual([["profile_item:31"]]);
+    expect(cited({ sections: [], items: [] })).toEqual([]);
+  });
+
   it("servicesFederal adds the services_federal professional point, and the federal claim is saved for a grant professional, a client item", () => {
     const p = assembleBrief(services(true), []);
     expect(p.professional_points).toContain("services_federal");

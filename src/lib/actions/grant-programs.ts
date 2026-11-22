@@ -2,7 +2,7 @@
 
 import { refresh } from "next/cache";
 import { z } from "zod";
-import { EXPENSE_TYPES } from "@/lib/grants/discovery/services";
+import { EXPENSE_TYPES, TOLD_HOW } from "@/lib/grants/discovery/services";
 import { STATES } from "@/lib/grants/facts";
 import {
   COVERAGE_WORDS, DEADLINE_KIND_WORDS, EXPENSE_WORDS, keysOf, LEAD_SOURCE_WORDS, PAYMENT_WORDS, PROVIDER_WORDS, WINDOW_WORDS,
@@ -258,7 +258,7 @@ const disclosureSchema = z.strictObject({
   client_id: recordId(),
   application_id: recordId(),
   client_person_name: requiredText("Say who at the client was told", 200),
-  told_how: z.enum(["in_person", "phone", "email", "signed_document"], { error: "Choose how they were told" }),
+  told_how: z.enum(keysOf(TOLD_HOW), { error: "Choose how they were told" }),
   told_on: z.string().refine(isDay, "Choose the day they were told"),
   evidence_document_id: recordId().nullable(),
 });
