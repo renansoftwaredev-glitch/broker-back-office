@@ -9,7 +9,7 @@ import {
 import { zonedInstant } from "@/lib/grants/time";
 import { requireModule } from "@/lib/plans/entitlements";
 import { localDate } from "@/lib/time";
-import { attempt, begin, blankText, CODE_MESSAGES, dbFailure, fail, invalid, optionalDay, optionalDollars, optionalWhole, recordId, requiredText, type Supabase } from "./common";
+import { attempt, begin, blankText, CODE_MESSAGES, dbFailure, fail, invalid, isDay, optionalDay, optionalDollars, optionalWhole, recordId, requiredText, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
 // Grant intelligence Phase 3 Task 44 (spec §12.2 to §12.4, §15.7; task-44-carries.md): Programs to verify. Any staff member adds a program
@@ -52,7 +52,9 @@ export async function addProgramLead(input: z.input<typeof leadSchema>): Promise
   return attempt(async () => {
     const { data: d, supabase } = await begin(leadSchema, input);
     await clientOf(supabase, d.client_id);
-    const p = { title: d.title, funder_name: d.funder_name, lead_url: d.lead_url, lead_source: d.lead_source, official_url: d.official_url, jurisdiction: d.jurisdiction, coverage: d.coverage, note: d.note };
+    // fix round 1 (M-7): the client it is added from names the agency it is filed under (the writer checks the caller reaches that client)
+    const p = { client_id: d.client_id, title: d.title, funder_name: d.funder_name, lead_url: d.lead_url, lead_source: d.lead_source, official_url: d.official_url,
+      jurisdiction: d.jurisdiction, coverage: d.coverage, note: d.note };
     const { data: id, error } = await supabase.rpc("grant_program_candidate_add", { p });
     if (error?.code === "42501") throw fail(NOT_FOUND);
     if (error?.code === "GR055") throw invalid({ note: CODE_MESSAGES.GR055! });
@@ -101,7 +103,8 @@ const verifySchema = z
     open_date: optionalDay,
     close_date: optionalDay,
     rolling: z.boolean(),
-    stored_close_date: z.string().nullable(), // the close date the screen showed: a new one drops a stated closing time
+    // the close date the screen showed: a new one drops a stated closing time (fix round 1, M-2: a date or null, nothing else)
+    stored_close_date: z.string().refine(isDay, "Open the program again.").nullable(),
     // step 3: who may apply
     for_profit_quote: quote,
     for_profit_url: https(NEEDS_HTTPS),

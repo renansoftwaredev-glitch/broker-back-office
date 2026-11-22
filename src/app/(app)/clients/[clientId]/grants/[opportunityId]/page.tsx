@@ -119,7 +119,7 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
               {r.review_state === "approved"
                 ? `Approved by an owner or admin${r.reviewed_at ? ` on ${dayIn(r.reviewed_at, client.timezone)}` : ""}${r.review_note ? `: ${r.review_note}` : "."}${r.recheck_due ? ` Its re-check is due ${dayIn(r.recheck_due, client.timezone)}.` : ""}`
                 : r.review_state === "rejected"
-                  ? `Rejected in review${r.reviewed_at ? ` on ${dayIn(r.reviewed_at, client.timezone)}` : ""}${r.review_note ? `: ${r.review_note.replace(/[.!?]?$/, (end) => end || ".")}` : "."} To correct it, add it again with Add a grant manually in the Grant Finder.`
+                  ? `Rejected in review${r.reviewed_at ? ` on ${dayIn(r.reviewed_at, client.timezone)}` : ""}${r.review_note ? `: ${r.review_note.replace(/[.!?]?$/, (end) => end || ".")}` : "."} To correct it, check its official page again and save the check; an owner or admin then reviews it again.`
                   : "Entered by staff and waiting for an owner's or admin's review against its official page."}
             </p>
           )}

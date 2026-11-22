@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, useId, useState } from "react";
 import { useActionStatus } from "@/components/action-status";
+import { AppLink } from "@/components/app-link";
 import { FocusedError } from "@/components/focused-error";
 import { Termed } from "@/components/grants/term-tip";
 import { SelectField, TextAreaField, TextField } from "@/components/text-field";
@@ -67,8 +68,10 @@ function Choices({ legend, name, words, checked }: { legend: string; name: strin
 
 const options = (words: Readonly<Record<string, string>>) => Object.entries(words).map(([value, label]) => <option key={value} value={value}>{label}</option>);
 
-export function ProgramVerifyForm({ clientId, target, title, values, today, queueHref }: {
+// `requirementsHref`: the grant's requirement review, where its rules (place, size, industry) are written; none yet for a lead (fix round 1, M-5)
+export function ProgramVerifyForm({ clientId, target, title, values, today, queueHref, requirementsHref }: {
   clientId: number; target: { candidate_id: number } | { opportunity_id: number }; title: string; values: ProgramValues; today: string; queueHref: string;
+  requirementsHref?: string;
 }) {
   const router = useRouter();
   const uid = useId();
@@ -159,6 +162,13 @@ export function ProgramVerifyForm({ clientId, target, title, values, today, queu
             <TextField label="The approved provider list (https)" id={id("provider_list_url")} type="url" autoComplete="off" defaultValue={values.provider_list_url} error={err("provider_list_url")} />
             <TextField label="Quotes from other vendors required" id={id("quotes_required")} inputMode="numeric" autoComplete="off" defaultValue={values.quotes_required} error={err("quotes_required")} />
           </div>
+          {requirementsHref ? (
+            <p className="text-sm text-muted-foreground">
+              Limits on place, size or industry are rules: write them on <AppLink href={requirementsHref}>the grant&apos;s requirement review</AppLink>.
+            </p>
+          ) : (
+            <p className="text-sm text-muted-foreground">Limits on place, size or industry are rules: write them on the grant&apos;s requirement review once this check is saved.</p>
+          )}
         </Step>
         <Step n={5}>
           <label className="flex min-h-8 items-start gap-2 text-sm">

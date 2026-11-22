@@ -4,12 +4,14 @@ import { AppLink } from "@/components/app-link";
 import { Section } from "@/components/contact-sections";
 import { EmptyState } from "@/components/empty-state";
 import { ProgramLeadForm } from "@/components/grants/program-lead-form";
+import { Termed } from "@/components/grants/term-tip";
 import { TestDataTag } from "@/components/grants/test-data-note";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
 import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
 import { dayIn, plural } from "@/lib/format";
 import { loadProgramQueue } from "@/lib/grants/data";
+import { TERM_TOOLTIPS } from "@/lib/grants/guide/words";
 import { COVERAGE_WORDS, flagWords, LEAD_SOURCE_WORDS } from "@/lib/grants/program-words";
 import { httpsUrl, plainText } from "@/lib/grants/search";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -113,7 +115,10 @@ export default async function ProgramsPage({ params }: PageProps<"/clients/[clie
       )}
 
       <Section id="add-lead" title="Add a program lead">
-        <p className="text-sm text-muted-foreground">A program someone found on a news article, a listing site, an SBDC page or from a client. It waits here until staff check it against the program&apos;s official page.</p>
+        {/* fix round 1 (M-9): the term's first use on this page carries its meaning */}
+        <p className="text-sm text-muted-foreground">
+          <Termed text="A program someone found on a news article, a listing site, an SBDC page or from a client. It waits here until staff check it against the program's official page." terms={TERM_TOOLTIPS} />
+        </p>
         <ProgramLeadForm clientId={client.id} />
       </Section>
     </div>

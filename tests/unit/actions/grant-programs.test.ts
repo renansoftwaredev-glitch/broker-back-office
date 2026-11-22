@@ -9,7 +9,7 @@ vi.mock("@/lib/supabase/server", async () => {
 });
 vi.mock("next/cache", () => ({ refresh: () => {} }));
 
-import { type VerifyProgramInput, verifyProgram } from "@/lib/actions/grant-programs";
+import { addProgramLead, type VerifyProgramInput, verifyProgram } from "@/lib/actions/grant-programs";
 import { failure, fake } from "./fake-supabase";
 
 const OFFICIAL = "https://www.example.gov/main-street";
@@ -76,6 +76,21 @@ test("Unverifiable keeps only what was tried, and asks for it when nothing was",
   });
   await verifyProgram(input({ status_set: "unverifiable", quote: "", contact_note: "Called the office on Nov 20: no answer." }));
   expect(sent()).toEqual({ candidate_id: 3, status_set: "unverifiable", evidence: [{ url: OFFICIAL, seen_at: NOW.toISOString() }], contact_note: "Called the office on Nov 20: no answer." });
+});
+
+// fix round 1 (M-2): the close date the screen showed decides whether a stated time is dropped, so it is a date or nothing
+test("the close date the screen showed is a date or null, nothing else", async () => {
+  expect(await verifyProgram(input({ stored_close_date: "2026-12-15'; drop" }))).toMatchObject({ ok: false, fieldErrors: { stored_close_date: "Open the program again." } });
+  expect(await verifyProgram(input({ stored_close_date: "" }))).toMatchObject({ ok: false, fieldErrors: { stored_close_date: "Open the program again." } });
+  expect(fake.all("rpc.grant_program_verify")).toHaveLength(0);
+});
+
+// fix round 1 (M-7): the lead is filed under the agency of the client it is added from (the writer checks the caller reaches that client)
+test("a lead names the client it is added from", async () => {
+  fake.ok("rpc.grant_program_candidate_add", 12);
+  expect(await addProgramLead({ client_id: 7, title: "Main Street Grant", funder_name: "", lead_url: "https://news.example.org/a", lead_source: "news",
+    official_url: "", jurisdiction: "TX", coverage: "", note: "" })).toEqual({ ok: true, data: { candidate_id: 12 } });
+  expect((fake.one("rpc.grant_program_candidate_add").payload as { p: Record<string, unknown> }).p).toMatchObject({ client_id: 7, title: "Main Street Grant", jurisdiction: "TX", coverage: null });
 });
 
 test("a day seen after today, Funds limited without its words and a close date before the open date are field errors", async () => {

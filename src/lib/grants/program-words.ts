@@ -47,5 +47,9 @@ export const CHECK_WORDS = { open: "Open", upcoming: "Upcoming", closed: "Closed
 // the verification screen's one sentence on what it is for (spec §13.1), on a lead's screen and a program's
 export const CHECK_PURPOSE = "Check this program against its official page, step by step, so an owner or admin can approve what the page says for the Grant Finder.";
 
+// what Review's refusal of an Open or Upcoming grant without staff's check adds to GR039's and GR056's words (Task 44 carry 9); the link to the
+// verification screen shows under that refusal only (fix round 1, M-4)
+export const CHECK_WHERE = "Staff record that check on its verification screen.";
+
 export const keysOf = <T extends Record<string, string>>(words: T) => Object.keys(words) as [keyof T & string, ...(keyof T & string)[]];
 export const flagWords = (flags: readonly string[]) => flags.map((k) => FLAG_WORDS[k] ?? "its page changed").join(", ");

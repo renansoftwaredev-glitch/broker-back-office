@@ -157,6 +157,8 @@ test.describe.serial("programs to verify", () => {
     for (const [i, words] of STEPS.entries()) await expect(steps.nth(i)).toContainText(words, { useInnerText: true });
     await expect(main.getByRole("button", { name: "Save" })).toHaveCount(1); // the screen's one primary action
     await expect(main.getByLabel("Official page (https)")).toHaveValue(OFFICIAL);
+    // fix round 1 (M-5): under Step 4's fixed words, where the limits on who may apply go
+    await expect(steps.nth(3)).toContainText("Limits on place, size or industry are rules: write them on the grant's requirement review once this check is saved.");
     await axe(page);
     await shots(page, "program-verify-lead");
 
@@ -222,6 +224,9 @@ test.describe.serial("programs to verify", () => {
     await expect(status(page)).toContainText(`Saved the check of ${MANUAL}.`);
     expect(one<{ n: number }>(`select count(*)::int as n from grant_program_verifications v join grant_program_details d on d.opportunity_id = v.opportunity_id
       where v.opportunity_id = ${manualId} and v.status_set = 'open'`).n).toBe(1);
+    // fix round 1 (I-1): one notice per grant: the check takes back "A grant is waiting for review" and says it once
+    expect([told(ownerEmail, `A grant is waiting for review: ${MANUAL}.`),
+      told(ownerEmail, `A program is waiting for review: ${MANUAL}. Open Review, compare it with its official page, and approve or reject it.`)]).toEqual([0, 1]);
   });
 
   test("an admin approves on Review beside staff's evidence; the program shows Open in the Finder, a lead never; once flagged, every section shows it", async ({ page }) => {
@@ -265,6 +270,10 @@ test.describe.serial("programs to verify", () => {
     await expect(finderRow(page, LEAD).locator("[data-slot=grant-status]")).toHaveText("Open");
     await expect(finderRow(page, LEAD)).toContainText(`last verified ${dayIn(new Date().toISOString(), TZ)}`);
     await axe(page);
+    // fix round 1 (M-11): an approved, current program's screen says first what a new check does
+    await open(page, `${base}/programs/grant/${programId}`);
+    await expect(page.getByRole("region", { name: "The program now" })).toContainText(
+      "Saving a new check sends it back to Review: until an owner or admin approves it again, the Grant Finder shows it as Unverified.");
     await search(page, "Harbor Export Voucher");
     await expect(page.getByRole("main")).toContainText("No grant matches");
     await expect(page.getByRole("main").getByRole("link", { name: LEAD2, exact: true })).toHaveCount(0);

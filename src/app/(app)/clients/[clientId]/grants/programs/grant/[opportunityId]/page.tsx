@@ -52,6 +52,10 @@ export default async function ProgramCheckPage({ params }: PageProps<"/clients/[
       />
       <Section id="program" title="The program now">
         <StatusBadge status={status} lastVerifiedAt={g.last_verified_at} timeZone={client.timezone} />
+        {/* fix round 1 (M-11): Save sends an approved program back to Review; said before, not after */}
+        {g.review_state === "approved" && status.shown !== "unverified" && !d?.flagged_at && (
+          <p className="text-sm font-medium">Saving a new check sends it back to Review: until an owner or admin approves it again, the Grant Finder shows it as Unverified.</p>
+        )}
         <p className="text-sm [overflow-wrap:anywhere]">
           {g.review_state === "approved"
             ? `Approved by an owner or admin${g.reviewed_at ? ` on ${day(g.reviewed_at)}` : ""}.${g.recheck_due ? ` Its re-check is due ${day(g.recheck_due)}.` : ""}`
@@ -81,7 +85,7 @@ export default async function ProgramCheckPage({ params }: PageProps<"/clients/[
         <AppLink href={`${base}/${g.id}`} className="w-fit text-sm">Open its Grant Finder page</AppLink>
       </Section>
       <ProgramVerifyForm clientId={client.id} target={{ opportunity_id: g.id }} title={title} values={programValues(g, d, lead)}
-        today={localDate(new Date(), client.timezone)} queueHref={`${base}/programs`} />
+        today={localDate(new Date(), client.timezone)} queueHref={`${base}/programs`} requirementsHref={`${base}/${g.id}/requirements`} />
       {!d?.retired_at && (
         <Collapsible title="Retire this program">
           <ProgramRetire clientId={client.id} opportunityId={g.id} title={title} />

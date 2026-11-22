@@ -3,6 +3,7 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { type Duplicate, findDuplicates } from "@/lib/grants/duplicates";
+import { CHECK_WHERE } from "@/lib/grants/program-words";
 import { isDeadlineZone, zonedInstant } from "@/lib/grants/time";
 import { requireModule } from "@/lib/plans/entitlements";
 import { attempt, begin, blankText, CODE_MESSAGES, dbFailure, fail, invalid, optionalDay, optionalDollars, recordId, requireClientAdmin, requiredText, type Supabase } from "./common";
@@ -129,7 +130,7 @@ export async function reviewManualGrant(input: z.input<typeof reviewSchema>): Pr
     if (error?.code === "42501") throw fail(GRANT_NOT_FOUND);
     if (error?.code === "22023") throw invalid({ note: "Say what you checked on the official page" });
     // Task 44 (carry 9): the refusal says where staff record the check; the Review page links its verification screen beside it
-    if (error?.code === "GR039" || error?.code === "GR056") throw fail(`${CODE_MESSAGES[error.code]} Staff record that check on its verification screen.`);
+    if (error?.code === "GR039" || error?.code === "GR056") throw fail(`${CODE_MESSAGES[error.code]} ${CHECK_WHERE}`);
     if (error) throw dbFailure(error, "save the grant's review");
     refresh();
     return { ok: true, data: { opportunity_id: data.opportunity_id } };

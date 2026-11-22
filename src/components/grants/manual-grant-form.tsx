@@ -11,6 +11,7 @@ import { useSubmit } from "@/components/use-submit";
 import { Button } from "@/components/ui/button";
 import { addManualGrant, reviewManualGrant } from "@/lib/actions/grant-opportunities";
 import type { Duplicate } from "@/lib/grants/duplicates";
+import { CHECK_WHERE } from "@/lib/grants/program-words";
 import { DEADLINE_ZONES } from "@/lib/grants/time";
 
 // Add a grant manually (grant spec §9.7; F2; Review Focus 4): the grant's official page, its program and funder, status, dates, award range
@@ -230,7 +231,7 @@ export function GrantDecision({ clientId, grant, again = false, checkHref, onDon
       <TextAreaField label="Note" id={`${uid}note`} maxLength={2000} error={fieldErrors.note}
         hint={again ? "What you checked on the official page this time. Approving sets its next re-check." : "What you checked on the official page. Its author reads it."} />
       <FocusedError id={`${uid}error`} message={Object.keys(fieldErrors).length > 0 ? null : error} />
-      {error && checkHref && Object.keys(fieldErrors).length === 0 && <AppLink href={checkHref} className="w-fit text-sm">Open its verification screen</AppLink>}
+      {checkHref && error?.endsWith(CHECK_WHERE) && <AppLink href={checkHref} className="w-fit text-sm">Open its verification screen</AppLink>}
       <div className="flex flex-wrap gap-2">
         <Button type="button" size="sm" variant="outline" focusableWhenDisabled disabled={busy} onClick={() => void decide("approved")}>
           {again ? "Approve again" : "Approve"}
