@@ -221,3 +221,13 @@ export function ruleSummary(kind: string, rule: unknown): string {
       return "Judged by staff by hand";
   }
 }
+
+/**
+ * Task 28c fix round 1 (ruling T28c-a, 26b M-8): the requirement review's one primary action, its next step. An owner or admin with rules
+ * waiting beside a saved review decides the rules first (the first rule's Approve: GR012 refuses the review's approval before), then approves
+ * the review; otherwise, and for staff, Save the review.
+ */
+export function decisionPrimary(s: { admin: boolean; rulesWaiting: boolean; reviewWaiting: boolean }): "rules" | "review" | "save" {
+  if (!s.admin || !s.reviewWaiting) return "save";
+  return s.rulesWaiting ? "rules" : "review";
+}

@@ -3,7 +3,9 @@ import { cache } from "react";
 import { AppLink } from "@/components/app-link";
 import { Section } from "@/components/contact-sections";
 import { ApplicationActions } from "@/components/grants/application-actions";
+import { AssessmentsRow } from "@/components/grants/assessments-row";
 import { FindingsTable } from "@/components/grants/findings-table";
+import { GuideSteps } from "@/components/grants/guide-steps";
 import { type JudgementItem, JudgementPanel } from "@/components/grants/judgement-panel";
 import { SourceLink } from "@/components/grants/source-line";
 import { ThreeResults } from "@/components/grants/three-results";
@@ -13,8 +15,9 @@ import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data
 import { getClientTeam } from "@/lib/data/team";
 import { dayIn, formatDateTime, humanize } from "@/lib/format";
 import { type CheckTrigger, whatChanged } from "@/lib/grants/check-service";
-import { getWorkspace, loadApplication } from "@/lib/grants/data";
+import { getWorkspace, loadApplication, loadAssessment, loadGuideSnapshot } from "@/lib/grants/data";
 import { NV_REASONS, type NvReason } from "@/lib/grants/eligibility";
+import { guideFor } from "@/lib/grants/guide/steps";
 import { httpsUrl, originWords, plainText } from "@/lib/grants/search";
 import { checkedWords, closedOn, ENDED_STAGES, grantStatus, neverRechecked, readiness, type StatusInput } from "@/lib/grants/status";
 import { dateWords } from "@/lib/grants/time";
@@ -43,6 +46,8 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 // decision and still offers Withdraw); what changed at the latest check; the findings with their citations and next steps; and the
 // history. Check eligibility runs the check again, except on a closed grant, which is never checked again (ruling T23-c); Withdraw asks why.
 // Judged by hand (Task 23b, ruling T23-e): each `other` rule's staff judgements, recorded here, confirmed or rejected by owners and admins.
+// Phase 3 Task 37 (spec §11, §13): the guide leads the page, one step current, and the three assessments sit in their own row under the three
+// results; the Strategy page is one link away.
 // Checked in the house order: the client is a funding client, the grant
 // desk is on its plan, and the application is one the viewer reaches (row-level security on its workspace: owners and admins every one of
 // the client's, staff the ones assigned to them), else the house 404.
@@ -56,7 +61,10 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
   const workspace = await getWorkspace(found.app.workspace_id);
   if (!workspace) notFound();
   const { app, record: r, review, checks, latest, previous, events, findings, facts, changes, taskOpen, judgements } = found;
-  const [team, roles] = await Promise.all([getClientTeam(client.id), getMemberRoles()]);
+  const supabase = await createServerSupabase();
+  const [team, roles, snapshot, assessment] = await Promise.all([
+    getClientTeam(client.id), getMemberRoles(), loadGuideSnapshot(supabase, client.id, app.id), loadAssessment(supabase, app),
+  ]);
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const who = (id: string | null) => (id === null ? "The automatic re-check" : (emails.get(id) ?? "A former team member"));
 
@@ -105,15 +113,21 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
       <PageHeader
         back={{ href: `${wsBase}/applications`, label: "Applications" }}
         title={plainText(r.title)}
-        intro={[workspace.company, plainText(r.funder_name)].filter(Boolean).join(" · ")}
+        // Task 38 (spec §13.1): what the screen is for; the funder goes to the meta line
+        intro={`Tracks whether ${workspace.company} may apply for this grant and what to do next to get its application ready.`}
         meta={
           <span className="flex flex-wrap gap-x-3 gap-y-1">
+            {r.funder_name && <span>{plainText(r.funder_name)}</span>}
             <span>Stage: {humanize(app.stage)}</span>
             <span>Started {dayIn(app.created_at, client.timezone)}</span>
             <AppLink href={`${grants}/${r.id}`}>Open the grant</AppLink>
+            <AppLink href={`${grants}/applications/${app.id}/strategy`}>Strategy</AppLink>
           </span>
         }
       />
+
+      <GuideSteps steps={guideFor(snapshot)} here={`${grants}/applications/${app.id}`} anchors={{ "*": "#application-actions" }} primary
+        openEvidence={snapshot.brief.state === "none" ? null : snapshot.openEvidence} waived={snapshot.signoffs.professional === "waived"} />
 
       <Section id="results" title="Status, decision and preparation time">
         <ThreeResults
@@ -139,10 +153,12 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
             A task to get the missing information is open on {workspace.contact ? <AppLink href={`/clients/${client.id}/contacts/${workspace.contact.id}`}>{workspace.contact.name}</AppLink> : "the customer's primary contact"}. It is completed when the application is withdrawn.
           </p>
         )}
-        <div className="border-t pt-4">
+        <div id="application-actions" className="scroll-mt-24 border-t pt-4">
           <ApplicationActions workspaceId={workspace.id} opportunityId={r.id} applicationId={app.id} checked={latest !== null} ended={ended} closed={closed.closed} />
         </div>
       </Section>
+
+      <AssessmentsRow data={assessment} />
 
       {/* the table is its own card, so the findings are a plain section rather than a card around one */}
       <section aria-labelledby="findings-heading" className="flex min-w-0 flex-col gap-2">

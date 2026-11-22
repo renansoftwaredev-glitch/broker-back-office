@@ -4,7 +4,8 @@
 // the history and are never dropped. Pure: the page passes the team's emails and the client's time zone.
 import { dayIn } from "@/lib/format";
 import type { FactRecord } from "./data";
-import { FACT_CATALOGUE, type FactKey } from "./facts";
+import { FACT_CATALOGUE, type FactKey, type FactRow } from "./facts";
+import { buildProfile, type ProfileEntry } from "./profile";
 import { claimFor, formValues, showValue, wizardSteps } from "./wizard";
 
 export type FactState = "unconfirmed" | "confirmed" | "expired" | "rejected" | "superseded";
@@ -133,4 +134,42 @@ export function filterGroups(groups: ReturnType<typeof evidenceGroups>, { docume
     expired: groups.expired.filter(keep),
     history: groups.history.filter(keep),
   };
+}
+
+// Phase 3 Task 29 (spec §4.7, foundation check D2): the marker grant_dispose_confirm writes into the quote of each fact of a disposed document
+export const DISPOSED_QUOTE = "[document disposed]";
+
+/** Whether the document behind a fact was disposed of: it cites a document and carries the marker. Keyed on document_id, as disposal is;
+ * private.grant_fact_evidence_gone is its SQL twin (grants_p3_briefs.test.sql holds the case table both answer). */
+export const evidenceGone = (fact: { document_id: number | null; quote: string | null }): boolean =>
+  fact.document_id !== null && fact.quote === DISPOSED_QUOTE;
+
+/** The only source of facts for a brief's inputs, the assessments and the Phase 4 packet: confirmed facts on or before their last day
+ * (today: "YYYY-MM-DD"), split into those with their evidence (usable) and those whose document was disposed of (a claim with no evidence
+ * left). Unconfirmed, rejected and expired facts are in neither, nor is one an edit replaced (Task 31: the edit leaves the old row
+ * confirmed, so `facts` must hold the whole workspace for its edits to be seen). */
+export function usableFacts<T extends Pick<FactRecord, "id" | "state" | "valid_until" | "document_id" | "quote" | "supersedes_id">>(
+  facts: readonly T[],
+  today: string,
+): { usable: T[]; evidenceGone: T[] } {
+  const replaced = new Set(facts.map((f) => f.supersedes_id));
+  const current = facts.filter((f) => f.state === "confirmed" && (f.valid_until === null || f.valid_until >= today) && !replaced.has(f.id));
+  return { usable: current.filter((f) => !evidenceGone(f)), evidenceGone: current.filter(evidenceGone) };
+}
+
+/** Ruling T31-a (I-2), one fact rule on every reader (ruling T42b-b): each key's newest confirmed fact (buildProfile), known only while it is
+ * usable. A key whose newest confirmed fact lost its document is not known: the older value it displaced never comes back. The match, the
+ * brief's comparables, Readiness and the guide's open items all read it. */
+export function knownFacts<T extends FactRow & Pick<FactRecord, "document_id" | "quote">>(facts: readonly T[], today: string): Map<FactKey, ProfileEntry> {
+  const { usable, evidenceGone: gone } = usableFacts(facts, today);
+  const ids = new Set(usable.map((f) => f.id));
+  return new Map([...buildProfile([...usable, ...gone], today)].filter(([, entry]) => ids.has(entry.factId)));
+}
+
+/** Task 42d fix round 1 (I-4, ruling T42b-b): the facts a verified fact may cite, as private.grant_claim_valid holds a staff one to them: the
+ *  usable facts that are their key's newest (knownFacts), and the staff judgements (no key). The brief (briefFacts) and the Strategy page's
+ *  "Add a statement" options both read it, so neither offers a value the database refuses. */
+export function citableFacts<T extends FactRow & Pick<FactRecord, "document_id" | "quote">>(facts: readonly T[], today: string): T[] {
+  const known = new Set([...knownFacts(facts, today).values()].map((e) => e.factId));
+  return usableFacts(facts, today).usable.filter((f) => f.field_key === null || known.has(f.id));
 }

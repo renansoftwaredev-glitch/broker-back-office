@@ -386,7 +386,7 @@ Service role: `grant_program_flag(opportunity_id, flags)` sets `flagged_at` and 
 - `status`: `building`, `ready`, `approved`, `stale`, `failed`, `superseded`.
 - `inputs_hash` (§6.6), `opportunity_hash`, `profile_id`, `profile_inputs_hash`, `eligibility_check_id`, `prompt_version`, `schema_version`.
 - `facts_used jsonb` (fact ids with their states), `awards_used jsonb` (award ids with the rule each matched), `missing_keys text[]`.
-- `dropped` int (claims removed by the checker), `stale_reason` text, `section_notes jsonb` (for a section with no claim: its reason, one of `no_supported_claims`, `all_claims_dropped`, `inputs_missing`).
+- `dropped` int (claims removed by the checker), `stale_reason` text, `fail_code` text (why a `failed` brief failed, set by `grant_brief_fail`: for example `inputs_changed`, `cap_reached`, `save_refused`, `job_failed`; Task 29 fix round 1), `section_notes jsonb` (for a section with no claim: its reason, one of `no_supported_claims`, `all_claims_dropped`, `inputs_missing`).
 - `recommendation_proposed`, `recommendation_cap`, `recommendation` (each `proceed`, `investigate`, `decline`; the last is the person's choice), `recommendation_note`.
 - `professional_review` (`recorded`, `waived`, null), `test_data` boolean.
 - `built_at`, `submitted_by`, `submitted_at`, `approved_by`, `approved_at`, `research_run_id`.
@@ -471,7 +471,7 @@ A customer's own past applications and the reviewer comments they received are `
 | `vault_access_log.reason` check (shared vault table) | the vault migration | Adds `grant_page_read`, the reason `readDocumentPages` writes (§18.1) |
 | `grant_requirements` | `M:001300` | Adds nullable `profile_item_id`; adds the by-origin check for `document_extract` (§8.3) |
 | `TEST_OVERRIDES` | `src/lib/connectors/test-override.ts` | Adds `USASPENDING_BASE_URL`, `NIH_REPORTER_BASE_URL`, `NSF_AWARDS_BASE_URL`, `CA_GRANTS_BASE_URL`, `GRANT_DOCS_BASE_URL` |
-| `CODE_MESSAGES`; `error-codes.test.ts` | `src/lib/actions/common.ts` | Adds GR029 to GR046 and GR048 (below; GR047 is the residual round's, ruling T15-h) |
+| `CODE_MESSAGES`; `error-codes.test.ts` | `src/lib/actions/common.ts` | Adds GR029 to GR046 and GR048 to GR051 (below; GR047 is the residual round's, ruling T15-h) |
 | `src/lib/audit/labels.ts` | | Adds `grant_source.register`, `.approve`, `grant_knowledge.add`, `.review`, `.exclude`, `.revoke`, `.playbook_save`, `grant_profile.review_save`, `.review_approve`, `.item_add`, `.item_remove`, `grant_ai_rule.record`, `.approve`, `.supersede`, `grant_brief.request`, `.claim_add`, `.claim_remove`, `.submit`, `.approve`, `grant_application.stage_move`, `grant_program.candidate_add`, `.candidate_set`, `.verify`, `.retire`, `grant_signoff.add`, `grant_disclosure.record`, `.review`, `grant_consent.record`, `.revoke`, `grant_settings.services_save`; in 3D-2 `grant_watched_page.add` |
 | Functions re-created with their full bodies and grants | their newest migrations | `grant_opportunity_review` (§4.6); `grant_requirement_decide`, `grant_requirement_review_approve` (GR012), `private.grant_rules_recheck`, `grant_review_counts` (each widens `origin = 'staff'` to `origin in ('staff', 'document_extract')`, §8.3); `grant_document_link`, `private.grant_document_stored()`, `grant_document_read_unscanned`, `grant_document_retry`, `grant_extraction_open` (§4.8) |
 | `recheck` job handler | `jobs/` | After `runCheck`, it calls `runAssessment` |
@@ -506,6 +506,9 @@ A customer's own past applications and the reviewer comments they received are `
 | GR045 | "This item was reported by another site. Check it on the official page before it is used." |
 | GR046 | "This funder's rule on AI-written text has not been recorded. Find it in the funder's documents and record it before drafting sections." |
 | GR048 | "This document's text is not stored, so the quote cannot be checked. Only a rule that limits AI can be recorded from it." |
+| GR049 | "Tick that each source is the funder's own document, then save the review before approving." |
+| GR050 | "Approve this grant's funder research before building a strategy brief." |
+| GR051 | "This grant's funder research is test data. Build briefs from live research only." |
 
 **Cron** (pg_cron, UTC, `cron.schedule` by name; all work goes through `grant_job_enqueue` and the existing worker route and secrets):
 
@@ -1121,9 +1124,9 @@ Every screen in the grants area follows three rules: it says what this screen is
 
 | Move | Refused by |
 |---|---|
-| Starting strategy work on an INELIGIBLE customer or a Closed grant, or on a grant that may cover our services before the disclosure is recorded and reviewed | `grant_application_stage_move` to `strategy_in_progress`: GR034, GR006, GR037, GR038 |
+| Starting strategy work on a customer with no eligibility decision yet (ruling T33-a), an INELIGIBLE customer or a Closed grant, or on a grant that may cover our services before the disclosure is recorded and reviewed | `grant_application_stage_move` to `strategy_in_progress`: 22023, GR034, GR006, GR037, GR038 |
 | Submitting a stale brief for approval | `grant_brief_submit`: GR035 |
-| Approving a brief as Proceed unless: the decision is ELIGIBLE for the current version; the brief is not stale; the cap allows it; the `client_confirmed` sign-offs for `objectives` and `budget` exist; and a `professional_reviewed` sign-off, or an owner's or admin's `professional_waived`, covers every marked point | `grant_brief_approve`: GR035, GR036, GR040 |
+| Approving a brief as Proceed unless: the decision is ELIGIBLE for the current version; the brief is not stale; the cap allows it; the `client_confirmed` sign-offs for `objectives` and `budget` exist; and a `professional_reviewed` sign-off, or an owner's or admin's `professional_waived`, covers every marked point; and, for any recommendation but Decline, the grant is not Closed (ruling T33-a) | `grant_brief_approve`: GR035, GR036, GR040, GR006 |
 | Marking a program Open without official evidence | `grant_program_verify`: GR039 |
 | Writing a promise or odds into a claim, a note or a recommendation | GR044 |
 | Reading a client's reviewer comments | Not possible in Phase 3: GR041 |

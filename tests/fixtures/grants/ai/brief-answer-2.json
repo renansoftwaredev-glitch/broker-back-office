@@ -1,0 +1,68 @@
+{
+  "recorded": "hand-written 2026-11-19 to briefAnswerSchema (src/lib/grants/research/claims.ts), not recorded from a real model call: no test calls the real model or a paid API. It answers call 1 (comparable_awards, weaknesses, missing_evidence): an analysis that builds on a claim call 0 kept, a missing-evidence claim naming the unconfirmed revenue by its fact key, and an analysis of a computed pattern that writes a number of its own. A negative id is a placeholder that tests/integration/grants/brief-build.test.ts resolves against the request it answers: \"item|fact|claim <words>\" is the [item N], [fact N] or [claim N] line holding those words, \"own <k>\" the model's own claim k (from \"Your first claim is number N.\"), and \"known <name>\" an id the test made.",
+  "placeholders": {
+    "-1": "claim The budget is scored, so the budget section needs care.",
+    "-2": "item Only small businesses located in the United States may apply.",
+    "-3": "claim recorded as a small business",
+    "-4": "claim Applications are scored on the project narrative and the budget."
+  },
+  "answer": {
+    "claims": [
+      {
+        "section": "weaknesses",
+        "claim_type": "reasonable_analysis",
+        "text": "The narrative must also be strong, since it is scored beside the budget.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "claim",
+            "id": -1,
+            "quote": null
+          },
+          {
+            "kind": "claim",
+            "id": -4,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "missing_evidence",
+        "claim_type": "missing_evidence",
+        "text": "Confirm the customer's annual revenue against a document.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": -2,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": "annual_revenue",
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "comparable_awards",
+        "claim_type": "reasonable_analysis",
+        "text": "Most of the 3 award records went to small businesses.",
+        "confidence": "low",
+        "refs": [
+          {
+            "kind": "claim",
+            "id": -3,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      }
+    ],
+    "recommendation": null,
+    "recommendation_refs": []
+  }
+}

@@ -148,7 +148,9 @@ const ALLOWED = [
   "src/app/api/grants/worker/route.ts",
   // Grants Task 20 (spec §9.4, ruling P7): Start a grant application. The member's own session reads the workspace (row-level security, aal2)
   // and starts it (grant_application_start checks the reach again, and that the grant is not closed); only then does the check run with the
-  // service role for that one application (runCheck: its reads, and grant_check_save, service role only)
+  // service role for that one application (runCheck: its reads, and grant_check_save, service role only). Phase 3 Task 31 (ruling T31-a):
+  // then that application's assessment (runAssessment: its reads, and grant_assessment_save, service role only), or its re-check job queued
+  // when the assessment fails
   "src/lib/actions/grant-applications.ts",
   // Phase 3 Task 8 (spec §15.6): a recorded licence check and "Check again" queue the document's fetch. The member's own session writes the
   // licence check (grant_knowledge_item_review checks the role and the reach) or checks the role and reads the item (row-level security)
@@ -162,6 +164,12 @@ const ALLOWED = [
   // page is sent, asks for that one public record's detail again: grant_jobs (service role only) for a fetch_detail job of its key in the last
   // DETAIL_MAX_AGE_HOURS, then enqueueGrantJob; pinned in GRANT_WORKER_DIRECT_CALLS
   "src/lib/grants/detail-fetch.ts",
+  // Phase 3 Task 26 (spec §6.7, §15.1, §16.2): the Funder research page reads the client and the grant with the member's own session first
+  // (getClient, loadResearchPage: row-level security); only then does loadResearchProgress use the service role, for that grant's research
+  // versions and their sections' stored answers (the research cache, service role only), the extract runs of those sections (any client's),
+  // this client's runs on the grant (paused at the limit), and, for owners and admins, the whole run's calls not in the cache; it writes
+  // nothing. Each use pinned in GRANT_WORKER_DIRECT_CALLS (fix round 1, I-1)
+  "src/lib/grants/progress.ts",
   // Phase 4 Task 22 (spec §15.6, ruling T19-b): a client package's download. The export row is read with the member's own session (row-level
   // security, aal2; not visible: 404, no audit row), then vault_open, also with their session, checks the reach, a fresh MFA and the reason
   // and logs the open first (as the signed copy, EN149); only then is the sealed file fetched from Storage with the service role
@@ -549,9 +557,52 @@ test("the statement worker calls the service-role client directly only for the c
 // Grants Task 5: the grant job worker's service-role uses. The route hands the client to runGrantWorker; the queue's own definers (service
 // role only) and each claimed job's handler get it. Each task that adds a handler adds that handler's own lines.
 const GRANT_WORKER_DIRECT_CALLS = [
+  // Phase 3 Task 31: the re-check's assessment of one application (runAssessment): that application, its client's agency and time zone, its
+  // latest check and findings, its workspace's facts and documents, its own briefs, claims and references; the grant's record, rules, award
+  // records and research as the agency sees it (grant_profile_visible_items and grant_profile_approved_for name the agency); the agency's own
+  // review. One write, through grant_assessment_save.
+  "src/lib/grants/assess/run.ts: from clients",
+  "src/lib/grants/assess/run.ts: from grant_applications",
+  "src/lib/grants/assess/run.ts: from grant_award_links", // whether a linked award record is test data
+  "src/lib/grants/assess/run.ts: from grant_brief_claim_refs",
+  "src/lib/grants/assess/run.ts: from grant_brief_claims",
+  "src/lib/grants/assess/run.ts: from grant_documents", // the workspace's documents (attachments in hand), never a vault listing
+  "src/lib/grants/assess/run.ts: from grant_eligibility_checks",
+  "src/lib/grants/assess/run.ts: from grant_eligibility_findings",
+  "src/lib/grants/assess/run.ts: from grant_facts",
+  "src/lib/grants/assess/run.ts: from grant_funder_profiles",
+  "src/lib/grants/assess/run.ts: from grant_knowledge_versions", // the versions the research read: origin and freshness
+  "src/lib/grants/assess/run.ts: from grant_opportunities",
+  "src/lib/grants/assess/run.ts: from grant_requirement_reviews",
+  "src/lib/grants/assess/run.ts: from grant_requirements",
+  "src/lib/grants/assess/run.ts: from grant_step_signoffs", // Task 33 (carry 1): the client's confirmations of the application's brief
+  "src/lib/grants/assess/run.ts: from grant_strategy_briefs",
+  "src/lib/grants/assess/run.ts: handed to patternNumbers", // grant_award_pattern_numbers over the grant's links (public numbers)
+  "src/lib/grants/assess/run.ts: rpc grant_assessment_save",
+  "src/lib/grants/assess/run.ts: rpc grant_profile_approved_for",
+  "src/lib/grants/assess/run.ts: rpc grant_profile_current",
+  "src/lib/grants/assess/run.ts: rpc grant_profile_visible_items",
   // Task 21: a grant page's detail fetch, once per record per DETAIL_MAX_AGE_HOURS (public records only: the job's key and the record id)
   "src/lib/grants/detail-fetch.ts: from grant_jobs",
   "src/lib/grants/detail-fetch.ts: handed to enqueueGrantJob",
+  // Phase 3 Task 35: one call of a workspace's strategy brief (workflow strategy_brief). It reads its brief and the queue's own rows by dedupe
+  // key (the brief's next job, once), writes through the service role's brief writers (reuse, draft, save, fail: P7), records each call's
+  // run, and reads the brief's inputs and computes the assessments through the job's own helpers. The spend goes through scopedDb.
+  "src/lib/grants/jobs/build-brief.ts: from grant_jobs", // the next call's job, by its dedupe key
+  "src/lib/grants/jobs/build-brief.ts: from grant_research_runs", // this brief's calls with no answer (T7-j)
+  "src/lib/grants/jobs/build-brief.ts: from grant_research_runs", // this brief's last answered run, for research_run_id
+  "src/lib/grants/jobs/build-brief.ts: from grant_strategy_briefs", // the building brief, by the payload's id (its client is the job's)
+  "src/lib/grants/jobs/build-brief.ts: handed to addRun",
+  "src/lib/grants/jobs/build-brief.ts: handed to enqueueGrantJob", // the next call
+  "src/lib/grants/jobs/build-brief.ts: handed to enqueueGrantJob", // a re-check when the assessment fails (as startApplication)
+  "src/lib/grants/jobs/build-brief.ts: handed to gatherBriefInputs",
+  "src/lib/grants/jobs/build-brief.ts: handed to gatherBriefInputs", // again, after the assessment it needed
+  "src/lib/grants/jobs/build-brief.ts: handed to runAssessment", // before the save, when the check has no assessment yet
+  "src/lib/grants/jobs/build-brief.ts: handed to runAssessment", // after the save
+  "src/lib/grants/jobs/build-brief.ts: rpc grant_brief_draft_put",
+  "src/lib/grants/jobs/build-brief.ts: rpc grant_brief_fail",
+  "src/lib/grants/jobs/build-brief.ts: rpc grant_brief_reuse",
+  "src/lib/grants/jobs/build-brief.ts: rpc grant_brief_save",
   // Phase 4 Task 15: the budget proposal's gate question, run and save, by the budget's own ids (the scope function reads the application's
   // own agency's rules; the run and the save are service role only, and the save refuses a run of another workspace or proposal). Every
   // other call of the handler goes through scopedDb.
@@ -562,6 +613,54 @@ const GRANT_WORKER_DIRECT_CALLS = [
   // link's file from the vault bucket, after checkPath. Every other call of the handler goes through its job's client's scopedDb.
   "src/lib/grants/jobs/extract-document.ts: rpc grant_facts_save_extracted",
   "src/lib/grants/jobs/extract-document.ts: storage (not a literal name)",
+  // Phase 3 Task 23: a public research step. It reads one shared or agency-owned document version and its sections, the public research
+  // cache and the queue's own rows by dedupe key (a version's jobs, whichever client queued them), and writes through the service role's
+  // definers only; the paying client's meter and runs go through its scopedDb. The hand-offs are the file's own helpers.
+  "src/lib/grants/jobs/extract-section.ts: from grant_jobs", // a batch's section jobs by dedupe key (afterSection)
+  "src/lib/grants/jobs/extract-section.ts: from grant_jobs", // the batch's assembly already queued (afterSection)
+  "src/lib/grants/jobs/extract-section.ts: from grant_jobs", // the job's own row: when it was queued (queuedAt)
+  "src/lib/grants/jobs/extract-section.ts: from grant_jobs", // fix round 1 (M-6): the section's support job queued after this one
+  "src/lib/grants/jobs/extract-section.ts: from grant_knowledge_sections", // the version's sections (versionContext)
+  "src/lib/grants/jobs/extract-section.ts: from grant_knowledge_versions", // the version and its item's licence (versionContext)
+  "src/lib/grants/jobs/extract-section.ts: from grant_research_runs", // fix round 1 (I-2): a section's last run for its text and prompt, any client's (lastFailed)
+  "src/lib/grants/jobs/extract-section.ts: handed to addRun", // a cap_reached run (queueExtractBatch)
+  "src/lib/grants/jobs/extract-section.ts: handed to addRun", // a call's run
+  "src/lib/grants/jobs/extract-section.ts: handed to afterSection", // a section ended with no answer
+  "src/lib/grants/jobs/extract-section.ts: handed to afterSection", // an extract answer with no support check due
+  "src/lib/grants/jobs/extract-section.ts: handed to afterSection", // a support answer
+  "src/lib/grants/jobs/extract-section.ts: handed to afterSection", // fix round 1: a support check that waits for a person (I-2)
+  "src/lib/grants/jobs/extract-section.ts: handed to afterSection", // fix round 1: a support job that already ended (M-6)
+  "src/lib/grants/jobs/extract-section.ts: handed to cached", // a section's extract answer (readSection)
+  "src/lib/grants/jobs/extract-section.ts: handed to cached", // its support answer (readSection)
+  "src/lib/grants/jobs/extract-section.ts: handed to enqueueGrantJob", // the final assembly
+  "src/lib/grants/jobs/extract-section.ts: handed to enqueueGrantJob", // one extract job a section
+  "src/lib/grants/jobs/extract-section.ts: handed to enqueueGrantJob", // a batch's assembly
+  "src/lib/grants/jobs/extract-section.ts: handed to enqueueGrantJob", // a section's support job
+  // fix round 1 (I-2): whether a step waits for a person: the reserve's extract and support, the job's extract and support, the batch check
+  "src/lib/grants/jobs/extract-section.ts: handed to lastFailed",
+  "src/lib/grants/jobs/extract-section.ts: handed to lastFailed",
+  "src/lib/grants/jobs/extract-section.ts: handed to lastFailed",
+  "src/lib/grants/jobs/extract-section.ts: handed to lastFailed",
+  "src/lib/grants/jobs/extract-section.ts: handed to lastFailed",
+  "src/lib/grants/jobs/extract-section.ts: handed to put", // an answer cached
+  "src/lib/grants/jobs/extract-section.ts: handed to put", // the same write tried once more (fix round 1, M-3)
+  "src/lib/grants/jobs/extract-section.ts: handed to put", // an answer cached when its run could not be recorded
+  "src/lib/grants/jobs/extract-section.ts: handed to queueExtractBatch", // the next batch
+  "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the calls not in the cache (sectionsCalls)
+  "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the batch check (afterSection)
+  "src/lib/grants/jobs/extract-section.ts: handed to readSection", // sectionOutputs
+  "src/lib/grants/jobs/extract-section.ts: handed to readSection", // Task 28c (T26 M-4): every section of a version at once (sectionReads)
+  "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the extract step's cache
+  "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the extract step's new answer
+  "src/lib/grants/jobs/extract-section.ts: handed to readSection", // the support step's cache
+  "src/lib/grants/jobs/extract-section.ts: handed to sectionsCalls", // queueExtractBatch's reserve
+  "src/lib/grants/jobs/extract-section.ts: handed to sectionsCalls", // Task 26: a run's calls not in the cache, for Research this funder's figure (versionCalls)
+  "src/lib/grants/jobs/extract-section.ts: handed to versionContext", // queueExtractBatch
+  "src/lib/grants/jobs/extract-section.ts: handed to versionContext", // the job
+  "src/lib/grants/jobs/extract-section.ts: rpc grant_job_finish", // the job's own end, before the batch check (endFailed)
+  "src/lib/grants/jobs/extract-section.ts: rpc grant_research_cache_get",
+  "src/lib/grants/jobs/extract-section.ts: rpc grant_research_cache_put",
+  "src/lib/grants/jobs/extract-section.ts: rpc grant_research_run_add", // its writer tells owners and admins of a cap_reached run
   // Task 18: the public grant data the syncs write. Every record goes through grant_opportunity_upsert (saveRecord, service role only); a
   // source's own row through sources.ts; the queue through enqueueGrantJob. The reads are of public records only (no client's data).
   "src/lib/grants/jobs/fetch-detail.ts: from grant_opportunities", // the job's one record: its source and source id
@@ -574,15 +673,63 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/fetch-official-document.ts: from grant_opportunities", // the job's one grant: its page, attachments and linked page
   "src/lib/grants/jobs/fetch-official-document.ts: from grant_sources", // the approved sources' allowed hosts
   "src/lib/grants/jobs/fetch-official-document.ts: handed to enqueueGrantJob", // one fetch job per registered item
+  "src/lib/grants/jobs/fetch-official-document.ts: handed to queueExtractBatch", // Task 23: a read version's batch 0, for the job's client
+  "src/lib/grants/jobs/fetch-official-document.ts: handed to queueExtractBatch", // fix round 1 (T24-c): its funder's documents' batch 0, for the asking client
   "src/lib/grants/jobs/fetch-official-document.ts: handed to registerDocuments", // the { opportunity_id } payload, below
+  "src/lib/grants/jobs/fetch-official-document.ts: handed to researchDocuments", // the grant's funder chain's reviewed documents, less the replaced ones research skips
   "src/lib/grants/jobs/fetch-official-document.ts: rpc grant_knowledge_item_auto",
   "src/lib/grants/jobs/fetch-official-document.ts: rpc grant_knowledge_item_checked",
   "src/lib/grants/jobs/fetch-official-document.ts: rpc grant_knowledge_version_save",
   "src/lib/grants/jobs/fetch-official-document.ts: rpc grant_source_usable", // GR029's gate, before any request
   "src/lib/grants/jobs/handlers.ts: rpc grant_facts_expire", // the daily expiry (service role only; it tells each workspace's people)
+  // Phase 3 Task 24: a public research step, as extract_section. It reads the job's one grant, its shared or own-agency documents and their
+  // stored answers (Task 23's helpers), the awards linked to it and its listings, its award sync's jobs and the queue's own rows, and writes
+  // through the service role's definers only; the paying client's meter, limit and blind runs go through its scopedDb.
+  "src/lib/grants/jobs/infer-profile.ts: from grant_award_listings", // the grant's listings whose award details are done (awardsSyncing)
+  "src/lib/grants/jobs/infer-profile.ts: from grant_award_listings", // when they were read (as_of)
+  "src/lib/grants/jobs/infer-profile.ts: from grant_awards", // whether a linked award is test data (the profile's origin)
+  "src/lib/grants/jobs/infer-profile.ts: from grant_funder_profiles", // the grant's current version, whose analysis may be carried (T24-b)
+  "src/lib/grants/jobs/infer-profile.ts: from grant_funder_profiles", // Task 26 carry 5: the grant's versions, for the build a carried analysis came from
+  "src/lib/grants/jobs/infer-profile.ts: from grant_funder_profiles", // Task 28b fix round 4: the versions the grant's current research read (researchDocuments)
+  "src/lib/grants/jobs/infer-profile.ts: from grant_jobs", // a listing's award sync still queued or running (awardsSyncing)
+  "src/lib/grants/jobs/infer-profile.ts: from grant_jobs", // the job's own row: when it was queued (queuedAt)
+  "src/lib/grants/jobs/infer-profile.ts: from grant_jobs", // ruling G3B-d: the grant's extract and support jobs still queued or running, which a final waits for (stillReading)
+  "src/lib/grants/jobs/infer-profile.ts: from grant_knowledge_items", // the grant's own documents and their current versions (researchVersions)
+  "src/lib/grants/jobs/infer-profile.ts: from grant_knowledge_items", // its funder chain's reviewed documents (researchVersions, T24-c)
+  "src/lib/grants/jobs/infer-profile.ts: from grant_knowledge_sections", // fix round 2 (T24-d): the sections of a funder document's version this grant read (keepRead)
+  "src/lib/grants/jobs/infer-profile.ts: from grant_knowledge_versions", // the versions of a funder document this grant's current profile read (keepRead)
+  "src/lib/grants/jobs/infer-profile.ts: from grant_knowledge_versions", // Task 28b fix round 4: the successors a version of which the grant's research read (researchDocuments)
+  "src/lib/grants/jobs/infer-profile.ts: from grant_opportunities", // the job's one grant
+  "src/lib/grants/jobs/infer-profile.ts: from grant_profile_items", // the current version's statements, carried forward (T24-b)
+  "src/lib/grants/jobs/infer-profile.ts: from grant_profile_items", // Task 26 carry 5: an earlier version's statements, to key its analysis answer
+  "src/lib/grants/jobs/infer-profile.ts: from grant_research_runs", // the last analysis run for these inputs, any client's (lastFailed)
+  "src/lib/grants/jobs/infer-profile.ts: handed to addRun",
+  "src/lib/grants/jobs/infer-profile.ts: handed to analysisDropped", // Task 26 carry 5: the removed count of a carried analysis
+  "src/lib/grants/jobs/infer-profile.ts: handed to awardsSyncing",
+  "src/lib/grants/jobs/infer-profile.ts: handed to cached", // the analysis answer
+  "src/lib/grants/jobs/infer-profile.ts: handed to cached", // Task 26 carry 5: the analysis answer a carried analysis came from
+  "src/lib/grants/jobs/infer-profile.ts: handed to computePatterns", // grant_award_pattern_numbers over every linked award
+  "src/lib/grants/jobs/infer-profile.ts: handed to currentVersion",
+  "src/lib/grants/jobs/infer-profile.ts: handed to keepRead", // a funder document not wholly read for the grant yet (T24-d)
+  "src/lib/grants/jobs/infer-profile.ts: handed to put", // an answer cached when its run could not be recorded
+  "src/lib/grants/jobs/infer-profile.ts: handed to put", // an answer cached
+  "src/lib/grants/jobs/infer-profile.ts: handed to put", // the same write tried once more
+  "src/lib/grants/jobs/infer-profile.ts: handed to readDocuments",
+  "src/lib/grants/jobs/infer-profile.ts: handed to researchDocuments", // readDocuments
+  "src/lib/grants/jobs/infer-profile.ts: handed to researchVersions", // researchDocuments
+  "src/lib/grants/jobs/infer-profile.ts: handed to sectionReads", // Task 28c (T26 M-4): each section's stored answers at once, once (researchDocuments)
+  "src/lib/grants/jobs/infer-profile.ts: handed to stillReading", // ruling G3B-d: its one read is pinned above
+  "src/lib/grants/jobs/infer-profile.ts: handed to versionContext",
+  "src/lib/grants/jobs/infer-profile.ts: rpc grant_funder_chain", // the funder and every funder above it (researchVersions)
+  "src/lib/grants/jobs/infer-profile.ts: rpc grant_funder_of",
+  "src/lib/grants/jobs/infer-profile.ts: rpc grant_infer_begin", // one assembly of a grant at a time (T24-a, I-2)
+  "src/lib/grants/jobs/infer-profile.ts: rpc grant_job_finish", // the job ends done with its code (cap_reached, not_retried)
+  "src/lib/grants/jobs/infer-profile.ts: rpc grant_job_requeue", // the job ends and its copy waits, in one transaction (T24-a)
+  "src/lib/grants/jobs/infer-profile.ts: rpc grant_profile_save",
   "src/lib/grants/jobs/queue.ts: rpc grant_job_enqueue", // enqueueGrantJob, for the server code that queues a job
   // Task 20: one application's re-check (runCheck reads that application's own rows and the public record, and saves through
   // grant_check_save), or a changed record's fan-out to its open applications (one job each, for its own client)
+  "src/lib/grants/jobs/recheck.ts: handed to runAssessment", // Phase 3 Task 31: then the same application's assessment
   "src/lib/grants/jobs/recheck.ts: handed to runCheck",
   "src/lib/grants/jobs/recheck.ts: rpc grant_recheck_fanout",
   // Phase 4 Task 17: the review result's run and save, by the round's own ids (both service role only; grant_review_save takes the
@@ -646,6 +793,38 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/worker.ts: handed to runOne", // the one claimed job, below
   "src/lib/grants/jobs/worker.ts: rpc grant_job_finish", // the claimed job's end only (a job not running is left as it is)
   "src/lib/grants/jobs/worker.ts: rpc grant_jobs_claim", // due jobs across clients (skip locked, a 6-minute lock; never a client in Deleted)
+  // Task 26 (fix round 1, I-1): the Funder research page's progress (loadResearchProgress), after the member's own session read the client and
+  // the grant; it writes nothing
+  "src/lib/grants/progress.ts: from grant_knowledge_items", // the grant's own documents with a read version, for the documents not read yet in the figure
+  "src/lib/grants/progress.ts: from grant_research_runs", // this client's newest answered or capped run on the grant (paused at the limit)
+  "src/lib/grants/progress.ts: handed to lastFailed", // Task 28c (T26 M-6): the last extract run of each research section with no answer, any client's ("Could not read this section")
+  "src/lib/grants/progress.ts: handed to researchDocuments", // the versions the grant's research reads (shared, or the grant's own agency's), their readable sections and stored answers
+  "src/lib/grants/progress.ts: handed to versionCalls", // owners and admins only: every call of the run not in the cache, for the figure (from the reads researchDocuments made)
+  // Phase 3 Task 35: a brief's inputs (gatherBriefInputs), for the build_brief job only: one application, its client's agency and workspace,
+  // the grant and its research as that agency sees it (grant_profile_visible_items, grant_profile_approved_for), the check, the workspace's
+  // facts, the approved rules, the award records and patterns, the AI rule (grant_ai_drafting_scope) and the newest assessment. It writes nothing.
+  "src/lib/grants/research/brief.ts: from clients",
+  "src/lib/grants/research/brief.ts: from grant_applications",
+  "src/lib/grants/research/brief.ts: from grant_assessments",
+  "src/lib/grants/research/brief.ts: from grant_award_links",
+  "src/lib/grants/research/brief.ts: from grant_documents", // Task 42c: the workspace's documents (kinds in hand), never a vault listing
+  "src/lib/grants/research/brief.ts: from grant_eligibility_checks",
+  "src/lib/grants/research/brief.ts: from grant_eligibility_findings",
+  "src/lib/grants/research/brief.ts: from grant_facts",
+  "src/lib/grants/research/brief.ts: from grant_funder_profiles",
+  "src/lib/grants/research/brief.ts: from grant_funders",
+  "src/lib/grants/research/brief.ts: from grant_knowledge_sections", // the sections of the versions the research read, with their text
+  "src/lib/grants/research/brief.ts: from grant_knowledge_sections", // the sections the statements cite, for their citations
+  "src/lib/grants/research/brief.ts: from grant_knowledge_versions",
+  "src/lib/grants/research/brief.ts: from grant_opportunities",
+  "src/lib/grants/research/brief.ts: from grant_requirements",
+  "src/lib/grants/research/brief.ts: handed to patternNumbers", // grant_award_pattern_numbers over the grant's links (public numbers)
+  "src/lib/grants/research/brief.ts: rpc grant_ai_drafting_scope",
+  "src/lib/grants/research/brief.ts: rpc grant_funder_chain",
+  "src/lib/grants/research/brief.ts: rpc grant_funder_of",
+  "src/lib/grants/research/brief.ts: rpc grant_profile_approved_for",
+  "src/lib/grants/research/brief.ts: rpc grant_profile_current",
+  "src/lib/grants/research/brief.ts: rpc grant_profile_visible_items",
   // Phase 4 Task 6: the plan notes' run and save, by the section's own ids (both service role only; grant_plan_notes_save takes the
   // workspace from the section and checks the run is that section's). Every other call of the handler goes through scopedDb.
   "src/lib/grants/jobs/write-outline.ts: rpc grant_plan_notes_save",

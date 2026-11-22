@@ -172,6 +172,11 @@ select is(
                                  'grant_knowledge_items', 'grant_knowledge_versions', 'grant_knowledge_sections', -- grants P3 Task 5: written by the grant_knowledge_* functions only
                                  'grant_awards', 'grant_award_links', 'grant_award_listings', -- grants P3 Task 10: written by the grant_award_* functions only
                                  'grant_ai_use_rules', -- grants P3 Task 15: written by the grant_ai_rule_* functions only; nothing deletes a rule
+                                 'grant_funder_profiles', 'grant_profile_items', 'grant_profile_reviews', -- grants P3 Task 22: written by grant_profile_save and the grant_profile_* functions only
+                                 'grant_strategy_briefs', 'grant_brief_claims', 'grant_brief_claim_refs', -- grants P3 Task 29: written by the grant_brief_* functions only, the service role included
+                                 'grant_assessments', -- grants P3 Task 31: written by grant_assessment_save only, the service role included
+                                 'grant_step_signoffs', -- grants P3 Task 33: written by grant_signoff_add only, the service role included
+                                 'grant_document_consents', -- grants P3 Task 39: written by grant_consent_record and grant_consent_revoke only, the service role included
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks', 'grant_eligibility_findings', -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only, the service role included
                                  'grant_writing_runs', -- Phase 4 Task 1: written by grant_writing_run_add only, the service role included
                                  'grant_writer_inputs', 'grant_writer_refs', -- Phase 4 Task 3: written by grant_writer_input_seed and grant_writer_input_take only, the service role included

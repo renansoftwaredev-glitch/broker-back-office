@@ -1,7 +1,7 @@
 import { Collapsible } from "@/components/collapsible";
 import { dayIn } from "@/lib/format";
 import type { AiRuleView } from "@/lib/grants/data";
-import { type AiUseRule, RULE_WORDS, SCOPE_WORDS, scopeOf } from "@/lib/grants/research/ai-rule";
+import { type AiUseRule, CHECKING_WORDS, RULE_WORDS, SCOPE_WORDS, scopeOf } from "@/lib/grants/research/ai-rule";
 import { AiRuleForm, ApproveRule, type RuleDocument, type RuleTarget } from "./ai-rule-form";
 import { SourceLink } from "./source-line";
 import { TermTip } from "./term-tip";
@@ -23,6 +23,8 @@ type ListProps = {
   replace?: { target: RuleTarget; documents: readonly RuleDocument[] };
 };
 
+// Task 37 (carry 3): a rule that opens drafting whose source changed, or whose licence term ended, is never shown as in force; Task 42d
+// (ruling T42c-c): one whose licence ended says so (CHECKING_WORDS), as the owners' notice does.
 // Rules as a list: each with its words, whose rule it is, the funder's sentence (confirmed by its recorder when the document's text is not
 // stored), the funder's own disclosure words, its official page and dates; Approve for a waiting rule, Replace this rule for one in force,
 // each only for those who may (the database checks again).
@@ -36,7 +38,9 @@ export function AiRuleList({ rules, title, clientId, timeZone, may, replace }: L
         {rules.map((r) => (
           <li key={r.id} className="flex min-w-0 flex-col gap-1.5 border-b py-3 first:pt-0 last:border-b-0 last:pb-0">
             <div className="flex flex-wrap items-center gap-2">
-              <RuleChip rule={r.rule} />
+              {r.approvedAt && r.needsChecking
+                ? <span className="text-sm font-medium text-warning">Recorded as {RULE_WORDS[r.rule].label}. {CHECKING_WORDS[r.licenceEnded ? "licence_ended" : "source_changed"]}</span>
+                : <RuleChip rule={r.rule} />}
               <span className="text-sm text-muted-foreground">
                 {r.level === "funder" ? `${r.funder ?? "The funder"}'s rule, for all its grants` : "Recorded by your agency for this grant"}
               </span>
@@ -74,32 +78,42 @@ export function AiRuleList({ rules, title, clientId, timeZone, may, replace }: L
 // "Rule on AI-written text" on the Funder research page (spec §8.4, §15.10): the strictest rule in force for this grant and what it means for
 // our work ("check required" until one is approved), the rules in force and those waiting, and Record this funder's AI rule (any member: a
 // rule for this grant, from its own documents). An owner or admin approves or replaces this grant's rules; the platform owner approves the
-// funder's here and replaces them on Sources, where their documents are offered.
-export function AiRulePanel({ clientId, opportunityId, rules, documents, admin, operator, timeZone }: {
+// funder's here and replaces them on Sources, where their documents are offered. Task 26 (spec §8.4): while no rule is in force, a sentence on
+// AI-written text that the research found (`suggestion`) is offered, filled in, to be checked and recorded.
+export function AiRulePanel({ clientId, opportunityId, rules, documents, admin, operator, timeZone, suggestion = null }: {
   clientId: number;
   opportunityId: number;
-  rules: { inForce: AiRuleView[]; waiting: AiRuleView[]; effective: AiUseRule | "not_stated" };
+  rules: { inForce: AiRuleView[]; waiting: AiRuleView[]; effective: AiUseRule | "not_stated"; stale: boolean; checking: string };
   documents: readonly RuleDocument[];
   admin: boolean;
   operator: boolean;
   timeZone: string;
+  suggestion?: { documentId: number; quote: string } | null;
 }) {
   const mayApprove = (r: AiRuleView) => (r.level === "funder" ? operator : admin);
   const mayReplace = (r: AiRuleView) => r.level === "grant" && admin;
   const target = { opportunityId };
+  const offered = rules.inForce.length === 0 ? suggestion : null;
   return (
     <>
       {rules.effective === "not_stated" ? (
         <p className="text-sm font-medium">{NOT_RECORDED}</p>
+      ) : rules.stale ? (
+        <p className="text-sm font-medium text-warning">Recorded as {RULE_WORDS[rules.effective].label}. {rules.checking}. Check the funder&apos;s document, then record the rule again.</p>
       ) : (
         <p className="flex flex-wrap items-center gap-2 text-sm font-medium">In force for this grant: <RuleChip rule={rules.effective} /></p>
       )}
-      <p className="text-sm text-muted-foreground">{SCOPE_WORDS[scopeOf(rules.effective)]}</p>
+      <p className="text-sm text-muted-foreground">{SCOPE_WORDS[scopeOf(rules.stale ? "not_stated" : rules.effective)]}</p>
       <AiRuleList rules={rules.inForce} title="In force" clientId={clientId} timeZone={timeZone} may={mayReplace} replace={{ target, documents }} />
       <AiRuleList rules={rules.waiting} title="Waiting for approval" clientId={clientId} timeZone={timeZone} may={mayApprove} />
+      {offered && (
+        <p className="max-w-[75ch] text-sm [overflow-wrap:anywhere]">
+          The research found this in the funder&apos;s documents: “{offered.quote}” Check it against the document, then record the rule it states.
+        </p>
+      )}
       <Collapsible title="Record this funder's AI rule" flat>
         <AiRuleForm clientId={clientId} target={target} documents={documents} name="Record this funder's AI rule"
-          savedWords="Recorded. It waits for an owner's or admin's approval." />
+          savedWords="Recorded. It waits for an owner's or admin's approval." suggested={offered ?? undefined} />
       </Collapsible>
     </>
   );

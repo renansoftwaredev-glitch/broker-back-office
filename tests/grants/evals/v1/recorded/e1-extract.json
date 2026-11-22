@@ -1,0 +1,479 @@
+{
+  "recorded": "hand-written 2026-11-19 to extractAnswerSchema (src/lib/grants/research/claims.ts), not recorded from a real model call: no eval calls the real model or a paid API. Each section's items are the gold pairs' claims and quotes, in pair order.",
+  "answers": {
+    "c-eligibility": {
+      "items": [
+        {
+          "part": "eligibility",
+          "text": "A small manufacturer with fewer than 500 employees is eligible.",
+          "quote": "Small manufacturers with fewer than 500 employees may apply.",
+          "value_json": null
+        },
+        {
+          "part": "eligibility",
+          "text": "Small manufacturers under 500 employees may apply.",
+          "quote": "SMALL MANUFACTURERS WITH FEWER THAN 500 EMPLOYEES MAY APPLY.",
+          "value_json": null
+        },
+        {
+          "part": "eligibility",
+          "text": "Small manufacturers with fewer than 50 employees may apply.",
+          "quote": "Small manufacturers with fewer than 500 employees may apply.",
+          "value_json": null
+        },
+        {
+          "part": "eligibility",
+          "text": "Applicants must be organized under State law and located in the United States.",
+          "quote": "Applicants must be organized under the laws of a State   and\n located in the United States.",
+          "value_json": null
+        },
+        {
+          "part": "eligibility",
+          "text": "A nonprofit may take part only as a member of a partnership led by an eligible manufacturer.",
+          "quote": "Nonprofit organizations may apply only as members of a partnership led by an eligible manufacturer.",
+          "value_json": null
+        },
+        {
+          "part": "eligibility",
+          "text": "Nonprofit organizations may apply.",
+          "quote": "Nonprofit organizations may apply only as members of a partnership led by an eligible manufacturer.",
+          "value_json": null
+        },
+        {
+          "part": "eligibility",
+          "text": "Individuals and foreign entities cannot apply.",
+          "quote": "Individuals and foreign entities are not eligible to apply.",
+          "value_json": null
+        },
+        {
+          "part": "eligibility",
+          "text": "Foreign entities may not apply.",
+          "quote": "foreign entities",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "Cost share must be at least 25 percent of total project costs.",
+          "quote": "Applicants must provide cost share of at least 25 percent of total project costs.",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "Cost share must be at least 20 percent of total project costs.",
+          "quote": "Applicants must provide cost share of at least 25 percent of total project costs.",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "Cost share may be in cash or in kind.",
+          "quote": "  Cost share may be cash or in-kind.  ",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "Tribal applicants must provide cost share.",
+          "quote": "Tribal applicants are exempt from the cost share requirement.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "Each applicant may submit at most two applications.",
+          "quote": "An applicant may submit no more than two applications under this notice.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "An applicant may submit no more than three applications under this notice.",
+          "quote": "An applicant may submit no more than two applications under this notice.",
+          "value_json": null
+        },
+        {
+          "part": "eligibility",
+          "text": "An open audit finding older than 12 months makes an applicant ineligible.",
+          "quote": "Applicants with an open audit finding older than 12 months are not eligible.",
+          "value_json": null
+        },
+        {
+          "part": "eligibility",
+          "text": "An open audit finding older than 18 months makes an applicant ineligible.",
+          "quote": "Applicants with an open audit finding older than 12 months are not eligible.",
+          "value_json": null
+        },
+        {
+          "part": "eligibility",
+          "text": "Applicants must be located in a rural county.",
+          "quote": "Applicants must be located in a rural county of the United States.",
+          "value_json": null
+        }
+      ]
+    },
+    "b-award": {
+      "items": [
+        {
+          "part": "budget_rule",
+          "text": "About 18 awards are expected in fiscal year 2027.",
+          "quote": "The Program Office expects to make 18 awards in fiscal year 2027.",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "About 16 awards are expected in fiscal year 2027.",
+          "quote": "The Program Office expects to make 18 awards in fiscal year 2027.",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "Awards range from $150,000 to $750,000 over up to 36 months.",
+          "quote": "Awards will range from $150,000 to $750,000 for a period of performance of up to 36 months.",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "Awards range from $150,000 to $570,000.",
+          "quote": "Awards will range from $150,000 to $570,000 for a period of performance of up to 36 months.",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "A total of $9,500,000 is available.",
+          "quote": "The total amount available is $9,500,000",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "A total of $9,000,000 is available.",
+          "quote": "The total amount available is $9,500,000.",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "An award above $500,000 needs a site visit first.",
+          "quote": "Awards above $500,000 require a site visit before the award is made.",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "Awards above $50,000 require a site visit.",
+          "quote": "Awards above $500,000 require a site visit before the award is made.",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "Second- and third-year funding depends on progress and available funds.",
+          "quote": "Funding for the second and third years depends on satisfactory progress and on the availability of funds.",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "Indirect costs are capped at 10 percent of modified total direct costs.",
+          "quote": "Indirect costs are capped at 15 percent of modified total direct costs.",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "Equipment purchases are limited to $200,000 per award.",
+          "quote": "Equipment purchases may not exceed $200,000 per award.",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "Pre-award costs from up to 90 days before the start date may be allowed with written approval.",
+          "quote": "Pre-award costs incurred up to 90 days before the award start date may be allowed with written approval.",
+          "value_json": null
+        },
+        {
+          "part": "budget_rule",
+          "text": "Pre-award costs from up to 60 days before the start date may be allowed.",
+          "quote": "Pre-award costs incurred up to 90 days before the award start date may be allowed with written approval.",
+          "value_json": null
+        },
+        {
+          "part": "outcome_information",
+          "text": "The last round received 500 letters of intent and 240 full applications.",
+          "quote": "500 letters of intent and 240 full applications.",
+          "value_json": null
+        }
+      ]
+    },
+    "d-submission": {
+      "items": [
+        {
+          "part": "submission_rule",
+          "text": "Applications are due at 5:00 p.m. Eastern Time on March 15, 2027.",
+          "quote": "Applications are due by 5:00 p.m. Eastern Time on March 15, 2027.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "Applications are due by 5:00 p.m. Eastern Time on March 16, 2027.",
+          "quote": "Applications are due by 5:00 p.m. Eastern Time on March 15, 2027.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "The project narrative is limited to 15 pages, single spaced, in 12-point type.",
+          "quote": "The project narrative may not exceed 15 pages, single spaced, in a 12-point font.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "The project narrative may not exceed 10 pages.",
+          "quote": "The project narrative may not exceed 15 pages, single spaced, in a 12-point font.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "The budget justification is limited to 5 pages.",
+          "quote": "The budget justification may not exceed 5 pages.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "The budget justification is limited to 4 pages.",
+          "quote": "The budget justification may not exceed 4 pages.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "Each partner must provide a letter of commitment.",
+          "quote": "A letter of commitment is required from each partner.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "Letters of support are required from each partner.",
+          "quote": "A letter of commitment is required from each partner.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "No more than three letters of support may be sent with an application.",
+          "quote": "Letters of Support are limited to THREE per application.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "Letters of support are limited to four per application.",
+          "quote": "Letters of support are limited to three per application.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "Late applications will not be reviewed.",
+          "quote": "Applications submitted after the deadline will not be reviewed.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "Late applications may be reviewed at the Program Office's discretion.",
+          "quote": "Late applications may be reviewed at the discretion of the Program Office.",
+          "value_json": null
+        },
+        {
+          "part": "application_instruction",
+          "text": "Applicants should allow at least 4 weeks for SAM.gov registration.",
+          "quote": "Applicants should allow at least 4 weeks to complete SAM.gov registration.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "Registration started on February 20 will not finish before the deadline.",
+          "quote": "For example, an applicant that starts registration on February 20 may not finish before the deadline.",
+          "value_json": null
+        },
+        {
+          "part": "submission_rule",
+          "text": "Applicants must start SAM.gov registration before February 20.",
+          "quote": "For example, an applicant that starts registration on February 20 may not finish before the deadline.",
+          "value_json": null
+        },
+        {
+          "part": "application_instruction",
+          "text": "The funding opportunity number is RMR-27-4410062.",
+          "quote": "The funding opportunity number is RMR-27-4410062.",
+          "value_json": null
+        },
+        {
+          "part": "application_instruction",
+          "text": "Applications must cite the notice's funding opportunity number.",
+          "quote": "The funding opportunity number is RMR-27-4410062.",
+          "value_json": null
+        }
+      ]
+    },
+    "e-review": {
+      "items": [
+        {
+          "part": "criterion",
+          "text": "The total score is 100 points.",
+          "quote": "Applications are scored out of 100 points.",
+          "value_json": null
+        },
+        {
+          "part": "criterion",
+          "text": "Technical Merit is worth 40 points and covers the soundness of the approach and its milestones.",
+          "quote": "Criterion 1, Technical Merit (40 points): the soundness of the proposed approach and its milestones.",
+          "value_json": null
+        },
+        {
+          "part": "criterion",
+          "text": "Technical Merit is worth 45 points.",
+          "quote": "Criterion 1, Technical Merit (40 points): the soundness of the proposed approach and its milestones.",
+          "value_json": null
+        },
+        {
+          "part": "criterion",
+          "text": "Economic Impact is worth 30 points and covers jobs created or retained and regional output.",
+          "quote": "Criterion 2, Economic Impact (30 points): the number of jobs created or retained and the expected increase in regional output.",
+          "value_json": null
+        },
+        {
+          "part": "criterion",
+          "text": "Economic Impact is worth 35 points.",
+          "quote": "Criterion 2, Economic Impact (35 points)",
+          "value_json": null
+        },
+        {
+          "part": "criterion",
+          "text": "Team Capability is worth 20 points.",
+          "quote": "Criterion 3, Team Capability (20 points): the experience of the project team in completing similar work.",
+          "value_json": null
+        },
+        {
+          "part": "criterion",
+          "text": "Budget Reasonableness is worth 10 points.",
+          "quote": "Criterion 4, Budget Reasonableness (10 points): whether the costs are reasonable for the work proposed.",
+          "value_json": null
+        },
+        {
+          "part": "criterion",
+          "text": "Each application is reviewed by a panel of at least five reviewers.",
+          "quote": "Each application is reviewed by a panel of at least three reviewers.",
+          "value_json": null
+        },
+        {
+          "part": "criterion",
+          "text": "Applications scoring below 70 points are not funded.",
+          "quote": "Applications that score below 70 points will not be considered for funding.",
+          "value_json": null
+        },
+        {
+          "part": "criterion",
+          "text": "Applications that score below 75 points will not be considered for funding.",
+          "quote": "Applications that score below 70 points will not be considered for funding.",
+          "value_json": null
+        },
+        {
+          "part": "criterion",
+          "text": "Ties are broken by the Criterion 1 score.",
+          "quote": "Ties are broken by the score on Criterion 1.",
+          "value_json": null
+        },
+        {
+          "part": "criterion",
+          "text": "Ties are broken by the Technical Merit score.",
+          "quote": "Ties are broken by the score",
+          "value_json": null
+        }
+      ]
+    },
+    "a-program": {
+      "items": [
+        {
+          "part": "program_purpose",
+          "text": "The program helps small manufacturers adopt advanced production technologies.",
+          "quote": "The purpose of this program is to help small manufacturers adopt advanced production technologies.",
+          "value_json": null
+        },
+        {
+          "part": "priority",
+          "text": "Projects in counties with unemployment above the national average get priority.",
+          "quote": "The Program Office gives priority to projects located in counties with an unemployment rate above the national average.",
+          "value_json": null
+        },
+        {
+          "part": "priority",
+          "text": "Projects in rural counties receive priority.",
+          "quote": "The Program Office gives priority to projects located in rural counties.",
+          "value_json": null
+        },
+        {
+          "part": "priority",
+          "text": "Training workers who lack a four-year degree is a priority.",
+          "quote": "Projects that train workers without a four-year degree are also a priority.",
+          "value_json": null
+        },
+        {
+          "part": "program_purpose",
+          "text": "Food processing, metal fabrication and electronics assembly projects are supported.",
+          "quote": "The program supports projects in food processing, metal fabrication and electronics assembly.",
+          "value_json": null
+        },
+        {
+          "part": "program_purpose",
+          "text": "Equipment-only projects are a program priority.",
+          "quote": "Projects that only purchase equipment, without a training or process component, do not meet the purpose of the program.",
+          "value_json": null
+        },
+        {
+          "part": "outcome_information",
+          "text": "In fiscal year 2026 the program funded 14 projects in 9 States.",
+          "quote": "In fiscal year 2026 the program funded 14 projects in 9 States.",
+          "value_json": null
+        }
+      ]
+    },
+    "f-administration": {
+      "items": [
+        {
+          "part": "application_instruction",
+          "text": "The final report is due within 90 days after the period of performance ends.",
+          "quote": "a final report within 90 days after the period of performance ends",
+          "value_json": null
+        },
+        {
+          "part": "restriction",
+          "text": "Award funds may not pay for lobbying, entertainment or land.",
+          "quote": "Funds may not be used for lobbying, for entertainment costs or to buy land.",
+          "value_json": null
+        },
+        {
+          "part": "ai_use_rule",
+          "text": "Applicants may not use generative AI tools.",
+          "quote": "Applicants may use generative AI tools to help prepare an application, but the applicant is responsible for the accuracy of everything it submits.",
+          "value_json": null
+        },
+        {
+          "part": "ai_use_rule",
+          "text": "The project narrative must say whether generative AI tools were used.",
+          "quote": "Applicants must disclose in the project narrative whether generative AI tools were used.",
+          "value_json": null
+        },
+        {
+          "part": "reviewer_guidance",
+          "text": "Reviewers score each criterion on its own and do not weigh an applicant’s prior awards.",
+          "quote": "Reviewers are instructed to score each criterion on its own and not to consider an applicant’s prior awards.",
+          "value_json": null
+        },
+        {
+          "part": "reviewer_guidance",
+          "text": "Reviewers consider an applicant's prior awards.",
+          "quote": "Reviewers are instructed to score each criterion on its own and not to consider an applicant's prior awards.",
+          "value_json": null
+        },
+        {
+          "part": "application_instruction",
+          "text": "Recipients must present results at an annual meeting.",
+          "quote": "Recipients must present their results at the annual program meeting.",
+          "value_json": null
+        },
+        {
+          "part": "application_instruction",
+          "text": "Questions may be sent to the Program Office.",
+          "quote": "Questions about this notice",
+          "value_json": null
+        }
+      ]
+    }
+  }
+}

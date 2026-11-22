@@ -17,6 +17,7 @@ vi.mock("next/cache", () => ({ refresh: () => undefined }));
 import { linkVaultDocument, readUnscanned, retryExtraction, startGrantUpload } from "@/lib/actions/grant-documents";
 import { beginVaultUpload, documentScanStatus, finishVaultUpload, openVaultItem } from "@/lib/actions/vault";
 import { linkableDocuments, loadDocuments } from "@/lib/grants/data";
+import type { GrantDocKind } from "@/lib/grants/documents";
 import { extractDocument } from "@/lib/grants/jobs/extract-document";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
 import { fromBase64, seal } from "@/lib/vault/crypto";
@@ -56,9 +57,9 @@ async function pdfOf(pages: string[][]): Promise<Uint8Array> {
 }
 
 // The Documents tab's upload as the browser runs it: begin, seal under the row, send to Storage, then the vault's own finish.
-async function uploaded(bytes: Uint8Array, mime = "application/pdf", member = staff) {
+async function uploaded(bytes: Uint8Array, mime = "application/pdf", member = staff, kind: GrantDocKind = "business_plan") {
   as(member);
-  const begun = await startGrantUpload({ workspace_id: workspaceId, kind: "business_plan", mime, size: bytes.length });
+  const begun = await startGrantUpload({ workspace_id: workspaceId, kind, mime, size: bytes.length });
   if (!begun.ok) throw new Error(begun.error);
   paths.push(begun.data.path);
   const sealed = await seal(fromBase64(begun.data.key), bytes, documentContext(begun.data.id, "grant_evidence"));
@@ -77,12 +78,12 @@ const due = async (grantDoc: number) =>
   ok(await admin.from("grant_jobs").update({ run_after: new Date().toISOString() }).eq("dedupe_key", `extract_document:${grantDoc}`).eq("status", "queued").select("id"), "make it due");
 const policy = (rule: "ask" | "block" | "allow") =>
   superuserExec(`insert into public.grant_settings (agency_id, unscanned_policy) values (${fx.agencyId}, '${rule}') on conflict (agency_id) do update set unscanned_policy = excluded.unscanned_policy`);
-// a loan document of the client, stored, made as the superuser (its file is never read here)
+// a loan document of the client, stored, made as the superuser (its file is never read here). Task 42c (carry T11-h): one superuser call,
+// the insert returning its id: each call is a CLI run of about a second, and T11-h made 24 of them against its 30 s limit.
 function loanDocument(over: { contact?: number | null; deal?: number | null; cls?: string; status?: string; mime?: string; name: string }): number {
-  superuserExec(`insert into public.vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, disposed_at, source, storage_path)
+  return Number((superuserQuery(`insert into public.vault_documents (client_id, contact_id, opportunity_id, class, file_name, mime, size_bytes, status, disposed_at, source, storage_path)
     values (${clientId}, ${over.contact ?? "null"}, ${over.deal ?? "null"}, '${over.cls ?? "business_document"}', '${over.name}', '${over.mime ?? "application/pdf"}', 10,
-            '${over.status ?? "stored"}', ${over.status === "disposed" ? "now()" : "null"}, 'staff', '${clientId}/' || gen_random_uuid())`);
-  return Number((superuserQuery(`select id from public.vault_documents where client_id = ${clientId} and file_name = '${over.name}'`)[0] as { id: number }).id);
+            '${over.status ?? "stored"}', ${over.status === "disposed" ? "now()" : "null"}, 'staff', '${clientId}/' || gen_random_uuid()) returning id`)[0] as { id: number }).id);
 }
 
 beforeAll(async () => {
@@ -216,15 +217,14 @@ it("T11-f: the click race (Read it anyway landing while the job finished) is clo
 });
 
 it("T11-h: the picker offers exactly what grant_document_link takes of the stored PDFs and DOCXs, and nothing without the vault power", async () => {
+  // the test pipeline and its stage, then each deal, one superuser call each (carry T11-h)
+  superuserExec(`with p as (insert into public.pipelines (client_id, key, name) values (${clientId}, 'grants-test', 'Test') returning id, client_id)
+    insert into public.pipeline_stages (client_id, pipeline_id, key, name, kind) select client_id, id, 'open', 'Open', 'open' from p`);
   const deal = (company: number, contact: number | null) => {
-    superuserExec(`insert into public.pipelines (client_id, key, name) values (${clientId}, 'grants-test', 'Test') on conflict do nothing`);
-    superuserExec(`insert into public.pipeline_stages (client_id, pipeline_id, key, name, kind)
-      select ${clientId}, id, 'open', 'Open', 'open' from public.pipelines where client_id = ${clientId} and key = 'grants-test' on conflict do nothing`);
     const name = `deal ${company} ${contact ?? "none"} ${randomBytes(3).toString("hex")}`;
-    superuserExec(`insert into public.opportunities (client_id, pipeline_id, stage_id, company_id, contact_id, name)
+    return Number((superuserQuery(`insert into public.opportunities (client_id, pipeline_id, stage_id, company_id, contact_id, name)
       select s.client_id, s.pipeline_id, s.id, ${company}, ${contact ?? "null"}, '${name}' from public.pipeline_stages s
-      join public.pipelines p on p.id = s.pipeline_id where p.client_id = ${clientId} and p.key = 'grants-test'`);
-    return Number((superuserQuery(`select id from public.opportunities where client_id = ${clientId} and name = '${name}'`)[0] as { id: number }).id);
+      join public.pipelines p on p.id = s.pipeline_id where p.client_id = ${clientId} and p.key = 'grants-test' returning id`)[0] as { id: number }).id);
   };
   const docs = {
     x: loanDocument({ contact: contactX, name: "business-document-1.pdf" }),
@@ -257,6 +257,25 @@ it("T11-h: the picker offers exactly what grant_document_link takes of the store
   expect(await linkVaultDocument({ workspace_id: workspaceId, vault_document_id: fresh, kind: "other" })).toEqual({
     ok: false, error: "Only owners, admins and staff with vault access can use an existing vault document as grant evidence.",
   });
+});
+
+// Phase 3 Task 39 (spec §4.8; carries): no path queues a reading of reviewer comments, so the job is made here with the service role; even
+// under allow, where any other file is read at once, the worker never sends them to the model.
+it("T39: reviewer comments are kept and never read: no job on arrival, and a job made by hand never reaches the model", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const begun = await uploaded(await pdfOf(PAGES), "application/pdf", staff, "reviewer_feedback");
+  await finish(begun.id);
+  expect(await jobs(begun.grant_document_id)).toEqual([]);
+  policy("allow");
+  ok(await admin.from("grant_jobs").insert({ kind: "extract_document", payload: { grant_document_id: begun.grant_document_id }, client_id: clientId,
+    dedupe_key: `extract_document:${begun.grant_document_id}` }).select("id"), "queue a reading by hand");
+  const before = claude.requests.length; // the mock counts every test's requests
+  await work();
+  expect(claude.requests.length - before).toBe(0);
+  // the worker's way to the file refused it (GR041): the job did not succeed, and the document is still not read
+  const [job] = await jobs(begun.grant_document_id);
+  expect(job?.status).not.toBe("done");
+  expect(await link(begun.grant_document_id)).toMatchObject({ text_status: "pending" });
 });
 
 it("T11-c: the open dialog's warning and vault_open's refusal of a file that failed its malware check", async () => {

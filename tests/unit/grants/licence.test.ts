@@ -6,6 +6,7 @@ import {
   autoLicence,
   FEDERAL_DOMAINS,
   freshnessDays,
+  isStale,
   LICENCE_USES,
   licenceAllows,
   mayFetchAgain,
@@ -171,5 +172,33 @@ describe("reviewChoices and neverFetched", () => {
     expect(mayFetchAgain({ ...doc, licenceStatus: "open_licence", docType: "sample_application", licenceScope: ["store", "quote", "summarize", "model_processing"] })).toBe(false);
     expect(mayFetchAgain({ ...doc, licenceStatus: "open_licence", licenceScope: [] })).toBe(false);
     expect(mayFetchAgain({ ...doc, licenceStatus: "open_licence", licenceScope: ["store", "quote", "summarize", "model_processing"] })).toBe(true);
+  });
+});
+
+// Task 28b (the 27a carry): one freshness helper for the profile page and the E5 eval. A document is past its window only when strictly more
+// days than freshnessDays have passed since the later of its retrieval and a check that found it unchanged.
+describe("isStale", () => {
+  const day = (iso: string) => new Date(`${iso}T00:00:00Z`);
+  const policy = (retrievedAt: string, confirmedAt: string | null = null) => ({ retrievedAt: day(retrievedAt), confirmedAt: confirmedAt === null ? null : day(confirmedAt), docType: "policy_guide" });
+
+  test("counts strictly more days than the window, from retrieval", () => {
+    expect(isStale(policy("2026-01-01"), day("2026-04-01"))).toBe(false); // exactly 90 days
+    expect(isStale(policy("2026-01-01"), new Date("2026-04-01T00:00:01Z"))).toBe(true);
+    expect(isStale(policy("2026-01-01"), day("2026-04-02"))).toBe(true);
+    expect(isStale({ retrievedAt: day("2026-01-01"), confirmedAt: null, docType: "regulation" }, day("2026-06-30"))).toBe(false); // 180 days
+    expect(isStale({ retrievedAt: day("2026-01-01"), confirmedAt: null, docType: "regulation" }, day("2026-07-01"))).toBe(true);
+  });
+
+  test("counts from the later of retrieval and confirmation", () => {
+    expect(isStale(policy("2026-01-01", "2026-03-01"), day("2026-04-02"))).toBe(false);
+    expect(isStale(policy("2026-01-01", "2026-03-01"), day("2026-05-31"))).toBe(true);
+    expect(isStale(policy("2026-03-01", "2026-01-01"), day("2026-05-30"))).toBe(false); // an older check never moves the date back
+  });
+
+  test("a document with no window is never stale, and a grant's own NOFO only while it is pursued", () => {
+    expect(isStale({ retrievedAt: day("2020-01-01"), confirmedAt: null, docType: "playbook" }, day("2026-01-01"))).toBe(false);
+    expect(isStale({ retrievedAt: day("2026-01-01"), confirmedAt: null, docType: "nofo" }, day("2026-02-01"))).toBe(false);
+    expect(isStale({ retrievedAt: day("2026-01-01"), confirmedAt: null, docType: "nofo", pursued: true }, day("2026-01-09"))).toBe(true);
+    expect(isStale({ retrievedAt: day("2026-01-01"), confirmedAt: null, docType: "other", scope: "program" }, day("2026-01-09"))).toBe(true);
   });
 });

@@ -3,6 +3,7 @@
 // failed (the codes fetchOfficial in fetch.ts returns with status failed or too_large) reads "Could not re-check on <date>" once a version
 // exists and "Could not fetch on <date>" before one does (fix round 1, M-5); blocked_terms, save_failed and the parse codes of
 // fetch-official-document.ts have their own words.
+import { type LicenceFields, licenceAllows, neverFetched } from "./licence";
 
 export const LICENCE_WORDS: Readonly<Record<string, { label: string; tip: string }>> = {
   public_domain_us_gov: {
@@ -37,6 +38,12 @@ export const REVOKED_WORDS = {
   tip: "The licence or permission was withdrawn. Its stored text was deleted, and it is no longer searched or used.",
 } as const;
 export const EXPIRED_WORDS = { label: "Licence ended", tip: "Its licence or permission has ended, so it is no longer searched or used." } as const;
+// Task 28b: a document superseded by a newer one is never shown as the current one
+export const REPLACED_WORDS = {
+  label: "Replaced",
+  tip: "A newer document replaced this one. It is kept for history: it is searched only when you ask for older documents, and it cannot be cited for a new statement or AI rule.",
+} as const;
+export const replacedLine = (title: string) => `Replaced by ${title}`;
 
 export const DOC_TYPE_WORDS: Readonly<Record<string, string>> = {
   nofo: "Funding notice (NOFO)",
@@ -131,14 +138,56 @@ export const isFetchFailure = (code: string): boolean => (Object.hasOwn(CHECK_WO
 export function checkWords(code: string | null, day: string, fetched: boolean): string | null {
   if (code === null || code === "ok" || code === "not_modified") return null;
   const named = Object.hasOwn(CHECK_WORDS, code) ? CHECK_WORDS[code]! : null;
-  if (isFetchFailure(code)) {
-    const reason = named?.[1] ?? (/^http_5\d\d$/.test(code) ? "the site had a server error" : `the site answered ${code.slice(5)}`);
-    return `${fetched ? "Could not re-check" : "Could not fetch"} on ${day} (${reason})`;
-  }
+  if (isFetchFailure(code)) return `${fetched ? "Could not re-check" : "Could not fetch"} on ${day} (${fetchReason(code)})`;
   if (named) return `${named[1]} (${day})`;
   if (UNREADABLE.test(code)) return `Fetched, but the file could not be read (${day})`;
   return `Last checked on ${day} (${code})`;
 }
+
+/**
+ * Why a document was not read, for "Could not read <title> (<reason>)" (Task 26, spec §16.2): a failed fetch's reason as checkWords gives it,
+ * any other check's words in lower case ("Not fetched: " dropped), an unreadable file as one. Never called for ok or not_modified.
+ */
+export function fetchReason(code: string): string {
+  const named = Object.hasOwn(CHECK_WORDS, code) ? CHECK_WORDS[code]! : null;
+  if (isFetchFailure(code)) return named?.[1] ?? (/^http_5\d\d$/.test(code) ? "the site had a server error" : `the site answered ${code.slice(5)}`);
+  if (named) return named[1].replace(/^Not fetched: /, "").replace(/^./, (c) => c.toLowerCase());
+  return UNREADABLE.test(code) ? "the file could not be read" : code;
+}
+
+/**
+ * Task 28a fix round 1 (ruling T28a-a I-B): the line of a document an agency added itself on a grant that is not its own (a public grant, or
+ * a funder's document): shared research never reads one agency's document, so it is read by no one and counts in nothing.
+ */
+export const AGENCY_OWN_DOCUMENT = "Your agency's own document. Shared research does not read it. Add what it says as a statement by hand.";
+
+/**
+ * Task 28a (T26 N-4): why a document's current version can never be read for research, for "Cannot be read: <reason>" on the Funder research
+ * page, or null when it can be (or is still being fetched). The same tests as the worker's versionContext: a licence that allows linking only,
+ * one that allows storing but not reading for research, one ended or withdrawn; then the version's own text status.
+ */
+export function cannotReadReason(
+  item: LicenceFields & { doc_type: string | null },
+  version: { text_status: string; text_stored: boolean },
+  today: string,
+): string | null {
+  if (item.licence_status === "excluded") return "it is excluded from research";
+  if (neverFetched(item.licence_status, item.doc_type, item.licence_scope)) return "its licence lets us link to it only";
+  if (!licenceAllows(item, "model_processing", today)) {
+    return licenceAllows(item, "store", today) ? "its licence lets us store it but not read it for research" : "its licence or permission has ended";
+  }
+  if (version.text_status === "no_text") return "no readable text was found in it";
+  if (version.text_status === "too_large") return "it is longer than 400 pages or 1,500,000 characters";
+  if (version.text_status === "failed") return "the file could not be read";
+  return null;
+}
+
+/**
+ * What a document's freshness line opens with: its retrieval day once a version exists; before one, "Not fetched yet", unless its last check's
+ * words (checkWords) already open with "Not fetched" and say why, which then stand alone (Task 26 carry 9: never "Not fetched yet · Not fetched: …").
+ */
+export const fetchedLead = (retrievedDay: string | null, check: string | null): string | null =>
+  retrievedDay ? `Retrieved ${retrievedDay}` : check?.startsWith("Not fetched") ? null : "Not fetched yet";
 
 // The headline's markers around each matched word (grant_knowledge_search's StartSel and StopSel)
 export const HEADLINE_START = "\u0002";

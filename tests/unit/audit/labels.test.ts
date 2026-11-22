@@ -74,6 +74,10 @@ const CODES = [
   "grant_knowledge.add", "grant_knowledge.review", "grant_knowledge.exclude", "grant_knowledge.revoke", // grants Phase 3 Task 5: the knowledge store
   "grant_knowledge.playbook_save", "grant_knowledge.unexclude",
   "grant_ai_rule.record", "grant_ai_rule.approve", "grant_ai_rule.supersede", // grants Phase 3 Task 15: AI-use rules
+  "grant_profile_review.save", "grant_profile_review.approve", "grant_profile_item.add", "grant_profile_item.remove", // grants Phase 3 Task 22
+  "grant_brief.request", "grant_brief_claim.add", "grant_brief_claim.remove", // grants Phase 3 Task 29: strategy briefs
+  "grant_application.stage_move", "grant_brief.submit", "grant_brief.approve", "grant_signoff.add", // grants Phase 3 Task 33: stage moves and sign-offs
+  "grant_consent.record", "grant_consent.revoke", // grants Phase 3 Task 39: document consents
   // Phase 4 Task 3: grant_writer_input_take
   "grant_writing.input_take",
   // Phase 4 Task 4: grant_writing_start, grant_writing_stage_move

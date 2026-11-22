@@ -240,6 +240,23 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_ai_rule.record": "Recorded a funder's AI-use rule",
   "grant_ai_rule.approve": "Approved a funder's AI-use rule",
   "grant_ai_rule.supersede": "Replaced a funder's AI-use rule",
+  // grants Phase 3 Task 22: the funder research review writers (grant_profile_review_* and grant_profile_item_*)
+  "grant_profile_review.save": "Saved a review of funder research",
+  "grant_profile_review.approve": "Approved funder research",
+  "grant_profile_item.add": "Added a statement to funder research",
+  "grant_profile_item.remove": "Removed a statement from funder research",
+  // grants Phase 3 Task 29: grant_brief_request and the staff edits of a brief (grant_brief_claim_add, grant_brief_claim_remove)
+  "grant_brief.request": "Asked for a strategy brief",
+  "grant_brief_claim.add": "Added a statement to a strategy brief",
+  "grant_brief_claim.remove": "Removed a statement from a strategy brief",
+  // grants Phase 3 Task 33: grant_application_stage_move, grant_brief_submit, grant_brief_approve and grant_signoff_add
+  "grant_application.stage_move": "Moved a grant application to another stage",
+  "grant_brief.submit": "Submitted a strategy brief for approval",
+  "grant_brief.approve": "Approved a strategy brief",
+  "grant_signoff.add": "Recorded a sign-off on a strategy brief",
+  // grants Phase 3 Task 39: grant_consent_record and grant_consent_revoke
+  "grant_consent.record": "Recorded a client's permission to use a document",
+  "grant_consent.revoke": "Revoked a client's permission to use a document",
   // Phase 4 Task 3: grant_writer_input_take (written from Task 26, when the take is switched on)
   "grant_writing.input_take": "Took the research for grant writing",
   // Phase 4 Task 4: grant_writing_start, grant_writing_stage_move (Task 23: to internal review, or back to drafting)

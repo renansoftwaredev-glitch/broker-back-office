@@ -28,3 +28,31 @@ export const SCOPE_WORDS: Readonly<Record<DraftingScope, string>> = {
 };
 /** A link-only document stores no text, so only a rule that limits AI can be recorded from it (GR048, ruling T15-e). */
 export const LINK_ONLY_RULES: readonly AiUseRule[] = ["prohibited", "no_substantial_ai"];
+
+/**
+ * Task 37 (carry 3): whether a recorded rule needs checking, as public.grant_ai_drafting_scope (20261115003210) reads a rule's freshness. A
+ * strict rule only limits, so it never does. One that opens drafting does once its source stopped holding it (`sourceChangedAt` set), its
+ * cited item's licence term ended before `today` ("YYYY-MM-DD"), or the item cannot be read (null: it fails closed, as the gate).
+ */
+export function ruleNeedsChecking(rule: AiUseRule, sourceChangedAt: string | null, item: { licence_expires_on: string | null } | null, today: string): boolean {
+  if (scopeOf(rule) !== "full_drafting") return false;
+  return sourceChangedAt !== null || item === null || licenceEnded(item, today);
+}
+
+/** Task 42d (ruling T42c-c): whether a rule's cited item's licence term ended before `today` (an item the caller cannot read: not known). */
+export const licenceEnded = (item: { licence_expires_on: string | null } | null, today: string) =>
+  item !== null && item.licence_expires_on !== null && item.licence_expires_on < today;
+/** What a rule that needs checking says: its licence ended, in the words of the owners' notice (grant_research_daily, 20261115004225), or its
+ *  source document changed. */
+export const CHECKING_WORDS = {
+  source_changed: "Needs checking: its source document changed",
+  licence_ended: "Needs checking: its source document's licence has ended",
+} as const;
+/** Task 42d fix round 1 (M-4): whether a rule that needs checking says its licence ended. A marked rule says why it was marked
+ *  (source_changed_reason: the daily run's "licence_ended", as its notice to the owners), so a term moved later never changes its story until
+ *  the rule is checked again; one not marked yet, its item's term. */
+export const saysLicenceEnded = (sourceChangedAt: string | null, reason: string | null, item: { licence_expires_on: string | null } | null, today: string) =>
+  sourceChangedAt !== null ? reason === "licence_ended" : licenceEnded(item, today);
+/** The words for rules that need checking: the licence ended only when it ended for every one of them. */
+export const checkingWords = (rules: readonly { licenceEnded: boolean }[]) =>
+  rules.length > 0 && rules.every((r) => r.licenceEnded) ? CHECKING_WORDS.licence_ended : CHECKING_WORDS.source_changed;

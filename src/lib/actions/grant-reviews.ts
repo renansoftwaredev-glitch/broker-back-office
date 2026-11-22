@@ -72,9 +72,10 @@ const httpsUrl = (v: string) => /^https:\/\/\S+$/.test(v) && URL.canParse(v);
 
 /**
  * Saves the agency's requirement review of the grant's current version (see the top of this file): new staff rules first, then the review,
- * which asks its owners and admins for approval (the database tells them). Saving again replaces the review and asks for approval again.
+ * which asks its owners and admins for approval (the database tells them). Saving again replaces the review and asks for approval again. A
+ * requirement from another source that a rule drafted from the funder research states already is not added again (Task 26b).
  */
-export async function saveRequirementReview(input: RequirementReviewInput): Promise<ActionResult<{ review_id: number }>> {
+export async function saveRequirementReview(input: RequirementReviewInput): Promise<ActionResult<{ review_id: number; drafted?: number }>> {
   return attempt(async () => {
     const { data: d, supabase } = await begin(reviewSchema, input);
     const client = await clientOf(supabase, d.client_id);
@@ -106,13 +107,17 @@ export async function saveRequirementReview(input: RequirementReviewInput): Prom
       }
     }
 
-    // the agency's live staff rules on the grant, so a save sent again adds only the rows still missing (the database decides what they resolve)
-    const { data: rules, error: rulesError } = await supabase.from("grant_requirements").select("requirement_text, kind, rule, review_state")
-      .eq("opportunity_id", record.id).eq("owner_agency_id", agencyId).eq("origin", "staff");
+    // the agency's live staff and drafted rules on the grant, so a save sent again adds only the rows still missing (the database decides what
+    // they resolve). Task 26b (M-7): a requirement from another source that a drafted rule states already is not added beside it. A
+    // sentence's rule is still added: the database resolves a sentence only by a staff rule (task-25-review.md §5), so skipping it would
+    // leave the sentence open for good.
+    const { data: rules, error: rulesError } = await supabase.from("grant_requirements").select("requirement_text, kind, rule, review_state, origin")
+      .eq("opportunity_id", record.id).eq("owner_agency_id", agencyId).in("origin", ["staff", "document_extract"]);
     if (rulesError) throw dbFailure(rulesError, "read the grant's rules");
     const live = (rules ?? []).filter((r) => r.review_state !== "rejected");
-    const kept = new Set(live.map((r) => rowKey(r.requirement_text, r.kind, r.rule)));
-    const adding: { quote: string; rows: RuleRow[]; citation_url: string; section: string }[] = [];
+    const kept = new Set(live.filter((r) => r.origin === "staff").map((r) => rowKey(r.requirement_text, r.kind, r.rule)));
+    const drafted = new Set(live.filter((r) => r.origin === "document_extract").map((r) => rowKey(r.requirement_text, r.kind, r.rule)));
+    const adding: { quote: string; rows: RuleRow[]; citation_url: string; section: string; extra: boolean }[] = [];
     const none: { quote: string }[] = [];
     const ruleOf = (at: string, quote: string, s: (typeof d.extra)[number], what: string) => {
       const built = s.kind ? rulesFromFields(s.kind, s.fields, s.severity) : { rows: [], errors: { kind: `Choose what the ${what} requires` } };
@@ -120,7 +125,7 @@ export async function saveRequirementReview(input: RequirementReviewInput): Prom
       const cite = sources[s.source]?.link;
       if (!cite) errors[`${at}.source`] = "Choose a source with a secure (https) address";
       if (!s.section.trim()) errors[`${at}.section`] = "Enter where it says so, such as Section C.1, page 12";
-      if (built.rows.length > 0 && cite && s.section.trim() && quote) adding.push({ quote, rows: built.rows, citation_url: cite, section: s.section.trim() });
+      if (built.rows.length > 0 && cite && s.section.trim() && quote) adding.push({ quote, rows: built.rows, citation_url: cite, section: s.section.trim(), extra: at.startsWith("extra.") });
     };
     for (const s of d.sentences) {
       if (s.resolution === "none") none.push({ quote: s.quote });
@@ -147,9 +152,19 @@ export async function saveRequirementReview(input: RequirementReviewInput): Prom
     }
     if (Object.keys(errors).length > 0) throw invalid(errors);
 
+    // Task 28c (task-26b-review.md M-4): requirements, not rows: one a drafted rule states (in part), with no row of it added now
+    let alreadyDrafted = 0;
     for (const a of adding) {
+      let stated = false;
+      let added = false;
       for (const row of a.rows) {
-        if (kept.has(rowKey(a.quote, row.kind, row.rule))) continue; // saved already: never twice
+        const key = rowKey(a.quote, row.kind, row.rule);
+        if (kept.has(key)) continue; // saved already: never twice
+        if (a.extra && drafted.has(key)) { // the funder research's drafted rule states it (M-7)
+          stated = true;
+          continue;
+        }
+        added = true;
         const { error: addError } = await supabase.rpc("grant_requirement_add", {
           p_opportunity_id: record.id,
           p: { agency_id: agencyId, kind: row.kind, rule: row.rule as Json, requirement_text: a.quote, citation_url: a.citation_url, citation_section: a.section, severity: row.severity },
@@ -158,6 +173,7 @@ export async function saveRequirementReview(input: RequirementReviewInput): Prom
         if (addError?.code === "23505") continue; // a save sent twice at once: the other one added it
         if (addError) throw dbFailure(addError, "save a rule");
       }
+      if (stated && !added) alreadyDrafted++;
     }
 
     // the database decides whether the review is complete (F-A5): it is sent every sentence of the text and the version the page showed
@@ -180,7 +196,8 @@ export async function saveRequirementReview(input: RequirementReviewInput): Prom
     if (saveError?.code === "GR013") throw fail(CHANGED);
     if (saveError) throw dbFailure(saveError, "save the requirement review"); // GR007 for a record never read in full (F-A1)
     refresh();
-    return { ok: true, data: { review_id: id } };
+    // drafted: how many requirements from other sources were not added because a drafted rule states them (said beside "Saved")
+    return { ok: true, data: { review_id: id, ...(alreadyDrafted > 0 ? { drafted: alreadyDrafted } : {}) } };
   });
 }
 
@@ -202,14 +219,18 @@ export async function approveRequirementReview(input: z.input<typeof approveSche
 
 const decideSchema = z.object({ client_id: recordId(), rule_id: recordId(), approve: z.boolean(), note: blankText(2000) });
 
-/** An owner's or admin's decision on one staff rule (ruling T13-l). A rejection needs its note, which the rule's author reads (T22-a). */
+/**
+ * An owner's or admin's decision on one staff rule (ruling T13-l), or one drafted from the funder research (Task 26b). A rejection needs its
+ * note, which a staff rule's author reads (T22-a); a drafted rule keeps it, as no person wrote it. Task 28c (task-26b-review.md M-1, M-2):
+ * the words ask why and promise no reader, as a drafted rule has none; the note is a rejection's, so an approval stores none.
+ */
 export async function decideRule(input: z.input<typeof decideSchema>): Promise<ActionResult<{ rule_id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(decideSchema, input);
-    if (!data.approve && !data.note) throw invalid({ note: "Say why the rule is rejected. Its author reads it." });
+    if (!data.approve && !data.note) throw invalid({ note: "Say why the rule is rejected." });
     await clientOf(supabase, data.client_id);
     await requireClientAdmin(supabase, userId, data.client_id);
-    const { error } = await supabase.rpc("grant_requirement_decide", { p_id: data.rule_id, p_approve: data.approve, p_note: data.note as string });
+    const { error } = await supabase.rpc("grant_requirement_decide", { p_id: data.rule_id, p_approve: data.approve, p_note: data.approve ? "" : (data.note as string) });
     if (error?.code === "42501") throw fail(RULE_NOT_FOUND);
     if (error?.code === "22023") throw fail("This rule was decided already. Reload the page to see it.");
     if (error) throw dbFailure(error, "decide the rule");

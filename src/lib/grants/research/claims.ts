@@ -4,7 +4,9 @@
 import { z } from "zod";
 import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
 import { RULE_SCHEMAS } from "@/lib/grants/eligibility/comparators";
+import { FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
 import { unsep } from "@/lib/grants/extract/quote-check";
+import { NUMBER_WORDS } from "./quote-rule";
 
 export const CLAIM_TYPES = ["verified_fact", "official_requirement", "historical_pattern", "reasonable_analysis", "missing_evidence"] as const;
 export type ClaimType = (typeof CLAIM_TYPES)[number];
@@ -21,6 +23,22 @@ export const PROFILE_PARTS = [
   "budget_rule", "reviewer_guidance", "historical_award", "outcome_information", "ai_use_rule",
 ] as const;
 export type ProfilePart = (typeof PROFILE_PARTS)[number];
+/** Each part as the Funder research page heads it (Task 26), in plain words. */
+export const PART_LABELS: Record<ProfilePart, string> = {
+  mission: "The funder's mission",
+  priority: "Stated priorities",
+  program_purpose: "What the program is for",
+  eligibility: "Who may apply",
+  application_instruction: "How to apply",
+  submission_rule: "Submission rules",
+  restriction: "Restrictions",
+  criterion: "Scoring criteria",
+  budget_rule: "Budget rules",
+  reviewer_guidance: "What reviewers are told",
+  historical_award: "Award records",
+  outcome_information: "Published results",
+  ai_use_rule: "Rule on AI-written text",
+};
 export const GATING_PARTS = ["eligibility", "submission_rule", "budget_rule", "criterion", "ai_use_rule"] as const;
 
 export const BRIEF_SECTIONS = [
@@ -28,10 +46,15 @@ export const BRIEF_SECTIONS = [
   "budget", "risks", "recommendation",
 ] as const;
 export type BriefSectionKey = (typeof BRIEF_SECTIONS)[number];
+/** What a brief claim may cite (spec §4.7): grant_brief_claim_refs.kind holds the same list (brief-sql-lists.test.ts). */
+export const REF_KINDS = ["fact", "finding", "requirement", "profile_item", "award", "section", "claim"] as const;
+export type RefKind = (typeof REF_KINDS)[number];
 
 const confidence = z.enum(["low", "medium", "high"]);
 const part = z.enum(PROFILE_PARTS);
 const refId = z.number().int();
+// Task 29 fix round 1 (ruling T29-a (a)): a missing-evidence claim names any fact key, as grant_brief_claims.needed_fact_key checks
+const FACT_KEYS = Object.keys(FACT_CATALOGUE) as [FactKey, ...FactKey[]];
 
 // §4.4 value shapes; a part with no typed value (and a pattern, which only code writes) has none here
 const VALUE_SHAPES: Partial<Record<ProfilePart, z.ZodType>> = {
@@ -91,9 +114,9 @@ export const briefAnswerSchema = z.strictObject({
         claim_type: z.enum(CLAIM_TYPES),
         text: z.string().max(600),
         confidence: confidence.nullable(),
-        refs: z.array(z.strictObject({ kind: z.string().max(40), id: refId, quote: z.string().max(2_000).nullable() })).max(10),
-        needed_fact_key: z.string().max(80).nullable(),
-        needed_doc_kind: z.string().max(80).nullable(),
+        refs: z.array(z.strictObject({ kind: z.enum(REF_KINDS), id: refId, quote: z.string().max(2_000).nullable() })).max(10),
+        needed_fact_key: z.enum(FACT_KEYS).nullable(), // Task 29: the closed lists the brief tables check (task-29-carries.md note 3)
+        needed_doc_kind: z.enum(GRANT_DOC_KINDS).nullable(),
         needed_other: z.string().max(300).nullable(),
       }),
     )
@@ -102,30 +125,22 @@ export const briefAnswerSchema = z.strictObject({
   recommendation_refs: z.array(refId).max(10),
 });
 
-// No promise, no odds, no "winner" language for an award record (global constraints; GR044)
-const PROMISE = /guarantee|will win|likely to win|\bchances?\b|\bodds\b|probability|%.{0,40}(?:success|approval)|(?:success|approval).{0,40}%/i;
+// No promise, no odds, no "winner" language for an award record (global constraints; GR044). Task 34 fix rounds 1 and 2 (rulings T34-a M-3,
+// T34-b): nor a funding rate ("success rate", "funding rate", "award rate", "20% of proposals", "20 percent of the applicants"); a cost share
+// ("Applicants must provide a 20% match") stays. private.grant_banned_words (20261115003420) is the SQL twin.
+const PROMISE = /guarantee|will win|likely to win|\bchances?\b|\bodds\b|probability|success rate|funding rate|award rate|%.{0,40}(?:success|approval)|(?:success|approval).{0,40}%|(?:%|percent).{0,12}\bof (?:the )?(?:proposals|applications|applicants|submissions)/i;
 const AWARD_WORDING = /winning application|successful proposal|winners/i;
 export function bannedWords(text: string): "promise" | "award_wording" | null {
   if (PROMISE.test(text)) return "promise";
   return AWARD_WORDING.test(text) ? "award_wording" : null;
 }
 
-export const PREFERENCE_WORDS = ["prefers", "favors", "favours", "looks for"] as const;
-export const NUMBER_WORDS = [
-  "most", "majority", "half", "few", "several", "many", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
-  "twelve", "dozen", "third", "quarter",
-] as const;
+// Task 28b (the 27a carry, E10): the plain and past forms too, so "Reviewers favor X" on a pattern alone is dropped (favored: fix round 2, M-3)
+export const PREFERENCE_WORDS = ["prefers", "prefer", "preferred", "favors", "favor", "favored", "favours", "favour", "favoured", "looks for"] as const;
+// Task 28b fix round 1: the number words and numberWordsOf live with the quote rule, which now reads them too (quote-rule.ts)
+export { CARDINALS, NUMBER_WORDS, numberWordsOf } from "./quote-rule";
 
 /** The numbers a sentence writes, thousands separators read away (500,000 and 500 000 are 500000); dates and amounts come out as their digit runs. */
 export const numbersOf = (text: string): string[] => unsep(text).match(/\d+(?:\.\d+)?/g) ?? [];
 const NUMBER_WORD = new RegExp(`\\b(?:${NUMBER_WORDS.join("|")})\\b`, "i");
 export const hasNumberOrNumberWord = (text: string): boolean => /\d/.test(text) || NUMBER_WORD.test(text);
-
-// ruling T19-b: the spelled-out cardinals NUMBER_WORDS leaves out, so "twenty pages" is checked as "ten pages" is
-const CARDINALS = [
-  "zero", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty", "forty", "fifty", "sixty",
-  "seventy", "eighty", "ninety", "hundred", "thousand", "million", "billion",
-];
-const ANY_NUMBER_WORD = new RegExp(`\\b(?:${[...NUMBER_WORDS, ...CARDINALS].join("|")})\\b`, "gi");
-/** The number words a sentence writes, lower-cased and as written: nothing is converted ("ten" is never 10). */
-export const numberWordsOf = (text: string): string[] => (text.match(ANY_NUMBER_WORD) ?? []).map((w) => w.toLowerCase());

@@ -2,7 +2,8 @@
 // case are folded; the page is where the quote starts, never the model's word. A bad typed value becomes a free claim. A fact holding an ID
 // number is withheld (spec §4.2.1). Pure: no model.
 import { describe, expect, it } from "vitest";
-import { checkQuotes, literalIn } from "@/lib/grants/extract/quote-check";
+import { checkQuotes, datesIn, holdsId, literalIn } from "@/lib/grants/extract/quote-check";
+import { verifyQuotes } from "@/lib/grants/research/verify-quotes";
 
 type Proposed = Parameters<typeof checkQuotes>[0][number];
 const fact = (quote: string, over: Partial<Proposed> = {}): Proposed => ({ field_key: null, claim: "A claim.", value: null, quote, confidence: 0.9, ...over });
@@ -132,6 +133,25 @@ describe("F-C1: spaced and dashed ID and card numbers", () => {
   });
 });
 
+// Task 28b (the 27b carry): eight or more digits in a row are an ID number, unless they are a dollar amount: after "$", or before "dollars"
+describe("a large dollar amount is not an ID number", () => {
+  it("keeps $10000000 and 10000000 dollars, and still withholds a bare 12345678", () => {
+    expect(["$10000000", "Awards reach $10000000 in total.", "10000000 dollars", "up to 250000000 Dollars a year"].map(holdsId)).toEqual([false, false, false, false]);
+    expect(["12345678", "account 12345678 at the bank", "$ 12345678", "12345678 dollar bills", "a12345678"].map(holdsId)).toEqual([true, true, true, true, true]);
+    // a dollar sign takes the whole run: no 8 digits are left over inside it
+    expect(holdsId("$1234567890123")).toBe(false);
+  });
+
+  it("a fact quoting an amount written without commas is kept, by checkQuotes and by verifyQuotes", () => {
+    const text = "The program awards up to $10000000 in total each year.";
+    const quote = "awards up to $10000000 in total";
+    expect(checkQuotes([fact(quote)], [{ page: 1, text }])).toMatchObject({ withheld: 0, unsupported: 0, kept: [{ quote }] });
+    const out = verifyQuotes([{ text: "Awards reach $10000000.", quote }], { text, char_start: 0, pageStarts: [0] }, { minChars: 30, minWords: 4, maxQuoteWords: null });
+    expect(out).toMatchObject({ withheld: 0, dropped_unsupported: 0 });
+    expect(out.kept).toHaveLength(1);
+  });
+});
+
 // Fix wave C, L4: a number, date or code value is kept only when the quote writes it (separators and the common date forms read as the
 // same); otherwise the fact is a free claim with no value, and the quote stays
 describe("L4: a typed number, date or code must be written in its quote", () => {
@@ -219,5 +239,23 @@ describe("L4 follow-up", () => {
     expect(lit("average_annual_receipts", v([2000, 2010]), "averaged $500K 1990-2024")).toBe(false);
     expect(lit("average_annual_receipts", v([2023]), "averaged $500K 555-2024")).toBe(false);
     expect(lit("average_annual_receipts", v([2023]), "averaged $500K 2024-2022")).toBe(false);
+  });
+});
+
+// Phase 3 Task 35 fix round 3 (N-2, ruling T35-c): only a date that exists is read
+describe("datesIn reads real dates only", () => {
+  it("reads one date in its ISO, US numeric and month-name forms", () => {
+    expect([...datesIn("Due 2026-03-15, or 3/15/2026, or March 15, 2026, or 15 March 2026.")]).toEqual(["2026-03-15"]);
+    expect([...datesIn("Feb 29, 2024")]).toEqual(["2024-02-29"]);
+  });
+
+  it("rejects a month outside 1 to 12, a day outside 1 to 31 and a date that does not exist", () => {
+    for (const text of ["13/45/2026", "2026-13-01", "2026-00-10", "0/10/2026", "1/0/2026", "1/32/2026", "2026-04-31", "02/30/2026", "February 30, 2026", "Feb 29, 2025", "31 June 2026"]) {
+      expect([...datesIn(text)], text).toEqual([]);
+    }
+  });
+
+  it("keeps the real dates beside a false one", () => {
+    expect([...datesIn("13/45/2026 and 2026-03-15")]).toEqual(["2026-03-15"]);
   });
 });

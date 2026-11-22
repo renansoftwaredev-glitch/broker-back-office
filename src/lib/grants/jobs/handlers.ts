@@ -1,9 +1,12 @@
 import "server-only";
 // The grant job handlers by kind, which POST /api/grants/worker hands to runGrantWorker. Each later task adds its kind's handler here; a
 // claimed job whose kind has none is failed with no_handler (and reported: private.grant_job_failed, Task 18).
+import { buildBrief } from "./build-brief";
 import { extractDocument } from "./extract-document";
+import { extractSection } from "./extract-section";
 import { fetchDetail } from "./fetch-detail";
 import { fetchOfficialDocument } from "./fetch-official-document";
+import { inferProfile } from "./infer-profile";
 import type { GrantJobHandler, GrantJobKind } from "./queue";
 import { recheck } from "./recheck";
 import { syncAwards } from "./sync-awards";
@@ -31,6 +34,9 @@ export const grantJobHandlers: Partial<Record<GrantJobKind, GrantJobHandler>> = 
   recheck, // Task 20: one application's eligibility re-check, or the fan-out of a changed record's
   fetch_official_document: fetchOfficialDocument, // Phase 3 Task 7: a grant's documents registered, or one official document read
   sync_awards: syncAwards, // Phase 3 Task 13: one step of a listing's award records (list, detail or the NIH and NSF additions)
+  extract_section: extractSection, // Phase 3 Task 23: one section of an official document read by the model, or its support check
+  infer_profile: inferProfile, // Phase 3 Task 24: a grant's research profile assembled, with its one analysis call when final
+  build_brief: buildBrief, // Phase 3 Task 35: one of a strategy brief's four calls, and its save after the last
   // Phase 4: the writer's jobs
   write_outline: writeOutline, // Task 6: one section's plan notes
   write_section: writeSection, // Task 10: one section's draft or new draft (Task 11: its edits)

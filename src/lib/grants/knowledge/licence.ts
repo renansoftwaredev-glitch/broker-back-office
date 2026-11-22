@@ -79,6 +79,18 @@ export function freshnessDays(docType: string, pursued: boolean, scope?: string)
   return scope === "program" && !NEVER_SCHEDULED.includes(docType) ? 7 : null;
 }
 
+const DAY_MS = 86_400_000;
+/**
+ * Task 28b (the 27a carry): whether a document is past its freshness window ("Check the official page again"), the one rule for the profile
+ * page and the E5 eval. It counts from the later of its retrieval and a check that found it unchanged (`confirmedAt`), and it is stale only
+ * once strictly more days than freshnessDays have passed. `pursued` and `scope` are freshnessDays' own (a grant's NOFO, a program document).
+ */
+export function isStale(item: { retrievedAt: Date; confirmedAt: Date | null; docType: string; pursued?: boolean; scope?: string }, today: Date): boolean {
+  const days = freshnessDays(item.docType, item.pursued ?? false, item.scope);
+  const from = Math.max(item.retrievedAt.getTime(), item.confirmedAt?.getTime() ?? -Infinity);
+  return days !== null && today.getTime() - from > days * DAY_MS;
+}
+
 // Task 8 fix round 1 (ruling T8-a: spec §7.2, §7.3 win over the plan): a link-only or excluded document is never fetched. We keep its title,
 // link and our note only, so the fetch job ends on it without a request, a licence check that leaves it link only queues none, and Check again
 // is neither offered nor taken for it. Task 9 fix round 1 (ruling T9-e, spec §7.3): nor is a sample application, whatever its licence says

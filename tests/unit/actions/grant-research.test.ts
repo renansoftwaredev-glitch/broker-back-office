@@ -41,7 +41,7 @@ beforeEach(() => {
 test("startFunderResearch: the documents and each listing's award sync, for the asking client", async () => {
   expect(await startFunderResearch({ clientId: 7, opportunityId: 11 })).toEqual({ ok: true, data: { documents: true, listings: 2, awardsBlocked: false, incomplete: false, limitReached: false } });
   expect(queued()).toEqual([
-    ["fetch_official_document", { opportunity_id: 11 }, 7, "fetch_docs:11"],
+    ["fetch_official_document", { opportunity_id: 11, requested_by: "user-1" }, 7, "fetch_docs:11"],
     ["sync_awards", { listing: "47.084", phase: "list", n: 0 }, 7, "sync_awards:47.084:list:0"],
     ["sync_awards", { listing: "10.080", phase: "list", n: 0 }, 7, "sync_awards:10.080:list:0"],
   ]);

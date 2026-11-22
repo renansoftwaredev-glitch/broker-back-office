@@ -36,6 +36,7 @@ vi.mock("@/lib/grants/jobs/queue", async (original) => {
 
 import type { Json } from "@/lib/database.types";
 import { startApplication, withdrawApplication } from "@/lib/actions/grant-applications";
+import { assessmentShown, runAssessment } from "@/lib/grants/assess/run";
 import { bulkCheck } from "@/lib/grants/bulk";
 import { runCheck } from "@/lib/grants/check-service";
 import { loadApplication, loadApplications, loadWorkspaces } from "@/lib/grants/data";
@@ -107,8 +108,14 @@ beforeAll(async () => {
   factId = ok(await staff.client.rpc("grant_fact_add", { p_workspace_id: workspaceId, p_field_key: "entity_type", p_claim: "An LLC", p_value: "llc", p_source: "staff_entry", p_confirm: false, p_note: null as unknown as string }), "add the fact");
 });
 afterAll(async () => {
+  // Task 31's filing: a stored grant document holds up its client's delete (GR003) when a test stopped before disposing of it
+  if (clientId) {
+    superuserExec(`do $$ begin perform set_config('app.grant_disposing', 'on', true);
+      update public.vault_documents set status = 'disposed', disposed_at = now() where client_id = ${clientId} and status <> 'disposed'; end $$`);
+  }
   await fx?.cleanup();
   superuserExec(`delete from public.grant_opportunities where source_key = 'grants_gov' and source_id like '${STAMP}-%'`);
+  superuserExec(`delete from public.grant_awards where source_id like '${STAMP}-%'`); // Task 31's award records (their links went with the record)
 });
 beforeEach(async () => {
   // jobs another file left due would take the claims: set them aside (local database only; the files run one at a time)
@@ -139,6 +146,26 @@ it("staff start an application on a record with no review: needs verification, t
   expect(findings.find((f) => f.kind === "applicant_type")!.requirement_id).not.toBeNull();
 });
 
+it("starting an application, and pressing Check eligibility again, each leave the assessment of their own check, shown at once (ruling T31-a)", async () => {
+  as(staff);
+  const shown = async () => {
+    const app = ok(await admin.from("grant_applications").select("latest_check_id, latest_assessment_id").eq("id", applicationId).single(), "read the application");
+    const newest = ok(await admin.from("grant_assessments").select("eligibility_check_id").eq("application_id", applicationId).order("id", { ascending: false }).limit(1)
+      .maybeSingle(), "read the newest assessment");
+    return { app, newest, state: assessmentShown(app, newest) };
+  };
+  // the start above: its first check is assessed at once
+  const first = await shown();
+  expect(first.newest?.eligibility_check_id).toBe(first.app.latest_check_id);
+  expect(first.state).toBe("show");
+  // Check eligibility on the application page starts the same application again: a new check, and its own assessment
+  expect(await startApplication({ workspace_id: workspaceId, opportunity_id: openId })).toMatchObject({ ok: true, data: { application_id: applicationId } });
+  const again = await shown();
+  expect(again.app.latest_check_id).not.toBe(first.app.latest_check_id);
+  expect(again.newest?.eligibility_check_id).toBe(again.app.latest_check_id);
+  expect(again.state).toBe("show");
+});
+
 it("a closed record cannot start an application (GR006)", async () => {
   as(staff);
   expect(await startApplication({ workspace_id: workspaceId, opportunity_id: closedId })).toEqual({ ok: false, error: "This grant is closed." });
@@ -153,6 +180,33 @@ it("confirming the missing fact queues a re-check; the worker runs it as a fact_
   expect(latest).toMatchObject({ trigger: "fact_change", decision: "needs_verification" });
   expect(latest.reasons).not.toContain("facts_to_confirm");
   expect(await openTasks()).toHaveLength(1);
+});
+
+it("the worker's re-check leaves an assessment of its new check; while a newer check waits for its own, the row reads Being recalculated (Task 31)", async () => {
+  const assessments = async () =>
+    ok(await admin.from("grant_assessments").select("id, eligibility_check_id").eq("application_id", applicationId).order("id"), "read the assessments");
+  const shownOf = async () => ok(await admin.from("grant_applications").select("latest_check_id, latest_assessment_id").eq("id", applicationId).single(), "read the application");
+  // the fact_change re-check the worker ran above
+  const first = await shownOf();
+  const made = (await assessments()).at(-1)!;
+  expect(made.eligibility_check_id).toBe(first.latest_check_id);
+  expect(first.latest_assessment_id).toBe(made.id);
+  expect(assessmentShown(first, made)).toBe("show");
+  // a newer check is saved and its assessment is not yet: the old one is not shown beside the new decision
+  const { checkId } = await runCheck(admin, applicationId, "manual", null);
+  const between = await shownOf();
+  expect(between).toEqual({ latest_check_id: checkId, latest_assessment_id: null });
+  expect(assessmentShown(between, (await assessments()).at(-1)!)).toBe("recalculating");
+  // the re-check job checks again and assesses that new check
+  await grantJobHandlers.recheck!({ id: 0, kind: "recheck", payload: { application_id: applicationId, trigger: "manual" }, client_id: clientId, attempts: 1 },
+    { admin, deadline: Date.now() + 30_000 });
+  const after = await shownOf();
+  const last = (await assessments()).at(-1)!;
+  expect(after.latest_check_id).not.toBe(checkId);
+  expect(last.eligibility_check_id).toBe(after.latest_check_id);
+  expect(after.latest_assessment_id).toBe(last.id);
+  expect(assessmentShown(after, last)).toBe("show");
+  expect(assessmentShown(after, null)).toBe("none");
 });
 
 it("approving a complete review queues a re-check: eligible, the stage returns to eligibility_review, the task stays and the staff are told", async () => {
@@ -309,4 +363,144 @@ it("an application on a grant that closed is never checked again, by hand or by 
   expect(await withdrawApplication({ application_id: id, note: "The customer missed the deadline" })).toEqual({ ok: true, data: { application_id: id } });
   expect(ok(await admin.from("grant_applications").select("stage").eq("id", id).single(), "read it").stage).toBe("withdrawn");
   expect(ok(await admin.from("tasks").select("done_at").eq("id", before.missing_task_id!).single(), "read the task").done_at).not.toBeNull();
+});
+
+it("a fact whose document was disposed of counts in no component of the assessment (Review Focus 5, Task 31)", async () => {
+  as(staff);
+  const opportunityId = ok(await record(`${STAMP}-assess`, { award_floor_cents: 1_000_000, award_ceiling_cents: 10_000_000, locations: ["TX"], cost_sharing: true }),
+    "write the record")[0]!.id;
+  const started = await startApplication({ workspace_id: workspaceId, opportunity_id: opportunityId });
+  expect(started).toMatchObject({ ok: true });
+  const id = (started as { data: { application_id: number } }).data.application_id;
+  // as the database would hold them after research, review and an approved brief (superuser, synthetic): four facts read from one filing,
+  // newer than the staff-entered LLC and Iowa facts above; a 50% cost-share rule; ten award records to nonprofits ($10,000 to $100,000);
+  // research with one scoring criterion, approved by the agency; and an approved brief whose verified-fact claim cites that criterion and
+  // the filing's state fact
+  superuserExec(`do $$
+declare
+  v_ws bigint := ${workspaceId};
+  v_client bigint := ${clientId};
+  v_opp bigint := ${opportunityId};
+  v_company bigint;
+  v_doc bigint; v_state bigint; v_item bigint; v_version bigint; v_section bigint; v_profile bigint; v_pitem bigint; v_brief bigint; v_claim bigint;
+  v_text text := 'Applications are scored on how well the project serves small businesses in Texas.';
+begin
+  select company_id into v_company from public.grant_workspaces where id = v_ws;
+  insert into public.vault_documents (client_id, company_id, class, file_name, mime, size_bytes, status, source, storage_path)
+    values (v_client, v_company, 'grant_evidence', 'filing-1.pdf', 'application/pdf', 10, 'stored', 'staff', v_client || '/' || gen_random_uuid()) returning id into v_doc;
+  insert into public.grant_documents (client_id, company_id, workspace_id, vault_document_id, kind) values (v_client, v_company, v_ws, v_doc, 'other');
+  insert into public.grant_facts (client_id, workspace_id, field_key, claim, value, source, document_id, location, quote, state, confirmed_by, confirmed_at, confirm_note)
+    select v_client, v_ws, x.k, x.c, x.v::jsonb, 'document', v_doc, 'page 1', x.q, 'confirmed', '${staff.id}'::uuid, now(), 'Seen on the filing'
+    from (values ('state', 'Based in Texas', '"TX"', 'Our office is in Austin, Texas.'),
+                 ('entity_type', 'A 501(c)(3) nonprofit', '"nonprofit_501c3"', 'We are a 501(c)(3) public charity.'),
+                 ('desired_amount', 'Wants $50,000', '5000000', 'We ask for fifty thousand dollars.'),
+                 ('matching_funds', 'Has $30,000 for a match', '3000000', 'Thirty thousand dollars is set aside for a match.')) x (k, c, v, q);
+  select id into v_state from public.grant_facts where document_id = v_doc and field_key = 'state';
+  insert into public.grant_requirements (opportunity_id, owner_agency_id, kind, rule, requirement_text, citation_url, citation_section, origin, review_state, approved_hash)
+    select v_opp, ${fx.agencyId}, 'cost_share', '{"share_pct": 50}', 'A match of half the amount asked for', 'https://grants.gov/assess', 'Section 4', 'staff', 'approved', o.content_hash
+    from public.grant_opportunities o where o.id = v_opp;
+  insert into public.grant_awards (source_id, official_url, content_hash, retrieved_from, data_origin, recipient_classes, amount_obligated_cents)
+    select '${STAMP}-aw-' || g, 'https://www.usaspending.gov/award/${STAMP}-aw-' || g, 'x', 'https://api.usaspending.gov', 'live', '{nonprofit}', g * 1000000
+    from generate_series(1, 10) g;
+  insert into public.grant_award_links (award_id, opportunity_id, match_level)
+    select a.id, v_opp, 'exact' from public.grant_awards a where a.source_id like '${STAMP}-aw-%';
+  insert into public.grant_knowledge_items (scope, opportunity_id, doc_type, title, source_url, licence_status, licence_basis, evidence_label, data_origin, retrieved_from)
+    values ('program', v_opp, 'nofo', 'Assessed NOFO', 'https://grants.gov/assess/nofo', 'public_domain_us_gov', '17 U.S.C. 105', 'verified', 'live', 'https://grants.gov')
+    returning id into v_item;
+  insert into public.grant_knowledge_versions (item_id, text_hash, text_status, text_stored, page_starts, retrieved_from, data_origin)
+    values (v_item, encode(sha256(convert_to(v_text, 'UTF8')), 'hex'), 'read', true, '{0}', 'https://grants.gov', 'live') returning id into v_version;
+  insert into public.grant_knowledge_sections (version_id, item_id, section_no, heading, char_start, char_end, section_hash, text)
+    values (v_version, v_item, 1, 'Scoring', 0, char_length(v_text), encode(sha256(convert_to(v_text, 'UTF8')), 'hex'), v_text) returning id into v_section;
+  insert into public.grant_funder_profiles (opportunity_id, version, status, inputs_hash, source_version_ids, sections_read, sections_total, data_origin)
+    values (v_opp, 1, 'ready', repeat('c', 64), array[v_version], 1, 1, 'live') returning id into v_profile;
+  insert into public.grant_profile_items (profile_id, position, origin, part, claim_type, text, section_id, quote, char_start, char_end, page)
+    values (v_profile, 0, 'extract', 'criterion', 'official_requirement', 'Applications are scored on service to small businesses in Texas.', v_section, v_text, 0,
+            char_length(v_text), 1)
+    returning id into v_pitem;
+  insert into public.grant_profile_reviews (owner_agency_id, profile_id, inputs_hash, licence_checked, reviewed_at, approved_at)
+    values (${fx.agencyId}, v_profile, repeat('c', 64), true, now(), now());
+  insert into public.grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version, status, inputs_hash, built_at, profile_id, approved_at)
+    values (v_client, v_ws, ${id}, v_opp, 1, 'approved', repeat('d', 64), now(), v_profile, now()) returning id into v_brief;
+  insert into public.grant_brief_claims (client_id, workspace_id, brief_id, section, position, claim_type, text, origin)
+    values (v_client, v_ws, v_brief, 'criteria', 0, 'verified_fact', 'The customer serves small businesses in Texas.', 'model') returning id into v_claim;
+  insert into public.grant_brief_claim_refs (client_id, workspace_id, brief_id, claim_id, kind, profile_item_id) values (v_client, v_ws, v_brief, v_claim, 'profile_item', v_pitem);
+  insert into public.grant_brief_claim_refs (client_id, workspace_id, brief_id, claim_id, kind, fact_id) values (v_client, v_ws, v_brief, v_claim, 'fact', v_state);
+end $$`);
+  // each component's points and possible points, as the assessment shown stores them
+  const shown = async () => {
+    await runAssessment(admin, id);
+    const app = ok(await admin.from("grant_applications").select("latest_check_id, latest_assessment_id").eq("id", id).single(), "read the application");
+    const a = ok(await admin.from("grant_assessments").select("eligibility_check_id, components").eq("id", app.latest_assessment_id!).single(), "read the assessment");
+    expect(assessmentShown(app, a)).toBe("show");
+    const match = (a.components as { match: { key: string; points: number | null; possible: number | null }[] }).match;
+    return Object.fromEntries(match.map((c) => [c.key, [c.points, c.possible]]));
+  };
+  // with the filing's evidence there: every component counts the filing's facts
+  expect(await shown()).toEqual({
+    purpose: [45, 45], recipient_pattern: [15, 15], award_size_stated: [10, 10], award_size_pattern: [5, 5], place: [10, 10], cost_share: [15, 15],
+  });
+  // the filing is disposed of, as grant_dispose_confirm leaves it (the file marked disposed, the marker in its facts' quotes; a disposed file
+  // no longer holds up the client's delete): none of its facts counts. Ruling T31-a (I-2): each of its keys is not known, and the older
+  // staff-entered LLC and Iowa facts it displaced never come back, as the check and readiness also read the disposed fact as the one in
+  // force; so the recipient pattern, award size, place and cost share are not assessed, and the brief's claim cites a fact with no evidence
+  superuserExec(`do $$ begin
+  perform set_config('app.grant_disposing', 'on', true);
+  update public.vault_documents set status = 'disposed', disposed_at = now() where client_id = ${clientId} and file_name = 'filing-1.pdf';
+  perform set_config('app.grant_disposing', '', true);
+  update public.grant_facts set quote = '[document disposed]' where workspace_id = ${workspaceId} and document_id is not null;
+end $$`);
+  expect(await shown()).toEqual({
+    purpose: [0, 45], recipient_pattern: [null, null], award_size_stated: [null, null], award_size_pattern: [null, null], place: [null, null], cost_share: [null, null],
+  });
+});
+
+it("client confirmations count in readiness: the objectives and budget sign-offs and each accepted missing item, and a sign-off queues the re-check (Task 33 carry 1)", async () => {
+  as(staff);
+  const opportunityId = ok(await record(`${STAMP}-confirm`, {}), "write the record")[0]!.id;
+  const started = await startApplication({ workspace_id: workspaceId, opportunity_id: opportunityId });
+  expect(started).toMatchObject({ ok: true });
+  const id = (started as { data: { application_id: number } }).data.application_id;
+  // as the database would hold them after research and a brief build (superuser, synthetic): research approved by the agency, and a ready
+  // brief with an objectives claim and one missing item
+  superuserExec(`do $$
+declare
+  v_profile bigint; v_brief bigint;
+begin
+  insert into public.grant_funder_profiles (opportunity_id, version, status, inputs_hash, source_version_ids, sections_read, sections_total, data_origin)
+    values (${opportunityId}, 1, 'ready', repeat('e', 64), '{}', 0, 0, 'live') returning id into v_profile;
+  insert into public.grant_profile_reviews (owner_agency_id, profile_id, inputs_hash, licence_checked, reviewed_at, approved_at)
+    values (${fx.agencyId}, v_profile, repeat('e', 64), true, now(), now());
+  insert into public.grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version, status, inputs_hash, built_at, profile_id,
+                                            recommendation_cap)
+    values (${clientId}, ${workspaceId}, ${id}, ${opportunityId}, 1, 'ready', repeat('f', 64), now() - interval '1 minute', v_profile, 'investigate')
+    returning id into v_brief;
+  insert into public.grant_brief_claims (client_id, workspace_id, brief_id, section, position, claim_type, text, origin, needs, needed_doc_kind)
+    values (${clientId}, ${workspaceId}, v_brief, 'objectives', 0, 'reasonable_analysis', 'Two new staff in the first year look realistic.', 'model', 'ask_client', null),
+           (${clientId}, ${workspaceId}, v_brief, 'missing_evidence', 0, 'missing_evidence', 'A project budget is needed.', 'code', 'none', 'project_budget');
+end $$`);
+  const confirmations = ["Client confirmation of the objectives", "Client confirmation of the budget", "A project budget is needed."];
+  const shown = async () => {
+    const app = ok(await admin.from("grant_applications").select("latest_check_id, latest_assessment_id").eq("id", id).single(), "read the application");
+    const a = ok(await admin.from("grant_assessments").select("eligibility_check_id, package_in_hand, package_total, components").eq("id", app.latest_assessment_id!).single(),
+      "read the assessment");
+    expect(assessmentShown(app, a)).toBe("show");
+    return { inHand: a.package_in_hand, total: a.package_total, missing: (a.components as { package_missing: { label: string }[] }).package_missing.map((m) => m.label) };
+  };
+  await runAssessment(admin, id);
+  const before = await shown();
+  expect(before.missing).toEqual(expect.arrayContaining(confirmations));
+
+  const claimId = ok(await admin.from("grant_brief_claims").select("id").eq("workspace_id", workspaceId).eq("text", "A project budget is needed.").single(), "read the claim").id;
+  const signoff = (step: string, note: string) =>
+    staff.client.rpc("grant_signoff_add", { p: { application_id: id, step_key: step, kind: "client_confirmed", person_name: "Ines Rivera", person_role: "Owner", note } as Json });
+  ok(await signoff("objectives", "Confirmed on a call with the owner."), "record the objectives confirmation");
+  ok(await signoff("budget", "The owner read the budget section and agreed."), "record the budget confirmation");
+  ok(await signoff(`evidence:${claimId}`, "The owner accepts applying without a separate budget file."), "record the accepted missing item");
+  expect((await queued()).filter((j) => (j.payload as { application_id?: number }).application_id === id)).toHaveLength(1);
+
+  // the worker runs the re-check, which assesses again: the three are in hand, and nothing was added to the count
+  await drain();
+  const after = await shown();
+  for (const label of confirmations) expect(after.missing).not.toContain(label);
+  expect(after).toMatchObject({ inHand: before.inHand + 3, total: before.total });
 });

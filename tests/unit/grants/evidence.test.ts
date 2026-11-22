@@ -1,9 +1,10 @@
 // Grant intelligence Task 10 (spec §9.3; rulings T10-b, T10-h): the evidence library's rows. Grouped by state, the current facts first; an
 // edit's old row is Replaced and a rejected one Rejected, both in the history; each row says where the fact came from and who confirmed
 // and who rejected it.
+import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import type { FactRecord } from "@/lib/grants/data";
-import { evidenceFilter, evidenceGroups, factViews, filterGroups } from "@/lib/grants/evidence";
+import { citableFacts, DISPOSED_QUOTE, evidenceFilter, evidenceGone, evidenceGroups, factViews, filterGroups, usableFacts } from "@/lib/grants/evidence";
 
 const S1 = "44444444-4444-4444-4444-444444444444";
 const fact = (over: Partial<FactRecord> & Pick<FactRecord, "id">): FactRecord => ({
@@ -102,4 +103,67 @@ test("the filters: ?document= keeps the facts of that document and their edits; 
   const stated = filterGroups(groups, { document: null, source: "client_statement" });
   expect([stated.toConfirm.map((v) => v.id), stated.confirmed, stated.history]).toEqual([[5], [], []]);
   expect(filterGroups(groups, { document: null, source: null })).toEqual(groups);
+});
+
+// Phase 3 Task 29 (spec §4.7, foundation check D2): evidence gone. One case table, carried inline by supabase/tests/grants_p3_briefs.test.sql,
+// which runs private.grant_fact_evidence_gone over the same cases: the two rules answer alike.
+type GoneCase = { name: string; document_id: number | null; quote: string | null; gone: boolean };
+const goneCases = JSON.parse(
+  readFileSync("supabase/tests/grants_p3_briefs.test.sql", "utf8").match(/\$evidence_cases\$([\s\S]*?)\$evidence_cases\$/)?.[1] ?? "[]",
+) as GoneCase[];
+
+test("evidence gone: a fact with a document and the disposal marker, and nothing else (the shared case table)", () => {
+  expect(DISPOSED_QUOTE).toBe("[document disposed]");
+  expect(goneCases.length).toBeGreaterThanOrEqual(6);
+  expect(goneCases.filter((c) => c.gone).length).toBeGreaterThan(0);
+  expect(goneCases.map((c) => c.name)).toEqual(expect.arrayContaining([
+    "a document fact whose document was disposed of", "a document fact with its quote", "no document, and the marker typed as the quote",
+  ]));
+  for (const c of goneCases) expect(evidenceGone(c), c.name).toBe(c.gone);
+});
+
+test("usableFacts: confirmed and unexpired facts whose evidence is there; a confirmed one whose document went is returned apart", () => {
+  const confirmed = { state: "confirmed" as const, confirmed_by: S1, confirmed_at: "2026-11-14T16:00:00Z", confirm_note: "seen" };
+  const list = [
+    fact({ id: 1, ...confirmed }),
+    fact({ id: 2 }), // unconfirmed
+    fact({ id: 3, state: "rejected", rejected_by: S1, rejected_at: "2026-11-14T17:00:00Z" }),
+    fact({ id: 4, ...confirmed, valid_until: "2026-11-13" }), // past its last day
+    fact({ id: 5, state: "expired" }),
+    fact({ id: 6, ...confirmed, source: "document", document_id: 70, location: "page 3", quote: DISPOSED_QUOTE }),
+    fact({ id: 7, ...confirmed, valid_until: "2026-11-14" }), // its last day: it holds
+    fact({ id: 8, source: "document", document_id: 70, location: "page 3", quote: DISPOSED_QUOTE }), // unconfirmed: in neither
+    fact({ id: 9, ...confirmed, source: "document", document_id: 70, location: "page 3", quote: "We employ 12 people." }),
+  ];
+  const { usable, evidenceGone: gone } = usableFacts(list, "2026-11-14");
+  expect(usable.map((f) => f.id)).toEqual([1, 7, 9]);
+  expect(gone.map((f) => f.id)).toEqual([6]);
+  expect(usable[0]).toBe(list[0]); // the rows given, not copies
+});
+
+// Task 42d fix round 1 (I-4, ruling T42b-b): what a verified fact may cite, for the brief (briefFacts) and the Strategy page's "Add a statement"
+// options alike, as grant_claim_valid holds it: a usable fact that is its key's newest (knownFacts), and a staff judgement (no key)
+test("citableFacts: a key's newest usable fact only, never an older value or one a newer fact that lost its document displaced", () => {
+  const confirmed = { state: "confirmed" as const, confirmed_by: S1, confirmed_at: "2026-11-14T16:00:00Z", confirm_note: "seen" };
+  const list = [
+    fact({ id: 1, ...confirmed, field_key: "employees", value: { count: 12, basis: "employees" }, claim: "12 employees", created_at: "2026-11-01T00:00:00Z" }),
+    fact({ id: 2, ...confirmed, field_key: "employees", value: { count: 15, basis: "employees" }, claim: "15 employees", created_at: "2026-11-05T00:00:00Z" }),
+    fact({ id: 3, ...confirmed, created_at: "2026-11-01T00:00:00Z" }), // state TX, older
+    fact({ id: 4, ...confirmed, value: "OK", claim: "State: OK", source: "document", document_id: 70, location: "page 3", quote: DISPOSED_QUOTE, created_at: "2026-11-05T00:00:00Z" }),
+    fact({ id: 5, ...confirmed, field_key: null, value: { outcome: "met" }, claim: "A staff judgement" }),
+  ];
+  expect(citableFacts(list, "2026-11-14").map((f) => f.id)).toEqual([2, 5]);
+});
+
+test("usableFacts: a confirmed fact replaced by an edit is not usable, and its edit is (task-31-carries.md note 3)", () => {
+  const confirmed = { state: "confirmed" as const, confirmed_by: S1, confirmed_at: "2026-11-14T16:00:00Z", confirm_note: "seen" };
+  const list = [
+    fact({ id: 1, ...confirmed }), // replaced by 2: the edit leaves this row as it was, confirmed
+    fact({ id: 2, ...confirmed, supersedes_id: 1, value: "OK", claim: "State: OK" }),
+    fact({ id: 3, ...confirmed, source: "document", document_id: 70, location: "page 3", quote: DISPOSED_QUOTE }), // replaced by 4: in neither
+    fact({ id: 4, ...confirmed, supersedes_id: 3, document_id: 70, quote: "We are in Oklahoma." }),
+  ];
+  const { usable, evidenceGone: gone } = usableFacts(list, "2026-11-14");
+  expect(usable.map((f) => f.id)).toEqual([2, 4]);
+  expect(gone).toEqual([]);
 });

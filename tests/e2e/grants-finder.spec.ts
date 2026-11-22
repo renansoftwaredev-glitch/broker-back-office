@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { TERM_TOOLTIPS } from "@/lib/grants/guide/words";
 import { deadlineWords } from "@/lib/grants/status";
 import { dateWords } from "@/lib/grants/time";
 import { addDays, localDate } from "@/lib/time";
@@ -25,6 +26,9 @@ const LOAN = "Small Business Microloan Program (synthetic e2e)";
 const CLOSED = "Harbor Restoration Grant (synthetic e2e)";
 const SIMULATED = "Coastal Workforce Grant (synthetic e2e)";
 const TEST_DATA = "Test data: not a real funding opportunity";
+const FINDER_PURPOSE = "Find grants for your customers by keyword, funder, Assistance Listing or cost share, then open one to check a customer against its rules.";
+const GRANT_PURPOSE =
+  "Check a customer against this grant using what its record states (who may apply, the award, cost share and its Assistance Listing); Funder research reads its NOFO.";
 const SHOTS = ".superpowers/sdd/2026-11-13-grant-intelligence/screens";
 const today = localDate(new Date(), "America/New_York");
 const firstClose = addDays(today, 60);
@@ -269,5 +273,42 @@ test.describe.serial("grant finder", () => {
     await page.getByRole("main").getByRole("link", { name: "Leave them out" }).click();
     await expect(page).not.toHaveURL(/unread=1/);
     await expect(row(page, SIMULATED)).toHaveCount(0);
+  });
+
+  // Task 38 (spec §13.1, §16.1; carry 4): each screen opens with one sentence on what it is for, and the first use of "NOFO", "cost share" and
+  // "Assistance Listing" on it carries its TERM_TOOLTIPS meaning; the Finder shows no assessment on a grant, only applications do
+  test("Task 38: the Finder, the grant page, the application page and Find each say what they are for, and the terms of art carry their tooltips", async ({ page }) => {
+    const purpose = (p: Page) => p.locator("[data-slot=page-header] p").first();
+    const tip = async (term: keyof typeof TERM_TOOLTIPS, name = term) =>
+      expect(page.getByRole("main").getByRole("button", { name, exact: true }).first()).toHaveAccessibleDescription(TERM_TOOLTIPS[term]);
+    await loginWithMfa(page, owner);
+
+    await open(page, `${base}?q=${encodeURIComponent("synthetic e2e")}`);
+    await expect(purpose(page)).toHaveText(FINDER_PURPOSE, { useInnerText: true });
+    await tip("Assistance Listing");
+    await tip("cost share");
+    await expect(row(page, CLOSED)).toBeVisible(); // a grant with no application
+    await expect(page.getByRole("main")).not.toContainText("Grant Match");
+    await expect(page.getByRole("main")).not.toContainText("points assessed");
+    await axe(page);
+
+    await open(page, `${base}/${ids["e2e-finder-grant"]}`);
+    await expect(purpose(page)).toHaveText(GRANT_PURPOSE, { useInnerText: true });
+    await tip("NOFO");
+    await tip("cost share");
+    await tip("Assistance Listing");
+    await axe(page);
+
+    // Alder's application, started by S1's check above
+    const [app] = localQuery<{ id: number; workspace_id: number }>(`select id, workspace_id from grant_applications where opportunity_id = ${ids["e2e-finder-grant"]} and client_id = ${clientId}`);
+    await open(page, `${base}/applications/${app!.id}`);
+    await expect(purpose(page)).toHaveText(`Tracks whether ${ALDER} may apply for this grant and what to do next to get its application ready.`, { useInnerText: true });
+    await page.locator("summary[aria-label='How this is calculated: Grant Match']").click();
+    await tip("cost share");
+    await axe(page);
+
+    await open(page, `${base}/customers/${app!.workspace_id}/find`);
+    await expect(page.getByRole("main").getByText(`Checks every open and upcoming grant against ${ALDER}'s facts at once, so you can save the ones worth pursuing.`, { exact: true })).toBeVisible();
+    await axe(page);
   });
 });

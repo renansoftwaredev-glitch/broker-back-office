@@ -411,7 +411,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   // grants Task 13: grant_requirement_review_approve (GR007, GR012, GR013) and the test-data guard on grant_opportunities (GR008)
   GR007: "This review cannot be approved while official documents are missing.",
   GR008: "Test data can only be written by the seed scripts.",
-  GR012: "Approve or reject each staff rule on this grant before approving the review.",
+  GR012: "Approve or reject each staff or drafted rule on this grant before approving the review.", // Phase 3 Task 25: drafted rules too
   GR013: "This grant changed after the review was saved. Save the review again before approving it.",
   // grants Task 20: grant_application_start on a record that is certainly closed (Task 14's deadline rule)
   GR006: "This grant is closed.",
@@ -448,6 +448,16 @@ export const CODE_MESSAGES: Record<string, string> = {
   GR047: "This check cannot be saved as Eligible without an approved, complete review of the grant as it is now. Check eligibility again.",
   // Phase 3 Task 15 fix round 1 (ruling T15-h): an allowed or disclosure rule cited from a link_only document, whose text is never stored
   GR048: "This document's text is not stored, so the quote cannot be checked. Only a rule that limits AI can be recorded from it.",
+  // Phase 3 Task 28c fix round 1 (ruling T28c-a): grant_profile_review_approve, for a review saved without the licence tick (spec §8.3 step 3)
+  GR049: "Tick that each source is the funder's own document, then save the review before approving.",
+  // Phase 3 Task 29 fix round 1 (ruling T29-a (b) and M-3): grant_brief_request, when the agency has not approved the grant's current research,
+  // and when a live grant's approved research is test data
+  GR050: "Approve this grant's funder research before building a strategy brief.",
+  GR051: "This grant's funder research is test data. Build briefs from live research only.",
+  // Phase 3 Task 39 (ruling T39-a): grant_consent_record, for every input it refuses
+  GR052: "This permission cannot be recorded. Choose the client's signed permission form from this customer's documents, and confirm the client received this as the applicant.",
+  // Phase 3 Task 42a (Gate 3C I-6): grant_profile_item_add, for a statement naming one of the agency's customers that its checked quote does not
+  GR053: "Write only what the funder's document says. This statement names one of your customers.",
   // Phase 4: the grant writer (writer spec §16.6; GR100 to GR149 reserved)
   GR100: "The research for this application is not ready for writing. Open the Strategy page to see what is missing.",
   GR101: "The research changed since this text was written. Take the new research before going on.",

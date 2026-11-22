@@ -398,7 +398,7 @@ select lives_ok($$select grant_requirement_review_save(pg_temp.review(pg_temp.id
   'staff complete the review, with the funder''s stated deadline and its quote');
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select throws_ok($$select grant_requirement_review_approve(pg_temp.id('rv'))$$, 'GR012',
-  'Approve or reject each staff rule on this grant before approving the review.', 'a pending staff rule of the agency blocks approval (GR012)');
+  'Approve or reject each staff or drafted rule on this grant before approving the review.', 'a pending staff rule of the agency blocks approval (GR012)');
 select lives_ok($$select grant_requirement_decide(pg_temp.id('rule1'), true, null)$$, 'the admin approves the other rule');
 select lives_ok($$select grant_requirement_review_approve(pg_temp.id('rv'))$$, 'the admin approves the complete review');
 select is((select row(r.approved_by, r.approved_at is not null, q.review_state, q.reviewed_by)::text

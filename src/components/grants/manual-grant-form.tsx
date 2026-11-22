@@ -203,7 +203,7 @@ export function ManualGrantForm({ clientId }: { clientId: number }) {
 
 // An owner's or admin's decision on a grant entered by hand (spec §9.7), on the Review page: a note on what was checked on the official
 // page, then Approve (verified until its 30-day re-check) or Reject (its author is told). `again`: past its re-check, approving starts a
-// new 30 days.
+// new 30 days. Task 28c fix round 1 (ruling T28c-a, 26b M-8): one of a list of equal decisions, so Approve is not the page's primary action.
 export function GrantDecision({ clientId, grant, again = false, onDone }: {
   clientId: number; grant: { id: number; title: string }; again?: boolean; onDone: (notice: string) => void;
 }) {
@@ -223,7 +223,7 @@ export function GrantDecision({ clientId, grant, again = false, onDone }: {
         hint={again ? "What you checked on the official page this time. Approving starts a new 30 days." : "What you checked on the official page. Its author reads it."} />
       <FocusedError id={`${uid}error`} message={Object.keys(fieldErrors).length > 0 ? null : error} />
       <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" focusableWhenDisabled disabled={busy} onClick={() => void decide("approved")}>
+        <Button type="button" size="sm" variant="outline" focusableWhenDisabled disabled={busy} onClick={() => void decide("approved")}>
           {again ? "Approve again" : "Approve"}
         </Button>
         <Button type="button" size="sm" variant="outline" focusableWhenDisabled disabled={busy} onClick={() => void decide("rejected")}>

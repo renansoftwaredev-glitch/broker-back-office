@@ -384,3 +384,828 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - If wrong: a real regression in the dashboard, loading or navigation pages hides behind the overlay until the upgrade.
 - Lock: held from 2026-11-17T09:30:05Z until 2026-11-18T14:25Z. The session stopped mid-gate, so the lock stayed about 27 h. That blocked other sessions' full e2e runs. Released by this session (our own line only).
 - 2026-11-18 14:25Z: the local stack is down. Docker's engine answers HTTP 500, likely after a restart. Docker is not restarted by this session, because other sessions' containers run on it. The session waits up to 10 minutes for it to come back.
+- Task 22: BASE 53dbf135. Implementer dispatched (opus) with task-22-carries.md. It holds back its DB runs until the post-window integration run ends (no two DB runs on one stack).
+- Post-window suites (2026-11-18, HEAD 53dbf135, test-runner):
+  - test:db: 274 files, 14,588 tests, 4 failed, all in access.test.sql (tests 5, 7, 10, 12). The same 4 fail alone. Cause: Task 21's `grant_research_runs` had no fixture row and no place in the owners-and-admins list (`pg_temp.admin_only`).
+  - Controller fix: the fixture row and the list entry, beside `grant_ai_runs`. access.test.sql PASS alone; pgtap-guard 273/273. funding_f1_hq #47 passed.
+  - Integration at 1 worker: 1,422 pass, 9 fail in 5 files (calendars, connectors-resend, connectors-stripe-connect, payments-authorizenet, receptionist-voice). Each of the 5 files passes alone (12/12, 16/16, 21/21, 27/27, 22/22), so all 9 are load flakes. This settles G3A-e: stripe-connect passes alone.
+  - Lesson (G3A-g cost): a new client table must also go in access.test.sql. Implementer briefs now say so.
+- **Gate 3A** (closed 2026-11-18):
+  - typecheck and lint clean; unit 11,783 pass, 2 P5 baselines.
+  - test:db 274 files, 14,588 tests, PASS after 83276a23 (access.test.sql). The grants_p3 files lists, sources, funders, knowledge, knowledge_search, awards, research_cron, patterns and ai_rules are green, with private-grant isolation and the AI-rule gate inside them.
+  - Integration 1,431 tests; the 9 failures are load flakes that pass alone.
+  - e2e 697/732: 3 fail and 31 do not run, all caused by the Next.js advisory overlay (G3A-h).
+  - Gate queries 0 and 0. Fixtures carry `recorded:` lines, and the smoke report is committed. LIVE CHECKs 1-3, 7-13 and 17 are ledgered.
+  - award-patterns, benchmark and grants_hash_content_only are untouched and pass.
+  - Milestone review: ready with fixes; fixed in Task 18a.
+  - Open: the 31 e2e that did not run (they wait on the Next upgrade); LIVE CHECK items marked `open` above.
+  - Unproven live paths: the real AI provider request (paid, waits for Renan), the hosted scheduler chain, and the hosted collation check (merge-notes).
+- Task 18: complete (gate; fixes in 18a)
+- Task 22 implementer: e6eba3a3 (DONE_WITH_CONCERNS). The review base is dd8568ff, because the controller's docs and test commits landed while the implementer waited.
+  - Tests: profiles pgTAP RED 75/75 before the migration, GREEN 75/75 after. A mutation of four functions failed 6 tests. Full test:db 275 files, 14,663 tests PASS. Unit 11,785 pass, 2 fail (the P5 baselines). typecheck and lint clean.
+  - Decisions for review: `funder_id` may be null; staff statements stay out of `inputs_hash`, and their approval is cleared per agency; GR033 for a superseded version; `searchProfileItems` is a separate search (T10-b); test data can be approved. Search cost grows with the number of profiles (backlog).
+- Task 22 review (opus): spec ✅ apart from one guard gap; quality needs fixes. 1 Important (I-1), 9 Minor (task-22-review.md). The decisions are judged sound: staff statements stay out of the hash, test data can be approved, GR033 for a superseded version, a nullable funder, and a separate search.
+- Ruling T22-a: fix round 1 takes the following.
+  - I-1: approve takes a share lock on the profile row. It raises GR033 when the agency has a staff item created after `reviewed_at`, or its removed list changed after the save, as GR013 does for requirement reviews.
+  - M-2: drop the unused `"profile_item"` hit kind. This also records the ruling: a separate search, departing from spec §7.4 for the T10-b reason.
+  - M-4: `source_version_ids` must be non-empty and all of this grant's versions.
+  - M-5: the listed tests.
+  - M-6: order staff items by id, with no shared positions.
+  - M-9: a same-hash run tells the requester "Funder research for <grant> was checked again; nothing changed".
+  - Why: I-1 lets unreviewed text into approved research, and the rest are small.
+- Carry:
+  - M-3 to Task 28a: the matcher returns its own offset.
+  - M-1 to Task 29: `grant_claim_valid` must judge a section of an older version kept on the same-hash path as still valid, because the text is identical by hash.
+  - M-7 to Task 25: the staff-value shape check.
+  - M-8 to the backlog: search cost per profile.
+- Task 22 fix round 1: 6a549c9d (DONE_WITH_CONCERNS).
+  - Tests: RED, exactly the 6 new behaviour tests failed. GREEN, profiles pgTAP 99/99. Full test:db 275 files, 14,687 tests PASS. Unit 11,785 pass, 2 fail (the P5 baselines). typecheck and lint clean.
+  - Accepted: M-4 counts the funder's own global- and funder-scope documents as this grant's sources (the brief's mission and priority items come from the funder's own page). `changed_at` and `reviewed_at` use `clock_timestamp()`, so a save and a later change in one transaction still order.
+- Task 22 re-review (opus): all findings addressed; no new Critical or Important. Two new Minors share one root: the first review save takes no share lock (N-1, a staff add during it leaves changed_at null; N-2, a 40P01 deadlock with item_remove). Ruling T22-b: fix round 2 adds that one lock line; the controller re-reviews it.
+- Phase 4 (2026-11-18) merged this branch at 53dbf135 (its merge a439fb63). It found the access.test.sql gap that 83276a23 already fixed, and added the same lines in its own branch. Merge-notes now say to keep one copy.
+- Task 22 fix round 2: cbe2eb60. Profiles pgTAP 100/100; full test:db 275 files, 14,688 tests PASS; typecheck and lint clean. Controller re-review: the review_save body in 2220 differs from 2210 only by the two lock lines (diffed), and keeps the same definer, `search_path ''`, revokes and grants. Addressed.
+- Lock rule L-1 written into global-constraints.md: the Task 22 implementer had blocked itself on the old rule.
+- Task 22: complete (e6eba3a3, 6a549c9d, cbe2eb60)
+- Task 23: BASE e4bb08ea; implementer a6e2763c526942047 (opus), dispatched with task-23-carries.md.
+- Task 23b added (Phase 4 found it 2026-11-18): agency or client deletion fails with 23503 on grant_eligibility_findings (workspace_id, fact_id), a NO ACTION key from Phase 2. It likely breaks purge_deleted_clients too. It runs right after Task 23 (task-23b-brief.md). Why now: every run of check.test.ts leaves an agency behind, which breaks access.test.sql and the e2e single-agency check.
+- Task 23 implementer: 132b0614 (DONE_WITH_CONCERNS).
+  - Tests: new unit 11/11, integration 12/12, pgTAP 8/8; full test:db 276 files, 14,696 tests PASS (run before integration); integration grants 13 files, 122/122 at 1 worker; unit 11,797 pass, 2 fail (the P5 baselines); typecheck and lint clean. RED in three stages, plus 3 mutants killed.
+  - Departures: the cache holds section-relative offsets, because a hit can come from another version with the same text; `withheld` and `values_cleared` counts; a migration 2300 sends the cap notice from SQL.
+  - Concerns noted:
+    - rare stalls, which re-running research recovers;
+    - a double `cap_reached` run, still one notice;
+    - shared in-flight jobs, where the first account pays and the others get cache hits (accepted as cache reuse);
+    - "$1 million" clears a value;
+    - `requested_by` is null on the fetch path;
+    - `no_handler` failures until Task 24.
+  - Carry to Gate 3B: e2e fetches now queue extract jobs that fail with AI_BAD_OUTPUT on the e2e mock's default answer. Task 26 or 27a gives the mock an extract answer, or keeps e2e fetches clientless.
+- Task 23 review (opus): spec ❌ (carry 1 partial, spec §6.7 re-billing, spec §6.3 per-call cap); quality needs fixes. 4 Important, 12 Minor (task-23-review.md). The batch-end race holds. Licence, null-client, logs and the 2300 notice hold.
+- Ruling T23-a: fix round 1 takes the following.
+  - I-1: a worst-case cap check before every call, as extract-document.ts:121-129 does. A refused call ends the section with `cap_reached` and sends no second notice for the same grant that day.
+  - I-2: the fetch hook queues batch 0 only for a new version. A section whose last extract failed is retried only when a person asks ("Research this funder", or a staff-started research). The cron's scheduled refresh never re-bills a failed section.
+  - I-3: NAICS `prefixes` digit strings and every other string of digits in a value are checked against the quote, like numbers.
+  - I-4: the support cache key holds the extract `PROMPT_VERSION` and the claim indexes in extract order.
+  - M-3: a failed `put` after a recorded run is retried once before the job ends.
+  - M-6: a reclaimed extract job does not re-queue a support job that already failed.
+  - M-7: a `cap_reached` run records the step it reserved.
+  - Why: money and wrong rules. Each fix is local.
+  - Parked: M-1, M-2, M-4, M-5, M-9, M-11 and M-12 (backlog, final review).
+  - Carry to Task 24: M-8 (notice wording) and M-10 (test gaps); the implementer adds what is cheap.
+- Task 23 fix round 1: 1787cffe (DONE_WITH_CONCERNS). RED first for each fix (M-3 by reverting it).
+  - Tests: unit 14/14, pgTAP 37/37, integration file 18/18; full test:db 276 files, 14,698 tests PASS; integration grants 13 files, 128/128 at 1 worker; unit 11,797 pass, 5 fail (2 P5 baselines, plus 3 timeouts with test:db beside them; both files pass alone, 59/59); typecheck and lint clean.
+  - The migration it added, 20261115002310_grants_research_notice_fix.sql, took the number planned for Task 23b, so Task 23b now uses 20261115002330.
+  - The grants-research e2e spec changed; the controller runs it alone at 1 worker without the lock.
+- Controller ran grants-research.spec.ts alone at 1 worker without the lock (L-1) at 1787cffe: 6 passed (2.5 min).
+- Task 23 re-review (opus): all findings addressed; no new Critical or Important. The before-queued rule is correct, and `requested_by` adds no way to trigger refused paid work.
+  - New Minors: N-1 (a fetch that fails after its version is saved starts no research on retry) and N-3 (a request merged into a queued scheduled fetch loses `requested_by`; a second click works). Both parked.
+  - N-2 (no index for `lastFailed`) goes to Task 28a.
+  - N-4 goes to Task 24 with M-8: the cap notice says "Raise the limit, then start the research again".
+- Task 23: complete (132b0614, 1787cffe)
+- Task 23b: BASE e2b512eb; implementer a64c8c685e272133f (opus).
+- Task 23b implementer: e84ac4bf (DONE_WITH_CONCERNS).
+  - Tests: new pgTAP 28/28 (RED 11/28); full test:db 277 files, 14,726 tests PASS; check.test.ts 12/12 with agencies 2 before and after; integration grants 128/128 at 1 worker; typecheck and lint clean.
+  - Finding: whether a delete fails depends on cascade trigger name order, so it passes on some databases and fails on others. The test therefore forces each order.
+  - Changes:
+    - 9 keys made `deferrable initially deferred`.
+    - `grant_applications_opportunity_id_fkey` goes from RESTRICT to deferred NO ACTION.
+    - The shared `private.signing_written_sweep` is re-created with two `set constraints ... immediate` lines, so a fact-quoted contract file is still caught inside the sweep.
+    - 4 existing assertions moved to at-commit checks.
+  - Not checked: PostgREST returning a commit-time 23503.
+- Task 23b review (opus): spec ✅; quality approved. No Critical or Important; 8 Minor; 4 merge notes, now written into docs/grants/merge-notes.md. ⚠️ No test shows PostgREST returning a commit-time 23503 with its code; by reading, it does.
+- Ruling T23b-a: no fix round.
+  - Carry to Task 28a:
+    - one integration check that a commit-time 23503 reaches the action's code reader (the ⚠️);
+    - M-7: record a RED for the sweep change by removing the `immediate` line once;
+    - M-8: the standalone company delete with a disposed grant document, the same bug class, gets the same treatment.
+  - Parked for the final review: M-1, M-2 (the sweep's key list, written in the merge notes), M-3, M-4 (written in the merge notes), M-5 and M-6.
+- Task 23b: complete (e84ac4bf)
+- Task 24: BASE 1544f534; carries in task-24-carries.md.
+- Task 24 implementer: 6c5418ab (DONE_WITH_CONCERNS).
+  - Tests: unit 24/24, integration 10/10, pgTAP 12/12 (122/122 with research_notice and profiles); full test:db 278 files, 14,738 tests PASS; full unit only the 2 P5 baselines; typecheck and lint clean.
+  - Integration grants 134/138 at 1 worker, at 100% CPU. extract-section passes alone 18/18. documents.test.ts T11-h times out at 30 s even alone, and passes 6/6 with a longer timeout; it is untouched here (load).
+  - Departures:
+    - migration 2400 turns position links into item ids at save, and the hash reads them back as positions;
+    - the notice ends "Raise the limit, then start the research again.";
+    - `checkAnalysis` takes a number map per cited id (spec §6.4);
+    - earlier assemblies reuse a cached analysis answer with no call.
+  - Concerns: a new infer prompt version voids approved profiles at the next re-fetch (by design); a crash between ending the job and re-queuing it during the award-sync wait loses the job; e2e was not run.
+- Task 24 review (opus): spec ❌ (carry 2 partly met, mergeDuplicates, "publishes no" on a partial read); quality needs fixes. 5 Important, 9+ Minor (task-24-review.md). Migration 2400 is whole and safe; reusing the cached analysis is correct.
+- Ruling T24-a: fix round 1 takes the following.
+  - I-1: model-set `parent_item_id` and `criterion_item_id` are stripped; only code sets links.
+  - I-2: a final or refresh request made while one is running is queued after it, never merged into it. Use a dedupe key that excludes running jobs, or a follow-on flag.
+  - I-3: `mergeDuplicates` folds only items from different windows with the same offsets. Items from one answer are never folded.
+  - I-4: `criteriaPoints` parses "2a", "a." and "(a)" as sub-items of the nearest numbered parent, and never sums when the structure is unclear.
+  - I-5: "publishes no X" is written only once every section has been read; until then it says "not found in the sections read so far (6 of 8)".
+  - The crash window: one SQL function ends the job and queues its copy in one transaction.
+- Ruling T24-b (spec over brief, §8.3.5): patterns and analysis are computed at the first build and again only on a refresh (`refresh: true`, "Refresh analysis").
+  - Every other assembly carries the current version's pattern and analysis items forward unchanged. The save accepts a pattern whose `award_ids` equal a pattern of the current version; the whole-linked-set check applies only when patterns are recomputed.
+  - So an award sync, or a new infer prompt version alone, never voids an approval or makes a paid call nobody asked for.
+  - Why: spec §8.3.5 is binding, and Review Focus 5. If wrong, patterns show an older award set until someone refreshes; their "as of" date says so.
+- Ruling T24-c (spec §8.1, and T22 M-4's reading): the grant's profile also reads the reviewed, usable global- and funder-scope knowledge items of the grant's funder chain (reviewer guidance, mission, priorities). The cache shares their sections across grants, keyed by section text.
+- Carry to Gate 3B / Task 26: e2e mock answers for extract, support and infer.
+- Task 24 fix round 1: d8a72972 (DONE_WITH_CONCERNS).
+  - Tests: RED for each fix (T24-b against a never-carry-forward mutant); new unit 30/30, integration 14/14, pgTAP 129/129 across the 3 profile files; full test:db 279 files, 14,755 tests PASS.
+  - Integration grants 140/142 at 100% CPU; official-documents, awards and documents T11-h pass alone (load).
+  - Unit: only the P5 baselines, plus 2 deadline files that pass alone (52/52).
+  - Migration 2410: ending the job and queuing its copy happen in one transaction, one assembly runs per grant, and a started final gives up its dedupe key.
+- Carry to Task 26:
+  - the partial-read sentence names its part ("No scoring criteria found in the sections read so far (6 of 8)");
+  - the removed-statements figure on a carried-forward version also counts analysis items removed at the original build;
+  - review Minors M-2, M-4, M-7, M-8 and M-9 go to the final review.
+- Task 24 re-review (opus): I-1 to I-5 and the crash window addressed. No deadlock: a crashed assembly frees the grant when the 6-minute lock lapses. Open: N-1 (Important), N-2 and N-3 (Minor).
+- Ruling T24-d (N-1): a funder-chain document counts in the grant's profile only once every section of its current version has a cached extract answer, and a support answer where it has gating items.
+  - Until then it is listed under documents as "Not read for this grant yet". It adds nothing to the read and total counts, and no "not found" sentence comes from it.
+  - So a funder document's scheduled refresh or late review never voids an approval or makes a partial profile. It is read when a person starts research. No payer is invented for shared documents (carry 4, since Task 13).
+  - If wrong, new funder guidance waits for a person's click, which the page can show.
+- N-2: the re-queued copy keeps the job's attempt count.
+- N-3: patterns carry forward whenever the current version has patterns, apart from analysis. A version without analysis no longer recomputes its patterns.
+- Task 24 fix round 2: b62dee9e (DONE_WITH_CONCERNS). All three fixes were RED first. infer_fix pgTAP 19/19; profile-build 16/16; full test:db 279 files, 14,757 tests PASS; integration grants 144/144 at 1 worker with no flakes; unit 11,833/11,835 (2 P5 baselines); typecheck and lint clean. N-2 keeps the tries minus the waiting claim, so a long award wait does not use up retries.
+- Task 24 re-review 2 (sonnet): all findings addressed; no new Critical or Important. The last-read version stays in `source_version_ids`, so no stale citation goes unmarked.
+- Carry to Task 25:
+  - a grant whose current version has no pattern rows must not gain patterns on a non-refresh assembly (spec §8.3.5: only the first build or a refresh computes them). infer-profile.ts:238;
+  - the page shows "Not read for this grant yet" for each funder document not yet read.
+- Task 24: complete (6c5418ab, d8a72972, b62dee9e)
+- Task 25: BASE 552fe8d4; carries in task-25-carries.md. The 'Not read for this grant yet' page line moves to Task 26.
+- Phase 5 note (2026-11-18): its contract C-3 is now 1.1 (OpsSnapshot gains deadline; opsNextStep takes an optional now), on claude/grant-operations-p5 at 7ba18ada. Phase 3 reads neither, checked by grep, so no action. Phase 5 also confirms the Task 23b bug (its baseline B2) on its branch; our e84ac4bf fixes it once merged.
+- Task 25 implementer: 9f4008a7 (DONE_WITH_CONCERNS).
+  - Tests: pgTAP 36/36; full test:db 280 files, 14,793 tests PASS; integration grants 145/145 at 1 worker; unit 11,834/11,836 (2 P5 baselines); typecheck and lint clean. RED shown first; 3 mutants killed.
+  - Concerns:
+    - drafted rules cannot be decided from the page yet, so GR012 blocks the requirement review until Task 26;
+    - drafted rules do not resolve eligibility sentences in `grant_requirement_review_save`;
+    - `private.grant_rule_fits` mirrors `RULE_SCHEMAS` by hand, with no parity test;
+    - `research_waiting` counts all public research the agency has not approved.
+- Task 25 review (opus): spec ✅; quality needs fixes. 2 Important, several Minor (task-25-review.md). Drafted rules are pending only, agencies are separate, and the four function diffs change only the origin test.
+- Ruling T25-a: fix round 1 takes the following.
+  - I-1: `research_waiting` counts only research the agency can act on: a ready profile with no approval by the agency, on a grant where the agency has an open application, or that the agency has saved a review of. Drop the workaround in grants_review_notices.test.sql:57.
+  - I-2: when an agency approves a new version, each of its `document_extract` rules whose source statement (same kind, rule and quote) is not among that version's kept eligibility items goes back to `pending`, with the note "The funder research changed. Check this rule again." Staff removing a statement clears the approval (T22), so the next approval applies the same rule. A wrong INELIGIBLE can no longer come from a rule whose statement is gone; the result shows NEEDS VERIFICATION until a person decides.
+  - Minor, test data: a profile whose `data_origin` differs from its grant's drafts no rules.
+  - Minor, parity: a cheap parity test between `private.grant_rule_fits` and `RULE_SCHEMAS`, as the review describes.
+  - Why: a wrong badge number on every owner's screen, and a stale rule that can mark a client ineligible. Both are small fixes.
+- Blocking carries for Task 26, which cannot complete without them:
+  - data.ts:390 and :423 read drafted rules, and the page shows approve and reject controls for them;
+  - the Review page total equals the sidebar badge;
+  - an e2e runs from research approval, through deciding the drafted rules, to approving the requirement review;
+  - grant-reviews.ts:111 stops a staff rule from duplicating a drafted rule;
+  - spec §15.2: owners and admins are told when a research review waits;
+  - the "Not read for this grant yet" line (T24-d);
+  - the partial-read sentence names its part (T24);
+  - the "No research yet." condition (T16 M3);
+  - the reserve figure in the start dialog;
+  - e2e for "Replace this rule" and for the AI limit notice;
+  - e2e mock answers for extract, support and infer.
+- Task 25 fix round 1: bdbbba51 (DONE). drafted_rules pgTAP 51/51; full test:db 280 files, 14,808 tests PASS; integration grants 146/146; unit 11,838/11,840 (2 P5 baselines); typecheck and lint clean. RED first; the parity test was proven by a temporary drift, since restored. New helper `private.grant_profile_drafts` defines "the same statement".
+- Task 25 re-review (opus): I-1, I-2 and both Minors addressed. Open: N-1 (Important, latent) and Minors N-2 to N-4.
+- Ruling T25-b corrects T25-a.
+  - N-1: my word "differs" was wrong. Drafting and resets are skipped only when the grant is `live` and the research is not. A fixture or simulated grant drafts from any research, so the worker's runs on e2e and seed grants can draft. A live grant never drafts from mocked research.
+  - N-2: only an approved rule whose statement is gone goes back to pending. A rejected one keeps its rejection and gets the note, because it counts for nothing and reopening it gains no safety.
+  - N-4: an approval that only resets rules sends "Some drafted rules need checking again: the funder research changed."
+  - N-3: the parity test also runs the 39-case shape table through `RULE_SCHEMAS`.
+- Task 25 fix round 2: ecd4c590. drafted_rules pgTAP 59/59 (RED 4/59 first); full test:db 280 files, 14,816 tests PASS; integration grants 146/146; unit 11,839/11,841 (2 P5 baselines); typecheck and lint clean. Parity proven by a temporary drift, since restored.
+  - Controller re-review: 2520 line 52 drafts when the research is live or the grant is not live, which is T25-b's N-1. N-2 resets only approved rules; rejected and pending ones get the note. The N-4 text is exact. The same definer, `search_path ''`, revokes and grants. Addressed.
+- Task 25: complete (9f4008a7, bdbbba51, ecd4c590)
+- Ruling T26-a: Task 26 is split.
+  - Task 26 is the research page: states, review, approval and its e2e, carries 1-13 (task-26-carries.md).
+  - Task 26b is the requirement review side of drafted rules: data.ts:390 and :423, approve and reject controls, the Review page total equal to the sidebar badge, the duplicate guard at grant-reviews.ts:111, the spec §15.2 notice when a research review waits, and the end-to-end e2e from research approval to deciding drafted rules to approving the requirement review.
+  - Why: one review surface each, and the shared file data.ts is touched by one task after the other.
+- Task 26: BASE d137409c.
+- Task 26 implementer: 0933290a (DONE_WITH_CONCERNS).
+  - Tests: research e2e 14/14 (RED first); unit 11,850/11,852 (2 P5 baselines); test:db 280 files, 14,816 tests PASS; integration grants 146/147 (documents.test.ts timed out with unit runs beside it, and passes alone 6/6); typecheck and lint clean; the impeccable detector is clean.
+  - Concerns:
+    - drafted rules are checked in SQL only (26b);
+    - a grant document added any way other than the grant record counts in "N of M" but is never read;
+    - the page reads the research cache and runs with the service role, after the member's session has read the client and grant (new src/lib/grants/progress.ts, in the guard test);
+    - a concurrent removal can be lost on save review;
+    - unclear items are not shown.
+  - Environment: e2e mock ports were moved by environment variable, because another worktree held 4688. A fixture agency left by its own integration run was deleted.
+- Task 26 review (opus): spec ❌; quality needs fixes. 6 Important, 10 Minor (task-26-review.md). The progress reads are safe: no member reaches another agency's, client's or private grant's data, and staff see no dollar figure. The e2e mocks are valid.
+- Ruling T26-b: fix round 1 takes the following.
+  - I-1: name the service-role client `admin` in progress.ts and pin each use in the guard test.
+  - I-2: "No research yet." never replaces the Research status section. The paused notice and the "Could not read…" lines show whenever they apply.
+  - I-3: the reserve figure is the worst case of the whole run: every batch not yet cached plus the final analysis call. "Uses none of this month's allowance" shows only when the whole run is cached.
+  - I-4: "Refresh analysis" is offered only when the grant's linked award set differs from the award ids behind the current patterns; `retrieved_at` alone never triggers it.
+  - I-5: staff see the unclear gating items (part, text, quote, and "Not confirmed by the support check"). A gating part with only unclear items shows that, not a blank.
+  - I-6: simulated research shows the TestDataNote.
+  - The grant's own documents also show "Not read for this grant yet" when unread.
+  - Why: wrong money words, hidden notices and a paid nudge mislead a non-expert operator.
+- Carry to Task 28a:
+  - registerDocuments queues batch 0 for every readable version of the grant's documents, including those added outside the grant record (concern 2);
+  - the Save review race, fixed in SQL by merging removals at save;
+  - the 10 Minors, triaged there.
+- Task 26 fix round 1: 323e3d96 (DONE). Research e2e 14/14; test:db 280 files, 14,816 tests PASS; unit 11,862/11,864 (2 P5 baselines); integration grants 147/147; typecheck and lint clean. Unit RED first; e2e assertions written with the code. Carry to 28a: store-only documents also show "Not read for this grant yet".
+- Task 26 re-review (opus): I-1 to I-6 addressed. Open: R-1 (Important), Minors N-1 to N-6. The extra rule (offer a refresh once at least 3 awards are linked and there are no patterns) is accepted, because it marks a real change.
+- Ruling T26-c (R-1, honest words over a bigger estimate):
+  - The dialog's figure says what it covers: "Up to $X to read the documents as we last stored them. If the funder has changed a document, reading the new version costs more. The monthly limit is checked before every step."
+  - "Uses none of this month's AI allowance" is replaced by "Nothing new to read in the documents as we last stored them. If the funder has changed a document, reading it uses part of this month's allowance."
+  - Staff words are unchanged (no figure).
+  - Also N-2: the analysis bound allows 15 pattern lines.
+  - Why: the per-call cap still bounds spend (T23-a); the words must not promise zero.
+- Carry to Task 28a: N-1 (repeated refresh offers when awards yield no pattern), N-4 (unreadable current versions show "Not read" forever: store-only, no text, too large), N-5 (an unclear item shows its section's first page), N-6 (retries left out of the figure, and the words now say so), N-3 (double cache reads).
+- Carry to Tasks 33 and 34: the test-data note says "It is never used for client work". The strategy and recommendation steps must refuse, or cap, research that is not live, or the note changes.
+- Task 26 fix round 2: 0ab4d3b5. RED 3 first; unit 21/21 on the touched files; research e2e 14/14 alone; full unit 11,862/11,864 (2 P5 baselines); typecheck and lint clean.
+  - Controller re-review: the words match T26-c exactly, and the bound is 15. The Refresh analysis dialog keeps "This may use up to $X…", which is correct, because a refresh reads no document and its worst case is known. Addressed.
+- Task 26: complete (0933290a, 323e3d96, 0ab4d3b5)
+- Task 26b: BASE 6dc77e48; brief task-26b-brief.md (from the T25 review and T26-a); implementer a5c0eb39edfd4ab92 (opus).
+- Task 26b implementer: 94e8b7f3 (DONE_WITH_CONCERNS).
+  - Tests: new e2e plus grants-review.spec.ts 8/8 at 1 worker; new pgTAP 13/13; full test:db 281 files, 14,829 tests, 1 fail (funding_f1_hq #47, the P6 baseline); unit 11,865/11,867 (2 P5 baselines); integration grants 147/147; typecheck, lint and the impeccable detector clean.
+  - Migration 2600 re-creates `grant_profile_review_save` with the waiting notice.
+  - Concerns: item 3 is partial (a sentence's staff rule is still added beside an identical drafted rule, because only staff rules resolve a sentence); another agency's drafted rules are tested by the loader unit test only; grants-research.spec.ts was not re-run.
+- Controller reran grants-research.spec.ts alone at 1 worker after 26b (94e8b7f3): 14 passed (4.0m)
+- Task 26b review (opus): spec ❌ (item 2, one state); quality needs fixes. 2 Important.
+- Ruling T26b-a: fix round 1 takes the following.
+  - I-1: `loadResearchWaiting` filters open applications by the agency (`clients!inner(agency_id)` with an eq on agencyId), so the page total equals the badge for a person in two agencies.
+  - I-2: rejecting a drafted rule no longer reopens the requirement review, and no longer trips the rejected-after-save GR013. The C-1 reopen and that check apply to `origin = 'staff'` only, in a new migration that re-creates the functions whole. Why: the review covers staff rules and sentences; a drafted rule is decided on its own, and GR013 ("the grant changed") would be false.
+  - Item 3 is ratified as built: only extra requirements are de-duplicated against drafted rules, and `grant_requirement_review_save` stays unwidened (spec §4.9, §8.3.4).
+- Task 26b fix round 1: b3781a43 (DONE). New pgTAP 11/11; drafted_rules 59/59; full test:db 282 files, 14,840 tests PASS; changed e2e 3/3 alone; unit 11,867/11,869 (2 P5 baselines); integration grants 147/147; typecheck and lint clean. The I-1 filter goes through the workspace (`grant_workspaces!inner(status, clients!inner(agency_id))`), because applications have no direct key to clients.
+  - Controller re-review: 2500 was the newest body of both functions, and the diff against 2610 shows only the origin checks and comments changed. Revokes and grants are identical. Addressed.
+- Carry to Task 28a: M-1 to M-8 of task-26b-review.md, among them: rejecting a drafted rule with no note shows "Its author reads it", which is untrue for a drafted rule.
+- Task 26b: complete (94e8b7f3, b3781a43)
+- Task 27a: BASE d5d6cca8; carries task-27a-carries.md (two-pass second labelling, P3-11; E5 facts confirmed live).
+- Task 27a pass 1 done (uncommitted): 15 replay tests pass; second-label files e1 (19), e5 (7), e10 (25). An independent labeller (opus) was dispatched, blind to the gold files (P3-11).
+- Task 27a implementer: d9adf635 (DONE_WITH_CONCERNS). eval:grants 15/15 (3 code bars green, 3 model bars "not measured"); unit 11,867/11,869; typecheck and lint clean. Agent agreement on every 4th item: E1 19/19, E5 7/7, E10 25/25 (kappa 1.00); no gold label changed. The README says agreement mainly shows the rules are clear.
+- Carry to Task 28a (findings from the evals):
+  - "favor", "favour" and "prefer" go in PREFERENCE_WORDS;
+  - a part whose only extracted items were dropped by the checks must say "Could not confirm <part> from the documents read" and never "publishes no" (profile.ts `publishedMissing` reads the dropped counts per part);
+  - E5's version-in-force-by-date logic lives only in the eval scorer. Decide in 28a or Task 32 whether the app needs it (spec §7.3 freshness).
+- Carry to Task 52: hash normalized content (LF), because git's line-ending conversion changes checked-out bytes.
+- Note: the e2e mock answers were already done in Task 26 (carry 1); the ledger line the implementer saw was older.
+- Task 27a review (opus): spec ✅; quality needs fixes. 1 Important (I-1): README:43 and :51 state E5 as app behaviour, though only score.ts computes it, and 8 Minor (task-27a-review.md). Doubtful fact: the knowledge seed lists PAPPG 24-1 Supplements 1 and 2, which E5's "24-1 still current" item does not mention.
+  - Controller confirms: the labeller's dispatch barred gold.json, recorded/, the README, the spec, `.superpowers/` and the source code. The labeller read only the three input files. The header note on each answers file was added by the implementer in pass 2; the answers are unchanged.
+- Ruling T27a-a: fix round 1.
+  - Reword README:43 and :51 so E5 is described as the eval's own model of version-in-force, with only `freshnessDays` from the app; move the limit from README:144 into the E5 section.
+  - Re-check the PAPPG fact live on nsf.gov, including the supplements and whether a newer PAPPG is in force on the check date. Correct gold if needed, with a LIVE CHECK line.
+  - The header note on the answers files says the implementer added it.
+- Carry to Task 28a: one shared src helper for the freshness window, used by data.ts:979 and score.ts, with its confirmedAt step. Also: the Knowledge page must not show a superseded guide as current (an app gap the review found).
+- Task 27a fix round 1: 15ba0c93 (DONE). eval:grants 15/15; lint clean.
+  - LIVE CHECK 27a-8 (2026-11-19T06:10Z, https://www.nsf.gov/policies/pappg, a page updated 2026-11-18): "NSF 24-1 applies to all proposals submitted or due on or after May 20, 2024". No PAPPG 25-1 or later. The GFA, the next guide, is under OMB review and due to take effect in early 2027.
+  - 27a-9 and 27a-10: Supplements 1 (NSF 26-200) and 2 (NSF 26-202) take precedence over parts of 24-1 and do not replace it. No E5 status changed, and E5 stays at 25.
+  - Controller re-review: README lines 43, 51 and 78-87 now say E5 tests the eval's model plus `freshnessDays` only, and not the app's screens. Addressed.
+  - Parked for the final review: review Minors 1, 3, 6, 7 and 8.
+- Task 27a: complete (d9adf635, 15ba0c93)
+- Task 27b: BASE bd6ae807; carries in task-27b-carries.md.
+- Task 27b pass 1 done (uncommitted). An independent labeller (opus) was dispatched on second-label/e3.json and e4.json, blind to gold; it may read the recorded NOFO sources and fetches nothing.
+- Task 27b implementer: a8cc4226 (DONE_WITH_CONCERNS). eval:grants 32/32; unit 11,867/11,869; typecheck and lint clean.
+  - First-pass agent agreement: E3 kind 49/54, value 48/54, outcome 58/63; E4 points 19/19, weight 19/19, scored 17/19, outcome 22/22.
+  - The ID check never reads numeric `amount_cents` (verify-quotes.ts:50; extract-section.ts:90-91, 105), so no large amount is withheld.
+  - Candidate for 28a: a quote that writes $10,000,000 or more without commas is withheld by the 8-digit rule at quote-check.ts:24. No NOFO writes one.
+- Ruling T27b-a: the first second-label pass was not blind (its inputs showed the values), so it is redone blind. New inputs e3-blind.json and e4-blind.json mask every value; a fresh labeller (opus) answers from the notice text. Agreement is recomputed on the blind pass, and the first pass stays as the non-blind record. Why: P3-11 asks for an independent label, and the owner wants proof, not confirmation.
+- Task 27b blind pass: 5258ed70.
+  - Blind agent agreement: E3 kind 52/54 (kappa 0.94), exact value 51/54; E4 points, weight and scored 19/19 each.
+  - Gold changes: E3-037 (and E3-039, -182, -188) become a deadline with no date; E3-069 becomes a submission rule with a deadline and no date. E3 compares 71 values with 0 wrong.
+  - eval:grants 32/32; typecheck and lint clean.
+- Task 27b review (opus): spec ✅; quality needs fixes. 2 Important, 6 Minor (task-27b-review.md).
+  - The controller confirms: the blind labeller's dispatch allowed only e3-blind.json, e4-blind.json and the named sources, and it reported reading only those plus 3 sources.
+- Ruling T27b-b: fix round 1.
+  - I-1: the README counts say exactly what was compared: 43 of 71 compare a stated value; 3 of 23 cost shares hold a number; 8 of 28 deadlines have no date.
+  - I-2: the E3 bar gains `values_lost`, which must be 0, and catches a clean item whose value `itemValue` drops, as E4 does at score.ts:467.
+- Carry to Task 28a (Minor, fails safe): `/\d{8,}/` at quote-check.ts:24 withholds items that write $10,000,000 or more without commas, client-document facts included. Exempt a run of digits preceded by "$" or followed by "dollars".
+- Task 27b fix round 1: b91e7c09 (DONE).
+  - RED first. A temporary mutation that drops amounts between 2^31 and 10^10 cents left the old bar green and turns the new one red on `values_lost` 4. claims.ts was restored, and no src file changed (checked by diff).
+  - README recount by script: 43 of 71 compare a stated value.
+  - Controller re-review: `values_lost` enters the pass condition (score.ts:425) and the replay test asserts it (:79). eval:grants 32/32, rerun by the controller. Addressed.
+  - Parked for the final review: the review's 6 Minors.
+- Task 27b: complete (a8cc4226, 5258ed70, b91e7c09)
+- Gate 3B e2e: lock taken 2026-11-19T07:25:20Z. The first try failed at once with EADDRINUSE 127.0.0.1:4688: Phase 4's targeted e2e (grant-writer-p4, writer-review.spec.ts) holds the default mock ports 4688 and 4692. Rerun with ANTHROPIC_MOCK_PORT=4792 and OFFICIAL_DOCS_MOCK_PORT=4788, as 26b did. Carry to the final review and the merge notes: the default mock ports are shared by every worktree, so parallel lanes collide.
+- Gate 3B, live run L1 (pending owner approval, not run). Worst-case estimate, counting characters as tokens, at claude-opus-5-5's $4 in and $20 out per million:
+  - Basis: the 6 recorded NOFOs split into 28 sections of 587,781 characters in all.
+  - Extract: 28 calls; input 587,781 + 28 × 13,356 (SYSTEM) = 961,749; output 28 × 8,000 = 224,000.
+  - Support: worst case every section has gating items, 28 calls; input 587,781 + 28 × 2,786 = 665,789; output 28 × 1,500 = 42,000.
+  - Infer: 6 calls, about 20,000 input each = 120,000; output 6 × 12,000 = 72,000.
+  - Total: about 1,747,538 input (about $6.99) and 338,000 output (about $6.76), roughly $13.75 at most. Real token counts run about a quarter of character counts, so the likely cost is about $3 to $5.
+- Gate 3B milestone review (opus): ready for 3C with fixes. No Critical; 3 Important, 7 Minor (gate-3b-review.md). The money path, the cache origin, isolation and the migration chain hold; 8 re-created functions were diffed version by version.
+- Ruling G3B-a, three answers to the Gate 3B review:
+  - I-1: an approved drafted rule goes back to pending as soon as its source statement leaves the agency's approved research. That happens when a new version is saved (the approval no longer counts) or when staff remove the statement. It is done at save and at item_remove, not only at the next approval. T25-a's claim is corrected.
+  - I-2: when the grant already has a ready version, a non-final assembly writes no version. Only the final assembly of a re-read writes one, so a re-read changes or keeps the approved version in one step. A grant's first build still shows partial progress.
+  - I-3 (spec §8.3.5 "approval covers one inputs_hash, which changes only when an item, its quote or its value changes"): assembly reuses the current version's sentence for any item whose part, quote and value match one in it. Rewording the same quote is not a change. This keeps the approval and the brief's key stable.
+  - Why: each one either keeps a stale rule that can mark a client ineligible, or voids approvals for no change.
+- Ruling G3B-b: the batched fixes are split into three tasks, run one after another, so each has its own review surface.
+  - 28a, approval integrity: G3B-a; registerDocuments queues every readable version of the grant's documents; the Save review race (removals merged at save); unread store-only, no-text and too-large documents marked "Cannot be read" and not "Not read for this grant yet"; repeated refresh offers when awards give no pattern.
+  - 28b, quote and text checks: one quote-match rule for SQL and TS, with the digit-join and number-word case table, returning its offset, applied to Phase 1 `checkQuotes` too (T19-c, T20 M-11, T22 M-3); the 8-digit rule exempts dollar amounts; PREFERENCE_WORDS gain favor, favour and prefer; "Could not confirm <part>" replaces "publishes no" when the checks dropped every item; one shared freshness helper, used by data.ts:979 and score.ts with confirmedAt; the Knowledge page never shows a superseded guide as current; the E5 version-in-force question, decided there.
+  - 28c, delete paths and small items: the T23b carries (an integration check that a commit-time 23503 reaches the code reader; a RED for the sweep line; the company delete with a disposed grant document); the lastFailed index; the Minors of 26 and 26b (among them "Its author reads it" on drafted rules); the retries wording.
+- Gate 3B full e2e (2026-11-19, 07:26Z to about 08:54Z, HEAD b589a12d, --workers=1, mock ports 4792 and 4788): 698 passed, 5 failed, 1 skipped, 39 did not run (1.5 h). Lock released 08:54Z.
+  - 3 failures are the G3A-h overlay: design.spec:375, loading.spec:100, navigation.spec:47.
+  - hq.spec:82 fails alone too. Health shows 2 problems, not 1: "The scheduled job grants-staff-recheck-due has not run for more than twice its schedule (0 13 * * *)", found 2026-11-18 14:30 UTC. That is the Phase 2 cron (20261114002200), which missed its runs while the local stack was down (2026-11-17 to 2026-11-18). Environment, not code.
+  - hq.spec:402 fails alone too: axe "scrollable-region-focusable: .overflow-x-auto.rounded-lg.border". The extra health row widens HQ's table at 390 px into a scrollable region with no focusable content. This is a latent accessibility bug in HQ's shared table (not grant code), exposed by the extra row.
+- Ruling G3B-c: hq:82 is environment and clears once the cron runs (13:00Z daily); rerun hq.spec at Gate 3C. hq:402 is a latent accessibility bug outside the grant module: written into the owner report backlog and the merge notes for the HQ lane, and not fixed on this branch. If wrong, a real HQ regression waits until Gate 3C.
+- Task 28a: BASE b589a12d; brief task-28a-brief.md; implementer a429f92995615d88c (opus). It writes code first and waits for the DB, because the test-runner holds the stack for test:db and integration.
+- Task 28a: READY_FOR_DB. Unit RED 12/96, then GREEN 96/96; tests/unit/grants and the guard 1,170/1,170; typecheck and lint clean. Migration 2810 re-creates save, item_remove and review_save, and adds `private.grant_drafted_rules_reset` and `pattern_award_ids`.
+- Ruling G3B-d (two own documents re-read at once): a final assembly writes nothing while any other extract or support job for the grant's documents is still queued or running. It re-queues itself with a later run_after, as the award wait does (2410/2420), so only the last final writes. A failed job ends as failed, not running, so no chain blocks forever. The other option, T24-d's whole-version rule applied to own documents, is rejected: a section that fails for good would then leave stale statements standing.
+- Gate 3B suites (test-runner, 2026-11-19): typecheck and lint clean; unit 11,867 pass, 2 P5 baselines; eval:grants 32/32; test:db 282 files, 14,840 tests PASS (funding_f1_hq #47 passed).
+  - Integration: 1,454 pass, 18 fail, in profile-build.test.ts (17) and review.test.ts (1). Both fail alone too.
+  - Cause: the runs read the working tree, where Task 28a's uncommitted new tests and TS code sat waiting for migration 2810, which was not applied. These failures are 28a's expected RED, not a regression. Every other integration file passed: 141 files.
+- Ruling G3B-e: Gate 3B's integration figure is "141 files green, with 28a's waiting tests red". The gate closes only after 28a, 28b and 28c, with one clean full run. Lesson: never run gate suites while an implementer has uncommitted work in the same worktree. The controller now waits for a clean tree before any gate run.
+- Task 28a implementer: 4f3078cc (DONE_WITH_CONCERNS).
+  - Tests: pgTAP RED (new file 11 fails and a halt; drafted_rules 2/59), then GREEN 249 across 7 files; full test:db 283 files, 14,875 tests PASS; G3B-d RED shown with the wait removed (no wait; 2 extra versions), then restored; integration grants 152/152; research e2e 14/14; unit 11,880/11,882 (2 P5 baselines); typecheck and lint clean.
+  - The T24 N-1 test now uses the `settle` helper, because a final waits for the NOFO's second batch (G3B-d).
+  - Known behaviour: a final waits 60 s while any section job of its grant is queued or running; a re-read paused at the limit keeps the approved version; `grant_profile_supersede` has no caller.
+- Task 28a review (opus): spec ❌ (2 gaps); quality needs fixes. 2 Important, 10 Minor (task-28a-review.md).
+- Ruling T28a-a: fix round 1.
+  - I-A: `grant_profile_review_save` refuses a non-empty `removed` (22023). Removal is only through `grant_profile_item_remove`, which resets rules. The pgTAP callers move to item_remove.
+  - I-B: a document an agency added (owned by that agency) on a public grant is never read into shared research, because isolation forbids it. The page lists it as "Your agency's own document. Shared research does not read it. Add what it says as a statement by hand." It adds nothing to the counts. The item-4 integration test covers the member path and the shared path separately.
+  - Minor: `grant_profile_supersede` calls the reset helper, so a later caller cannot skip it.
+  - Kept as designed: a re-read paused at the limit resumes only when a person restarts it, and the page shows the pause.
+  - The other Minors are parked for the final review.
+- Task 28a fix round 1: bdf99746 (DONE). RED first (pgTAP 3; unit 1; integration member path at the page check). Changed pgTAP 255 tests in 7 files; full test:db 283 files, 14,881 tests PASS; integration grants 153/153; unit 11,881/11,883 (2 P5 baselines); typecheck and lint clean.
+  - Controller re-review: in 2820, review_save refuses a non-empty `removed` with 22023 and keeps the share lock, the waiting notice, `clock_timestamp()`, and the same revokes and grants. Supersede calls `grant_drafted_rules_reset`. Addressed.
+- Task 28a: complete (4f3078cc, bdf99746)
+- Task 28b: BASE eadfefee; brief task-28b-brief.md; implementer aa429c8f6762793fb (opus).
+- Task 28b implementer: 64e270c4 (DONE_WITH_CONCERNS).
+  - Tests: full test:db 284 files, 14,898 tests; unit 12,060/12,062 (2 P5 baselines); eval:grants 32/32; integration grants 154/154; research and knowledge e2e 18/18; typecheck and lint clean. RED shown first for each item.
+  - Concerns:
+    - superseded funder guides are still read by research;
+    - "five" still matches inside "twenty-five", and "500" after a space thousands separator ("1 500");
+    - extract answers cached before this task keep the old "publishes no" wording until re-read. Local only: no live cache exists, since nothing was pushed.
+  - The e2e now expects "Could not confirm scoring criteria…".
+- Task 28b review (opus): spec ✅; quality needs fixes. 3 Important and 7 Minor (task-28b-review.md). Phase 1 drops no fact that is correct as quoted. `holdsId` is right, and the SQL twin has no 8-digit rule. `isStale` is right. The two re-created functions were diffed and keep their guards.
+- Ruling T28b-a, fix round 1:
+  - I-1: a hyphenated number word ("twenty-five") is read as one token in TS and SQL. A match whose edge number word continues through "-" is refused. Cases are added.
+  - I-2: "500" inside "1 500" is refused with `unsep`'s exact condition (a space before exactly three digits), at both edges, in TS and SQL. Cases are added.
+  - I-3: research skips a superseded item only once its successor is read whole for that grant. A replaced row then shows only "Replaced by …".
+  - Minor: a case pins that "$1,500" no longer matches "$1,500.00" (fail-safe).
+  - Minor: the seed refuses to mark a guide replaced before its successor takes effect.
+  - Merge-notes lines: Postgres 15 or later for `regexp_instr`; `[[:alnum:]]` is collation-dependent and joins the hosted-DB check already listed; extract answers cached before 28b keep the old wording until re-read.
+- Task 28b fix round 1: 4d945e87 (DONE). RED first. test:db 284 files, 14,902 tests; unit 12,116/12,118 (2 P5 baselines); eval:grants 32/32; integration grants 154/154; typecheck and lint clean. Case table: 67 cases. The seed date check is a table trigger.
+- Ruling T28b-b (the implementer's concern 1): "a hundred pages" against "five hundred pages" passes. The claim's number is 100 and the quote's is 500, so this is a wrong-number pass. Fix round 2: a run of number words ("five hundred", "two thousand three hundred", "a hundred") is read as one token in TS and SQL, with cases. Also M-3: "favored" joins PREFERENCE_WORDS. Parked: M-2, M-4 and M-6, for the final review.
+- Standing order (2026-11-19, relayed by the parent session): Renan is away for about 2 h, quoted as "have the sessions keep working and make decisions for themselves based on facts and data". Keep building. Decide open questions from the spec, the code and the test results, and ledger each decision with its reason. Anything that needs Renan (money, legal, an account) is parked here. No push, merge, deploy, real message, account or key step.
+- Task 28b fix round 2: da8b87fe (DONE). RED 10 unit, plus pgTAP test 5. Changed pgTAP 200/200; test:db 284 files, 14,902 tests; unit 12,165/12,167 (2 P5 baselines); eval:grants 32/32; typecheck and lint clean. The case table has 78 cases. TS and SQL give the same tokens on a 16-sentence probe.
+- Ruling T28b-c (concern 1, the same class as the hyphen and space rules): a quote whose edge number word continues a run in the text ("hundred pages" taken from "five hundred pages") is refused, in TS and SQL. Fix round 3, a small one. Concern 2 (neighbouring cardinals join) is accepted, because it only ever drops a claim.
+- Task 28b fix round 3: a2251e71 (DONE). RED 21 unit, plus pgTAP tests 3 and 4. Changed pgTAP 200/200; test:db 284 files, 14,902 tests; unit 12,201/12,203 (2 P5 baselines); eval:grants 32/32; typecheck and lint clean. The case table has 90 cases. A cross-check of 483 word-aligned sub-quotes from five number-heavy texts gives the same answers in TS and SQL. The number word lists are kept once in SQL helpers, with a unit parity test.
+- Task 28b re-review (opus): I-1, I-2, the "$1,500.00" case and the seed date check are addressed. TS and SQL match on all 90 cases, and the real NOFO phrases are still found. Open: I-3 (Important). When a successor gets a new version it drops out of `readWhole`, so the replaced guide is read again beside it, writing 2 new versions and voiding approvals twice (infer-profile.ts:169-173).
+- Ruling T28b-d, fix round 4. By the skill's escalation rule this is a fresh implementer on a more capable model (fable).
+  - The successor counts as read when any version of it is in the current version's `source_version_ids`, so the replaced guide is never re-read once its successor was read. Integration test: the successor's new version, then a re-fetch, writes no extra version and keeps the approval.
+  - Minor 1: a replaced guide that research skips is not queued for extraction, and is left out of the progress list and the cost figure.
+  - Accepted, fail-safe: Minor 2 (neighbouring number words block a quote; staff get GR031) and Minor 3.
+- Task 28b fix round 4 (fresh implementer, fable): bd913d42 (DONE_WITH_CONCERNS).
+  - RED first: an extra version 4; the replaced guide in progress, cost and jobs.
+  - Integration grants 156/156; unit 12,201/12,203 (2 P5 baselines); typecheck and lint clean. No SQL changed.
+  - One skip rule, `researchDocuments`, is used by readDocuments, registerDocuments and loadResearchProgress.
+  - Accepted: a replaced guide stays skipped even if its successor later becomes unreadable. The successor's last-read statements stay through `source_version_ids`, and the page shows the successor's state.
+  - The commit trailer names Claude Fable 5.2, the model that did the work. It is left as is, with no amend (house rule: new commits over amends).
+- Task 28b re-review 2 (sonnet): all findings addressed; no new Critical or Important. Guard test 36/36.
+- Task 28b: complete (64e270c4, 4d945e87, da8b87fe, a2251e71, bd913d42)
+- Task 28c: BASE (next commit); brief task-28c-brief.md.
+- Task 28c: BASE 9c50f9c3; implementer a76d9906ac932266d (opus).
+- Task 28c implementer: c2e3fd88 (DONE_WITH_CONCERNS).
+  - Tests: test:db 284 files, 14,907 tests (grants_retention.test.sql was fixed: its ALTER needs `set constraints … immediate` after the new deferral); integration grants 162/163 (T11-h timeout, passes alone 6/6); unit 12,209/12,212 (2 P5 baselines, plus statement-scan under load, which passes alone); e2e research 14/14, drafted-rules 3/3, review 5/5; typecheck and lint clean.
+  - Item 3: the company-delete bug is real; `grant_documents_client_id_company_id_vault_document_id_fkey` is now deferred.
+  - Item 4: explain shows the new index serves lastFailed.
+  - Concerns:
+    - the SQL approval writer does not check the licence tick (M-2 is UI-only);
+    - approval notes are no longer stored;
+    - the Approve button on manual grants is still primary-styled (Task 22 code).
+- Task 28c review (opus): spec ❌ (26b M-8 partly met); quality needs fixes. 1 Important (I-1), 9 Minor (task-28c-review.md). Item 1's claim holds. The item 3 key is exact and the retention test change is test-only.
+- Ruling T28c-a, fix round 1:
+  - I-1: `grant_profile_review_approve` refuses when the saved review has `licence_checked` false. The refusal gets its own code, GR049, worded "Tick that each source is the funder's own document, then save the review before approving." GR049 goes in CODE_MESSAGES, error-codes.test.ts, spec §4.9 and global-constraints. Spec line 700 holds that the database refuses whatever the UI hides.
+  - M-8: the hand-entered grant Approve on the Review page becomes secondary. When rules and a saved review both wait, the requirement review's next step gets the one primary action.
+  - Review M-2: the note field is not offered on Approve, so no typed note is lost silently.
+  - Merge note: `vault_documents` joins the ALTER-in-the-same-transaction note for the deferred keys.
+  - The other Minors are parked for the final review.
+- Task 28c fix round 1: f2afc33c (DONE). RED first (pgTAP 27-28, 4 unit, 1 integration). approval-integrity pgTAP 45/45; test:db 284 files, 14,911 tests PASS; unit 12,214/12,216 (2 P5 baselines); review.test.ts 13/13; e2e review 5/5 and drafted-rules 3/3; typecheck and lint clean.
+  - Controller re-review: 2880's approve body differs from 2520 (its newest prior body, checked by grep) only by the GR049 check, with the same revoke and grant. M-8 has one primary action per state (8 states unit-tested). Approve offers no note field. Addressed.
+  - Accepted: the Review page has no primary action (a list of items to open); Reject takes two clicks.
+- Task 28c: complete (c2e3fd88, f2afc33c)
+- Gate 3B closing run started 2026-11-19 at 39356255 on a clean tree (G3B-e), using the test-runner for every suite except e2e. The full e2e waits for the lock (release-1 R10.11 since 14:41Z). Task 29 waits too, so no implementer edits the tree during the gate run.
+- Task 29 carries written (task-29-carries.md). It is dispatched after the Gate 3B closing run finishes on a clean tree.
+- Gate 3B closing run (test-runner, 2026-11-19, at 39356255, with only the ledger file modified): typecheck and lint clean; unit 12,214 pass, 2 P5 baselines; eval:grants 32/32; test:db 284 files, 14,911 tests PASS (funding_f1_hq #47 passed); integration 143 files, 1,485/1,485 PASS.
+- Ruling G3B-f: Gate 3B closes without a second full e2e.
+  - Evidence: the full e2e at b589a12d (698/743; 3 overlay failures per G3A-h, 2 HQ failures from the environment and an HQ table bug, both outside grants, per G3B-c), plus every e2e file that 28a, 28b and 28c changed, each green alone (research 14/14, knowledge, drafted-rules 3/3, review 5/5).
+  - The next full e2e runs at Gate 3C, when the lock is free.
+  - Why: the lock is held by release-1, and 28a-c changed only grant pages whose specs passed alone. If wrong, a cross-page regression from 28a-c surfaces at Gate 3C.
+- **Gate 3B** (closed 2026-11-19):
+  - Code bars of E1, E3, E4, E5 and E10 are green (eval:grants 32/32).
+  - extract-section proves an unchanged document makes no call.
+  - profile-build proves every published item resolves to its quote.
+  - pgTAP research_runs, profiles and drafted_rules are green.
+  - Benchmark v1 is untouched and green.
+  - Model steps are tested on hand-written fixtures only.
+  - L1 is pending owner approval (estimate above: at most about $13.75, likely $3-5).
+  - The milestone review (gate-3b-review.md) is ready with fixes, all fixed in 28a, 28b and 28c.
+- Task 28: complete (gate; fixes in 28a, 28b, 28c)
+- Task 29: BASE fe1296ab; implementer aa4c2b66ba07d9fa6 (opus), with task-29-carries.md. Milestone 3C begins.
+- Task 29 implementer: 37e3e19c (DONE_WITH_CONCERNS).
+  - Tests: briefs pgTAP 87/87 (RED first; 7 mutants killed); full test:db 285 files, 14,998 tests PASS; unit 12,220 pass, 3 fail (2 P5 baselines, plus a guard-test timeout with test:db beside it, which passes alone); typecheck and lint clean.
+  - Concerns put to the reviewer, with proposed rulings:
+    - `needed_fact_key` is limited to ELIGIBILITY_KEYS; proposed: the full `grant_facts` field key list.
+    - GR033's words fit poorly; proposed: a new code GR050, "Approve this grant's funder research before building a strategy brief."
+    - A requirement reference needs an approved rule; proposed: `missing_evidence` may cite a pending rule, `official_requirement` may not.
+    - A removed claim's dependents stay; proposed: they are hidden or removed along the `builds_on` chain.
+    - `research_run_id` is a plain key; proposed: a key composite with client_id.
+- Task 29 review (opus): spec ❌ (I-1); quality needs fixes. 2 Important, 10 Minor (task-29-review.md).
+- Ruling T29-a, fix round 1 (the reviewer's concern rulings are adopted):
+  - I-1: `grant_claim_valid` checks an `official_requirement`'s section quote against the section with `grant_quote_clean`, the 30-character and 4-word minimum, `grant_ai_quote_in` and `grant_claim_numbers_in`, as `grant_profile_item_add` does.
+  - I-2: `grant_brief_fail(p_brief_id, p_code)` and a `fail_code` column move a building brief to `failed`, with its notice and pgTAP. `grant_brief_request` then starts a new brief.
+  - (a) `needed_fact_key` takes all `grant_facts` keys, equal to `FACT_CATALOGUE` by the parity test.
+  - (b) New GR050, "Approve this grant's funder research before building a strategy brief.", in CODE_MESSAGES, the error-codes test, spec §4.9 and global-constraints.
+  - (c) Pending rules stay closed: a requirement reference must be approved for the current version (spec §4.7). Code cites a pending finding's rule only through the finding; the plan's Task 35 line is amended.
+  - (d) Removing a claim removes every claim that cites it, directly or through a chain, with a fixed note and audit.
+  - (e) `(workspace_id, research_run_id)` points to `grant_research_runs (workspace_id, id)` through a named unique key, and `grant_research_runs.brief_id` is bound the same way.
+  - Also M-5: the needed_* fields only on `missing_evidence`.
+  - Also M-3: a live grant with simulated research gets GR050-family words. Decide in the round whether GR050 fits ("Approve this grant's funder research…") or whether it needs its own sentence. The default is the sentence "This grant's funder research is test data. Build briefs from live research only."
+- Carry to Task 34/35:
+  - M-9: carried-forward items are cited as `profile_item`, never as a direct `section`.
+  - M-1: a `verified_fact` rests on a finding of the current check, with a known outcome.
+  - M-2: `usableFacts` drops superseded facts.
+  - Parked: M-4, M-6, M-7, M-8 and M-10, for the final review.
+- Task 29 fix round 1: 3d6d5c6d (DONE). Briefs pgTAP 106/106 (RED first; 5 mutants killed); test:db 285 files, 15,017 tests PASS; unit 12,223 pass (2 P5 baselines); typecheck and lint clean. GR050 and GR051 were checked free, then added to CODE_MESSAGES, the spec and global-constraints. The fail notices follow §15.1: owners and admins are told too when the limit is reached.
+- Task 29 re-review (opus): all findings addressed; no new Critical or Important. Chained removal (d) removes exactly the claims that would fail. 5 Minors.
+- Ruling T29-b:
+  - N-1: fix round 2 adds `check (brief_id is null or workflow = 'strategy_brief')` on `grant_research_runs`, with pgTAP.
+  - N-2: fix round 2 tells owners and admins about every brief failure (`save_refused`, `job_failed`, `inputs_changed`, `cap_reached`), as spec §15.1 says ("on failure or cap").
+  - N-5: the controller fixes the docs. The plan's Task 29 line names GR050 and GR051, the Task 35 line names `grant_brief_fail`, and spec §4.7 lists `fail_code`.
+  - Carries:
+    - N-3 to Task 37: a staff claim that cites a requirement or a profile item is checked for numbers against that item's quote or the requirement's text.
+    - N-4 to Task 34: `checkBrief` drops a section quote under the 30-character, 4-word minimum before the save, so one short quote never refuses the whole save.
+- Task 29 fix round 2: 7198bc8b (DONE). 3 new pgTAP tests, RED first; briefs 109/109; test:db 285 files, 15,020 tests PASS; typecheck and lint clean. Controller re-review: 2920 adds `grant_research_runs_brief_check`, and re-creates `grant_brief_fail` with the wider audience, the same definer, `search_path ''`, revoke and grant. Addressed.
+- Task 29: complete (37e3e19c, 3d6d5c6d, 7198bc8b)
+- Task 30: BASE 99c6d9ec; implementer ae69bf7df2c1338f9 (sonnet; pure, with exact values). Carry: purpose points count a sub-criterion only through its parent (T24 criteriaPoints).
+- Task 30 implementer: 16cc9e29 (DONE_WITH_CONCERNS). Tests 22/22 (RED 22 first); unit only the 2 P5 baselines, plus an outreach DuckDB timeout under load that passes alone; typecheck and lint clean. Added `match_decision` to Assessment, and an optional `parentItemId` on criteria. Gap: `packageWords` lacks the spec's "only the first two groups count before a profile is approved" words.
+- Task 30 review (opus): spec ❌; quality needs fixes. 4 Important (task-30-review.md).
+- Ruling T30-a: fix round 1 takes all four.
+  - I-1: the award-size-pattern reason drops "percentile" and states the middle 80% range in dollars without a percent sign: "Most of the award records retrieved were between $X and $Y." The no-odds test then generates every reason string.
+  - I-2: a `package_scope` field on Assessment. Before the profile is approved, `packageWords` adds: "Only customer facts and registrations count until the funder research is approved."
+  - I-3: `assess()` nulls the band when either test-data flag is set. Test it with the two flags disagreeing.
+  - I-4: `matchScore` marks purpose "not assessed" when a sub-criterion's parent is missing, or when a parent without points has sub-criteria with points. It takes a `criteriaClear` input. Carry to Task 31: compute `criteriaClear` from the profile's links.
+- Task 30 fix round 1: 20e8a678 (DONE). RED 7/28; GREEN 28/28 (the controller reran it); unit only the 2 P5 baselines; typecheck and lint clean.
+  - Controller re-review:
+    - No "percent", "chance", "odds" or "winning" in any output string; the only hit is a comment in match.ts:5.
+    - The package scope words are exact (index.ts:51).
+    - Unclear criteria are not assessed (match.ts:66-69).
+    - The award-size words name a dollar range.
+    - Either test-data flag nulls the band and forces `research_confidence` to `test_data`.
+    - Addressed.
+- Carry to Task 31: set `criteriaClear` from the profile's criterion links, and pass one combined test-data flag to both the match and the confidence inputs.
+- Task 30: complete (16cc9e29, 20e8a678)
+- Task 31: BASE c25b7b0f; carries in task-31-carries.md.
+- Task 31 implementer: 680a585a (DONE_WITH_CONCERNS).
+  - Tests: pgTAP 27/27 (RED first); test:db 286 files, 15,047 tests PASS; integration grants 14 files, 166/166; unit 12,253 pass (2 P5 baselines); typecheck and lint clean.
+  - Concerns:
+    - client confirmations are not counted in readiness until Task 33 (carry to 33);
+    - a new application has no assessment until its first re-check, because startApplication's first check is not assessed;
+    - an unconfirmed entity type leaves the recipient pattern "not assessed";
+    - facts have no data_origin, so the test-data flag covers the grant, research, versions and awards;
+    - a stored document blocked its fixture cleanup once, so the test now disposes it.
+- Proposed ruling for the review (T31-a): startApplication also calls runAssessment after its first check, so a new application shows its assessment at once.
+- Task 31 review (opus): spec ✅; quality needs fixes. 2 Important, 6 Minor (task-31-review.md).
+- Ruling T31-a, fix round 1:
+  - I-1: `startApplication` calls `runAssessment` after every check it makes, not only the first. That call has its own error handling: on failure it queues a `recheck` and keeps the check's ok result.
+  - I-2: a fact key whose newest fact has lost its document counts as not known. It never falls back to an older value that the newer fact replaced, so the components that need it are not assessed. Why: the eligibility check and readiness treat the disposed fact as the one in force, and the match must agree with them. If wrong, a component reads "not assessed" more often.
+- Carry to Task 32: after a research approval, and after the clear on disposal, `runAssessment` runs again (or a `recheck` is queued) for the applications on that grant in the agency, so an assessment never stays "recalculating" with nothing queued.
+- Task 31 fix round 1: 7ee7e9cc (DONE). RED first. Touched unit 76/76; check.test.ts 15/15; integration grants 166/167 (documents.test.ts timed out under load and passes alone 6/6); unit 12,254 (2 P5 baselines); typecheck and lint clean. Controller re-review: startApplication runs runAssessment after every saved check, logs codes only, queues a recheck on failure, and keeps the ok result. run.ts treats a key whose newest fact is evidence-gone as not known. Addressed. The 6 Minors are parked for the final review.
+- Task 31: complete (680a585a, 7ee7e9cc)
+- Task 32: BASE 83bd21bf; carries in task-32-carries.md. They include the binding T15-g rule that an AI-rule source change stops a permissive rule from counting, which gates Phase 4's merge (G3A-c).
+- Task 32 implementer: 79cafd0a (DONE_WITH_CONCERNS).
+  - Tests: pgTAP 41/41 (RED 28/41 first); test:db 287 files, 15,088 tests PASS; integration grants 167/167; unit 12,255 (2 P5 baselines); typecheck and lint clean.
+  - Decisions and concerns:
+    - an unconfirmed new fact makes no brief stale, but confirming it does;
+    - the AI-rule source state is stored in `grant_ai_use_rules.source_changed_at`, set by a knowledge-item trigger;
+    - a licence that lapses by date does not flag a permissive rule;
+    - the recheck label reuses `review_approved`.
+- Task 32 review (opus): spec ❌ (I-1); quality needs fixes. 2 Important, both on the drafting gate that Phase 4's merge depends on; 7 Minor (task-32-review.md). Disposal D2 holds. The unconfirmed-insert decision is right. Re-fetches drop and restore correctly.
+- Ruling T32-a, fix round 1:
+  - I-1: every rule stays in the ranking. A fresh rule wins a tie with a stale rule of the same kind. When a stale permissive rule wins the ranking, the gate returns strategy only and "not stated" (GR046), so a grant-level `allowed` never loosens a funder-level rule (spec §4.4.1) and no disclosure wording is lost.
+  - I-2: the gate checks that the cited item's licence is still in term, by date. That check fails closed and stays security invoker. The item trigger also watches the licence end-date column, so a term-only edit re-judges the rule.
+  - Why: drafting safety, which is binding for Phase 4.
+- Carry to Task 37 or 38: the Research page shows a stale AI rule as "needs checking", not as in force.
+- Task 32 fix round 1: f8457144 (DONE). RED 5/50 first; the tie-break mutant was killed; staleness and both AI-rule pgTAP files 150/150; test:db 287 files, 15,097 tests PASS; integration grants 167/167; unit 12,255 (2 P5 baselines); typecheck and lint clean. ai-rule.test.ts now reads the newest migration that has the AI_RULES marker.
+- Task 32 re-review (opus, adversarial over level × kind × freshness × term): all findings addressed; no new Critical or Important. Minors: two combinations lack a direct test, and the staff ended-term test is weak.
+- Carries:
+  - Task 51 (Phase 4 packet): when two or more fresh disclosure rules apply, the packet carries every fresh disclosure rule's wording, not only the lowest id's.
+  - Gate 3C fixes: when a permissive rule's licence term ends by date, the daily run tells owners and admins once: "An AI rule needs checking: its source document's licence has ended."
+  - Final review: the two untested combinations, and the weak staff ended-term test.
+- Task 32: complete (79cafd0a, f8457144)
+- Task 33: BASE 7001ce2a; carries in task-33-carries.md.
+- Task 33 implementer: 5f6c1911 (DONE_WITH_CONCERNS).
+  - Tests: pgTAP 60/60 (RED first; 6 mutants killed); test:db 288 files, 15,157 tests PASS; integration grants 168/168; unit only the 2 P5 baselines; typecheck and lint clean.
+  - Decisions:
+    - sign-offs count only when recorded after the brief was built, so a rebuild needs fresh confirmations;
+    - approval needs the `strategy_approval` stage, and supersedes the older approved brief;
+    - no professional sign-off is needed when the brief has no points.
+  - Open edges:
+    - an application with no decision may enter strategy work;
+    - a grant that closed after its build can still be approved as Proceed;
+    - there is no sign-off remover;
+    - the recheck label reuses `review_approved`.
+  - For Task 47: the guards sit in `private.grant_strategy_guard`.
+- Task 33 review (opus): spec ❌; quality needs fixes. 2 Important, 7 Minor (task-33-review.md).
+- Ruling T33-a, fix round 1:
+  - I-1: `grant_brief_approve` raises GR006 for any recommendation other than `decline` when `private.grant_application_closed` is true (spec §10.3: the cap for a Closed grant is decline). GR006 is added to spec §13.3's approve row. pgTAP case.
+  - I-2: `private.grant_strategy_guard` refuses a null decision with 22023 and the words "Check eligibility before starting strategy work." (spec §15.1: only ELIGIBLE or NEEDS VERIFICATION starts strategy work). pgTAP case.
+- Carries:
+  - Task 35: `professionalPoints` is called with the AI rule from `grant_ai_drafting_scope`, only the point keys are stored, and a test asserts the keys appear on a brief.
+  - Task 51: the packet check accounts for an approved-Proceed brief moved back to strategy work.
+  - Owner question, later: should sign-offs be removable?
+- Task 33 fix round 1: 6ef4a2fc (DONE). RED: tests 11 and 43-46. Stage-moves 65/65; test:db 288 files, 15,162 tests PASS; typecheck and lint clean.
+  - Controller re-review: 3310 re-creates the guard (no decision gives 22023 before GR034 and GR006) and approve (GR006 for anything but decline on a closed grant). Both keep the definer and `search_path ''`, and the guard's revoke is kept. Spec §13.3 is updated. Addressed. The 7 Minors are parked for the final review.
+- Task 33: complete (5f6c1911, 6ef4a2fc)
+- Task 34: BASE f8802450; carries in task-34-carries.md.
+- Task 34 implementer: 7302ec45 (DONE_WITH_CONCERNS).
+  - Tests: 52/52 (RED 47/52 against stubs; 11 mutants killed); unit 2 P5 baselines, plus a statement-scan load flake that passes alone; typecheck and lint clean.
+  - Concerns:
+    - the licence quote limit is not in the context, so one over-long quote fails the whole save;
+    - a code-written evidence-gone claim is dropped, because ctx.facts is usable facts only;
+    - a code pattern claim's m, n and numbers are not compared;
+    - `findings.outcome` was added;
+    - the proper-name rule of spec §6.4 is not checked;
+    - the preference check applies to every label;
+    - official requirement text may keep "%".
+- Task 34 review (opus): spec ❌; quality needs fixes. 3 Important (task-34-review.md). The tiers, the cap, the no-relabel rule, the shared number rule, banned words only in our sentences, and the current-check rule all hold.
+- Ruling T34-a, fix round 1:
+  - I-1: a `verified_fact` takes its numbers only from cited facts, findings and awards (spec §6.4 row 1).
+  - I-2: proper names. Row 1: every capitalised word that is not the first word of a sentence and not on a short stop list must appear in a cited fact, finding or award. Dates: rows 1 and 2 compare month names as well as digits against the source that holds the numbers.
+  - I-3: `BriefContext.sections` carries `maxQuoteWords` and whether quoting is allowed. `checkBrief` drops with `section_quote_licence` before `verifyQuotes`.
+  - M-3: the shared `bannedWords` (TS and its SQL twin `private.grant_banned_words`) also catches funding-rate wording: "success rate", "funding rate", "award rate", and "%" or "percent" within 40 characters of "proposals", "applications" or "applicants". It goes through the parity case table, with a migration re-creating the SQL twin whole.
+  - Why: each one either lets a wrong verified fact through, or turns a paid build into one failed save.
+- Carry to Task 35:
+  - only model claims go through `checkBrief`; code claims go in `ctx.earlier`;
+  - `ctx.findings` is filled from the current check;
+  - the customer's class, words and state are built correctly;
+  - `recommendation_refs` is filtered to the kept claims.
+- Task 34 fix round 1: 0b3d2e6f (DONE_WITH_CONCERNS). RED first. Four unit files 76/76; briefs pgTAP 109/109; test:db 288 files, 15,162 tests; unit 12,330/12,332 (2 P5 baselines); typecheck and lint clean. 9 mutants killed.
+- Ruling T34-b corrects my M-3 wording, which was too wide: it banned true requirements such as "Applicants must provide a 20% match."
+  - Fix round 2 bans only funding-rate wording: "success rate", "funding rate", "award rate", and "%" or "percent" directly followed, within 12 characters, by "of" and then "proposals", "applications", "applicants" or "submissions". Examples: "about 20% of proposals" and "20 percent of applicants".
+  - "Applicants must provide a 20% match." and "a 25% cost share from applicants" stay allowed.
+  - Both sentences go in the shared parity table, in TS and SQL.
+- Task 34 fix round 2: ee6b18a7 (DONE). RED 1 first; parity, claims and check-brief 68/68; briefs pgTAP 109/109; test:db 288 files, 15,162 tests; typecheck and lint clean.
+  - Known limit, accepted, for the final review: a funding rate with the noun first ("Of the 400 applications, 10% were funded") is not banned. The prompts forbid odds, and the eval sets can catch it. If wrong, one such sentence could reach a brief as analysis.
+- Task 34 re-review (sonnet): all findings addressed; no new Critical or Important. check-brief and brief-sql-lists 52/52. Minor, parked for the final review: a one-word made-up name at the start of a sentence ("Globex received $180,000.") passes the first-word exemption.
+- Task 34: complete (7302ec45, 0b3d2e6f, ee6b18a7)
+- Task 35: BASE 8d7d5bcd; carries in task-35-carries.md.
+- Task 35 implementer: 4672b3d7 (DONE_WITH_CONCERNS).
+  - Tests: unit 29/29 and integration 11/11 (RED 28/29 and 11/11 first; 22 mutants killed); integration grants 179/179; test:db 15,162 PASS; unit 12,359 (2 P5 baselines); typecheck and lint clean.
+  - Concerns put to the reviewer:
+    - extra BriefInputs fields;
+    - no time-left risk;
+    - two notices at the limit;
+    - "Second Chance Act" in official wording trips the "chance" ban, so the save is refused for every brief on such a grant;
+    - recommendation_refs have no storage;
+    - pattern claims cite every award record (thousands of rows);
+    - the reserve is about $2.30.
+- Task 35 review (opus): spec ✅; quality needs fixes. 2 Important, 11 Minor (task-35-review.md).
+- Ruling T35-a, fix round 1 (the reviewer's answers are adopted):
+  - I-1, TS only: when copied text in `codeClaims` trips `bannedWords` or `holdsId`, the claim is written with fixed words that point to its cited source ("Rule met: see the finding cited.", and similar per kind). The refs are unchanged and the ban stays whole. A pre-spend check at call 0 requires every code claim to pass `bannedWords`, `holdsId` and the 600-character limit. Unit tests: a "Second Chance Act" finding, a "SECOND CHANCE INC" comparable, and a "Loan Guarantee Program Guide" stale source.
+  - I-2: migration 20261115003500_grants_brief_cap_notice.sql re-creates `grant_research_run_add` whole and sends no research notice for `workflow = 'strategy_brief'`; the run row is still recorded. pgTAP checks it. The integration cap test asserts exactly one notice per person.
+  - Concern 5: `recommendation_refs` is dropped as dead data. `recommendation_proposed` is set to null when none of the recommendation section's claims survived.
+  - M-1: the budget claim splits in two. A `verified_fact` states the request and cites its fact; a code `historical_pattern` states the range and cites its awards with `computed`. Neither label borrows from the other.
+  - Time-left risk (spec §10.1 row 11): written when the approved research has a deadline statement (`submission_rule` with a date), citing that profile item. With no such statement, none is written.
+  - An unknown finding's explanation never prints the unconfirmed value: a unit test, with a fix if it fails.
+- Carry to Task 37: a pattern's sources show as "N award records", not a row per record.
+- Task 35 fix round 1: 6d9b8c45 (DONE). RED first: unit 13/40, integration 2/11, pgTAP 1/7. Touched files 40/40, 11/11, 7/7; integration grants 179/179; test:db 289 files, 15,169 tests PASS; unit 12,371 (2 P5 baselines); typecheck and lint clean; 9 mutants killed. Item 6 found a real bug: an unknown finding's code claim printed the unconfirmed revenue value. Fixed.
+- Ruling T35-b: the time-left words become "The earliest deadline in the funder's statement is <date>.", because the earliest date can be a letter of intent. Round 2 is wording only.
+- Task 35 fix round 2: 9da09385 (DONE). RED 1 first; brief-assembly 40/40; typecheck and lint clean. A letter-of-intent case was added.
+- Task 35 re-review (opus): I-1, I-2, concern 5, M-1, the time-left ruling and the unknown-finding value are addressed. New Important N-1: the time-left risk takes dates from any submission_rule (page limits, a posted date, an expiration date), and its stored "N days remain" goes stale while reuse serves it.
+- Ruling T35-c, fix round 3:
+  - The time-left risk reads dates only from the item's own text, never from the quote. It skips statements with a typed kind (page limit, attachment, format, registration). It takes the earliest date on or after today, and writes nothing if there is none. It stores no day count: the claim says "The earliest deadline in the funder's statement is <date>.", and Task 37's page shows the days left at view time.
+  - N-2: `datesIn` rejects out-of-range months and days.
+  - `REFUSED` gains CR020, so a save refused by the sensitive-text trigger ends `save_refused`.
+- Carry to Task 37: show the days left beside the time-left risk, worked out when the page is viewed.
+- Task 35 fix round 3: 64400437 (DONE). RED 6/75 first; brief-assembly and quote-check 75/75; 6 mutants killed; integration grants 179/179; unit 12,377 (2 P5 baselines); typecheck and lint clean.
+  - Controller re-review: the claim text carries no day count (brief.ts:388), REFUSED holds CR020, and datesIn validates ranges. brief-assembly reran 43/43. Addressed.
+- Carry to Task 37: beside the time-left risk, the page shows the days left at view time, or "This date has passed" (today is not in the brief key).
+- Task 35: complete (4672b3d7, 6d9b8c45, 9da09385, 64400437)
+- Task 36: BASE 3a6a0091; implementer aa3b991f39a09de95 (sonnet; pure, words exact from spec §13 and §16.4). Notes: packetBlock order follows PacketBlock; no decision makes eligibility the current step; a closed grant's decide step says only Decline.
+- Task 36 implementer: 29bdd54a (DONE_WITH_CONCERNS). 23/23 (RED first); unit 12,400 (2 P5 baselines); typecheck and lint clean.
+- Ruling T36-a: the spec §16.4 client line "We do not guarantee any award." stays word for word. It is our own disclaimer, a negation, and the spec fixes it. The banned-word test exempts exactly that string, and only in words.ts. If wrong, one exact sentence is exempt from a check meant for claims.
+- Task 36 review (sonnet): spec ✅; quality needs fixes. 1 Important: clientQuestions builds questions from raw fact keys. 4 Minor.
+- Ruling T36-b, fix round 1:
+  - clientQuestions uses `FACT_CATALOGUE`'s plain `label` for every key, with a test over every key: no key appears, and no snake_case.
+  - Minor: every action href points at a real app route (`APP_ROUTES` in src/lib/monitoring/app-routes.ts), with a test that each href matches a route. Snapshot carries `clientId` if needed.
+  - Minor: a closed grant shows "Only Decline is possible now." on every step after eligibility that offers an action.
+  - The T36-a exemption carries forward: any later runtime scan of CLIENT_LINES keeps the same exact-string exemption.
+  - Term tooltips are attached in Task 37.
+- Task 36 fix round 1: b6e5cdbd (DONE). RED 3 first; 24/24; unit 12,401 (2 P5 baselines); typecheck and lint clean. Controller re-review: questions read "Please tell us: <label>." from FACT_CATALOGUE; hrefs come from ids and are matched against APP_ROUTES across 12 states; a closed grant says "Only Decline is possible now." The controller reran the tests. Addressed.
+- Task 36: complete (29bdd54a, b6e5cdbd)
+- Task 37: BASE 55532558; carries in task-37-carries.md.
+- Owner instruction (2026-11-19, in chat): "take a break afterthis one". Finish Task 37 (build, review, fixes, complete), then pause and start no new task until Renan says go. The next task would be 38.
+- Owner instruction (2026-11-19, in chat): "stop now". The Task 37 implementer (a696aea1d1ede01e5) was stopped mid-build, before any commit. Its e2e processes (Playwright and next dev, started by this session's agent in this worktree) were stopped; no node process of this worktree is left, and no lock is held.
+- State on stop: Task 37 is NOT complete. Its uncommitted work is left in the tree and not reverted:
+  - modified: the application page, ai-rule-panel.tsx, term-tip.tsx, assess/index.ts, data.ts, guide/steps.ts, guide/words.ts, research/needs.ts, app-routes.ts;
+  - new: the strategy/ page folder, and the components assessments-row, brief-approve-form, brief-sections, claim-form, claim-row, guide-steps, how-calculated, signoff-form and strategy-actions.
+  - Its tests have not passed, and it has had no review.
+- To resume: resume the implementer, or start a fresh one with task-37-brief.md and task-37-carries.md and tell it the tree holds partial work to check. Then follow the review loop. Last commit: 55532558. Paused until Renan says go.
+- Resume (2026-11-19, the parent session relaying Renan: "continue"). Docker was restarted. Memory is tight: run only our own stack, use few workers, and stop the stack when it is idle. Task 37 resumes on the partial work in the tree.
+- Owner ruling on release (2026-11-19, relayed by the parent, quoted: "Show me first (Recommended)"): Phase 3 reaches the live app only after Renan has seen screenshots and a short walk-through, and said yes. Building goes on, with no push, merge or deploy.
+  - Carry to the end of Phase 3, before finishing-a-development-branch: one screenshot of each main screen at 1440 px and 390 px, on fixture data, light theme:
+    - Funder research (research page);
+    - the Review page with research and drafted rules waiting;
+    - the requirement review with drafted rules;
+    - the application page with the guide and the assessments;
+    - the Strategy page;
+    - Knowledge;
+    - Sources, with the cost section;
+    - the Coverage report;
+    - the program verification queue;
+    - the AI-rule panel.
+  - Also a one-page walk-through for a non-expert (docs/grants/walkthrough-phase-3.md), linked from the owner report.
+- Task 37 implementer: DONE_WITH_CONCERNS, commit 54d80282. The new e2e passed 11/11 twice. The new pgTAP passed 10/10, briefs 109/109 and the full test:db 15,179. Integration gave 178/179; T11-h passes alone 6/6. Unit gave 12,402/12,405: the 2 demo-safety baselines, plus an outreach DuckDB timeout that passes alone 23/23. Typecheck was clean with an 8 GB heap; lint was clean.
+- Controller check (2026-11-19): a clean `npx supabase db reset` applied every migration. Then grants_p3_claim_numbers and grants_p3_briefs passed 119/119.
+- Task 37 review (opus): spec ❌, quality needs fixes; 0 Critical, 4 Important, 8 Minor (task-37-review.md).
+- Ruling T37-a: a staff claim's numbers must appear in at least one cited source (fact claim, finding requirement_text, cited claim text, rule text or statement quote), the same rule as `checkBrief`. Why: spec §10.4 says staff claims follow the same rules. Cost if wrong: one migration body to adjust.
+- Ruling T37-b: one definition of an open missing item, from `loadGuideSnapshot`, used by the Still-open list, the Missing-items list and the guide count. Why: the page and the guide disagreed on the main Investigate path. Cost if wrong: small.
+- Ruling T37-c: an approved Investigate brief on an open application with an approved profile offers Build the brief again. Why: otherwise the page names a control that does not exist. Cost if wrong: one button.
+- Parked: M-7's repeated reads in data.ts (loadStrategyPage and loadGuideSnapshot read the same rows twice per request). Why: performance only, no wrong result. Cost: a few extra queries per page load. Fix at the final review if it is still there.
+- Parked: M-8, the dev-server ECONNRESET lines while pages close in e2e. They are environment noise; every test passed.
+- Task 37 fix round 1: dispatched to the same implementer with task-37-fix1.md (I-1 to I-4, M-1 to M-6, M-7 in part).
+- Task 37 fix round 1: DONE_WITH_CONCERNS, commit 87546f1d.
+  - Results: e2e 12/12. The touched pgTAP files pass: claim numbers 12/12, brief rebuild 10/10, briefs 109/109, stage moves 65/65.
+  - After a clean `npx supabase db reset`, the full test:db gave 15,190/15,191. The one miss, grants_p3_staleness #8, passes alone 3/3.
+  - Unit: 12,412/12,427. That is the 2 baselines plus 7 files that timed out under load; those pass alone 237/237.
+  - Integration grants: 178/179; T11-h is slow. Typecheck and lint are clean.
+  - The reset cleared the seeds and the source approvals. The implementer re-ran `demo:seed` and `seed:grants`, and an e2e run restored the approvals; until then, integration fails with GR029.
+- Note: documents.test.ts T11-h takes about 26 s against its 30 s limit on this machine and times out even alone. Carry to Gate 3C: raise its timeout or speed it up. It is outside the grant pages.
+- Note: grants_p3_staleness #8 (Task 32) failed once in the full run, on which application a notice links to (78 against 79), and passed alone 3/3. Carry to Gate 3C: check it for an ordering dependence.
+- Task 37 re-review of fix round 1: dispatched (opus), package 54d80282..87546f1d.
+- Task 37 re-review of fix round 1 (opus): not approved, with 2 Minors open; I-1 to I-4, M-1 to M-5 and the M-7 part are fixed (task-37-rereview.md). Concern 3 was ruled acceptable: the month and proper-name checks stay on the model's output only.
+- Ruling T37-d: the controller fixes M-6 itself in fix round 2. `startStrategy` skips `startFunderResearch` while a profile of the grant is building, and a new e2e test pins it (RED on the old code first). Why: it is a two-line change, and resuming the implementer would cost another full run cycle. Cost if wrong: the same research could be read twice.
+- Parked N-1, for the final review: the SQL number rule reads an award at its exact cents and fiscal year, and also reads a finding's rule text for staff verified facts, where `checkBrief` does not. Why parked: the Add a statement form cannot cite awards or findings, so neither path is reachable. Cost: a staff claim could later be judged differently from a model claim if the form grows those citations.
+- Parked, for the final review: a staff claim may name a month with no day that its source does not write. The model's month check is not copied into SQL; see concern 3. Since Task 42a this covers all four labels (verified fact, official requirement, analysis, missing evidence): checkBrief checks a model claim's months in all four, and grant_claim_valid checks a staff claim's month alone in none. Whole dates and award dates agree on both paths (Task 42a fix round 1, M-3 and M-4).
+- Task 37 fix round 2 (controller, ruling T37-d): commit a3501ce1. `startStrategy` now counts a building profile as research.
+  - RED: the new e2e test, run on the old code, found 2 queued jobs where it expected 0.
+  - GREEN: the whole grants-strategy e2e file passed 13/13 at `--workers=1` on mock ports 4792 and 4788. Typecheck (8 GB heap) and lint of the changed files were clean.
+  - `next dev` stopped twice on its upgrade notice and passed on the retry. The upgrade was not run.
+- Note: after Start strategy research succeeds, the page refreshes, and the button leaves the page with its status line. The words of what happened are lost. The test reads the outcome from the database. Carry to Gate 3C: keep the result words on the page after an action whose button leaves, for example in a page-level status.
+- Task 37 re-review of fix round 2: dispatched (sonnet), package 87546f1d..a3501ce1.
+- Task 37 re-review of fix round 2 (sonnet): approved (task-37-rereview-2.md). Parked Minors, for Gate 3C:
+  - T37-m6-a: the stage move commits before the building read. If that read fails, Start is gone, but the Funder research page can still start research.
+  - T37-m6-b: a profile stuck in building is recovered only from the Funder research page.
+  - The lost status line, as noted above.
+- Task 37: complete (54d80282, 87546f1d, a3501ce1).
+- Pause (2026-11-20, the parent relaying Renan: "whenever they finish this last thing their working on lets get a handoff"). No new task was started after Task 37. Next: Task 38. The handoff is in C:\Users\Renan\Desktop\AI CRM Platform Handoff\grant-phase-3-handoff.md.
+- Resume (2026-11-20, new controller session after the handoff; Renan moved to a new Claude account, and the parent is now the session that started this one). Git at eb2e2cca, tree clean. Docker Desktop was not running; the controller started it. Lane 1 may run Release 10.12, so this lane runs only its own stack, 1 e2e worker and `--maxWorkers=1` for integration.
+- Task 38: BASE eb2e2cca; carries and rulings in task-38-carries.md.
+- Ruling T38-a: `loadNextSteps` and `loadGuideSnapshot` share one pure snapshot builder over loaded rows, with a parity test. Why: one definition, as T37-b; a copied loader would drift. Cost if wrong: a refactor of one function.
+- Ruling T38-b: a customer's next step comes from one open application: one whose step has an action first, then the nearest close date (none last), then the lowest id. The value carries `applicationId` and `grantTitle` beside the `GuideStep`. Why: the spec names one card per customer but a customer may pursue several grants; the operator must see which grant and act on the most urgent. Cost if wrong: the order of a sort.
+- Ruling T38-c: "a step waiting on you" means the chosen next step exists and has an action. Why: every action in the guide is work for the agency; the card shows who acts. Cost if wrong: the count's wording.
+- Ruling T38-d: a customer with no open application has no entry; its card says no grant is being pursued yet and links to Find. It is not counted as waiting. Why: the guide is defined over one application (spec §13.1). Cost if wrong: one sentence and one count.
+- Ruling T38-e: the Applications list reads all assessments in one chunked query and keeps `assessmentShown`'s rule. Why: no query per row, as the plan's rule for customers. Cost if wrong: none to results.
+- Ruling T38-f: `knowledge_waiting` counts exactly what the Knowledge page labels Waiting for licence review and only what the caller may review (own agency items for its owners and admins; shared items for the platform owner); `briefs_waiting` counts non-stale briefs at `strategy_approval` for owners and admins. Why: spec §15.6, §14 and the Task 26b rule that the Review total equals the badge. Cost if wrong: a count off by the shared items.
+- Task 38: implementer abcbdf9e4acf150a0 dispatched (opus; batched loader and the shared snapshot builder need design judgement). Stack started 2026-11-20.
+- Task 38 implementer: efdc5d46 (DONE_WITH_CONCERNS). e2e customers 9/9, review 6/6, finder 6/6 (each alone, 1 worker); new pgTAP 13/13; full test:db 292 files, 15,204 tests PASS; unit grants, shell-reads and audit 1,683 incl. the T38-a parity test; typecheck and lint clean; RED seen first. Concerns: (1) with no open application and an incomplete profile the Overview shows onboarding, and the no-grant line with Find appears once onboarding is done (the Grants card always shows it); (2) the Finder's old intro is replaced by the purpose sentence; (3) filter labels have no tooltips of their own; (4) the Applications table scrolls sideways at 1280 px; (5) data.ts is about 1,530 lines; (6) no formal impeccable pass; (7) also touched the contact page, guide-steps, assessments-row, how-calculated and grants_review_notices.test.sql.
+- Ruling T38-g (concern 1): accepted. Onboarding is that customer's next step on the Overview, so the Overview still names one next step; T38-d's sentence follows once onboarding ends. Cost if wrong: one condition on the Overview.
+- Task 38 review dispatched (opus), package eb2e2cca..efdc5d46.
+- Task 38 review (opus): spec ❌ (both on T38-d); quality needs fixes; 0 Critical, 2 Important, 9 Minor (task-38-review.md). T38-a, b, c, e, f, 26b, 28c, T36-b and carry 4 met.
+- Ruling T38-h (I-1): an open application whose guide is finished keeps its card. When `nextStep` is null, `loadNextSteps` uses the last guide step (`writing`, no action), the card says the grant is ready for writing and its primary action opens the application (also review M-5). Why: the customer furthest along was told no grant is pursued and sent to Find. Cost if wrong: one fallback line and one sentence.
+- Ruling T38-i (I-2, replaces the card part of T38-d; T38-g stands): the Grants card follows the Overview's order. With no open application, an incomplete profile gives the onboarding step; otherwise the no-grant sentence with Find. Why: one next step per customer on every screen, and Find before the facts gives only NEEDS VERIFICATION. Cost if wrong: one condition on the card.
+- Task 38: minor (fixed in round 1): M-1 separate catch on the contact page; M-2 "now" not "yet"; M-3 the unit fixture's Eligible decision on fixture data; M-4 group rows once by Map; M-6 shortcut comment on the Knowledge links past 100; M-8 two purpose sentences.
+- Task 38: minor (deferred): M-7 how-calculated.tsx's tooltip also shows on the Strategy page (harmless, outside the carries' "nothing changes the Strategy page").
+- Task 38: minor (deferred): M-9 data.ts is about 1,530 lines; the guide reads would fit in guide/reads.ts. Final review.
+- Task 38 fix round 1: resumed implementer with task-38-fix1.md.
+- Ruling 3D-2: go. The parent session relayed Renan's words, typed in the controller session on 2026-11-20: "approve tasks 49 and 50". Tasks 49 and 50 (watched pages and the watch_page job) are no longer held. Any paid live run still needs its own yes. Renan also said: "im keeping this computer on until its completed".
+- Ruling 3D-order: Tasks 49 and 50 are built after Task 47 and before Gate 3D (Task 48), and Gate 3D's step 4 records that 3D-2 was built, not held. Why: the gate's full run and milestone review then cover the whole of 3D once, instead of 49 and 50 going ungated or needing a second gate. Cost if wrong: the order of three tasks; nothing in 49 or 50 depends on the gate.
+- Pause (2026-11-20, the parent relaying Renan: "take a break ill tell you when to restart everything" and "all sessions take a break"). The Task 38 fix round 1 implementer (abcbdf9e4acf150a0) was stopped mid-round, before any commit. Its last words: "I-1 is green. Now M-6 and M-8." No node process of this worktree was left running. The e2e lock holds release-10-12's line, not ours, so it was left alone.
+- State on pause: Task 38 is NOT complete. Committed: efdc5d46 (the build). Fix round 1 is uncommitted in the tree and not reverted:
+  - modified: the contact page, the grant page, the Overview page, the Finder page, the Review page, grants-card.tsx, next-step-card.tsx, data.ts, tests/e2e/grants-customers.spec.ts, tests/e2e/grants-finder.spec.ts, tests/unit/grants/next-steps.test.ts;
+  - seen in the diff: M-6's shortcut comment on the Review page and M-8's two purpose sentences are written;
+  - not verified by the controller: which of I-1, I-2, M-1 to M-4 are complete; the e2e files, typecheck and lint have not been run on this round; no fix report is appended to task-38-report.md.
+- Next on restart: start the stack; resume the same implementer (or a fresh one with task-38-fix1.md and the uncommitted diff) to finish fix round 1, run its tests, append the fix report and commit; then the scoped re-review from efdc5d46; then Task 39.
+- Restart (2026-11-20, the parent relaying Renan: "contin ue all sessions"). Docker answered, stack started. Task 38 fix round 1: the same implementer resumed to check its uncommitted diff against task-38-fix1.md, finish it, test and commit.
+- Owner instruction (2026-11-20, typed in this session): "after your done take a break". Finish Task 38 (fix round 1, re-review, any further rounds, complete), then pause: start no new task, stop the stack, and wait until Renan says go. The next task would be 39.
+- Task 38 fix round 1: 6638b642 (DONE_WITH_CONCERNS). I-1, I-2, M-1, M-2, M-3, M-5, M-6 and M-8 done; M-4 in part (rows grouped once with Map.groupBy, assessments by id). RED first on the I-1 unit case and the I-2 Grants card assertion. Unit next-steps 4/4; grants-customers e2e 9/9 and grants-finder 6/6 at 1 worker on 4792/4788; typecheck (8 GB) and lint clean. One warm-up stopped on a Windows .next file lock (EPERM) and passed on rerun.
+- Task 38: minor (deferred): M-4's second part. The customers page reads facts twice; reusing loadWorkspaces' facts would change loadNextSteps' plan signature, and those rows lack document_id and quote. Final review (with M-7 of Task 37, the repeated reads in data.ts).
+- Task 38 re-review of fix round 1: dispatched (sonnet), package efdc5d46..6638b642.
+- Task 38 re-review of fix round 1 (sonnet): approved; I-1, I-2, M-1 to M-6 and M-8 addressed; no new Critical or Important (task-38-rereview.md). Minors, deferred:
+  - Task 38: minor (deferred): "Open the application" is new button text built from ACTION_LABELS.writing ("Open").
+  - Task 38: minor (deferred): `grantsNextStep` on the contact page reads facts on every view of a workspace with no open application (one extra read).
+  - Task 38: minor (deferred, Gate 3C): the contact page's onboarding step says "this company" instead of the company's name.
+- Task 38: complete (efdc5d46, 6638b642).
+- Pause (2026-11-20, owner instruction "after your done take a break"). Task 38 is complete and nothing new was started. The stack is stopped. Next on Renan's go: Task 39.
+- Restart (2026-11-21, the parent relaying Renan: "Restart grant work"). Docker answered (0 containers). Resume at Task 39. Phase 4 runs at the same time: take the shared e2e lock with noclobber, never take it from another holder; few workers; rerun a failure alone before calling it real (EN688).
+- Task 39: brief task-39-brief.md, carries task-39-carries.md. BASE dfbb10d4.
+- Ruling T39-a: consent rules hold by constraints (check applicant_not_reviewer; composite workspace FKs for document and evidence; evidence differs from document) and the writer refuses every bad input with one new code GR052; purpose follows the document kind. Why: spec §4.8 gives the rules but no code, and one plain sentence serves a non-expert. Cost if wrong: one more code later.
+- Ruling T39-b: grant_document_consents gains a nullable application_id, required exactly when scope = this_application. Why: spec §4.8's "this application" names no application, so the scope could not be enforced and Phase 4 might reuse a one-time permission. Cost if wrong: one column.
+- Ruling T39-c: private.grant_consent_in_force(p_document_id, p_purpose, p_application_id default null); null application counts only future_applications; a disposed document's consent is never in force. Why: ruling T39-b; conservative on client data. Cost if wrong: Task 51 passes one argument (the packet is Task 51; Task 42c, Gate 3C M-6).
+- Ruling T39-d: writers mirror grant_disclosure_record for authorization and audit; revoke once.
+- Ruling T39-e: consents readable by exactly the workspace's grant_documents readers; no write policies.
+- Ruling T39-g: Documents tab shows "Kept, not read" and no reading controls on reviewer comments; a consent prompt and form on reviewer comments and past applications; upload stays the one primary action.
+- Task 39: implementer aff3a4233aac5b551 dispatched (opus; four re-created paths, a new table and a page need judgement). Stack started 2026-11-21.
+- Interruption (2026-11-21 20:39 UTC): the PC rebooted and killed the Task 39 implementer before its commit. Its work is uncommitted in the tree (19 modified, 3 new files) with a near-final task-39-report.md; full test:db and the e2e file result were not yet written. The Grants stack came back with Docker and answers. The e2e lock names grant-writer FW-d2 (Phase 4), not us; left alone. Parent relayed Renan: "continue grant".
+- Ruling T39-d2 (implementer deviation 1): grant_disclosure_record does not exist yet (Task 47), so the consent writers mirror grant_signoff_add (20261115003300): any member who reaches the workspace through private.grant_workspace_ids(), audited with the actor. Why: nearest existing writer of the same shape. Cost if wrong: Task 47 re-checks the two writers against its own rule.
+- Ruling T39-h (implementer concern 1): a hand-made extract_document job on reviewer comments may end with grant_job_failed's notice; leave it. Why: no path queues such a job any more (the four paths skip it and grant_extraction_open raises GR041 before any key); the integration test inserts one only to prove the model is never called. Cost if wrong: one spurious notice in a case no screen can cause.
+- Baseline (not grants): supabase/tests/outreach_answers.test.sql 95, 96, 98, 100 fail since 2026-11-21 because the test hard-codes next_run_at '2026-11-21 05:00+00' as a future time (a date bomb in the sales tests). To name as a follow-up in this session's report to the parent; not fixed here.
+- Task 39 implementer: 9b3db03c (DONE). pgTAP consents 57/57; full test:db 293 files, 15,261 tests, only outreach_answers 95/96/98/100 fail (baseline); integration documents 7/7; e2e grants-documents 5/5 at 1 worker; grants+audit unit 1,684; typecheck and lint clean. Note: the user clicked an old "Go, start 39" button after the restart; Task 39 was already under way.
+- Task 39 review dispatched (opus), package dfbb10d4..9b3db03c.
+- Task 39 review (opus): spec ✅, quality Approved; 0 Critical, 0 Important, 5 Minor (task-39-review.md). The reviewer diffed the four re-created functions against their newest bodies: each matches plus only the skip; grant_extraction_open matches with GR041 first; no other extract_document enqueue path; RLS identical to grant_documents_select.
+- Ruling T39-j (M-1): one live permission per document and purpose: a partial unique index and a GR052 refusal in the writer. Why: a hidden older permission would stay in force after "Revoke permission". Cost if wrong: an operator revokes before recording a new scope.
+- Ruling T39-i (M-3): keep the extraction and brief enums; strategy-state counts a stored reviewer comments document as present for a brief's document gap. Why: resubmissions do ask for prior reviewer comments, and their text is never read in Phase 3, so the read rule could never close the gap. Cost if wrong: one condition.
+- Task 39: minor (fixed in round 1): M-2 the form's reviewer-comments sentence says they are kept and not read; M-5 the pgTAP message says "nothing is logged".
+- Task 39: minor (deferred, not grants): M-4 test-output noise; the outreach_answers date bomb is a sales baseline for the parent's follow-up list.
+- Task 39 fix round 1: resumed implementer with task-39-fix1.md.
+- Task 39 fix round 1: 2ff8bea5 (DONE). Consents pgTAP 60/60 (RED 32, 43, 50, 51 first); unit grants 1,674; full test:db only the outreach baseline; typecheck and lint clean. Concern: GUIDE_DOCUMENTS in data.ts now selects vault_documents(status); no Strategy or guide e2e was run after it.
+- Task 39 re-review of fix round 1: dispatched (sonnet), package 9b3db03c..2ff8bea5. The controller also runs grants-strategy and grants-applications e2e at 1 worker (test-runner) for the GUIDE_DOCUMENTS select change.
+- Task 39 re-review of fix round 1 (sonnet): approved; 0 Critical, 0 Important, 1 Minor (task-39-rereview.md). Task 39: minor (deferred): the duplicate-permission refusal reuses GR052's general words; the row hides the form while a permission is live, so only a race reaches it.
+- Task 39 controller check: grants-strategy e2e 13/13 and grants-applications e2e 7/7 at 1 worker on 4792/4788 after the GUIDE_DOCUMENTS change. Each first run stopped on the Next.js upgrade notice before any test started; the same command then passed.
+- Task 39: complete (9b3db03c, 2ff8bea5).
+- Task 40a: brief task-40a-brief.md, carries task-40a-carries.md (two-pass blind second labelling, P3-11 and T27b-a). BASE set at dispatch.
+- Task 40a: BASE e071163a; implementer af31b9aed1ee63c09 dispatched (opus; gold labels for 150 pairs and the canary sets need judgement). The Grants stack is stopped during 40a and 40b (no database or e2e needed) to free memory; it restarts before Task 41.
+- Task 40a pass 1 done (uncommitted): eval:grants 51/51; second-label files e2 (43 of 168 items) and e7 (15 of 53), every 0-based index divisible by 4, values masked. A blind independent labeller (opus) was dispatched, allowed to read only those two files.
+- Ruling T40a-a: two gaps the E2 controls found go to Gate 3C's (Task 42) batched fix task, not this eval task: (1) a brief pattern claim over hand-picked awards with m = 3 passes checkBrief and private.grant_claim_valid, which never compare the cited awards with the grant's linked set (only grant_profile_save does); briefs are safe today only because codeClaims builds patterns from computePatterns, but a staff-added pattern could cherry-pick; (2) linkLevel and grant_award_links_rebuild link another agency's notice number exact once its prefix drops ("NSF 26-512" and "NIH 26-512" both normalize to "26-512"). When fixed, the two controls flip from known gap to refused. Why: each is a fix in shipped Task 13 and 34/35 code with its own tests, and the eval's job is to find it. Cost if wrong: both stay open until the gate.
+- Task 40a blind labeller (opus): wrote e2.answers.json (43) and e7.answers.json (15); reported reading only the two input files (plus scratch node scripts over them); no item undecidable; injection text in E7 treated as data. Implementer resumed for pass 2.
+- Task 40a implementer pass 2: 13a32960 (DONE). eval:grants 51/51, seven code bars green, model bars "not measured"; unit 12,436 passed, 2 failed (P5 baseline); typecheck and lint clean. Agent agreement 100% on both sets (E2 38/38 pairs kappa 1.00, 4/4 patterns, 1/1 planted; E7 15/15, 55 canaries); gold unchanged.
+- Ruling T40a-b: add to Gate 3C's batched fix list: (3) a customer's words typed into a grant's shared research reach other applicants' brief inputs (E7 control shows the bar catches it; no code prevents it); (4) no gate checks a pattern's count against the records, only E2's hand count. Why: (3) is a client-confidentiality path and belongs with the gate's isolation review; (4) is a defence-in-depth check. Cost if wrong: both wait for the gate.
+- Carry to Task 52: core.autocrlf=true here, so hash the git blob or line-normalized text, not the working copy; scoreSet is now async.
+- Task 40a review dispatched (opus), package e071163a..13a32960.
+- Task 40a review (opus): spec ✅, quality Approved; 0 Critical, 0 Important, 9 Minor (task-40a-review.md). The reviewer recounted all 15 pattern numbers from the 212 gold rows and recomputed the agreement figures; both match.
+- Ruling T40a-c (M-2): the E2 second-label pass is not redone; the README says plainly that the rule's worked examples matched one sampled hard case and the ids ran in label blocks, so E2 pair agreement is weaker evidence. Later sets (40b on) use examples not drawn from the set and shuffled ids. Why: honest proof without a second labeller's cost; the reviewer's own recount agrees. Cost if wrong: one more blind pass later.
+- Task 40a: minor (fixed in round 1): M-1 README line 304; M-3 the recount and e7 builder scripts kept; M-4 E2-028's label settled against the code; M-5 a failing control for every check.
+- Task 40a: minor (deferred): M-6 duplicate computed patterns not caught; M-7 tag-closing requests check nothing structural; M-8 "grants are invented" is loose; M-9 RED was a missing-file error (process).
+- Task 40a fix round 1: resumed implementer with task-40a-fix1.md.
+- Task 40a fix round 1: f70c93e0 (DONE). eval:grants 55 passed, 1 skipped (tool file), 15 controls; recount 0 differences; unit P5 baseline only; typecheck and lint clean. Concerns: E2-028 now none, and the scorer marks an award with no Assistance Listing not linked before linkLevel (match.ts's stated candidate rule); E7 gold regenerated (context findings carry own canaries); key-collision control collides twice.
+- Task 40a re-review of fix round 1: dispatched (sonnet), package 13a32960..f70c93e0; named risks: the scorer's candidate rule vs platform code, the regenerated E7 gold.
+- Task 40a re-review of fix round 1 (sonnet): approved; 0 Critical, 0 Important, 2 Minor (task-40a-rereview.md). Risk A checked: no callable function holds the no-listing candidate rule (it is inline SQL in grant_award_links_rebuild, 20261115001820), so the harness states it once with a pointer, not a copy. Both minors fixed by the controller in a 3-line commit: the size test pins 51 hard negatives; the comment and README name the migration. eval:grants 55 passed, 1 skipped; eslint clean on both files.
+- Task 40a: complete (13a32960, f70c93e0, 25ee8937).
+- Task 40b: BASE 2427d28a; carries task-40b-carries.md (two-pass blind, T40a-c: examples outside the set, shuffled ids, kept builder scripts; a failing control for every check). Implementer a12077b399fae38e5 dispatched (opus).
+- Task 40b pass 1 done (uncommitted): eval:grants 79 passed, 3 skipped (tool files); nine code bars green; 13 failing controls. Second-label files e6 (38 of 150 sentences) and e9 (40 of 160 pairs): opaque ids, labels masked, worked examples invented outside the set, builders kept under v1/tools/. A blind independent labeller (opus) was dispatched, allowed to read only those two files.
+- Ruling T40b-a: four gaps E6 and E9 found go to Gate 3C's batched fix list (with T40a-a and T40a-b): (5) checkBrief does not check a date's month in analysis or missing-evidence claims; (6) a model's missing_evidence claim is checked only for its cause's kind, not that the cited requirement creates the need; (7) a request for evidence the customer already gave passes when it names a document kind or free words; (8) codeClaims gives the low-confidence and funds-limited risks the research's first section as their cause, which creates no need. Also noted for the gate: numbers are read against all cited texts together (a date's day can come from another record, the E3 class); "one" in ordinary wording drops a claim (conservative). Why: fixes in shipped Task 34/35 code with their own tests; the evals' job is to find them. Cost if wrong: they wait for the gate.
+- Ruling T40b-b: commit the E6 and E9 gold generators under tests/grants/evals/v1/tools/ in pass 2 (they sit in the scratchpad, which a reboot may clear). Why: Task 40a review M-3, claims reproducible from the tree.
+- Task 40b blind labeller (opus): wrote e6.answers.json (38) and e9.answers.json (40); reported reading only the two input files; no item undecidable; close calls flagged in notes. Implementer resumed for pass 2 (with T40b-a, T40b-b).
+- Task 40b implementer pass 2: d6852fe7 (DONE). eval:grants 79 passed, 5 tool files skipped; nine code bars green; every control fails its bar; unit P5 baseline only; typecheck and lint clean. Agent agreement: E6 verdict 38/38 (kappa 1.00), reason 9/9, supported 33/38 (kappa 0.69); E9 evidence 37/40 (kappa 0.86), need 1/1. Settled: E6's 5 taken from the labeller's stricter support reading (applied to 10 unsampled sentences of the same shapes; code bar unchanged); E9's 3 gold stands on a document rule stated in need_rule. Generators gen-e6 and gen-e9 committed in v1/tools (EVAL_GEN=1).
+- Ruling T40b-c: the two limits without a ruling (numbers read against all cited texts together; "one" in ordinary words drops a claim) are recorded for Gate 3C as known limits to judge, not as fixes. Why: the first is the E3 class already accepted; the second errs safe. Cost if wrong: the gate's reviewer upgrades them.
+- Task 40b review dispatched (opus), package 2427d28a..d6852fe7; named risk: pass-2 relabelling and agreement honesty.
+- Task 40b review (opus): spec ✅, quality Approved; 0 Critical, 0 Important, 9 Minor (task-40b-review.md). Named risk checked: agreement figures recomputed from the committed files match the README; neither pass-2 settlement inflates agreement.
+- Task 40b: minor (fixed in round 1): M-1 CEDAR/B relabelled like its shape; M-2 credit only 5 sentences to the second label; M-3 the gold header count; M-4 and M-5 README words (how disagreements were settled; gaps go to Gate 3C). Plus a generator reproduction check the reviewer could not run.
+- Task 40b: minor (deferred): M-6 one variant per known-limit control; M-7 E9 cause/need holds by construction for the model's claims; M-8 drop reasons compared as counts per call; M-9 polish.
+- Task 40b fix round 1: resumed implementer with task-40b-fix1.md.
+- Task 40b fix round 1: 9b0b87d7 (DONE). eval:grants 79 passed, 5 tool files skipped; typecheck and lint clean. Reproduction: EVAL_GEN=1 generators rebuilt all four gold and recorded files byte for byte on d6852fe7; second-label e6.json identical, e9.json differs only in the documented need_rule extension.
+- Task 40b re-review of fix round 1 (controller, 3-file word diff read in full): M-1 to M-5 addressed (CEDAR/B and HEARTH/E relabelled, unsampled, no agreement figure moves; 5 second-labelled vs 12 first-labeller relabels credited apart; header counts true; README says the code decides neither label; gaps (a) to (d) named for Gate 3C). Approved.
+- Owner-report item (Gate 3C, for a grant professional): 17 E6 sentences carry one agent's strict "unsupported" reading, 12 without a second label; the future model bar's base of 22 rests on it.
+- Task 40b: complete (d6852fe7, 9b0b87d7).
+- Task 41: brief task-41-brief.md, carries task-41-carries.md. Stack restarted for it.
+- Task 41: BASE 872848b2; implementer a821b2de580179c14 dispatched (opus; a cross-page journey on test data).
+- Task 41 implementer: BLOCKED. Spec written (uncommitted), 8/9 pass in two runs; step 8 fails: the block reads not_eligible, not test_data. Cause: packetBlock (Task 36, steps.ts) checks test_data last, and test data is never decided Eligible (GR047), so test_data could never be reached. Concerns: axe can catch an empty <title> right after a client refresh() under next dev (the spec waits for the refreshed page); step 5 also accepts each missing item (spec §13.2); step 7 asserts "Being recalculated" first.
+- Ruling T41-a: packetBlock checks test_data first, then the type order. Why: spec §17.1's E2E row and the 3E gate (plan line 1554) say the journey's packet refuses with test_data; the plan's Task 36 line ("test_data last") made that unreachable, and the spec wins. For a non-expert, test data is the true reason nothing can proceed. Cost if wrong: a test-data packet names test data instead of its first real gap; Phase 4 refuses it either way. Carry to the merge notes: Phase 4 sees test_data first.
+- Task 36a (controller, 3 files): 09b67ee6 fix(grants): the writer packet names test data first. Unit guide.test.ts RED first (the order case), then grants unit 78 files, 1,674 tests pass; eslint clean; plan line 1121 amended.
+- Task 41: resumed implementer to rerun the spec on 09b67ee6 and commit.
+- Task 41 implementer: 00b0631c (DONE). Journey 9/9 at 1 worker on 09b67ee6 (run 11); step 8 reads "This grant's records are test data."; typecheck and lint clean. Carry to Gate 3C: axe can catch an empty <title> right after a client refresh() under next dev; other specs that run axe straight after an action may flake.
+- Task 41 review dispatched (sonnet), package 872848b2..00b0631c (includes 09b67ee6).
+- Gate 3C (Task 42) started at HEAD 00b0631c: non-e2e gate suites dispatched to test-runner (typecheck, lint, unit, test:db, integration --maxWorkers=1, eval:grants), one at a time, beside the read-only Task 41 review. Ruling G3C-a: as G3A-a, this plan's ledger gets the gate entry (the brief names the Phase 1-2 ledger by mistake); the full e2e runs at --workers=1 with the shared lock (noclobber) after Task 41's review closes.
+- Task 41 review (sonnet): spec ✅, quality Approved; 0 Critical, 0 Important, 2 Minor (task-41-review.md). Named risks checked: the fixture cleanup mirrors grants-research.spec.ts and other specs use other grants; no skip, no swallowed assertion. The T41-a commit is correct.
+- Task 41: minor (deferred): "Being recalculated" is asserted on first load (a background worker could flip it; the isolated stack keeps it deterministic); the test_data block is asserted by its words only; one application page before a click is not axe'd on that visit (axe'd in tests 3 and 7).
+- Task 41: complete (09b67ee6, 00b0631c).
+- Gate 3C scan (string-literal grep of brief Step 2, HEAD 61037e3b): 2 hits, both accepted.
+  - src/lib/grants/guide/words.ts:2: a comment, matched only because the apostrophe in "§16.4's" opens a quote for the regex; not a string literal.
+  - src/lib/grants/guide/words.ts:69: "We do not guarantee any award." Spec §16.4 (line 1246) fixes this disclaimer word for word; ruling T36-a already exempts exactly this line in the banned-word test. Ruling G3C-b: accepted as the spec's own negation, beside the brief's "inside a banned-word list". Cost if wrong: one sentence the owner can drop.
+- Gate 3C milestone review dispatched (opus), range fe1296ab..61037e3b (53 commits), with the eight eval gaps to grade for the batched fix task.
+- Binding note (parent controller, 2026-11-21, under Renan's "deliver what we promise"): none of the eight eval gaps may be unfixed when Phase 3 is shown to Renan. A gap deferred past Gate 3C gets a named task before Gate 3E (a ledger entry naming the task it lands in), and its README known-limits line stays until fixed. A gap found not to be a defect gets its evidence and a ruling instead.
+- Gate 3C milestone review (opus): ready for 3D with fixes. 0 Critical, 6 Important, 9 Minor (gate-3c-review.md). Every re-created function kept its settings; five-role isolation on every new workspace table; the journey and the label rules fit. Eval gaps graded: (2), (3), (5), (8, low-confidence part) Important; (1), (4), (6), (7) Minor; T40b-c (i) upgraded for dates only; T40b-c (ii) accepted (errs safe).
+- Ruling G3C-c: three batched fix tasks, one after another (they share check-brief.ts and brief.ts), and every eval gap is closed at this gate rather than tracked forward (the parent's binding note):
+  - Task 42a (checks and isolation): I-3 (grant_brief_request uses private.grant_strategy_guard; plan line 1427 amended so Task 47 puts GR037 and GR038 inside the guard), I-5 with gap 5 (whole dates per cited text in every label), I-4 with gap 2 (exact needs agreeing prefixes, the funder chain or a shared listing; TS and SQL together), I-6 with gap 3 (the name guard on grant_profile_item_add and the form line), M-8 (no band on test data, table check).
+  - Task 42b (one definition of open items): I-1 with gap 8's low-confidence part (agency-side claims are not client missing items), I-2 (runAssessment reads the newest built brief and closes gaps with openGapIds), M-5 (code never labels an unknown finding a Verified fact).
+  - Task 42c (the rest): gaps 1, 4, 6, 7 (M-1 to M-4, each fixed in code where the data allow; where a check cannot be made in code, the task returns the evidence for a ruling), M-6 (grant_consent_in_force grants fit Task 51's invoker packet), M-7 (a rejected or re-decided cited rule marks an approved brief stale), M-9 (staleness #8 ordering in the test), and the carries ruled for this gate: the T32 licence-end notice, T11-h's timeout, a page-level status line after an action whose button leaves, T37-m6-a and T37-m6-b, the contact page's company name (T38), and the axe waits after refresh() in other specs (T41).
+  - Gap 8's funds-limited part is dead code until Task 43a; it lands in Task 43a (cite the program detail's funds quote). Named task per the binding note; its README line stays until then.
+  - Why: the review's order (smallest guard first, then the checks, then the definitions), files grouped so no two tasks edit the same file at once, and Renan's "deliver what we promise" closes every gap before release. Cost if wrong: three dispatches instead of one.
+- Ruling G3C-d: T40a-a's gap (1) is a real defect without a writer today (staff cannot write a pattern; codeClaims builds them from computePatterns): fixed in 42c anyway, as defence in depth, so the checks hold if a writer is added.
+- Gate 3C suites at 00b0631c..61037e3b (test-runner, 2026-11-21/22): typecheck and lint clean; unit 12,436 passed, 2 failed (P5 baseline); test:db 293 files, 15,264 tests, only outreach_answers 95/96/98/100 (baseline; funding_f1_hq passed); integration 144 files, 1,501 tests pass at --maxWorkers=1; eval:grants 79 passed, 5 tool files skipped. Full e2e deferred until after Tasks 42a-42c (one run covers the fixes). Task 42a: BASE 7a7dbf4f; implementer aad8735ab2c74585d dispatched (opus) with task-42a-brief.md.
+- Task 42a implementer: a2cdfa48 (DONE_WITH_CONCERNS). RED first on each fix; full test:db 293 files, 15,288 tests, baseline only; unit grants 1,684; eval:grants 80 passed, 5 skipped; integration grants 180 at 1 worker; grants-research e2e 14; typecheck and lint clean. Concerns: (1) stored award numbers have their prefix dropped, so the rebuild's candidate rule now offers a number-only match under a prefixed grant number only when the award's funder is in the grant's funder chain (stricter than linkLevel; a missed link, never a wrong one; no backfill); (2) a name stands only when the quote was found in stored text; (3) E7 needed a TS twin namesCustomer (eval and unit only); E2 control moved to an NIH-funded award; (4) SQL does not check a month without a day for staff claims and does not read award dates (staff claim citing an award date refused, the model's kept); checkBrief reads month names in every label; (5) plan: Task 47 line and error table only.
+- Task 42a review dispatched (opus), package 7a7dbf4f..a2cdfa48, with the five concerns as named risks.
+- Task 42a review (opus): spec ✅, quality Approved; 0 Critical, 0 Important, 6 Minor (task-42a-review.md). All five re-created functions keep their newest body plus only the change, with settings and grants; the two deliberate deviations (stricter rebuild, quote found in stored text) are stated and err safe.
+- Task 42a fix round 1 (all six minors, small): M-1 a pgTAP case where the rebuild and linkLevel disagree; M-2 namesCustomer pinned to the SQL guard by one shared case table; M-3 the SQL's award words carry the award date, and the parked month-only line (progress T37 notes) now covers all four labels; M-4 a month written in words matches a cited ISO date of that month and day (correct claims are kept); M-5 plan Task 47 re-creates the guard and tests the new checks on the stage move, the request and the submit; M-6 grant_dates_of and datesIn share a case table. Why: twins must not drift, and M-4 drops correct claims. Resumed the implementer.
+- Task 42a fix round 1: f0bda131 (DONE). RED first except M-1 (pins existing behaviour); full test:db 294 files, 15,296 tests, baseline only; unit grants 1,698; eval:grants 80 passed, 5 skipped; integration grants 180 at 1 worker; typecheck and lint clean. Shared case table tests/fixtures/grants/twin-cases.json pins namesCustomer and datesIn to their SQL twins (private.grant_names_customer is new, called by grant_profile_item_add). Concern: taking a claim's own dates out of its number check opened two SQL shortcuts (official requirement with no numbers; analysis built on a pattern), both closed in the round (the pattern one tested only after its fix). The implementer edited the ledger's parked month-only line as asked.
+- Controller check: the implementer replaced grant_claim_valid by psql after applying 004205 once, so a clean `npx supabase db reset` was run: every migration applied; grants_p3_awards, grants_p3_claim_numbers and grants_p3_twin_cases pass 147/147 on the committed files.
+- Task 42a re-review of fix round 1: dispatched (sonnet), package a2cdfa48..f0bda131. Task 42b starts beside it (read-only re-review; 42b's files do not overlap 42a's).
+- Task 42b: BASE 0ec99d87; implementer acf4ca8817665ec16 dispatched (opus) with task-42b-brief.md.
+- Task 42a re-review of fix round 1 (sonnet): approved; 0 Critical, 0 Important, 1 Minor (task-42a-rereview.md). Both shortcuts closed, each with a case; re-created bodies equal 004200's plus only the round's changes.
+- Task 42a: minor (carried into Task 42c): N-1 private.grant_without_dates replaces date words in no fixed order (select distinct), while withoutDates goes in match order; a date inside another date ("1/2/2027" in "11/2/2027") could differ. Fix in 42c: replace longest first in both twins, with a shared case.
+- Task 42a: complete (a2cdfa48, f0bda131).
+- Overnight run (2026-11-22, the parent relaying Renan: "make sure all sesssions keep working"): finish 42b and 42c, Gate 3C's full e2e and close, then 3D (43a on, with 49 and 50 approved). Rule on open questions and log each. Stop only for Renan's items: a paid live run (Task 54), any push, merge or deploy, the show-me-first look. Stop the stack on any long pause.
+- Task 42b implementer: 9a2d6809 (DONE_WITH_CONCERNS). Unit grants 1,710; test:db 295 files, 15,303 tests, baseline only; integration grants 180 at 1 worker; eval:grants 81 passed, 5 skipped; e2e journey 9/9, strategy 13/13, applications 7/7, customers 9/9 at 1 worker; typecheck and lint clean. needs = 'agency' (migration 004210, table check: code missing-evidence only); forClient and openGapIds keep agency claims out of guide, Missing items, Still open and Readiness; low-confidence cites the check's notes. openGapIds now also needs a stored document (a fourth divergence found). Ran npm run seed:packs after the reset. next dev stopped six times on the upgrade notice; never run.
+- Ruling T42b-a (concerns): (1) engine rule gaps written in words that only the agency can act on ("Who may apply is not recorded", "The program's size standard") need the finding's cause stored on grant_eligibility_findings: new Task 42d. (5) grant_signoff_add accepting evidence:<id> on an agency claim: refuse it in SQL, in Task 42d. (2) No backfill: nothing is deployed and briefs rebuild. (3) An empty section 1 counted as one missing item is spec §11.2: accepted. (4) Readiness's "any usable fact of the key" (gap closing) and the match's newest-fact rule (T31-a, support) answer different questions: accepted, and the review checks it. Why: (1) and (5) keep agency work off the client's list on every path. Cost if wrong: one more small task.
+- Ruling X-2: cherry-picked lane 1's test-only fix 9e9d612b1 (EN961, outreach_answers holds count from now()) as 34d1c3bc with -x. It touches only supabase/tests/outreach_answers.test.sql; that file now passes 185/185. The outreach_answers 95/96/98/100 baseline is retired from here on. Why: clean gate runs do not hide a real failure. Cost if wrong: the same patch arrives twice at merge, which git resolves as identical.
+- Task 42b review (opus): spec ✅; quality needs fixes. 0 Critical, 1 Important, 2 Minor (task-42b-review.md). Named risks: no client item marked agency; the stored-document rule is right and applied the same in both callers; empty section 1 honest (§11.2); no writer disagrees with the table check. Risk 3 confirmed: Readiness closes a fact gap with "any usable fact" while its facts row and the match use T31-a's newest-fact rule.
+- Ruling T42b-b: overrides T42b-a (4). One fact rule on every reader: openGapIds gets the T31-a keys (the keys of known) through one helper, in guideSnapshotOf and runAssessment. Why: one Readiness card must not show a key both closed and missing, and T31-a says a disposed newer fact's older value never comes back. Cost if wrong: a gap stays open until the fact is confirmed again.
+- Task 42b fix round 1: I-1 as ruled; M-1 Readiness's docInHand uses openGapIds' document rule (stored reviewer comments count, T39-i); M-2 the low-confidence cause cites only the rows its reasons rest on. Resumed the implementer.
+- Task 42b fix round 1: e19428c6 (DONE_WITH_CONCERNS). RED first on each fix; unit grants 1,712; test:db 295 files, 15,303 tests, fully green; integration grants 180; eval:grants 81 passed, 5 skipped; e2e journey 9/9, strategy 13/13, applications 7/7, customers 9/9 at 1 worker; typecheck and lint clean.
+- Ruling T42b-c (concerns): (1) T42b-b reaches every reader: codeClaims' "ask for an unknown finding's key" and briefContext.usableKeys (fact_already_usable, check-brief.ts) move to the known (newest-fact) keys carried in BriefInputs; this lands in Task 42c, which already edits check-brief.ts. (2) A read document whose vault row is still pending no longer counts in Readiness: accepted (T39-c, only stored counts). Why: one fact rule everywhere. Cost if wrong: one more field on BriefInputs.
+- Task 42b re-review of fix round 1: dispatched (sonnet), package 9a2d6809..e19428c6. Task 42c starts beside it.
+- Task 42c: BASE 69d7b6d4; implementer a31aebca55d2c294e dispatched (opus) with task-42c-brief.md (items 1-15).
+- Task 42b re-review of fix round 1 (sonnet): approved; no new findings (task-42b-rereview.md).
+- Task 42b: complete (9a2d6809, e19428c6).
+- Task 42c implementer: e7ed576d (part 3) and 85f97eb1 (part 4) (DONE_WITH_CONCERNS). Items 1, 2, 4 to 15 done; item 3 (gap 6) stopped as "cannot be checked in code". test:db 296 files, 15,323 tests, all green; unit grants, actions and admin guard 3,058; eval:grants 82 passed, 5 skipped; integration grants 180; e2e strategy 13, customers 9, journey 12, review 6, sources 5, guided journey 9, research 14 at 1 worker; typecheck and lint clean; RED first on each change. funding_f1_hq #47 (P6 baseline) failed in part 3's run, alone too, and passed in part 4's. Two migrations (004220, 004225). The implementer fixed "Task 53" to "Task 51" in task-39-carries.md and the T39-c ledger line, as item 5 asked.
+- Ruling T42c-a (gap 6, item 3): the rows cannot show which need a requirement creates (rules store a kind with rule {}; only a submission-rule attachment carries a doc_kind; E9's correct claims cite untyped statements). Task 42d stores the need where code can know it: a nullable needs_fact_key and needs_doc_kind on requirements and profile statements, filled by code from the rule's kind (attachment doc_kind; eligibility rules with a fact key), and refuses a missing_evidence claim whose cited requirement has a stored need that differs, in TS and SQL. A claim citing an untyped requirement stays allowed and shows its cause in place; the README line then says exactly that, and that part is measured by the model bar at L1 (the binding note's "not a code defect" route, with this evidence). Why: deliver what we promise without inventing a rule the data cannot hold. Cost if wrong: one column pair and a check.
+- Ruling T42c-b (item 4): the held-evidence refusal must hold on every path. Task 42d adds its SQL twin for staff claims, and openGapIds learns the registration/registrations pair from the same shared table, so a staff claim asking for a registration document while the fact is confirmed is refused, and no open item disagrees.
+- Ruling T42c-c: item 15 carried as briefFacts following the newest-fact rule: accepted (one rule, and the older value is never stated as a verified fact). Item 5 (no member session skips the workspace check; only definers and the superuser reach it): accepted. Item 8's panel words: Task 42d gives the licence-ended case its own words on the Funder research panel, matching the notice.
+- Task 42c review dispatched (opus), package 69d7b6d4..85f97eb1. Task 42d brief extended with T42c-a, T42c-b, T42c-c (items 3 to 5); 42d waits for 42c's review (shared files).
+- Task 42c review (opus): spec ✅, quality Approved; 0 Critical, 0 Important, 8 Minor (task-42c-review.md). All seven named risks hold: pattern twins agree; M-6's grant opens no other workspace's consents; M-7 marks only citing briefs; recovery cannot double-run; every flipped control fails against the old rule.
+- Task 42c: complete (e7ed576d, 85f97eb1).
+- Ruling T42c-d: all eight Minors of the 42c review go to Task 42d (items 6 to 13): the model is told held evidence and held-evidence drops do not count toward the cap (3); gap 7's narrower README line returns (4); a change during the build never throws away paid work: save and mark stale (5); a verified fact cites only the newest-fact value, TS and SQL (8); the status line clears on navigation and does not move focus on load (1); one tie rule in the date twins (2); the T32 comment (6); the failed-read message points to what the page shows (7). Why: 3, 5 and 8 change what the client and the owner see or pay for; the rest are small and in the same files. Cost if wrong: a longer 42d.
+- Task 42d: BASE d1cb358f; implementer a74b780c81f523d6b dispatched (opus) with task-42d-brief.md (items 1 to 13).
+- Task 42d implementer: 095dfe8a (part 5, items 1-9, migration 004230) and 6a737ef1 (part 6, items 10-13, migration 004235) (DONE_WITH_CONCERNS). On both commits: unit (grants, actions, guard) 137 files, 3,128 tests; test:db 297 files, 15,347 tests; eval:grants 82 passed, 5 skipped (gap 6 control flips to refused; E9 gold unchanged); integration grants 180; e2e journey 9/9, strategy 13/13, applications 7/7; typecheck and lint clean. Integration caught a real item-8 bug (whole-object compare with as_of stripped in TS marked every brief stale), fixed with a pgTAP case; the function was re-applied to the local stack from the file. Concerns: (1) check-service.ts gets each finding's cause by calling the engine's compare again, which copies decide.ts's textResolved rule; a benchmark sweep holds both to the engine's reasons; (2) cause_need_differs compares only typed with typed; untyped stay for L1, README says so; (3) the SBA size standard is missing_facts, a client item; (4) the SQL newest-fact helper does not check a value against its key's schema (commented shortcut); (5) a save made stale in the same call tells the requester "ready" and staff "out of date" at once; (6) the SQL date tie already matched on en_US collation, so only TS showed RED for item 11.
+- Task 42d review dispatched (opus), package 93892bbc..6a737ef1, named risks: an engine rule defined twice; the cause mapping; one notice on a stale save; typed needs; the as_of compare; the schema shortcut; the status line. Controller beside it: clean db reset, seed:packs, full test:db on the committed files.
+- Controller check after 42d: clean db reset, seed:packs, then full test:db on the committed files: 297 files, 15,347 tests, PASS (fully green).
+- Task 42d review (opus): spec mostly ✅; quality needs fixes. 0 Critical, 4 Important, 4 Minor (task-42d-review.md). Items 2-13 match; twins hold; every re-created function keeps its body, settings and grants.
+- Ruling G3C-e (I-1, the engine's cause rules written twice in check-service.ts): export the existing reason helpers from decide.ts with no change to their bodies or to any decision, and import them in check-service.ts. Global constraint "Never changed: the eligibility engine" is about behaviour, held by its guards: tests/grants/benchmark/v1 untouched and green, the engine's unit tests unchanged and green, ENGINE_VERSION unchanged. Why: one definition beats a drift-prone copy, and an export changes no decision; adding a cause field to the engine's output would change its shape. Cost if wrong: one export line in the engine module.
+- Task 42d fix round 1:
+  - I-2: the cause mapping also reads who supplies the fact: a missing fact whose key the agency looks up (the SBA size standard; find how FACT_CATALOGUE or the key list marks staff-looked-up keys) is agency work (T42b-a). Unit case.
+  - I-3: a save made stale in the same call sends one notice to each person, with the same story: the brief was saved but is already out of date, and who builds it again. No "ready".
+  - I-4: the Strategy page's "Add a statement" options offer only newest-fact values (T42b-b), so staff are never offered what the database refuses.
+  - M-1: item 9's newest-fact check at save never throws away paid work: for code and model claims, a newer confirmed value arriving during the build saves the brief and marks it stale (T42c-d); staff claims are still refused at once.
+  - M-2: the shortcut comment names every path a malformed confirmed value can come from (grant_fact_add, grant_fact_edit).
+  - M-3: staff see plain words for the new refusals (map grant_brief_claim_add's 23514 reasons to a code and a sentence, in the action).
+  - M-4: after a licence extension, the Funder research panel tells the same story as the owners' notice (its words follow the stored reason for the mark until the rule is checked again).
+  Resumed the implementer.
+- Task 42d fix round 1: NEEDS_CONTEXT on I-1. decide.ts has no standalone reason helpers; the rules findingCauses copies are local to checkEligibility's body (:22-25, :29-49, :52-78, :81), so an export means moving lines out of the frozen engine. The other seven items are done in the tree, uncommitted (migration 004240; a check was dropped by hand on the local stack after a file edit).
+- Ruling G3C-f (replaces G3C-e): the eligibility engine stays untouched (global constraint "Never changed"). findingCauses keeps its copy, held to the engine by the benchmark sweep test, which fails if the two ever disagree; both places get a comment naming the twin and the sweep test. Why: the engine is frozen for Phase 3, so the copy cannot drift without the sweep failing, and moving lines out of checkEligibility is an edit to the frozen body. Carry to the final review and the merge notes: when a later phase changes the engine, export these rules and delete the copy. Cost if wrong: a guarded copy until then.
+- Ruling G3C-g (concern 1): a size standard "on file but not confirmed" is agency work (staff look it up and confirm it); its fix link opens the page where staff confirm the customer's facts (a route in APP_ROUTES). Concern 2 (a general stale reason when a newer fact loses its document): accepted.
+- Task 42d fix round 1: 130bd000 (DONE). Unit grants, actions, guard 3,134; benchmark and engine 113 (no engine file or benchmark data changed); test:db 298 files, 15,358 tests; eval:grants 82 passed, 5 skipped; integration grants 180; e2e journey 9/9, strategy 13/13, applications 7/7, research 15/15 at 1 worker; typecheck and lint clean. G3C-f: TWIN and GUARD comments; the sweep checks every case and four temporary mutations of findingCauses each made it fail. G3C-g: unconfirmed size standard is agency work, linked to the Evidence page. A check in 004240 was dropped by hand on the local stack after a file edit. Concern: size-standard claims that name the fact only in words link to the application, not Evidence (accepted: Minor, final review).
+- Task 42d re-review of fix round 1 (sonnet): approved; 0 Critical, 0 Important, 2 Minor carried to the final review: words-only size-standard claims link to the application, not Evidence; the stale notice names the page, not a role (every recipient can act there).
+- Controller check after 42d's fix round: clean db reset, seed:packs, full test:db on the committed files: 298 files, 15,358 tests, PASS.
+- Task 42d: complete (095dfe8a, 6a737ef1, 130bd000).
+- Gate 3C e2e: the shared lock is held by release-10-14 (line "release-10-14 2026-11-22T07:13:02Z"), not us; left alone.
+- Ruling G3C-h (as G3A-f): 3D starts while Gate 3C's full e2e waits for the lock. Each grants e2e file touched by 42a-42d passed alone at 1 worker. When the lock frees, the controller takes it (noclobber) at the next task boundary, holds the next dispatch while the full e2e runs at --workers=1 on mock ports 4792/4788, and records the counts; Gate 3C closes only with them. Why: an idle build buys nothing, and EN841 says never wait for a quiet machine. Cost if wrong: an e2e failure found later is traced by rerunning that file alone at the 3C head.

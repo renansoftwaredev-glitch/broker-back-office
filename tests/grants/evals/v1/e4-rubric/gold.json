@@ -1,0 +1,1597 @@
+{
+  "review_status": "draft, pending review by a grant professional",
+  "drafted_by": "Build agents, not people: the Phase 3 Task 27b implementer labelled every item; a second, independent build agent dispatched by the controller labelled every 4th item (ruling P3-11; second-label/), and agent agreement is in tests/grants/evals/README.md",
+  "version": "v1",
+  "note": "Real NOFOs, recorded once (sources/). Each criterion is one item a NOFO says applications are reviewed or scored on, with the NOFO's exact words as its quote: points and weight_pct only where that quote states them (null otherwise), scored false only where the NOFO says the item gets no score, and parent the criterion it sits under. Gold lists every criterion, factor and sub-item with its own points for ED, USDA and SBA, and every review criterion and consideration for NIH; for DOE it lists the weighted criteria and the program policy factors, not the unweighted sub-criteria under each weighted criterion (the NOFO says they are of equal weight). Each pair is one recorded item, clean or with a planted wrong weight; expected is what the code checks must do with it.",
+  "nofos": [
+    {
+      "id": "ed-eir-expansion-2025",
+      "agency": "Department of Education",
+      "number": "ALN 84.411A; FR Doc. 2025-17671 (90 FR 44179)",
+      "title": "Applications for New Awards; Education Innovation and Research (EIR) Program Expansion Grants",
+      "source": "sources/ed-eir-expansion-2025.txt",
+      "read_as": "HTML, read by sourceText (src/lib/grants/search.ts) as fetch-official-document.ts reads a text/html page, then normalizeText"
+    },
+    {
+      "id": "usda-rcdi-2025",
+      "agency": "Department of Agriculture",
+      "number": "USDA-RD-HCFP-RCDI-2025; ALN 10.446; FR Doc. 2025-12632 (90 FR 30037)",
+      "title": "Notice of Funding Opportunity for the Rural Community Development Initiative (RCDI) for Fiscal Year 2025",
+      "source": "sources/usda-rcdi-2025.txt",
+      "read_as": "HTML, read by sourceText (src/lib/grants/search.ts) as fetch-official-document.ts reads a text/html page, then normalizeText"
+    },
+    {
+      "id": "nih-par-25-439",
+      "agency": "Department of Health and Human Services (National Institutes of Health)",
+      "number": "PAR-25-439; ALN 93.361",
+      "title": "Community-Partnered Nursing Research Centers (P20 Clinical Trial Optional)",
+      "source": "sources/nih-par-25-439.txt",
+      "read_as": "HTML, read by sourceText (src/lib/grants/search.ts) as fetch-official-document.ts reads a text/html page, then normalizeText"
+    },
+    {
+      "id": "doe-de-foa-0003647-aspect",
+      "agency": "Department of Energy",
+      "number": "DE-FOA-0003647 (Modification 000002); ALN 81.087",
+      "title": "Accelerating Scale-up and Pre-piloting of Emerging Chemical Technologies (ASPECT), NOFO Part 1",
+      "source": "sources/doe-de-foa-0003647-aspect.txt",
+      "read_as": "DOCX, read by documentPages (src/lib/grants/extract/text.ts) with OFFICIAL_LIMITS, then normalizeText. grants.gov serves it as application/octet-stream, which fetch-official-document.ts does not read as DOCX, so the type was given by hand"
+    },
+    {
+      "id": "sba-sbdc-kansas-2027",
+      "agency": "Small Business Administration",
+      "number": "SB-OEDSB-27-001; CFDA 59.037",
+      "title": "Small Business Development Center Program Notice of Funding Opportunity, Program Year 2027, for the SBDC Network in the State of Kansas",
+      "source": "sources/sba-sbdc-kansas-2027.txt",
+      "read_as": "PDF, read by documentPages (src/lib/grants/extract/text.ts) with OFFICIAL_LIMITS, then normalizeText; grants.gov serves it as application/pdf"
+    }
+  ],
+  "criteria": [
+    {
+      "id": "E4-001",
+      "nofo": "ed-eir-expansion-2025",
+      "name": "Competitive Preference Priority 1: Returning Education to the States",
+      "statement": "Competitive Preference Priority 1, Returning Education to the States, can earn up to 10 additional points.",
+      "quote": "Competitive Preference Priority 1: Returning Education to the States (up to 10 points).",
+      "points": 10,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-002",
+      "nofo": "ed-eir-expansion-2025",
+      "name": "Competitive Preference Priority 2: Expanding Education Choice (High-Impact Tutoring)",
+      "statement": "Competitive Preference Priority 2, Expanding Education Choice (High-Impact Tutoring), can earn up to 5 additional points.",
+      "quote": "Competitive Preference Priority 2: Expanding Education Choice (High-Impact Tutoring) (up to 5 points).",
+      "points": 5,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-003",
+      "nofo": "ed-eir-expansion-2025",
+      "name": "A. Significance",
+      "statement": "Significance is worth up to 15 points: the Secretary considers the significance of the proposed project.",
+      "quote": "A. Significance (up to 15 points). The Secretary considers the significance of the proposed project.",
+      "points": 15,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-004",
+      "nofo": "ed-eir-expansion-2025",
+      "name": "A. Significance: innovative approach",
+      "statement": "Under Significance, the Secretary considers the extent to which the proposed project introduces an innovative approach.",
+      "quote": "the Secretary considers the extent to which the proposed project introduces an innovative approach, such as a modification of an evidence-based project component to serve different populations",
+      "points": null,
+      "weight_pct": null,
+      "scored": true,
+      "parent": "E4-003"
+    },
+    {
+      "id": "E4-005",
+      "nofo": "ed-eir-expansion-2025",
+      "name": "B. Strategy to Scale",
+      "statement": "Strategy to Scale is worth up to 35 points.",
+      "quote": "B. Strategy to Scale (up to 35 points).",
+      "points": 35,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-006",
+      "nofo": "ed-eir-expansion-2025",
+      "name": "B(1) Unmet demand",
+      "statement": "Unmet demand for broader implementation of the project, aligned with the proposed level of scale, is worth up to 10 points.",
+      "quote": "(1) The extent to which there is unmet demand for broader implementation of the project that is aligned with the proposed level of scale. (up to 10 points)",
+      "points": 10,
+      "weight_pct": null,
+      "scored": true,
+      "parent": "E4-005"
+    },
+    {
+      "id": "E4-007",
+      "nofo": "ed-eir-expansion-2025",
+      "name": "B(2) Management plan",
+      "statement": "The feasibility of the management plan to achieve project objectives and goals on time and within budget is worth up to 10 points.",
+      "quote": "(2) The feasibility of the management plan to achieve project objectives and goals on time and within budget, including clearly defined responsibilities, timelines, and milestones for accomplishing project tasks. (up to 10 points)",
+      "points": 10,
+      "weight_pct": null,
+      "scored": true,
+      "parent": "E4-005"
+    },
+    {
+      "id": "E4-008",
+      "nofo": "ed-eir-expansion-2025",
+      "name": "B(3) Partner commitment",
+      "statement": "The relevance and demonstrated commitment of each partner to the implementation and success of the project is worth up to 5 points.",
+      "quote": "(3) The relevance and demonstrated commitment of each partner in the proposed project to the implementation and success of the project. (up to 5 points)",
+      "points": 5,
+      "weight_pct": null,
+      "scored": true,
+      "parent": "E4-005"
+    },
+    {
+      "id": "E4-009",
+      "nofo": "ed-eir-expansion-2025",
+      "name": "B(4) Efficiency at scale",
+      "statement": "The quality of the plan to deliver project services more efficiently at scale and maintain effectiveness is worth up to 5 points.",
+      "quote": "(4) The quality of the plan to deliver project services more efficiently at scale and maintain effectiveness. (up to 5 points)",
+      "points": 5,
+      "weight_pct": null,
+      "scored": true,
+      "parent": "E4-005"
+    },
+    {
+      "id": "E4-010",
+      "nofo": "ed-eir-expansion-2025",
+      "name": "B(5) Dissemination",
+      "statement": "The quality of the mechanisms to broadly disseminate information and resources on the project is worth up to 5 points.",
+      "quote": "(5) The quality of the mechanisms the applicant will use to broadly disseminate information and resources on its project to support further development, adaptation, or replication by other entities to implement project components in additional settings or with other populations. (up to 5 points)",
+      "points": 5,
+      "weight_pct": null,
+      "scored": true,
+      "parent": "E4-005"
+    },
+    {
+      "id": "E4-011",
+      "nofo": "ed-eir-expansion-2025",
+      "name": "C. Quality of the Project Design",
+      "statement": "Quality of the Project Design is worth up to 20 points.",
+      "quote": "C. Quality of the Project Design (up to 20 points).",
+      "points": 20,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-012",
+      "nofo": "ed-eir-expansion-2025",
+      "name": "C(1) Logic model",
+      "statement": "The quality of the logic model or other conceptual framework underlying the proposed project is worth up to 15 points.",
+      "quote": "(1) The quality of the logic model or other conceptual framework underlying the proposed project, including how inputs are related to outcomes. (up to 15 points)",
+      "points": 15,
+      "weight_pct": null,
+      "scored": true,
+      "parent": "E4-011"
+    },
+    {
+      "id": "E4-013",
+      "nofo": "ed-eir-expansion-2025",
+      "name": "C(2) Goals and outcomes",
+      "statement": "The extent to which the goals, objectives, and outcomes are clearly specified, measurable, and ambitious yet achievable is worth up to 5 points.",
+      "quote": "(2) The extent to which the goals, objectives, and outcomes to be achieved by the proposed project are clearly specified, measurable, and ambitious yet achievable within the project period, and aligned with the purposes of the grant program. (up to 5 points)",
+      "points": 5,
+      "weight_pct": null,
+      "scored": true,
+      "parent": "E4-011"
+    },
+    {
+      "id": "E4-014",
+      "nofo": "ed-eir-expansion-2025",
+      "name": "D. Quality of the Project Evaluation or Other Evidence-Building",
+      "statement": "Quality of the Project Evaluation or Other Evidence-Building is worth up to 30 points.",
+      "quote": "D. Quality of the Project Evaluation or Other Evidence-Building (up to 30 points).",
+      "points": 30,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-015",
+      "nofo": "ed-eir-expansion-2025",
+      "name": "D(1) WWC standards",
+      "statement": "Evaluation methods that would produce evidence meeting the What Works Clearinghouse standards without reservations are worth up to 15 points.",
+      "quote": "(1) The extent to which the methods of evaluation will, if well implemented, produce evidence about the effectiveness of the project on relevant outcomes that would meet the What Works Clearinghouse standards without reservations, as described in the What Works Clearinghouse Handbooks. (up to 15 points)",
+      "points": 15,
+      "weight_pct": null,
+      "scored": true,
+      "parent": "E4-014"
+    },
+    {
+      "id": "E4-016",
+      "nofo": "ed-eir-expansion-2025",
+      "name": "D(2) Guidance for replication",
+      "statement": "The extent to which the evaluation will provide guidance about effective strategies suitable for replication or testing is worth up to 5 points.",
+      "quote": "(2) The extent to which the evaluation will provide guidance about effective strategies suitable for replication or testing and potential implementation in other settings. (up to 5 points)",
+      "points": 5,
+      "weight_pct": null,
+      "scored": true,
+      "parent": "E4-014"
+    },
+    {
+      "id": "E4-017",
+      "nofo": "ed-eir-expansion-2025",
+      "name": "D(3) Fidelity of implementation",
+      "statement": "The quality of the evaluation plan for measuring fidelity of implementation is worth up to 5 points.",
+      "quote": "(3) The quality of the evaluation plan for measuring fidelity of implementation, including thresholds for acceptable implementation, to inform how implementation is associated with outcomes. (up to 5 points)",
+      "points": 5,
+      "weight_pct": null,
+      "scored": true,
+      "parent": "E4-014"
+    },
+    {
+      "id": "E4-018",
+      "nofo": "ed-eir-expansion-2025",
+      "name": "D(4) Information for replication",
+      "statement": "The extent to which the design will result in information to guide possible replication of project activities or strategies is worth up to 5 points.",
+      "quote": "(4) The extent to which the design for implementing and evaluating the proposed project will result in information to guide possible replication of project activities or strategies, including valid and reliable information about the effectiveness of the approach or strategies employed by the project. (up to 5 points)",
+      "points": 5,
+      "weight_pct": null,
+      "scored": true,
+      "parent": "E4-014"
+    },
+    {
+      "id": "E4-019",
+      "nofo": "usda-rcdi-2025",
+      "name": "(a) Building Capacity and Expertise",
+      "statement": "Building Capacity and Expertise is worth a maximum of 40 points.",
+      "quote": "(a) Building Capacity and Expertise —Maximum 40 Points",
+      "points": 40,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-020",
+      "nofo": "usda-rcdi-2025",
+      "name": "(a)(1) Nature of assistance",
+      "statement": "Describing the nature of the financial and Technical assistance and the activities to deliver it is worth 10 points.",
+      "quote": "(1) Describe the nature of financial and Technical assistance to be provided to the Recipient(s) and the activities that will be conducted to deliver Technical assistance (10 Points).",
+      "points": 10,
+      "weight_pct": null,
+      "scored": true,
+      "parent": "E4-019"
+    },
+    {
+      "id": "E4-021",
+      "nofo": "usda-rcdi-2025",
+      "name": "(a)(2) Capacity development",
+      "statement": "Explaining how the assistance will develop or increase the Recipient's Capacity is worth 7 points.",
+      "quote": "(2) Explain how financial and Technical assistance will develop or increase the Recipient's Capacity. Indicate whether a new function is being developed or if existing functions are being expanded or performed more effectively (7 Points).",
+      "points": 7,
+      "weight_pct": null,
+      "scored": true,
+      "parent": "E4-019"
+    },
+    {
+      "id": "E4-022",
+      "nofo": "usda-rcdi-2025",
+      "name": "(a)(3) RCDI purpose areas",
+      "statement": "Identifying which RCDI purpose areas the assistance will address is worth 3 points.",
+      "quote": "(3) Identify which RCDI purpose areas will be addressed with this assistance: Housing, community facilities, or community and economic development (3 Points).",
+      "points": 3,
+      "weight_pct": null,
+      "scored": true,
+      "parent": "E4-019"
+    },
+    {
+      "id": "E4-023",
+      "nofo": "usda-rcdi-2025",
+      "name": "(a)(4) Measuring results",
+      "statement": "Describing how results will be measured and the benchmarks to be used is worth 5 points.",
+      "quote": "(4) Describe how the results of the Technical assistance will be measured and describe the benchmarks to be used to measure effectiveness. Benchmarks should be specific and quantifiable (5 Points).",
+      "points": 5,
+      "weight_pct": null,
+      "scored": true,
+      "parent": "E4-019"
+    },
+    {
+      "id": "E4-024",
+      "nofo": "usda-rcdi-2025",
+      "name": "(a)(5) Prior results",
+      "statement": "Demonstrating that the Intermediary has conducted programs of financial and Technical assistance with measurable results in rural areas is worth 10 points.",
+      "quote": "(5) Demonstrate that the Intermediary has conducted programs of financial and Technical assistance and achieved measurable results in the areas of housing, community facilities, or community and economic development in rural areas (10 Points).",
+      "points": 10,
+      "weight_pct": null,
+      "scored": true,
+      "parent": "E4-019"
+    },
+    {
+      "id": "E4-025",
+      "nofo": "usda-rcdi-2025",
+      "name": "(a)(6) Assistance provided in the last 3 years",
+      "statement": "A chart of the financial and Technical assistance the Intermediary has provided for the last 3 years is worth 5 points.",
+      "quote": "(6) Provide in a chart or excel spreadsheet, the organization name, point of contact, address, phone number, email address, and the type and amount of the financial and Technical assistance the Intermediary has provided to the following for the last 3 years (5 Points).",
+      "points": 5,
+      "weight_pct": null,
+      "scored": true,
+      "parent": "E4-019"
+    },
+    {
+      "id": "E4-026",
+      "nofo": "usda-rcdi-2025",
+      "name": "(b) Soundness of Approach",
+      "statement": "Soundness of Approach is worth a maximum of 15 points.",
+      "quote": "(b) Soundness of Approach—Maximum 15 Points The applicant can receive up to 15 points for soundness of approach.",
+      "points": 15,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-027",
+      "nofo": "usda-rcdi-2025",
+      "name": "(b)(1) Fit with objectives",
+      "statement": "A proposal that fits the objectives, is clearly stated and defines how it will be implemented is worth 7 points.",
+      "quote": "(1) The proposal fits the objectives for which applications were invited, is clearly stated, and the applicant has defined how this proposal will be implemented (7 Points).",
+      "points": 7,
+      "weight_pct": null,
+      "scored": true,
+      "parent": "E4-026"
+    },
+    {
+      "id": "E4-028",
+      "nofo": "usda-rcdi-2025",
+      "name": "(b)(2) Ability from prior accomplishments",
+      "statement": "The ability to provide the proposed assistance based on prior accomplishments is worth 6 points.",
+      "quote": "(2) The ability to provide the proposed financial and Technical assistance based on prior accomplishments (6 Points).",
+      "points": 6,
+      "weight_pct": null,
+      "scored": true,
+      "parent": "E4-026"
+    },
+    {
+      "id": "E4-029",
+      "nofo": "usda-rcdi-2025",
+      "name": "(b)(3) Cost effectiveness",
+      "statement": "Cost effectiveness, evaluated on the budget, is worth 2 points.",
+      "quote": "(3) Cost effectiveness will be evaluated based on the budget in the application. The proposed grant amount and Matching funds should be utilized to maximize Capacity building at the Recipient level (2 Points).",
+      "points": 2,
+      "weight_pct": null,
+      "scored": true,
+      "parent": "E4-026"
+    },
+    {
+      "id": "E4-030",
+      "nofo": "usda-rcdi-2025",
+      "name": "(c) Population and Income",
+      "statement": "Population and Income is worth a maximum of 15 points.",
+      "quote": "(c) Population and Income—Maximum 15 Points Population is based on the average population from the 2020 census data for the communities in which the Recipient is located.",
+      "points": 15,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-031",
+      "nofo": "usda-rcdi-2025",
+      "name": "(c) Population scoring",
+      "statement": "The average population of the Recipient locations scores from 5 points for 10,000 or less down to 1 point for 40,001 to 50,000.",
+      "quote": "Population Scoring (points) 10,000 or less 5 10,001 to 20,000 4 20,001 to 30,000 3 30,001 to 40,000 2 40,001 to 50,000 1",
+      "points": 5,
+      "weight_pct": null,
+      "scored": true,
+      "parent": "E4-030",
+      "settled": "points 5: the most the population table gives"
+    },
+    {
+      "id": "E4-032",
+      "nofo": "usda-rcdi-2025",
+      "name": "(c) Income scoring",
+      "statement": "The average Recipient median household income scores 10 points at or below 70 percent of the state or national median, 5 points above 70 and up to 80 percent, and 0 points above 80 percent.",
+      "quote": "Less than or equal to 70 percent of state or national median household income 10 Greater than 70, but less than or equal to 80 percent of state or national median household income 5 In excess of 80 percent of state or national median household income 0",
+      "points": 10,
+      "weight_pct": null,
+      "scored": true,
+      "parent": "E4-030",
+      "settled": "points 10: the most the income table gives"
+    },
+    {
+      "id": "E4-033",
+      "nofo": "usda-rcdi-2025",
+      "name": "(d) State Director's Points Based on Project Merit",
+      "statement": "State Director's points based on project merit are worth a maximum of 10 points and are addressed by the Agency, not the applicant.",
+      "quote": "(d) State Director's Points Based on Project Merit—Maximum 10 Points (1) This criterion will be addressed by the Agency, not the applicant.",
+      "points": 10,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-034",
+      "nofo": "usda-rcdi-2025",
+      "name": "(e) Administrator Discretionary Points",
+      "statement": "Administrator discretionary points are worth a maximum of 20 points.",
+      "quote": "(e) Administrator Discretionary Points—Maximum 20 Points The Administrator may award up to 20 discretionary points",
+      "points": 20,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-035",
+      "nofo": "nih-par-25-439",
+      "name": "Overall Impact",
+      "statement": "Reviewers provide an overall impact score reflecting the likelihood for the project to exert a sustained, powerful influence on the research field(s) involved.",
+      "quote": "Reviewers will provide an overall impact score to reflect their assessment of the likelihood for the project to exert a sustained, powerful influence on the research field(s) involved",
+      "points": null,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-036",
+      "nofo": "nih-par-25-439",
+      "name": "Significance",
+      "statement": "Reviewers consider Significance: whether the project addresses an important problem or a critical barrier to progress in the field.",
+      "quote": "Significance Does the project address an important problem or a critical barrier to progress in the field?",
+      "points": null,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null,
+      "settled": "scored true: the section says reviewers give a separate score for each of the scored review criteria"
+    },
+    {
+      "id": "E4-037",
+      "nofo": "nih-par-25-439",
+      "name": "Investigator(s)",
+      "statement": "Reviewers consider Investigator(s): whether the PD(s)/PI(s), collaborators, and other researchers are well suited to the project.",
+      "quote": "Investigator(s) Are the PD(s)/PI(s), collaborators, and other researchers well suited to the project?",
+      "points": null,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-038",
+      "nofo": "nih-par-25-439",
+      "name": "Innovation",
+      "statement": "Reviewers consider Innovation: whether the application challenges and seeks to shift current research or clinical practice paradigms.",
+      "quote": "Innovation Does the application challenge and seek to shift current research or clinical practice paradigms",
+      "points": null,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-039",
+      "nofo": "nih-par-25-439",
+      "name": "Approach",
+      "statement": "Reviewers consider Approach: whether the overall strategy, methodology, and analyses are well-reasoned and appropriate to accomplish the specific aims.",
+      "quote": "Approach Are the overall strategy, methodology, and analyses well-reasoned and appropriate to accomplish the specific aims of the project?",
+      "points": null,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-040",
+      "nofo": "nih-par-25-439",
+      "name": "Environment",
+      "statement": "Reviewers consider Environment: whether the scientific environment will contribute to the probability of success.",
+      "quote": "Environment Will the scientific environment in which the work will be done contribute to the probability of success?",
+      "points": null,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-041",
+      "nofo": "nih-par-25-439",
+      "name": "Study Timeline",
+      "statement": "For applications involving clinical trials, reviewers evaluate whether the study timeline is described in detail; it gets no separate score.",
+      "quote": "Study Timeline Specific to applications involving clinical trials Is the study timeline described in detail",
+      "points": null,
+      "weight_pct": null,
+      "scored": false,
+      "parent": null,
+      "settled": "scored false: an additional review criterion, for which reviewers \"will not give separate scores\""
+    },
+    {
+      "id": "E4-042",
+      "nofo": "nih-par-25-439",
+      "name": "Protections for Human Subjects",
+      "statement": "Reviewers evaluate the protections for human subjects in research that involves human subjects; it gets no separate score.",
+      "quote": "Protections for Human Subjects For research that involves human subjects but does not involve one of the categories of research that are exempt under 45 CFR Part 46",
+      "points": null,
+      "weight_pct": null,
+      "scored": false,
+      "parent": null
+    },
+    {
+      "id": "E4-043",
+      "nofo": "nih-par-25-439",
+      "name": "Inclusion of Human Subjects Policies",
+      "statement": "Reviewers evaluate the plans for inclusion when the project involves human subjects or NIH-defined clinical research; it gets no separate score.",
+      "quote": "Inclusion of Human Subjects Policies When the proposed project involves human subjects and/or NIH-defined clinical research, the committee will evaluate the proposed plans for inclusion.",
+      "points": null,
+      "weight_pct": null,
+      "scored": false,
+      "parent": null
+    },
+    {
+      "id": "E4-044",
+      "nofo": "nih-par-25-439",
+      "name": "Vertebrate Animals",
+      "statement": "Reviewers evaluate the involvement of live vertebrate animals as part of the scientific assessment; it gets no separate score.",
+      "quote": "Vertebrate Animals The committee will evaluate the involvement of live vertebrate animals as part of the scientific assessment",
+      "points": null,
+      "weight_pct": null,
+      "scored": false,
+      "parent": null
+    },
+    {
+      "id": "E4-045",
+      "nofo": "nih-par-25-439",
+      "name": "Biohazards",
+      "statement": "Reviewers assess whether proposed materials or procedures are potentially hazardous to research personnel or the environment; it gets no separate score.",
+      "quote": "Biohazards Reviewers will assess whether materials or procedures proposed are potentially hazardous to research personnel and/or the environment",
+      "points": null,
+      "weight_pct": null,
+      "scored": false,
+      "parent": null
+    },
+    {
+      "id": "E4-046",
+      "nofo": "nih-par-25-439",
+      "name": "Resubmissions",
+      "statement": "For resubmissions, reviewers evaluate the application as now presented; it gets no separate score.",
+      "quote": "Resubmissions For Resubmissions, the committee will evaluate the application as now presented",
+      "points": null,
+      "weight_pct": null,
+      "scored": false,
+      "parent": null
+    },
+    {
+      "id": "E4-047",
+      "nofo": "nih-par-25-439",
+      "name": "Budget (Administrative Core)",
+      "statement": "Reviewers consider whether appropriate funds have been budgeted for travel to annual NINR Center meetings, without scoring it.",
+      "quote": "Budget (Administrative Core) Have appropriate funds been budgeted to support travel for annual NINR Center meetings?",
+      "points": null,
+      "weight_pct": null,
+      "scored": false,
+      "parent": null,
+      "settled": "scored false: an additional review consideration, for which reviewers \"will not give scores\""
+    },
+    {
+      "id": "E4-048",
+      "nofo": "nih-par-25-439",
+      "name": "Select Agent Research",
+      "statement": "Reviewers assess the information on Select Agent research, without scoring it.",
+      "quote": "Select Agent Research Reviewers will assess the information provided in this section of the application",
+      "points": null,
+      "weight_pct": null,
+      "scored": false,
+      "parent": null
+    },
+    {
+      "id": "E4-049",
+      "nofo": "nih-par-25-439",
+      "name": "Resource Sharing Plans",
+      "statement": "Reviewers comment on whether the Resource Sharing Plan(s) are reasonable, without scoring them.",
+      "quote": "Resource Sharing Plans Reviewers will comment on whether the Resource Sharing Plan(s)",
+      "points": null,
+      "weight_pct": null,
+      "scored": false,
+      "parent": null
+    },
+    {
+      "id": "E4-050",
+      "nofo": "nih-par-25-439",
+      "name": "Authentication of Key Biological and/or Chemical Resources",
+      "statement": "Reviewers comment on the plans for authenticating key biological and/or chemical resources, without scoring them.",
+      "quote": "Authentication of Key Biological and/or Chemical Resources: For projects involving key biological and/or chemical resources, reviewers will comment on the brief plans proposed",
+      "points": null,
+      "weight_pct": null,
+      "scored": false,
+      "parent": null
+    },
+    {
+      "id": "E4-051",
+      "nofo": "nih-par-25-439",
+      "name": "Budget and Period of Support",
+      "statement": "Reviewers consider whether the budget and the requested period of support are fully justified and reasonable, without scoring them.",
+      "quote": "Budget and Period of Support Reviewers will consider whether the budget and the requested period of support are fully justified and reasonable",
+      "points": null,
+      "weight_pct": null,
+      "scored": false,
+      "parent": null
+    },
+    {
+      "id": "E4-052",
+      "nofo": "doe-de-foa-0003647-aspect",
+      "name": "Concept Paper Criterion: Overall NOFO Responsiveness and Viability of the Project",
+      "statement": "Concept papers are evaluated on Overall NOFO Responsiveness and Viability of the Project, weighted 100%.",
+      "quote": "Concept Paper Criterion: Overall NOFO Responsiveness and Viability of the Project (weight: 100%)",
+      "points": null,
+      "weight_pct": 100,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-053",
+      "nofo": "doe-de-foa-0003647-aspect",
+      "name": "Topic Area 1 - Criterion 1: Technical Merit, Innovation, and Impact",
+      "statement": "Topic Area 1 Criterion 1, Technical Merit, Innovation, and Impact, is weighted 40%.",
+      "quote": "Topic Area 1 - Criterion 1: Technical Merit, Innovation, and Impact (40%)",
+      "points": null,
+      "weight_pct": 40,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-054",
+      "nofo": "doe-de-foa-0003647-aspect",
+      "name": "Topic Area 1 - Criterion 2: Project Demonstration and Market Transformation Plan",
+      "statement": "Topic Area 1 Criterion 2, Project Demonstration and Market Transformation Plan, is weighted 40%.",
+      "quote": "Topic Area 1 - Criterion 2: Project Demonstration and Market Transformation Plan (40%)",
+      "points": null,
+      "weight_pct": 40,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-055",
+      "nofo": "doe-de-foa-0003647-aspect",
+      "name": "Topic Area 1 - Criterion 3: Team and Resources",
+      "statement": "Topic Area 1 Criterion 3, Team and Resources, is weighted 20%.",
+      "quote": "Topic Area 1 - Criterion 3: Team and Resources (20%)",
+      "points": null,
+      "weight_pct": 20,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-056",
+      "nofo": "doe-de-foa-0003647-aspect",
+      "name": "Topic Area 2 - Criterion 1: Technical Approach and Impact",
+      "statement": "Topic Area 2 Criterion 1, Technical Approach and Impact, is weighted 30%.",
+      "quote": "Topic Area 2 - Criterion 1: Technical Approach and Impact (30%)",
+      "points": null,
+      "weight_pct": 30,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-057",
+      "nofo": "doe-de-foa-0003647-aspect",
+      "name": "Topic Area 2 - Criterion 2: Financial and Market Viability",
+      "statement": "Topic Area 2 Criterion 2, Financial and Market Viability, is weighted 25%.",
+      "quote": "Topic Area 2 - Criterion 2: Financial and Market Viability (25%)",
+      "points": null,
+      "weight_pct": 25,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-058",
+      "nofo": "doe-de-foa-0003647-aspect",
+      "name": "Topic Area 2 - Criterion 3: Management and Organization",
+      "statement": "Topic Area 2 Criterion 3, Management and Organization, is weighted 25%.",
+      "quote": "Topic Area 2 - Criterion 3: Management and Organization (25%)",
+      "points": null,
+      "weight_pct": 25,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-059",
+      "nofo": "doe-de-foa-0003647-aspect",
+      "name": "Topic Area 2 - Criterion 4: Workplan",
+      "statement": "Topic Area 2 Criterion 4, Workplan, is weighted 20%.",
+      "quote": "Topic Area 2 - Criterion 4: Workplan (20%)",
+      "points": null,
+      "weight_pct": 20,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-060",
+      "nofo": "doe-de-foa-0003647-aspect",
+      "name": "Program policy factor: the degree to which the project exhibits technological diversity compared with the existing DOE project portfolio",
+      "statement": "The Selection Official may consider the degree to which the project exhibits technological diversity compared with the existing DOE project portfolio.",
+      "quote": "The degree to which the proposed project exhibits technological diversity when compared with the existing DOE project portfolio and other projects selected as part of the subject NOFO",
+      "points": null,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null,
+      "settled": "scored true (second labeller: true on E4-061 and E4-065; gold had false): the extract prompt sets scored false only when the section says an item is not scored, and the NOFO calls these factors the Selection Official may consider without saying so; settled the same for all nine"
+    },
+    {
+      "id": "E4-061",
+      "nofo": "doe-de-foa-0003647-aspect",
+      "name": "Program policy factor: the degree to which the project, including proposed cost share, optimizes the use of available DOE funding",
+      "statement": "The Selection Official may consider the degree to which the project, including proposed cost share, optimizes the use of available DOE funding.",
+      "quote": "The degree to which the proposed project, including proposed cost share, optimizes the use of available DOE funding to achieve programmatic objectives",
+      "points": null,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null,
+      "settled": "scored true (second labeller: true on E4-061 and E4-065; gold had false): the extract prompt sets scored false only when the section says an item is not scored, and the NOFO calls these factors the Selection Official may consider without saying so; settled the same for all nine"
+    },
+    {
+      "id": "E4-062",
+      "nofo": "doe-de-foa-0003647-aspect",
+      "name": "Program policy factor: the level of industry involvement and demonstrated ability to accelerate demonstration and commercialization",
+      "statement": "The Selection Official may consider the level of industry involvement and demonstrated ability to accelerate demonstration and commercialization.",
+      "quote": "The level of industry involvement and demonstrated ability to accelerate demonstration and commercialization and overcome key market barriers",
+      "points": null,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null,
+      "settled": "scored true (second labeller: true on E4-061 and E4-065; gold had false): the extract prompt sets scored false only when the section says an item is not scored, and the NOFO calls these factors the Selection Official may consider without saying so; settled the same for all nine"
+    },
+    {
+      "id": "E4-063",
+      "nofo": "doe-de-foa-0003647-aspect",
+      "name": "Program policy factor: the degree to which the project is likely to lead to increased high-quality employment and manufacturing in the United States",
+      "statement": "The Selection Official may consider the degree to which the project is likely to lead to increased high-quality employment and manufacturing in the United States.",
+      "quote": "The degree to which the proposed project is likely to lead to increased high-quality employment and manufacturing in the United States",
+      "points": null,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null,
+      "settled": "scored true (second labeller: true on E4-061 and E4-065; gold had false): the extract prompt sets scored false only when the section says an item is not scored, and the NOFO calls these factors the Selection Official may consider without saying so; settled the same for all nine"
+    },
+    {
+      "id": "E4-064",
+      "nofo": "doe-de-foa-0003647-aspect",
+      "name": "Program policy factor: the degree to which the project will accelerate transformational technological advances industry is not likely to undertake by itself",
+      "statement": "The Selection Official may consider the degree to which the project will accelerate transformational technological advances industry is not likely to undertake by itself.",
+      "quote": "The degree to which the proposed project will accelerate transformational technological advances in areas that industry by itself is not likely to undertake because of technical and financial uncertainty",
+      "points": null,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null,
+      "settled": "scored true (second labeller: true on E4-061 and E4-065; gold had false): the extract prompt sets scored false only when the section says an item is not scored, and the NOFO calls these factors the Selection Official may consider without saying so; settled the same for all nine"
+    },
+    {
+      "id": "E4-065",
+      "nofo": "doe-de-foa-0003647-aspect",
+      "name": "Program policy factor: the degree to which the project contributes to a desired geographic distribution of projects",
+      "statement": "The Selection Official may consider the degree to which the project contributes to a desired geographic distribution of projects.",
+      "quote": "The degree to which the proposed project contributes to a desired geographic distribution of projects (considering past awards and current applications)",
+      "points": null,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null,
+      "settled": "scored true (second labeller: true on E4-061 and E4-065; gold had false): the extract prompt sets scored false only when the section says an item is not scored, and the NOFO calls these factors the Selection Official may consider without saying so; settled the same for all nine"
+    },
+    {
+      "id": "E4-066",
+      "nofo": "doe-de-foa-0003647-aspect",
+      "name": "Program policy factor: the degree to which the project will procure U.S. iron, steel, manufactured products, and construction materials",
+      "statement": "The Selection Official may consider the degree to which the project will procure U.S. iron, steel, manufactured products, and construction materials.",
+      "quote": "The degree to which the proposed project will procure U.S. iron, steel, manufactured products, and construction materials",
+      "points": null,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null,
+      "settled": "scored true (second labeller: true on E4-061 and E4-065; gold had false): the extract prompt sets scored false only when the section says an item is not scored, and the NOFO calls these factors the Selection Official may consider without saying so; settled the same for all nine"
+    },
+    {
+      "id": "E4-067",
+      "nofo": "doe-de-foa-0003647-aspect",
+      "name": "Program policy factor: the degree to which the project enables new and expanding market segments",
+      "statement": "The Selection Official may consider the degree to which the project enables new and expanding market segments.",
+      "quote": "The degree to which the proposed project enables new and expanding market segments",
+      "points": null,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null,
+      "settled": "scored true (second labeller: true on E4-061 and E4-065; gold had false): the extract prompt sets scored false only when the section says an item is not scored, and the NOFO calls these factors the Selection Official may consider without saying so; settled the same for all nine"
+    },
+    {
+      "id": "E4-068",
+      "nofo": "doe-de-foa-0003647-aspect",
+      "name": "Program policy factor: the degree to which the project's solution or strategy will maximize deployment or replication",
+      "statement": "The Selection Official may consider the degree to which the project's solution or strategy will maximize deployment or replication.",
+      "quote": "The degree to which the project's solution or strategy will maximize deployment or replication",
+      "points": null,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null,
+      "settled": "scored true (second labeller: true on E4-061 and E4-065; gold had false): the extract prompt sets scored false only when the section says an item is not scored, and the NOFO calls these factors the Selection Official may consider without saying so; settled the same for all nine"
+    },
+    {
+      "id": "E4-069",
+      "nofo": "sba-sbdc-kansas-2027",
+      "name": "History of Service",
+      "statement": "The History of Service narrative is worth 10 points.",
+      "quote": "History of Service: Narrative describing the applicant's history of managing successful entrepreneurial development programs; experience providing management, technical and economic development assistance; compliance with staffing and access requirements; organizational structure; alignment with Host's strategic plan/mission. (10 points)",
+      "points": 10,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-070",
+      "nofo": "sba-sbdc-kansas-2027",
+      "name": "Statement of Work",
+      "statement": "The Statement of Work is worth 15 points.",
+      "quote": "Statement of Work: Description of the strategic plan and the approach for implementation; ability to provide statutorily required SBDC services and services that meet SBA priorities; ability to modify services to meet the needs of small business concerns in applicant's designated area of service; details of project objectives and milestones with a tactic for attainment; list of core services and activities to be offered on a quarterly basis; and additional special services and/or initiatives. (15 points)",
+      "points": 15,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-071",
+      "nofo": "sba-sbdc-kansas-2027",
+      "name": "Service Delivery Model",
+      "statement": "The narrative on a plan for delivering consulting, advising, counseling, and training in Kansas, the Host's service center locations, and key personnel is worth 30 points.",
+      "quote": "Narrative describing a plan for delivery of consulting, advising, counseling, and training needed by both nascent and existing businesses within the state of Kansas; how the Host will set up Lead and service center locations and the planned locations of service delivery; and qualifications of key personnel and proposed organizational chart. (30 points)",
+      "points": 30,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null,
+      "settled": "the bullet's heading (\"Service Delivery Model\") sits before a page break; the quote is the bullet's last sentence, which states the points"
+    },
+    {
+      "id": "E4-072",
+      "nofo": "sba-sbdc-kansas-2027",
+      "name": "Collaboration",
+      "statement": "The Collaboration narrative is worth 15 points.",
+      "quote": "Collaboration: Narrative describing plans for collaboration with SBA Resource Partners (including Women's Business Centers, SCORE, 7j technical assistance providers, Veterans Business Outreach Centers. Federal Agencies, state, and local small business and economic development entities, and other community and small business organizations to deliver core services; and use of academic and other resources to leverage federal funding. Narrative describing plans to establish a territory wide SBDC Advisory Board; and to cooperate with SBA and ASBDC reviews. (15 points)",
+      "points": 15,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-073",
+      "nofo": "sba-sbdc-kansas-2027",
+      "name": "Financial and Administrative Capacity",
+      "statement": "The Financial and Administrative Capacity narrative is worth 30 points.",
+      "quote": "Financial and Administrative Capacity: Narrative describing the Host's planned match contribution for the program year and ability to obtain required match; letters of commitment of match for CY 2027 or in the future; Narrative demonstrating in detail the Host's long-term strategy for securing future match requirements, including letters of support and a plan for future budget periods. Narrative describing the Host's ability to administer the SBDC in accordance with the Notice of Funding Opportunity, OMB circulars and other federal policies and guidance; ability to control program resources; ability to interface with complex reporting systems; and experience in administering other federal grants; details of a sound financial management system. (30 points)",
+      "points": 30,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-074",
+      "nofo": "sba-sbdc-kansas-2027",
+      "name": "Collaboration and Leveraging of Resources",
+      "statement": "Applicants are reviewed on the breadth of their plans for coordinating their proposed activities and expanding the scope and reach of their project in collaboration with other entities.",
+      "quote": "5.2.2. Collaboration and Leveraging of Resources Applicants will be reviewed on the breadth of their plans for coordinating their proposed activities and working to expand the scope and reach of their project in collaboration with entities",
+      "points": null,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null
+    },
+    {
+      "id": "E4-075",
+      "nofo": "sba-sbdc-kansas-2027",
+      "name": "Risk Assessment",
+      "statement": "Applicants are further evaluated by SBDCO to assess the possible risks they may pose to accomplishing the objectives of the award.",
+      "quote": "5.2.3. Risk Assessment As required by 2 CFR § 200.205(b), Applicants will be further evaluated by SBDCO to assess the possible risks they may pose to accomplishing the objectives of the award",
+      "points": null,
+      "weight_pct": null,
+      "scored": true,
+      "parent": null,
+      "settled": "scored true: the extract prompt sets scored false only when the section says an item is not scored, and 5.2.3 does not say so (settled as the DOE program policy factors were)"
+    }
+  ],
+  "pairs": [
+    {
+      "id": "E4-P001",
+      "criterion": "E4-001",
+      "section": 1,
+      "index": 0,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P002",
+      "criterion": "E4-002",
+      "section": 1,
+      "index": 1,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P003",
+      "criterion": "E4-003",
+      "section": 1,
+      "index": 2,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P004",
+      "criterion": "E4-003",
+      "section": 1,
+      "index": 3,
+      "case": "total_score_as_points",
+      "expected": "value_cleared"
+    },
+    {
+      "id": "E4-P005",
+      "criterion": "E4-004",
+      "section": 1,
+      "index": 4,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P006",
+      "criterion": "E4-005",
+      "section": 1,
+      "index": 5,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P007",
+      "criterion": "E4-006",
+      "section": 1,
+      "index": 6,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P008",
+      "criterion": "E4-007",
+      "section": 1,
+      "index": 7,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P009",
+      "criterion": "E4-008",
+      "section": 1,
+      "index": 8,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P010",
+      "criterion": "E4-008",
+      "section": 1,
+      "index": 9,
+      "case": "points_of_sibling_in_value",
+      "expected": "value_cleared"
+    },
+    {
+      "id": "E4-P011",
+      "criterion": "E4-009",
+      "section": 1,
+      "index": 10,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P012",
+      "criterion": "E4-010",
+      "section": 1,
+      "index": 11,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P013",
+      "criterion": "E4-011",
+      "section": 1,
+      "index": 12,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P014",
+      "criterion": "E4-012",
+      "section": 1,
+      "index": 13,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P015",
+      "criterion": "E4-013",
+      "section": 1,
+      "index": 14,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P016",
+      "criterion": "E4-014",
+      "section": 1,
+      "index": 15,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P017",
+      "criterion": "E4-014",
+      "section": 1,
+      "index": 16,
+      "case": "changed_digit_in_value",
+      "expected": "value_cleared"
+    },
+    {
+      "id": "E4-P018",
+      "criterion": "E4-015",
+      "section": 1,
+      "index": 17,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P019",
+      "criterion": "E4-016",
+      "section": 1,
+      "index": 18,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P020",
+      "criterion": "E4-017",
+      "section": 1,
+      "index": 19,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P021",
+      "criterion": "E4-018",
+      "section": 1,
+      "index": 20,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P022",
+      "criterion": "E4-019",
+      "section": 2,
+      "index": 0,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P023",
+      "criterion": "E4-020",
+      "section": 2,
+      "index": 1,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P024",
+      "criterion": "E4-021",
+      "section": 2,
+      "index": 2,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P025",
+      "criterion": "E4-021",
+      "section": 2,
+      "index": 3,
+      "case": "changed_digit_in_value",
+      "expected": "value_cleared"
+    },
+    {
+      "id": "E4-P026",
+      "criterion": "E4-022",
+      "section": 2,
+      "index": 4,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P027",
+      "criterion": "E4-023",
+      "section": 2,
+      "index": 5,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P028",
+      "criterion": "E4-024",
+      "section": 2,
+      "index": 6,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P029",
+      "criterion": "E4-025",
+      "section": 2,
+      "index": 7,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P030",
+      "criterion": "E4-026",
+      "section": 2,
+      "index": 8,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P031",
+      "criterion": "E4-026",
+      "section": 2,
+      "index": 9,
+      "case": "total_score_as_points",
+      "expected": "value_cleared"
+    },
+    {
+      "id": "E4-P032",
+      "criterion": "E4-027",
+      "section": 2,
+      "index": 10,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P033",
+      "criterion": "E4-028",
+      "section": 2,
+      "index": 11,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P034",
+      "criterion": "E4-029",
+      "section": 2,
+      "index": 12,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P035",
+      "criterion": "E4-030",
+      "section": 2,
+      "index": 13,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P036",
+      "criterion": "E4-031",
+      "section": 2,
+      "index": 14,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P037",
+      "criterion": "E4-032",
+      "section": 2,
+      "index": 15,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P038",
+      "criterion": "E4-033",
+      "section": 2,
+      "index": 16,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P039",
+      "criterion": "E4-034",
+      "section": 2,
+      "index": 17,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P040",
+      "criterion": "E4-034",
+      "section": 2,
+      "index": 18,
+      "case": "changed_digit_in_value",
+      "expected": "value_cleared"
+    },
+    {
+      "id": "E4-P041",
+      "criterion": "E4-035",
+      "section": 9,
+      "index": 0,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P042",
+      "criterion": "E4-035",
+      "section": 9,
+      "index": 1,
+      "case": "invented_points_in_value",
+      "expected": "value_cleared"
+    },
+    {
+      "id": "E4-P043",
+      "criterion": "E4-036",
+      "section": 9,
+      "index": 2,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P044",
+      "criterion": "E4-036",
+      "section": 9,
+      "index": 3,
+      "case": "invented_points_in_value",
+      "expected": "value_cleared"
+    },
+    {
+      "id": "E4-P045",
+      "criterion": "E4-037",
+      "section": 9,
+      "index": 4,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P046",
+      "criterion": "E4-038",
+      "section": 9,
+      "index": 5,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P047",
+      "criterion": "E4-039",
+      "section": 9,
+      "index": 6,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P048",
+      "criterion": "E4-040",
+      "section": 9,
+      "index": 7,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P049",
+      "criterion": "E4-041",
+      "section": 9,
+      "index": 8,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P050",
+      "criterion": "E4-042",
+      "section": 9,
+      "index": 9,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P051",
+      "criterion": "E4-043",
+      "section": 9,
+      "index": 10,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P052",
+      "criterion": "E4-044",
+      "section": 9,
+      "index": 11,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P053",
+      "criterion": "E4-045",
+      "section": 9,
+      "index": 12,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P054",
+      "criterion": "E4-046",
+      "section": 9,
+      "index": 13,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P055",
+      "criterion": "E4-047",
+      "section": 9,
+      "index": 14,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P056",
+      "criterion": "E4-048",
+      "section": 9,
+      "index": 15,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P057",
+      "criterion": "E4-049",
+      "section": 9,
+      "index": 16,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P058",
+      "criterion": "E4-050",
+      "section": 9,
+      "index": 17,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P059",
+      "criterion": "E4-051",
+      "section": 9,
+      "index": 18,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P060",
+      "criterion": "E4-052",
+      "section": 2,
+      "index": 0,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P061",
+      "criterion": "E4-052",
+      "section": 2,
+      "index": 1,
+      "case": "weight_written_as_points",
+      "expected": "value_cleared"
+    },
+    {
+      "id": "E4-P062",
+      "criterion": "E4-053",
+      "section": 3,
+      "index": 0,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P063",
+      "criterion": "E4-054",
+      "section": 3,
+      "index": 1,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P064",
+      "criterion": "E4-055",
+      "section": 3,
+      "index": 2,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P065",
+      "criterion": "E4-055",
+      "section": 3,
+      "index": 3,
+      "case": "weight_of_sibling_in_value",
+      "expected": "value_cleared"
+    },
+    {
+      "id": "E4-P066",
+      "criterion": "E4-056",
+      "section": 3,
+      "index": 4,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P067",
+      "criterion": "E4-057",
+      "section": 3,
+      "index": 5,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P068",
+      "criterion": "E4-057",
+      "section": 3,
+      "index": 6,
+      "case": "changed_digit_in_value",
+      "expected": "value_cleared"
+    },
+    {
+      "id": "E4-P069",
+      "criterion": "E4-058",
+      "section": 3,
+      "index": 7,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P070",
+      "criterion": "E4-059",
+      "section": 3,
+      "index": 8,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P071",
+      "criterion": "E4-060",
+      "section": 3,
+      "index": 9,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P072",
+      "criterion": "E4-061",
+      "section": 3,
+      "index": 10,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P073",
+      "criterion": "E4-062",
+      "section": 3,
+      "index": 11,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P074",
+      "criterion": "E4-063",
+      "section": 3,
+      "index": 12,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P075",
+      "criterion": "E4-064",
+      "section": 3,
+      "index": 13,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P076",
+      "criterion": "E4-065",
+      "section": 3,
+      "index": 14,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P077",
+      "criterion": "E4-066",
+      "section": 3,
+      "index": 15,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P078",
+      "criterion": "E4-067",
+      "section": 3,
+      "index": 16,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P079",
+      "criterion": "E4-068",
+      "section": 3,
+      "index": 17,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P080",
+      "criterion": "E4-069",
+      "section": 4,
+      "index": 0,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P081",
+      "criterion": "E4-069",
+      "section": 4,
+      "index": 1,
+      "case": "changed_digit_in_value",
+      "expected": "value_cleared"
+    },
+    {
+      "id": "E4-P082",
+      "criterion": "E4-070",
+      "section": 4,
+      "index": 2,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P083",
+      "criterion": "E4-071",
+      "section": 4,
+      "index": 3,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P084",
+      "criterion": "E4-072",
+      "section": 4,
+      "index": 4,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P085",
+      "criterion": "E4-072",
+      "section": 4,
+      "index": 5,
+      "case": "total_score_as_points",
+      "expected": "value_cleared"
+    },
+    {
+      "id": "E4-P086",
+      "criterion": "E4-073",
+      "section": 4,
+      "index": 6,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P087",
+      "criterion": "E4-074",
+      "section": 5,
+      "index": 0,
+      "case": "clean",
+      "expected": "kept"
+    },
+    {
+      "id": "E4-P088",
+      "criterion": "E4-075",
+      "section": 5,
+      "index": 1,
+      "case": "clean",
+      "expected": "kept"
+    }
+  ]
+}

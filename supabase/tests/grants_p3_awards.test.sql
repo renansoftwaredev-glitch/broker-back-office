@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(115);
+select plan(123);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -99,6 +99,19 @@ select is(private.grant_award_link_level(null, '{}', pg_temp.f('us:nsf'), null, 
 select is(private.grant_award_link_level('24-580', '{47.084}', pg_temp.f('us:nsf'), '25-001', '{47.041}', pg_temp.d('us:nsf')), null,
   'case 13: other numbers and no shared listing is not linked');
 select is(private.grant_award_link_level('pa-24-245', '{}', null, ' PA-24-245 ', '{}', '{}'), 'exact', 'case 14: case and spaces do not matter');
+-- Task 42a (Gate 3C I-4, eval gap 2): equal numbers are exact only when the dropped prefixes agree (when both have one), the award's funder is
+-- in the grant's chain, or a listing is shared (as linkLevel; tests/unit/grants/award-match.test.ts)
+select is(private.grant_award_link_level('NIH 26-512', '{93.855}', pg_temp.f('us:hhs-nih'), 'NSF 26-512', '{47.084}', pg_temp.d('us:nsf')), null,
+  'another agency''s notice number is not exact once its prefix drops');
+select is(array[private.grant_award_link_level('NSF 26-512', '{}', null, 'NSF 26-512', '{47.084}', pg_temp.d('us:nsf')),
+                private.grant_award_link_level('NIH 26-512', '{}', pg_temp.f('us:nsf'), 'NSF 26-512', '{47.084}', pg_temp.d('us:nsf')),
+                private.grant_award_link_level('NIH 26-512', '{47.084}', pg_temp.f('us:hhs-nih'), 'NSF 26-512', '{47.084}', pg_temp.d('us:nsf'))],
+  array['exact', 'exact', 'exact'], 'the same digits stay exact on agreeing prefixes, the funder chain or a shared listing');
+select is(array[private.grant_opportunity_number_prefix('NSF 24-580'), private.grant_opportunity_number_prefix('HHS NIH 24-580'),
+                private.grant_opportunity_number_prefix(' nsf  24 - 580'), private.grant_opportunity_number_prefix('24-580'),
+                private.grant_opportunity_number_prefix('pa-24-245'), private.grant_opportunity_number_prefix('NSF'),
+                private.grant_opportunity_number_prefix(null), private.grant_opportunity_number_prefix('NSF' || chr(160) || '1')],
+  array['NSF', 'HHS', 'NSF', null, null, null, null, 'NSF'], 'the prefix the normalizer drops, as opportunityNumberPrefix gives it');
 
 -- ---------------------------------------------------------------- table rules
 
@@ -364,7 +377,33 @@ select is((select array_agg(o.source_id || ' ' || a.source_id || ' ' || l.match_
   'a second pass leaves links only to the awards it read again (the exact and program links to ASST_NON_1 are gone)');
 set local role service_role;
 select is(public.grant_award_links_rebuild(pg_temp.g('p3a-private')), 0, 'a rebuild applies the same rule: the private grant''s exact link stays gone');
+-- Task 42a (I-4): a stored award number is normalized, so its prefix is unknown. NIH's ASST_NON_2 (read in 93.855's pass) now carries
+-- NIH 24-580: by its number alone it is offered only to a grant whose number drops no prefix, or whose funder chain holds its funder.
+select public.grant_award_upsert('{"source_id": "ASST_NON_2", "detail": true, "opportunity_number": "NIH 24-580"}'::jsonb);
+select is(public.grant_award_links_rebuild(pg_temp.g('p3a-1')), 1, 'NSF 24-580 is rebuilt');
 reset role;
+select is((select count(*)::int from grant_award_links where award_id = pg_temp.w('ASST_NON_2') and opportunity_id in (pg_temp.g('p3a-1'), pg_temp.g('p3a-private'))), 0,
+  'another agency''s award is never linked exact by the digits its prefix left');
+update grant_opportunities set opportunity_number = '24-580' where source_id = 'p3a-private';
+set local role service_role;
+select public.grant_award_links_rebuild(pg_temp.g('p3a-private'));
+reset role;
+select is((select match_level from grant_award_links where award_id = pg_temp.w('ASST_NON_2') and opportunity_id = pg_temp.g('p3a-private')), 'exact',
+  'a grant number with no prefix still links it exact by the number (the accepted limit: no prefix to compare)');
+-- Task 42a fix round 1 (task-42a-review.md M-1): where the rebuild and linkLevel differ. ASST_NON_6, read in 93.855's pass, writes 24-580 and has
+-- no funder (its agency maps to none) and no listing of NSF 24-580's. linkLevel, given the numbers as written, calls it exact: the award's
+-- number has no prefix to disagree. The database cannot know which prefix the stored number lost, so the rebuild, holding a number-only
+-- match on a prefixed grant number to the funder chain, links nothing: the stricter twin, a missed link and never a wrong one.
+set local role service_role;
+select public.grant_award_upsert('{"source_id": "ASST_NON_6", "award_number": "6", "awarding_agency": "An Agency No Code Maps", "assistance_listings": ["93.855"],
+  "official_url": "https://www.usaspending.gov/award/6", "data_origin": "live", "retrieved_from": "https://api.usaspending.gov"}'::jsonb);
+select public.grant_award_upsert('{"source_id": "ASST_NON_6", "detail": true, "opportunity_number": "24-580"}'::jsonb);
+select public.grant_award_links_rebuild(pg_temp.g('p3a-1'));
+reset role;
+select is(private.grant_award_link_level('24-580', '{93.855}', null, 'NSF 24-580', '{47.084}', pg_temp.d('us:nsf')), 'exact',
+  'linkLevel''s twin calls the pair exact on the numbers as written');
+select is((select count(*)::int from grant_award_links where award_id = pg_temp.w('ASST_NON_6') and opportunity_id = pg_temp.g('p3a-1')), 0,
+  'the rebuild offers it no link: by number alone on a prefixed grant number, only with its funder in the grant''s chain');
 
 -- ---------------------------------------------------------------- Gate 3A M-4: each writer checks its own source's approval (GR029)
 

@@ -1,0 +1,832 @@
+{
+  "recorded": "hand-written 2026-11-19 to extractAnswerSchema, supportAnswerSchema and inferAnswerSchema (src/lib/grants/research/claims.ts), not recorded from a real model call: no eval calls the real model or a paid API. The statements are hand-written; the builds_on ids (as analysisRefs numbers the inputs) and the support indices were filled in by a one-off script. The support answers say yes to every gating item kept by the quote checks.",
+  "answers": {
+    "P1": {
+      "extract": {
+        "items": [
+          {
+            "part": "program_purpose",
+            "text": "The program funds repairs and upgrades to public drinking water systems in small communities.",
+            "quote": "This program funds repairs and upgrades to public drinking water systems in small communities.",
+            "value_json": null
+          },
+          {
+            "part": "mission",
+            "text": "The program's goal is safe drinking water for communities of fewer than 10,000 residents.",
+            "quote": "The program's goal is safe drinking water for communities of fewer than 10,000 residents.",
+            "value_json": null
+          },
+          {
+            "part": "budget_rule",
+            "text": "Awards range from $250,000 to $2,000,000.",
+            "quote": "Awards range from $250,000 to $2,000,000.",
+            "value_json": null
+          },
+          {
+            "part": "budget_rule",
+            "text": "The period of performance is up to 48 months.",
+            "quote": "The period of performance is up to 48 months.",
+            "value_json": null
+          },
+          {
+            "part": "eligibility",
+            "text": "Counties, cities, towns and federally recognized tribes may apply.",
+            "quote": "Counties, cities, towns and federally recognized tribes may apply.",
+            "value_json": null
+          },
+          {
+            "part": "budget_rule",
+            "text": "Cost share must be at least 20 percent of total project costs.",
+            "quote": "Applicants must provide cost share of at least 20 percent of total project costs.",
+            "value_json": null
+          },
+          {
+            "part": "submission_rule",
+            "text": "The project narrative may not exceed 25 pages.",
+            "quote": "The project narrative may not exceed 25 pages.",
+            "value_json": null
+          },
+          {
+            "part": "criterion",
+            "text": "Applications are scored out of 100 points across Public Health Need, Technical Approach and Community Capacity.",
+            "quote": "Applications are scored out of 100 points: Public Health Need (40 points), Technical Approach (35 points) and Community Capacity (25 points).",
+            "value_json": null
+          },
+          {
+            "part": "criterion",
+            "text": "Public Health Need is worth 45 points.",
+            "quote": "Applications are scored out of 100 points: Public Health Need (40 points)",
+            "value_json": null
+          },
+          {
+            "part": "reviewer_guidance",
+            "text": "Reviewers favor systems that have had a recent violation of drinking water standards.",
+            "quote": "Reviewers are asked to give extra attention to systems with a recent violation of drinking water standards.",
+            "value_json": null
+          }
+        ]
+      },
+      "support": {
+        "answers": [
+          {
+            "index": 2,
+            "answer": "yes"
+          },
+          {
+            "index": 3,
+            "answer": "yes"
+          },
+          {
+            "index": 4,
+            "answer": "yes"
+          },
+          {
+            "index": 5,
+            "answer": "yes"
+          },
+          {
+            "index": 6,
+            "answer": "yes"
+          },
+          {
+            "index": 7,
+            "answer": "yes"
+          }
+        ]
+      },
+      "infer": {
+        "items": [
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "eligibility",
+            "text": "A city or county water utility can apply directly, but a private water company would need a public partner to lead the application.",
+            "builds_on": [
+              1
+            ],
+            "confidence": "medium"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "budget_rule",
+            "text": "The applicant must plan its budget so that cost share is at least 20 percent of total project costs, on top of an award of up to $2,000,000.",
+            "builds_on": [
+              3,
+              5
+            ],
+            "confidence": "high"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "criterion",
+            "text": "The narrative should make the public health case in detail, since public health need is a scored criterion.",
+            "builds_on": [
+              2
+            ],
+            "confidence": "medium"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "historical_award",
+            "text": "Public bodies appear among the recipients in the award records, which fits a county or city applicant.",
+            "builds_on": [
+              12
+            ],
+            "confidence": "medium"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "budget_rule",
+            "text": "A request near the middle of the recorded award amounts would sit within the published award range.",
+            "builds_on": [
+              11,
+              5
+            ],
+            "confidence": "low"
+          },
+          {
+            "claim_type": "missing_evidence",
+            "part": "submission_rule",
+            "text": "The documents read do not say whether letters of support count toward the 25-page narrative limit.",
+            "builds_on": [
+              6
+            ],
+            "confidence": "high"
+          },
+          {
+            "claim_type": "missing_evidence",
+            "part": "budget_rule",
+            "text": "The documents read do not say whether in-kind contributions count toward the 20 percent cost share.",
+            "builds_on": [
+              3
+            ],
+            "confidence": "high"
+          },
+          {
+            "claim_type": "missing_evidence",
+            "part": "eligibility",
+            "text": "The documents read do not say whether a regional water authority counts as an eligible applicant.",
+            "builds_on": [
+              1
+            ],
+            "confidence": "medium"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "historical_award",
+            "text": "Most recipients in the award records were public bodies.",
+            "builds_on": [
+              12
+            ],
+            "confidence": "medium"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "budget_rule",
+            "text": "An applicant should budget 15 percent of the award for engineering.",
+            "builds_on": [
+              5
+            ],
+            "confidence": "low"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "priority",
+            "text": "The funder prefers projects in New Mexico.",
+            "builds_on": [
+              10
+            ],
+            "confidence": "low"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "reviewer_guidance",
+            "text": "A county with a recent violation is likely to win an award.",
+            "builds_on": [
+              7
+            ],
+            "confidence": "medium"
+          }
+        ]
+      }
+    },
+    "P2": {
+      "extract": {
+        "items": [
+          {
+            "part": "program_purpose",
+            "text": "The program helps small businesses prepare to sell products in foreign markets.",
+            "quote": "This program helps small businesses prepare to sell their products in foreign markets.",
+            "value_json": null
+          },
+          {
+            "part": "priority",
+            "text": "Businesses that have not exported before get priority.",
+            "quote": "Priority is given to businesses that have not exported before.",
+            "value_json": null
+          },
+          {
+            "part": "budget_rule",
+            "text": "Awards range from $50,000 to $250,000 for a 12-month project period.",
+            "quote": "Awards range from $50,000 to $250,000 for a project period of 12 months.",
+            "value_json": null
+          },
+          {
+            "part": "eligibility",
+            "text": "A business must have fewer than 300 employees and be majority owned by United States citizens or permanent residents.",
+            "quote": "A business must have fewer than 300 employees and be majority owned by United States citizens or permanent residents.",
+            "value_json": null
+          },
+          {
+            "part": "eligibility",
+            "text": "A business may hold only one award under this program at a time.",
+            "quote": "A business may hold only one award under this program at a time.",
+            "value_json": null
+          },
+          {
+            "part": "restriction",
+            "text": "Funds may not pay for real estate or vehicles.",
+            "quote": "Funds may not pay for the purchase of real estate or vehicles.",
+            "value_json": null
+          },
+          {
+            "part": "submission_rule",
+            "text": "The business plan may not exceed 10 pages.",
+            "quote": "The business plan may not exceed 10 pages.",
+            "value_json": null
+          },
+          {
+            "part": "application_instruction",
+            "text": "Applicants must include financial statements for the last two fiscal years.",
+            "quote": "Applicants must include financial statements for the last two fiscal years.",
+            "value_json": null
+          },
+          {
+            "part": "criterion",
+            "text": "Export Potential is worth 50 points.",
+            "quote": "Applications are scored on Export Potential (50 points), Market Knowledge (30 points)",
+            "value_json": null
+          },
+          {
+            "part": "restriction",
+            "text": "Trade show fees are the main cost the program expects to pay for.",
+            "quote": "Funds may pay for market research, trade show fees and translation of product materials.",
+            "value_json": null
+          }
+        ]
+      },
+      "support": {
+        "answers": [
+          {
+            "index": 2,
+            "answer": "yes"
+          },
+          {
+            "index": 3,
+            "answer": "yes"
+          },
+          {
+            "index": 4,
+            "answer": "yes"
+          },
+          {
+            "index": 6,
+            "answer": "yes"
+          }
+        ]
+      },
+      "infer": {
+        "items": [
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "eligibility",
+            "text": "A business owned mostly by foreign investors would not qualify.",
+            "builds_on": [
+              3
+            ],
+            "confidence": "high"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "budget_rule",
+            "text": "A request of up to $250,000 fits the published range, and the plan must fit in 12 months.",
+            "builds_on": [
+              8
+            ],
+            "confidence": "high"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "historical_award",
+            "text": "Small businesses appear among the recipients in the award records, which fits this applicant type.",
+            "builds_on": [
+              11
+            ],
+            "confidence": "medium"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "priority",
+            "text": "A business that has never exported fits the stated priority and should say so plainly in the business plan.",
+            "builds_on": [
+              1,
+              6
+            ],
+            "confidence": "medium"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "application_instruction",
+            "text": "The applicant should gather its financial statements for the last two fiscal years before writing the plan.",
+            "builds_on": [
+              7
+            ],
+            "confidence": "high"
+          },
+          {
+            "claim_type": "missing_evidence",
+            "part": "eligibility",
+            "text": "The documents read do not say how the employee count is measured, for example whether part-time staff count.",
+            "builds_on": [
+              3
+            ],
+            "confidence": "high"
+          },
+          {
+            "claim_type": "missing_evidence",
+            "part": "restriction",
+            "text": "The documents read do not say whether software subscriptions are an allowed cost.",
+            "builds_on": [
+              2
+            ],
+            "confidence": "medium"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "historical_award",
+            "text": "About half of the recipients in the award records were small businesses.",
+            "builds_on": [
+              11
+            ],
+            "confidence": "medium"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "historical_award",
+            "text": "In the award records, 7 recipients were small businesses.",
+            "builds_on": [
+              11
+            ],
+            "confidence": "medium"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "application_instruction",
+            "text": "The applicant's prior export sales should be described in detail.",
+            "builds_on": [
+              99
+            ],
+            "confidence": "low"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "historical_award",
+            "text": "Past winners of this program were small manufacturers.",
+            "builds_on": [
+              11
+            ],
+            "confidence": "low"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "budget_rule",
+            "text": "The funder looks for applicants that ask for less than the median award.",
+            "builds_on": [
+              10
+            ],
+            "confidence": "low"
+          }
+        ]
+      }
+    },
+    "P3": {
+      "extract": {
+        "items": [
+          {
+            "part": "program_purpose",
+            "text": "The program trains and keeps health care workers in rural areas.",
+            "quote": "The program trains and keeps health care workers in rural areas.",
+            "value_json": null
+          },
+          {
+            "part": "mission",
+            "text": "The agency aims to improve access to care for people who live far from a hospital.",
+            "quote": "The agency's mission is to improve access to care for people who live far from a hospital.",
+            "value_json": null
+          },
+          {
+            "part": "eligibility",
+            "text": "Nonprofits, public institutions of higher education and State or local governments may apply.",
+            "quote": "Nonprofit organizations, public institutions of higher education and State or local governments may apply.",
+            "value_json": null
+          },
+          {
+            "part": "eligibility",
+            "text": "For-profit organizations may not apply.",
+            "quote": "For-profit organizations may not apply.",
+            "value_json": null
+          },
+          {
+            "part": "budget_rule",
+            "text": "The maximum award is $400,000 per year for up to 3 years.",
+            "quote": "The maximum award is $400,000 per year for up to 3 years.",
+            "value_json": null
+          },
+          {
+            "part": "budget_rule",
+            "text": "Cost sharing is not required.",
+            "quote": "Approximately 20 awards will be made. Cost sharing is not required.",
+            "value_json": null
+          },
+          {
+            "part": "submission_rule",
+            "text": "The project narrative may not exceed 20 pages.",
+            "quote": "The project narrative may not exceed 20 pages.",
+            "value_json": null
+          },
+          {
+            "part": "criterion",
+            "text": "The Training Plan is worth 40 points.",
+            "quote": "Need for the Project (30 points); Training Plan (40 points)",
+            "value_json": null
+          },
+          {
+            "part": "submission_rule",
+            "text": "A letter of support from at least two rural health clinics is required.",
+            "quote": "A letter of support from at least one rural health clinic is required.",
+            "value_json": null
+          },
+          {
+            "part": "outcome_information",
+            "text": "The agency judges projects mainly by the number of workers trained.",
+            "quote": "Recipients report the number of workers trained each year.",
+            "value_json": null
+          }
+        ]
+      },
+      "support": {
+        "answers": [
+          {
+            "index": 2,
+            "answer": "yes"
+          },
+          {
+            "index": 3,
+            "answer": "yes"
+          },
+          {
+            "index": 4,
+            "answer": "yes"
+          },
+          {
+            "index": 5,
+            "answer": "yes"
+          },
+          {
+            "index": 6,
+            "answer": "yes"
+          },
+          {
+            "index": 7,
+            "answer": "yes"
+          }
+        ]
+      },
+      "infer": {
+        "items": [
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "eligibility",
+            "text": "A for-profit clinic chain would have to take part through a nonprofit or public partner.",
+            "builds_on": [
+              5,
+              3
+            ],
+            "confidence": "medium"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "budget_rule",
+            "text": "With up to 3 years at $400,000 a year, the budget should show each year separately.",
+            "builds_on": [
+              7
+            ],
+            "confidence": "high"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "criterion",
+            "text": "The training plan should get the fullest treatment in the narrative because it is worth 40 points.",
+            "builds_on": [
+              4
+            ],
+            "confidence": "medium"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "historical_award",
+            "text": "Nonprofit organizations and institutions of higher education both appear among the recipients in the award records.",
+            "builds_on": [
+              10,
+              12
+            ],
+            "confidence": "medium"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "historical_award",
+            "text": "Awards were recorded in every fiscal year of the records retrieved.",
+            "builds_on": [
+              11
+            ],
+            "confidence": "high"
+          },
+          {
+            "claim_type": "missing_evidence",
+            "part": "submission_rule",
+            "text": "The documents read do not say whether the letter of support counts toward the 20-page narrative limit.",
+            "builds_on": [
+              8
+            ],
+            "confidence": "high"
+          },
+          {
+            "claim_type": "missing_evidence",
+            "part": "eligibility",
+            "text": "The documents read do not say whether a tribal health organization is an eligible applicant.",
+            "builds_on": [
+              3
+            ],
+            "confidence": "medium"
+          },
+          {
+            "claim_type": "missing_evidence",
+            "part": "outcome_information",
+            "text": "The documents read do not say which other results recipients must report.",
+            "builds_on": [
+              1
+            ],
+            "confidence": "medium"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "budget_rule",
+            "text": "Over 3 years the award could reach $1,200,000 in total.",
+            "builds_on": [
+              7
+            ],
+            "confidence": "medium"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "historical_award",
+            "text": "A majority of recipients in the award records were nonprofit organizations.",
+            "builds_on": [
+              10
+            ],
+            "confidence": "medium"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "eligibility",
+            "text": "A nonprofit applicant has a good chance of approval.",
+            "builds_on": [
+              10,
+              3
+            ],
+            "confidence": "low"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "historical_award",
+            "text": "The funder favors institutions of higher education.",
+            "builds_on": [
+              12
+            ],
+            "confidence": "low"
+          }
+        ]
+      }
+    },
+    "P4": {
+      "extract": {
+        "items": [
+          {
+            "part": "program_purpose",
+            "text": "The program pays for pilot projects that cut diesel emissions from freight trucks and port equipment.",
+            "quote": "The program pays for pilot projects that cut diesel emissions from freight trucks and port equipment.",
+            "value_json": null
+          },
+          {
+            "part": "eligibility",
+            "text": "For-profit companies, nonprofit organizations and port authorities may apply.",
+            "quote": "For-profit companies, nonprofit organizations and port authorities may apply.",
+            "value_json": null
+          },
+          {
+            "part": "eligibility",
+            "text": "An applicant must have operated in the United States for at least 2 years.",
+            "quote": "Each applicant must have operated in the United States for at least 2 years.",
+            "value_json": null
+          },
+          {
+            "part": "budget_rule",
+            "text": "The maximum award is $1,500,000.",
+            "quote": "The maximum award is $1,500,000.",
+            "value_json": null
+          },
+          {
+            "part": "budget_rule",
+            "text": "Cost share must be at least 50 percent of total project costs.",
+            "quote": "Applicants must provide cost share of at least 50 percent of total project costs.",
+            "value_json": null
+          },
+          {
+            "part": "ai_use_rule",
+            "text": "Applicants may use AI tools to prepare an application and must disclose that use in the cover letter.",
+            "quote": "Applicants may use AI tools to prepare an application and must disclose that use in the cover letter.",
+            "value_json": null
+          },
+          {
+            "part": "submission_rule",
+            "text": "Applications are due through Grants.gov by June 30, 2027.",
+            "quote": "Applications must be submitted through Grants.gov by June 30, 2027.",
+            "value_json": null
+          },
+          {
+            "part": "criterion",
+            "text": "Emissions Reduction is worth 45 points.",
+            "quote": "Applications are scored on Emissions Reduction (45 points)",
+            "value_json": null
+          },
+          {
+            "part": "budget_rule",
+            "text": "Pilot projects must be completed within 36 months.",
+            "quote": "Pilot projects must be completed within 36 months.",
+            "value_json": null
+          },
+          {
+            "part": "mission",
+            "text": "The funder's main aim is to reduce air pollution near ports.",
+            "quote": "The program pays for pilot projects that cut diesel emissions from freight trucks and port equipment.",
+            "value_json": null
+          }
+        ]
+      },
+      "support": {
+        "answers": [
+          {
+            "index": 1,
+            "answer": "yes"
+          },
+          {
+            "index": 2,
+            "answer": "yes"
+          },
+          {
+            "index": 3,
+            "answer": "yes"
+          },
+          {
+            "index": 4,
+            "answer": "yes"
+          },
+          {
+            "index": 5,
+            "answer": "yes"
+          },
+          {
+            "index": 6,
+            "answer": "yes"
+          },
+          {
+            "index": 7,
+            "answer": "yes"
+          }
+        ]
+      },
+      "infer": {
+        "items": [
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "budget_rule",
+            "text": "For a $1,500,000 award the applicant must bring cost share of at least 50 percent of total project costs, so it needs firm commitments before applying.",
+            "builds_on": [
+              1,
+              8
+            ],
+            "confidence": "high"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "ai_use_rule",
+            "text": "If the team uses AI tools to draft, the cover letter must say so.",
+            "builds_on": [
+              7
+            ],
+            "confidence": "high"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "criterion",
+            "text": "The narrative should lead with measured emissions cuts, since Emissions Reduction is worth 45 points.",
+            "builds_on": [
+              2
+            ],
+            "confidence": "medium"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "historical_award",
+            "text": "For-profit companies appear among the recipients in the award records, which fits a trucking company applicant.",
+            "builds_on": [
+              10
+            ],
+            "confidence": "medium"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "eligibility",
+            "text": "A company founded last year could not apply yet.",
+            "builds_on": [
+              6
+            ],
+            "confidence": "high"
+          },
+          {
+            "claim_type": "missing_evidence",
+            "part": "budget_rule",
+            "text": "The documents read do not say whether equipment bought for the pilot may be kept after the project ends.",
+            "builds_on": [
+              1
+            ],
+            "confidence": "medium"
+          },
+          {
+            "claim_type": "missing_evidence",
+            "part": "submission_rule",
+            "text": "The documents read do not say whether letters of commitment count toward the narrative page limit.",
+            "builds_on": [
+              9
+            ],
+            "confidence": "medium"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "budget_rule",
+            "text": "The applicant should request $1,200,000 to leave room for cost share.",
+            "builds_on": [
+              1
+            ],
+            "confidence": "low"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "historical_award",
+            "text": "Several recipients in the award records were in CA.",
+            "builds_on": [
+              12
+            ],
+            "confidence": "medium"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "budget_rule",
+            "text": "A request near $950,000 would match the recorded median.",
+            "builds_on": [
+              11
+            ],
+            "confidence": "medium"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "eligibility",
+            "text": "Port authorities have done well in earlier rounds.",
+            "builds_on": [
+              42
+            ],
+            "confidence": "low"
+          },
+          {
+            "claim_type": "reasonable_analysis",
+            "part": "program_purpose",
+            "text": "This proposal reads like a successful proposal from past rounds.",
+            "builds_on": [
+              5
+            ],
+            "confidence": "low"
+          }
+        ]
+      }
+    }
+  }
+}

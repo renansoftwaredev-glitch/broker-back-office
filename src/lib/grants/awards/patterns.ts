@@ -20,6 +20,20 @@ export type PatternValue = {
 };
 export type ComputedPattern = { value: PatternValue; award_ids: number[]; text: string };
 
+/**
+ * Task 26 fix round 1 (I-4, spec §8.3.5): whether Refresh analysis has anything new to compute. It is offered when the award records linked
+ * now are not the set the version's patterns were computed over (`computedOver`, its pattern_award_ids: one linked or unlinked since); a
+ * re-read of the same records (a new retrieval date) offers nothing. Task 28a (T26 N-1): the set is recorded whether or not it gave a pattern,
+ * so a refresh that computed none (every row masked) is not offered again for the same set, and while both sets are too few for a pattern
+ * nothing is offered. A version from before the set was recorded (null): only once the linked records are enough for a pattern.
+ */
+export function refreshOffered(linked: readonly number[], computedOver: readonly number[] | null): boolean {
+  if (computedOver === null) return linked.length >= PATTERN_MIN_AWARDS;
+  const behind = new Set(computedOver);
+  const changed = behind.size !== new Set(linked).size || linked.some((id) => !behind.has(id));
+  return changed && Math.max(linked.length, behind.size) >= PATTERN_MIN_AWARDS;
+}
+
 // A count is a number of rows: never below 0, never above m (amount_range's numbers are cents and may be negative).
 const Kind = z.object({ n: z.number().int().min(0), numbers: z.record(z.string(), z.number().int()) });
 const Answer = z
@@ -106,16 +120,48 @@ export function patternSentence(value: PatternValue): string {
   return value.capped && !mostRecent(value) ? `${text} ${CAPPED_NOTE}` : text;
 }
 
-/** The patterns of one grant, from the numbers SQL computed over every award linked to it. Empty when fewer than PATTERN_MIN_AWARDS are linked. */
-export async function computePatterns(db: SupabaseClient<Database>, opportunityId: number): Promise<ComputedPattern[]> {
+/** What grant_award_pattern_numbers returns over every award linked to one grant, checked. */
+export type PatternNumbers = z.infer<typeof Answer>;
+
+/** The numbers SQL computed over every award linked to one grant, checked (computePatterns' and the Grant Match's, Task 31). */
+export async function patternNumbers(db: SupabaseClient<Database>, opportunityId: number): Promise<PatternNumbers> {
   const { data, error } = await db.rpc("grant_award_pattern_numbers", { p_opportunity_id: opportunityId });
   if (error) throw new Error(`Could not compute the award patterns: ${error.message}`);
-  const a = Answer.parse(data);
+  return Answer.parse(data);
+}
+
+// a share counts by one field; its numbers give the records with none and with one (T14-a)
+const SHARES = { recipient_class_share: ["recipient_class", "no_class", "with_class"], state_share: ["state", "no_state", "with_state"] } as const;
+
+/**
+ * Task 42c (Gate 3C M-2, eval gap 4): the value of the pattern of `kind` and `filters` over the numbers SQL computed, or null when the kind
+ * is not one of the five, the filters are not the one field it counts by (none for the others), or name nothing the records hold. Every
+ * pattern computePatterns writes is one; checkBrief holds a code pattern's computed to it, and private.grant_pattern_value is its SQL twin
+ * (the shared case table, tests/fixtures/grants/twin-cases.json).
+ */
+export function patternValue(a: PatternNumbers, kind: string, filters: Record<string, string>): PatternValue | null {
+  if (!(PATTERN_KINDS as readonly string[]).includes(kind)) return null;
+  const k = kind as PatternValue["pattern_kind"];
+  const value = (n: number, numbers: Record<string, number>): PatternValue =>
+    ({ pattern_kind: k, query: { listings: a.listings, fiscal_years: a.fiscal_years, filters }, m: a.m, n, numbers, capped: a.capped });
+  const counts = a.kinds[k];
+  const keys = Object.keys(filters);
+  if (k === "recipient_class_share" || k === "state_share") {
+    const [field, none, some] = SHARES[k];
+    const v = filters[field];
+    if (keys.length !== 1 || typeof v !== "string" || v === none || !Object.hasOwn(counts.numbers, v)) return null;
+    return value(counts.numbers[v]!, { [none]: counts.numbers[none] ?? 0, [some]: counts.n });
+  }
+  return keys.length === 0 ? value(counts.n, counts.numbers) : null;
+}
+
+/** The patterns of one grant from the numbers SQL computed over every award linked to it. Empty when fewer than PATTERN_MIN_AWARDS are linked. */
+export function patternsOf(a: PatternNumbers): ComputedPattern[] {
   if (a.m < PATTERN_MIN_AWARDS) return [];
 
   const { kinds } = a;
-  const make = (kind: PatternValue["pattern_kind"], n: number, numbers: Record<string, number>, filters: Record<string, string> = {}): ComputedPattern => {
-    const value: PatternValue = { pattern_kind: kind, query: { listings: a.listings, fiscal_years: a.fiscal_years, filters }, m: a.m, n, numbers, capped: a.capped };
+  const make = (kind: PatternValue["pattern_kind"], filters: Record<string, string> = {}): ComputedPattern => {
+    const value = patternValue(a, kind, filters)!;
     return { value, award_ids: a.award_ids, text: patternSentence(value) };
   };
   // largest first, ties by name
@@ -126,14 +172,16 @@ export async function computePatterns(db: SupabaseClient<Database>, opportunityI
   // T14-a: not assessed when the records with a known class are fewer than half of m
   const classes = kinds.recipient_class_share;
   if (classes.n * 2 >= a.m) {
-    for (const [c, n] of top(classes.numbers, "no_class"))
-      out.push(make("recipient_class_share", n, { no_class: classes.numbers.no_class ?? 0, with_class: classes.n }, { recipient_class: c }));
+    for (const [c] of top(classes.numbers, "no_class")) out.push(make("recipient_class_share", { recipient_class: c }));
   }
-  if (kinds.amount_range.n >= PATTERN_MIN_AWARDS) out.push(make("amount_range", kinds.amount_range.n, kinds.amount_range.numbers));
-  const states = kinds.state_share;
-  for (const [s, n] of top(states.numbers, "no_state").slice(0, STATES_MAX))
-    out.push(make("state_share", n, { no_state: states.numbers.no_state ?? 0, with_state: states.n }, { state: s }));
-  if (kinds.awards_per_fiscal_year.n > 0) out.push(make("awards_per_fiscal_year", kinds.awards_per_fiscal_year.n, kinds.awards_per_fiscal_year.numbers));
-  if ((kinds.repeat_recipients.numbers.recipients ?? 0) > 0) out.push(make("repeat_recipients", kinds.repeat_recipients.n, kinds.repeat_recipients.numbers));
+  if (kinds.amount_range.n >= PATTERN_MIN_AWARDS) out.push(make("amount_range"));
+  for (const [s] of top(kinds.state_share.numbers, "no_state").slice(0, STATES_MAX)) out.push(make("state_share", { state: s }));
+  if (kinds.awards_per_fiscal_year.n > 0) out.push(make("awards_per_fiscal_year"));
+  if ((kinds.repeat_recipients.numbers.recipients ?? 0) > 0) out.push(make("repeat_recipients"));
   return out;
+}
+
+/** The patterns of one grant, from the numbers SQL computed over every award linked to it. Empty when fewer than PATTERN_MIN_AWARDS are linked. */
+export async function computePatterns(db: SupabaseClient<Database>, opportunityId: number): Promise<ComputedPattern[]> {
+  return patternsOf(await patternNumbers(db, opportunityId));
 }

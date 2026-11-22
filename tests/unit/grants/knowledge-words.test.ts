@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHECK_WORDS, checkWords, DOC_TYPE_WORDS, headlineParts, isFetchFailure, LICENCE_WORDS, SECTION_KIND_WORDS } from "@/lib/grants/knowledge/words";
+import { CHECK_WORDS, cannotReadReason, checkWords, DOC_TYPE_WORDS, fetchedLead, fetchReason, headlineParts, isFetchFailure, LICENCE_WORDS, SECTION_KIND_WORDS } from "@/lib/grants/knowledge/words";
 
 // Phase 3 Task 8 (ruling T7-h): one table of a document check's code to words, CHECK_WORDS. "Could not re-check on <date>" only for a fetch
 // that failed once a version exists, "Could not fetch on <date>" before one does (fix round 1, M-5); blocked_terms, save_failed and the parse
@@ -49,6 +49,30 @@ describe("checkWords", () => {
   });
 });
 
+// Task 26 carry 9 (T18a): a document with no version whose check says why reads that alone, never "Not fetched yet · Not fetched: …"
+describe("fetchedLead", () => {
+  it("is the retrieval day once a version exists, whatever the last check says", () => {
+    expect(fetchedLead(DAY, null)).toBe("Retrieved Nov 16, 2026");
+    expect(fetchedLead(DAY, checkWords("http_404", DAY, true))).toBe("Retrieved Nov 16, 2026");
+  });
+  it("is Not fetched yet with no version, and nothing when the check line already says Not fetched and why", () => {
+    expect(fetchedLead(null, null)).toBe("Not fetched yet");
+    expect(fetchedLead(null, checkWords("http_404", DAY, false))).toBe("Not fetched yet");
+    for (const code of ["source_not_approved", "blocked_terms"]) expect(fetchedLead(null, checkWords(code, DAY, false)), code).toBeNull();
+  });
+});
+
+// Task 26 (spec §16.2): "Could not read <title> (<reason>). Open the official page and add what it says by hand."
+describe("fetchReason", () => {
+  it("is a failed fetch's reason, any other check's words in lower case, or an unreadable file", () => {
+    expect(fetchReason("http_404")).toBe("the page was not found");
+    expect(fetchReason("http_502")).toBe("the site had a server error");
+    expect(fetchReason("blocked_terms")).toBe("this site's terms allow manual use only");
+    expect(fetchReason("no_text")).toBe("fetched, but no readable text");
+    expect(fetchReason("pdf_invalid")).toBe("the file could not be read");
+  });
+});
+
 describe("the word tables", () => {
   it("name every licence status, document type and section kind of the knowledge tables", () => {
     expect(Object.keys(LICENCE_WORDS).sort()).toEqual(["agency_owned", "excluded", "licensed", "link_only", "open_licence", "permission_on_file", "public_domain_us_gov"]);
@@ -73,5 +97,35 @@ describe("headlineParts", () => {
   it("drops markers out of pairs, and a headline with none is one run", () => {
     expect(headlineParts("plain words")).toEqual([{ text: "plain words", match: false }]);
     expect(headlineParts("a \u0003b \u0002c")).toEqual([{ text: "a b ", match: false }, { text: "c", match: false }]);
+  });
+});
+
+// Task 28a (T26 N-4): a document whose current version can never be read for research says why ("Cannot be read: <reason>" on the Funder
+// research page), never "Not read for this grant yet": the reasons are versionContext's, so the page and the worker agree.
+describe("cannotReadReason", () => {
+  const TODAY = "2026-11-19";
+  const item = (over: Record<string, unknown> = {}) => ({ licence_status: "public_domain_us_gov", licence_scope: null, licence_expires_on: null, revoked_at: null, doc_type: "nofo", ...over });
+  const read = { text_status: "read", text_stored: true };
+
+  it("is null for a version the research can read, and for one still being fetched", () => {
+    expect(cannotReadReason(item(), read, TODAY)).toBeNull();
+    expect(cannotReadReason(item(), { text_status: "pending", text_stored: false }, TODAY)).toBeNull();
+  });
+  it("names a link-only licence", () => {
+    expect(cannotReadReason(item({ licence_status: "link_only" }), read, TODAY)).toBe("its licence lets us link to it only");
+    expect(cannotReadReason(item({ licence_status: "open_licence", licence_scope: [] }), read, TODAY)).toBe("its licence lets us link to it only");
+    expect(cannotReadReason(item({ licence_status: "excluded" }), read, TODAY)).toBe("it is excluded from research");
+  });
+  it("names a licence that lets us store it but not read it for research", () => {
+    expect(cannotReadReason(item({ licence_status: "licensed", licence_scope: ["store", "quote"] }), read, TODAY)).toBe("its licence lets us store it but not read it for research");
+  });
+  it("names a licence or permission that has ended", () => {
+    expect(cannotReadReason(item({ licence_status: "licensed", licence_scope: ["store", "model_processing"], licence_expires_on: "2026-11-18" }), read, TODAY)).toBe("its licence or permission has ended");
+    expect(cannotReadReason(item({ revoked_at: "2026-11-01T00:00:00Z" }), read, TODAY)).toBe("its licence or permission has ended");
+  });
+  it("names a file with no text, one too large, and one that could not be read", () => {
+    expect(cannotReadReason(item(), { text_status: "no_text", text_stored: false }, TODAY)).toBe("no readable text was found in it");
+    expect(cannotReadReason(item(), { text_status: "too_large", text_stored: false }, TODAY)).toBe("it is longer than 400 pages or 1,500,000 characters");
+    expect(cannotReadReason(item(), { text_status: "failed", text_stored: false }, TODAY)).toBe("the file could not be read");
   });
 });

@@ -3,7 +3,9 @@ import "server-only";
 //  * { opportunity_id }: the grant's own page, attachments and linked page become knowledge items (grant_knowledge_item_auto: a federal
 //    body's host is public domain, any other link only), each fetched by its own job (dedupe key fetch_doc:<item_id>). An address the
 //    knowledge tables would refuse has no item to record on: every other address is registered and queued first, then the registration
-//    fails once with bad_url (its job's code, and grant_job_failed tells owners and admins), never retried.
+//    fails once with bad_url (its job's code, and grant_job_failed tells owners and admins), never retried. Task 24 fix round 1 (T24-c):
+//    the grant's funder chain's reviewed documents are read for its research too, batch 0 each, paid by the client that asked; Task 28a: and
+//    so is each document of the grant's own that its record does not name (added on the Knowledge page).
 //  * { item_id }: the item's address fetched (fetchOfficial, conditional on the current version's ETag and Last-Modified only when that
 //    version was read and its stored text matches the licence: Task 8 fix round 1, I-1), read (PDF and DOCX through the parse worker with
 //    the official limits, HTML through sourceText), normalized and split, and saved as a version with its sections
@@ -14,6 +16,10 @@ import "server-only";
 //    and admins (grant_job_failed). A refusal or any other failure no retry can change ends the job done with its code on the item.
 //    A link-only or excluded item is never fetched (Task 8 ruling T8-a, spec §7.2, §7.3), nor is a sample application, whatever its licence
 //    (Task 9 ruling T9-e): its job ends done with no request and no check.
+//    Task 23 (spec §6.1 S2): a version starts its research at batch 0 (queueExtractBatch), paid by the job's client account, when the fetch
+//    saved a new version, or when a person asked (requested_by, from "Research this funder", carried by registerDocuments) even for an
+//    unchanged one or a 304. A scheduled refresh of an unchanged document reads nothing again (fix round 1, I-2: spec §6.7, no automatic
+//    re-billing). A fetch with no client (a shared document) has no account to pay, so its batch waits until a grant's research asks.
 // Fetched bytes are never executed or written to disk. Logs hold codes and ids only.
 import { createHash } from "node:crypto";
 import type { Json } from "@/lib/database.types";
@@ -23,6 +29,8 @@ import { licenceAllows, neverFetched } from "../knowledge/licence";
 import { normalizeText, sha256Hex, split } from "../research/split";
 import { sourceText } from "../search";
 import { reviewSources } from "../sentences";
+import { queueExtractBatch } from "./extract-section";
+import { researchDocuments } from "./infer-profile";
 import { type Admin, enqueueGrantJob, type GrantJobHandler, JobError } from "./queue";
 
 const TRANSIENT = /^(http_5\d\d|http_408|http_429|network|timeout|unreachable)$/;
@@ -31,11 +39,12 @@ const dbError = (what: string, error: { code?: string }) => new Error(`Could not
 const fits = (value: string | null, max: number) => (value !== null && value.length <= max ? value : null);
 
 export const fetchOfficialDocument: GrantJobHandler = async (job, { admin }) => {
-  if (isId(job.payload.opportunity_id)) return registerDocuments(admin, job.payload.opportunity_id, job.client_id);
+  const requestedBy = typeof job.payload.requested_by === "string" ? job.payload.requested_by : null; // a person's request, not the schedule's
+  if (isId(job.payload.opportunity_id)) return registerDocuments(admin, job.payload.opportunity_id, job.client_id, requestedBy);
   if (!isId(job.payload.item_id)) throw new JobError("bad_payload", false);
   const { data: item, error } = await admin
     .from("grant_knowledge_items")
-    .select("id, source_url, doc_type, licence_status, licence_scope, licence_expires_on, revoked_at, version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(etag, last_modified, text_status, text_stored)")
+    .select("id, opportunity_id, current_version_id, source_url, doc_type, licence_status, licence_scope, licence_expires_on, revoked_at, version:grant_knowledge_versions!grant_knowledge_items_current_version_fkey(etag, last_modified, text_status, text_stored)")
     .eq("id", job.payload.item_id)
     .maybeSingle();
   if (error) throw dbError("read a knowledge item", error);
@@ -71,7 +80,16 @@ export const fetchOfficialDocument: GrantJobHandler = async (job, { admin }) => 
     etag: read ? item.version?.etag : null,
     lastModified: read ? item.version?.last_modified : null,
   });
-  if (result.status === "not_modified") return checked("not_modified");
+  const research = async (versionId: number | null) => {
+    if (versionId !== null && job.client_id !== null && item.opportunity_id !== null) {
+      await queueExtractBatch(admin, { versionId, opportunityId: item.opportunity_id, batch: 0, clientId: job.client_id, requestedBy });
+    }
+  };
+  if (result.status === "not_modified") {
+    await checked("not_modified");
+    if (requestedBy !== null) await research(item.current_version_id);
+    return;
+  }
   if (result.status !== "ok") {
     await checked(result.code);
     if (TRANSIENT.test(result.code)) throw new JobError(result.code, true);
@@ -82,7 +100,7 @@ export const fetchOfficialDocument: GrantJobHandler = async (job, { admin }) => 
   const { text, pageStarts } = pages.status === "read" ? normalizeText(pages.pages.map((p) => p.text)) : { text: "", pageStarts: [] };
   const sections = text ? split(text, pageStarts).map((s) => ({ ...s, text: text.slice(s.char_start, s.char_end) })) : [];
   const raw = createHash("sha256").update(result.bytes).digest("hex");
-  const { error: saveError } = await admin.rpc("grant_knowledge_version_save", {
+  const { data: versionId, error: saveError } = await admin.rpc("grant_knowledge_version_save", {
     p: {
       item_id: item.id, url_fetched: item.source_url, final_url: result.finalUrl, http_status: result.httpStatus, etag: fits(result.etag, 500),
       last_modified: fits(result.lastModified, 200), mime: result.mime.slice(0, 200), bytes: result.bytes.length, raw_sha256: raw,
@@ -96,6 +114,8 @@ export const fetchOfficialDocument: GrantJobHandler = async (job, { admin }) => 
     throw dbError("save a document version", saveError);
   }
   await checked(pages.status === "read" ? "ok" : pages.code);
+  // the same text reuses its version (grant_knowledge_version_save), so an unchanged id is a document that did not change
+  if (pages.status === "read" && (requestedBy !== null || versionId !== item.current_version_id)) await research(versionId);
 };
 
 // HTML is decoded with its charset and read by sourceText up to the official character limit; a longer page is too_large, never cut short.
@@ -117,11 +137,12 @@ const decoder = (charset: string | null): TextDecoder => {
   }
 };
 
-async function registerDocuments(admin: Admin, opportunityId: number, clientId: number | null): Promise<void> {
-  const { data: grant, error } = await admin.from("grant_opportunities").select("official_url, additional_info_url, attachments").eq("id", opportunityId).maybeSingle();
+async function registerDocuments(admin: Admin, opportunityId: number, clientId: number | null, requestedBy: string | null): Promise<void> {
+  const { data: grant, error } = await admin.from("grant_opportunities").select("official_url, additional_info_url, attachments, owner_agency_id").eq("id", opportunityId).maybeSingle();
   if (error) throw dbError("read a grant record", error);
   if (!grant) return;
   let skipped = 0;
+  const registered = new Set<number>(); // fetched by their own jobs, which start their batches
   for (const source of reviewSources(grant)) {
     const url = source.url === null ? null : officialUrl(source.url);
     if (!url) {
@@ -132,7 +153,19 @@ async function registerDocuments(admin: Admin, opportunityId: number, clientId: 
       p: { opportunity_id: opportunityId, source_url: url, title: source.name.slice(0, 1000), ...docsOrigin(url) } as Json,
     });
     if (autoError) throw dbError("register a grant document", autoError);
-    await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { item_id: itemId }, clientId, dedupeKey: `fetch_doc:${itemId}` });
+    registered.add(itemId);
+    const payload = requestedBy === null ? { item_id: itemId } : { item_id: itemId, requested_by: requestedBy };
+    await enqueueGrantJob(admin, { kind: "fetch_official_document", payload, clientId, dedupeKey: `fetch_doc:${itemId}` });
+  }
+  // T24-c: the funder chain's reviewed documents are read for this grant too (each one's own fetch is the schedule's, with no client to pay);
+  // Task 28a (T26 concern 2): so is every document of the grant's own that is not in its record (a program-scope one a member added), whose
+  // current version nothing else queues. A version the model may not read queues nothing (queueExtractBatch). Task 28b fix round 4: nor does
+  // a replaced document research skips (researchDocuments), whose answers no profile would read.
+  // shortcut: a replaced document named in the grant's own record is still queued by its own fetch job above; skip it there if a record ever names one
+  if (clientId !== null) {
+    for (const { itemId, versionId, funderLevel, skipped } of await researchDocuments(admin, { id: opportunityId, owner_agency_id: grant.owner_agency_id })) {
+      if (!skipped && (funderLevel || !registered.has(itemId))) await queueExtractBatch(admin, { versionId, opportunityId, batch: 0, clientId, requestedBy });
+    }
   }
   if (skipped > 0) {
     console.warn("grants fetch: addresses were skipped", { opportunityId, skipped, code: "bad_url" });

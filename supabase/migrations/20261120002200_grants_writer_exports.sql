@@ -37,7 +37,12 @@ alter table public.vault_documents add constraint vault_documents_file_name_chec
   check (file_name ~ '^[a-z]+(-[a-z]+)*-[1-9][0-9]*\.(pdf|jpg|png|heic|txt|docx|zip)$');
 alter table public.vault_documents add constraint vault_documents_zip_check check (mime <> 'application/zip' or class = 'grant_evidence');
 
-alter table public.grant_documents add constraint grant_documents_workspace_id_id_key unique (workspace_id, id);
+-- sync S2 (ruling S2-c): Phase 3's 20261115003900_grants_consents.sql adds the same key first; add it only where it is absent
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'grant_documents_workspace_id_id_key' and conrelid = 'public.grant_documents'::regclass) then
+    alter table public.grant_documents add constraint grant_documents_workspace_id_id_key unique (workspace_id, id);
+  end if;
+end $$;
 
 -- ---------------------------------------------------------------- the table
 

@@ -1,0 +1,77 @@
+// Phase 3 Task 36 (spec §13.2, §16.4): the guide's words, word for word, and the banned-word scan. Pure.
+import { describe, expect, it } from "vitest";
+import * as words from "@/lib/grants/guide/words";
+import { bannedWords } from "@/lib/grants/research/claims";
+import { FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
+import { GUIDE_STEP_KEYS } from "@/lib/grants/guide/steps";
+
+const strings = (v: unknown): string[] => (typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(strings) : []);
+// Spec §16.4 line 5 itself holds "guarantee", which the ban list matches; it is the one line allowed to say it, to deny it.
+const DENIAL = "We do not guarantee any award.";
+
+describe("GUIDE_WORDS", () => {
+  it("has the reasons of spec 13.2 word for word", () => {
+    const w = words.GUIDE_WORDS;
+    expect(w.profile.why).toBe("Grants ask who the business is. We cannot check a grant without these answers.");
+    expect(w.documents.why).toBe("A fact counts only after someone checks it against a document.");
+    expect(w.rules.why).toBe(
+      "The funder's own documents decide who can apply. Choose Research this funder to have the rules drafted from those documents, then check each against its quote.",
+    );
+    expect(w.eligibility.why).toBe("Shows whether the customer meets every hard rule.");
+    expect(w.disclosure.why).toBe("The client must know we could earn money from this grant before we advise on it.");
+    expect(w.research.why).toBe("This is what the funder says it wants and how it scores. Read each item against its quote.");
+    expect(w.brief.why).toBe("Puts the funder's rules next to the customer's verified facts.");
+    expect(w.ask_client.why).toBe("Only the client can confirm goals, numbers and missing documents.");
+    expect(w.professional.why).toBe("A person who has done this before should read the points listed here.");
+    expect(w.decide.why).toBe("Choose whether this application is worth the work.");
+    expect(w.writing.why).toBe("Everything the writer needs is stored.");
+  });
+  it("has the titles of spec 13.2 for every key", () => {
+    expect(GUIDE_STEP_KEYS.map((k) => words.GUIDE_WORDS[k].title)).toEqual([
+      "Complete the customer profile", "Add documents and confirm facts", "Review the grant's official rules", "Check eligibility",
+      "Tell the client this grant may pay for our services", "Review the funder research", "Build the strategy brief", "Ask the client",
+      "Get a grant professional's review", "Decide", "Ready for writing",
+    ]);
+  });
+});
+
+describe("client lines and tooltips", () => {
+  it("has the five lines of spec 16.4", () => {
+    expect(words.CLIENT_LINES).toEqual([
+      "We check official program pages and record the date we last confirmed each one.",
+      "Coverage differs by state and by type of program. The coverage report shows what we watch.",
+      "Few federal grants accept for-profit businesses. Most grants for businesses are local, small and competitive, and many pay you back after you spend.",
+      "The funder decides. You review, sign and submit the application. Our fee is for our work, not for access to a grant.",
+      DENIAL,
+    ]);
+  });
+  it("explains the three terms of art", () => {
+    expect(Object.keys(words.TERM_TOOLTIPS).sort()).toEqual(["Assistance Listing", "NOFO", "cost share"]);
+  });
+});
+
+describe("banned words", () => {
+  it("no exported string has a banned word or an AI vendor or model name", () => {
+    const all = strings({ ...words }).filter((s) => s !== DENIAL);
+    expect(all.length).toBeGreaterThan(20);
+    for (const s of all) {
+      expect(bannedWords(s), s).toBeNull();
+      expect(s, s).not.toMatch(/Claude|Anthropic|Opus|GPT|OpenAI|%|percent|chance|odds|winning|winners/i);
+    }
+  });
+});
+
+describe("clientQuestions", () => {
+  it("builds each question from the plain label, never the key or an underscore", () => {
+    for (const key of Object.keys(FACT_CATALOGUE)) {
+      const q = words.clientQuestions([key], []);
+      expect(q, key).toHaveLength(1);
+      expect(q[0], key).toContain(FACT_CATALOGUE[key as FactKey].label);
+      expect(q[0], key).not.toContain(key);
+      expect(q[0], key).not.toContain("_");
+    }
+  });
+  it("adds the ask_client claims as written and drops repeats", () => {
+    expect(words.clientQuestions([], ["Confirm the budget.", "Confirm the budget.", "Send the lease."])).toEqual(["Confirm the budget.", "Send the lease."]);
+  });
+});

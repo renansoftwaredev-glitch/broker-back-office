@@ -5,6 +5,7 @@ import { z } from "zod";
 import { ASSISTANCE_LISTING, AWARD_REFRESH_DAYS } from "@/lib/grants/awards/normalized";
 import { enqueueGrantJob } from "@/lib/grants/jobs/queue";
 import { AI_RULES } from "@/lib/grants/research/ai-rule";
+import { PROFILE_PARTS, type ProfilePart } from "@/lib/grants/research/claims";
 import { pastedQuote, quoteSection } from "@/lib/grants/research/rule-quote";
 import { requireModule } from "@/lib/plans/entitlements";
 import { createAdminSupabase } from "@/lib/supabase/admin";
@@ -17,7 +18,8 @@ import type { ActionResult } from "./result";
 // approves or replaces it, GR004; a funder-level rule: the platform owner, GR030) and the citation (GR031, GR032, GR048), and tell owners and
 // admins. These read through the member's own session first and say each refusal in the house words. Start research queues the grant's
 // document fetch and its award syncs, for the asking client (the payer, spec §6.7): the job queue is the service role's, so it is reached only
-// after the member's own session read the client and the grant.
+// after the member's own session read the client and the grant. Task 26 (spec §8.3, §15.2): the research's review, saved by any member,
+// approved by an owner or admin, its statements removed with a reason or added from an official document's own words, and Refresh analysis.
 
 const GRANT_NOT_FOUND = CODE_MESSAGES.GR021!;
 const RULE_NOT_FOUND = "This AI rule was not found. Open the page again.";
@@ -51,15 +53,16 @@ const startSchema = z.strictObject({ clientId: recordId(), opportunityId: record
 
 // "Research this funder" (spec §15.1, §15.5), after a yes in its dialog. Each source only once the platform owner approved it (an unapproved
 // one would fail and tell owners and admins every time, ruling T13-d I-1): the grant's own page and documents are registered and fetched
-// (fetch_official_document { opportunity_id }, which queues one fetch a document), and each Assistance Listing's awards are read (sync_awards,
-// list 0) unless a pass is still going or finished within AWARD_REFRESH_DAYS. Every job is the asking client's. Neither makes a model call.
+// (fetch_official_document { opportunity_id, requested_by }, which queues one fetch a document), and each Assistance Listing's awards are read
+// (sync_awards, list 0) unless a pass is still going or finished within AWARD_REFRESH_DAYS. Every job is the asking client's. Neither makes a
+// model call; requested_by marks the documents' research as a person's (Task 23 fix round 1, I-2), so it reads them even unchanged.
 // The result says what was queued: `awardsBlocked` when the grant has listings but USAspending is not approved; `incomplete` when a job failed
 // to queue after another was queued (fix round 1, M4: the person is told what started, and a second click is safe, by the dedupe keys);
 // `limitReached` whether the client account is already at its monthly AI limit, so the person knows reading the text will wait (§6.7).
 type Started = { documents: boolean; listings: number; awardsBlocked: boolean; incomplete: boolean; limitReached: boolean };
 export async function startFunderResearch(input: z.input<typeof startSchema>): Promise<ActionResult<Started>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(startSchema, input);
+    const { data, supabase, userId } = await begin(startSchema, input);
     const agencyId = await clientAgency(supabase, data.clientId);
     const grant = await clientGrant(supabase, agencyId, data.opportunityId);
     const listings = [...new Set(grant.assistance_listings.filter((l) => ASSISTANCE_LISTING.test(l)))];
@@ -93,7 +96,7 @@ export async function startFunderResearch(input: z.input<typeof startSchema>): P
       started.awardsBlocked = !awards && listings.length > 0;
       started.limitReached = (limit?.used_microcents ?? 0) >= (limit?.cap_cents ?? 0) * 1_000_000;
       if (docs) {
-        await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { opportunity_id: grant.id }, clientId: data.clientId, dedupeKey: `fetch_docs:${grant.id}` });
+        await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { opportunity_id: grant.id, requested_by: userId }, clientId: data.clientId, dedupeKey: `fetch_docs:${grant.id}` });
         started.documents = true;
       }
       for (const listing of due) {
@@ -203,5 +206,120 @@ export async function supersedeAiRule(input: z.input<typeof supersedeSchema>): P
     if (error) ruleFailure(error, "replace the AI rule");
     refresh();
     return { ok: true, data: { id: id! } };
+  });
+}
+
+// ---------------------------------------------------------------- the research review (spec §8.3, H1; §15.2)
+
+const PROFILE_NOT_FOUND = "This research was not found. Open the page again.";
+const REVIEW_FIRST = "Save the review of this research before approving it.";
+
+// A refusal of a research writer in the house words: GR033 (the research changed), GR004 (owners and admins approve) and CR020 in their own;
+// P0002 (another agency's research, or a statement that is not the agency's to change) as not found; 22023, an approval before any save.
+function reviewFailure(error: { code?: string; message: string }, what: string): never {
+  if (error.code === "P0002") throw fail(PROFILE_NOT_FOUND);
+  if (error.code === "22023") throw fail(REVIEW_FIRST);
+  throw dbFailure(error, what);
+}
+
+const reviewSchema = z.strictObject({ client_id: recordId(), profile_id: recordId(), licence_checked: z.boolean() });
+
+// "Save review" (spec §8.3 step 2): any member. The agency's removals so far (each with its note, made by Remove) are kept by the database,
+// which merges them under its lock (Task 28a), so saving says the review is done as it stands, with whether each source is the funder's own
+// document, and never drops a removal another member made meanwhile. Saving again clears an approval.
+export async function saveProfileReview(input: z.input<typeof reviewSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(reviewSchema, input);
+    await clientAgency(supabase, data.client_id);
+    const { data: id, error } = await supabase.rpc("grant_profile_review_save", { p_profile_id: data.profile_id, p: { licence_checked: data.licence_checked } });
+    if (error) reviewFailure(error, "save the review");
+    refresh();
+    return { ok: true, data: { id: id! } };
+  });
+}
+
+const profileSchema = z.strictObject({ client_id: recordId(), profile_id: recordId() });
+
+// "Approve research" (spec §8.3 steps 3 and 4): an owner or admin. The database drafts the agency's eligibility rules as pending, for the
+// requirement review, and tells the assigned staff of the agency's open applications on the grant.
+export async function approveProfileReview(input: z.input<typeof profileSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(profileSchema, input);
+    await clientAgency(supabase, data.client_id);
+    const { error } = await supabase.rpc("grant_profile_review_approve", { p_profile_id: data.profile_id });
+    if (error) reviewFailure(error, "approve the research");
+    refresh();
+    return { ok: true, data: { id: data.profile_id } };
+  });
+}
+
+const removeSchema = z.strictObject({ client_id: recordId(), item_id: recordId(), note: requiredText("Say why this statement is wrong", 1000) });
+
+// "Remove" one statement, with why (any member): it is hidden for this agency only, with every analysis resting on it, and the agency's
+// approval of this version is cleared.
+export async function removeProfileItem(input: z.input<typeof removeSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(removeSchema, input);
+    await clientAgency(supabase, data.client_id);
+    const { error } = await supabase.rpc("grant_profile_item_remove", { p_item_id: data.item_id, p_note: data.note });
+    if (error) reviewFailure(error, "remove the statement");
+    refresh();
+    return { ok: true, data: { id: data.item_id } };
+  });
+}
+
+const addSchema = z.strictObject({
+  client_id: recordId(),
+  profile_id: recordId(),
+  document_id: recordId(DOCUMENT_NOT_FOUND),
+  part: z.enum(PROFILE_PARTS.filter((p) => p !== "historical_award") as [ProfilePart, ...ProfilePart[]], { error: "Choose what the sentence is about" }),
+  quote: requiredText(QUOTE_NEEDED, 600),
+});
+
+// "Add a missed statement" (spec §8.3 step 2): the sentence pasted from one of the grant's official documents (or its funder's) as the
+// document writes it. Its section is the first of the document's current version that holds the words (quoteSection, normalized as the stored
+// text was); the database checks them again (GR031) and the licence's word limit (GR032), and keeps the statement as this agency's own.
+export async function addProfileItem(input: z.input<typeof addSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(addSchema, input);
+    await clientAgency(supabase, data.client_id);
+    const { data: item, error: itemError } = await supabase.from("grant_knowledge_items").select("id, current_version_id").eq("id", data.document_id).maybeSingle();
+    if (itemError) throw dbFailure(itemError, "read the document");
+    if (!item?.current_version_id) throw invalid({ document_id: DOCUMENT_NOT_FOUND });
+    const { data: sections, error: sectionsError } = await supabase.from("grant_knowledge_sections").select("id, text")
+      .eq("item_id", item.id).eq("version_id", item.current_version_id).not("text", "is", null).order("section_no").limit(500);
+    if (sectionsError) throw dbFailure(sectionsError, "read the document's text");
+    const quote = pastedQuote(data.quote);
+    const section = quoteSection((sections ?? []).map((s) => ({ id: s.id, text: s.text ?? "" })), quote);
+    if (section === null) throw invalid({ quote: CODE_MESSAGES.GR031! });
+    const { data: id, error } = await supabase.rpc("grant_profile_item_add", { p_profile_id: data.profile_id, p: { part: data.part, text: quote, quote, section_id: section } });
+    if (error?.code === "GR031") throw invalid({ quote: CODE_MESSAGES.GR031! });
+    if (error?.code === "GR032") throw invalid({ quote: QUOTE_LICENCE });
+    if (error) reviewFailure(error, "add the statement");
+    refresh();
+    return { ok: true, data: { id: id! } };
+  });
+}
+
+// "Refresh analysis" (spec §8.3 step 5), after a yes in its dialog: the patterns and the analysis computed again over the award records linked
+// now, an explicit choice that makes a new version needing review and approval. One infer_profile job for the asking client (the payer), the
+// person's (requested_by: they are told when it is ready); a second click of that client while it waits is the same job (its dedupe key,
+// which names the client: Task 28c, task-26-review.md M-7, so another client's refresh is its own job, its own requester told).
+export async function refreshAnalysis(input: z.input<typeof startSchema>): Promise<ActionResult<{ queued: true }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(startSchema, input);
+    const agencyId = await clientAgency(supabase, data.clientId);
+    const grant = await clientGrant(supabase, agencyId, data.opportunityId);
+    try {
+      await enqueueGrantJob(createAdminSupabase(), {
+        kind: "infer_profile", payload: { opportunity_id: grant.id, final: false, requested_by: userId, refresh: true }, clientId: data.clientId,
+        dedupeKey: `infer:${grant.id}:refresh:${data.clientId}`,
+      });
+    } catch (cause) {
+      console.error("could not queue the analysis refresh", { opportunityId: grant.id, code: failureCode(cause) });
+      throw fail(QUEUE_FAILED);
+    }
+    refresh();
+    return { ok: true, data: { queued: true } };
   });
 }

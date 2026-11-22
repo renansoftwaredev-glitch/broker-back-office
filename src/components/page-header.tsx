@@ -3,10 +3,12 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { cn } from "cn";
 import { SETTINGS_GROUPS } from "@/lib/nav";
+import { ActionStatusLine } from "./action-status";
 
 // Every page's header (Task 96e, direction §3.3): a back link to the parent page ("← Contacts", always the parent's own name), the one h1,
 // one sentence on what the page is for, and the page's primary action on the right (below the title on a phone). `meta`: a line of facts
 // under the sentence (a date, a count). The back link's name says where it goes ("Back to Contacts"), its visible words are the parent's.
+// Under it, the page-level status line where a provider holds one (ActionStatus: the grant pages, Task 42c); none elsewhere.
 // `menu`: the page's ⋮ (rare actions). After the actions on a wide screen; on a phone, at the header's top right beside the title, so it never
 // sits alone on a row of its own once the primary is pinned to the bottom (Task 98-3 review m6).
 export function PageHeader({
@@ -42,6 +44,7 @@ export function PageHeader({
           </div>
         )}
       </div>
+      <ActionStatusLine />
     </header>
   );
 }

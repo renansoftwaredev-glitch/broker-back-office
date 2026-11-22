@@ -8,11 +8,25 @@ Phases 1 and 2 are built, reviewed and fixed. Two independent reviews of the who
 
 A fresh reviewer then approved that last fix round (no serious findings; three small ones fixed the same night).
 
-**Phase 3 progress (updated 2026-11-18).** Milestone 3A (Tasks 1 to 18) is built, plus two extra fix tasks, 13b and 18a. Each task was checked by a fresh reviewer and fixed until the reviewer approved it. A separate reviewer then read all of 3A together; its two real findings were fixed in Task 18a. Milestone 3B has started: Tasks 19, 20 and 21 are done (claim checks, the reading instructions and the cost reserve, the research cache and run log).
+**Phase 3 progress (updated 2026-11-19).** Milestones 3A and 3B are built.
+- 3A (Tasks 1 to 18) closed on 2026-11-18.
+- 3B (Tasks 19 to 27b, with extra fix tasks 23b, 26b, 28a, 28b and 28c) is built and reviewed. It closes once one clean full test run passes, which is running now.
+- Each task was checked by a fresh reviewer and fixed until the reviewer approved it.
+- A separate reviewer read each milestone as a whole. 3A's two real findings went into Task 18a; 3B's three went into Tasks 28a to 28c.
 
-The 3A browser test run passed 697 of 732. 3 tests failed and 31 did not run behind them, all on pages outside the grant module. The cause is the Next.js warning overlay described in the backlog: `next dev` now flags this Next.js version for a security advisory, and its overlay covers the sidebar so clicks time out. The fix is the Next.js security upgrade, which is your call.
+What 3B adds:
+- **Funder research.** The system reads a grant's official documents section by section, quotes what the funder requires, checks each quote against the stored text, and keeps the funder's words apart from award patterns and from our analysis.
+- **Staff review.** Staff review it, and an owner or admin approves it. Eligibility rules drafted from it wait as pending rules for a person to decide.
+- **The research page.** It shows progress, what could not be read and why, the cost, and one next step.
+- **Accuracy test sets.** Five sets, built from six real federal funding notices. A second, independent agent labelled a quarter of each set without seeing the answers. On values such as amounts, deadlines and weights, it agreed on 51 of 54 to 19 of 19 items. All labels are drafts until a grant professional reviews them.
 
-One process note: on 2026-11-17 this session stopped partway through the 3A test run and held the shared test lock for about 27 hours, which blocked other sessions' browser runs. It was released on 2026-11-18. 36 tasks remain, 2 of them (49 and 50) held for you. That count includes the 3A checkpoint itself (Task 18), which closes once the full database and integration runs owed for Tasks 19 to 21 pass.
+There are 2 open items on the test runs.
+- **Browser tests.** The 3B run passed 698 of 743. 3 tests failed because of the Next.js warning overlay (the security upgrade is your call). 2 failed on the HQ page because a scheduled job missed its runs while this machine's database was down. That second one exposed a small accessibility bug in HQ's shared table, which is outside the grant module.
+- **Live AI check.** The model steps are tested on hand-written answers only. The first live check, L1, would read the six notices once with the real model: at most about $13.75, likely $3 to $5. It waits for your yes.
+
+One process note. On 2026-11-17 this session stopped partway through the 3A test run and held the shared test lock for about 27 hours, which blocked other sessions' browser runs. It was released on 2026-11-18.
+
+31 plan tasks remain (3C, 3D and 3E). 2 of them, Tasks 49 and 50, are held for you.
 
 Final test run of the whole CRM, 2026-11-16 (every suite, not only the grant module):
 
@@ -92,7 +106,20 @@ Decisions from the Phase 3 build so far (the full list, with reasons, is in the 
 18. **Shared work with Phases 4 and 5.** The Phase 4 (writer) and Phase 5 (agency operations) sessions each took their own migration dates and error codes so nothing overlaps: Phase 3 keeps 2026-11-15 and codes below GR100, Phase 4 has 2026-11-20 and GR100 to GR149, Phase 5 has 2026-11-25 and GR500 to GR599.
 19. **Phase 4's drafting must not ship before Phase 3 Tasks 32 and 43a.** The milestone review found two gaps in the AI drafting gate. Neither matters until something drafts. First, a grant staff enter by hand has no funder, so the funder's own AI rule is skipped: an approved grant-level "AI allowed" rule alone would open drafting, even for an NIH grant. Second, an approved "allowed" rule keeps counting after its source document is withdrawn. Tasks 43a and 32 close them, and the rule is in the merge notes. If wrong: nothing ships, because nothing is merged without you.
 20. **Test data never mixes with real grants.** Test award records link only to test grants, so a demo never shows test numbers on a real grant. If wrong: nothing for live use; test data exists only on local and demo databases.
-21. **Quotes must match whole words and whole numbers.** A quote is accepted only where it starts and ends on a word boundary, and "500" no longer matches inside "1,500". The older fact-reading check from Phase 1 still matches anywhere in the text. Task 28a brings all three quote checks onto one rule. If wrong: until then, a fact quote could match part of a word.
+21. **Quotes must match whole words and whole numbers.** All three quote checks now follow one rule, tested on 90 shared cases: the research check, the database check, and the older fact-reading check from Phase 1. A quote must start and end on a word boundary. A number never matches inside a bigger one, so none of these match:
+    - "500" inside "1,500" or inside "1 500";
+    - "five" inside "twenty-five";
+    - "a hundred" against "five hundred".
+    If wrong: a true quote is refused, never a false one kept, and staff can add the item by hand.
+22. **Approval covers exactly what was approved.**
+    - A drafted eligibility rule goes back to pending as soon as its source sentence leaves the approved research. So a dropped funder sentence can never keep a client ineligible.
+    - Re-reading a document that only changed its footer keeps the approval.
+    - A reworded but unchanged statement keeps its approved sentence.
+    - Approval needs the licence box ticked, and the database refuses it otherwise (new code GR049).
+    If wrong: more re-approvals than strictly needed.
+23. **A replaced official guide is marked "Replaced by …"** and is no longer read once its newer version has been read. If wrong: old guidance stays visible, clearly marked as replaced.
+24. **Each agency's own documents stay its own.** A document one agency adds is never read into research shared with other agencies. The page says so: "Your agency's own document. Shared research does not read it." If wrong: that agency adds its key sentences by hand.
+25. **Test data never decides anything real.** Mocked research never drafts rules on a live grant, and test award records link only to test grants. If wrong: nothing for live use.
 
 ## 6. Questions only you can answer
 
@@ -232,4 +259,6 @@ From the Phase 3 build so far:
 - The daily award refresh has no daily cap on calls. It runs only for grants with an open application, which keeps it small today.
 - A pattern sentence over more than 100 rows of one kind has no test yet.
 - Some award fields can be empty (title, for example), and the award screen must show that plainly.
+- HQ's shared table (outside the grant module): with an extra health row, it scrolls at phone width but cannot be reached by keyboard (axe "scrollable-region-focusable"). For the HQ lane.
+- Every worktree uses the same default test-service ports (4688, 4692), so two lanes' browser tests collide unless one moves its ports. The grant lane moves them when needed.
 - **Your call, and now blocking a clean browser test run: the Next.js security upgrade.** `next dev` says this Next.js version is affected by a published security advisory, and it suggests running `next upgrade --agent=security`. That was not run, because it changes the framework for the whole CRM and every lane. Since 2026-11-17 the dev server's warning overlay also covers the sidebar, so 3 browser tests outside the grant module fail and 31 behind them do not run. Upgrading fixes both. A production build is not affected by the overlay.

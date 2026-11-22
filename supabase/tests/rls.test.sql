@@ -384,6 +384,32 @@ insert into grant_eligibility_checks (client_id, workspace_id, application_id, o
 insert into grant_eligibility_findings (workspace_id, check_id, kind, outcome, severity, requirement_text, citation_url, explanation)
   select workspace_id, id, 'review', 'unknown', 'hard', 'A review', 'https://grants.gov/search-results-detail/1', 'Not reviewed yet'
   from grant_eligibility_checks;
+-- grants Phase 3 Task 29: a strategy brief on each application, its claim and the claim's reference to the workspace's fact (written by the
+-- grant_brief_* functions only)
+insert into grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version)
+  select client_id, workspace_id, id, opportunity_id, 1 from grant_applications;
+insert into grant_brief_claims (client_id, workspace_id, brief_id, section, position, claim_type, text, origin)
+  select client_id, workspace_id, id, 'eligibility', 0, 'verified_fact', 'Based in Texas.', 'code' from grant_strategy_briefs;
+insert into grant_brief_claim_refs (client_id, workspace_id, brief_id, claim_id, kind, fact_id)
+  select c.client_id, c.workspace_id, c.brief_id, c.id, 'fact', f.id from grant_brief_claims c join grant_facts f on f.workspace_id = c.workspace_id;
+-- grants Phase 3 Task 31: an assessment of each application's check (written by grant_assessment_save only)
+insert into grant_assessments (client_id, workspace_id, application_id, eligibility_check_id, match_points, match_possible, package_in_hand, package_total,
+                               research_confidence, components, inputs_hash, engine_version, computed_at)
+  select client_id, workspace_id, application_id, id, 0, 0, 0, 0, 'low', '{}', repeat('a', 64), 'grants-assess-1', now() from grant_eligibility_checks;
+-- grants Phase 3 Task 33: a client's confirmation on each application (written by grant_signoff_add only)
+insert into grant_step_signoffs (client_id, workspace_id, application_id, step_key, kind, person_name, person_role, note)
+  select client_id, workspace_id, id, 'objectives', 'client_confirmed', 'Ines Rivera', 'Owner', 'Confirmed on a call.' from grant_applications;
+-- grants Phase 3 Task 39: reviewer comments beside each linked document, with the client's permission, that document its signed form
+-- (written by grant_consent_record and grant_consent_revoke only)
+insert into vault_documents (client_id, company_id, class, file_name, mime, size_bytes, status, source, storage_path)
+  select client_id, company_id, 'grant_evidence', 'grant-evidence-1.pdf', 'application/pdf', 1, 'stored', 'staff', client_id || '/' || gen_random_uuid() from grant_documents;
+insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind)
+  select g.client_id, g.company_id, g.workspace_id, d.id, 'reviewer_feedback' from grant_documents g
+  join vault_documents d on d.client_id = g.client_id and d.company_id = g.company_id and d.class = 'grant_evidence';
+insert into grant_document_consents (client_id, workspace_id, document_id, purpose, scope, signer_name, signer_role, signed_on, applicant_not_reviewer,
+                                     evidence_document_id)
+  select r.client_id, r.workspace_id, r.id, 'reviewer_feedback_use', 'future_applications', 'Ines Rivera', 'Owner', current_date, true, e.id
+  from grant_documents r join grant_documents e on e.workspace_id = r.workspace_id and e.kind = 'other' where r.kind = 'reviewer_feedback';
 -- grants P3 Task 5: a shared knowledge item with a version and a section (written by the grant_knowledge_* functions only)
 insert into grant_knowledge_items (scope, doc_type, title, source_url, licence_status, evidence_label, data_origin, retrieved_from)
   values ('global', 'regulation', 'A regulation', 'https://www.ecfr.gov/rls-1', 'link_only', 'verified', 'live', 'https://www.ecfr.gov');
@@ -401,6 +427,14 @@ insert into grant_award_listings (listing, data_origin, retrieved_from) values (
 insert into grant_ai_use_rules (funder_id, rule, item_id, section_id, quote, source_url)
   select f.id, 'no_substantial_ai', s.item_id, s.id, 'A quote of the rule as it is written.', 'https://www.ecfr.gov/rls-1'
   from grant_funders f, grant_knowledge_sections s where f.funder_key = 'us:nsf' and s.section_hash = repeat('b', 64);
+-- grants P3 Task 22: research on the public record, one statement of it and agency 1's review (written by grant_profile_save and the
+-- grant_profile_* functions only)
+insert into grant_funder_profiles (opportunity_id, version, status, inputs_hash, source_version_ids, data_origin)
+  select id, 1, 'ready', repeat('c', 64), '{}', 'live' from grant_opportunities where source_id = 'rls-1';
+insert into grant_profile_items (profile_id, position, origin, part, claim_type, text)
+  select id, 0, 'code', 'criterion', 'missing_evidence', 'This funder publishes no scoring criteria in the documents read.' from grant_funder_profiles where inputs_hash = repeat('c', 64);
+insert into grant_profile_reviews (owner_agency_id, profile_id, inputs_hash)
+  select a.id, p.id, p.inputs_hash from agencies a, grant_funder_profiles p where a.name = 'agency-1' and p.inputs_hash = repeat('c', 64);
 -- Phase 4 Task 1: a writing run in each workspace (written by grant_writing_run_add only)
 insert into grant_writing_runs (client_id, workspace_id, workflow, outcome) select client_id, id, 'plan', 'ok' from grant_workspaces;
 -- Phase 4 Task 3: a frozen input per application and a ref of it (written by grant_writer_input_seed and grant_writer_input_take only)
@@ -544,6 +578,7 @@ select is(
                                                      'grant_knowledge_items', 'grant_knowledge_versions', 'grant_knowledge_sections', -- grants P3 Task 5: shared or an agency's, no client_id
                                                      'grant_awards', 'grant_award_links', 'grant_award_listings', -- grants P3 Task 10: public awards (a link by its grant's rule), no client_id
                                                      'grant_ai_use_rules', -- grants P3 Task 15: a funder's (shared) or an agency's, no client_id
+                                                     'grant_funder_profiles', 'grant_profile_items', 'grant_profile_reviews', -- grants P3 Task 22: research shared or an agency's, no client_id
                                                      'grant_eligibility_findings', -- grants Task 20: a check's, by its workspace (no client_id)
                                                      'grant_jobs', 'grant_research_cache')), -- grants Task 5: the service role's queue (members read codes through grant_job_status); grants P3 Task 21: the research cache, no client_id
   'the same check finds the member''s own client in every client table');
@@ -791,6 +826,11 @@ select is(
                                  'grant_knowledge_items', 'grant_knowledge_versions', 'grant_knowledge_sections', -- grants P3 Task 5: written by the grant_knowledge_* functions only
                                  'grant_awards', 'grant_award_links', 'grant_award_listings', -- grants P3 Task 10: written by the grant_award_* functions only
                                  'grant_ai_use_rules', -- grants P3 Task 15: written by the grant_ai_rule_* functions only; nothing deletes a rule
+                                 'grant_funder_profiles', 'grant_profile_items', 'grant_profile_reviews', -- grants P3 Task 22: written by grant_profile_save and the grant_profile_* functions only
+                                 'grant_strategy_briefs', 'grant_brief_claims', 'grant_brief_claim_refs', -- grants P3 Task 29: written by the grant_brief_* functions only
+                                 'grant_assessments', -- grants P3 Task 31: written by grant_assessment_save only
+                                 'grant_step_signoffs', -- grants P3 Task 33: written by grant_signoff_add only
+                                 'grant_document_consents', -- grants P3 Task 39: written by grant_consent_record and grant_consent_revoke only
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks',
                                  'grant_eligibility_findings', -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only
                                  'grant_writing_runs', -- Phase 4 Task 1: written by grant_writing_run_add only

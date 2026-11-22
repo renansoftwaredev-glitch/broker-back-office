@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 import type { Database } from "@/lib/database.types";
-import { computePatterns, formatDollars, PATTERN_KINDS, type PatternValue } from "@/lib/grants/awards/patterns";
+import { computePatterns, formatDollars, PATTERN_KINDS, type PatternValue, refreshOffered } from "@/lib/grants/awards/patterns";
 
 type Row = { source_id: string; recipient_uei: string; recipient_state: string | null; recipient_classes: string[]; amount_obligated_cents: number | null; fiscal_year: number };
 const rows: Row[] = JSON.parse(readFileSync("tests/fixtures/grants/awards/pattern-set.json", "utf8"));
@@ -236,5 +236,34 @@ describe("few records and Review Focus 2", () => {
   it("refuses a count above m or below 0 from the database", async () => {
     await expect(computePatterns(small(3, { state_share: { n: 5, numbers: { TX: 5, no_state: 0 } } }), 1)).rejects.toThrow();
     await expect(computePatterns(small(3, { state_share: { n: 3, numbers: { TX: -1, no_state: 0 } } }), 1)).rejects.toThrow();
+  });
+});
+
+// Task 26 fix round 1 (I-4, ruling T26-b): Refresh analysis is a paid choice that voids every approval, so it is offered only when the award
+// records linked to the grant are not the set the version's patterns were computed over. A re-sync that re-reads the same records offers nothing.
+// Task 28a (T26 N-1): the version records that set whether or not it gave a pattern (pattern_award_ids), so a refresh that computed none
+// from three or more records is not offered again until the set changes.
+describe("refreshOffered", () => {
+  it("offers nothing when the linked set is the set the patterns were computed over, whatever was re-read", () => {
+    expect(refreshOffered([3, 1, 2], [1, 2, 3])).toBe(false);
+  });
+  it("offers a refresh when a record was linked or unlinked since the patterns were computed", () => {
+    expect(refreshOffered([1, 2, 3, 4], [1, 2, 3])).toBe(true);
+    expect(refreshOffered([1, 2], [1, 2, 3])).toBe(true);
+    expect(refreshOffered([1, 2, 4], [1, 2, 3])).toBe(true);
+  });
+  it("after a refresh that computed no pattern from three records (every row masked), offers none again until the set changes", () => {
+    expect(refreshOffered([1, 2, 3], [1, 2, 3])).toBe(false);
+    expect(refreshOffered([1, 2, 3, 4], [1, 2, 3])).toBe(true);
+  });
+  it("a first build under three records offers one once a third is linked, and none while both sets are too few for a pattern", () => {
+    expect(refreshOffered([1, 2], [1, 2])).toBe(false);
+    expect(refreshOffered([1, 2, 3], [1, 2])).toBe(true);
+    expect(refreshOffered([1, 3], [1, 2])).toBe(false);
+  });
+  it("a version from before the set was recorded offers one only once there are enough records for a pattern", () => {
+    expect(refreshOffered([1, 2], null)).toBe(false);
+    expect(refreshOffered([], null)).toBe(false);
+    expect(refreshOffered([1, 2, 3], null)).toBe(true);
   });
 });

@@ -2,7 +2,9 @@
 // engine is given (rules and the review), and the words of the "What changed" notice. The missing-information task's words are the
 // database's (grants_applications.test.sql: ruling T20-b).
 import { describe, expect, it } from "vitest";
-import { engineRequirements, reviewSummary, whatChanged } from "@/lib/grants/check-service";
+import { engineRequirements, findingCauses, reviewSummary, whatChanged } from "@/lib/grants/check-service";
+import { checkEligibility, type EligibilityInput } from "@/lib/grants/eligibility";
+import { buildProfile } from "@/lib/grants/profile";
 
 const rule = (o: Record<string, unknown> = {}) => ({
   id: 1, kind: "max_employees", rule: { max: 50 }, requirement_text: "Fewer than 50 employees.", citation_url: "https://grants.gov/nofo.pdf",
@@ -64,5 +66,36 @@ describe("whatChanged", () => {
       .toBe("Grants.gov changed the close date, closing time and eligible applicant types on Nov 13, 2026");
     expect(whatChanged("opportunity_change", { fields: ["submission_text"], detected_at: "2026-11-13T07:02:00Z", source: "Grants.gov" }))
       .toBe("Grants.gov changed the submission text on Nov 13, 2026");
+  });
+});
+
+// Task 42d (ruling T42b-a): runCheck stores each finding's cause (its NvReason) so the brief can tell the agency's gaps from the client's
+describe("findingCauses", () => {
+  const review = { approved: true, complete: true, missingSources: 0, textResolved: true, hashMatches: true };
+  const input = (over: Partial<EligibilityInput>): EligibilityInput => ({
+    requirements: [], profile: new Map(), review, today: "2026-11-20", record: { official_url: "https://grants.gov/x", eligibility_text: null, applicant_codes: [] },
+    status: { verification: "verified", reason: null, shown: "open" } as unknown as EligibilityInput["status"], ...over,
+  });
+  const causesOf = (i: EligibilityInput) => {
+    const { findings } = checkEligibility(i);
+    return findings.map((f, n) => [f.missing ?? f.requirement_text, findingCauses(i, findings)[n]]);
+  };
+  const req = (id: number, kind: string, rule: unknown, approved = true) =>
+    ({ id, kind, rule, requirement_text: kind, citation_url: "https://grants.gov/x", citation_section: null, severity: "hard", approved }) as EligibilityInput["requirements"][number];
+
+  it("gives who may apply not recorded the rule's cause, and a missing fact the client's", () => {
+    expect(causesOf(input({ requirements: [req(1, "max_employees", { max: 50 })] }))).toEqual([
+      ["Who may apply is not recorded", "text_unresolved"], ["Employees", "missing_facts"],
+    ]);
+  });
+  it("gives the check's notes their own reasons, a pending rule its comparator's cause, and a decided finding none", () => {
+    const profile = buildProfile([{ id: 1, field_key: "employees", value: { count: 12, basis: "employees" }, state: "confirmed", created_at: "2026-11-01T00:00:00Z", valid_until: null, supersedes_id: null }], "2026-11-20");
+    const got = causesOf(input({
+      review: { ...review, approved: false, missingSources: 2, textResolved: false }, profile,
+      record: { official_url: "https://grants.gov/x", eligibility_text: "Small businesses only.", applicant_codes: [] },
+      status: { verification: "stale", reason: "not checked lately", shown: "open" } as unknown as EligibilityInput["status"],
+      requirements: [req(1, "applicant_type", { codes: ["23"] }), req(2, "max_employees", { max: 50 }), req(3, "other", {}, false)],
+    }));
+    expect(got.map(([, cause]) => cause)).toEqual(["not_reviewed", "missing_documents", "text_unresolved", "source_stale", "missing_facts", null, "text_unresolved"]);
   });
 });

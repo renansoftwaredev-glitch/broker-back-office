@@ -203,7 +203,10 @@ test.describe.serial("grant sources", () => {
     await expect(rule.getByRole("radio", { name: /^Ask first/ })).toBeChecked();
     await expect(rule.getByRole("radio", { name: /^Read without asking/ })).toBeVisible();
     await expect(rule.getByRole("radio", { name: /^Never read/ })).toBeVisible();
+    // the save refreshes a page that looks the same, so the action's own response, read to its end, is the settled page (Task 42c, carry T41)
+    const saved = page.waitForResponse((r) => r.request().method() === "POST" && r.request().headers()["next-action"] !== undefined);
     await scan.getByRole("button", { name: "Save rule" }).click();
+    await (await saved).finished();
     await expect(scan.getByRole("status")).toHaveText("Saved: Ask first.");
     await axe(page);
     await shots(page, "sources");

@@ -183,8 +183,8 @@ select throws_ok($$insert into grant_facts (client_id, workspace_id, field_key, 
   select f, pg_temp.id('Wx'), 'employees', 'Twelve staff', '{"count": 12, "basis": "payroll"}', 'document', dx, 'page 2' from fx$$,
   '23514', null, 'a document fact without quote is refused, whoever writes');
 select throws_ok($$insert into grant_facts (client_id, workspace_id, claim, source, document_id, location, quote)
-  select f, pg_temp.id('Wx'), 'Twelve staff', 'document', dy, 'page 1', 'We employ 12 people.' from fx$$,
-  '23503', null, 'a fact citing Dy from Wx is refused');
+  select f, pg_temp.id('Wx'), 'Twelve staff', 'document', dy, 'page 1', 'We employ 12 people.' from fx; set constraints all immediate$$,
+  '23503', null, 'a fact citing Dy from Wx is refused'); -- Task 23b: the key is checked at commit
 select throws_ok($$insert into grant_facts (client_id, workspace_id, claim, source, state) select f, pg_temp.id('Wx'), 'x', 'staff_entry', 'confirmed' from fx$$,
   '23514', null, 'a confirmed fact always names its confirmer and note');
 select throws_ok($$insert into grant_facts (client_id, workspace_id, claim, source, extraction_confidence) select f, pg_temp.id('Wx'), 'x', 'staff_entry', 0.9 from fx$$,
@@ -202,7 +202,8 @@ select throws_ok($$insert into grant_ai_runs (client_id, workspace_id, document_
   '23503', null, 'a run of Wx cannot read Dy');
 insert into grant_ai_runs (id, client_id, workspace_id, document_id, outcome) overriding system value
   select r, f, pg_temp.id('Wx'), dx, 'ok' from fx, (values (77), (78)) v (r);
-select throws_ok($$insert into grant_facts (client_id, workspace_id, claim, source, ai_run_id) select f, pg_temp.id('Wx'), 'x', 'staff_entry', 79 from fx$$,
+select throws_ok($$insert into grant_facts (client_id, workspace_id, claim, source, ai_run_id) select f, pg_temp.id('Wx'), 'x', 'staff_entry', 79 from fx;
+    set constraints all immediate$$, -- Task 23b: the key is checked at commit
   '23503', null, 'a fact cannot name a run that does not exist');
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');

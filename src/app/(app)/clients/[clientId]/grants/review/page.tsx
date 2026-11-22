@@ -10,6 +10,7 @@ import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data
 import { getClientTeam } from "@/lib/data/team";
 import { dayIn, plural } from "@/lib/format";
 import { loadReviewQueue } from "@/lib/grants/data";
+import { DOC_TYPE_WORDS, WAITING_WORDS } from "@/lib/grants/knowledge/words";
 import { ruleSummary } from "@/lib/grants/rule-form";
 import { httpsUrl, plainText } from "@/lib/grants/search";
 import { reviewSources } from "@/lib/grants/sentences";
@@ -27,7 +28,9 @@ const count = (v: unknown) => (Array.isArray(v) ? v.length : 0);
 // here (the database refuses while official documents are missing, a rule waits or the grant changed, in GR007's, GR012's and GR013's words);
 // grants entered by hand past their 30-day re-check; and the client's documents due for disposal (loadDueForDisposal exactly), confirmed on
 // Retention; and staff judgements of `other` rules waiting for confirmation (fix round 1, M-1), each linking to its finding on the
-// application, where it is confirmed or rejected. Owners and admins only: staff get the house 404 before the plan is read, as on Retention;
+// application, where it is confirmed or rejected. Task 26b: the rules drafted from approved funder research wait with the staff rules, so the
+// page lists every item the menu's count counts. Task 38: the strategy briefs submitted for approval and the documents waiting for their
+// licence check too (briefs_waiting, knowledge_waiting). Owners and admins only: staff get the house 404 before the plan is read, as on Retention;
 // a client off the funding pack is a 404 and one without the grant desk the locked page.
 export default async function ReviewPage({ params }: PageProps<"/clients/[clientId]/grants/review">) {
   const client = await getClient(parseId((await params).clientId));
@@ -44,19 +47,21 @@ export default async function ReviewPage({ params }: PageProps<"/clients/[client
     id: r.id, grantTitle: plainText(r.title), grantHref: `${base}/${r.opportunity_id}/requirements`, quote: r.requirement_text, summary: ruleSummary(r.kind, r.rule),
     strict: r.severity === "adjustable" || r.kind === "request_range" ? "Can be adjusted" : "Must be met",
     cite: { href: httpsUrl(r.citation_url), section: r.citation_section }, again: r.review_state === "approved", testData: r.data_origin !== "live",
+    drafted: r.drafted, note: r.drafted ? r.review_note : null, // Task 26b: a rule drafted from the funder research
   }));
   const reviews: ReviewItem[] = q.reviews.map((r) => ({
     id: r.id, grantTitle: plainText(r.grant.title), grantHref: `${base}/${r.opportunity_id}`, reviewHref: `${base}/${r.opportunity_id}/requirements`,
     read: count(r.sources_read), total: reviewSources(r.grant).length, missing: count(r.missing_sources), resolved: r.eligibility_text_resolved,
     complete: r.outcome === "complete", note: r.outcome_note, saved: day(r.reviewed_at), testData: r.grant.data_origin !== "live", // F4 (Task 25)
   }));
-  const waiting = q.grants.length + rules.length + reviews.length + q.rechecks.length + q.disposals.length + q.judgements.length;
+  const waiting = q.grants.length + rules.length + reviews.length + q.rechecks.length + q.disposals.length + q.judgements.length + q.research.length
+    + q.briefs.length + q.knowledge.length;
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <PageHeader
         title="Review"
-        intro="What waits for an owner or admin: grants entered by hand, the rules staff wrote, requirement reviews to approve, staff judgements to confirm, grants due for their 30-day re-check and documents due for disposal."
+        intro="What waits for an owner or admin: grants entered by hand, the rules staff wrote or the funder research drafted, requirement reviews, funder research and strategy briefs to approve, documents whose licence nobody has checked, staff judgements to confirm, grants due for their 30-day re-check and documents due for disposal."
         meta={waiting > 0 ? `${plural(waiting, "item")} waiting` : "Nothing waiting"}
       />
 
@@ -77,6 +82,67 @@ export default async function ReviewPage({ params }: PageProps<"/clients/[client
       <Section id="reviews" title={`Requirement reviews waiting for approval (${reviews.length})`}>
         <p className="text-sm text-muted-foreground">Approve a review once every official source is read and every rule on its grant is decided. Every open application on the grant is then checked again.</p>
         <ReviewQueue clientId={client.id} items={reviews} />
+      </Section>
+
+      {/* Phase 3 Task 26 (spec §15.2, §16.1): each grant's funder research waiting for approval opens its Funder research page */}
+      <Section id="research" title={`Research waiting for approval (${q.research.length})`}>
+        <p className="text-sm text-muted-foreground">Open each grant&apos;s funder research, check its statements against the funder&apos;s sentences, then approve it there. Approving drafts the grant&apos;s eligibility rules for the requirement review.</p>
+        {q.research.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No funder research waits for approval.</p>
+        ) : (
+          <ul className="flex flex-col" aria-label="Research waiting for approval">
+            {q.research.map((f) => (
+              <li key={f.id} className="flex min-w-0 flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
+                <AppLink href={`${base}/${f.opportunityId}/research`} className="w-fit font-medium [overflow-wrap:anywhere]">{plainText(f.title) || "A grant"}</AppLink>
+                {f.dataOrigin !== "live" && <TestDataTag />}
+                <span className="text-sm text-muted-foreground">
+                  Built {day(f.builtAt)}{f.read < f.total ? ` · ${f.read} of ${f.total} sections read` : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+
+      {/* Task 38 (spec §14, §16.1; ruling T38-f): each brief submitted for approval opens its Strategy page, where it is approved */}
+      <Section id="briefs" title={`Briefs waiting for approval (${q.briefs.length})`}>
+        <p className="text-sm text-muted-foreground">Open each strategy brief, check its statements against their sources, then approve it there with a recommendation.</p>
+        {q.briefs.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No strategy brief waits for approval.</p>
+        ) : (
+          <ul className="flex flex-col" aria-label="Briefs waiting for approval">
+            {q.briefs.map((b) => (
+              <li key={b.id} className="flex min-w-0 flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
+                <AppLink href={`/clients/${b.clientId}/grants/applications/${b.applicationId}/strategy`} className="w-fit font-medium [overflow-wrap:anywhere]">
+                  {plainText(b.title) || "A grant"}
+                </AppLink>
+                {b.testData && <TestDataTag />}
+                <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{b.company} · submitted {day(b.submittedAt)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+
+      {/* Task 38 (spec §7.2, §16.1; ruling T38-f): what the Knowledge page labels Waiting for licence review, for whoever may check it */}
+      <Section id="knowledge" title={`Knowledge items waiting for licence review (${q.knowledge.length})`}>
+        <p className="text-sm text-muted-foreground">{WAITING_WORDS.tip} Open each on Knowledge and record what its licence allows.</p>
+        {q.knowledge.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No document waits for its licence check.</p>
+        ) : (
+          <ul className="flex flex-col" aria-label="Knowledge items waiting for licence review">
+            {/* shortcut: the Knowledge page lists the first KNOWLEDGE_LIST_MAX items, so a link past 100 waiting items finds no row; add a filter when an agency holds that many */}
+            {q.knowledge.map((k) => (
+              <li key={k.id} className="flex min-w-0 flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
+                <AppLink href={`${base}/knowledge#knowledge-item-${k.id}`} className="w-fit font-medium [overflow-wrap:anywhere]">{k.title}</AppLink>
+                {k.data_origin !== "live" && <TestDataTag />}
+                <span className="text-sm text-muted-foreground">
+                  {DOC_TYPE_WORDS[k.doc_type] ?? "Document"} · {k.owner_agency_id === null ? "shared with every agency" : "your agency's"} · added {day(k.created_at)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
       </Section>
 
       <Section id="judgements" title={`Judgements waiting for confirmation (${q.judgements.length})`}>

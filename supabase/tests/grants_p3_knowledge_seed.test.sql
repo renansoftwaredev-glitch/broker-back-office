@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(17);
+select plan(21);
 
 -- Phase 3 Task 9 (spec §5.8, §7.2; rulings P3-12, P3-13, T9-a, T9-c): the knowledge seed list that 20261115000900 writes. Its rows are the
 -- shared items with no writer and no grant (grant_knowledge_item_add records its writer, grant_knowledge_item_auto its grant), 41 of them, as
@@ -42,6 +42,18 @@ select is((select count(*)::int from pg_temp.seeded() where version_label is nul
 
 select is(private.grant_knowledge_seed(), 0, 'running the insert again adds no row');
 select is((select count(*)::int from pg_temp.seeded()), 41, '(still 41)');
+
+-- Task 28b fix round 1 (ruling T28b-a; review M-5): a guide is marked replaced only once its successor is in force, so a page never calls a
+-- guide still in force replaced (the GFA, announced to replace PAPPG 24-1 in early 2027, is the case to come)
+update public.grant_knowledge_items set superseded_by = null where id = pg_temp.cited('PA-24-245');
+update public.grant_knowledge_items set effective_date = current_date + 30 where id = pg_temp.cited('PA-27-100');
+select throws_ok($$select private.grant_knowledge_seed()$$, '23514', null, 'the seed refuses to mark PA-24-245 replaced while PA-27-100 is not yet in force');
+select throws_ok($$update public.grant_knowledge_items set superseded_by = pg_temp.cited('PA-27-100') where id = pg_temp.cited('PA-24-245')$$, '23514', null,
+  'and so does any other writer of the column');
+update public.grant_knowledge_items set effective_date = current_date where id = pg_temp.cited('PA-27-100');
+select is(private.grant_knowledge_seed(), 0, 'from its successor''s effective date the seed marks it again, adding no row');
+select is((select superseded_by from public.grant_knowledge_items where id = pg_temp.cited('PA-24-245')), pg_temp.cited('PA-27-100'),
+  'PA-24-245 is replaced by PA-27-100 once more');
 
 -- ---------------------------------------------------------------- search (ruling T9-a)
 
