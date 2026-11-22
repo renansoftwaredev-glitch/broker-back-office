@@ -17,7 +17,7 @@ import { uploadContract } from "@/lib/signing/upload";
 // signers, fields, link days and reminders) to this contact with one click. Task ES-2a (item 10): "Add someone for a copy" (up to 5):
 // people who never sign and get the signed copy by email once everyone has signed, for a one-off send and a template alike. Task ES-2a
 // (item 8): each signer's identity check before the document opens: none, a code emailed to them, or an access code the sender gives them
-// (a template's signers: none or an emailed code for all); `identityDefault` is the emailed code for a funding client.
+// (ES-2a fix round 1, item 17: a template's signers too, each their own); `identityDefault` is the emailed code for a funding client.
 
 const UNREACHABLE = "Could not reach the server. Check your connection and try again.";
 type Source = "saved" | "upload" | "text";
@@ -50,7 +50,7 @@ export function SendForSignatureForm({
   contracts: { id: number; file_name: string }[];
   excluded: string[];
   team?: { userId: string; email: string }[];
-  templates?: { id: number; name: string }[];
+  templates?: { id: number; name: string; signers?: { position: number; role: string }[] }[];
   identityDefault?: "none" | "email_code";
 }) {
   const router = useRouter();
@@ -65,7 +65,10 @@ export function SendForSignatureForm({
   const nextKey = useRef(1);
   const [templateId, setTemplateId] = useState("");
   const [copies, setCopies] = useState<Copy[]>([]);
-  const [templateCheck, setTemplateCheck] = useState<"none" | "email_code">(identityDefault);
+  // ES-2a fix round 1 (item 17): each template signer's own check, by position (an access code too)
+  const [templateChecks, setTemplateChecks] = useState<Record<number, { check: Check; code: string }>>({});
+  const templateSigners = templates.find((t) => String(t.id) === templateId)?.signers ?? [{ position: 1, role: "Signer 1" }];
+  const checkOf = (position: number) => templateChecks[position] ?? { check: identityDefault, code: "" };
   const nextCopy = useRef(0);
 
 
@@ -202,6 +205,10 @@ export function SendForSignatureForm({
   async function sendTemplate(form: HTMLFormElement, deal: number | null) {
     const fields: Record<string, string> = {};
     const copyEntries = copyList(fields);
+    for (const s of templateSigners) {
+      const { check, code } = checkOf(s.position);
+      if (check === "access_code" && !ACCESS_CODE.test(code.replace(/[\s-]/g, "").toUpperCase())) fields[`template-code-${s.position}`] = "Use 4 to 20 letters or numbers";
+    }
     if (Object.keys(fields).length > 0) return stop(null, fields);
     setStatus("Sending…");
     const result = await sendFromTemplate({
@@ -210,11 +217,15 @@ export function SendForSignatureForm({
       contact_id: contactId,
       opportunity_id: deal,
       ...(copyEntries.length > 0 && { copies: copyEntries }),
-      identity_all: templateCheck,
+      identity: templateSigners.map((s) => {
+        const { check, code } = checkOf(s.position);
+        return { position: s.position, check, ...(check === "access_code" && { code }) };
+      }),
     });
     if (!result.ok) return stop(result.error, result.fieldErrors ?? {});
     form.reset();
     setTemplateId("");
+    setTemplateChecks({});
     setCopies([]);
     setError(null);
     setBusy(false);
@@ -252,7 +263,10 @@ export function SendForSignatureForm({
           label="Template"
           id="template_id"
           value={templateId}
-          onChange={(event) => setTemplateId(event.target.value)}
+          onChange={(event) => {
+            setTemplateId(event.target.value);
+            setTemplateChecks({});
+          }}
           hint="A template sets the document, who signs, the fields, the link days and the reminders."
           error={fieldErrors.template_id}
         >
@@ -398,17 +412,36 @@ export function SendForSignatureForm({
         </>
       )}
       {templateId && (
-        <SelectField
-          label="Identity check, every signer"
-          id="template-check"
-          value={templateCheck}
-          onChange={(event) => setTemplateCheck(event.target.value as "none" | "email_code")}
-          hint="Asked before the document opens. For an access code, send the document without a template."
-        >
-          {CHECKS.filter(([value]) => value !== "access_code").map(([value, label]) => (
-            <option key={value} value={value}>{label}</option>
-          ))}
-        </SelectField>
+        <fieldset className="flex min-w-0 flex-col gap-3">
+          <legend className="mb-1 text-sm font-medium">Identity check</legend>
+          <p className="meta">Asked before the document opens. A new link asks again.</p>
+          {templateSigners.map((s) => {
+            const { check, code } = checkOf(s.position);
+            const set = (next: Partial<{ check: Check; code: string }>) => setTemplateChecks((all) => ({ ...all, [s.position]: { ...checkOf(s.position), ...next } }));
+            return (
+              <div key={s.position} className="flex min-w-0 flex-col gap-3">
+                <SelectField label={`Identity check, ${s.role} (signer ${s.position})`} id={`template-check-${s.position}`} value={check} onChange={(event) => set({ check: event.target.value as Check })}>
+                  {CHECKS.map(([value, label]) => (
+                    <option key={value} value={value}>{label}</option>
+                  ))}
+                </SelectField>
+                {check === "access_code" && (
+                  <TextField
+                    label={`Access code, ${s.role} (signer ${s.position})`}
+                    id={`template-code-${s.position}`}
+                    maxLength={40}
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={code}
+                    onChange={(event) => set({ code: event.target.value })}
+                    hint="4 to 20 letters or numbers. Tell them yourself, for example by phone: we never email it. After 5 wrong tries the link locks until you send it again."
+                    error={fieldErrors[`template-code-${s.position}`]}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </fieldset>
       )}
       <fieldset className="flex min-w-0 flex-col gap-3">
         <legend className="mb-1 text-sm font-medium">Gets a copy (optional)</legend>

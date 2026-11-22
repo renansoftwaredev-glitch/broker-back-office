@@ -39,6 +39,8 @@ type EventRow = {
     dest?: string;
     host?: string;
     check?: "access_code" | "email_code"; // Task ES-2a (item 8): identity_passed
+    portal?: boolean; // ES-2a fix round 1 (item 1): passed in the portal, at passed_at (recorded when the press made or reused the request)
+    passed_at?: string;
     // a hand-off (Task 87)
     from_name?: string | null;
     from_email?: string | null;
@@ -92,7 +94,7 @@ function auditHead(rows: EventRow[]): { sha256: string; events: number } | undef
 function passed(rows: EventRow[]): StampSigner["identity"] {
   const before = rows.slice(0, rows.findIndex((e) => e.kind === "signed") + 1 || rows.length);
   const pass = before.findLast((e) => e.kind === "identity_passed" && e.detail?.check);
-  return pass ? { check: pass.detail.check!, at: new Date(pass.at) } : null;
+  return pass ? { check: pass.detail.check!, at: new Date(pass.detail.passed_at ?? pass.at), portal: !!pass.detail.portal } : null;
 }
 
 function seen(rows: EventRow[]): "opened" | "shown" | null {

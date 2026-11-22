@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { StepUp } from "@/components/funding/step-up";
 import { FormError, TextAreaField, TextField } from "@/components/text-field";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { archiveSigningTemplate, changeSigningDeadline, pauseBulkSend, replaceSigner, sendSigningAgain, startInPerson, voidSigning } from "@/lib/actions/signing";
+import { archiveSigningTemplate, changeSigningDeadline, pauseBulkSend, replaceSigner, sendCopiesAgain, sendSigningAgain, startInPerson, voidSigning } from "@/lib/actions/signing";
 
 // Documents & Contracts for staff (engine Task 84b): Send again, and the signed copy's download; Task 85a: Void and Sign in person; Task
 // 85b: Archive a template; Task 87: Replace signer. Each says what happened in a live region.
@@ -59,6 +59,44 @@ export function SendAgainButton({ clientId, requestId, title, waiting = true }: 
         {status}
       </span>
       <FormError id={`send-again-${requestId}-error`} message={error} />
+    </span>
+  );
+}
+
+/**
+ * ES-2a fix round 1 (item 7): "Send the copy again" on a signed request whose copy-only recipients did not all get the signed copy (held by
+ * a closed day, refused, failed, or no email sender then). Says how many went; the page then shows each copy's state again.
+ */
+export function SendCopiesAgainButton({ clientId, requestId }: { clientId: number; requestId: number }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  async function again() {
+    setBusy(true);
+    setError(null);
+    setStatus("Sending…");
+    const result = await sendCopiesAgain({ client_id: clientId, request_id: requestId }).catch(() => ({ ok: false as const, error: UNREACHABLE }));
+    setBusy(false);
+    if (!result.ok) {
+      setStatus("");
+      return setError(result.error);
+    }
+    const { sent, left } = result.data;
+    setStatus(left > 0 ? `Sent ${sent}. ${left} did not go; the history says why.` : sent > 0 ? `Sent ${sent === 1 ? "the copy" : `all ${sent} copies`}.` : "Every copy has gone already.");
+    router.refresh();
+  }
+
+  return (
+    <span className="flex flex-col items-start gap-1">
+      <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void again()} aria-describedby={`copies-again-${requestId}-error`}>
+        Send the copy again
+      </Button>
+      <span role="status" className="meta min-h-5">
+        {status}
+      </span>
+      <FormError id={`copies-again-${requestId}-error`} message={error} />
     </span>
   );
 }

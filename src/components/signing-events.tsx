@@ -74,7 +74,8 @@ const EVENT_WORDS: Record<string, string> = {
   downloaded: "Signed copy downloaded",
   tamper_detected: "File check failed",
   handed_off: "Handed to someone else", // Task 87
-  portal: "Signed in the portal, no email sent", // an application signed inside the client's funding file (funding spec §12, C423)
+  // an application signed inside the client's funding file (funding spec §12, C423); ES-2a fix round 1: or one staff emailed, signed there
+  portal: "Signed through the applicant's own portal",
   // Task ES-2a (item 10)
   copy_added: "Added to get a copy",
   copy_sent: "Signed copy emailed",

@@ -2,7 +2,7 @@
 
 import { PenLine } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, type Ref, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import type { LinkAuthorization } from "@/lib/vault/link";
@@ -66,6 +66,7 @@ export function SignStep({
   total = 5,
   onBack,
   onChanged,
+  identity,
 }: {
   titleRef: Ref<HTMLHeadingElement>;
   heading: string; // "Brightline Plumbing LLC · $60,000"
@@ -80,6 +81,7 @@ export function SignStep({
   total?: number;
   onBack: () => void;
   onChanged: () => void; // the route said the page's lines or boxes changed: load them again
+  identity?: ReactNode; // ES-2a fix round 1 (item 1): the emailed code step (drawn on the server), shown before the form
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -137,7 +139,7 @@ export function SignStep({
   }
 
   const is = (field: string) => (marked.has(field) || added.includes(field) ? true : undefined);
-  return (
+  const form = (
     <form
       ref={formRef}
       method="post"
@@ -284,5 +286,14 @@ export function SignStep({
         </Button>
       </div>
     </form>
+  );
+  // one grid item, so the step frame's layout is unchanged
+  return identity ? (
+    <div className="flex min-w-0 flex-col gap-5">
+      {identity}
+      {form}
+    </div>
+  ) : (
+    form
   );
 }

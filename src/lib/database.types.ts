@@ -5953,7 +5953,7 @@ isOneToOne: false
             }[]
                            },
 "link_application_sign":
-{ Args: { "p_answers_sha256"?: string,"p_client_id": number,"p_document_id": number,"p_page_count": number,"p_sha256": string,"p_token_hash": string }; Returns: Json
+{ Args: { "p_answers_sha256"?: string,"p_client_id": number,"p_document_id": number,"p_page_count": number,"p_session_hash"?: string,"p_sha256": string,"p_token_hash": string }; Returns: Json
                            },
 "link_application_text":
 { Args: { "p_client_id": number,"p_lines": (string)[],"p_request_id": number,"p_token_hash": string }; Returns: undefined
@@ -5963,6 +5963,12 @@ isOneToOne: false
                            },
 "link_close_file":
 { Args: { "p_client_id": number,"p_token_hash": string }; Returns: undefined
+                           },
+"link_code_message_begin":
+{ Args: { "p_body": string,"p_client_id": number,"p_code_hash": string,"p_code_salt": string,"p_subject": string,"p_token_hash": string }; Returns: Json
+                           },
+"link_code_message_finish":
+{ Args: { "p_client_id": number,"p_error_code": string,"p_message_id": number,"p_permanent"?: boolean,"p_provider_id": string }; Returns: undefined
                            },
 "link_disclosure_key":
 { Args: { "p_client_id": number,"p_offer_id": number,"p_token_hash": string }; Returns: Json
@@ -5984,12 +5990,18 @@ isOneToOne: false
             }[]
                            },
 "link_fee_agreement_sign":
-{ Args: { "p_client_id": number,"p_document_id": number,"p_page_count": number,"p_sha256": string,"p_token_hash": string }; Returns: Json
+{ Args: { "p_client_id": number,"p_document_id": number,"p_page_count": number,"p_session_hash"?: string,"p_sha256": string,"p_token_hash": string }; Returns: Json
                            },
 "link_held_boxes":
 { Args: { "p_client_id": number,"p_token_hash": string }; Returns: {
               "channel": string,"purpose": string,"since": string
             }[]
+                           },
+"link_identity_state":
+{ Args: { "p_client_id": number,"p_session_hash": string,"p_token_hash": string }; Returns: Json
+                           },
+"link_identity_try":
+{ Args: { "p_client_id": number,"p_hash": string,"p_ip": string,"p_session_hash": string,"p_token_hash": string,"p_user_agent": string }; Returns: string
                            },
 "link_items_held":
 { Args: { "p_client_id": number,"p_link_id": number }; Returns: (string)[]
@@ -6845,6 +6857,12 @@ isOneToOne: false
                            },
 "signing_copy_message_finish":
 { Args: { "p_client_id": number,"p_copy_id": number,"p_error_code": string,"p_permanent"?: boolean,"p_provider_id": string }; Returns: undefined
+                           },
+"signing_copy_retry":
+{ Args: { "p_client_id": number,"p_request_id": number }; Returns: number
+                           },
+"signing_copy_unsent":
+{ Args: { "p_client_id": number,"p_code": string,"p_copy_id": number }; Returns: undefined
                            },
 "signing_create":
 { Args: { "p_client_id": number,"p_contact_id": number,"p_document_id": number,"p_expires_at": string,"p_fields"?: Json,"p_not_excluded": boolean,"p_opportunity_id": number,"p_original_sha256": string,"p_page_count": number,"p_remind_every_days": number,"p_signers"?: Json,"p_source": string,"p_title": string }; Returns: number

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { cache, type ReactNode } from "react";
 import { BusinessBar } from "@/components/booking/business-bar";
@@ -8,6 +9,7 @@ import { heldGroups, startStep } from "@/components/funding/apply/steps";
 import { DocumentItem, LinkPage } from "@/components/funding/link-page";
 import type { OnRecordChoices } from "@/components/funding/portal-footer";
 import { FileHero, WhatYouSigned } from "@/components/funding/portal-file";
+import { codeNotice, PortalCodeStep } from "@/components/funding/portal-code-step";
 import { CERTIFICATION } from "@/lib/funding/application-pdf";
 import { composeApplication, shownHash } from "@/lib/funding/application-server";
 import { CLAUSES, stillApplying } from "@/lib/funding/fee-agreement";
@@ -18,7 +20,9 @@ import { isRoutePipeline } from "@/lib/funding/phases";
 import { feeLine, fileSummary, hoursLine, neededGroups, nothingAsked, portalDate, signedCards, statementsLine, stillAsked, withOfferTerms } from "@/lib/funding/portal";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
+import { IDENTITY_COOKIE, linkIdentityState } from "@/lib/signing/identity";
 import { portalDisclosure } from "@/lib/signing/steps";
+import { isLinkToken } from "@/lib/proposals/token";
 import { formatMoneyShort } from "@/lib/money";
 import { localDate } from "@/lib/time";
 import { linkView, portalView, resolveDocumentLink } from "@/lib/vault/link";
@@ -34,7 +38,9 @@ import { linkView, portalView, resolveDocumentLink } from "@/lib/vault/link";
 // held boxes on every page. Task F1-10: step 5 shows the application's own words as its PDF prints them, the lines the sign route keeps (C460);
 // What you signed says when a permission stopped (C440) and shows the application's kept text (C441). Task F1-8 (C472): step 5 posts the hash
 // of the very lines it renders, so the sign route refuses a signature over lines that changed after the page loaded. Task F1-11 part B (C477):
-// each offer card says our fee as the client agreed it, or no fee and why (portalView's offerFees, portal.ts feeLine).
+// each offer card says our fee as the client agreed it, or no fee and why (portalView's offerFees, portal.ts feeLine). ES-2a fix round 1
+// (item 1): every sign stop (the application's, an owner's, the fee agreement's) shows the emailed code step first (PortalCodeStep, plain
+// forms to /d/<token>/code); reading its state records nothing, and the page never sends a code by itself.
 const resolve = cache((token: string) => resolveDocumentLink(createAdminSupabase(), token)); // one lookup for the metadata and the page
 
 export async function generateMetadata({ params }: PageProps<"/d/[token]">): Promise<Metadata> {
@@ -59,10 +65,18 @@ async function noteSummary(clientId: number) {
   return slug ? ((await intakePage(slug))?.summary ?? null) : null;
 }
 
-export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]">) {
+export default async function DocumentLinkPage({ params, searchParams }: PageProps<"/d/[token]">) {
   const { token } = await params;
   const link = (await resolve(token)) ?? notFound();
   const db = scopedDb(createAdminSupabase(), link.clientId);
+  // ES-2a fix round 1 (item 1): the code step for a sign stop, with this browser's pass (its cookie) and the code route's outcome
+  const query = await searchParams;
+  const fromCode = typeof query.code === "string" || typeof query.code_error === "string";
+  const identity = async (level?: 3) => {
+    const session = (await cookies()).get(IDENTITY_COOKIE)?.value;
+    const state = await linkIdentityState(db, token, isLinkToken(session) ? session : null);
+    return <PortalCodeStep action={`/d/${token}/code`} state={state} notice={codeNotice(query.code_error, query.code)} level={level} />;
+  };
   const [view, portal] = await Promise.all([linkView(db, link), portalView(db, link, token)]);
   const funding = portal.pack === "funding";
   const terms = new Map(portal.offerTerms.map((t) => [t.offerId, t]));
@@ -90,7 +104,9 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
   const agreementProps = async () => {
     const lines = (await portalDisclosure(db, link.business)).lines;
     const now = new Date();
-    return agreementBox ? { requestId: agreementBox.requestId, disclosure: lines, today: portalDate(now.toISOString(), link.timeZone, true), shown: shownHash([...CLAUSES], lines) } : null;
+    return agreementBox
+      ? { requestId: agreementBox.requestId, disclosure: lines, today: portalDate(now.toISOString(), link.timeZone, true), shown: shownHash([...CLAUSES], lines), identity: await identity(3) }
+      : null;
   };
   // F2-C2 (funding F-2 spec §6.3, §6.4): an owner's own link, while their copy is unsigned on an open file: their three stops, with their own
   // copy as the sign route composes it for them (only their own last 4) and their two permissions, never a fee. EN908 (I2): every link of
@@ -133,7 +149,8 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
     const document = copy?.text ?? [];
     const disclosure = (await portalDisclosure(db, link.business)).lines;
     const home = Object.fromEntries(HOME.map((k) => [k, text(a[k]) ?? ""]));
-    const startAt = HOME.slice(0, 4).some((k) => !text(a[k])) ? 1 : (portal.details.asked && !portal.details.done) || toUpload.length > 0 ? 2 : 3;
+    // ES-2a fix round 1 (item 1): back from the code step (its 303), on the Sign stop where it was asked
+    const startAt = fromCode ? 3 : HOME.slice(0, 4).some((k) => !text(a[k])) ? 1 : (portal.details.asked && !portal.details.done) || toUpload.length > 0 ? 2 : 3;
     return (
       <OwnerSteps
         business={link.business}
@@ -151,6 +168,7 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
         today={portalDate(now.toISOString(), link.timeZone, true)}
         shown={shownHash(document, disclosure)}
         footer={footer}
+        identity={await identity()}
       />
     );
   }
@@ -169,7 +187,7 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
       <ApplicationSteps
         business={link.business}
         logoUrl={portal.logoUrl}
-        startAt={startStep({ answers: portal.application.answers, detailsDone: portal.details.done || !portal.details.asked, documents: view.documents })}
+        startAt={fromCode ? 5 : startStep({ answers: portal.application.answers, detailsDone: portal.details.done || !portal.details.asked, documents: view.documents })}
         answers={portal.application.answers}
         summary={summary}
         held={held}
@@ -183,6 +201,7 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
         today={portalDate(now.toISOString(), link.timeZone, true)}
         todayIso={localDate(now, link.timeZone)}
         shown={shownHash(document, disclosure)}
+        identity={await identity()}
         footer={{ line: portal.footer, privacyUrl: portal.privacyUrl, preferences: common.preferences as OnRecordChoices, canClose: common.canClose }}
       />
     );

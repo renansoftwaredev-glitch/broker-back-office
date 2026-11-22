@@ -370,9 +370,18 @@ export async function signingContracts(
   return found.filter((d) => !used.some((u) => u.original_document_id === d.id));
 }
 
-// The client's signing templates not archived (Task 85b), by name: the send form's "Template" and the workflow step's choice.
-export async function signingTemplates(supabase: Awaited<ReturnType<typeof createServerSupabase>>, clientId: number): Promise<{ id: number; name: string }[]> {
-  return rows(await supabase.from("signing_templates").select("id, name").eq("client_id", clientId).is("archived_at", null).order("name").order("id"), "load the signing templates");
+// The client's signing templates not archived (Task 85b), by name: the send form's "Template" and the workflow step's choice. ES-2a fix
+// round 1 (item 17): with each one's signers (position and role), so the send form offers each its own identity check.
+export async function signingTemplates(
+  supabase: Awaited<ReturnType<typeof createServerSupabase>>,
+  clientId: number,
+): Promise<{ id: number; name: string; signers: { position: number; role: string }[] }[]> {
+  const found = rows(await supabase.from("signing_templates").select("id, name, roles").eq("client_id", clientId).is("archived_at", null).order("name").order("id"), "load the signing templates");
+  return found.map(({ roles, ...t }) => {
+    const list = Array.isArray(roles) ? (roles as { position?: unknown; role?: unknown }[]) : [];
+    const signers = list.flatMap((r) => (typeof r?.position === "number" ? [{ position: r.position, role: typeof r.role === "string" && r.role.trim() ? r.role : `Signer ${r.position}` }] : []));
+    return { ...t, signers: signers.length > 0 ? signers : [{ position: 1, role: "Signer 1" }] };
+  });
 }
 
 // The calls the timeline's call lines point at ({"call_id": n}; engine Task 83), read with the member's own session. A call with a

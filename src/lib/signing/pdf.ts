@@ -422,7 +422,7 @@ export type StampSigner = {
   // Task 87: each hand-off of this place, oldest first (the signer handed it on, or the sender replaced them)
   handoffs?: Handoff[];
   // Task ES-2a (item 8): the identity check this signer passed before signing, and when (null or left out: the link alone)
-  identity?: { check: "access_code" | "email_code"; at: Date } | null;
+  identity?: { check: "access_code" | "email_code"; at: Date; portal?: boolean } | null; // portal: ES-2a fix round 1 (item 1)
 };
 
 /** One hand-off of a signer's place (Task 87): when, from whom, to whom, by whom and why. */
@@ -485,7 +485,8 @@ const EVENT_WORDS: Record<string, string> = {
   downloaded: "Signed copy downloaded",
   tamper_detected: "File check failed",
   handed_off: "Handed to someone else", // Task 87
-  portal: "Signed in the portal, no email sent", // Task F1-2d (m8): the request made where the applicant signs
+  // Task F1-2d (m8): the request made where the applicant signs; ES-2a fix round 1 (item 1): or one staff emailed, signed there
+  portal: "Signed through the applicant's own portal",
   deadline_changed: "Deadline changed", // Task ES-2a (item 10)
   // Task ES-2a (item 8)
   code_sent: "Code emailed",
@@ -502,10 +503,12 @@ const inPerson = (host: string) => `Signed in person on the business's device, h
 // Task ES-2a (item 8): how the signer showed who they are before the document opened
 function identityLine(signer: StampSigner): string {
   if (signer.inPersonHost) return "Identity check: not asked, signed in person on the business's device with the host present";
-  if (signer.events[0]?.kind === "portal") return "Identity check: not asked, signed in the applicant's own portal";
-  if (!signer.identity) return "Identity check: none, the emailed link alone";
+  // ES-2a fix round 1 (item 1): signed in the portal (any portal event, a request staff emailed first and then signed there too), with the
+  // emailed code the portal asks since; a copy signed there before then says it was not asked
+  const portal = signer.events.some((e) => e.kind === "portal") || !!signer.identity?.portal;
+  if (!signer.identity) return portal ? "Identity check: not asked, signed in the applicant's own portal" : "Identity check: none, the emailed link alone";
   const how = signer.identity.check === "access_code" ? "an access code the sender gave them" : `a code emailed to ${signer.email}`;
-  return `Identity check: ${how}, passed ${utc(signer.identity.at)}`;
+  return `Identity check: ${how}, passed ${utc(signer.identity.at)}${portal ? ", signed in the applicant's own portal" : ""}`;
 }
 const inOrder = (signers: StampSigner[]) => [...signers].sort((a, b) => a.position - b.position);
 

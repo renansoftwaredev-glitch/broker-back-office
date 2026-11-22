@@ -2,7 +2,7 @@
 
 import { ArrowLeft, ArrowRight, Save } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { formatMoneyShort } from "@/lib/money";
 import { APPLY_COPY } from "@/lib/funding/apply-copy";
@@ -123,6 +123,7 @@ export type ApplicationStepsProps = {
   today: string; // "Nov 8, 2026" in the client's zone
   todayIso: string;
   shown: string; // C472: the hash of `document` and `disclosure` as shown, posted with Sign and send
+  identity?: ReactNode; // ES-2a fix round 1 (item 1): the emailed code step before Sign and send, drawn on the server
   footer: { line: string | null; privacyUrl: string | null; preferences: OnRecordChoices; canClose: boolean };
 };
 
@@ -467,6 +468,7 @@ export function ApplicationSteps(p: ApplicationStepsProps) {
           today={p.today}
           shown={p.shown}
           waiting={reloading}
+          identity={p.identity}
           onBack={() => go(4)}
           onChanged={() => reload(() => router.refresh())}
         />

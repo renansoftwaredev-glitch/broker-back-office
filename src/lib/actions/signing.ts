@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 import { clientCopyProblem, isStatusOnly } from "@/lib/automation/content";
-import { businessEmail, sendSigningRequest, sendSigningTurn, tellStopped } from "@/lib/signing/mail";
+import { businessEmail, sendSigningRequest, sendSigningTurn, tellCopies, tellStopped } from "@/lib/signing/mail";
 import { issueInPersonLink, issueSigningLink } from "@/lib/signing/link";
 import { ACCESS_CODE_WORDS, codeHash, IDENTITY_CHECKS, type IdentityCheck, isAccessCode } from "@/lib/signing/identity";
 import { randomBytes } from "node:crypto";
@@ -258,7 +258,11 @@ async function emailLink(db: ReturnType<typeof scopedDb>, requestId: number, exp
 
 const againSchema = z.object({ client_id: recordId(), request_id: recordId() });
 
-/** Send again: a new link (the old one stops working) to the current signer's current email, valid 30 days [A]. */
+/**
+ * Send again: a new link (the old one stops working) to the current signer's current email. ES-2a fix round 1 (item 8): it keeps the deadline
+ * the sender chose: the current link's (a "Change the deadline" included) while it is more than a day away, else the request's own days
+ * from now (as it was sent).
+ */
 export async function sendSigningAgain(input: { client_id: number; request_id: number }): Promise<ActionResult<{ emailed: boolean }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(againSchema, input);
@@ -266,10 +270,50 @@ export async function sendSigningAgain(input: { client_id: number; request_id: n
     const client = await memberClient(supabase, data.client_id);
     const db = scopedDb(createAdminSupabase(), data.client_id);
     if (!(await businessEmail(db)).sender) throw fail(NO_SENDER);
-    const expiresAt = new Date(Date.now() + 30 * DAY).toISOString();
+    const expiresAt = await againUntil(supabase, data.client_id, data.request_id);
     const { error } = await supabase.rpc("signing_renew", { p_client_id: data.client_id, p_request_id: data.request_id, p_expires_at: expiresAt });
     if (error) throw dbFailure(error, "send the link again");
     return { ok: true, data: { emailed: await emailLink(db, data.request_id, expiresAt, client, true) } };
+  });
+}
+
+// ES-2a fix round 1 (item 8): Send again's deadline. The current signer's link deadline when it is at least a day and two minutes away (every
+// link lasts 1 to 60 days, signing_renew), else the request's own link days from now; a request no longer there gets 30 days and
+// signing_renew refuses it with its own words.
+async function againUntil(supabase: Supabase, clientId: number, requestId: number): Promise<string> {
+  const { data, error } = await supabase
+    .from("signing_requests")
+    .select("expires_in_days, signing_signers(position, status, expires_at)")
+    .eq("id", requestId)
+    .eq("client_id", clientId)
+    .maybeSingle();
+  if (error) throw dbFailure(error, "read the deadline");
+  const now = Date.now();
+  const current = (data?.signing_signers ?? []).filter((s) => s.status !== "signed").sort((a, b) => a.position - b.position)[0];
+  const kept = current?.expires_at ? Date.parse(current.expires_at) : NaN;
+  if (kept >= now + DAY + 120_000 && kept <= now + 60 * DAY) return new Date(kept).toISOString();
+  return new Date(now + (data?.expires_in_days ?? 30) * DAY + 60_000).toISOString();
+}
+
+/**
+ * ES-2a fix round 1 (item 7): "Send the copy again" on a signed request's page: every copy-only recipient whose copy did not go (held,
+ * refused, failed, unknown, or no email sender then) is sent it now (signing_copy_retry frees them, a member with MFA; then each copy email
+ * as at signing). How many went, and how many still did not.
+ */
+export async function sendCopiesAgain(input: { client_id: number; request_id: number }): Promise<ActionResult<{ sent: number; left: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(againSchema, input);
+    await refuseDemo(supabase, data.client_id); // SEC-1: a typed demo client emails no one
+    const client = await memberClient(supabase, data.client_id);
+    const db = scopedDb(createAdminSupabase(), data.client_id);
+    if (!(await businessEmail(db)).sender) throw fail(NO_SENDER);
+    const { data: toSend, error } = await supabase.rpc("signing_copy_retry", { p_client_id: data.client_id, p_request_id: data.request_id });
+    if (error) throw dbFailure(error, "send the copy again");
+    if (!toSend) return { ok: true, data: { sent: 0, left: 0 } };
+    const { data: request, error: readError } = await supabase.from("signing_requests").select("title, signed_sha256").eq("id", data.request_id).eq("client_id", data.client_id).single();
+    if (readError) throw dbFailure(readError, "read the signed copy");
+    const sent = await tellCopies(db, data.request_id, { clientId: data.client_id, title: request.title, business: client.name, signedSha256: String(request.signed_sha256).replace(/^\\x/, "") });
+    return { ok: true, data: { sent, left: toSend - sent } };
   });
 }
 
@@ -680,6 +724,7 @@ const fromTemplateSchema = z.object({
   opportunity_id: recordId().nullable(),
   copies: copiesSchema.optional(), // Task ES-2a (item 10)
   identity_all: z.enum(["none", "email_code"]).optional(), // Task ES-2a (item 8): every signer's check (an access code is per person)
+  identity: identitySchema.optional(), // ES-2a fix round 1 (item 17): each template signer's own check, an access code included
 });
 
 /**
@@ -694,6 +739,7 @@ export async function sendFromTemplate(input: {
   opportunity_id: number | null;
   copies?: Copies;
   identity_all?: "none" | "email_code";
+  identity?: { position: number; check: IdentityCheck; code?: string }[];
 }): Promise<ActionResult<{ request_id: number; emailed: boolean; copied: boolean }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(fromTemplateSchema, input);
@@ -720,6 +766,11 @@ export async function sendFromTemplate(input: {
       const contactEmail = contact?.email?.trim().toLowerCase() ?? "";
       refuseSignerCopies(data.copies, (roles.success ? roles.data : []).flatMap((r) => (r.signer === "contact" ? [contactEmail] : "email" in r.signer ? [r.signer.email.trim().toLowerCase()] : [])));
     }
+    // ES-2a fix round 1 (item 17): a check for a signer the template has, each at most once (the one-off send's rule)
+    const parsedRoles = rolesSchema.safeParse(template.roles);
+    const positions = (parsedRoles.success ? parsedRoles.data : [{ position: 1 }]).map((r) => r.position);
+    const chosen = (data.identity ?? []).map((e) => e.position);
+    if (chosen.some((p) => !positions.includes(p)) || new Set(chosen).size !== chosen.length) throw fail("Choose one identity check for each signer of the template.");
     // a minute over the chosen days, as a one-off send
     const expiresAt = new Date(Date.now() + template.expires_in_days * DAY + 60_000).toISOString();
     const { data: requestId, error } = await supabase.rpc("signing_create_from_template", {
@@ -732,9 +783,9 @@ export async function sendFromTemplate(input: {
       p_not_excluded: true, // confirmed when the template was saved
     });
     if (error || requestId === null) throw sendRefused(error ?? {});
-    if (data.identity_all === "email_code") {
-      const roles = rolesSchema.safeParse(template.roles);
-      await setIdentity(supabase, data.client_id, requestId, (roles.success ? roles.data : [{ position: 1 }]).map((r) => ({ position: r.position, check: "email_code" as const })));
+    if (data.identity) await setIdentity(supabase, data.client_id, requestId, data.identity);
+    else if (data.identity_all === "email_code") {
+      await setIdentity(supabase, data.client_id, requestId, positions.map((position) => ({ position, check: "email_code" as const })));
     }
     const copied = await addCopies(supabase, data.client_id, requestId, data.copies);
     const emailed = await emailLink(db, requestId, expiresAt, client, false);

@@ -39,6 +39,7 @@ export type OwnerStepsProps = {
   today: string;
   shown: string; // shownHash(document, disclosure), made on the server (C472)
   footer: { line: string | null; privacyUrl: string | null; preferences: OnRecordChoices };
+  identity?: ReactNode; // ES-2a fix round 1 (item 1): the emailed code step before Sign and send, drawn on the server
 };
 
 /**
@@ -155,6 +156,7 @@ export function OwnerSteps(p: OwnerStepsProps) {
           today={p.today}
           shown={p.shown}
           waiting={reloading}
+          identity={p.identity}
           step={3}
           total={TOTAL}
           onBack={() => go(2)}

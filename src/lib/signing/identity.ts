@@ -31,9 +31,12 @@ export const codeHash = (code: string, salt: Uint8Array): Promise<Buffer> =>
 export const IDENTITY_COOKIE = "signer_check";
 const PASS_SECONDS = 12 * 60 * 60; // as signing_identity_try's 12 hours
 
-/** The Set-Cookie of a browser that passed: only this link's path sends it back; Secure in production (local dev runs on http). */
-export const sessionCookie = (token: string, value: string) =>
-  `${IDENTITY_COOKIE}=${value}; Path=/s/${token}; Max-Age=${PASS_SECONDS}; HttpOnly; SameSite=Lax${process.env.NODE_ENV === "production" ? "; Secure" : ""}`;
+/**
+ * The Set-Cookie of a browser that passed: only this link's path sends it back (a signer link's /s/<token>, or the portal's /d/<token>,
+ * ES-2a fix round 1); Secure in production (local dev runs on http).
+ */
+export const sessionCookie = (token: string, value: string, base: "/s" | "/d" = "/s") =>
+  `${IDENTITY_COOKIE}=${value}; Path=${base}/${token}; Max-Age=${PASS_SECONDS}; HttpOnly; SameSite=Lax${process.env.NODE_ENV === "production" ? "; Secure" : ""}`;
 
 /** The pass cookie's value from a Cookie header, when it has the shape of one (a link-token-like 43 characters), else null. */
 export function sessionFrom(header: string | null): string | null {
@@ -83,6 +86,40 @@ export async function tryCode(db: ScopedDb, link: SigningLink, code: string, who
   const { data, error } = await db.rpc("signing_identity_try", {
     p_signer_id: link.signerId,
     p_token_hash: link.hash,
+    p_hash: bytea(await codeHash(code, Buffer.from(state.salt, "hex"))),
+    p_session_hash: session.hash,
+    p_ip: who.ip as string,
+    p_user_agent: who.userAgent as string,
+  });
+  if (error) throw failure("check a code", error.code);
+  const outcome = data as "passed" | "wrong" | "locked" | "no_code";
+  return outcome === "passed" ? { outcome, session: session.token } : { outcome };
+}
+
+// ---------------------------------------------------------------- the portal's check (ES-2a fix round 1, item 1)
+
+// The portal (/d/<token>) asks the emailed code before it signs a funding application or a fee agreement, with the signer link's rules:
+// a code to the link's contact, 10 minutes, one a minute and 5 a link token; 5 wrong codes lock the code step until staff send a new link;
+// a pass is this browser's for 12 hours. The database keeps it per link token (link_identity_*) and its sign definers refuse without it.
+
+export type LinkIdentityState = Omit<IdentityState, "check"> & { email: string | null };
+
+/** Where the portal's check stands for this link token and this browser's cookie value (`session`). Reads only. */
+export async function linkIdentityState(db: ScopedDb, token: string, session: string | null): Promise<LinkIdentityState> {
+  const { data, error } = await db.rpc("link_identity_state", { p_token_hash: tokenHash(token), p_session_hash: (session ? tokenHash(session) : null) as string });
+  if (error) throw failure("read the portal's identity check", error.code);
+  const d = (data ?? {}) as { passed?: boolean; locked?: boolean; code_live?: boolean; salt?: string | null; tries_left?: number; email?: string | null };
+  return { passed: !!d.passed, locked: !!d.locked, codeLive: !!d.code_live, salt: d.salt ?? null, triesLeft: d.tries_left ?? 5, email: d.email ?? null };
+}
+
+/** A code typed on the portal, tried by the database as tryCode does; on a pass, the new cookie's value for this browser. */
+export async function tryLinkCode(db: ScopedDb, token: string, code: string, who: { ip: string | null; userAgent: string | null }) {
+  const state = await linkIdentityState(db, token, null);
+  if (state.locked) return { outcome: "locked" as const };
+  if (!state.salt) return { outcome: "no_code" as const };
+  const session = newLinkToken();
+  const { data, error } = await db.rpc("link_identity_try", {
+    p_token_hash: tokenHash(token),
     p_hash: bytea(await codeHash(code, Buffer.from(state.salt, "hex"))),
     p_session_hash: session.hash,
     p_ip: who.ip as string,

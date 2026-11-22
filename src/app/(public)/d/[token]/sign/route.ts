@@ -6,6 +6,7 @@ import { feeAgreementPdf } from "@/lib/funding/fee-agreement-pdf";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
 import { newLinkToken, tokenHash } from "@/lib/proposals/token";
+import { sessionFrom } from "@/lib/signing/identity";
 import { caller, issueSigningHash, resolveSigningLink, SIGNER_ERRORS } from "@/lib/signing/link";
 import { dateSignedText } from "@/lib/signing/fields";
 import { bytea, putSealed, removeSigned, sha256Hex } from "@/lib/signing/store";
@@ -45,6 +46,8 @@ const WORDS: Record<string, string> = {
   SIGNED: "You already signed this application.",
   CHANGED: "This page changed. Reload it and check the application again.", // C472
   INITIALS: "Type your initials next to each of the 7 points.", // F2-B
+  // ES-2a fix round 1 (item 1): the emailed code comes first (the code step above the Sign button)
+  IDENTITY: "Confirm it is you first: ask for a code by email and type it above the Sign button.",
 };
 const refuse = (error: string, status: number) => linkReply({ error, message: WORDS[error] ?? WORDS.RETRY }, status);
 
@@ -72,12 +75,17 @@ const failure = (what: string, code: string | undefined) => Object.assign(new Er
 // (purpose fee_agreement) before the application's signature; on a link that asks no application to sign, the press is the agreement's
 // alone, its `shown` the hash of its points and the disclosure. Task F2-C2 (§6.3, §6.6): on an owner's own link the owner signs their own
 // copy as its one signer, with their two permissions (the database never asks a fee there); C575: each new request keeps the answers' digest.
+// ES-2a fix round 1 (item 1): both definers take this browser's pass of the emailed code (/d/<token>/code, its cookie) and refuse without it
+// (IDENTITY) before anything is written; they record on the signer which check passed and when, and that it was signed in the portal.
 export async function POST(request: Request, { params }: RouteContext<"/d/[token]/sign">) {
   if (!smallBody(request)) return linkNotFound(); // before anything is read or looked up
   const origin = request.headers.get("origin");
   if (origin !== null && origin !== "null" && origin !== new URL(appUrl("/")).origin) return linkNotFound();
   const { token } = await params;
   const admin = createAdminSupabase();
+  // ES-2a fix round 1 (item 1): this browser's pass of the emailed code (its cookie on the link's path), checked by the database
+  const cookie = sessionFrom(request.headers.get("cookie"));
+  const session = cookie ? tokenHash(cookie) : null;
   return linkRoute(admin, token, "sign an application", async (link, db) => {
     const parsed = input.safeParse(await request.json().catch(() => null));
     if (!parsed.success) return refuse("invalid", 400);
@@ -110,7 +118,7 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
       if (!initialled) return refuse("INITIALS", 400);
       const disclosure = await portalDisclosure(db, link.business);
       if (parsed.data.shown !== shownHash([...CLAUSES], disclosure.lines)) return refuse("CHANGED", 409);
-      const refusal = await signAgreement(db, admin, token, link, agreement.id, { name, initials, disclosure, who, alone: true });
+      const refusal = await signAgreement(db, admin, token, link, agreement.id, { name, initials, disclosure, who, alone: true, session });
       return refusal ?? linkReply({ done: "signed" });
     }
     // a box the page cannot say in full, or shows no words for (C441: its words are kept with the signature), is never signed with
@@ -132,6 +140,7 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
     const sign = (documentId: number | null) =>
       db.rpc("link_application_sign", {
         p_token_hash: tokenHash(token),
+        p_session_hash: session as string, // ES-2a fix round 1 (item 1): the browser that passed the emailed code
         p_document_id: documentId as number,
         p_sha256: bytea(doc.sha256),
         p_page_count: doc.pages,
@@ -163,7 +172,7 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
     for (const box of needed.filter((b) => b !== agreement)) await authorize(db, token, box.id, who);
     // F2-B: the fee agreement before the application's own signature, so a retry finds it done and signs the application alone
     if (agreement) {
-      const refusal = await signAgreement(db, admin, token, link, agreement.id, { name, initials, disclosure, who, alone: false });
+      const refusal = await signAgreement(db, admin, token, link, agreement.id, { name, initials, disclosure, who, alone: false, session });
       if (refusal) return refusal;
     }
     // the signer's token: made here, its hash the signer's one working link for a day, the token itself never leaving this request
@@ -183,6 +192,7 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
 function refused(error: { code?: string; message?: string }): Response {
   if (error.code !== "22023" && error.code !== "SG001") throw failure("sign an application", error.code);
   if (error.message === "link not found") return linkNotFound();
+  if (error.message === "identity not checked") return refuse("IDENTITY", 403); // ES-2a fix round 1 (item 1)
   return refuse(error.message === "already signed" ? "SIGNED" : "CLOSED", 409);
 }
 
@@ -227,12 +237,12 @@ async function signAgreement(
   token: string,
   link: { business: string; timeZone: string },
   requestId: number,
-  { name, initials, disclosure, who, alone }: { name: string; initials: string[]; disclosure: { version: number; lines: string[] }; who: Caller; alone: boolean },
+  { name, initials, disclosure, who, alone, session }: { name: string; initials: string[]; disclosure: { version: number; lines: string[] }; who: Caller; alone: boolean; session: string | null },
 ): Promise<Response | null> {
   const doc = await feeAgreementPdf({ business: link.business, name, initials, date: dateSignedText(new Date(), link.timeZone) });
   const sha256 = sha256Hex(doc.bytes);
   const sign = (documentId: number | null) =>
-    db.rpc("link_fee_agreement_sign", { p_token_hash: tokenHash(token), p_document_id: documentId as number, p_sha256: bytea(sha256), p_page_count: doc.pages });
+    db.rpc("link_fee_agreement_sign", { p_token_hash: tokenHash(token), p_document_id: documentId as number, p_sha256: bytea(sha256), p_page_count: doc.pages, p_session_hash: session as string });
   let answer = await sign(null);
   if (answer.error?.message === "already signed" && !alone) return null;
   if (answer.error) return refused(answer.error);

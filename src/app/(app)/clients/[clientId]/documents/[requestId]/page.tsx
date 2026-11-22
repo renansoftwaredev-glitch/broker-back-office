@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { PageHeader } from "@/components/page-header";
 import { Details, Section } from "@/components/contact-sections";
-import { DeadlineButton, InPersonButton, ReplaceSignerButton, SendAgainButton, SignedCopyButton, VoidButton } from "@/components/signing-buttons";
+import { DeadlineButton, InPersonButton, ReplaceSignerButton, SendAgainButton, SendCopiesAgainButton, SignedCopyButton, VoidButton } from "@/components/signing-buttons";
 import { SigningEvents } from "@/components/signing-events";
 import { StatusBadge } from "@/components/status-badge";
 import { contactName } from "@/lib/contacts/phone";
@@ -190,6 +190,8 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
                   </li>
                 ))}
               </ul>
+              {/* ES-2a fix round 1 (item 7): a copy that did not go can go again */}
+              {request.status === "signed" && copies.some((c) => !c.sent_at) && <SendCopiesAgainButton clientId={clientId} requestId={request.id} />}
             </Section>
           )}
 

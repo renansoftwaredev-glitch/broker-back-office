@@ -2,7 +2,7 @@
 
 import { PenLine } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { CLAUSES, initialsProblem, MAX_INITIALS } from "@/lib/funding/fee-agreement";
 import { LINK_COPY } from "@/lib/funding/link-copy";
@@ -78,12 +78,13 @@ const REFUSED: Record<string, string> = {
  * agreement alone: its 7 points initialled, the e-records box with exactly `disclosure` (signing's consent hashes it), the typed full name
  * and the day; Sign the fee agreement posts to /d/<token>/sign with `shown`, the hash page.tsx made of the points and the disclosure.
  */
-export function FeeAgreementSign({ requestId, disclosure, today, shown, headingClass }: {
+export function FeeAgreementSign({ requestId, disclosure, today, shown, headingClass, identity }: {
   requestId: number;
   disclosure: readonly string[];
   today: string;
   shown: string;
   headingClass: string;
+  identity?: ReactNode; // ES-2a fix round 1 (item 1): the emailed code step (drawn on the server), shown before the form
 }) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
@@ -135,6 +136,7 @@ export function FeeAgreementSign({ requestId, disclosure, today, shown, headingC
       <h2 id="agreement-step" className={headingClass}>
         {LINK_COPY.agreementStep}
       </h2>
+      {identity}
       <form
         ref={formRef}
         method="post"
