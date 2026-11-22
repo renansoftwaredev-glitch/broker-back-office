@@ -24,8 +24,9 @@ vi.mock("@/lib/connectors/email", () => ({
 
 import { POST as consentRoute } from "@/app/(public)/s/[token]/consent/route";
 import { POST as declineRoute } from "@/app/(public)/s/[token]/decline/route";
+import { POST as paperRoute } from "@/app/(public)/s/[token]/paper/route";
 import { POST as signRoute } from "@/app/(public)/s/[token]/sign/route";
-import { sendForSignature, sendSigningAgain, voidSigning } from "@/lib/actions/signing";
+import { changeSigningDeadline, sendForSignature, sendSigningAgain, voidSigning } from "@/lib/actions/signing";
 import { resolveSigningLink } from "@/lib/signing/link";
 
 const admin = localAdmin();
@@ -250,3 +251,142 @@ test("Send again against a signature on the old link: never a signed request wit
     await expectChained(r);
   }
 });
+
+// ---------------------------------------------------------------- two signers (ES-2a fix round 1, R1)
+// Signer 1 signed, so it is signer 2's turn: what signer 2 does also writes signer 1's rows (a decline or paper request stops them, the last
+// signature extends them), while staff lock every signer and the request, and signer 1's own link still notes reads. Each side used to lock
+// its rows in another order and deadlock (40P01, "Please try again"); one per-request lock taken first now puts them in a queue.
+
+type Pair = Round & { firstId: number; firstToken: string; firstIp: string };
+
+async function preparePair(name: string): Promise<Pair> {
+  round += 1;
+  const email = `race-${stamp}-${round}a@example.com`;
+  const second = `race-${stamp}-${round}b@example.com`;
+  const firstIp = `198.51.101.${round}`;
+  const ip = `198.51.102.${round}`;
+  const title = `${name} ${stamp}-${round}`;
+  const contactId = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Robin", last_name: `Race ${round}`, email }).select("id").single(), "make a contact").id;
+  session.client = owner.client;
+  const sent = await sendForSignature({
+    client_id: clientId, contact_id: contactId, opportunity_id: null, title, source: "text", body: "The terms.",
+    expires_in_days: 30, remind_every_days: 0, not_excluded: true,
+    signers: [{ position: 1, role: "Client", signer: "contact" }, { position: 2, role: "Witness", signer: { name: "Sam Second", email: second } }],
+  });
+  if (!sent.ok) throw new Error(sent.error);
+  const firstToken = tokenOf(mail.sent.findLast((m) => m.to === email)!.body);
+  expect((await consentRoute(form(`/s/${firstToken}/consent`, { consent: "on" }, firstIp), ctx(firstToken))).status).toBe(200);
+  const first = await signRoute(form(`/s/${firstToken}/sign`, { method: "drawn", name: "Robin Race", signature: PNG }, firstIp), ctx(firstToken)).then(answer);
+  expect(first).toEqual({ status: 200, body: { done: "signed" } });
+  const token = tokenOf(mail.sent.findLast((m) => m.to === second)!.body);
+  expect((await consentRoute(form(`/s/${token}/consent`, { consent: "on" }, ip), ctx(token))).status).toBe(200);
+  const signers = ok(await admin.from("signing_signers").select("id, position").eq("request_id", sent.data.request_id).order("position"), "read the signers");
+  return { requestId: sent.data.request_id, signerId: signers[1]!.id, firstId: signers[0]!.id, contactId, token, firstToken, firstIp, title, email: second, ip, files: await objects() };
+}
+
+const declineSecond = (p: Pair) => declineRoute(form(`/s/${p.token}/decline`, { reason: "Not what we agreed." }, p.ip), ctx(p.token)).then(answer);
+const paperSecond = (p: Pair) => paperRoute(form(`/s/${p.token}/paper`, {}, p.ip), ctx(p.token)).then(answer);
+const signSecond = (p: Pair) => sign(p);
+const moveDeadline = (p: Pair) => {
+  session.client = owner.client;
+  return changeSigningDeadline({ client_id: clientId, request_id: p.requestId, until: new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10) });
+};
+// signer 1 (signed, between turns) downloading the original on their own link: signing_event_note locks signer 1, then writes an event
+const noteFirst = async (p: Pair, hash: string) => {
+  const { data, error } = await admin.rpc("signing_event_note", {
+    p_client_id: clientId, p_signer_id: p.firstId, p_token_hash: hash, p_kind: "downloaded", p_ip: p.firstIp, p_user_agent: "Integration",
+    p_dest: null as unknown as string,
+  });
+  return { noted: error ? null : data, code: error?.code ?? null };
+};
+const count = async (p: Pair, kind: string) => (await kinds(p)).filter((k) => k === kind).length;
+const ROUNDS = [0, 0, 10, 25, 50, 100, 200];
+
+test("2 signers: void against signer 2's decline: one ends it, never a deadlock", { timeout: 240_000 }, async () => {
+  for (const delay of ROUNDS) {
+    const p = await preparePair("Void or decline 2");
+    const [declined, voided] = await Promise.all([declineSecond(p), sleep(delay).then(() => voidIt(p))]);
+    expect((declined.status === 200) !== voided.ok).toBe(true); // exactly one
+    const request = await requestOf(p);
+    if (voided.ok) {
+      record("2-void-vs-decline", "void");
+      expect([[404, "Not found"], [409, "SG005"]]).toContainEqual([declined.status, declined.body.error]);
+      expect(request.status).toBe("voided");
+      expect([await count(p, "voided"), await count(p, "declined")]).toEqual([1, 0]);
+    } else {
+      record("2-void-vs-decline", "decline");
+      expect(declined.body).toEqual({ done: "declined" });
+      expect(voided).toMatchObject({ ok: false, error: GONE });
+      expect(request.status).toBe("declined");
+      expect([await count(p, "voided"), await count(p, "declined")]).toEqual([0, 1]);
+    }
+    await expectChained(p);
+  }
+});
+
+test("2 signers: void against signer 2's last signature: one wins, never a deadlock", { timeout: 240_000 }, async () => {
+  for (const delay of ROUNDS) {
+    const p = await preparePair("Void or sign 2");
+    const [signed, voided] = await Promise.all([signSecond(p), sleep(delay).then(() => voidIt(p))]);
+    expect((signed.status === 200) !== voided.ok).toBe(true); // exactly one
+    const request = await requestOf(p);
+    if (signed.status === 200) {
+      record("2-void-vs-sign", "sign");
+      expect(voided).toMatchObject({ ok: false, error: GONE });
+      expect(request.status).toBe("signed");
+      expect([await count(p, "signed"), await count(p, "voided")]).toEqual([1, 0]);
+    } else {
+      record("2-void-vs-sign", "void");
+      expect([[404, "Not found"], [409, "SG005"]]).toContainEqual([signed.status, signed.body.error]);
+      expect(request.status).toBe("voided");
+      expect(request.signed_document_id).toBeNull();
+      expect([await count(p, "signed"), await count(p, "voided")]).toEqual([0, 1]);
+    }
+    await expectChained(p);
+  }
+});
+
+// a new deadline does not stop the request: signer 2's press always goes through; the deadline lands first, or is refused (SG005) after it
+for (const [what, act, done, status] of [
+  ["decline", declineSecond, "declined", "declined"],
+  ["last signature", signSecond, "signed", "signed"],
+] as const) {
+  test(`2 signers: deadline change against signer 2's ${what}: one after the other, never a deadlock`, { timeout: 240_000 }, async () => {
+    for (const delay of ROUNDS) {
+      const p = await preparePair(`Deadline or ${what}`);
+      const [acted, moved] = await Promise.all([act(p), sleep(delay).then(() => moveDeadline(p))]);
+      expect(acted).toEqual({ status: 200, body: { done } });
+      if (moved.ok) record(`2-deadline-vs-${status}`, "both");
+      else {
+        record(`2-deadline-vs-${status}`, status);
+        expect(moved).toMatchObject({ ok: false, error: GONE });
+      }
+      expect((await requestOf(p)).status).toBe(status);
+      expect([await count(p, done), await count(p, "deadline_changed")]).toEqual([1, moved.ok ? 1 : 0]);
+      await expectChained(p);
+    }
+  });
+}
+
+for (const [what, act, done, status, kind] of [
+  ["decline", declineSecond, "declined", "declined", "declined"],
+  ["paper request", paperSecond, "paper", "paper_requested", "paper_requested"],
+] as const) {
+  test(`2 signers: signer 1's link noting a download against signer 2's ${what}: one after the other, never a deadlock`, { timeout: 240_000 }, async () => {
+    for (const delay of ROUNDS) {
+      const p = await preparePair(`Note or ${what}`);
+      const hash = (await resolveSigningLink(admin, p.firstToken))!.hash; // read before the race: a stop takes the link away
+      const [acted, noted] = await Promise.all([act(p), sleep(delay).then(() => noteFirst(p, hash))]);
+      expect(acted).toEqual({ status: 200, body: { done } });
+      // before the stop the note is written (true); after it signer 1's link is dead (SG005); never anything else
+      expect([{ noted: true, code: null }, { noted: null, code: "SG005" }]).toContainEqual(noted);
+      record(`2-note-vs-${status}`, noted.noted ? "both" : status);
+      expect((await requestOf(p)).status).toBe(status);
+      expect(await count(p, kind)).toBe(1);
+      const first = ok(await admin.from("signing_events").select("kind").eq("signer_id", p.firstId).order("id"), "read signer 1's events").map((e) => e.kind);
+      expect(first.filter((k) => k === "downloaded")).toHaveLength(noted.noted ? 1 : 0);
+      expect(first.filter((k) => k === "voided")).toHaveLength(1); // signer 1's row stopped with the request
+      await expectChained(p);
+    }
+  });
+}
