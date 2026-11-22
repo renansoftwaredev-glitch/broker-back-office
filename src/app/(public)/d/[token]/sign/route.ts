@@ -9,6 +9,7 @@ import { newLinkToken, tokenHash } from "@/lib/proposals/token";
 import { sessionFrom } from "@/lib/signing/identity";
 import { caller, issueSigningHash, resolveSigningLink, SIGNER_ERRORS } from "@/lib/signing/link";
 import { dateSignedText } from "@/lib/signing/fields";
+import { unprintable } from "@/lib/signing/fonts";
 import { bytea, putSealed, removeSigned, sha256Hex } from "@/lib/signing/store";
 import { type Caller, consentStep, portalDisclosure, signStep } from "@/lib/signing/steps";
 import { createAdminSupabase } from "@/lib/supabase/admin";
@@ -92,6 +93,8 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
     if (parsed.data.eRecords !== true) return refuse("E_RECORDS", 400);
     const name = parsed.data.name.trim();
     if (!name || name.length > 200 || CONTROL.test(name)) return refuse("NAME", 400);
+    // ES-2a fix round 1 (item 11, review m5): a name the signed copy cannot print is refused here, before any write (signStep checks again)
+    if ((await unprintable(name)).length > 0) return refuse("GLYPH", 400);
     if (link.opportunityId === null) return refuse("CLOSED", 409); // EN674 M7: a link with no deal has no application to sign
 
     const { data, error } = await db
