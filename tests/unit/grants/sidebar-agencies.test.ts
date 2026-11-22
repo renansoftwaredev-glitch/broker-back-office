@@ -22,7 +22,7 @@ vi.mock("next/link", () => ({
   default: ({ href, children, ...rest }: { href: string; children: ReactNode }) => createElement("a", { href, ...Object.fromEntries(Object.entries(rest).filter(([k]) => k !== "prefetch")) }, children),
 }));
 vi.mock("next/image", () => ({ default: ({ alt }: { alt: string }) => createElement("img", { alt }) }));
-vi.mock("@/lib/shell-client", () => ({ askAttention: async () => 0, askUnread: async () => 0, askProspecting: async () => 0, askGrantReview: async () => 0 }));
+vi.mock("@/lib/shell-client", () => ({ askAttention: async () => 0, askUnread: async () => 0, askProspecting: async () => 0, askGrantReview: async () => 0, askGrantPrograms: async () => 0 }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 import AppLayout from "@/app/(app)/layout";

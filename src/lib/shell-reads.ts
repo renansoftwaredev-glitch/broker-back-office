@@ -17,6 +17,7 @@ export const shellRequest = z.discriminatedUnion("what", [
   z.object({ what: z.literal("unread"), clientId: recordId() }),
   z.object({ what: z.literal("prospecting"), clientId: recordId() }),
   z.object({ what: z.literal("grantReview"), clientId: recordId() }),
+  z.object({ what: z.literal("grantPrograms"), clientId: recordId() }),
   z.object({ what: z.literal("workflows"), clientId: recordId() }),
   z.object({ what: z.literal("search"), clientId: recordId().nullable(), q: z.string().trim().min(2).max(100) }),
 ]);
@@ -68,6 +69,17 @@ async function grantReview(clientId: number): Promise<number> {
   return Object.values((data ?? {}) as Record<string, unknown>).reduce<number>((sum, n) => sum + (typeof n === "number" ? n : 0), 0);
 }
 
+/**
+ * Phase 3 Task 44 (spec §16.1): what waits on Programs to verify (the agency's leads new or in review and its flagged programs), counted by the
+ * database in one read. Any staff member of the client's agency who reaches the client; anyone else gets 0.
+ */
+async function grantPrograms(clientId: number): Promise<number> {
+  const { supabase } = await begin(z.object({}), {});
+  const { data, error } = await supabase.rpc("grant_program_queue_count", { p_client_id: clientId });
+  if (error) throw dbFailure({ code: error.code }, "count the programs to verify");
+  return data ?? 0;
+}
+
 /** The client's workflows not in the trash, by name: the palette matches them in the browser. */
 async function workflows(clientId: number): Promise<{ id: number; name: string }[]> {
   const { supabase } = await begin(z.object({}), {});
@@ -112,6 +124,7 @@ export async function readShell(request: z.output<typeof shellRequest>) {
   if (request.what === "unread") return { count: await unread(request.clientId) };
   if (request.what === "prospecting") return { count: await prospecting(request.clientId) };
   if (request.what === "grantReview") return { count: await grantReview(request.clientId) };
+  if (request.what === "grantPrograms") return { count: await grantPrograms(request.clientId) };
   if (request.what === "workflows") return { workflows: await workflows(request.clientId) };
   return { entries: await search(request.clientId, request.q) };
 }

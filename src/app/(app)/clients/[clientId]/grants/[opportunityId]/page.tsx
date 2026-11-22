@@ -123,6 +123,8 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
                   : "Entered by staff and waiting for an owner's or admin's review against its official page."}
             </p>
           )}
+          {/* Task 44: where staff record a check of a staff grant's official page (its re-check reminder and its rejection notice open this page) */}
+          {r.source_key === "staff" && <AppLink href={`${base}/programs/grant/${r.id}`} className="w-fit text-sm">Check its official page</AppLink>}
           <div className="border-t pt-4">
             {closed ? (
               <div className="flex flex-col gap-1">

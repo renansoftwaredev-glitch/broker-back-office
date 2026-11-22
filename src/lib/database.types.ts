@@ -7250,6 +7250,9 @@ isOneToOne: false
 "grant_program_flag":
 { Args: { "p_flags": (string)[],"p_opportunity_id": number }; Returns: undefined
                            },
+"grant_program_queue_count":
+{ Args: { "p_client_id": number }; Returns: number
+                           },
 "grant_program_retire":
 { Args: { "p_opportunity_id": number,"p_reason": string }; Returns: undefined
                            },

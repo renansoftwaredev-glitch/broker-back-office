@@ -128,9 +128,10 @@ it("a new grant is the agency's own, pending, with the funder's stated time; the
   expect(await told(staff.id, `A grant is waiting for review: ${TITLE}.`)).toBe(0);
   expect(await reviewManualGrant({ client_id: clientId, opportunity_id: grantId, state: "approved", note: "Checked" })).toEqual({ ok: false, error: "Only owners and admins can do this." });
   as(owner);
-  // Task 43b (spec §4.6, I4): an Open grant entered by hand is approved only after staff check it against its official page (GR039's words)
+  // Task 43b (spec §4.6, I4): an Open grant entered by hand is approved only after staff check it against its official page (GR039's words);
+  // Task 44 (carry 9): the words say where staff record that check
   expect(await reviewManualGrant({ client_id: clientId, opportunity_id: grantId, state: "approved", note: "Checked the official page" })).toEqual({
-    ok: false, error: "A program can be marked open only with its official page, the sentence that says it is open, and the date you saw it.",
+    ok: false, error: "A program can be marked open only with its official page, the sentence that says it is open, and the date you saw it. Staff record that check on its verification screen.",
   });
   ok(await staff.client.rpc("grant_program_verify", {
     p: { opportunity_id: grantId, status_set: "open", for_profit_quote: "Arts businesses of any size may apply (synthetic).",

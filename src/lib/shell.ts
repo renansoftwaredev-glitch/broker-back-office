@@ -84,8 +84,10 @@ export const clientNav = <T extends { module?: ModuleKey }>(items: T[], client: 
 
 // Grant intelligence Task 22 fix round 1 (review 1, Minor 9): the grants Review count is asked for only where its item shows: an owner or
 // admin of a funding client whose plan has the grant desk (no plan read: not asked)
-export const asksGrantReview = (client: SidebarClient | undefined): boolean =>
-  client?.packKey === "funding" && client.admin === true && client.entitlements !== undefined && hasModule(client.entitlements, "grant_desk");
+export const asksGrantReview = (client: SidebarClient | undefined): boolean => client?.admin === true && asksGrantPrograms(client);
+// Phase 3 Task 44: the Programs to verify count, for every member, where its item shows: a funding client whose plan has the grant desk
+export const asksGrantPrograms = (client: SidebarClient | undefined): boolean =>
+  client?.packKey === "funding" && client.entitlements !== undefined && hasModule(client.entitlements, "grant_desk");
 
 // Whether the top bar shows the "Demo data" badge. On a client's page it follows that client's own agency. On the agency-level pages (HQ,
 // All clients, My tasks, Packs) the page lists every client the user can reach, so the badge shows only when all of them are demo clients:

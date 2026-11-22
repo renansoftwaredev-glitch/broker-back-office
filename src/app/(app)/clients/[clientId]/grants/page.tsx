@@ -72,10 +72,16 @@ export default async function GrantFinderPage({ params, searchParams }: PageProp
         intro={<Termed text="Find grants for your customers by keyword, funder, Assistance Listing or cost share, then open one to check a customer against its rules." terms={TERM_TOOLTIPS} />}
         meta={total > 0 ? plural(total, query.other_types ? "record" : "grant") : undefined}
         actions={
-          // Task 22 (spec §9.7): a grant the federal sources do not carry, entered by any member and reviewed by an owner or admin
-          <Link href={`${base}/new`} className={buttonVariants({ variant: "outline" })}>
-            Add a grant manually
-          </Link>
+          <>
+            {/* Task 22 (spec §9.7): a grant the federal sources do not carry, entered by any member and reviewed by an owner or admin */}
+            <Link href={`${base}/new`} className={buttonVariants({ variant: "outline" })}>
+              Add a grant manually
+            </Link>
+            {/* Task 44 (ruling T44-b): a program someone found, checked on Programs to verify before it can show here; the lead form opens there */}
+            <Link href={`${base}/programs#add-lead`} className={buttonVariants({ variant: "outline" })}>
+              Add a program lead
+            </Link>
+          </>
         }
       />
       {failing.map((s) => (
