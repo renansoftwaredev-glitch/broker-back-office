@@ -1,6 +1,0 @@
-## GET backend.leadconnectorhq.com/invoices/estimate/layout  (200) query: altId,altType
-  res: altId:string, altType:string, estimateItem:object, estimateItem.amount:object, estimateItem.amount.label:string, estimateItem.amount.visible:boolean, estimateItem.name:object, estimateItem.name.label:string, estimateItem.name.visible:boolean, estimateItem.qty:object, estimateItem.qty.label:string, estimateItem.qty.visible:boolean, estimateItem.subtotal:object, estimateItem.subtotal.label:string, estimateItem.subtotal.visible:boolean, estimateItem.taxes:object, estimateItem.taxes.label:string, estimateItem.taxes.visible:boolean, traceId:string
-## GET backend.leadconnectorhq.com/invoices/estimate/list  (200) query: altId,altType,limit,offset,search,status
-  res: estimates:array, total:number, traceId:string
-## GET backend.leadconnectorhq.com/invoices/estimate/dashboard  (200) query: altId,altType,currency
-  res: currencyCode:string, currencySymbol:string, meta:object, stats:object, stats.accepted:object, stats.accepted.amount:number, stats.accepted.count:number, stats.declined:object, stats.declined.amount:number, stats.declined.count:number, stats.invoiced:object, stats.invoiced.amount:number, stats.invoiced.count:number, stats.sent:object, stats.sent.amount:number, stats.sent.count:number, traceId:string
