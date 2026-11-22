@@ -300,12 +300,13 @@ const noteFirst = async (p: Pair, hash: string) => {
   return { noted: error ? null : data, code: error?.code ?? null };
 };
 const count = async (p: Pair, kind: string) => (await kinds(p)).filter((k) => k === kind).length;
-const ROUNDS = [0, 0, 10, 25, 50, 100, 200];
+// [signer 2 starts after, the rival starts after] in ms: at once, the rival later and later, then signer 2 later, so either side gets to go first
+const ROUNDS = [[0, 0], [0, 0], [0, 25], [0, 100], [0, 200], [100, 0], [250, 0], [500, 0]] as const;
 
 test("2 signers: void against signer 2's decline: one ends it, never a deadlock", { timeout: 240_000 }, async () => {
-  for (const delay of ROUNDS) {
+  for (const [late, delay] of ROUNDS) {
     const p = await preparePair("Void or decline 2");
-    const [declined, voided] = await Promise.all([declineSecond(p), sleep(delay).then(() => voidIt(p))]);
+    const [declined, voided] = await Promise.all([sleep(late).then(() => declineSecond(p)), sleep(delay).then(() => voidIt(p))]);
     expect((declined.status === 200) !== voided.ok).toBe(true); // exactly one
     const request = await requestOf(p);
     if (voided.ok) {
@@ -325,9 +326,9 @@ test("2 signers: void against signer 2's decline: one ends it, never a deadlock"
 });
 
 test("2 signers: void against signer 2's last signature: one wins, never a deadlock", { timeout: 240_000 }, async () => {
-  for (const delay of ROUNDS) {
+  for (const [late, delay] of ROUNDS) {
     const p = await preparePair("Void or sign 2");
-    const [signed, voided] = await Promise.all([signSecond(p), sleep(delay).then(() => voidIt(p))]);
+    const [signed, voided] = await Promise.all([sleep(late).then(() => signSecond(p)), sleep(delay).then(() => voidIt(p))]);
     expect((signed.status === 200) !== voided.ok).toBe(true); // exactly one
     const request = await requestOf(p);
     if (signed.status === 200) {
@@ -352,9 +353,9 @@ for (const [what, act, done, status] of [
   ["last signature", signSecond, "signed", "signed"],
 ] as const) {
   test(`2 signers: deadline change against signer 2's ${what}: one after the other, never a deadlock`, { timeout: 240_000 }, async () => {
-    for (const delay of ROUNDS) {
+    for (const [late, delay] of ROUNDS) {
       const p = await preparePair(`Deadline or ${what}`);
-      const [acted, moved] = await Promise.all([act(p), sleep(delay).then(() => moveDeadline(p))]);
+      const [acted, moved] = await Promise.all([sleep(late).then(() => act(p)), sleep(delay).then(() => moveDeadline(p))]);
       expect(acted).toEqual({ status: 200, body: { done } });
       if (moved.ok) record(`2-deadline-vs-${status}`, "both");
       else {
@@ -373,10 +374,10 @@ for (const [what, act, done, status, kind] of [
   ["paper request", paperSecond, "paper", "paper_requested", "paper_requested"],
 ] as const) {
   test(`2 signers: signer 1's link noting a download against signer 2's ${what}: one after the other, never a deadlock`, { timeout: 240_000 }, async () => {
-    for (const delay of ROUNDS) {
+    for (const [late, delay] of ROUNDS) {
       const p = await preparePair(`Note or ${what}`);
       const hash = (await resolveSigningLink(admin, p.firstToken))!.hash; // read before the race: a stop takes the link away
-      const [acted, noted] = await Promise.all([act(p), sleep(delay).then(() => noteFirst(p, hash))]);
+      const [acted, noted] = await Promise.all([sleep(late).then(() => act(p)), sleep(delay).then(() => noteFirst(p, hash))]);
       expect(acted).toEqual({ status: 200, body: { done } });
       // before the stop the note is written (true); after it signer 1's link is dead (SG005); never anything else
       expect([{ noted: true, code: null }, { noted: null, code: "SG005" }]).toContainEqual(noted);
