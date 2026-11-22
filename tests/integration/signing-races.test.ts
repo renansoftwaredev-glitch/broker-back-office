@@ -345,6 +345,19 @@ const race = <A, B>(p: Pair, start: Start, at: "row" | "chain", act: (p: Pair) =
   start === "held" ? held(p, at, () => act(p), () => rival(p)) : Promise.all([sleep(start[0]).then(() => act(p)), sleep(start[1]).then(() => rival(p))]);
 const won2 = (start: Start, winner: string) => (start === "held" ? `${winner} (held)` : winner);
 
+// What a losing side left (fix round 2, as the 1-signer races check): a lost signature no drawing, no sealed copy and no Signed email; a
+// lost void, decline or paper request no Cancelled email of its own (each says why in its own words)
+const WHY = { voided: "The request was cancelled.", declined: "One of the signers declined to sign it.", paper: "One of the signers asked to sign it on paper instead." };
+const cancelled = (p: Pair, why: keyof typeof WHY) => mail.sent.filter((m) => m.subject === `Cancelled: ${p.title}` && m.body.includes(WHY[why]));
+async function expectSecondUnsigned(p: Pair) {
+  const files = await signingFiles(p);
+  expect(files.filter((f) => f.mime === "image/png")).toHaveLength(1); // signer 1's drawing only
+  expect(files.filter((f) => f.mime === "application/pdf")).toEqual([]);
+  expect(await objects()).toBe(p.files);
+  expect(await requestOf(p)).toMatchObject({ signed_document_id: null, signed_sha256: null });
+  expect(mailsAbout(p.title, "Signed")).toHaveLength(0);
+}
+
 test("2 signers: void against signer 2's decline: one ends it, never a deadlock", { timeout: 300_000 }, async () => {
   for (const start of STARTS) {
     const p = await preparePair("Void or decline 2");
@@ -356,13 +369,16 @@ test("2 signers: void against signer 2's decline: one ends it, never a deadlock"
       expect([[404, "Not found"], [409, "SG005"]]).toContainEqual([declined.status, declined.body.error]);
       expect(request.status).toBe("voided");
       expect([await count(p, "voided"), await count(p, "declined")]).toEqual([1, 0]);
+      expect(cancelled(p, "declined")).toEqual([]); // the lost decline told no one
     } else {
       record("2-void-vs-decline", won2(start, "decline"));
       expect(declined.body).toEqual({ done: "declined" });
       expect(voided).toMatchObject({ ok: false, error: GONE });
       expect(request.status).toBe("declined");
       expect([await count(p, "voided"), await count(p, "declined")]).toEqual([0, 1]);
+      expect(cancelled(p, "voided")).toEqual([]); // the lost void told no one
     }
+    await expectSecondUnsigned(p);
     await expectChained(p);
   }
 });
@@ -378,12 +394,14 @@ test("2 signers: void against signer 2's last signature: one wins, never a deadl
       expect(voided).toMatchObject({ ok: false, error: GONE });
       expect(request.status).toBe("signed");
       expect([await count(p, "signed"), await count(p, "voided")]).toEqual([1, 0]);
+      expect(cancelled(p, "voided")).toEqual([]); // the lost void told no one
+      expect((await signingFiles(p)).filter((f) => f.mime === "application/pdf")).toEqual([{ id: request.signed_document_id, mime: "application/pdf", status: "stored" }]);
     } else {
       record("2-void-vs-sign", won2(start, "void"));
       expect([[404, "Not found"], [409, "SG005"]]).toContainEqual([signed.status, signed.body.error]);
       expect(request.status).toBe("voided");
-      expect(request.signed_document_id).toBeNull();
       expect([await count(p, "signed"), await count(p, "voided")]).toEqual([0, 1]);
+      await expectSecondUnsigned(p); // the lost signature left no drawing, no sealed copy, no email
     }
     await expectChained(p);
   }
@@ -429,6 +447,7 @@ for (const [what, act, done, status, kind] of [
       const first = ok(await admin.from("signing_events").select("kind").eq("signer_id", p.firstId).order("id"), "read signer 1's events").map((e) => e.kind);
       expect(first.filter((k) => k === "downloaded")).toHaveLength(noted.noted ? 1 : 0);
       expect(first.filter((k) => k === "voided")).toHaveLength(1); // signer 1's row stopped with the request
+      await expectSecondUnsigned(p);
       await expectChained(p);
     }
   });
@@ -442,6 +461,9 @@ test("2 signers: signer 2 posting the last signature twice at once signs once", 
     expect(both.find((b) => b.status === 409)!.body).toEqual({ error: "SG005" });
     record("2-double-submit", "once");
     expect((await requestOf(p)).status).toBe("signed");
+    // the losing post left no second drawing or copy: signer 1's drawing, signer 2's one, one sealed copy
+    const files = await signingFiles(p);
+    expect([files.filter((f) => f.mime === "image/png").length, files.filter((f) => f.mime === "application/pdf").length, await objects()]).toEqual([2, 1, p.files + 2]);
     expect(await count(p, "signed")).toBe(1);
     await expectChained(p);
   }
@@ -468,12 +490,14 @@ test("2 signers: Send again against signer 2's last signature: never a signed re
       const events = await kinds(p);
       expect(events.slice(events.indexOf("signed")).filter((k) => k === "sent" || k === "link_sent")).toEqual([]); // no new link after it
       expect((await resolveSigningLink(admin, p.token))?.mode).toBe("copy");
+      expect(toSecond(p).filter((m) => !m.subject.startsWith("Signed"))).toHaveLength(asked); // the lost Send again emailed no new link
     } else {
       record("2-again-vs-sign", "again");
       expect(again).toMatchObject({ ok: true, data: { emailed: true } });
       expect([[404, "Not found"], [409, "SG005"]]).toContainEqual([signed.status, signed.body.error]);
       expect((await requestOf(p)).status).toBe("partly_signed");
       expect(await count(p, "signed")).toBe(0);
+      await expectSecondUnsigned(p); // the lost signature left nothing
       // one live link: the old one is dead, the new one opens; and it signs
       expect(toSecond(p).length).toBe(asked + 1);
       const fresh = tokenOf(toSecond(p).at(-1)!.body);

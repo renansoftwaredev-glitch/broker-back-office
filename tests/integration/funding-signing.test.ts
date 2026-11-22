@@ -696,3 +696,93 @@ test("EN912: a deal with no company yet prints its contact's business and owners
   expect(applicant.text).toContain("Kit Lane: 40%");
   expect((await composeApplication(db, f.deal, `Trifecta Funding ${stamp}`, kit)).text).toContain("Signature of Kit Lane");
 });
+
+// ---------------------------------------------------------------- ES-2a fix round 2 (EN996)
+
+const plainCode = (f: { token: string }, fields: Record<string, string>) => {
+  const request = form(`/d/${f.token}/code`, fields);
+  request.headers.delete("accept");
+  return portalCode(request, ctx(f.token));
+};
+const words = (text: string) => text.replace(/s+/g, " ");
+const copyText = async (deal: number) => {
+  const [request] = (await requestsOf(deal)).filter((r) => r.purpose === "funding_application" && r.status === "signed");
+  return drawnText(await readSealed(scopedDb(admin, clientId), admin, request!.signed_document_id!, null));
+};
+
+// I1 (re-review): the code the client asked for goes on a closed day (send anyway: only CLOSED_DAY is skipped)
+test("fix 2 (I1): on a closed day the portal's code still goes, and the client signs", async () => {
+  const closed = ok(await admin.from("client_closed_days").insert({ client_id: clientId, label: "Holiday", starts_on: "2000-01-01", ends_on: "2099-12-31" }).select("id").single(), "close the business").id;
+  try {
+    const f = await file("Cal"); // file() asks for the code and types it: it would fail with CODE_NOT_SENT
+    expect(await (await sign(f)).json()).toEqual({ done: "signed" });
+  } finally {
+    ok(await admin.from("client_closed_days").delete().eq("id", closed).select("id"), "open the business again");
+  }
+});
+
+// I1: a typed demo client (the send gate's own test, public.demo_prospects) gets no email: the page shows the code with plain demo words, and
+// the certificate says a demo code was shown on screen; a real client never sees the code (no code in the answer, no demo cookie)
+test("fix 2 (I1): a demo client's code is shown on the page, never emailed; a real client's never is", async () => {
+  const real = await file("Ren", false);
+  const sentReal = await plainCode(real, { action: "send" });
+  expect([sentReal.headers.get("location"), sentReal.headers.get("set-cookie")]).toEqual([`/d/${real.token}?code=sent`, null]);
+
+  const agency = ok(await admin.from("clients").select("agency_id").eq("id", clientId).single(), "read the agency").agency_id;
+  const demo = ok(await admin.from("demo_prospects").insert({ agency_id: agency, client_id: clientId, business_name: "Demo Bakery", trade: "bakery" }).select("id").single(), "make the client a demo").id;
+  try {
+    const f = await file("Dot", false);
+    const before = mail.sent.length;
+    const shown = await plainCode(f, { action: "send" });
+    expect([shown.status, shown.headers.get("location")]).toEqual([303, `/d/${f.token}?code=demo`]);
+    const cookie = shown.headers.get("set-cookie")!;
+    expect(cookie).toMatch(new RegExp(`^signer_demo_code=\d{6}; Path=/d/${f.token}; Max-Age=600; HttpOnly; SameSite=Lax`));
+    const code = /^signer_demo_code=(\d{6})/.exec(cookie)![1]!;
+    expect(mail.sent.length).toBe(before); // no email
+    expect(ok(await admin.from("messages").select("id").eq("contact_id", f.contact), "read the messages")).toEqual([]);
+    const passed = await plainCode(f, { action: "check", code });
+    expect(passed.headers.get("location")).toBe(`/d/${f.token}?code=passed`);
+    expect(await (await sign({ ...f, cookie: passed.headers.get("set-cookie")!.split(";")[0]! })).json()).toEqual({ done: "signed" });
+    expect(words(await copyText(f.deal))).toMatch(/Identity check: a demo code shown on screen \(a typed demo client: no email goes out\), passed/);
+  } finally {
+    ok(await admin.from("demo_prospects").delete().eq("id", demo).select("id"), "the client is real again");
+  }
+});
+
+// N2 (security re-review): the certificate names the address the code went to, not the one staff's send used
+test("fix 2 (N2): the certificate names the address the code went to", async () => {
+  const f = await file("Nia", false);
+  session.client = owner.client;
+  const sent = await sendApplicationToSign({ opportunity_id: f.deal });
+  if (!sent.ok) throw new Error(sent.error);
+  const moved = `nia.new.${stamp}@example.test`;
+  ok(await admin.from("contacts").update({ email: moved }).eq("id", f.contact).select("id"), "the contact's address changes");
+  const cookie = await portalPass(f.token);
+  expect(mail.sent.at(-1)!.to).toBe(moved);
+  expect(await (await sign({ ...f, cookie })).json()).toEqual({ done: "signed" });
+  expect(words(await copyText(f.deal))).toContain(`Identity check: a code emailed to ${moved}, passed`);
+});
+
+// N1 (security re-review): /d/<token>/code has the signer link's post limits: 30 a minute per link [A]
+test("fix 2 (N1): the portal's code step takes at most 30 posts a minute per link", async () => {
+  const f = await file("Lim", false);
+  for (let n = 0; n < 30; n += 1) expect((await portalCode(form(`/d/${f.token}/code`, { action: "check", code: "" }), ctx(f.token))).status).toBe(400);
+  const slow = await portalCode(form(`/d/${f.token}/code`, { action: "check", code: "" }), ctx(f.token));
+  expect([slow.status, slow.headers.get("retry-after"), ((await slow.json()) as { error: string }).error]).toEqual([429, "60", "SLOW"]);
+});
+
+// The portal's late lock (re-review): two presses on one link at once queue on the link's own lock: one signs, the other is refused with
+// words (never a 500 or a Try again), one signed request and no orphan file
+test("fix 2: two Sign and send presses on one link at once: one signs, never a deadlock", { timeout: 120_000 }, async () => {
+  for (let round = 0; round < 3; round += 1) {
+    const f = await file(`Two${round}`);
+    const answers = await Promise.all([sign(f), sign(f)]);
+    const bodies = (await Promise.all(answers.map((a) => a.json()))) as { done?: string; error?: string }[];
+    expect(answers.every((a) => a.status < 500)).toBe(true);
+    expect(bodies.map((b) => b.error)).not.toContain("RETRY");
+    expect(bodies.filter((b) => b.done === "signed").length).toBeGreaterThanOrEqual(1);
+    const requests = await requestsOf(f.deal);
+    expect(requests.map((r) => [r.purpose, r.status])).toEqual([["funding_application", "signed"]]);
+    expect((await contracts(f.deal)).map((d) => d.status)).toEqual(["stored", "stored"]); // the original and the signed copy, no orphan
+  }
+});

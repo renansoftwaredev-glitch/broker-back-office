@@ -119,7 +119,7 @@ select is((select ip || ':' || (detail ->> 'tries') from signing_events where si
   '203.0.113.9:5', '... with the address and the count');
 update signing_signers set token_hash = sha256('link-2'::bytea) where request_id = (select id from q1); -- Send again: a new link
 set local role service_role;
-select is(pg_temp.state((select id from q1), 'link-2') - 'salt', '{"check": "access_code", "passed": false, "locked": false, "code_live": false, "tries_left": 5}'::jsonb,
+select is(pg_temp.state((select id from q1), 'link-2') - 'salt', '{"check": "access_code", "passed": false, "locked": false, "code_live": false, "demo": false, "tries_left": 5}'::jsonb,
   'a new link starts fresh: unlocked, 5 tries');
 select throws_ok($$select pg_temp.try((select id from q1), 'link-1', '1234')$$, 'SG005', null, 'the old link tries nothing');
 select is(pg_temp.try((select id from q1), 'link-2', '1234'), 'passed', 'the right code passes');

@@ -115,7 +115,7 @@ set local role service_role;
 select throws_ok($$select public.link_application_sign((select f from fx), pg_temp.h('own-Dee'), null, pg_temp.h('answers v1'), 2)$$,
   '22023', 'identity not checked', 'no browser session: the portal signs nothing');
 select throws_ok($$select pg_temp.sign(null, 'answers v1')$$, '22023', 'identity not checked', 'a browser that never passed signs nothing');
-select is(pg_temp.state('own-Dee') - 'email', '{"passed": false, "locked": false, "code_live": false, "salt": null, "tries_left": 5}'::jsonb,
+select is(pg_temp.state('own-Dee') - 'email', '{"passed": false, "locked": false, "code_live": false, "demo": false, "salt": null, "tries_left": 5}'::jsonb,
   'the link starts unchecked, with 5 tries');
 select is(pg_temp.state('own-Dee') ->> 'email', 'dee@example.test', '... and says the contact''s address (the page masks it)');
 reset role;
@@ -187,8 +187,9 @@ select pg_temp.try('own-Dee', '999999', 'browser-4') from generate_series(1, 3);
 select is(pg_temp.try('own-Dee', '999999', 'browser-4'), 'locked', 'the 5th wrong code locks the code step');
 select is(pg_temp.try('own-Dee', '111111', 'browser-4'), 'locked', '... so even the right code no longer passes');
 select is(pg_temp.code('own-Dee', '222222'), '{"go": false, "reason": "LOCKED"}'::jsonb, '... and no code is emailed');
-select is(pg_temp.state('own-Dee-2') - 'email', '{"passed": false, "locked": false, "code_live": false, "salt": null, "tries_left": 5}'::jsonb,
-  'a new token of the link (staff sent a new link) starts fresh');
+-- fix round 2 (N1): the lock and the tries are the link's, so another live token of it is locked too (es_2a_fix_2 clears it with a new token)
+select is(pg_temp.state('own-Dee-2') - 'email', '{"passed": false, "locked": true, "code_live": false, "demo": false, "salt": null, "tries_left": 0}'::jsonb,
+  'another live token of the link is locked too');
 reset role;
 select is((select string_agg(action, ',' order by id) filter (where action like 'link.identity%') from audit_log where object_type = 'document_link'),
   'link.identity_failed,link.identity_passed,link.identity_failed,link.identity_failed,link.identity_failed,link.identity_failed,link.identity_locked',
