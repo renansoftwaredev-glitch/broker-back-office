@@ -7,7 +7,9 @@ import { issueInPersonLink, issueSigningLink } from "@/lib/signing/link";
 import { ACCESS_CODE_WORDS, codeHash, IDENTITY_CHECKS, type IdentityCheck, isAccessCode } from "@/lib/signing/identity";
 import { randomBytes } from "node:crypto";
 import { PLACEHOLDERS, type PlaceholderContext } from "@/lib/automation/placeholders";
-import { CHOICE_KINDS, type Field, fieldName, fieldsSchema, missingPrefill, prefillValues, signersWithoutSignature, tooSmallToPrint, tooSmallWords } from "@/lib/signing/fields";
+import {
+  CHOICE_KINDS, type Field, fieldName, fieldsSchema, missingPrefill, prefillValues, signersWithoutSignature, tooNarrowToPrint, tooNarrowWords, tooSmallToPrint, tooSmallWords,
+} from "@/lib/signing/fields";
 import { measureFaces } from "@/lib/signing/fonts";
 import { checkPdf, checkPng, composePdf, fits, pageSizes, type StampField, stampSigned, textToPdf } from "@/lib/signing/pdf";
 import { MAX_LOGO_BYTES, type WrittenDocument, writtenSchema } from "@/lib/signing/document";
@@ -494,6 +496,9 @@ async function dryRun(bytes: Uint8Array, title: string, client: { name: string; 
   // ES-2a fix round 1 (item 6, review R2): a box that prints text holds one line at 6 pt (the editor says the same before saving)
   const small = fields.find((f) => sizes[f.page - 1] && tooSmallToPrint(f.kind, f.h * sizes[f.page - 1]!.down));
   if (small) throw fail(tooSmallWords(small));
+  // ES-2a fix round 1b: and one character across (the editor says the same before saving)
+  const narrow = fields.find((f) => sizes[f.page - 1] && tooNarrowToPrint(f.kind, f.w * sizes[f.page - 1]!.across));
+  if (narrow) throw fail(tooNarrowWords(narrow));
   // Task ES-2a (item 10): every option of a dropdown or a radio group prints in its box at 6 pt or more (the signer cannot shorten one)
   const choices = fields.filter((f) => CHOICE_KINDS.includes(f.kind));
   if (choices.length === 0) return;

@@ -4,7 +4,7 @@ import { type Run, type TextBlockType, type WRITE_FIELD_KINDS, type WrittenDocum
 import { drawable, embedFaces, type Face, type Faces } from "./fonts";
 
 export { winAnsi }; // in document.ts since Task 88 fix round 1 (the writer warns about characters the PDF cannot print)
-import { FIELD_WORDS, fieldName, type FieldKind, type PrefillKey } from "./fields";
+import { FIELD_WORDS, fieldName, type FieldKind, type PrefillKey, tooNarrowToPrint } from "./fields";
 
 // The signing PDFs (Task 84a), pure so the routes, the send action and the tests share them: checking an uploaded PDF before it is sent,
 // turning typed text into a PDF, and building the signed copy (the original pages, flat, with a footer; a signature page; a certificate).
@@ -771,6 +771,9 @@ export type FitEntry = { kind: FieldKind; w: number; h: number; value: string };
 
 /** Whether each entry fits its box at MIN_FIT_SIZE or more, measured with the faces the copy draws with (a page's displayed size). */
 export function fits(faces: Faces, page: { across: number; down: number }, entry: FitEntry): boolean {
+  // ES-2a fix round 1b: a box too narrow for one character (sent before the editor and the send refused one) refuses nothing, so its
+  // request is never stuck; its value prints cut, as a prefill's does, and the certificate holds it whole
+  if (tooNarrowToPrint(entry.kind, entry.w * page.across)) return true;
   const face = entry.kind === "signature" || entry.kind === "initials" ? faces.script : faces.regular;
   return fitValue(facePen(face), entry.kind, entry.value, entry.w * page.across, entry.h * page.down) !== null;
 }

@@ -10,7 +10,8 @@ import { Button } from "@/components/ui/button";
 import { saveSigningTemplate } from "@/lib/actions/signing";
 import { PLACEHOLDERS } from "@/lib/automation/placeholders";
 import {
-  CHOICE_KINDS, FIELD_KINDS, FIELD_WORDS, type FieldKind, FILLED_KINDS, MAX_FIELDS, MAX_OPTIONS, MIN_TEXT_BOX, PREFILL_KEYS, tooSmallToPrint, tooSmallWords,
+  CHOICE_KINDS, FIELD_KINDS, FIELD_WORDS, type FieldKind, FILLED_KINDS, MAX_FIELDS, MAX_OPTIONS, MIN_TEXT_BOX, minTextWidth, PREFILL_KEYS, tooNarrowToPrint, tooNarrowWords,
+  tooSmallToPrint, tooSmallWords,
 } from "@/lib/signing/fields";
 import type { WrittenBlock } from "@/lib/signing/document";
 import { photosToPdf } from "@/lib/signing/photos";
@@ -297,6 +298,14 @@ export function SigningFieldEditor({
       focusBox(small.key);
       const share = Math.ceil((MIN_TEXT_BOX / pages[small.page - 1]!.height) * 1000) / 10;
       return stop(`${tooSmallWords(small)} On this page that is ${share} % of its height or more.`);
+    }
+    // ES-2a fix round 1b: and one character across (the save checks again)
+    const narrow = blocks ? undefined : boxes.find((b) => pages[b.page - 1] && tooNarrowToPrint(b.kind, b.w * pages[b.page - 1]!.width));
+    if (narrow) {
+      setSelected(narrow.key);
+      focusBox(narrow.key);
+      const share = Math.ceil((minTextWidth(narrow.kind) / pages[narrow.page - 1]!.width) * 1000) / 10;
+      return stop(`${tooNarrowWords(narrow)} On this page that is ${share} % of its width or more.`);
     }
     setStatus(written ? "Making the PDF and saving…" : "Saving…");
     const result = await saveSigningTemplate({

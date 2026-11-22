@@ -38,6 +38,12 @@ export const MIN_TEXT_BOX = 8;
 export const tooSmallToPrint = (kind: FieldKind, heightPoints: number): boolean => kind !== "checkbox" && heightPoints < MIN_TEXT_BOX;
 export const tooSmallWords = (f: { kind: string; page: number; label?: string | null }): string =>
   `"${fieldName(f)}" is too small to print a line of text. Make it at least ${MIN_TEXT_BOX} points tall (about 3 mm).`;
+// ES-2a fix round 1b: and wide enough for one character at 6 pt inside its padding: 8 points (Noto Sans's widest characters, a dash or a
+// CJK one, are 6 points), 12 for a signature or initials, typed in the script face (its widest capitals, Œ and H, are about 9 points)
+export const minTextWidth = (kind: FieldKind): number => (kind === "signature" || kind === "initials" ? 12 : MIN_TEXT_BOX);
+export const tooNarrowToPrint = (kind: FieldKind, widthPoints: number): boolean => kind !== "checkbox" && widthPoints < minTextWidth(kind);
+export const tooNarrowWords = (f: { kind: FieldKind; page: number; label?: string | null }): string =>
+  `"${fieldName(f)}" is too narrow to print one character. Make it at least ${minTextWidth(f.kind)} points wide (about ${Math.round((minTextWidth(f.kind) * 25.4) / 72)} mm).`;
 export const MAX_FIELDS = 100; // [A]
 const MAX_PAGES = 100; // as MAX_PDF_PAGES (pdf.ts, which this file must not import: the editor runs in the browser)
 
