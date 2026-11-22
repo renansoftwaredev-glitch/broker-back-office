@@ -27,6 +27,7 @@ import type { RecipientClass } from "../awards/normalized";
 import { type ComputedPattern, formatDollars, PATTERN_MIN_AWARDS, type PatternNumbers, patternNumbers, patternsOf } from "../awards/patterns";
 import type { FactRecord } from "../data";
 import { citableFacts, evidenceGone, knownFacts, usableFacts } from "../evidence";
+import { cites2Cfr200, mayCoverServices, type ServicesRisk, servicesRiskClaim } from "../discovery/services";
 import { GRANT_DOC_KINDS } from "../documents";
 import { datesIn, holdsId } from "../extract/quote-check";
 import { type EntityType, FACT_CATALOGUE, type FactKey, STAFF_LOOKED_UP } from "../facts";
@@ -67,6 +68,8 @@ export type BriefInputs = {
   /** Task 42c (Gate 3C M-4): the document kinds the workspace holds in hand (documentInHand) */
   heldDocKinds: string[];
   servicesFederal: boolean; testData: boolean;
+  /** Task 47 (spec §12.6): the program's buying rules when the grant may cover the services the agency sells; null or absent when it may not */
+  services?: ServicesRisk | null;
   // beyond the plan's list (task-35-report.md, decisions): what the prompt, the check, the points and the risks read
   /** the comparables' records in words: who, where, how much, when (no title: a program name can hold a banned word) */
   awards: { id: number; text: string }[];
@@ -95,8 +98,9 @@ export type CallResult = {
 };
 /** A call as stored on the building brief: its kept claims and what the save needs beyond them. */
 export type DraftRead = Omit<CallResult, "kept" | "reasons"> & { claims: ProposedClaim[]; held: number };
-/** Gate 3C I-1: code marks its missing-evidence claims that are the agency's own work (needs agency), never one the client is asked for. */
-export type CodeClaim = ProposedClaim & { needs?: "agency" };
+/** Gate 3C I-1: code marks its missing-evidence claims that are the agency's own work (needs agency), never one the client is asked for.
+ *  Task 47: and a risk a grant professional must read (the services risk under federal buying rules). */
+export type CodeClaim = ProposedClaim & { needs?: "agency" | "grant_professional" };
 export type BriefSave = {
   claims: (ProposedClaim & { needs: "none" | "ask_client" | "grant_professional" | "agency" })[];
   section_notes: Partial<Record<BriefSectionKey, "no_supported_claims" | "all_claims_dropped">>;
@@ -164,7 +168,7 @@ export async function gatherBriefInputs(admin: Admin, applicationId: number): Pr
   const research = approved ? profile : null;
   const versionIds = research?.source_version_ids ?? [];
 
-  const [findingRows, factRows, ruleRows, itemRows, versions, sectionRows, links, numbers, scope, assessment, funderId, documents, program] = await Promise.all([
+  const [findingRows, factRows, ruleRows, itemRows, versions, sectionRows, links, numbers, scope, assessment, funderId, documents, program, settings] = await Promise.all([
     admin.from("grant_eligibility_findings").select("id, requirement_id, kind, outcome, fact_id, explanation, missing, cause").eq("check_id", check.id).order("id")
       .then((r) => got(r, "read the check's findings")),
     allRows((from, to) => admin.from("grant_facts").select(FACT_COLUMNS).eq("workspace_id", app.workspace_id).order("id").range(from, to), "load the grant facts"),
@@ -193,9 +197,16 @@ export async function gatherBriefInputs(admin: Admin, applicationId: number): Pr
     // the workspace's documents (kinds in hand), never a vault listing; as Readiness reads them (assess/run.ts)
     admin.from("grant_documents").select("kind, text_status, valid_until, vault_documents(status)").eq("workspace_id", app.workspace_id)
       .then((r) => got(r, "read the workspace's documents")),
-    // Task 43a (ruling G3C-c): the program's details, when the grant has them (a staff or non-federal program)
-    admin.from("grant_program_details").select("funds_limited").eq("opportunity_id", grant.id).maybeSingle().then(({ data, error }) => {
-      if (error) throw new Error(`Could not read the program's details (database error ${error.code ?? "unknown"})`);
+    // Task 43a (ruling G3C-c): the program's details, when the grant has them (a staff or non-federal program); Task 47: what it pays for and
+    // its quote and vendor rules
+    admin.from("grant_program_details").select("funds_limited, eligible_expense_types, quotes_required, approved_provider_required").eq("opportunity_id", grant.id)
+      .maybeSingle().then(({ data, error }) => {
+        if (error) throw new Error(`Could not read the program's details (database error ${error.code ?? "unknown"})`);
+        return data;
+      }),
+    // Task 47 (spec §12.6): what the application's agency sells
+    admin.from("grant_settings").select("service_expense_types").eq("agency_id", agency).maybeSingle().then(({ data, error }) => {
+      if (error) throw new Error(`Could not read the agency's services (database error ${error.code ?? "unknown"})`);
       return data;
     }),
   ]);
@@ -275,12 +286,19 @@ export async function gatherBriefInputs(admin: Admin, applicationId: number): Pr
     return { id: a.award_id, text: `Award record: ${a.recipient_name ?? "recipient not recorded"}${a.recipient_state ? ` (${a.recipient_state})` : ""}, ${amount}${a.award_date ? `, awarded ${a.award_date}` : ""}.` };
   });
 
-  const servicesFederal = false; // shortcut: Task 47 sets it from private.grant_may_cover_services; until then no grant may cover our services
+  // Task 47 (spec §12.6): mayCoverServices, private.grant_may_cover_services' twin; federal buying rules may apply to a federal award or a
+  // program whose documents cite 2 CFR 200
+  const federalAward = grant.source_key === "grants_gov" || funders.some((f) => f.kind === "federal_agency" || f.kind === "federal_subagency");
+  const services: ServicesRisk | null = program && mayCoverServices(program.eligible_expense_types, settings?.service_expense_types ?? [])
+    ? { federal: federalAward || sections.some((s) => cites2Cfr200(s.text)), quotesRequired: program.quotes_required,
+        approvedProvider: program.approved_provider_required as ServicesRisk["approvedProvider"] }
+    : null;
+  const servicesFederal = services?.federal ?? false;
   const needs: NeedsContext = {
     unclearGating: Array.isArray(research?.unclear_items) && research.unclear_items.length > 0, // the support check reads gating items only
     costShareRequired: rules.some((r) => r.kind === "cost_share") || grant.cost_sharing === true,
     budgetRuleApplies: items.some((i) => i.part === "budget_rule" && i.claim_type === "official_requirement"),
-    federalAward: grant.source_key === "grants_gov" || funders.some((f) => f.kind === "federal_agency" || f.kind === "federal_subagency"),
+    federalAward,
     funderKeys: funders.map((f) => f.funder_key),
     aiRule: (scope[0]?.rule ?? "not_stated") as AiUseRule | "not_stated", // carry 3: the database's effective rule
     hasOtherRule: rules.some((r) => r.kind === "other"),
@@ -293,7 +311,7 @@ export async function gatherBriefInputs(admin: Admin, applicationId: number): Pr
     profileId: research?.id ?? 0, profileInputsHash: research?.inputs_hash ?? "", opportunityHash: grant.content_hash, checkId: check.id, funderId,
     decision: check.decision === "eligible" ? "eligible" : "needs_verification",
     findings, requirements, items, facts, unconfirmed, evidenceGone: evidenceGoneFacts, comparables, patterns: patternsOf(numbers), awardNumbers: numbers,
-    heldDocKinds: GRANT_DOC_KINDS.filter((kind) => documentInHand(docs, kind, today)), servicesFederal,
+    heldDocKinds: GRANT_DOC_KINDS.filter((kind) => documentInHand(docs, kind, today)), servicesFederal, services,
     testData: grant.data_origin !== "live" || (profile !== null && profile.data_origin !== "live"),
     awards, sections, needs,
     risks: {
@@ -337,6 +355,7 @@ export const briefKeyOf = (i: BriefInputs): BriefKey => ({
   awards: [...new Set([...i.comparables.map((c) => c.award_id), ...i.patterns.flatMap((p) => p.award_ids)])],
   documents: i.heldDocKinds, // Task 42c: what the check reads as in hand (gap 7)
   funder_id: i.funderId, // Task 43b (ruling T43a-e)
+  ...(i.services ? { services: i.services } : {}), // Task 47: only when the grant may cover our services, so every other key stays as it was
 });
 
 export const briefInputsHash = (i: BriefInputs): string => cacheKey(briefKeyOf(i));
@@ -483,6 +502,9 @@ export function codeClaims(i: BriefInputs): CodeClaim[] {
     out.push(codeClaim("code.risks.funds", "risks", "missing_evidence", "This program pays only while its funds last, so when the application goes in matters.",
       [["program", i.opportunityId]], { needed_other: "Confirmation from the program office that funds remain", ...AGENCY }));
   }
+  // Task 47 (spec §12.6): a grant that may cover the services we sell
+  const services = servicesRiskClaim(i);
+  if (services) out.push(services);
   if (i.needs.aiRule !== "allowed") {
     const words = RULE_WORDS[i.needs.aiRule];
     const text = `${words.label}. ${words.tip}`;
@@ -612,7 +634,7 @@ export function assembleBrief(i: BriefInputs, drafts: readonly DraftRead[]): Bri
   const modelKept = claims.filter((c) => c.origin === "model").length;
   return {
     // unclear items are never stored as statements; only code marks its own work (Gate 3C I-1), and grant_brief_claims checks it
-    claims: claims.map((c) => ({ ...c, needs: c.origin === "code" && c.needs === "agency" ? "agency" : needsFor({ section: c.section, fromUnclear: false }, i.needs) })),
+    claims: claims.map((c) => ({ ...c, needs: c.origin === "code" && c.needs ? c.needs : needsFor({ section: c.section, fromUnclear: false }, i.needs) })),
     section_notes: Object.fromEntries(BRIEF_SECTIONS.filter((s) => !present.has(s)).map((s) => [s, proposed.has(s) ? "all_claims_dropped" : "no_supported_claims"])),
     dropped,
     // a proposal stands only with a claim of its section left to say why (fix round 1, concern 5); code writes none there

@@ -410,6 +410,10 @@ insert into grant_document_consents (client_id, workspace_id, document_id, purpo
                                      evidence_document_id)
   select r.client_id, r.workspace_id, r.id, 'reviewer_feedback_use', 'future_applications', 'Ines Rivera', 'Owner', current_date, true, e.id
   from grant_documents r join grant_documents e on e.workspace_id = r.workspace_id and e.kind = 'other' where r.kind = 'reviewer_feedback';
+-- grants Phase 3 Task 47: on each application's grant, the client told it may pay for our services (written by grant_disclosure_record and
+-- grant_disclosure_review only)
+insert into grant_service_disclosures (client_id, workspace_id, opportunity_id, disclosure_version, client_person_name, told_how, told_at)
+  select client_id, workspace_id, opportunity_id, 1, 'Ines Rivera', 'phone', now() from grant_applications;
 -- grants P3 Task 5: a shared knowledge item with a version and a section (written by the grant_knowledge_* functions only)
 insert into grant_knowledge_items (scope, doc_type, title, source_url, licence_status, evidence_label, data_origin, retrieved_from)
   values ('global', 'regulation', 'A regulation', 'https://www.ecfr.gov/rls-1', 'link_only', 'verified', 'live', 'https://www.ecfr.gov');
@@ -795,6 +799,7 @@ select is(
                                  'grant_assessments', -- grants P3 Task 31: written by grant_assessment_save only
                                  'grant_step_signoffs', -- grants P3 Task 33: written by grant_signoff_add only
                                  'grant_document_consents', -- grants P3 Task 39: written by grant_consent_record and grant_consent_revoke only
+                                 'grant_service_disclosures', -- grants P3 Task 47: written by grant_disclosure_record and grant_disclosure_review only
                                  'grant_program_details', 'grant_program_candidates', 'grant_program_verifications', -- grants P3 Task 43a: written by the grant_program_* functions only
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks',
                                  'grant_eligibility_findings', -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only

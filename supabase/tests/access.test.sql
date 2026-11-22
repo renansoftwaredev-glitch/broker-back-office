@@ -379,6 +379,10 @@ insert into grant_document_consents (client_id, workspace_id, document_id, purpo
                                      evidence_document_id)
   select r.client_id, r.workspace_id, r.id, 'reviewer_feedback_use', 'future_applications', 'Ines Rivera', 'Owner', current_date, true, e.id
   from grant_documents r join grant_documents e on e.workspace_id = r.workspace_id and e.kind = 'other' where r.kind = 'reviewer_feedback';
+-- grants Phase 3 Task 47: on each application's grant, the client told it may pay for our services (written by grant_disclosure_record and
+-- grant_disclosure_review only)
+insert into grant_service_disclosures (client_id, workspace_id, opportunity_id, disclosure_version, client_person_name, told_how, told_at)
+  select client_id, workspace_id, opportunity_id, 1, 'Ines Rivera', 'phone', now() from grant_applications;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',

@@ -15,8 +15,9 @@ import { canManageBilling, getClient, getMemberRoles, param, parseId } from "@/l
 import { formatCount, plural } from "@/lib/format";
 import { stateName } from "@/lib/funding/rules";
 import { BULK_MAX, type BulkGroup, bulkCheck, type BulkRow, GROUP_ORDER, REASON_WORDS } from "@/lib/grants/bulk";
-import { getWorkspace, loadCoverage, loadFacts, loadLastSeen } from "@/lib/grants/data";
+import { getWorkspace, loadCoverage, loadFacts, loadLastSeen, loadServiceMatches } from "@/lib/grants/data";
 import { COVERAGE_KINDS, type CoverageRow, LEVEL_WORDS } from "@/lib/grants/discovery/coverage";
+import { type PaymentBasis, paymentWords } from "@/lib/grants/discovery/services";
 import { buildProfile } from "@/lib/grants/profile";
 import { COVERAGE_WORDS } from "@/lib/grants/program-words";
 import { httpsUrl, plainText } from "@/lib/grants/search";
@@ -38,7 +39,9 @@ const groupWords = (g: BulkGroup) => (g === "eligible" ? "Eligible" : REASON_WOR
 // ones are counted, and Show ineligible (closed by default) lists them with the rules they fail. Nothing is stored until Save starts an application (startApplication), which lands in Applications. The check
 // runs on this page's address (?check=1), so a Save that refreshes the page shows the grant as saved. The layout checks the same as here.
 // Phase 3 Task 46 (spec §12.5; task-46-carries.md carry 2): the coverage level of the customer's confirmed state for each kind of program, and
-// each listed program's last-seen day (the day its official page was seen, not the approval day).
+// each listed program's last-seen day (the day its official page was seen, not the approval day). Task 47 (spec §12.6): "Only grants that may
+// cover our services" keeps the programs that pay for what we sell, in the same order; it needs the list of what we sell and the customer's
+// confirmed state (state and local programs are for businesses there). Each such program says how it pays.
 export default async function FindGrantsPage({ params, searchParams }: PageProps<"/clients/[clientId]/grants/customers/[workspaceId]/find">) {
   const { clientId, workspaceId } = await params;
   const client = await getClient(parseId(clientId));
@@ -46,17 +49,29 @@ export default async function FindGrantsPage({ params, searchParams }: PageProps
   if (!(await moduleOn(client.id, "grant_desk"))) return <NotInPlan clientId={client.id} canChange={canManageBilling(await getMemberRoles(), client.agency_id)} />;
   const workspace = await getWorkspace(parseId(workspaceId));
   if (!workspace || workspace.clientId !== client.id) notFound();
-  const run = param((await searchParams).check) === "1" && !workspace.archived;
+  const asked = await searchParams;
+  const run = param(asked.check) === "1" && !workspace.archived;
+  const servicesOn = param(asked.services) === "1";
   const supabase = await createServerSupabase();
   const [result, facts] = await Promise.all([run ? bulkCheck(supabase, workspace.id) : null, loadFacts(supabase, workspace.id)]);
-  const listed = result ? GROUPS.reduce((n, g) => n + result.groups[g].length, 0) : 0;
   const state = buildProfile(facts, localDate(new Date(), client.timezone)).get("state");
   const home = state?.confirmed && typeof state.value === "string" ? state.value : null;
+  const matches = result ? await loadServiceMatches(supabase, client.agency_id) : null;
+  const servicesBlock = !servicesOn || !matches ? null : matches.services.length === 0 ? "Tell us what you sell first (Sources, Services we sell)."
+    : home === null ? `Confirm ${workspace.company}'s state in Evidence first. Programs that may cover our services are mostly state and local, so this filter needs it.` : null;
+  // the filter narrows each list and keeps its order; records skipped before the check are not known by id, so it leaves them out of the count
+  const keep = (r: BulkRow) => !servicesOn || matches!.programs.has(r.id);
+  const shown = result && servicesOn && !servicesBlock
+    ? { ...result, groups: Object.fromEntries(GROUPS.map((g) => [g, result.groups[g].filter(keep)])) as typeof result.groups,
+        ineligibleRows: result.ineligibleRows.filter(keep), ineligible: result.ineligibleRows.filter(keep).length, skipped: 0 }
+    : result;
+  const pays = matches?.programs ?? new Map<number, PaymentBasis>();
   const [coverage, seen] = await Promise.all([
     home ? loadCoverage(supabase, client.agency_id, client.timezone, { only: home }) : null,
     result ? loadLastSeen(supabase, [...GROUPS.flatMap((g) => result.groups[g]), ...result.ineligibleRows], client.timezone) : new Map<number, LastSeen>(),
   ]);
   const wsBase = `/clients/${client.id}/grants/customers/${workspace.id}`;
+  const listed = shown ? GROUPS.reduce((n, g) => n + shown.groups[g].length, 0) : 0;
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -73,36 +88,42 @@ export default async function FindGrantsPage({ params, searchParams }: PageProps
             Up to {formatCount(BULK_MAX)} are checked, closing soonest first. Only grants whose listed applicant types certainly leave out its confirmed
             type of organization are skipped. Nothing is saved until you choose Save, which starts the application in Applications.
           </p>
+          <label className="flex min-h-6 items-center gap-2 text-sm">
+            <input type="checkbox" name="services" value="1" defaultChecked={servicesOn} className="size-4 accent-primary" />
+            Only grants that may cover our services
+            <span className="text-muted-foreground">(programs that pay for what we sell)</span>
+          </label>
           <div>
             <Button type="submit">{run ? "Check all open and upcoming grants again" : "Check all open and upcoming grants"}</Button>
           </div>
         </Form>
       )}
 
-      {result && (
+      {result && servicesBlock && <p role="status" className="max-w-[70ch] text-sm">{servicesBlock}</p>}
+      {shown && !servicesBlock && (
         <>
           <p role="status" className="text-sm">
-            {listed === 0 && result.ineligible === 0
+            {listed === 0 && shown.ineligible === 0
               ? "No open or upcoming grant matched."
-              : `${plural(result.groups.eligible.length, "grant")} eligible, ${formatCount(listed - result.groups.eligible.length)} to verify, ${formatCount(result.ineligible)} ineligible.`}
-            {result.ineligible > 0 && ` Ineligible grants fail a rule on ${workspace.company}'s confirmed facts: Show ineligible lists them.`}
-            {result.truncated && ` More than ${formatCount(BULK_MAX)} grants matched, so only the ${formatCount(BULK_MAX)} closing soonest were checked.`}
+              : `${plural(shown.groups.eligible.length, "grant")} eligible, ${formatCount(listed - shown.groups.eligible.length)} to verify, ${formatCount(shown.ineligible)} ineligible.`}
+            {shown.ineligible > 0 && ` Ineligible grants fail a rule on ${workspace.company}'s confirmed facts: Show ineligible lists them.`}
+            {shown.truncated && ` More than ${formatCount(BULK_MAX)} grants matched, so only the ${formatCount(BULK_MAX)} closing soonest were checked.`}
           </p>
-          {listed === 0 && result.ineligible === 0 ? (
+          {listed === 0 && shown.ineligible === 0 ? (
             <EmptyState icon={SearchCheck} title="Nothing to list">
               Confirm more of {workspace.company}&apos;s facts in <AppLink href={`${wsBase}/evidence`}>Evidence</AppLink>, or search the{" "}
               <AppLink href={`/clients/${client.id}/grants`}>Grant Finder</AppLink> for a grant by name.
             </EmptyState>
           ) : (
             <>
-              {GROUPS.filter((g) => result.groups[g].length > 0).map((g) => (
+              {GROUPS.filter((g) => shown.groups[g].length > 0).map((g) => (
                 <section key={g} aria-labelledby={`group-${g}-heading`} className="flex min-w-0 flex-col gap-2">
-                  <h2 id={`group-${g}-heading`} className="section-title">{groupWords(g)} ({formatCount(result.groups[g].length)})</h2>
-                  <GroupList rows={result.groups[g]} group={g} caption={groupWords(g)} workspaceId={workspace.id} clientId={client.id} timeZone={client.timezone} seen={seen} />
+                  <h2 id={`group-${g}-heading`} className="section-title">{groupWords(g)} ({formatCount(shown.groups[g].length)})</h2>
+                  <GroupList rows={shown.groups[g]} group={g} caption={groupWords(g)} workspaceId={workspace.id} clientId={client.id} timeZone={client.timezone} seen={seen} pays={pays} />
                 </section>
               ))}
-              {result.ineligible > 0 && (
-                <Ineligible rows={result.ineligibleRows} skipped={result.skipped} company={workspace.company} clientId={client.id} timeZone={client.timezone} seen={seen} />
+              {shown.ineligible > 0 && (
+                <Ineligible rows={shown.ineligibleRows} skipped={shown.skipped} company={workspace.company} clientId={client.id} timeZone={client.timezone} seen={seen} />
               )}
             </>
           )}
@@ -141,7 +162,10 @@ function Coverage({ home, rows, company, clientId, evidence }: { home: string | 
   );
 }
 
-function GroupList({ rows, group, caption, workspaceId, clientId, timeZone, seen }: { rows: BulkRow[]; group: BulkGroup; caption: string; workspaceId: number; clientId: number; timeZone: string; seen: ReadonlyMap<number, LastSeen> }) {
+function GroupList({ rows, group, caption, workspaceId, clientId, timeZone, seen, pays }: {
+  rows: BulkRow[]; group: BulkGroup; caption: string; workspaceId: number; clientId: number; timeZone: string; seen: ReadonlyMap<number, LastSeen>;
+  pays: ReadonlyMap<number, PaymentBasis>;
+}) {
   const grants = `/clients/${clientId}/grants`;
   return (
     <DataList
@@ -161,6 +185,7 @@ function GroupList({ rows, group, caption, workspaceId, clientId, timeZone, seen
                 {r.funder && <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{r.funder}</span>}
                 {seen.has(r.id) && <span className="text-sm text-muted-foreground">{seenWords(seen.get(r.id)!)}</span>}
                 {also.length > 0 && <span className="text-sm text-muted-foreground">Also: {also.join("; ")}</span>}
+                {pays.has(r.id) && <span className="text-sm text-muted-foreground">May cover our services. {paymentWords(pays.get(r.id)!)}</span>}
               </span>
             );
           },

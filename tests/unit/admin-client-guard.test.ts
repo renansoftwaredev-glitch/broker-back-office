@@ -809,6 +809,7 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/research/brief.ts: from grant_opportunities",
   "src/lib/grants/research/brief.ts: from grant_program_details", // Task 43a (G3C-c): whether the program says funds are limited, for the funds risk
   "src/lib/grants/research/brief.ts: from grant_requirements",
+  "src/lib/grants/research/brief.ts: from grant_settings", // Task 47 (spec §12.6): what the application's agency sells, for the services risk
   "src/lib/grants/research/brief.ts: handed to patternNumbers", // grant_award_pattern_numbers over the grant's links (public numbers)
   "src/lib/grants/research/brief.ts: rpc grant_ai_drafting_scope",
   "src/lib/grants/research/brief.ts: rpc grant_funder_chain",

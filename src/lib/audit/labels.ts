@@ -263,6 +263,9 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_program.candidate_set": "Changed a program lead",
   "grant_program.verify": "Checked a program against its official page",
   "grant_program.retire": "Retired a program",
+  // grants Phase 3 Task 47: grant_disclosure_record and grant_disclosure_review
+  "grant_disclosure.record": "Recorded that the client was told a grant may pay for our services",
+  "grant_disclosure.review": "Reviewed a disclosure to the client",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

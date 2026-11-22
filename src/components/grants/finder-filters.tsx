@@ -9,7 +9,7 @@ import { SelectField, TextField } from "@/components/text-field";
 // they change; the amounts are text fields with a numeric keypad, so they apply after a pause in typing, as the search does.
 export type FinderFilterValues = {
   q: string; status: string[]; applicant: string; instrument: string; funder: string; closes_within_days: string; amount_min: string; amount_max: string;
-  cost_sharing: string; aln: string; source: string; other_types: boolean;
+  cost_sharing: string; aln: string; source: string; other_types: boolean; services: boolean;
 };
 type Option = readonly [value: string, words: string];
 
@@ -54,6 +54,12 @@ export function FinderFilters({ action, values, statuses, applicants, instrument
         <input type="checkbox" name="other_types" defaultChecked={values.other_types} className="size-4 accent-primary" />
         Show other funding types
         <span className="text-muted-foreground">(loans, contracts and other funding that is not a grant)</span>
+      </label>
+      {/* Task 47 (spec §12.6): only the programs that pay for what we sell, ranked as without it */}
+      <label className="flex min-h-6 basis-full items-center gap-2 text-sm">
+        <input type="checkbox" name="services" value="1" defaultChecked={values.services} className="size-4 accent-primary" />
+        May cover our services
+        <span className="text-muted-foreground">(programs that pay for what we sell)</span>
       </label>
       <details open={more} className="group basis-full">
         <summary className="w-fit cursor-pointer text-sm font-medium underline-offset-2 hover:underline">More filters</summary>

@@ -3035,6 +3035,44 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"grant_service_disclosures": {
+                  Row: {
+                    "client_id": number,"client_person_name": string,"created_at": string,"disclosure_version": number,"evidence_document_id": number | null,"id": number,"opportunity_id": number,"owner_agency_id": number | null,"recorded_by": string | null,"review_note": string | null,"second_reviewed_at": string | null,"second_reviewer": string | null,"told_at": string,"told_how": string,"updated_at": string,"workspace_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"client_person_name": string,"created_at"?: string,"disclosure_version": number,"evidence_document_id"?: number | null,"id"?: never,"opportunity_id": number,"owner_agency_id"?: number | null,"recorded_by"?: string | null,"review_note"?: string | null,"second_reviewed_at"?: string | null,"second_reviewer"?: string | null,"told_at": string,"told_how": string,"updated_at"?: string,"workspace_id": number
+                  }
+                  Update: {
+                    "client_id"?: number,"client_person_name"?: string,"created_at"?: string,"disclosure_version"?: number,"evidence_document_id"?: number | null,"id"?: never,"opportunity_id"?: number,"owner_agency_id"?: number | null,"recorded_by"?: string | null,"review_note"?: string | null,"second_reviewed_at"?: string | null,"second_reviewer"?: string | null,"told_at"?: string,"told_how"?: string,"updated_at"?: string,"workspace_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_service_disclosures_client_id_workspace_id_fkey"
+      columns: ["client_id","workspace_id"]
+isOneToOne: false
+      referencedRelation: "grant_workspaces"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "grant_service_disclosures_opportunity_id_fkey"
+      columns: ["opportunity_id"]
+isOneToOne: false
+      referencedRelation: "grant_opportunities"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_service_disclosures_owner_agency_id_fkey"
+      columns: ["owner_agency_id"]
+isOneToOne: false
+      referencedRelation: "agencies"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "grant_service_disclosures_workspace_id_evidence_document_i_fkey"
+      columns: ["workspace_id","evidence_document_id"]
+isOneToOne: false
+      referencedRelation: "grant_documents"
+      referencedColumns: ["workspace_id","id"]
+    }
+                  ]
                 },"grant_settings": {
                   Row: {
                     "agency_id": number,"coverage_states": (string)[],"created_at": string,"service_expense_types": (string)[],"unscanned_policy": string,"updated_at": string,"updated_by": string | null
@@ -7030,6 +7068,12 @@ isOneToOne: false
                            },
 "grant_detail_fetches_queue":
 { Args: { "p_data_origin": string,"p_since": string }; Returns: number
+                           },
+"grant_disclosure_record":
+{ Args: { "p": Json }; Returns: number
+                           },
+"grant_disclosure_review":
+{ Args: { "p_id": number,"p_note": string }; Returns: undefined
                            },
 "grant_dispose_confirm":
 { Args: { "p_document_id": number,"p_note": string }; Returns: undefined

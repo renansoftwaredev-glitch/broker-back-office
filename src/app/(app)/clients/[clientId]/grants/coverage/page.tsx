@@ -188,7 +188,7 @@ export default async function CoveragePage({ params, searchParams }: PageProps<"
 function StatesToCover({ admin, sources }: { admin: boolean; sources: string }) {
   return admin ? (
     <>
-      Name them on <AppLink href={sources}>Sources</AppLink>, under States to cover.
+      Name them on <AppLink href={`${sources}#states-to-cover`}>Sources</AppLink>, under States to cover.
     </>
   ) : (
     <>An owner or admin names them on the Sources page.</>

@@ -4,6 +4,7 @@ import { AppLink } from "@/components/app-link";
 import { Section } from "@/components/contact-sections";
 import { ApplicationActions } from "@/components/grants/application-actions";
 import { AssessmentsRow } from "@/components/grants/assessments-row";
+import { RecordDisclosureForm, ReviewDisclosureForm } from "@/components/grants/disclosure-form";
 import { FindingsTable } from "@/components/grants/findings-table";
 import { GuideSteps } from "@/components/grants/guide-steps";
 import { type JudgementItem, JudgementPanel } from "@/components/grants/judgement-panel";
@@ -15,7 +16,9 @@ import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data
 import { getClientTeam } from "@/lib/data/team";
 import { dayIn, formatDateTime, humanize } from "@/lib/format";
 import { type CheckTrigger, whatChanged } from "@/lib/grants/check-service";
-import { getWorkspace, loadApplication, loadAssessment, loadGuideSnapshot } from "@/lib/grants/data";
+import { getWorkspace, loadApplication, loadAssessment, loadDisclosure, loadDocuments, loadGuideSnapshot } from "@/lib/grants/data";
+import { TOLD_HOW } from "@/lib/grants/discovery/services";
+import { DOC_KIND_LABELS, type GrantDocKind } from "@/lib/grants/documents";
 import { NV_REASONS, type NvReason } from "@/lib/grants/eligibility";
 import { guideFor } from "@/lib/grants/guide/steps";
 import { httpsUrl, originWords, plainText } from "@/lib/grants/search";
@@ -23,6 +26,7 @@ import { checkedWords, closedOn, ENDED_STAGES, grantStatus, neverRechecked, read
 import { dateWords } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { localDate } from "@/lib/time";
 
 const getApplication = cache(async (applicationId: number, agencyId: number) => loadApplication(await createServerSupabase(), applicationId, agencyId));
 
@@ -47,7 +51,8 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 // history. Check eligibility runs the check again, except on a closed grant, which is never checked again (ruling T23-c); Withdraw asks why.
 // Judged by hand (Task 23b, ruling T23-e): each `other` rule's staff judgements, recorded here, confirmed or rejected by owners and admins.
 // Phase 3 Task 37 (spec §11, §13): the guide leads the page, one step current, and the three assessments sit in their own row under the three
-// results; the Strategy page is one link away.
+// results; the Strategy page is one link away. Task 47 (spec §12.6, §13.2 step 5): on a grant that may cover our services, the client is told
+// so (the words read to them, who, how, the day) and a second person reviews the record; until both are done strategy work cannot start.
 // Checked in the house order: the client is a funding client, the grant
 // desk is on its plan, and the application is one the viewer reaches (row-level security on its workspace: owners and admins every one of
 // the client's, staff the ones assigned to them), else the house 404.
@@ -66,6 +71,12 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
     getClientTeam(client.id), getMemberRoles(), loadGuideSnapshot(supabase, client.id, app.id), loadAssessment(supabase, app),
   ]);
   const emails = new Map(team.map((m) => [m.userId, m.email]));
+  const disclosure = snapshot.mayCoverServices ? await loadDisclosure(supabase, workspace.id, r.id) : null;
+  // the customer's stored documents a disclosure may point to as its evidence (never a vault listing)
+  const evidence = snapshot.mayCoverServices && disclosure === null
+    ? (await loadDocuments(supabase, workspace.id)).filter((d) => d.vault_status === "stored")
+      .map((d) => ({ id: d.id, label: `${d.file_name} (${DOC_KIND_LABELS[d.kind as GrantDocKind] ?? "Other"})` }))
+    : [];
   const who = (id: string | null) => (id === null ? "The automatic re-check" : (emails.get(id) ?? "A former team member"));
 
   const now = new Date();
@@ -126,8 +137,43 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
         }
       />
 
-      <GuideSteps steps={guideFor(snapshot)} here={`${grants}/applications/${app.id}`} anchors={{ "*": "#application-actions" }} primary
+      <GuideSteps steps={guideFor(snapshot)} here={`${grants}/applications/${app.id}`} anchors={{ disclosure: "#disclosure", "*": "#application-actions" }} primary
         openEvidence={snapshot.brief.state === "none" ? null : snapshot.openEvidence} waived={snapshot.signoffs.professional === "waived"} />
+
+      {snapshot.mayCoverServices && (
+        // its own anchor (Section names its heading only): the guide's disclosure step and the review notice link here
+        <div id="disclosure" className="scroll-mt-24">
+          <Section id="disclosure" title="Tell the client this grant may pay for our services">
+            <p className="max-w-[70ch] text-sm text-muted-foreground">
+              This grant may pay for services we sell, so {workspace.company} hears that from us before we advise on it. A second person then reviews
+              the record. Strategy work starts only after both.
+            </p>
+            {disclosure === null ? (
+              open ? <RecordDisclosureForm clientId={client.id} applicationId={app.id} today={localDate(now, client.timezone)} documents={evidence} />
+                : <p className="text-sm text-muted-foreground">Not recorded. This application can no longer change.</p>
+            ) : (
+              <div className="flex min-w-0 flex-col gap-3">
+                <p className="text-sm [overflow-wrap:anywhere]">
+                  {disclosure.client_person_name} was told {TOLD_HOW[disclosure.told_how as keyof typeof TOLD_HOW]?.toLowerCase() ?? "so"} on{" "}
+                  {dayIn(disclosure.told_at, client.timezone)}. Recorded by {person(disclosure.recorded_by)}.
+                </p>
+                {disclosure.second_reviewed_at ? (
+                  <p className="text-sm [overflow-wrap:anywhere]">
+                    {disclosure.second_reviewer === disclosure.recorded_by
+                      ? `Reviewed by the same person, the agency's only member, ${formatDateTime(disclosure.second_reviewed_at, client.timezone)}: ${disclosure.review_note ?? ""}`
+                      : `Reviewed by ${person(disclosure.second_reviewer)}, ${formatDateTime(disclosure.second_reviewed_at, client.timezone)}${disclosure.review_note ? `: ${disclosure.review_note}` : "."}`}
+                  </p>
+                ) : (
+                  <>
+                    <p className="text-sm font-medium text-warning">A second person must review this before strategy work starts.</p>
+                    {open && <ReviewDisclosureForm clientId={client.id} disclosureId={disclosure.id} />}
+                  </>
+                )}
+              </div>
+            )}
+          </Section>
+        </div>
+      )}
 
       <Section id="results" title="Status, decision and preparation time">
         <ThreeResults

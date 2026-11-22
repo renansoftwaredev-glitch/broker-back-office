@@ -80,6 +80,7 @@ const CODES = [
   "grant_consent.record", "grant_consent.revoke", // grants Phase 3 Task 39: document consents
   "grant_settings.services_save", "grant_program.candidate_add", "grant_program.candidate_set", "grant_program.verify", // grants Phase 3 Task 43a
   "grant_program.retire",
+  "grant_disclosure.record", "grant_disclosure.review", // grants Phase 3 Task 47: the client told this grant may pay for our services
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {

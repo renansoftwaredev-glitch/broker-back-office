@@ -814,6 +814,35 @@ describe("assembleBrief", () => {
   });
 });
 
+// ---------------------------------------------------------------- Task 47: a grant that may cover our services (spec §12.6)
+
+describe("the services risk (Task 47)", () => {
+  const services = (federal: boolean) => inputs({ services: { federal, quotesRequired: 3, approvedProvider: "yes" }, servicesFederal: federal,
+    needs: { ...inputs().needs, servicesFederal: federal } });
+
+  it("is one of code's risks only when the grant may cover our services, citing the research's first section", () => {
+    expect(codeClaims(inputs()).some((c) => c.key === "code.risks.services")).toBe(false);
+    const claim = codeClaims(services(false)).filter((c) => c.key === "code.risks.services");
+    expect(claim.map((c) => [c.section, c.claim_type, refsOf(c)])).toEqual([["risks", "missing_evidence", ["section:41"]]]);
+    expect(codeClaimFault(codeClaims(services(true)))).toBeNull();
+  });
+
+  it("servicesFederal adds the services_federal professional point, and the federal claim is saved for a grant professional, a client item", () => {
+    const p = assembleBrief(services(true), []);
+    expect(p.professional_points).toContain("services_federal");
+    expect(p.claims.find((c) => c.key === "code.risks.services")!.needs).toBe("grant_professional");
+    expect(assembleBrief(services(false), []).professional_points).not.toContain("services_federal");
+    expect(assembleBrief(services(false), []).claims.find((c) => c.key === "code.risks.services")!.needs).toBe("none");
+  });
+
+  it("is in the brief's key only when the grant may cover our services, so an earlier brief without it is never reused", () => {
+    expect(briefKeyOf(inputs())).not.toHaveProperty("services");
+    expect(briefKeyOf(inputs({ services: null }))).not.toHaveProperty("services");
+    expect(briefInputsHash(services(false))).not.toBe(briefInputsHash(inputs()));
+    expect(briefInputsHash(services(true))).not.toBe(briefInputsHash(services(false)));
+  });
+});
+
 // ---------------------------------------------------------------- the recorded answers
 
 describe("the hand-written brief answers", () => {

@@ -2,6 +2,7 @@
 
 import { refresh } from "next/cache";
 import { z } from "zod";
+import { EXPENSE_TYPES } from "@/lib/grants/discovery/services";
 import { STATES } from "@/lib/grants/facts";
 import {
   COVERAGE_WORDS, DEADLINE_KIND_WORDS, EXPENSE_WORDS, keysOf, LEAD_SOURCE_WORDS, PAYMENT_WORDS, PROVIDER_WORDS, WINDOW_WORDS,
@@ -21,9 +22,9 @@ const NOT_FOUND = "This client was not found. Open the Grant Finder again.";
 const PROGRAM_NOT_FOUND = "This program or lead was not found. Open Programs to verify again.";
 
 // The client's agency and time zone (row-level security), with the grant desk on its plan
-async function clientOf(supabase: Supabase, clientId: number): Promise<{ timezone: string }> {
+async function clientOf(supabase: Supabase, clientId: number): Promise<{ timezone: string; agency_id: number }> {
   await requireModule(clientId, "grant_desk");
-  const { data, error } = await supabase.from("clients").select("timezone").eq("id", clientId).maybeSingle();
+  const { data, error } = await supabase.from("clients").select("timezone, agency_id").eq("id", clientId).maybeSingle();
   if (error) throw dbFailure(error, "read the client");
   if (!data) throw fail(NOT_FOUND);
   return data;
@@ -225,5 +226,101 @@ export async function retireProgram(input: z.input<typeof retireSchema>): Promis
     if (error) throw dbFailure(error, "retire the program");
     refresh();
     return { ok: true, data: { opportunity_id: d.opportunity_id } };
+  });
+}
+
+// ---------------------------------------------------------------- Task 47: the services we sell, the states we cover and the disclosure
+
+const servicesSchema = z.strictObject({
+  client_id: recordId(),
+  service_expense_types: z.array(z.enum(EXPENSE_TYPES), { error: "Tick what we sell from the list" }).max(EXPENSE_TYPES.length).optional(),
+  coverage_states: z.array(z.enum(STATES), { error: "Tick states from the list" }).max(STATES.length).optional(),
+});
+
+/** Sources' "Services we sell" and "States to cover" (spec §12.5, §12.6): the agency's lists (an owner or admin; GR004 for staff, in its words).
+ *  A list left out keeps its value. */
+export async function saveServices(input: z.input<typeof servicesSchema>): Promise<ActionResult<{ service_expense_types: string[] | null; coverage_states: string[] | null }>> {
+  return attempt(async () => {
+    const { data: d, supabase } = await begin(servicesSchema, input);
+    const { agency_id } = await clientOf(supabase, d.client_id);
+    const p = { ...(d.service_expense_types ? { service_expense_types: d.service_expense_types } : {}), ...(d.coverage_states ? { coverage_states: d.coverage_states } : {}) };
+    const { error } = await supabase.rpc("grant_settings_services_save", { p_agency_id: agency_id, p });
+    if (error?.code === "42501") throw fail(NOT_FOUND);
+    if (error) throw dbFailure(error, "save the lists"); // GR004 in its words
+    refresh();
+    return { ok: true, data: { service_expense_types: d.service_expense_types ?? null, coverage_states: d.coverage_states ?? null } };
+  });
+}
+
+const APPLICATION_NOT_FOUND = "This grant application was not found. Open the workspace's applications again.";
+const DISCLOSURE_NOT_FOUND = "This disclosure was not found. Open the application again.";
+const disclosureSchema = z.strictObject({
+  client_id: recordId(),
+  application_id: recordId(),
+  client_person_name: requiredText("Say who at the client was told", 200),
+  told_how: z.enum(["in_person", "phone", "email", "signed_document"], { error: "Choose how they were told" }),
+  told_on: z.string().refine(isDay, "Choose the day they were told"),
+  evidence_document_id: recordId().nullable(),
+});
+
+/**
+ * Records that the client was told this grant may pay for our services, in DISCLOSURE_TEXT's words (spec §12.6): who, how, the day and,
+ * optionally, a document of the customer's that shows it. The day is today (now) or an earlier day (noon where the client is). The database
+ * checks the grant may cover what we sell and tells the workspace's other staff and the owners and admins that a second person must review it.
+ */
+export async function recordDisclosure(input: z.input<typeof disclosureSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data: d, supabase } = await begin(disclosureSchema, input);
+    const { timezone } = await clientOf(supabase, d.client_id);
+    const { data: app, error: appError } = await supabase.from("grant_applications").select("workspace_id, opportunity_id").eq("id", d.application_id)
+      .eq("client_id", d.client_id).maybeSingle();
+    if (appError) throw dbFailure(appError, "read the grant application");
+    if (!app) throw fail(APPLICATION_NOT_FOUND);
+    const now = new Date();
+    const today = localDate(now, timezone);
+    if (d.told_on > today) throw invalid({ told_on: "Choose today or an earlier day" });
+    const toldAt = (d.told_on === today ? now : zonedInstant(d.told_on, "12:00", timezone)).toISOString();
+    const { data: id, error } = await supabase.rpc("grant_disclosure_record", {
+      p: { workspace_id: app.workspace_id, opportunity_id: app.opportunity_id, client_person_name: d.client_person_name, told_how: d.told_how, told_at: toldAt,
+        ...(d.evidence_document_id === null ? {} : { evidence_document_id: d.evidence_document_id }) },
+    });
+    if (error?.code === "42501") throw fail(APPLICATION_NOT_FOUND);
+    if (error?.code === "23505") throw fail("The disclosure is recorded already. Open the application again.");
+    if (error?.code === "CR020") throw invalid({ client_person_name: CODE_MESSAGES.CR020! });
+    if (error?.code === "22023") throw fail("This could not be recorded: the grant no longer pays for what we sell, or the document is not this customer's. Open the application again.");
+    if (error) throw dbFailure(error, "record the disclosure"); // GR014 in its words
+    refresh();
+    return { ok: true, data: { id: id! } };
+  });
+}
+
+const reviewSchema = z.strictObject({
+  client_id: recordId(),
+  disclosure_id: recordId(),
+  note: z.string().trim().max(1000, "Use 1,000 characters or fewer").refine((v) => v === "" || v.length >= 10, "Say how you checked it, in at least 10 characters"),
+});
+
+/**
+ * A second person's review of a recorded disclosure (spec §12.6), before the grant is discussed with the client: GR038 for the person who
+ * recorded it (its words), unless the agency has one member only, who then says in the note how they checked it. GR044 for a promise in the note.
+ */
+export async function reviewDisclosure(input: z.input<typeof reviewSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data: d, supabase } = await begin(reviewSchema, input);
+    await clientOf(supabase, d.client_id);
+    const { data: row, error: rowError } = await supabase.from("grant_service_disclosures").select("second_reviewed_at").eq("id", d.disclosure_id)
+      .eq("client_id", d.client_id).maybeSingle();
+    if (rowError) throw dbFailure(rowError, "read the disclosure");
+    if (!row) throw fail(DISCLOSURE_NOT_FOUND);
+    if (row.second_reviewed_at !== null) throw fail("This disclosure was reviewed already. Open the application again.");
+    const { error } = await supabase.rpc("grant_disclosure_review", { p_id: d.disclosure_id, p_note: d.note });
+    if (error?.code === "42501") throw fail(DISCLOSURE_NOT_FOUND);
+    if (error?.code === "GR044") throw invalid({ note: CODE_MESSAGES.GR044! });
+    if (error?.code === "CR020") throw invalid({ note: CODE_MESSAGES.CR020! });
+    // the agency's only member reviewing their own record with no note (a review made meanwhile was read above, but for a race)
+    if (error?.code === "22023") throw (d.note ? fail("This disclosure was reviewed already. Open the application again.") : invalid({ note: "You are the agency's only member: say how you checked it." }));
+    if (error) throw dbFailure(error, "review the disclosure"); // GR038, GR014 in their words
+    refresh();
+    return { ok: true, data: { id: d.disclosure_id } };
   });
 }

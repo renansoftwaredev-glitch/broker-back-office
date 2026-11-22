@@ -16,6 +16,7 @@ import { loadMonthCosts, loadResearchCosts, monthKey } from "./costs";
 import type { FailedJobRow } from "./sources";
 import { type DocumentRecord, type LinkCandidate, offerable, type UnscannedPolicy } from "./documents";
 import { coverageRows } from "./discovery/coverage";
+import { DISCLOSURE_VERSION, mayCoverServices, type PaymentBasis } from "./discovery/services";
 import { citableFacts, knownFacts } from "./evidence";
 import { FACT_CATALOGUE, type FactKey, type FactRow } from "./facts";
 import { type GuideSnapshot, type GuideStep, guideFor } from "./guide/steps";
@@ -883,7 +884,7 @@ export async function loadSourcesView(supabase: Supabase, clientId: number, agen
     // shortcut: FAC_API_KEY is not read (always "Not set") while no connector uses it (spec §20 item 4); read it here with its connector
   };
   const onlyAdmin = <T,>(load: () => Promise<T[]>): Promise<T[]> => (isAdmin ? load() : Promise.resolve([]));
-  const [sources, counts, failedJobs, costs, workflowCosts, workspaces, policy, operator] = await Promise.all([
+  const [sources, counts, failedJobs, costs, workflowCosts, workspaces, policy, operator, lists] = await Promise.all([
     supabase
       .from("grant_sources")
       .select("key, name, needs_key, retrieval, status, status_reason, last_error_code, last_attempt_at, last_success_at, records, default_close_time, default_close_tz, default_close_citation_url, terms_url, approved_at, license_note")
@@ -899,6 +900,8 @@ export async function loadSourcesView(supabase: Supabase, clientId: number, agen
       if (error) throw new Error(`Could not read whether you run the platform (database error ${error.code ?? "unknown"})`);
       return data === true;
     }),
+    // Task 47 (spec §12.5, §12.6): the agency's two lists, Services we sell and States to cover
+    supabase.from("grant_settings").select("service_expense_types, coverage_states").eq("agency_id", agencyId).maybeSingle().then((r) => row(r, "load the services we sell")),
   ]);
   const count = (key: string, origin: string) => Number(counts.find((c) => c.source_key === key && c.data_origin === origin)?.n ?? 0);
   const company = new Map(workspaces.map((w) => [w.id, w.company]));
@@ -916,6 +919,8 @@ export async function loadSourcesView(supabase: Supabase, clientId: number, agen
     workflowCosts,
     policy,
     operator,
+    services: lists?.service_expense_types ?? [],
+    states: lists?.coverage_states ?? [],
   };
 }
 
@@ -1411,6 +1416,8 @@ export type GuideRows = {
   gaps: readonly { id: number; brief_id: number; needed_fact_key: string | null; needed_doc_kind: string | null; needs: string }[];
   facts: readonly (FactRow & { document_id: number | null; quote: string | null })[];
   documents: readonly { kind: string; text_status: string; valid_until: string | null; vault_documents: { status: string } | { status: string }[] | null }[];
+  /** Task 47 (spec §12.6): whether the grant may cover what the agency sells, and whether the client's disclosure of it is reviewed */
+  services: { mayCover: boolean; reviewed: boolean };
 };
 
 /**
@@ -1418,8 +1425,8 @@ export type GuideRows = {
  * file, a fact still to confirm), the agency's complete review of the grant's current version, the research (building, ready, or its newest
  * ready version approved by the agency as it stands: grant_profile_current's order), the newest built brief with the sign-offs recorded since
  * it was built, and each of its missing items still open (openGapIds, the one definition: neither accepted with a note nor fixed). Fix round 1
- * (ruling T37-b): `openGapIds` lists them, so the Strategy page's lists read the same items as the guide's count. No grant may cover our
- * services until Task 47. Pure: rows read for more than this application are narrowed here.
+ * (ruling T37-b): `openGapIds` lists them, so the Strategy page's lists read the same items as the guide's count. Task 47: whether the grant
+ * may cover our services, and the disclosure's review (disclosureStates). Pure: rows read for more than this application are narrowed here.
  */
 export function guideSnapshotOf(clientId: number, r: GuideRows, now: Date): GuideSnapshot & { openGapIds: number[] } {
   const { app, record } = r;
@@ -1444,8 +1451,8 @@ export function guideSnapshotOf(clientId: number, r: GuideRows, now: Date): Guid
     missingFactKeys: [...new Set(r.findings.flatMap((f) => (f.outcome === "unknown" && f.fact_id === null ? [keyOfLabel(f.missing)] : [])).filter((k): k is FactKey => k !== null))],
     unconfirmedRuleFacts: new Set(r.findings.flatMap((f) => (f.fact_id !== null && state.get(f.fact_id) === "unconfirmed" ? [f.fact_id] : []))).size,
     reviewApproved: reviews.some((v) => v.outcome === "complete"),
-    mayCoverServices: false, // shortcut: Task 47 sets it from private.grant_may_cover_services, as brief.ts's servicesFederal
-    disclosureReviewed: false,
+    mayCoverServices: r.services.mayCover,
+    disclosureReviewed: r.services.reviewed,
     profileState: approved ? "approved" : current ? "ready" : r.profiles.some((p) => p.status === "building") ? "building" : "none",
     brief: {
       state: pending?.status === "building" ? "building" : ((built?.status ?? "none") as GuideSnapshot["brief"]["state"]),
@@ -1478,7 +1485,7 @@ export async function loadGuideSnapshot(supabase: Supabase, clientId: number, ap
   if (!record) notFound();
   const { built } = currentBriefs(briefs);
   const ready = profiles.filter((p) => p.status === "ready").map((p) => p.id);
-  const [reviews, profileReviews, signoffs, gaps] = await Promise.all([
+  const [reviews, profileReviews, signoffs, gaps, services] = await Promise.all([
     supabase.from("grant_requirement_reviews").select(GUIDE_REVIEWS).eq("opportunity_id", record.id).eq("owner_agency_id", client.agency_id)
       .eq("content_hash", record.content_hash).not("approved_at", "is", null).then((r) => rows(r, "load the grant's requirement review")),
     ready.length === 0 ? [] : supabase.from("grant_profile_reviews").select(GUIDE_PROFILE_REVIEWS).in("profile_id", ready).eq("owner_agency_id", client.agency_id)
@@ -1486,9 +1493,10 @@ export async function loadGuideSnapshot(supabase: Supabase, clientId: number, ap
     built ? supabase.from("grant_step_signoffs").select(GUIDE_SIGNOFFS).eq("application_id", app.id).gte("recorded_at", built.built_at!).then((r) => rows(r, "load the sign-offs")) : [],
     built ? supabase.from("grant_brief_claims").select(GUIDE_GAPS).eq("brief_id", built.id).eq("claim_type", "missing_evidence").is("removed_at", null)
       .then((r) => rows(r, "load the brief's missing items")) : [],
+    disclosureStates(supabase, client.agency_id, [app]),
   ]);
-  return guideSnapshotOf(clientId, { app, record, timeZone: client.timezone, findings, briefs, profiles, profileReviews, reviews, signoffs, gaps, facts: facts as GuideRows["facts"], documents },
-    new Date());
+  return guideSnapshotOf(clientId, { app, record, timeZone: client.timezone, findings, briefs, profiles, profileReviews, reviews, signoffs, gaps, facts: facts as GuideRows["facts"], documents,
+    services: services(app) }, new Date());
 }
 
 export type NextStep = GuideStep & { applicationId: number; grantTitle: string };
@@ -1529,11 +1537,12 @@ export async function loadNextSteps(supabase: Supabase, clientId: number, worksp
     byIds(spaces, (part) => allRows((from, to) => supabase.from("grant_documents").select(`id, ${GUIDE_DOCUMENTS}`).in("workspace_id", part)
       .order("id").range(from, to), "load the grant documents")),
   ]);
-  const [profileReviews, gaps] = await Promise.all([
+  const [profileReviews, gaps, servicesOf] = await Promise.all([
     byIds(profiles.filter((p) => p.status === "ready").map((p) => p.id), (part) => supabase.from("grant_profile_reviews").select(GUIDE_PROFILE_REVIEWS)
       .in("profile_id", part).eq("owner_agency_id", client.agency_id).then((r) => rows(r, "load the research's reviews"))),
     byIds(briefs.filter((b) => BUILT.has(b.status)).map((b) => b.id), (part) => allRows((from, to) => supabase.from("grant_brief_claims").select(GUIDE_GAPS)
       .in("brief_id", part).eq("claim_type", "missing_evidence").is("removed_at", null).order("id").range(from, to), "load the briefs' missing items")),
+    disclosureStates(supabase, client.agency_id, open),
   ]);
   // fix round 1 (M-4): each kind of row grouped once by its key, not filtered again for every application
   const recordBy = new Map(records.map((r) => [r.id, r]));
@@ -1558,6 +1567,7 @@ export async function loadNextSteps(supabase: Supabase, clientId: number, worksp
       signoffs: signoffsBy.get(app.id) ?? [],
       facts: (factsBy.get(app.workspace_id) ?? []) as GuideRows["facts"],
       documents: documentsBy.get(app.workspace_id) ?? [],
+      services: servicesOf(app),
     }, now));
     // ruling T38-h: the current step (nextStep's), else the guide's last, Ready for writing, done
     const step = guide.find((s) => s.state === "current") ?? guide.at(-1)!;
@@ -1648,6 +1658,49 @@ const CLAIM_COLUMNS = "id, section, position, claim_type, text, origin, needs, n
 const REF_COLUMNS = "claim_id, kind, fact_id, finding_id, requirement_id, profile_item_id, award_id, section_id, ref_claim_id, program_id, quote";
 const SECTION_COLUMNS =
   "id, page_from, version:grant_knowledge_versions!grant_knowledge_sections_version_id_fkey(retrieved_at), item:grant_knowledge_items!grant_knowledge_sections_item_id_fkey(title, source_url)";
+// Task 47 (spec §12.6): for each application, whether its grant may cover what the agency sells (mayCoverServices, the strategy guard's twin)
+// and whether the client's disclosure of the current version (DISCLOSURE_VERSION) for its workspace is reviewed, through row-level security.
+// Nothing more is read when the agency sells nothing.
+async function disclosureStates(supabase: Supabase, agencyId: number, apps: readonly { workspace_id: number; opportunity_id: number }[]) {
+  const settings = row(await supabase.from("grant_settings").select("service_expense_types").eq("agency_id", agencyId).maybeSingle(), "load the services we sell");
+  const sold = settings?.service_expense_types ?? [];
+  const grantIds = [...new Set(apps.map((a) => a.opportunity_id))];
+  const details = sold.length === 0 ? [] : await byIds(grantIds, (part) => supabase.from("grant_program_details").select("opportunity_id, eligible_expense_types")
+    .in("opportunity_id", part).then((r) => rows(r, "load the programs' expense types")));
+  const covers = new Set(details.filter((d) => mayCoverServices(d.eligible_expense_types, sold)).map((d) => d.opportunity_id));
+  const told = await byIds([...covers], (part) => allRows((from, to) => supabase.from("grant_service_disclosures").select("id, workspace_id, opportunity_id, second_reviewed_at")
+    .in("opportunity_id", part).eq("disclosure_version", DISCLOSURE_VERSION).order("id").range(from, to), "load the disclosures"));
+  return (a: { workspace_id: number; opportunity_id: number }) => ({
+    mayCover: covers.has(a.opportunity_id),
+    reviewed: told.some((d) => d.workspace_id === a.workspace_id && d.opportunity_id === a.opportunity_id && d.second_reviewed_at !== null),
+  });
+}
+
+const DISCLOSURE_COLUMNS = "id, disclosure_version, client_person_name, told_how, told_at, recorded_by, second_reviewer, second_reviewed_at, review_note, evidence_document_id";
+export type Disclosure = {
+  id: number; disclosure_version: number; client_person_name: string; told_how: string; told_at: string; recorded_by: string | null; second_reviewer: string | null;
+  second_reviewed_at: string | null; review_note: string | null; evidence_document_id: number | null;
+};
+/** Task 47 (spec §12.6): the client's disclosure of the current version for one customer and grant, through row-level security; null when none. */
+export async function loadDisclosure(supabase: Supabase, workspaceId: number, opportunityId: number): Promise<Disclosure | null> {
+  return row(await supabase.from("grant_service_disclosures").select(DISCLOSURE_COLUMNS).eq("workspace_id", workspaceId).eq("opportunity_id", opportunityId)
+    .eq("disclosure_version", DISCLOSURE_VERSION).maybeSingle(), "load the disclosure");
+}
+
+/**
+ * Task 47 (spec §12.6): what the agency sells (empty: the owner has not said yet) and the programs that may cover it, each with how it pays,
+ * as the viewer reads them (public records and the agency's own). The Finder's and Find's filter "May cover our services" and their payment
+ * words read it.
+ */
+export async function loadServiceMatches(supabase: Supabase, agencyId: number): Promise<{ services: string[]; programs: Map<number, PaymentBasis> }> {
+  const settings = row(await supabase.from("grant_settings").select("service_expense_types").eq("agency_id", agencyId).maybeSingle(), "load the services we sell");
+  const services = settings?.service_expense_types ?? [];
+  const found = services.length === 0 ? [] : await allRows((from, to) => supabase.from("grant_program_details").select("opportunity_id, payment_basis")
+    .overlaps("eligible_expense_types", services).or(`owner_agency_id.is.null,owner_agency_id.eq.${agencyId}`).order("opportunity_id").range(from, to),
+    "load the programs that may cover our services");
+  return { services, programs: new Map(found.map((d) => [d.opportunity_id, d.payment_basis as PaymentBasis])) };
+}
+
 const byIds = async <T>(ids: number[], load: (part: number[]) => PromiseLike<T[]>): Promise<T[]> =>
   ids.length === 0 ? [] : (await Promise.all(chunked([...new Set(ids)]).map(load))).flat();
 
