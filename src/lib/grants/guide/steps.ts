@@ -25,8 +25,10 @@ export type GuideSnapshot = {
 
 type PacketInput = Pick<GuideSnapshot, "decision" | "closed" | "profileState" | "brief" | "mayCoverServices" | "disclosureReviewed" | "testData">;
 
-/** The first failing condition, in the order of the PacketBlock type; test_data last. Task 51's packet uses the same function. */
+/** test_data first (ruling T41-a: test data is never decided Eligible, GR047), then the first failing condition in the order of the
+ * PacketBlock type. Task 51's packet uses the same function. */
 export function packetBlock(s: PacketInput): PacketBlock | null {
+  if (s.testData) return "test_data";
   if (s.decision !== "eligible") return "not_eligible";
   if (s.closed) return "grant_closed";
   if (s.profileState !== "approved") return "profile_not_approved";
@@ -35,7 +37,7 @@ export function packetBlock(s: PacketInput): PacketBlock | null {
   if (s.brief.state === "stale") return "brief_stale";
   if (s.brief.recommendation !== "proceed") return "recommendation_not_proceed";
   if (s.mayCoverServices && !s.disclosureReviewed) return "disclosure_missing";
-  return s.testData ? "test_data" : null;
+  return null;
 }
 
 const WHO: Record<GuideStepKey, GuideStep["who"]> = {

@@ -129,9 +129,12 @@ describe("packetBlock", () => {
   it("needs no disclosure when the grant may not cover our services", () => {
     expect(packetBlock(snap({ mayCoverServices: false, disclosureReviewed: false }))).toBeNull();
   });
-  it("takes the first failing condition in type order, test_data last", () => {
-    expect(packetBlock(snap({ decision: "ineligible", closed: true, testData: true }))).toBe("not_eligible");
+  // ruling T41-a: test data is never decided Eligible (GR047), so test_data comes first or it could never be reached (spec §17.1, §19 3E)
+  it("takes test_data first, then the first failing condition in type order", () => {
+    expect(packetBlock(snap({ decision: "ineligible", closed: true, testData: true }))).toBe("test_data");
+    expect(packetBlock(snap({ decision: "needs_verification", testData: true }))).toBe("test_data");
+    expect(packetBlock(snap({ decision: "ineligible", closed: true }))).toBe("not_eligible");
     expect(packetBlock(snap({ closed: true, profileState: "none" }))).toBe("grant_closed");
-    expect(packetBlock(snap({ disclosureReviewed: false, testData: true }))).toBe("disclosure_missing");
+    expect(packetBlock(snap({ disclosureReviewed: false, testData: true }))).toBe("test_data");
   });
 });
