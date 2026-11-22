@@ -70,7 +70,7 @@ select pg_temp.verify(pg_temp.check_p('Waiting Program'));
 select pg_temp.manual('Flagged Program', 'open');
 select pg_temp.verify(pg_temp.check_p('Flagged Program'));
 select pg_temp.manual('Closed Grant', 'closed');
-select public.grant_program_candidate_add(jsonb_build_object('title', v.t, 'lead_url', 'https://news.example.com/' || v.t, 'lead_source', 'news'))
+select public.grant_program_candidate_add(jsonb_build_object('client_id', pg_temp.client('FA'), 'title', v.t, 'lead_url', 'https://news.example.com/' || v.t, 'lead_source', 'news'))
   from (values ('lead-new'), ('lead-review'), ('lead-dismissed')) v (t);
 select public.grant_program_candidate_set((select id from grant_program_candidates where title = 'lead-review'), '{"status": "in_review"}');
 select public.grant_program_candidate_set((select id from grant_program_candidates where title = 'lead-dismissed'), '{"status": "dismissed"}');
@@ -252,11 +252,11 @@ select lives_ok($$select pg_temp.review('Harbor Grant', 'rejected'), pg_temp.rev
                         pg_temp.review('Dock Grant', 'rejected')$$, 'the owner rejects four grants');
 reset role;
 select is(pg_temp.told('55555555-5555-5555-5555-555555555555', 'grant_review:grant_rejected:' || pg_temp.opp('Harbor Grant') || ':%'),
-  array['Harbor Grant was rejected in review. To show as Open it needs a check of its official page: the sentence saying it is open, the date you saw the page and the sentence on who may apply. Open it to read the reviewer''s note, then add it again with the correction. | '
+  array['Harbor Grant was rejected in review. To show as Open it needs a check of its official page: the sentence saying it is open, the date you saw the page and the sentence on who may apply. Open it to read the reviewer''s note, then check its official page again. | '
         || pg_temp.opp('Harbor Grant')],
-  'T43b-d (fix round 1, M-2): a grant entered by hand with no check: its author is told the check is missing and what it holds, keeps the Phase 2 step, and the link to the grant');
+  'T43b-d (fix round 1, M-2): a grant entered by hand with no check: its author is told the check is missing and what it holds, and (Task 44 fix round 2, T44-d) the one step its page shows, and the link to the grant');
 select is(pg_temp.told('55555555-5555-5555-5555-555555555555', 'grant_review:grant_rejected:' || pg_temp.opp('Pier Grant') || ':%'),
-  array['Pier Grant was rejected in review. To show as Open it needs the date you saw the page. Open it to read the reviewer''s note, then add it again with the correction. | '
+  array['Pier Grant was rejected in review. To show as Open it needs the date you saw the page. Open it to read the reviewer''s note, then check its official page again. | '
         || pg_temp.opp('Pier Grant')],
   'a check missing only the date seen names only that');
 select is(pg_temp.told('55555555-5555-5555-5555-555555555555', 'grant_review:grant_rejected:' || pg_temp.opp('Bay Grant') || ':%'),
@@ -264,8 +264,8 @@ select is(pg_temp.told('55555555-5555-5555-5555-555555555555', 'grant_review:gra
         || pg_temp.opp('Bay Grant')],
   'an Upcoming program (checked, so it has program details) with its page and date but no sentence: the sentence, and the program''s next step');
 select is(pg_temp.told('55555555-5555-5555-5555-555555555555', 'grant_review:grant_rejected:' || pg_temp.opp('Dock Grant') || ':%'),
-  array['Dock Grant was rejected in review. Open it to read the reviewer''s note, then add it again with the correction. | ' || pg_temp.opp('Dock Grant')],
-  'a Closed grant needs no evidence: its author gets the Phase 2 words');
+  array['Dock Grant was rejected in review. Open it to read the reviewer''s note, then check its official page again. | ' || pg_temp.opp('Dock Grant')],
+  'a Closed grant needs no evidence: its author is told to check its official page again (T44-d), the step its page shows');
 -- a flagged program rejected (flagged above, after its one check): the newer check is what is missing
 set local role authenticated;
 select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
@@ -290,7 +290,7 @@ select pg_temp.manual(repeat('Long name ', 15) || 'Grant', 'open');
 select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
 select pg_temp.review(repeat('Long name ', 15) || 'Grant', 'rejected');
 reset role;
-select is((select array[char_length(t) <= 300, t like 'Long name Long name %… was rejected in review. To show as Open it needs a check of its official page: the sentence saying it is open, the date you saw the page and the sentence on who may apply. Open it to read the reviewer''s note, then add it again with the correction.']
+select is((select array[char_length(t) <= 300, t like 'Long name Long name %… was rejected in review. To show as Open it needs a check of its official page: the sentence saying it is open, the date you saw the page and the sentence on who may apply. Open it to read the reviewer''s note, then check its official page again.']
            from unnest(pg_temp.told('55555555-5555-5555-5555-555555555555', 'grant_review:grant_rejected:' || pg_temp.opp(repeat('Long name ', 15) || 'Grant') || ':%')) n
                 cross join lateral (select split_part(n, ' | ', 1) as t) x),
   array[true, true], 'a 155-character title is cut with an ellipsis so the whole instruction fits in the notice');

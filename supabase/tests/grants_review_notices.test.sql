@@ -163,7 +163,7 @@ select lives_ok(format('select grant_opportunity_review(%s, %L, %L)', pg_temp.id
 select lives_ok(format('select grant_opportunity_review(%s, %L, %L)', pg_temp.id('g1'), 'approved', 'Checked the official page'), 'and approves g1');
 reset role;
 select is(pg_temp.told('grant_review:grant_rejected:' || pg_temp.id('g2')),
-  '4 | F | Harbor music grant was rejected in review. To show as Open it needs a check of its official page: the sentence saying it is open, the date you saw the page and the sentence on who may apply. Open it to read the reviewer''s note, then add it again with the correction. | /clients/#/grants/' || pg_temp.id('g2'),
+  '4 | F | Harbor music grant was rejected in review. To show as Open it needs a check of its official page: the sentence saying it is open, the date you saw the page and the sentence on who may apply. Open it to read the reviewer''s note, then check its official page again. | /clients/#/grants/' || pg_temp.id('g2'),
   'the rejected grant''s author is told, and (Task 43b, ruling T43b-d) what its evidence lacked');
 select is((select count(*)::int from notifications where engine_key like 'grant_review:grant_rejected:%'), 1, 'an approval tells nobody');
 

@@ -17,7 +17,7 @@ end $$;
 --  * I-1: a grant entered by hand and then checked tells owners and admins once: grant_program_verify, on a grant that exists, deletes that grant's
 --    unread "A grant is waiting for review" notices, as it already did for a grant it creates (ruling T43a-c). A notice someone read stays.
 --  * M-7: grant_program_candidate_add files a lead under the agency of the client p.client_id names (the caller must reach that client as staff
---    or above), not the caller's lowest-numbered agency; without client_id it keeps the caller's agency.
+--    or above), not the caller's lowest-numbered agency; without client_id it is refused (fix round 2, T44-d).
 --  * M-8: the daily re-check reminder of a program opens its verification screen (/programs/grant/<id>).
 -- Fixtures (superuser; rolled back): agency A has AO (owner), AA (admin) and AS (staff, assigned to FA) and the funding client FA; agency B has
 -- BA (admin) and the funding client FB; XM is staff in both agencies (A first, so A is its lowest-numbered one) and assigned to FB only.
@@ -80,8 +80,8 @@ select pg_temp.as_user('88888888-8888-8888-8888-888888888888');
 select public.grant_program_candidate_add(jsonb_build_object('client_id', pg_temp.client('FB'), 'title', 'Lead for B', 'lead_url', 'https://news.example.org/b',
   'lead_source', 'news'));
 select is(pg_temp.lead_agency('Lead for B'), pg_temp.agency('agency-b'), 'M-7: a member of two agencies files the lead under the agency of the client named');
-select public.grant_program_candidate_add(jsonb_build_object('title', 'Lead without a client', 'lead_url', 'https://news.example.org/a', 'lead_source', 'news'));
-select is(pg_temp.lead_agency('Lead without a client'), pg_temp.agency('agency-a'), 'with no client named, the caller''s own agency, as before');
+select throws_ok($$select public.grant_program_candidate_add(jsonb_build_object('title', 'Lead without a client', 'lead_url', 'https://news.example.org/a',
+  'lead_source', 'news'))$$, '22023', null, 'with no client named it is refused (fix round 2, T44-d): never the caller''s lowest-numbered agency');
 select throws_ok($$select public.grant_program_candidate_add(jsonb_build_object('client_id', pg_temp.client('FA'), 'title', 'Lead for A',
   'lead_url', 'https://news.example.org/x', 'lead_source', 'news'))$$, '42501', 'client not found', 'a client the caller does not reach is refused');
 select throws_ok($$select public.grant_program_candidate_add(jsonb_build_object('client_id', 'FB', 'title', 'Lead', 'lead_url', 'https://news.example.org/y',

@@ -43,6 +43,10 @@ create function pg_temp.as_user(p_id text) returns void language sql as $$
 $$;
 -- security definer: these look up rows the caller may not read
 create function pg_temp.agency(p_name text) returns bigint language sql security definer as $$ select id from public.agencies where name = p_name $$;
+-- Task 44 fix round 2 (T44-d): a lead names the client it is added from
+create function pg_temp.fa() returns bigint language sql security definer as $$ select id from public.clients where name = 'FA' $$;
+create function pg_temp.at_fa() returns jsonb language sql as $$ select jsonb_build_object('client_id', pg_temp.fa()) $$;
+grant execute on function pg_temp.fa(), pg_temp.at_fa() to authenticated, service_role;
 create function pg_temp.cand(p_title text) returns bigint language sql security definer as $$ select id from public.grant_program_candidates where title = p_title $$;
 create function pg_temp.opp() returns bigint language sql security definer as $$
   select opportunity_id from public.grant_program_candidates where title = 'Main Street Grant' $$;
@@ -99,10 +103,10 @@ select is((select count(*)::int from audit_log where action = 'grant_settings.se
 
 set local role authenticated;
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
-select ok(public.grant_program_candidate_add(jsonb_build_object('title', 'Main Street Grant', 'funder_name', 'State Office of Small Business',
+select ok(public.grant_program_candidate_add(jsonb_build_object('client_id', pg_temp.fa(), 'title', 'Main Street Grant', 'funder_name', 'State Office of Small Business',
   'jurisdiction', 'ca', 'coverage', 'state', 'lead_url', 'https://news.example.com/main-street', 'lead_source', 'news',
   'official_url', 'https://business.example.gov/main-street', 'note', 'Seen in the business section.')) > 0, 'any staff member adds a program lead');
-select public.grant_program_candidate_add(jsonb_build_object('title', v.t, 'lead_url', 'https://news.example.com/' || v.k, 'lead_source', 'staff'))
+select public.grant_program_candidate_add(jsonb_build_object('client_id', pg_temp.fa(), 'title', v.t, 'lead_url', 'https://news.example.com/' || v.k, 'lead_source', 'staff'))
   from (values ('Storefront Grant', 'storefront'), ('Old Lead', 'old'), ('Late lead', 'late'), ('Fresh lead', 'fresh')) v (t, k);
 reset role;
 select is((select count(*)::int from grant_opportunities where source_key = 'staff'), 0, 'a lead is never a grant: no grant_opportunities row');
@@ -110,19 +114,19 @@ select is((select jurisdiction || ' ' || status || ' ' || tries from grant_progr
   'it starts new, with no tries, its state code in capitals');
 set local role authenticated;
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
-select throws_ok($$select public.grant_program_candidate_add('{"title": "X", "lead_url": "https://a.example.com", "lead_source": "staff", "note": "Owner SSN 123-45-6789"}')$$,
+select throws_ok($$select public.grant_program_candidate_add(pg_temp.at_fa() || '{"title": "X", "lead_url": "https://a.example.com", "lead_source": "staff", "note": "Owner SSN 123-45-6789"}')$$,
   'CR020', null, 'a note holding an SSN is refused');
-select throws_ok($$select public.grant_program_candidate_add('{"title": "X", "lead_url": "https://a.example.com", "lead_source": "staff", "note": "EIN 12-3456789 on file"}')$$,
+select throws_ok($$select public.grant_program_candidate_add(pg_temp.at_fa() || '{"title": "X", "lead_url": "https://a.example.com", "lead_source": "staff", "note": "EIN 12-3456789 on file"}')$$,
   'CR020', null, 'a note holding an EIN is refused');
-select throws_ok($$select public.grant_program_candidate_add('{"title": "X", "lead_url": "https://a.example.com", "lead_source": "staff", "note": "Harbor Bakery asked about it"}')$$,
+select throws_ok($$select public.grant_program_candidate_add(pg_temp.at_fa() || '{"title": "X", "lead_url": "https://a.example.com", "lead_source": "staff", "note": "Harbor Bakery asked about it"}')$$,
   'GR055', 'A note on a program is read by everyone in your agency. Leave out the customer''s name.',
   'a note naming one of the agency''s customers is refused in its own words: every staff member reads a lead (T43a-a; fix round 1, M-8)');
-select throws_ok($$select public.grant_program_candidate_add('{"title": "X", "lead_url": "https://a.example.com", "lead_source": "radio"}')$$,
+select throws_ok($$select public.grant_program_candidate_add(pg_temp.at_fa() || '{"title": "X", "lead_url": "https://a.example.com", "lead_source": "radio"}')$$,
   '23514', null, 'where a lead came from is one of the listed sources');
-select throws_ok($$select public.grant_program_candidate_add('{"title": "X", "lead_url": "https://a.example.com", "lead_source": "staff", "jurisdiction": "ZZ"}')$$,
+select throws_ok($$select public.grant_program_candidate_add(pg_temp.at_fa() || '{"title": "X", "lead_url": "https://a.example.com", "lead_source": "staff", "jurisdiction": "ZZ"}')$$,
   '23514', null, 'fix round 1 (M-7): a lead''s state is one of the STATES list');
 select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
-select throws_ok($$select public.grant_program_candidate_add('{"title": "X", "lead_url": "https://a.example.com", "lead_source": "staff"}')$$,
+select throws_ok($$select public.grant_program_candidate_add(pg_temp.at_fa() || '{"title": "X", "lead_url": "https://a.example.com", "lead_source": "staff"}')$$,
   '42501', null, 'a session in no agency adds none');
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select public.grant_program_candidate_set(pg_temp.cand('Old Lead'), '{"status": "unverifiable"}');

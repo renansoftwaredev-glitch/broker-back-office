@@ -103,7 +103,7 @@ set local role authenticated;
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select public.grant_program_candidate_set(pg_temp.cand('lead-new'), '{"status": "dismissed"}');
 select is(pg_temp.count('FA'), 2, 'a lead staff dismiss leaves the count');
-select public.grant_program_candidate_add(jsonb_build_object('title', 'lead-added', 'lead_url', 'https://example.org/leads/lead-added', 'lead_source', 'news'));
+select public.grant_program_candidate_add(jsonb_build_object('client_id', pg_temp.client('FA'), 'title', 'lead-added', 'lead_url', 'https://example.org/leads/lead-added', 'lead_source', 'news'));
 select is(pg_temp.count('FA'), 3, 'a lead staff add joins it');
 reset role;
 select public.grant_program_flag((select id from grant_opportunities where source_id = 'pc-plain'), '{date_changed}');
