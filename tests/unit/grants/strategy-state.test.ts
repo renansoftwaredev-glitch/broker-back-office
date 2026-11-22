@@ -12,12 +12,12 @@ describe("openGapIds", () => {
     { id: 4, neededFactKey: "matching_funds", neededDocKind: null, needs: "none" },
     { id: 5, neededFactKey: null, neededDocKind: "project_budget", needs: "none" },
   ];
-  const none = { usableKeys: new Set<string>(), documents: [], accepted: new Set<string>(), today: TODAY };
+  const none = { knownKeys: new Set<string>(), documents: [], accepted: new Set<string>(), today: TODAY };
   it("leaves every gap open with nothing fixed or accepted", () => {
     expect(openGapIds(gaps, none)).toEqual([1, 2, 3, 4, 5]);
   });
-  it("closes a gap fixed by a usable fact of its key", () => {
-    expect(openGapIds(gaps, { ...none, usableKeys: new Set(["employees"]) })).toEqual([2, 3, 4, 5]);
+  it("closes a gap fixed by a known key (knownFacts: the key's newest fact is usable, T31-a)", () => {
+    expect(openGapIds(gaps, { ...none, knownKeys: new Set(["employees"]) })).toEqual([2, 3, 4, 5]);
   });
   it("closes a gap fixed by a read document of its kind, and not by an unread or out-of-date one", () => {
     const documents = [

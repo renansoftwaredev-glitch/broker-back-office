@@ -4,7 +4,7 @@ import { researchConfidence, type ConfidenceInput, type ConfidenceLevel } from "
 
 export { ENTITY_TO_CLASS, bandOf, matchScore, recipientClassOf, type Component, type MatchInput, type MatchResult } from "./match";
 export { packageCount, type PackageInput } from "./package";
-export { researchConfidence, type ConfidenceInput, type ConfidenceLevel, type ConfidenceReason } from "./confidence";
+export { CONFIDENCE_REASONS, researchConfidence, type ConfidenceInput, type ConfidenceLevel, type ConfidenceReason } from "./confidence";
 
 export const ASSESS_VERSION = "grants-assess-1";
 

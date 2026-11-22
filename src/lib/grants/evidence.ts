@@ -4,7 +4,8 @@
 // the history and are never dropped. Pure: the page passes the team's emails and the client's time zone.
 import { dayIn } from "@/lib/format";
 import type { FactRecord } from "./data";
-import { FACT_CATALOGUE, type FactKey } from "./facts";
+import { FACT_CATALOGUE, type FactKey, type FactRow } from "./facts";
+import { buildProfile, type ProfileEntry } from "./profile";
 import { claimFor, formValues, showValue, wizardSteps } from "./wizard";
 
 export type FactState = "unconfirmed" | "confirmed" | "expired" | "rejected" | "superseded";
@@ -154,4 +155,13 @@ export function usableFacts<T extends Pick<FactRecord, "id" | "state" | "valid_u
   const replaced = new Set(facts.map((f) => f.supersedes_id));
   const current = facts.filter((f) => f.state === "confirmed" && (f.valid_until === null || f.valid_until >= today) && !replaced.has(f.id));
   return { usable: current.filter((f) => !evidenceGone(f)), evidenceGone: current.filter(evidenceGone) };
+}
+
+/** Ruling T31-a (I-2), one fact rule on every reader (ruling T42b-b): each key's newest confirmed fact (buildProfile), known only while it is
+ * usable. A key whose newest confirmed fact lost its document is not known: the older value it displaced never comes back. The match, the
+ * brief's comparables, Readiness and the guide's open items all read it. */
+export function knownFacts<T extends FactRow & Pick<FactRecord, "document_id" | "quote">>(facts: readonly T[], today: string): Map<FactKey, ProfileEntry> {
+  const { usable, evidenceGone: gone } = usableFacts(facts, today);
+  const ids = new Set(usable.map((f) => f.id));
+  return new Map([...buildProfile([...usable, ...gone], today)].filter(([, entry]) => ids.has(entry.factId)));
 }

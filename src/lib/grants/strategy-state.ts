@@ -19,25 +19,25 @@ export function currentBriefs<T extends { version: number; status: string }>(bri
  *  check of a rule) is the agency's own work, never a missing item the client is asked for. */
 export const forClient = (c: { needs: string }) => c.needs !== "agency";
 
+type HeldDocument = { kind: string; text_status: string; valid_until: string | null; stored: boolean };
+/** A workspace document of `kind` in hand on `today` ("YYYY-MM-DD"): stored (never one disposed of, spec §18.3), read, and on or before its last
+ *  day. Task 39 fix round 1 (ruling T39-i): reviewer comments are never read in Phase 3, so a stored one is enough. The gaps (openGapIds) and
+ *  Readiness's attachments row (assess/run.ts) both read it (Task 42b fix round 1, M-1). */
+export const documentInHand = (documents: readonly HeldDocument[], kind: string, today: string) =>
+  documents.some((d) => d.kind === kind && d.stored && (d.kind === "reviewer_feedback" || d.text_status === "read") && (d.valid_until === null || d.valid_until >= today));
+
 /**
  * The brief's missing items still open, by claim id: the client's items only (forClient), neither accepted by the client with a note
- * (`accepted` holds the step keys of this build's client confirmations, evidence:<claim id>) nor fixed: a usable fact of its key, or a read
- * document of its kind on or before its last day (`today`, "YYYY-MM-DD"). A missing item named in words only is fixed by its acceptance alone.
- * Task 39 fix round 1 (ruling T39-i): reviewer comments are never read in Phase 3, so a stored one of them is enough. Gate 3C I-2: a document
- * disposed of fixes nothing, read or not (spec §18.3); `stored` is its vault row's status.
+ * (`accepted` holds the step keys of this build's client confirmations, evidence:<claim id>) nor fixed: its key known (`knownKeys`, the keys of
+ * knownFacts: ruling T42b-b, T31-a), or a document of its kind in hand (documentInHand; `stored` is its vault row's status). A missing item named
+ * in words only is fixed by its acceptance alone.
  */
 export function openGapIds(
   gaps: readonly { id: number; neededFactKey: string | null; neededDocKind: string | null; needs: string }[],
-  o: {
-    usableKeys: ReadonlySet<string>;
-    documents: readonly { kind: string; text_status: string; valid_until: string | null; stored: boolean }[];
-    accepted: ReadonlySet<string>;
-    today: string;
-  },
+  o: { knownKeys: ReadonlySet<string>; documents: readonly HeldDocument[]; accepted: ReadonlySet<string>; today: string },
 ): number[] {
-  const present = (d: (typeof o.documents)[number]) => d.stored && (d.kind === "reviewer_feedback" || d.text_status === "read");
-  const fixed = (g: (typeof gaps)[number]) => g.neededFactKey !== null ? o.usableKeys.has(g.neededFactKey)
-    : g.neededDocKind !== null && o.documents.some((d) => d.kind === g.neededDocKind && present(d) && (d.valid_until === null || d.valid_until >= o.today));
+  const fixed = (g: (typeof gaps)[number]) => g.neededFactKey !== null ? o.knownKeys.has(g.neededFactKey)
+    : g.neededDocKind !== null && documentInHand(o.documents, g.neededDocKind, o.today);
   return gaps.filter((g) => forClient(g) && !o.accepted.has(`evidence:${g.id}`) && !fixed(g)).map((g) => g.id);
 }
 

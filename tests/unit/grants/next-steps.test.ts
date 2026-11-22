@@ -152,6 +152,22 @@ describe("loadNextSteps", () => {
     expect(nextStep(snapshot)?.key).not.toBe("ask_client");
   });
 
+  // fix round 1 (ruling T42b-b): the guide reads a fact key as Readiness and the match do (T31-a): a key whose newest fact lost its document
+  // is not known, so its gap stays open though an older confirmed fact of the key is on file
+  it("leaves a gap open while its key's newest fact lost its document, and closes it on the key's newest usable fact", async () => {
+    const { loadGuideSnapshot } = await import("@/lib/grants/data");
+    const { DISPOSED_QUOTE } = await import("@/lib/grants/evidence");
+    const fact = (id: number, at: string, o: Row = {}): Row => ({
+      id, workspace_id: 103, field_key: "employees", value: { count: 12, basis: "total" }, state: "confirmed", created_at: at, valid_until: null,
+      supersedes_id: null, document_id: null, quote: null, ...o,
+    });
+    const older = fact(901, "2026-10-01T00:00:00+00:00");
+    const gone = fact(902, "2026-11-05T00:00:00+00:00", { document_id: 70, quote: DISPOSED_QUOTE });
+    const open = async (facts: Row[]) => (await loadGuideSnapshot(fakeDb({ ...TABLES, grant_facts: facts }).client as never, 1, 3)).openGapIds;
+    expect(await open([older, gone])).toEqual([601]);
+    expect(await open([older])).toEqual([]);
+  });
+
   it("keeps a finished application's workspace, with its last step, Ready for writing, done and with no action (ruling T38-h)", async () => {
     const { loadGuideSnapshot, loadNextSteps } = await import("@/lib/grants/data");
     expect(nextStep(await loadGuideSnapshot(fakeDb(TABLES).client as never, 1, 71))).toBeNull(); // every step is done

@@ -10,6 +10,7 @@ import type { Citation, ProfileItemView } from "@/lib/grants/handoff/types";
 import {
   assembleBrief, type BriefInputs, briefContext, briefInputsHash, briefKeyOf, checkCall, codeClaimFault, codeClaims, readDraft, toDraft,
 } from "@/lib/grants/research/brief";
+import { researchConfidence } from "@/lib/grants/assess";
 import { cacheKey } from "@/lib/grants/research/cache-key";
 import type { ProposedClaim } from "@/lib/grants/research/check-brief";
 import { holdsId } from "@/lib/grants/extract/quote-check";
@@ -36,6 +37,11 @@ const AWARDS = [101, 102, 103];
 const AMOUNT = pattern("amount_range", AWARDS, 3, { p10_cents: 2_000_000, median_cents: 4_500_000, p90_cents: 9_000_000 });
 const CLASS = pattern("recipient_class_share", AWARDS, 3, { no_class: 0, with_class: 3 }, { recipient_class: "small_business" });
 const GONE_TEXT = "The document behind this fact was disposed of. Ask the client for it again.";
+// Research Confidence's inputs with every check in place (high), so each case turns on the reasons it names
+const CONFIDENT = {
+  testData: false, documentsRead: 1, unverified: false, reviewApproved: true, profileApproved: true, sourcePastFreshness: false, criteriaPresent: true,
+  awardDataPresent: true, sectionsRead: 1, sectionsTotal: 1, droppedShare: 0,
+};
 
 function inputs(over: Partial<BriefInputs> = {}): BriefInputs {
   return {
@@ -280,17 +286,29 @@ describe("codeClaims: the agency's own work is no client missing item (Gate 3C I
     ]);
   });
 
-  // eval gap 8: the low-confidence risk cites the rows its reasons rest on, and names what is missing, never a fix ("Open Funder research.")
-  it("gives low Research Confidence its cause, the check's notes and the stale sources, and never prints a fix as what is missing", () => {
-    const at = (over: Partial<BriefInputs>) => codeClaims(inputs(over)).find((c) => c.key === "code.risks.confidence")!;
-    const low = at({ findings: [...inputs().findings, review, source], risks: { ...risks, confidence: "low", confidenceReasons: LOW, stale: [{ versionId: 51, title: "Rural Business NOFO" }] } });
-    expect(refsOf(low)).toEqual(["finding:15", "finding:17", "section:41"]);
-    expect(low.text).toBe("Research Confidence is low. The requirement review for the current version is not approved.");
+  // eval gap 8: the low-confidence risk cites the row each of its reasons rests on (fix round 1, M-2: only those), and names what is missing,
+  // never a fix ("Open Funder research."). The reasons' words are researchConfidence's own.
+  it("gives low Research Confidence its cause, the row each reason rests on, and never prints a fix as what is missing", () => {
+    const reason = (o: Partial<Parameters<typeof researchConfidence>[0]>) => researchConfidence({ ...CONFIDENT, ...o }).reasons;
+    const stale = [{ versionId: 52, title: "Rural Business FAQ" }];
+    const sections = [...inputs().sections, { ...inputs().sections[0]!, id: 42, versionId: 52 }];
+    const all = [...inputs().findings, review, unread, source];
+    const at = (confidence: "low" | "insufficient", confidenceReasons: { text: string; fix: string }[], over: Partial<BriefInputs> = {}) =>
+      codeClaims(inputs({ findings: all, sections, risks: { ...risks, confidence, confidenceReasons, stale }, ...over })).find((c) => c.key === "code.risks.confidence")!;
+    // the review not approved rests on the check's note that the rules are not reviewed (never the one on unread documents); a stale source on its section
+    const low = at("low", reason({ reviewApproved: false, sourcePastFreshness: true }));
+    expect(refsOf(low)).toEqual(["finding:15", "section:42"]);
+    expect(low.text).toBe("Research Confidence is low. The requirement review for the current version is not approved. A source is older than its freshness window.");
     expect(low.needed_other).toBe("The research checks listed above");
-    // with no such row, the research it rests on as a whole (its first section)
-    expect(refsOf(at({ risks: { ...risks, confidence: "insufficient", confidenceReasons: [{ text: "No official document of this grant has been read.", fix: "Open Funder research." }] } })))
-      .toEqual(["section:41"]);
-    for (const c of [low, at({ risks: { ...risks, confidence: "low", confidenceReasons: LOW } })]) expect(LOW.map((r) => r.fix)).not.toContain(c.needed_other);
+    // the record not verified rests on the check's note on the record
+    expect(refsOf(at("insufficient", reason({ unverified: true })))).toEqual(["finding:17"]);
+    // research not approved, or no document read, rests on the research as a whole (its first section), never on a note of the check
+    expect(refsOf(at("low", reason({ profileApproved: false })))).toEqual(["section:41"]);
+    expect(refsOf(at("insufficient", reason({ documentsRead: 0 })))).toEqual(["section:41"]);
+    // a reason whose row is not among the inputs, or no reason stored: the research as a whole
+    expect(refsOf(at("low", reason({ reviewApproved: false }), { findings: inputs().findings }))).toEqual(["section:41"]);
+    expect(refsOf(at("insufficient", []))).toEqual(["section:41"]);
+    for (const c of [low, at("low", LOW)]) expect(LOW.map((r) => r.fix)).not.toContain(c.needed_other);
   });
 });
 

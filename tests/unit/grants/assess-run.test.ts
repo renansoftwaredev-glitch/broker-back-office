@@ -56,8 +56,9 @@ const claim = (id: number, briefId: number, text: string, o: Row = {}): Row => (
 });
 const CRITERION = "Applications are scored on the project narrative.";
 
-/** One application with approved research holding one criterion; `over` replaces or adds tables. */
-function world(over: Record<string, Row[]> = {}) {
+const CRITERION_ITEM: Row = { id: 301, part: "criterion", claim_type: "official_requirement", origin: "extract", text: CRITERION, value: { points: null }, quote: CRITERION };
+/** One application with approved research holding one criterion (and `items`); `over` replaces or adds tables. */
+function world(over: Record<string, Row[]> = {}, items: Row[] = []) {
   const tables: Record<string, Row[]> = {
     grant_applications: [{ id: 1, client_id: 7, workspace_id: 2, opportunity_id: 3, latest_check_id: 4 }],
     clients: [{ id: 7, agency_id: 10, timezone: "America/Chicago" }],
@@ -80,7 +81,7 @@ function world(over: Record<string, Row[]> = {}) {
   const rpcs = {
     grant_profile_current: 5,
     grant_profile_approved_for: true,
-    grant_profile_visible_items: [{ id: 301, part: "criterion", claim_type: "official_requirement", origin: "extract", text: CRITERION, value: { points: null }, quote: CRITERION }],
+    grant_profile_visible_items: [CRITERION_ITEM, ...items],
     grant_award_pattern_numbers: {
       award_ids: [], m: 0, capped: false, listings: [], fiscal_years: [],
       kinds: { recipient_class_share: EMPTY_KIND, amount_range: EMPTY_KIND, state_share: EMPTY_KIND, awards_per_fiscal_year: EMPTY_KIND, repeat_recipients: EMPTY_KIND },
@@ -88,8 +89,8 @@ function world(over: Record<string, Row[]> = {}) {
   };
   return fakeAdmin(tables, rpcs);
 }
-async function missing(over: Record<string, Row[]>) {
-  const { admin, saved } = world(over);
+async function missing(over: Record<string, Row[]>, items: Row[] = []) {
+  const { admin, saved } = world(over, items);
   await runAssessment(admin, 1);
   return ((saved[0]!.p.components as { package_missing: { label: string }[] }).package_missing).map((m) => m.label);
 }
@@ -126,17 +127,34 @@ describe("runAssessment: Readiness reads the guide's brief and open-item rule (G
     expect(labels).not.toContain("Ask for the reviewer comments on the last application.");
   });
 
-  it("counts a gap fixed by any usable fact of its key, though the key's newest fact lost its document (openGapIds' rule)", async () => {
-    const labels = await missing({
-      grant_strategy_briefs: [brief(102, 1, "ready", T1)],
-      grant_brief_claims: [claim(202, 102, "Confirm the payroll count.", { needed_fact_key: "employees" })],
-      grant_facts: [
-        fact(901, "entity_type", "llc"),
-        fact(902, "employees", { count: 12, basis: "total" }),
-        fact(903, "employees", { count: 14, basis: "total" }, { created_at: "2026-11-05T00:00:00+00:00", document_id: 70, quote: DISPOSED_QUOTE }),
-      ],
+  // fix round 1 (ruling T42b-b, over T42b-a (4)): one fact rule on every reader. A key whose newest fact lost its document is not known (T31-a):
+  // the older value it displaced never comes back, so the gap stays open, as the facts row and the match read the key
+  it("leaves a fact gap open while the key's newest fact lost its document, as the facts row and the match read it (T31-a)", async () => {
+    const facts = [
+      fact(901, "entity_type", "llc"),
+      fact(902, "employees", { count: 12, basis: "total" }),
+      fact(903, "employees", { count: 14, basis: "total" }, { created_at: "2026-11-05T00:00:00+00:00", document_id: 70, quote: DISPOSED_QUOTE }),
+    ];
+    const gap = { grant_strategy_briefs: [brief(102, 1, "ready", T1)], grant_brief_claims: [claim(202, 102, "Confirm the payroll count.", { needed_fact_key: "employees" })] };
+    expect(await missing({ ...gap, grant_facts: facts })).toContain("Confirm the payroll count.");
+    // the older fact alone, the key's newest, closes it
+    expect(await missing({ ...gap, grant_facts: facts.slice(0, 2) })).not.toContain("Confirm the payroll count.");
+  });
+
+  // fix round 1 (M-1): the attachments row reads a document as openGapIds does: stored, and read (reviewer comments, never read, once stored)
+  it("counts an attachment in hand by the same document rule as the gaps: stored reviewer comments yes, a disposed document no", async () => {
+    const asked = (name: string, docKind: string): Row => ({
+      id: 310 + name.length, part: "submission_rule", claim_type: "official_requirement", origin: "extract", text: `Attach ${name}.`, quote: `Attach ${name}.`,
+      value: { kind: "attachment", name, doc_kind: docKind },
     });
-    expect(labels).not.toContain("Confirm the payroll count.");
+    const labels = await missing({
+      grant_documents: [
+        { workspace_id: 2, kind: "reviewer_feedback", text_status: "pending", valid_until: null, vault_documents: { status: "stored" } },
+        { workspace_id: 2, kind: "support_letter", text_status: "read", valid_until: null, vault_documents: { status: "disposed" } },
+      ],
+    }, [asked("the reviewer comments", "reviewer_feedback"), asked("a letter of support", "support_letter")]);
+    expect(labels).not.toContain("the reviewer comments");
+    expect(labels).toContain("a letter of support");
   });
 
   it("never counts the agency's own work, and never takes a disposed document as in hand (Gate 3C I-1; spec §18.3)", async () => {

@@ -7,8 +7,8 @@ import "server-only";
 //    unclear ones were never stored; without approval, purpose and criteria are not assessed and the count is before_profile (carries 4, 5);
 //  * the newest approved brief for each criterion's and priority's support (spec §11.1); the newest built one (ready, approved or stale:
 //    currentBriefs, as the guide and the Strategy page read it) for its gaps, section notes and dropped claims, and the client's confirmations
-//    recorded since it was built (Task 33). Gate 3C I-2 (ruling T37-b): its gaps are closed by openGapIds, with the guide's documents and
-//    usable keys, and the agency's own work is never one (Gate 3C I-1);
+//    recorded since it was built (Task 33). Gate 3C I-2 (rulings T37-b, T42b-b): its gaps are closed by openGapIds, with the guide's documents
+//    and known keys (knownFacts, T31-a), and the agency's own work is never one (Gate 3C I-1);
 //  * the grant's award records over every link (grant_award_pattern_numbers) and its approved cost-share rules.
 // One test-data flag (the grant, the research, a document version it read or an award record not live) goes to the match and the confidence
 // alike (carry 2). Facts carry no data origin: they are the customer's own. Errors hold codes and ids only.
@@ -17,15 +17,14 @@ import { allRows, one } from "@/lib/data/load";
 import { localDate } from "@/lib/time";
 import { patternNumbers } from "../awards/patterns";
 import { engineRequirements, RULE_COLUMNS, type RequirementRow } from "../check-service";
-import { usableFacts } from "../evidence";
+import { knownFacts, usableFacts } from "../evidence";
 import { FACT_CATALOGUE, type EntityType, type FactKey, type FactRow } from "../facts";
 import { type Admin, JobError } from "../jobs/queue";
 import { isStale } from "../knowledge/licence";
-import { buildProfile } from "../profile";
 import { canonicalJson } from "../research/cache-key";
 import { criteriaPoints, type ProfileItemDraft, PUBLISHES_NO } from "../research/profile";
 import { sha256Hex } from "../research/split";
-import { currentBriefs, forClient, openGapIds } from "../strategy-state";
+import { currentBriefs, documentInHand, forClient, openGapIds } from "../strategy-state";
 import { assess, type ConfidenceInput, type MatchInput, packageCount, type PackageInput, recipientClassOf, researchConfidence } from "./index";
 import type { Support } from "./match";
 
@@ -120,9 +119,9 @@ export async function runAssessment(admin: Admin, applicationId: number): Promis
   // the customer: usable facts only, the newest of each key (Review Focus 5). Ruling T31-a (I-2): a key whose newest confirmed fact lost its
   // document is not known; the older value that fact displaced never comes back, as the check and readiness read the disposed one as in force
   const today = localDate(now, client.timezone);
-  const { usable, evidenceGone } = usableFacts(facts as (FactRow & { document_id: number | null; quote: string | null })[], today);
-  const usableIds = new Set(usable.map((f) => f.id));
-  const known = new Map([...buildProfile([...usable, ...evidenceGone], today)].filter(([, entry]) => usableIds.has(entry.factId)));
+  const rows = facts as (FactRow & { document_id: number | null; quote: string | null })[];
+  const usableIds = new Set(usableFacts(rows, today).usable.map((f) => f.id));
+  const known = knownFacts(rows, today); // ruling T42b-b: the same keys close the brief's gaps below, as in the guide
   const fact = <T>(key: FactKey) => (known.get(key)?.value ?? null) as T | null;
   const evidenced = (factId: number | null) => factId === null || usableIds.has(factId); // a finding on no fact, or on a usable one
 
@@ -180,8 +179,9 @@ export async function runAssessment(admin: Admin, applicationId: number): Promis
   const evidenceHref = `${base}/customers/${app.workspace_id}/evidence`;
   const documentsHref = `${base}/customers/${app.workspace_id}/documents`;
   const applicationHref = `${base}/applications/${app.id}`;
-  const docInHand = (kind: string) =>
-    documents.some((d) => d.kind === kind && d.text_status === "read" && (d.valid_until === null || d.valid_until >= today) && one(d.vault_documents)?.status !== "disposed");
+  // Task 42b fix round 1 (M-1): one document rule for the attachments and the gaps (documentInHand): stored, and read or reviewer comments
+  const docs = documents.map((d) => ({ ...d, stored: one(d.vault_documents)?.status === "stored" }));
+  const docInHand = (kind: string) => documentInHand(docs, kind, today);
   const byKey = new Map<string, { label: string; inHand: boolean; href: string }>();
   for (const f of findings) {
     if (f.requirement_id === null || !approvedRules.has(f.requirement_id) || f.kind === "registration" || f.kind === "other") continue;
@@ -197,15 +197,11 @@ export async function runAssessment(admin: Admin, applicationId: number): Promis
     return typeof name === "string" && name.trim() !== "" ? name : i.text;
   };
   const kindOf = (i: (typeof statements)[number]) => (i.value as SubmissionValue)?.doc_kind;
-  // the client's missing items (forClient), each open or fixed by openGapIds with the guide's documents and usable keys (ruling T37-b): any usable
-  // fact of its key, a stored reviewer comments document (T39-i), a read document not disposed of
+  // the client's missing items (forClient), each open or fixed by openGapIds as the guide reads them (rulings T37-b, T42b-b): its key known, or
+  // a document of its kind in hand
   const gaps = claims.filter((c) => c.removed_at === null && c.claim_type === "missing_evidence" && forClient(c));
-  const open = new Set(openGapIds(gaps.map((c) => ({ id: c.id, neededFactKey: c.needed_fact_key, neededDocKind: c.needed_doc_kind, needs: c.needs })), {
-    usableKeys: new Set(usable.flatMap((f) => f.field_key ?? [])), // as guideSnapshotOf reads them
-    documents: documents.map((d) => ({ ...d, stored: one(d.vault_documents)?.status === "stored" })),
-    accepted: confirmed,
-    today,
-  }));
+  const open = new Set(openGapIds(gaps.map((c) => ({ id: c.id, neededFactKey: c.needed_fact_key, neededDocKind: c.needed_doc_kind, needs: c.needs })),
+    { knownKeys: new Set(known.keys()), documents: docs, accepted: confirmed, today }));
   // a missing item the client accepted with a note (evidence:<claim id>) leaves the gaps and counts, in hand, among the confirmations
   const accepted = (c: (typeof gaps)[number]) => confirmed.has(`evidence:${c.id}`);
   const strategyHref = `${applicationHref}/strategy`;

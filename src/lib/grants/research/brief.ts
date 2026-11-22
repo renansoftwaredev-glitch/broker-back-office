@@ -18,18 +18,17 @@ import type { z } from "zod";
 import { AI_MODELS } from "@/lib/ai/step";
 import { allRows, one } from "@/lib/data/load";
 import { localDate } from "@/lib/time";
-import { type ConfidenceLevel, recipientClassOf } from "../assess";
+import { CONFIDENCE_REASONS, type ConfidenceLevel, recipientClassOf } from "../assess";
 import { type ComparableCandidate, selectComparables } from "../awards/comparables";
 import type { RecipientClass } from "../awards/normalized";
 import { type ComputedPattern, computePatterns, formatDollars, PATTERN_MIN_AWARDS } from "../awards/patterns";
 import type { FactRecord } from "../data";
-import { evidenceGone, usableFacts } from "../evidence";
+import { evidenceGone, knownFacts, usableFacts } from "../evidence";
 import { datesIn, holdsId } from "../extract/quote-check";
 import { type EntityType, FACT_CATALOGUE, type FactKey } from "../facts";
 import type { Citation, FindingView, ProfileItemView, RequirementView } from "../handoff/types";
 import { type Admin, JobError } from "../jobs/queue";
 import { isStale, licenceAllows } from "../knowledge/licence";
-import { buildProfile } from "../profile";
 import { type AiUseRule, RULE_WORDS } from "./ai-rule";
 import { type BriefKey, cacheKey } from "./cache-key";
 import { type BriefContext, checkBrief, type ProposedClaim, recommendationCap } from "./check-brief";
@@ -238,7 +237,7 @@ export async function gatherBriefInputs(admin: Admin, applicationId: number): Pr
 
   // the comparables (spec §9.3), ranked by the customer's class, request, state and words as the assessments read them (T31-a)
   const usableIds = new Set(usable.map((f) => f.id));
-  const known = new Map([...buildProfile([...usable, ...gone], today)].filter(([, entry]) => usableIds.has(entry.factId)));
+  const known = knownFacts(factRows as FactRecord[], today);
   const value = <T>(key: FactKey) => (known.get(key)?.value ?? null) as T | null;
   const entity = value<EntityType>("entity_type");
   const small = findingRows.some((f) => f.kind === "small_business_size" && f.outcome === "met" && (f.fact_id === null || usableIds.has(f.fact_id)));
@@ -429,19 +428,28 @@ export function codeClaims(i: BriefInputs): CodeClaim[] {
     if (stated && i.needs.aiRule !== "not_stated") out.push(codeClaim("code.risks.ai_rule", "risks", "official_requirement", text, [["profile_item", stated.id]]));
     else if (cause) out.push(codeClaim("code.risks.ai_rule", "risks", "missing_evidence", text, [cause], { needed_other: "The funder's own words on AI-written text", ...AGENCY }));
   }
-  // eval gap 8: it cites the rows its reasons rest on (the check's notes on the rules and the record, the stale sources), the research as a whole
-  // only when none exists, and names what is missing, never a reason's fix ("Missing: Open Funder research.")
+  // eval gap 8 (fix round 1, M-2): it cites the row each of its reasons rests on: the review not approved, the check's note that the rules are
+  // not reviewed (decide.ts writes it with no missing words; the note on unread documents names them); the record not verified, the check's
+  // note on the record; a stale source, its section. Any other reason (no document read, the research not approved), a reason whose row is not
+  // among the inputs, or none stored: the research as a whole (anchor). It names what is missing, never a reason's fix.
   const level = i.risks.confidence;
-  const causes: Ref[] = [
-    ...i.findings.filter((f) => f.outcome === "unknown" && (f.kind === "review" || f.kind === "source")).map((f): Ref => ["finding", f.id]),
-    ...i.risks.stale.flatMap((s): Ref[] => {
+  const why = i.risks.confidenceReasons;
+  const note = (kind: string, words: boolean) => i.findings.filter((f) => f.outcome === "unknown" && f.kind === kind && (f.missing !== null) === words)
+    .map((f): Ref => ["finding", f.id]);
+  const rowsOf = (text: string): Ref[] =>
+    text === CONFIDENCE_REASONS.review_not_approved.text ? note("review", false)
+    : text === CONFIDENCE_REASONS.unverified.text ? note("source", false)
+    : text === CONFIDENCE_REASONS.stale_source.text ? i.risks.stale.flatMap((s): Ref[] => {
       const section = i.sections.find((x) => x.versionId === s.versionId);
       return section ? [["section", section.id]] : [];
-    }),
-  ];
-  const rests = causes.length > 0 ? causes : anchor ? [anchor] : [];
+    })
+    : [];
+  const cited = (why.length > 0 ? why : [null]).flatMap((r) => {
+    const rows = r === null ? [] : rowsOf(r.text);
+    return rows.length > 0 ? rows : anchor ? [anchor] : [];
+  });
+  const rests = cited.filter((ref, n) => cited.findIndex((x) => x[0] === ref[0] && x[1] === ref[1]) === n);
   if ((level === "low" || level === "insufficient") && rests.length > 0) {
-    const why = i.risks.confidenceReasons;
     out.push(codeClaim("code.risks.confidence", "risks", "missing_evidence", `Research Confidence is ${level}.${why.map((r) => ` ${r.text}`).join("")}`, rests,
       { needed_other: "The research checks listed above", ...AGENCY }));
   }

@@ -15,7 +15,7 @@ import { chunked } from "./bulk";
 import { loadMonthCosts, loadResearchCosts, monthKey } from "./costs";
 import type { FailedJobRow } from "./sources";
 import { type DocumentRecord, type LinkCandidate, offerable, type UnscannedPolicy } from "./documents";
-import { usableFacts } from "./evidence";
+import { knownFacts, usableFacts } from "./evidence";
 import { FACT_CATALOGUE, type FactKey, type FactRow } from "./facts";
 import { type GuideSnapshot, type GuideStep, guideFor } from "./guide/steps";
 import { isStale } from "./knowledge/licence";
@@ -1213,12 +1213,12 @@ export function guideSnapshotOf(clientId: number, r: GuideRows, now: Date): Guid
   const review = reviews[0] ?? null;
   const input = { ...record, reviewed_deadline: review?.deadline_at && review.deadline_tz ? { at: review.deadline_at, tz: review.deadline_tz } : null } as unknown as StatusInput;
   const state = new Map(r.facts.map((f) => [f.id, f.state]));
-  const usableKeys = new Set(usableFacts(r.facts, today).usable.flatMap((f) => f.field_key ?? []));
+  const knownKeys = new Set(knownFacts(r.facts, today).keys()); // ruling T42b-b: the fact rule Readiness and the match read (T31-a)
   const signoffs = built ? r.signoffs.filter((s) => Date.parse(s.recorded_at) >= Date.parse(built.built_at!)) : [];
   const confirmed = new Set(signoffs.filter((s) => s.kind === "client_confirmed").map((s) => s.step_key));
   const points = (built?.professional_points ?? []) as string[];
   const open = openGapIds(r.gaps.filter((g) => g.brief_id === built?.id).map((g) => ({ id: g.id, neededFactKey: g.needed_fact_key, neededDocKind: g.needed_doc_kind, needs: g.needs })),
-    { usableKeys, documents: r.documents.map((d) => ({ ...d, stored: one(d.vault_documents)?.status === "stored" })), accepted: confirmed, today });
+    { knownKeys, documents: r.documents.map((d) => ({ ...d, stored: one(d.vault_documents)?.status === "stored" })), accepted: confirmed, today });
   const current = r.profiles.filter((p) => p.status === "ready").sort((a, b) => b.version - a.version || b.id - a.id)[0] ?? null;
   const approved = current !== null && r.profileReviews.some((v) => v.profile_id === current.id && v.approved_at !== null && v.inputs_hash === current.inputs_hash);
   return {
