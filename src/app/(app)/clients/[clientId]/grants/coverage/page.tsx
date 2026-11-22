@@ -128,7 +128,7 @@ export default async function CoveragePage({ params, searchParams }: PageProps<"
         <>
           {report.fromCustomers && (
             <p className="max-w-[70ch] text-sm text-muted-foreground">
-              No states are named to cover yet, so this shows the states your grant customers are based in. <StatesToCover admin={admin} sources={`${base}/sources`} />
+              No states are named to cover yet, so this shows the states of the grant customers you can open. <StatesToCover admin={admin} sources={`${base}/sources`} />
             </p>
           )}
           <FilterForm action={`${base}/coverage`} label="Filter the program counts" filtered={applicantType !== undefined}

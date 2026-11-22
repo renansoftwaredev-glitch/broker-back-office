@@ -162,7 +162,7 @@ test.describe.serial("coverage report", () => {
     // ruling T46-b (spec §22 Q4): with no state named, the report shows the grant customers' confirmed states (Maple Tool Works: Vermont) and says so
     superuser(`update grant_settings set coverage_states = '{}' where agency_id = ${agencyId}`);
     await open(page, `${base}/coverage`);
-    await expect(main.getByText("No states are named to cover yet, so this shows the states your grant customers are based in.")).toBeVisible();
+    await expect(main.getByText("No states are named to cover yet, so this shows the states of the grant customers you can open.")).toBeVisible();
     await expect(kindRow(main.getByRole("table", { name: "Vermont" }), "Workforce training")).toContainText("1 open");
     await axe(page);
     superuser(`update grant_settings set coverage_states = '{VT}' where agency_id = ${agencyId}`);

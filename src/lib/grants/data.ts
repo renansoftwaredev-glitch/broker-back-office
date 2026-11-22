@@ -649,7 +649,7 @@ const COVERAGE_DETAIL_COLUMNS = `opportunity_id, coverage, eligible_expense_type
 
 /**
  * The coverage report (spec §12.5), computed on each view (carry 6). States: `only` (the Find page's customer's state), else the agency's
- * coverage_states, else (ruling T46-b, spec §22 Q4) its grant customers' confirmed states (`fromCustomers`). Sources: grant_coverage_sources,
+ * coverage_states, else (ruling T46-b, spec §22 Q4) the confirmed states of the grant customers the viewer reads (`fromCustomers`; T46-c). Sources: grant_coverage_sources,
  * counts only (carry 4). Programs: the grants with program details the agency reads (public records and its own; a private program of another
  * agency never, T43a-b) in those states, by their record's locations or their lead's state (fix round 1, M-6: nothing else is loaded), apart from
  * rejected staff records; each with grantStatus's status as the Finder reads it, with the agency's approved deadline (M-5), the underlying one for

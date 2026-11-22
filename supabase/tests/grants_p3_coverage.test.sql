@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(26);
+select plan(28);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -21,15 +21,17 @@ end $$;
 -- approved (one failing), one city page not approved, an economic development office approved and manual only; Nevada has a city page.
 -- Fix round 1 (rulings T46-a, T46-b; M-9): a data feed counts as watched while its last sync is within 72 hours, and a source nobody can read as
 -- failing; public.grant_coverage_default_states(p_agency_id) gives the agency's grant customers' confirmed states. Agency B has BA (admin) and the
--- client FB. Customers (one workspace each): A1 confirmed Vermont (its earlier New Hampshire superseded), A2 Vermont again, Texas unconfirmed and
+-- client FB. Customers (one workspace each): A1 confirmed Maine (its earlier New Hampshire superseded), A2 Vermont, Texas unconfirmed and
 -- Oregon expired, A3 archived in California; B1 confirmed Washington.
 insert into auth.users (id) values ('22222222-2222-2222-2222-222222222222'), ('33333333-3333-3333-3333-333333333333'),
-  ('44444444-4444-4444-4444-444444444444'), ('55555555-5555-5555-5555-555555555555'), ('66666666-6666-6666-6666-666666666666');
+  ('44444444-4444-4444-4444-444444444444'), ('55555555-5555-5555-5555-555555555555'), ('66666666-6666-6666-6666-666666666666'),
+  ('77777777-7777-7777-7777-777777777777');
 insert into agencies (name) values ('agency-a'), ('agency-b');
 insert into agency_members (agency_id, user_id, role)
   select a.id, v.u::uuid, v.r from agencies a
   join (values ('agency-a', '33333333-3333-3333-3333-333333333333', 'owner'), ('agency-a', '22222222-2222-2222-2222-222222222222', 'admin'),
-               ('agency-a', '55555555-5555-5555-5555-555555555555', 'staff'), ('agency-b', '44444444-4444-4444-4444-444444444444', 'admin')) v (n, u, r)
+               ('agency-a', '55555555-5555-5555-5555-555555555555', 'staff'), ('agency-a', '77777777-7777-7777-7777-777777777777', 'staff'),
+               ('agency-b', '44444444-4444-4444-4444-444444444444', 'admin')) v (n, u, r)
     on v.n = a.name;
 insert into clients (agency_id, name, pack_key) select id, case name when 'agency-a' then 'FA' else 'FB' end, 'funding' from agencies;
 insert into companies (client_id, name)
@@ -45,7 +47,11 @@ language sql as $$
   from grant_workspaces w join companies k on k.id = w.company_id where k.name = p_company
   returning id
 $$;
-select pg_temp.fact('co-a1', 'VT', 'confirmed', null, pg_temp.fact('co-a1', 'NH', 'confirmed'));
+select pg_temp.fact('co-a1', 'ME', 'confirmed', null, pg_temp.fact('co-a1', 'NH', 'confirmed'));
+-- fix round 2 (ruling T46-c): AS (staff) is assigned to FA and to A2's workspace only; AU (7777, staff) to no workspace
+insert into client_assignments (agency_id, client_id, user_id) select agency_id, id, '55555555-5555-5555-5555-555555555555' from clients where name = 'FA';
+insert into grant_workspace_staff (client_id, workspace_id, user_id)
+  select w.client_id, w.id, '55555555-5555-5555-5555-555555555555' from grant_workspaces w join companies k on k.id = w.company_id where k.name = 'co-a2';
 select pg_temp.fact('co-a2', 'VT', 'confirmed'), pg_temp.fact('co-a2', 'TX', 'unconfirmed'), pg_temp.fact('co-a2', 'OR', 'confirmed', current_date - 1),
        pg_temp.fact('co-a3', 'CA', 'confirmed'), pg_temp.fact('co-b1', 'WA', 'confirmed');
 
@@ -153,9 +159,14 @@ select is(array[has_function_privilege('authenticated', 'public.grant_coverage_d
 set local role authenticated;
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select is(public.grant_coverage_default_states(pg_temp.agency('agency-a')), array['VT'],
-  'staff get the confirmed states of the agency''s active customers, once each: not superseded, unconfirmed, expired or archived ones, nor another agency''s');
+  'staff get only the states of the workspaces they are assigned to (ruling T46-c): A2''s Vermont, not Maine, which only A1 holds');
+select pg_temp.as_user('77777777-7777-7777-7777-777777777777');
+select is(public.grant_coverage_default_states(pg_temp.agency('agency-a')), '{}'::text[], 'staff assigned to no workspace get none');
 select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
-select is(public.grant_coverage_default_states(pg_temp.agency('agency-a')), array['VT'], 'the owner gets the same');
+select is(public.grant_coverage_default_states(pg_temp.agency('agency-a')), array['ME', 'VT'],
+  'the owner gets the confirmed states of every active customer, once each: not superseded, unconfirmed, expired or archived ones, nor another agency''s');
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select is(public.grant_coverage_default_states(pg_temp.agency('agency-a')), array['ME', 'VT'], 'an admin gets the same');
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select is(public.grant_coverage_default_states(pg_temp.agency('agency-a')), '{}'::text[], 'a member of another agency gets none of agency A''s');
 select is(public.grant_coverage_default_states(pg_temp.agency('agency-b')), array['WA'], 'and gets its own agency''s');
