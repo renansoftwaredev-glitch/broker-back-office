@@ -257,6 +257,12 @@ export const AUDIT_LABELS: Record<string, string> = {
   // grants Phase 3 Task 39: grant_consent_record and grant_consent_revoke
   "grant_consent.record": "Recorded a client's permission to use a document",
   "grant_consent.revoke": "Revoked a client's permission to use a document",
+  // grants Phase 3 Task 43a: grant_settings_services_save and the program writers (grant_program_candidate_add, _set, _verify, _retire)
+  "grant_settings.services_save": "Changed the services we sell and the states we cover",
+  "grant_program.candidate_add": "Added a program lead",
+  "grant_program.candidate_set": "Changed a program lead",
+  "grant_program.verify": "Checked a program against its official page",
+  "grant_program.retire": "Retired a program",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

@@ -13,6 +13,7 @@ import {
   neverFetched,
   quoteWithinLimit,
   reviewChoices,
+  stateLocalHost,
   type LicenceFields,
 } from "@/lib/grants/knowledge/licence";
 
@@ -86,6 +87,20 @@ describe("autoLicence", () => {
     }
   });
 
+  // Task 43a (Gate 3A M-3, ruling G3A-d): the cases grants_p3_programs.test.sql checks on private.grant_knowledge_state_local_host. A .gov
+  // host the federal list does not name counts as state or local (ruling P3-12 lists only those as federal), and so does the .us locality
+  // namespace (<place>.<state>.us); .fed.us is federal, and any other .us name is not a government's
+  test("stateLocalHost: a .gov host federalHost does not name, or the .us locality namespace", () => {
+    const hosts: [string, boolean][] = [
+      ["www.energy.ca.gov", true], ["business.ca.gov", true], ["ca.gov", true], ["boston.gov", true], ["www.state.nj.us", true], ["ci.berkeley.ca.us", true],
+      ["epa.gov", true], ["www.nsf.gov", false], ["grants.nih.gov", false], ["www.army.mil", false], ["www.fs.fed.us", false], ["example.org", false],
+      ["example.us", false], ["nsf.gov.example.org", false],
+    ];
+    for (const [host, expected] of hosts) expect(stateLocalHost(host), host).toBe(expected);
+    expect(stateLocalHost("WWW.ENERGY.CA.GOV")).toBe(true);
+    expect(stateLocalHost("ca.gov.")).toBe(false); // not a plain host name: the address check refuses it already
+  });
+
   test("the migration's federal list is FEDERAL_DOMAINS", () => {
     const sql = readFileSync("supabase/migrations/20261115000500_grants_knowledge.sql", "utf8");
     const list = sql.match(/-- FEDERAL_DOMAINS\r?\n\s*array\[([^\]]+)\]/)?.[1];
@@ -143,9 +158,19 @@ describe("reviewChoices and neverFetched", () => {
     expect(reviewChoices({ host: "www.nih.gov", docType: "notice", shared: true })).toEqual({
       statuses: ["public_domain_us_gov", "open_licence", "link_only", "excluded"], status: "public_domain_us_gov", basis: "17 U.S.C. 105; federal notice from www.nih.gov",
     });
-    expect(reviewChoices({ host: "www.energy.ca.gov", docType: "nofo", shared: false })).toEqual({ statuses: ALL_STATUSES, status: "link_only", basis: "" });
+    expect(reviewChoices({ host: "www.example.org", docType: "nofo", shared: false })).toEqual({ statuses: ALL_STATUSES, status: "link_only", basis: "" });
     expect(reviewChoices({ host: "nsf.gov.", docType: "nofo", shared: false })).toEqual({ statuses: ALL_STATUSES, status: "link_only", basis: "" });
     expect(reviewChoices({ host: null, docType: "playbook", shared: false })).toEqual({ statuses: ALL_STATUSES, status: "link_only", basis: "" });
+  });
+
+  // Task 43a (Gate 3A M-3, ruling G3A-d): 17 U.S.C. 105 covers works of the U.S. federal government only, so a state, county or city page is
+  // never offered as public domain; grant_knowledge_item_review refuses it too (GR032)
+  test("a state, county or city page is never offered as public domain", () => {
+    const WITHOUT_PUBLIC = ALL_STATUSES.filter((s) => s !== "public_domain_us_gov");
+    expect(reviewChoices({ host: "www.energy.ca.gov", docType: "nofo", shared: false })).toEqual({ statuses: WITHOUT_PUBLIC, status: "link_only", basis: "" });
+    expect(reviewChoices({ host: "ci.berkeley.ca.us", docType: "program_page", shared: true })).toEqual({
+      statuses: ["open_licence", "link_only", "excluded"], status: "link_only", basis: "",
+    });
   });
 
   test("a sample application is never fetched, whatever its licence; other documents only when their licence is not link only or excluded", () => {

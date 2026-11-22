@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
 import { NV_REASONS } from "@/lib/grants/eligibility";
 import { FACT_CATALOGUE } from "@/lib/grants/facts";
-import { bannedWords, BRIEF_SECTIONS, CLAIM_TYPES, REF_KINDS } from "@/lib/grants/research/claims";
+import { bannedWords, BRIEF_SECTIONS, CLAIM_TYPES, CODE_REF_KINDS, REF_KINDS } from "@/lib/grants/research/claims";
 import { SHOWN_BY_FACT } from "@/lib/grants/strategy-state";
 
 const sql = readFileSync("supabase/migrations/20261115002900_grants_briefs.sql", "utf8");
@@ -20,6 +20,13 @@ const listsAfter = (name: string, source = sql) =>
     (m[1] ?? "").split(",").map((v) => v.trim().replace(/^'|'$/g, "")));
 
 describe("the brief tables' closed lists equal the TypeScript ones", () => {
+  // Task 43a (ruling G3C-c): grant_brief_claim_refs.kind gains program, which code's own claims alone cite
+  it("the reference kinds code may cite (20261115004300)", () => {
+    const programs = readFileSync("supabase/migrations/20261115004300_grants_programs.sql", "utf8");
+    expect(listsAfter("CODE_REF_KINDS", programs)).toEqual([[...CODE_REF_KINDS]]);
+    expect(CODE_REF_KINDS).toEqual([...REF_KINDS, "program"]);
+  });
+
   it("sections (the claims' check and the save's notes), labels, reference kinds, document kinds and fact keys (the fix's list)", () => {
     expect(listsAfter("BRIEF_SECTIONS")).toEqual([[...BRIEF_SECTIONS], [...BRIEF_SECTIONS]]);
     expect(listsAfter("CLAIM_TYPES")).toEqual([[...CLAIM_TYPES]]);

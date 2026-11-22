@@ -435,6 +435,13 @@ insert into grant_profile_items (profile_id, position, origin, part, claim_type,
   select id, 0, 'code', 'criterion', 'missing_evidence', 'This funder publishes no scoring criteria in the documents read.' from grant_funder_profiles where inputs_hash = repeat('c', 64);
 insert into grant_profile_reviews (owner_agency_id, profile_id, inputs_hash)
   select a.id, p.id, p.inputs_hash from agencies a, grant_funder_profiles p where a.name = 'agency-1' and p.inputs_hash = repeat('c', 64);
+-- grants P3 Task 43a: the public record's program details, and agency 1's program lead and its unverifiable try (written by the grant_program_*
+-- functions only)
+insert into grant_program_details (opportunity_id) select id from grant_opportunities where source_id = 'rls-1';
+insert into grant_program_candidates (owner_agency_id, title, lead_url, lead_source)
+  select id, 'A lead', 'https://news.example.com/rls-1', 'news' from agencies where name = 'agency-1';
+insert into grant_program_verifications (owner_agency_id, candidate_id, status_set, contact_note, verified_by)
+  select owner_agency_id, id, 'unverifiable', 'No answer yet.', '11111111-1111-1111-1111-111111111111' from grant_program_candidates;
 
 create temp table fx as
 select
@@ -535,6 +542,7 @@ select is(
                                                      'grant_awards', 'grant_award_links', 'grant_award_listings', -- grants P3 Task 10: public awards (a link by its grant's rule), no client_id
                                                      'grant_ai_use_rules', -- grants P3 Task 15: a funder's (shared) or an agency's, no client_id
                                                      'grant_funder_profiles', 'grant_profile_items', 'grant_profile_reviews', -- grants P3 Task 22: research shared or an agency's, no client_id
+                                                     'grant_program_details', 'grant_program_candidates', 'grant_program_verifications', -- grants P3 Task 43a: a grant's or an agency's, no client_id
                                                      'grant_eligibility_findings', -- grants Task 20: a check's, by its workspace (no client_id)
                                                      'grant_jobs', 'grant_research_cache')), -- grants Task 5: the service role's queue (members read codes through grant_job_status); grants P3 Task 21: the research cache, no client_id
   'the same check finds the member''s own client in every client table');
@@ -787,6 +795,7 @@ select is(
                                  'grant_assessments', -- grants P3 Task 31: written by grant_assessment_save only
                                  'grant_step_signoffs', -- grants P3 Task 33: written by grant_signoff_add only
                                  'grant_document_consents', -- grants P3 Task 39: written by grant_consent_record and grant_consent_revoke only
+                                 'grant_program_details', 'grant_program_candidates', 'grant_program_verifications', -- grants P3 Task 43a: written by the grant_program_* functions only
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks',
                                  'grant_eligibility_findings', -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions

@@ -37,7 +37,7 @@ import { documentInHand } from "../strategy-state";
 import { type AiUseRule, RULE_WORDS } from "./ai-rule";
 import { type BriefKey, cacheKey } from "./cache-key";
 import { type BriefContext, checkBrief, type ProposedClaim, recommendationCap, type StoredNeed } from "./check-brief";
-import { bannedWords, BRIEF_SECTIONS, type briefAnswerSchema, type BriefSectionKey, type ClaimType, type ProfilePart, type RefKind } from "./claims";
+import { bannedWords, BRIEF_SECTIONS, type briefAnswerSchema, type BriefSectionKey, type ClaimType, type CodeRefKind, type ProfilePart } from "./claims";
 import { type NeedsContext, needsFor, professionalPoints } from "./needs";
 import { BRIEF_CALLS, BRIEF_MAX_CLAIMS_PER_SECTION, EFFORT, factText, PROMPT_VERSION, SCHEMA_VERSION } from "./prompts/brief";
 
@@ -160,7 +160,7 @@ export async function gatherBriefInputs(admin: Admin, applicationId: number): Pr
   const research = approved ? profile : null;
   const versionIds = research?.source_version_ids ?? [];
 
-  const [findingRows, factRows, ruleRows, itemRows, versions, sectionRows, links, numbers, scope, assessment, funderId, documents] = await Promise.all([
+  const [findingRows, factRows, ruleRows, itemRows, versions, sectionRows, links, numbers, scope, assessment, funderId, documents, program] = await Promise.all([
     admin.from("grant_eligibility_findings").select("id, requirement_id, kind, outcome, fact_id, explanation, missing, cause").eq("check_id", check.id).order("id")
       .then((r) => got(r, "read the check's findings")),
     allRows((from, to) => admin.from("grant_facts").select(FACT_COLUMNS).eq("workspace_id", app.workspace_id).order("id").range(from, to), "load the grant facts"),
@@ -189,6 +189,11 @@ export async function gatherBriefInputs(admin: Admin, applicationId: number): Pr
     // the workspace's documents (kinds in hand), never a vault listing; as Readiness reads them (assess/run.ts)
     admin.from("grant_documents").select("kind, text_status, valid_until, vault_documents(status)").eq("workspace_id", app.workspace_id)
       .then((r) => got(r, "read the workspace's documents")),
+    // Task 43a (ruling G3C-c): the program's details, when the grant has them (a staff or non-federal program)
+    admin.from("grant_program_details").select("funds_limited").eq("opportunity_id", grant.id).maybeSingle().then(({ data, error }) => {
+      if (error) throw new Error(`Could not read the program's details (database error ${error.code ?? "unknown"})`);
+      return data;
+    }),
   ]);
   const funders = funderId
     ? await admin.rpc("grant_funder_chain", { p_funder_id: funderId }).then((r) => got(r, "read the funder's parents"))
@@ -289,7 +294,7 @@ export async function gatherBriefInputs(admin: Admin, applicationId: number): Pr
     awards, sections, needs,
     risks: {
       closed: check.opportunity_status === "closed",
-      fundsLimited: false, // shortcut: grant_program_details.funds_limited arrives with Task 43a; read it there
+      fundsLimited: program?.funds_limited === true,
       stale,
       today,
       confidence: (assessment?.research_confidence ?? null) as ConfidenceLevel | null,
@@ -333,7 +338,7 @@ export const briefInputsHash = (i: BriefInputs): string => cacheKey(briefKeyOf(i
 
 // ---------------------------------------------------------------- code's claims
 
-type Ref = [RefKind, number | string];
+type Ref = [CodeRefKind, number | string];
 const codeClaim = (key: string, section: BriefSectionKey, claim_type: ClaimType, text: string, refs: Ref[], more: Partial<CodeClaim> = {}): CodeClaim => ({
   key, section, claim_type, origin: "code", text: cut(text, TEXT_MAX), confidence: null, refs: refs.map(([kind, id]) => ({ kind, id, quote: null })), computed: null,
   needed_fact_key: null, needed_doc_kind: null, needed_other: null, ...more,
@@ -467,10 +472,11 @@ export function codeClaims(i: BriefInputs): CodeClaim[] {
         { needed_other: say(`A fresh read of ${s.title}`, "A fresh read of the cited document", NEEDED_OTHER_MAX), ...AGENCY }));
     }
   }
-  // shortcut: the anchor is its cause until Task 43a reads funds_limited and cites the program detail's funds quote (ruling G3C-c)
-  if (i.risks.fundsLimited && anchor) {
-    out.push(codeClaim("code.risks.funds", "risks", "missing_evidence", "This program pays only while its funds last, so when the application goes in matters.", [anchor],
-      { needed_other: "Confirmation from the program office that funds remain", ...AGENCY }));
+  // Task 43a (ruling G3C-c, eval gap 8): its cause is the program's details, whose funds quote is the program's own words that funds are
+  // limited (from the verification's evidence); grant_claim_valid holds it to the brief's grant and to a details row that says so
+  if (i.risks.fundsLimited) {
+    out.push(codeClaim("code.risks.funds", "risks", "missing_evidence", "This program pays only while its funds last, so when the application goes in matters.",
+      [["program", i.opportunityId]], { needed_other: "Confirmation from the program office that funds remain", ...AGENCY }));
   }
   if (i.needs.aiRule !== "allowed") {
     const words = RULE_WORDS[i.needs.aiRule];

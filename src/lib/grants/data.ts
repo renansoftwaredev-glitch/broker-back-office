@@ -1422,7 +1422,9 @@ export type ClaimSource =
   | { kind: "statement"; text: string; analysis: boolean; quote: string | null; page: number | null; title: string | null; url: string | null; retrievedAt: string | null }
   | { kind: "section"; quote: string | null; page: number | null; title: string | null; url: string | null; retrievedAt: string | null }
   | { kind: "award"; award: AwardRow }
-  | { kind: "claim"; text: string; claimType: ClaimType };
+  | { kind: "claim"; text: string; claimType: ClaimType }
+  /** Task 43a (ruling G3C-c): the program's own words that funds are limited (its details' funds quote), on its official page */
+  | { kind: "program"; quote: string | null; url: string | null };
 export type ClaimView = {
   id: number; section: BriefSectionKey; claimType: ClaimType; text: string; origin: string; needs: string;
   neededFactKey: string | null; neededDocKind: string | null; neededOther: string | null;
@@ -1432,7 +1434,7 @@ export type ClaimView = {
   sources: ClaimSource[];
 };
 const CLAIM_COLUMNS = "id, section, position, claim_type, text, origin, needs, needed_fact_key, needed_doc_kind, needed_other, removed_at, remove_note";
-const REF_COLUMNS = "claim_id, kind, fact_id, finding_id, requirement_id, profile_item_id, award_id, section_id, ref_claim_id, quote";
+const REF_COLUMNS = "claim_id, kind, fact_id, finding_id, requirement_id, profile_item_id, award_id, section_id, ref_claim_id, program_id, quote";
 const SECTION_COLUMNS =
   "id, page_from, version:grant_knowledge_versions!grant_knowledge_sections_version_id_fkey(retrieved_at), item:grant_knowledge_items!grant_knowledge_sections_item_id_fkey(title, source_url)";
 const byIds = async <T>(ids: number[], load: (part: number[]) => PromiseLike<T[]>): Promise<T[]> =>
@@ -1480,9 +1482,9 @@ export async function loadStrategyPage(supabase: Supabase, clientId: number, app
 
   // what the claims cite, one read per kind (a pattern's award records are counted, never read)
   const patterns = new Set(claims.filter((c) => c.claim_type === "historical_pattern").map((c) => c.id));
-  const ids = (key: "fact_id" | "finding_id" | "requirement_id" | "profile_item_id" | "section_id" | "award_id") =>
+  const ids = (key: "fact_id" | "finding_id" | "requirement_id" | "profile_item_id" | "section_id" | "award_id" | "program_id") =>
     refs.flatMap((r) => (r[key] === null || (key === "award_id" && patterns.has(r.claim_id)) ? [] : [r[key] as number]));
-  const [citedFacts, findings, requirements, items, awards] = await Promise.all([
+  const [citedFacts, findings, requirements, items, awards, programs] = await Promise.all([
     byIds(ids("fact_id"), (part) => supabase.from("grant_facts").select("id, claim, source, quote, location, document_id, confirmed_at").eq("workspace_id", app.workspace_id)
       .in("id", part).then((r) => rows(r, "load the facts the brief cites"))),
     byIds(ids("finding_id"), (part) => supabase.from("grant_eligibility_findings").select("id, requirement_text, explanation, citation_url").eq("workspace_id", app.workspace_id)
@@ -1492,6 +1494,8 @@ export async function loadStrategyPage(supabase: Supabase, clientId: number, app
     byIds(ids("profile_item_id"), (part) => supabase.from("grant_profile_items").select("id, text, quote, page, claim_type, section_id").in("id", part)
       .then((r) => rows(r, "load the statements the brief cites"))),
     byIds(ids("award_id"), (part) => supabase.from("grant_awards").select(AWARD_COLUMNS).in("id", part).then((r) => rows(r, "load the award records the brief cites"))),
+    byIds(ids("program_id"), (part) => supabase.from("grant_program_details").select("opportunity_id, funds_quote").in("opportunity_id", part)
+      .then((r) => rows(r, "load the program details the brief cites"))),
   ]);
   const [sections, files] = await Promise.all([
     byIds([...ids("section_id"), ...items.flatMap((i) => (i.section_id === null ? [] : [i.section_id]))], (part) =>
@@ -1532,6 +1536,11 @@ export async function loadStrategyPage(supabase: Supabase, clientId: number, app
         id: a.id, recipient: a.recipient_name, title: a.title, amountCents: a.amount_obligated_cents, fiscalYear: a.fiscal_year, state: a.recipient_state,
         classes: a.recipient_classes, officialUrl: a.official_url, retrievedAt: a.retrieved_at, dataOrigin: a.data_origin, enrichedFrom: a.enriched_from,
       } }] : [];
+    }
+    // Task 43a: a program reference is the brief's own grant (grant_claim_valid), so its page is the record's official page
+    if (r.program_id !== null) {
+      const d = programs.find((x) => x.opportunity_id === r.program_id);
+      return d ? [{ kind: "program", quote: d.funds_quote, url: httpsUrl(record.official_url) }] : [];
     }
     const c = r.ref_claim_id === null ? undefined : claimBy.get(r.ref_claim_id);
     return c ? [{ kind: "claim", text: c.text, claimType: c.claim_type as ClaimType }] : [];

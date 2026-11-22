@@ -21,11 +21,13 @@ export function currentBriefs<T extends { version: number; status: string }>(bri
 export const forClient = (c: { needs: string }) => c.needs !== "agency";
 
 /** Gate 3C I-1 and ruling G3C-g: where the agency does its own work (needs agency): a fact staff look up and confirm (STAFF_LOOKED_UP) on the
- *  customer's Evidence page; a rule's check (the missing-evidence section) on the application; a risk of the research on Funder research. */
-export function agencyFixOf(claim: { needs: string; section: string; neededFactKey: string | null },
-  hrefs: { applicationHref: string; researchHref: string; evidenceHref: string }): { href: string; label: string } | null {
+ *  customer's Evidence page; a risk resting on the program's details (funds limited, Task 43a) on the program's page, where it is checked
+ *  again; a rule's check (the missing-evidence section) on the application; any other risk of the research on Funder research. */
+export function agencyFixOf(claim: { needs: string; section: string; neededFactKey: string | null; sources: readonly { kind: string }[] },
+  hrefs: { applicationHref: string; researchHref: string; evidenceHref: string; programHref: string }): { href: string; label: string } | null {
   if (claim.needs !== "agency") return null;
   if (claim.neededFactKey !== null && (STAFF_LOOKED_UP as readonly string[]).includes(claim.neededFactKey)) return { href: hrefs.evidenceHref, label: "Open Evidence" };
+  if (claim.sources.some((s) => s.kind === "program")) return { href: hrefs.programHref, label: "Open the program's page" };
   return claim.section === "missing_evidence" ? { href: hrefs.applicationHref, label: "Open the application" } : { href: hrefs.researchHref, label: "Open Funder research" };
 }
 

@@ -281,6 +281,19 @@ describe("codeClaims: the agency's own work is no client missing item (Gate 3C I
     }
   });
 
+  // Task 43a (ruling G3C-c, eval gap 8's funds-limited part): the risk rests on the program's own words that funds are limited, which its
+  // details hold (grant_program_details.funds_quote, from the verification's evidence), never on the research's first section or statement
+  it("cites the program's details as the funds-limited risk's cause, as the agency's own work, with or without research", () => {
+    const funds = (over: Partial<BriefInputs>) => codeClaims(inputs(over)).filter((c) => c.key === "code.risks.funds");
+    const limited = { ...risks, fundsLimited: true };
+    expect(funds({ risks: limited })).toEqual([expect.objectContaining({
+      section: "risks", claim_type: "missing_evidence", origin: "code", needs: "agency", refs: [{ kind: "program", id: 8, quote: null }],
+      needed_other: "Confirmation from the program office that funds remain",
+    })]);
+    expect(funds({ risks: limited, sections: [], items: [] }).map(refsOf)).toEqual([["program:8"]]);
+    expect(funds({ risks })).toEqual([]);
+  });
+
   // Task 42d (ruling T42b-a): the engine's cause of an unknown finding (its NvReason, stored on grant_eligibility_findings) says who can act on
   // it: a rule or a record missing or unclear is the agency's research work; a customer's fact missing or not confirmed is the client's. A
   // finding of a kind 42b does not mark, with words for the client, so only its cause can tell

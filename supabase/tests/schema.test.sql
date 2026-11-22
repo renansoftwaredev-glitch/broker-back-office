@@ -177,6 +177,7 @@ select is(
                                  'grant_assessments', -- grants P3 Task 31: written by grant_assessment_save only, the service role included
                                  'grant_step_signoffs', -- grants P3 Task 33: written by grant_signoff_add only, the service role included
                                  'grant_document_consents', -- grants P3 Task 39: written by grant_consent_record and grant_consent_revoke only, the service role included
+                                 'grant_program_details', 'grant_program_candidates', 'grant_program_verifications', -- grants P3 Task 43a: written by the grant_program_* functions only, the service role included
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks', 'grant_eligibility_findings') -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only, the service role included
                 then 'authenticated:SELECT,service_role:SELECT'
               when c.relname = 'grant_sources' -- grants Task 13: read by owners and admins; the sync updates its state (Phase 3 Task 3: through column

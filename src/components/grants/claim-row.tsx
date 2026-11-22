@@ -90,22 +90,31 @@ function Source({ s, day }: { s: ClaimSource; day: (iso: string) => string }) {
     }
     case "claim":
       return <p><span className="font-medium">Builds on ({CLAIM_LABELS[s.claimType]}):</span> {s.text}</p>;
+    case "program":
+      return (
+        <>
+          <p><span className="font-medium">The program&apos;s own words on its funds:</span></p>
+          {s.quote && <blockquote className="max-w-[75ch] [overflow-wrap:anywhere]">“{s.quote}”</blockquote>}
+          {s.url && <p className="text-muted-foreground"><SourceLink href={s.url}>The program&apos;s official page</SourceLink></p>}
+        </>
+      );
   }
 }
 
 // One statement of the brief (spec §10.1): its label with what the label means, who must read it, its words (terms of art with their
 // tooltips), and its sources opened in place. A pattern's sources are its award records, counted with the list one link away (carry 1). A
 // statement staff removed keeps its words, with why. `removable`: the brief is ready, so staff may remove it with a note. Gate 3C I-1: the
-// agency's own work (needs agency) links to where it is done (agencyFixOf): a fact staff look up on Evidence (ruling G3C-g), a rule's check on
-// the application page, a risk of the research on Funder research; one that names a fact key says its name.
-export function ClaimRow({ claim, today, timeZone, researchHref, applicationHref, evidenceHref, removable }: {
-  claim: ClaimView; today: string; timeZone: string; researchHref: string; applicationHref: string; evidenceHref: string; removable: boolean;
+// agency's own work (needs agency) links to where it is done (agencyFixOf): a fact staff look up on Evidence (ruling G3C-g), a risk resting on
+// the program's details on the program's page (Task 43a), a rule's check on the application page, a risk of the research on Funder research;
+// one that names a fact key says its name.
+export function ClaimRow({ claim, today, timeZone, researchHref, applicationHref, evidenceHref, programHref, removable }: {
+  claim: ClaimView; today: string; timeZone: string; researchHref: string; applicationHref: string; evidenceHref: string; programHref: string; removable: boolean;
 }) {
   const day = (iso: string) => dayIn(iso, timeZone);
   const left = daysLeft(claim, today);
   const short = claim.text.slice(0, 80);
   const awardsHref = `${researchHref}#award-records`;
-  const fix = agencyFixOf(claim, { applicationHref, researchHref, evidenceHref });
+  const fix = agencyFixOf(claim, { applicationHref, researchHref, evidenceHref, programHref });
   const missing = claim.neededOther ?? (fix && claim.neededFactKey && Object.hasOwn(FACT_CATALOGUE, claim.neededFactKey) ? FACT_CATALOGUE[claim.neededFactKey as FactKey].label : null);
   return (
     <li className={`flex min-w-0 flex-col gap-1.5 border-b py-3 first:pt-0 last:border-b-0 last:pb-0 ${claim.removed ? "text-muted-foreground" : ""}`}>
