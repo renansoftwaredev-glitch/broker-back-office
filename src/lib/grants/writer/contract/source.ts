@@ -10,6 +10,8 @@ import { parseWriterInput, type WriterInputV1 } from "./packet-v1";
 export type PacketTake = { ok: true; input: WriterInputV1 } | { ok: false; code: "GR100" | "GR120"; blocked?: string; step?: unknown };
 export type PacketSource = { take(db: SupabaseClient<Database>, applicationId: number): Promise<PacketTake> };
 
+// Task 26b builds the input from getWriterPacket and loadOpportunityHeader (extras.ts) and returns parseWriterInput's output; the caller
+// stores that parsed input, re-serialized, through grant_writer_input_take, never the raw packet (Task 3 M1).
 export const phase3Source: PacketSource = { take: async () => ({ ok: false, code: "GR120" }) };
 
 // The input in the file at `path`, parsed; GR100 when it does not parse (the issues stay out: callers log codes only).

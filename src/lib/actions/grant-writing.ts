@@ -481,7 +481,10 @@ export async function takeNewResearch(clientId: number, applicationId: number)
     const { data: taken, error: takenError } = await supabase.from("grant_writer_inputs").select("origin").eq("id", proposal.input_id).single();
     if (takenError) throw dbFailure(takenError, "read the research");
     if (taken.origin === "phase3") {
-      // shortcut: phase3Source refuses (GR120) until Task 26, which writes the packet it takes here through grant_writer_input_take
+      // shortcut: phase3Source refuses (GR120) until Task 26b, which writes the packet it takes here through grant_writer_input_take.
+      // Task 3 M1: the take is passed take.input (parseWriterInput's output, which supabase-js re-serializes with JSON.stringify), never the
+      // provider's raw JSON; its SQL (private.grant_writer_input_check, then grant_writer_input_add) walks the refs that refsOf lists only
+      // on JS-serialized JSON (tests/integration/grants/writer-contract.test.ts)
       const take = await phase3Source.take(supabase, data.application_id);
       throw fail(CODE_MESSAGES[take.ok ? "GR120" : take.code]!);
     }

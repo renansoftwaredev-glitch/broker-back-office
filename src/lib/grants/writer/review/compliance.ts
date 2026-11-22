@@ -1,5 +1,6 @@
 // Grant writer Phase 4 Task 16 (spec §13.4): the compliance pass, code only, run with every review. Every required section has text on the
-// proposal's research; every instruction is held by a section; counts within limits; every gap listed; every attachment against the
+// proposal's research; every instruction is held by a section; counts within limits; every word or page limit applied to a section (Task
+// 26a, I3); every gap listed; every attachment against the
 // workspace's documents of its kind (read, not expired); registrations against the eligibility findings; a grant that is closed (fix wave
 // FW-e M5); the deadline with its time and zone (F2); the AI-use disclosure where the rule requires one. Each failure is a critical or major finding with origin "code"; what code cannot
 // decide is major, a check by hand. The texts quote the funder, the grant record and the current text only, never the brief: a finding's
@@ -94,6 +95,14 @@ export function compliance(input: WriterInputV1, state: ComplianceState): Findin
       add("instruction_unheld", "major", "compliance", `No section holds this instruction of the funder: ${q(i.text)}`,
         "Add it to a section's sources on the Plan page, or check by hand that the application meets it.", { refs: [key] });
   }
+
+  // Task 26a (whole-branch review I3): the plan takes the funder's limits once, when it is built, so a limit that newer research brought (or
+  // one with a unit code cannot count) reaches no section; every word or page limit that no section names is a hand check
+  const applied = new Set(state.sections.flatMap((s) => (s.limit === null ? [] : [s.limit.refKey])));
+  for (const r of p.requirements.submission)
+    if ((r.value.kind === "word_limit" || r.value.kind === "page_limit") && !applied.has(`item:${r.id}`))
+      add("limit_unapplied", "major", "limit", `This limit of the funder is not applied to any section: ${q(r.text)}`,
+        "Apply it to a section on the Plan page, or check it by hand.", { refs: [`item:${r.id}`] });
 
   for (const r of p.requirements.submission) {
     const v = r.value;

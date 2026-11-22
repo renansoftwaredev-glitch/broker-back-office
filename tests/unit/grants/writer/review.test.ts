@@ -370,6 +370,29 @@ describe("compliance (spec §13.4)", () => {
     expect(f[0]!.advice).toMatch(/Plan page/);
     checkWords(f);
   });
+  // Task 26a (whole-branch review I3): new research can bring a limit the plan never applied (the skeleton is built once), so every word or
+  // page limit no section names is a major hand check, on every review and at the release
+  it("a word or page limit that no section applies is a major finding: limit_unapplied", () => {
+    const docs = [{ kind: "support_letter", textStatus: "read", validUntil: null }];
+    const state = clean(nsf, docs); // the plan as built on the research before the funder added two limits
+    const amended = clone(nsf);
+    const base = amended.packet.requirements.submission[0]!;
+    amended.packet.requirements.submission.push(
+      { ...base, id: -1498, text: "The Project Narrative may not exceed 5 pages.", value: { ...base.value, kind: "page_limit", number: 5, unit: "pages", name: "Project Narrative" } },
+      { ...base, id: -1499, text: "Each answer may not exceed 40 lines.", value: { ...base.value, kind: "word_limit", number: 40, unit: "lines", name: null } },
+    );
+    const f = compliance(amended, state);
+    expect(f.map((x) => [x.rule, x.severity, x.kind, x.sectionId, x.evidenceRefKeys])).toEqual([
+      ["limit_unapplied", "major", "limit", null, ["item:-1498"]], ["limit_unapplied", "major", "limit", null, ["item:-1499"]],
+    ]);
+    expect(f[0]!.text).toBe('This limit of the funder is not applied to any section: "The Project Narrative may not exceed 5 pages."');
+    for (const x of f) expect(x.advice).toBe("Apply it to a section on the Plan page, or check it by hand.");
+    checkWords(f);
+    // applied to a section, it is no finding; the limits the plan already applies are none either
+    state.sections[2]!.limit = { kind: "pages", value: 5, refKey: "item:-1498" };
+    expect(compliance(amended, state).map((x) => x.evidenceRefKeys)).toEqual([["item:-1499"]]);
+    expect(compliance(nsf, clean(nsf, docs))).toEqual([]);
+  });
   it("a count over the section's limit is a critical limit finding; a page limit is measured at export", () => {
     const s = clean(nsf, [{ kind: "support_letter", textStatus: "read", validUntil: null }]);
     s.sections[1]!.limit = { kind: "words", value: 3, refKey: "item:-1401" };

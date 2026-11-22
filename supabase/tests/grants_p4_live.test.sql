@@ -1,0 +1,350 @@
+begin;
+create extension if not exists pgtap with schema extensions;
+-- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id.
+create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
+create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
+insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
+select plan(43);
+
+do $$ begin
+  if statement_timestamp() = transaction_timestamp() then
+    raise exception 'run inside the test file''s transaction';
+  end if;
+  delete from public.agencies;
+end $$;
+
+-- Grant writer Phase 4 Task 26a (ruling T26-a; contract §5, §8.2; whole-branch review I4; security review S-M1): the currency of a stored
+-- input (private.grant_writer_input_current) and the checks the take will run on a caller's input (private.grant_writer_input_check), on
+-- live Phase 2 and Phase 3 rows written here as the superuser (rolled back). Agency 1: O owner, S staff assigned to client F (funding) and on
+-- its workspace W. Agency 2: O2 owner of client G and its workspace WB. A live public grant g (content hash h-1) with its NOFO (sections
+-- s1 rules, s2 a sample, s3 the page limit), research version 1 (one submission item i1 quoting s3) approved by agency 1, agency 1's drafted
+-- rule q (from i1) and agency 2's own rule qb; in W an application A at strategy_approval, Eligible on check c with assessment s shown, a
+-- confirmed fact f, a finding on c, an approved brief b (Proceed) with one claim citing s1, an award linked to g and a business plan; WB's
+-- fact fb. The packet is A's research as these rows give it, one ref of every kind.
+insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222'),
+  ('44444444-4444-4444-4444-444444444444');
+insert into agencies (name) values ('agency-1'), ('agency-2');
+insert into agency_members (agency_id, user_id, role)
+  select a.id, v.u::uuid, v.r from agencies a
+  join (values ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'), ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff'),
+               ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r) on v.n = a.name;
+insert into clients (agency_id, name, pack_key)
+  select a.id, v.c, 'funding' from agencies a join (values ('agency-1', 'F'), ('agency-2', 'G')) v (n, c) on v.n = a.name;
+insert into client_assignments (agency_id, client_id, user_id) select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name = 'F';
+insert into companies (client_id, name) select c.id, v.n from clients c join (values ('F', 'X'), ('G', 'Z')) v (c, n) on v.c = c.name;
+insert into grant_workspaces (client_id, company_id) select client_id, id from companies;
+insert into grant_workspace_staff (client_id, workspace_id, user_id)
+  select w.client_id, w.id, '44444444-4444-4444-4444-444444444444' from grant_workspaces w join companies k on k.id = w.company_id where k.name = 'X';
+
+insert into grant_opportunities (source_key, source_id, data_origin, retrieved_from, title, opportunity_number, funder_name, official_url, source_status,
+                                 content_hash, award_floor_cents, award_ceiling_cents, cost_sharing, close_date, close_at, close_tz, close_time_basis, close_date_text)
+  values ('grants_gov', 'p4-live', 'live', 'https://api.grants.gov', 'Rural broadband grant', 'LIVE-26', 'Department of Tests',
+          'https://grants.gov/search-results-detail/p4-live', 'posted', 'h-1', 1000000, 5000000, false, '2027-03-04', '2027-03-04T22:00:00Z',
+          'America/New_York', 'stated', 'March 4, 2027, 5:00 PM Eastern');
+-- the stack holds other public grants and their research: every row below is found through these
+create function pg_temp.g() returns bigint language sql stable as $$ select id from public.grant_opportunities where source_id = 'p4-live' $$;
+create function pg_temp.k() returns bigint language sql stable as $$ select id from public.grant_knowledge_items where opportunity_id = pg_temp.g() $$;
+create function pg_temp.sec(p_no int) returns bigint language sql stable as $$
+  select id from public.grant_knowledge_sections where item_id = pg_temp.k() and section_no = p_no $$;
+create function pg_temp.prof() returns bigint language sql stable as $$
+  select id from public.grant_funder_profiles where opportunity_id = pg_temp.g() and version = 1 $$;
+insert into grant_knowledge_items (scope, opportunity_id, doc_type, title, source_url, licence_status, licence_basis, evidence_label, data_origin, retrieved_from)
+  values ('program', pg_temp.g(), 'nofo', 'Live NOFO', 'https://grants.gov/p4-live/nofo', 'public_domain_us_gov', '17 U.S.C. 105', 'verified', 'live',
+          'https://grants.gov');
+insert into grant_knowledge_versions (item_id, text_hash, text_status, text_stored, page_starts, retrieved_from, data_origin)
+  values (pg_temp.k(), repeat('1', 64), 'read', true, '{0}', 'https://grants.gov', 'live');
+insert into grant_knowledge_sections (version_id, item_id, section_no, heading, char_start, char_end, section_hash, text)
+  select v.id, v.item_id, t.n, t.heading, 0, char_length(t.body), repeat(t.n::text, 64), t.body
+  from grant_knowledge_versions v,
+    (values (1, 'Program rules', 'Only small businesses located in the United States may apply. Projects must serve rural communities.'),
+            (2, 'Sample', 'A sample narrative opens with the need it meets.'),
+            (3, 'Page limits', 'The project narrative may not exceed 10 pages.')) t (n, heading, body)
+  where v.item_id = pg_temp.k();
+update grant_knowledge_items i set current_version_id = v.id from grant_knowledge_versions v where v.item_id = i.id and i.id = pg_temp.k();
+
+insert into grant_funder_profiles (opportunity_id, version, status, inputs_hash, source_version_ids, data_origin)
+  select pg_temp.g(), 1, 'ready', repeat('b', 64), array[v.id], 'live' from grant_knowledge_versions v where v.item_id = pg_temp.k();
+insert into grant_profile_items (profile_id, position, origin, part, claim_type, text, value, section_id, quote, char_start, char_end, page, occurrences, support)
+  select pg_temp.prof(), 0, 'extract', 'submission_rule', 'official_requirement', 'The project narrative is limited to 10 pages.',
+         '{"kind": "page_limit", "number": 10, "unit": "pages", "name": "Project narrative", "doc_kind": null}', s.id, s.text, 0, char_length(s.text), 1, 1, 'code'
+  from grant_knowledge_sections s where s.id = pg_temp.sec(3);
+insert into grant_profile_reviews (owner_agency_id, profile_id, inputs_hash, licence_checked, reviewed_at, approved_at)
+  select a.id, pg_temp.prof(), repeat('b', 64), true, now(), now() from agencies a where a.name = 'agency-1';
+insert into grant_requirements (opportunity_id, owner_agency_id, kind, requirement_text, citation_url, citation_section, severity, origin, review_state,
+                                derived_from_hash, approved_hash, profile_item_id)
+  select pg_temp.g(), a.id, 'other', v.t, 'https://grants.gov/p4-live/nofo', 'Program rules', 'hard', v.origin, 'approved', 'h-1', 'h-1',
+         case when v.origin = 'document_extract' then (select id from grant_profile_items where profile_id = pg_temp.prof()) end
+  from agencies a
+  join (values ('agency-1', 'document_extract', 'Applicants must be small businesses.'), ('agency-2', 'staff', 'Applicants must serve Ohio.')) v (n, origin, t)
+    on a.name = v.n;
+
+insert into grant_applications (client_id, workspace_id, opportunity_id, stage, eligibility_decision)
+  select w.client_id, w.id, pg_temp.g(), 'strategy_approval', 'eligible' from grant_workspaces w join companies k on k.id = w.company_id where k.name = 'X';
+insert into grant_facts (client_id, workspace_id, field_key, claim, value, source, state, confirmed_by, confirmed_at, confirm_note)
+  select w.client_id, w.id, 'legal_name', v.claim, v.val::jsonb, 'staff_entry', 'confirmed', '44444444-4444-4444-4444-444444444444', now(), 'Seen on the filing'
+  from grant_workspaces w join companies k on k.id = w.company_id
+  join (values ('X', 'Legal name: Live Test LLC', '"Live Test LLC"'), ('Z', 'Legal name: Other Agency LLC', '"Other Agency LLC"')) v (k, claim, val) on v.k = k.name;
+insert into grant_eligibility_checks (client_id, workspace_id, application_id, opportunity_id, decision, opportunity_status, opportunity_hash, engine_version,
+                                      trigger, checked_at)
+  select client_id, workspace_id, id, opportunity_id, 'eligible', 'open', 'h-1', 'grants-eligibility-1', 'manual', now() from grant_applications;
+update grant_applications set latest_check_id = (select id from grant_eligibility_checks);
+insert into grant_eligibility_findings (workspace_id, check_id, requirement_id, kind, outcome, severity, requirement_text, citation_url, explanation)
+  select c.workspace_id, c.id, (select id from grant_requirements where origin = 'document_extract'), 'other', 'met', 'hard',
+         'Applicants must be small businesses.', 'https://grants.gov/p4-live/nofo', 'The applicant is a small business.'
+  from grant_eligibility_checks c;
+insert into grant_assessments (client_id, workspace_id, application_id, eligibility_check_id, match_points, match_possible, package_in_hand, package_total,
+                               research_confidence, components, inputs_hash, engine_version, computed_at)
+  select client_id, workspace_id, application_id, id, 10, 20, 1, 2, 'medium', '{}', repeat('a', 64), 'grants-assess-1', now() from grant_eligibility_checks;
+update grant_applications set latest_assessment_id = (select id from grant_assessments);
+insert into grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version, status, inputs_hash, built_at, opportunity_hash, profile_id,
+                                   profile_inputs_hash, eligibility_check_id, facts_used, recommendation, professional_review, approved_by, approved_at)
+  select a.client_id, a.workspace_id, a.id, a.opportunity_id, 1, 'approved', repeat('c', 64), now(), 'h-1', pg_temp.prof(),
+         repeat('b', 64), a.latest_check_id,
+         (select jsonb_agg(jsonb_build_object('id', f.id, 'state', 'confirmed')) from grant_facts f where f.workspace_id = a.workspace_id),
+         'proceed', 'waived', '11111111-1111-1111-1111-111111111111', now()
+  from grant_applications a;
+insert into grant_brief_claims (client_id, workspace_id, brief_id, section, position, claim_type, text, origin)
+  select client_id, workspace_id, id, 'strengths', 0, 'verified_fact', 'The applicant is a small business located in the United States.', 'code'
+  from grant_strategy_briefs;
+insert into grant_brief_claim_refs (client_id, workspace_id, brief_id, claim_id, kind, section_id, quote, char_start, char_end)
+  select c.client_id, c.workspace_id, c.brief_id, c.id, 'section', pg_temp.sec(1), 'Only small businesses located in the United States may apply.', 0,
+         char_length('Only small businesses located in the United States may apply.')
+  from grant_brief_claims c;
+insert into grant_awards (source_id, official_url, retrieved_from, data_origin, title, recipient_name, amount_obligated_cents, award_date)
+  values ('p4-live-award', 'https://www.usaspending.gov/award/p4-live-award', 'https://api.usaspending.gov', 'live', 'Rural broadband pilot', 'Prairie Co', 25000000, '2025-06-30');
+insert into grant_award_links (award_id, opportunity_id, match_level)
+  select id, pg_temp.g(), 'exact' from grant_awards where source_id = 'p4-live-award';
+insert into vault_documents (client_id, company_id, class, file_name, mime, size_bytes, status, source, storage_path)
+  select w.client_id, w.company_id, 'grant_evidence', 'live-plan-1.pdf', 'application/pdf', 10, 'stored', 'staff', w.client_id || '/' || gen_random_uuid()
+  from grant_workspaces w join companies k on k.id = w.company_id where k.name = 'X';
+insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind)
+  select d.client_id, d.company_id, w.id, d.id, 'business_plan' from vault_documents d join grant_workspaces w on w.company_id = d.company_id;
+
+create temp table fx as
+select a.id as app, a.workspace_id as ws, a.opportunity_id as grant_id, a.latest_check_id as chk, a.latest_assessment_id as assess,
+       (select id from agencies where name = 'agency-1') as agency,
+       pg_temp.prof() as profile,
+       (select f.id from grant_facts f where f.workspace_id = a.workspace_id) as fact,
+       (select f.id from grant_facts f where f.workspace_id <> a.workspace_id) as fact_b,
+       (select id from grant_eligibility_findings) as finding,
+       (select id from grant_requirements where origin = 'document_extract') as req,
+       (select id from grant_requirements where origin = 'staff') as req_b,
+       (select id from grant_profile_items where profile_id = pg_temp.prof()) as item,
+       (select id from grant_strategy_briefs) as brief,
+       (select id from grant_brief_claims) as claim,
+       (select id from grant_awards where source_id = 'p4-live-award') as award,
+       pg_temp.sec(1) as s1, pg_temp.sec(2) as s2, pg_temp.sec(3) as s3,
+       (select id from grant_documents) as doc
+from grant_applications a;
+
+-- A's research as a whole WriterInputV1 (only the fields the checks and the refs walk read are filled)
+create temp table pk as
+select jsonb_build_object(
+  'contractVersion', 'writer-packet/1', 'origin', 'phase3', 'dataOrigin', 'live', 'takenAt', '2026-11-22T00:00:00+00:00',
+  'opportunity', private.grant_writer_header(o),
+  'packet', jsonb_build_object(
+    'application', jsonb_build_object('id', x.app, 'workspaceId', x.ws, 'opportunityId', x.grant_id),
+    'versions', jsonb_build_object('opportunityHash', 'h-1', 'profileInputsHash', repeat('b', 64), 'briefInputsHash', repeat('c', 64), 'checkId', x.chk,
+                                   'engineVersion', 'grants-eligibility-1', 'assessVersion', 'grants-assess-1'),
+    'aiUse', jsonb_build_object('rule', 'not_stated', 'ruleId', null, 'citation', null, 'scope', 'strategy_outline_review_only', 'disclosureText', null),
+    'eligibility', jsonb_build_object('decision', 'eligible', 'findings', jsonb_build_array(jsonb_build_object(
+      'id', x.finding, 'requirementId', x.req, 'kind', 'other', 'outcome', 'met', 'text', 'The applicant is a small business.', 'factId', null,
+      'claim_type', 'verified_fact'))),
+    'requirements', jsonb_build_object(
+      'rules', jsonb_build_array(jsonb_build_object('id', x.req, 'kind', 'other', 'text', 'Applicants must be small businesses.', 'severity', 'hard',
+        'claim_type', 'official_requirement',
+        'citation', jsonb_build_object('sectionId', x.s3, 'quote', 'The project narrative may not exceed 10 pages.', 'title', 'Live NOFO'))),
+      'submission', jsonb_build_array(jsonb_build_object('id', x.item, 'part', 'submission_rule', 'claim_type', 'official_requirement',
+        'text', 'The project narrative is limited to 10 pages.',
+        'citation', jsonb_build_object('sectionId', x.s3, 'quote', 'The project narrative may not exceed 10 pages.', 'title', 'Live NOFO')))),
+    'rubric', jsonb_build_object('published', true, 'criteria', '[]'::jsonb),
+    'awards', jsonb_build_object('comparables', jsonb_build_array(jsonb_build_object('id', x.award, 'claim_type', 'verified_fact',
+      'title', 'Rural broadband pilot', 'recipientName', 'Prairie Co', 'amountObligatedCents', 25000000, 'awardDate', '2025-06-30'))),
+    'strategy', jsonb_build_object('briefId', x.brief, 'recommendation', 'proceed', 'sections', jsonb_build_object('strengths', jsonb_build_array(
+      jsonb_build_object('id', x.claim, 'claim_type', 'verified_fact', 'text', 'The applicant is a small business located in the United States.',
+        'citations', jsonb_build_array(jsonb_build_object('sectionId', x.s1, 'quote', 'Only small businesses located in the United States may apply.',
+                                                          'title', 'Live NOFO')))))),
+    'client', jsonb_build_object(
+      'facts', jsonb_build_array(jsonb_build_object('id', x.fact, 'claim_type', 'verified_fact', 'fieldKey', 'legal_name', 'value', 'Live Test LLC',
+        'claim', 'Legal name: Live Test LLC', 'quote', null)),
+      'documents', jsonb_build_array(jsonb_build_object('id', x.doc, 'kind', 'business_plan', 'docDate', null))),
+    'guidance', jsonb_build_object(
+      'examples', jsonb_build_array(jsonb_build_object('sectionId', x.s2, 'title', 'Live NOFO', 'heading', 'Sample',
+        'text', 'A sample narrative opens with the need it meets.')),
+      'sections', jsonb_build_array(jsonb_build_object('id', x.s1, 'title', 'Live NOFO', 'heading', 'Program rules',
+        'text', 'Only small businesses located in the United States may apply. Projects must serve rural communities.'))))) as j
+from fx x join grant_opportunities o on o.id = x.grant_id;
+grant select on fx, pk to authenticated;
+
+-- the research A froze, written as the database owner past the GR120 take (rolled back)
+insert into grant_writer_inputs (client_id, workspace_id, application_id, contract_version, origin, data_origin, versions, packet, packet_hash, ai_scope, ai_rule)
+  select a.client_id, a.workspace_id, a.id, 'writer-packet/1', 'phase3', 'live', pk.j #> '{packet,versions}', pk.j, repeat('e', 64),
+         'strategy_outline_review_only', 'not_stated'
+  from grant_applications a, pk;
+create function pg_temp.current() returns boolean language sql as $$
+  select private.grant_writer_input_current((select max(id) from public.grant_writer_inputs where origin = 'phase3'))
+$$;
+-- every row back as it was written, after a change: Phase 3's triggers mark the brief stale and clear the assessment shown on several of them
+create function pg_temp.restore() returns void language sql as $$
+  delete from public.grant_ai_use_rules where opportunity_id = pg_temp.g();
+  delete from public.grant_funder_profiles where opportunity_id = pg_temp.g() and version > 1;
+  update public.grant_opportunities set content_hash = 'h-1', data_origin = 'live'
+  where id = (select grant_id from fx) and (content_hash <> 'h-1' or data_origin <> 'live');
+  update public.grant_profile_reviews set inputs_hash = repeat('b', 64) where inputs_hash <> repeat('b', 64);
+  update public.grant_facts set claim = 'Legal name: Live Test LLC' where id = (select fact from fx) and claim <> 'Legal name: Live Test LLC';
+  update public.grant_assessments set engine_version = 'grants-assess-1' where engine_version <> 'grants-assess-1';
+  update public.grant_applications set eligibility_decision = 'eligible', latest_check_id = (select chk from fx) where id = (select app from fx);
+  update public.grant_applications set latest_assessment_id = (select assess from fx) where id = (select app from fx);
+  update public.grant_strategy_briefs set status = 'approved', stale_reason = null, inputs_hash = repeat('c', 64);
+$$;
+-- the input check's answer: ok, or the code, hint and detail it refused with
+create function pg_temp.check(p jsonb) returns text language plpgsql as $$
+declare
+  v_state text;
+  v_hint text;
+  v_detail text;
+begin
+  perform private.grant_writer_input_check((select app from fx), p);
+  return 'ok';
+exception when others then
+  get stacked diagnostics v_state = returned_sqlstate, v_hint = pg_exception_hint, v_detail = pg_exception_detail;
+  return concat_ws(' ', v_state, nullif(v_hint, ''), nullif(v_detail, ''));
+end $$;
+-- the packet with p_path set to p_value
+create function pg_temp.forged(p_path text[], p_value jsonb) returns jsonb language sql as $$ select jsonb_set(j, p_path, p_value) from pk $$;
+
+-- ---------------------------------------------------------------- no API role calls them yet (26b wires them)
+
+select is(array(select r || ' ' || f from unnest(array['anon', 'authenticated', 'service_role']) r,
+                  unnest(array['private.grant_writer_header(public.grant_opportunities)', 'private.grant_writer_research_current(bigint, jsonb)',
+                               'private.grant_writer_input_current(bigint)', 'private.grant_writer_input_check(bigint, jsonb)']) f
+                where has_function_privilege(r, f, 'execute')), '{}'::text[], 'no API role executes the four functions');
+
+-- ---------------------------------------------------------------- currency of a stored input (contract §8.2, WB-I4)
+
+select is(pg_temp.current(), true, 'a phase3 input on rows that have not changed is current');
+update grant_opportunities set content_hash = 'h-2' where id = pg_temp.g();
+update grant_strategy_briefs set status = 'approved', stale_reason = null; -- Phase 3's trigger marked it stale: the hash alone flips it
+select is(pg_temp.current(), false, 'a new content_hash on the grant');
+select pg_temp.restore();
+update grant_profile_reviews set inputs_hash = repeat('d', 64);
+select is(pg_temp.current(), false, 'a new hash on the agency''s review of the research');
+select pg_temp.restore();
+insert into grant_funder_profiles (opportunity_id, version, status, inputs_hash, source_version_ids, data_origin)
+  select opportunity_id, 2, 'ready', repeat('f', 64), source_version_ids, 'live' from grant_funder_profiles where id = pg_temp.prof();
+insert into grant_profile_reviews (owner_agency_id, profile_id, inputs_hash, licence_checked, reviewed_at, approved_at)
+  select (select agency from fx), id, inputs_hash, true, now(), now() from grant_funder_profiles where opportunity_id = pg_temp.g() and version = 2;
+select is(pg_temp.current(), false, 'a new research version, approved');
+select pg_temp.restore();
+insert into grant_eligibility_checks (client_id, workspace_id, application_id, opportunity_id, decision, opportunity_status, opportunity_hash, engine_version,
+                                      trigger, checked_at)
+  select client_id, workspace_id, application_id, opportunity_id, 'eligible', 'open', 'h-1', 'grants-eligibility-1', 'manual', now() from grant_eligibility_checks;
+update grant_applications set latest_check_id = (select max(id) from grant_eligibility_checks);
+update grant_applications set latest_assessment_id = (select assess from fx); -- the trigger cleared it: the check alone flips it
+select is(pg_temp.current(), false, 'a new eligibility check');
+select pg_temp.restore();
+update grant_applications set eligibility_decision = 'needs_verification';
+update grant_strategy_briefs set status = 'approved', stale_reason = null;
+select is(pg_temp.current(), false, 'the decision is no longer Eligible');
+select pg_temp.restore();
+update grant_strategy_briefs set status = 'stale', stale_reason = 'A fact was edited.';
+select is(pg_temp.current(), false, 'the brief is no longer approved');
+select pg_temp.restore();
+update grant_strategy_briefs set inputs_hash = repeat('9', 64);
+select is(pg_temp.current(), false, 'a new brief hash');
+select pg_temp.restore();
+update grant_assessments set engine_version = 'grants-assess-2';
+select is(pg_temp.current(), false, 'the assessment shown has another engine version');
+select pg_temp.restore();
+-- WB-I4: the funder's AI rule now, and its disclosure wording
+insert into grant_ai_use_rules (opportunity_id, owner_agency_id, rule, item_id, section_id, quote, source_url, disclosure_text, recorded_by, approved_by, approved_at)
+  select s.opportunity_id, x.agency, 'disclosure_required', i.id, s1.id, 'Only small businesses located in the United States may apply.', i.source_url,
+         'This application was drafted with help from software.', '11111111-1111-1111-1111-111111111111', '11111111-1111-1111-1111-111111111111', now()
+  from fx x join grant_applications s on s.id = x.app join grant_knowledge_items i on i.id = pg_temp.k() join grant_knowledge_sections s1 on s1.id = x.s1;
+select is(pg_temp.current(), false, 'an AI rule recorded since: the rule is not the one the input froze');
+update grant_writer_inputs set superseded_at = now() where origin = 'phase3'; -- one current input per application
+insert into grant_writer_inputs (client_id, workspace_id, application_id, contract_version, origin, data_origin, versions, packet, packet_hash, ai_scope, ai_rule)
+  select client_id, workspace_id, application_id, contract_version, origin, data_origin, versions,
+         jsonb_set(packet, '{packet,aiUse}', jsonb_build_object('rule', 'disclosure_required', 'ruleId', (select id from grant_ai_use_rules), 'citation', null,
+                   'scope', 'full_drafting', 'disclosureText', 'This application was drafted with help from software.')),
+         packet_hash, 'full_drafting', 'disclosure_required'
+  from grant_writer_inputs where origin = 'phase3';
+select is(pg_temp.current(), true, 'an input that froze that rule and its wording is current');
+update grant_ai_use_rules set disclosure_text = 'Disclose any use of software to draft text.';
+select is(pg_temp.current(), false, 'the rule''s disclosure wording changed');
+-- the first input again, the rule gone
+select pg_temp.restore();
+delete from grant_writer_inputs where id = (select max(id) from grant_writer_inputs);
+update grant_writer_inputs set superseded_at = null;
+-- a fact edit: no versions column records it; Phase 3's trigger marks the brief that used it stale
+update grant_facts set claim = 'Legal name: Live Test Holdings LLC' where id = (select fact from fx);
+select is(pg_temp.current(), false, 'a fact the brief used was edited: the brief went stale');
+update grant_strategy_briefs set status = 'approved', stale_reason = null;
+update grant_applications set latest_assessment_id = (select assess from fx);
+select is(pg_temp.current(), true, 'a fact edit reaches currency only through the brief (the input check hashes the fact itself)');
+select pg_temp.restore();
+select is(pg_temp.current(), true, 'every row as it was written: current again');
+update grant_writer_inputs set superseded_at = now();
+select is(pg_temp.current(), false, 'a superseded input is not current');
+update grant_writer_inputs set superseded_at = null;
+select is(private.grant_writer_input_current(-1), false, 'an input that does not exist is not current');
+select set_config('app.grants_seed', 'on', true);
+insert into grant_opportunities (source_key, source_id, data_origin, title, official_url, source_status, content_hash)
+  values ('grants_gov', 'p4-live-fixture', 'fixture', 'TEST DATA: A grant', 'https://example.org/test-data/26', 'posted', 'h-f');
+insert into grant_applications (client_id, workspace_id, opportunity_id, stage)
+  select x.client_id, x.workspace_id, o.id, 'strategy_approval' from grant_applications x, grant_opportunities o where o.source_id = 'p4-live-fixture';
+insert into grant_writer_inputs (client_id, workspace_id, application_id, contract_version, origin, data_origin, versions, packet, packet_hash, ai_scope, ai_rule)
+  select a.client_id, a.workspace_id, a.id, 'writer-packet/1', 'fixture', 'fixture', '{"checkId": -1}', '{"packet": {"versions": {"checkId": -1}}}', repeat('e', 64),
+         'strategy_outline_review_only', 'not_stated'
+  from grant_applications a join grant_opportunities o on o.id = a.opportunity_id where o.source_id = 'p4-live-fixture';
+select set_config('app.grants_seed', 'off', true);
+select is(private.grant_writer_input_current((select id from grant_writer_inputs where origin = 'fixture')), true,
+  'a fixture input is current while nothing supersedes it (as inputCurrent), its hand-written versions never compared');
+
+-- ---------------------------------------------------------------- the take's checks (S-M1)
+
+select is(pg_temp.check(j), 'ok', 'the research as the rows give it passes, every ref of every kind') from pk;
+select is(pg_temp.check(pg_temp.forged('{packet,client,facts,0,claim}', '"Legal name: Invented Holdings LLC"')), 'GR100 refs fact:' || fact,
+  'a packet with one fact changed is refused (S-M1)') from fx;
+-- a ref's text changed, for every kind that carries text
+select is(pg_temp.check(pg_temp.forged(v.path, v.val)), 'GR100 refs ' || v.kind || ':' || v.id, v.what)
+from fx x cross join lateral (values
+  ('{packet,eligibility,findings,0,text}'::text[], '"The applicant is a large business."'::jsonb, 'finding', x.finding, 'a finding''s text changed'),
+  ('{packet,requirements,rules,0,text}', '"Applicants of any size may apply."', 'requirement', x.req, 'a requirement''s text changed'),
+  ('{packet,requirements,submission,0,text}', '"The project narrative is limited to 30 pages."', 'item', x.item, 'a statement''s text changed'),
+  ('{packet,strategy,sections,strengths,0,text}', '"The applicant has won this grant before."', 'claim', x.claim, 'a claim''s text changed'),
+  ('{packet,awards,comparables,0,amountObligatedCents}', '99000000', 'award', x.award, 'an award''s amount changed'),
+  ('{packet,guidance,sections,0,text}', '"Any business may apply."', 'section', x.s1, 'a guidance section''s text changed'),
+  ('{packet,guidance,examples,0,text}', '"A sample that wins every time."', 'section', x.s2, 'an example''s text changed')) v (path, val, kind, id, what);
+-- a ref whose row does not exist, for every kind
+select is(pg_temp.check(pg_temp.forged(v.path, '-424242')), 'GR100 refs ' || v.kind || ':-424242', v.what)
+from (values ('{packet,client,facts,0,id}'::text[], 'fact', 'a fact that does not exist'),
+             ('{packet,eligibility,findings,0,id}', 'finding', 'a finding that does not exist'),
+             ('{packet,requirements,rules,0,id}', 'requirement', 'a requirement that does not exist'),
+             ('{packet,requirements,submission,0,id}', 'item', 'a statement that does not exist'),
+             ('{packet,strategy,sections,strengths,0,id}', 'claim', 'a claim that does not exist'),
+             ('{packet,awards,comparables,0,id}', 'award', 'an award that does not exist'),
+             ('{packet,guidance,sections,0,id}', 'section', 'a section that does not exist'),
+             ('{packet,client,documents,0,id}', 'document', 'a document that does not exist')) v (path, kind, what);
+-- a row that exists and holds the same text, but not for this agency or workspace
+select is(pg_temp.check(pg_temp.forged('{packet,client,facts,0}', jsonb_build_object('id', fact_b, 'claim', 'Legal name: Other Agency LLC', 'quote', null))),
+  'GR100 refs fact:' || fact_b, 'a fact of another agency''s workspace') from fx;
+select is(pg_temp.check(pg_temp.forged('{packet,requirements,rules,0}', jsonb_build_object('id', req_b, 'text', 'Applicants must serve Ohio.', 'citation', null))),
+  'GR100 refs requirement:' || req_b, 'another agency''s own rule on the same grant') from fx;
+-- not this application's live research now
+select is(pg_temp.check(pg_temp.forged('{packet,versions,checkId}', '-1')), 'GR100 versions', 'versions that are not the rows''');
+select is(pg_temp.check(pg_temp.forged('{packet,application,id}', '-1')), 'GR100 versions', 'another application''s packet');
+select is(pg_temp.check(pg_temp.forged('{opportunity,awardCeilingCents}', '900000000')), 'GR100 versions', 'a grant header that is not the grant''s');
+update grant_opportunities set data_origin = 'simulated' where id = pg_temp.g();
+select is(pg_temp.check(j), 'GR100 data_origin', 'a grant that is not live') from pk;
+select pg_temp.restore();
+
+-- the take still refuses every call with GR120 (Task 26b lifts it), this live input included
+set local role authenticated;
+select set_config('request.jwt.claims', jsonb_build_object('sub', '44444444-4444-4444-4444-444444444444', 'session_id', '44444444-4444-4444-4444-444444444444',
+                                                           'aal', 'aal2')::text, true);
+select throws_ok($$select grant_writer_input_take(app, j) from fx, pk$$, 'GR120', null, 'the take raises GR120 for a live phase3 input from staff on the workspace');
+reset role;
+
+select * from finish();
+rollback;
