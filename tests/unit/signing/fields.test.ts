@@ -74,22 +74,21 @@ test("ES-2a fix round 1 (item 6): a box that prints text must hold one line at 6
   );
 });
 
-test("ES-2a fix round 1b: a box that prints text holds one character at 6 pt: 8 points wide, 12 for a signature or initials (the script face)", () => {
-  for (const kind of ["name", "date_signed", "text", "number", "dropdown", "radio"] as const) {
-    expect(minTextWidth(kind), kind).toBe(8);
-    expect(tooNarrowToPrint(kind, 7.9), kind).toBe(true);
-    expect(tooNarrowToPrint(kind, 8), kind).toBe(false);
-  }
-  for (const kind of ["signature", "initials"] as const) {
-    expect(minTextWidth(kind), kind).toBe(12);
-    expect(tooNarrowToPrint(kind, 11.9), kind).toBe(true);
-    expect(tooNarrowToPrint(kind, 12), kind).toBe(false);
+// ES-2a fix round 1b, raised in fix round 2 (I2): one character at 6 pt (8 points; a typed signature 12, the script face), a name 72 points,
+// initials 30, a date-signed box the longest date ("September 30, 2026", 56.4 points at 6 pt) and its padding: 61
+test("fix round 2: the send floors: one character (8, a signature 12), a name 72, initials 30, the longest date 61", () => {
+  for (const [kind, floor] of [["text", 8], ["number", 8], ["dropdown", 8], ["radio", 8], ["signature", 12], ["name", 72], ["initials", 30], ["date_signed", 61]] as const) {
+    expect(minTextWidth(kind), kind).toBe(floor);
+    expect(tooNarrowToPrint(kind, floor - 0.1), kind).toBe(true);
+    expect(tooNarrowToPrint(kind, floor), kind).toBe(false);
   }
   expect(tooNarrowToPrint("checkbox", 2)).toBe(false);
   expect(tooNarrowWords({ kind: "text", page: 2, label: "Company" })).toBe(
     '"Company, page 2" is too narrow to print one character. Make it at least 8 points wide (about 3 mm).',
   );
-  expect(tooNarrowWords({ kind: "initials", page: 1 })).toBe('"Initials, page 1" is too narrow to print one character. Make it at least 12 points wide (about 4 mm).');
+  expect(tooNarrowWords({ kind: "name", page: 1 })).toBe('"Name, page 1" is too narrow to print a name. Make it at least 72 points wide (about 25 mm).');
+  expect(tooNarrowWords({ kind: "initials", page: 1 })).toBe('"Initials, page 1" is too narrow to print initials. Make it at least 30 points wide (about 11 mm).');
+  expect(tooNarrowWords({ kind: "date_signed", page: 3 })).toBe('"Date signed, page 3" is too narrow to print the date. Make it at least 61 points wide (about 22 mm).');
 });
 
 test("missingRequired lists empty required text and checkbox fields only", () => {

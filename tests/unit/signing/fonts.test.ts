@@ -1,6 +1,6 @@
 import { PDFDict, PDFDocument, PDFName } from "@pdfme/pdf-lib";
 import { expect, test } from "vitest";
-import { MIN_TEXT_BOX, minTextWidth } from "@/lib/signing/fields";
+import { dateSignedText, MIN_TEXT_BOX, minTextWidth } from "@/lib/signing/fields";
 import { measureFaces, unprintable } from "@/lib/signing/fonts";
 import { certificateLines, facePen, fitValue, fits, MIN_FIT_SIZE, type StampInput, stampSigned, textToPdf } from "@/lib/signing/pdf";
 
@@ -124,6 +124,17 @@ test("item 6: a box made before boxes had to be 8 points tall still prints one l
   expect(fitValue(pen, "text", "Al", 60, 4)).toEqual({ size: 3, lines: ["Al"] });
   expect(fitValue(pen, "text", "Al", 60, 8)!.size).toBe(MIN_FIT_SIZE);
   expect(fitValue(pen, "name", "Wolfeschlegelsteinhausenbergerdorff", 60, 7)).toBeNull(); // still too wide
+});
+
+test("fix round 2 (I2): the longest date fits a date box at its floor at 6 pt; a name too long for its box prints smaller (down to 4 pt), then cut", async () => {
+  const dates = Array.from({ length: 366 }, (_, day) => dateSignedText(new Date(Date.UTC(2026, 0, 1 + day, 12)), "UTC"));
+  const faces = await measureFaces(dates.join("") + "Robin Race");
+  const page = { across: 612, down: 792 };
+  for (const value of dates) expect(fits(faces, page, { kind: "date_signed", w: minTextWidth("date_signed") / page.across, h: MIN_TEXT_BOX / page.down, value }), value).toBe(true);
+  const pen = facePen(faces.regular);
+  expect(fitValue(pen, "name", "Robin Race", 20, 20)).toBeNull(); // not at 6 pt
+  const smaller = fitValue(pen, "name", "Robin Race", 30, 20, 4)!; // but at 4 pt or more, which a name box prints at
+  expect([smaller.size >= 4 && smaller.size < MIN_FIT_SIZE, smaller.lines]).toEqual([true, ["Robin Race"]]);
 });
 
 test("fix 1b: one character prints at 6 pt in a box at the width floor (8 points; 12 in the script face); a box made narrower never refuses", async () => {

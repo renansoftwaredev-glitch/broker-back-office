@@ -794,3 +794,10 @@ test("fix 2: two Sign and send presses on one link at once: one signs, never a d
     expect((await contracts(f.deal)).map((d) => d.status)).toEqual(["stored", "stored"]); // the original and the signed copy, no orphan
   }
 });
+
+test("fix 2 (N5): the portal refuses a name with a hidden format character, before anything is written", async () => {
+  const f = await file("Hid");
+  const refused = await sign(f, { name: "Hid\u200bReyes" });
+  expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([400, "NAME_HIDDEN"]);
+  expect([await requestsOf(f.deal), await contracts(f.deal), await granted(f.contact)]).toEqual([[], [], []]);
+});

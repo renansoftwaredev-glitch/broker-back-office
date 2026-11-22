@@ -204,7 +204,8 @@ test("post limits: the 31st post in a minute on one link is slowed (429 to a scr
   expect(await answer(await view(other))).toEqual({ status: 200, body: { done: "viewed" } });
 });
 
-test("fit: a value or a name too long for its box at 6 pt refuses the signing (FIT, FIT_NAME) and records nothing; /fit names it", async () => {
+// fix round 2 (I2): a name never refuses: it prints smaller, then cut, and the certificate holds it whole; a typed value still does (FIT)
+test("fit: a value too long for its box at 6 pt refuses the signing (FIT) and records nothing; /fit names it; a long name signs", async () => {
   const s = await send("Fit", "Robin", "Fit", [
     { signer_position: 1, kind: "signature", page: 1, x: 0.1, y: 0.8, w: 0.1, h: 0.015, required: true },
     { signer_position: 1, kind: "text", page: 1, x: 0.1, y: 0.7, w: 0.1, h: 0.015, required: true, label: "Company" },
@@ -215,12 +216,11 @@ test("fit: a value or a name too long for its box at 6 pt refuses the signing (F
   const longName = "Robin Signerwithaverylongname Andanotherlongfamilyname Thirdname";
   const fit = (name: string, value: string) => fitRoute(post(`/s/${s.token}/fit`, { name, method: "typed", [`field-${textId}`]: value }), ctx(s.token)).then(answer);
 
-  expect(await fit("Al", long)).toEqual({ status: 200, body: { long: [textId], name: false } });
-  expect(await fit(longName, "Acme")).toEqual({ status: 200, body: { long: [], name: true } });
-  expect(await fit("Al", "Acme")).toEqual({ status: 200, body: { long: [], name: false } });
+  expect(await fit("Al", long)).toEqual({ status: 200, body: { long: [textId] } });
+  expect(await fit(longName, "Acme")).toEqual({ status: 200, body: { long: [] } });
+  expect(await fit("Al", "Acme")).toEqual({ status: 200, body: { long: [] } });
 
   expect(await sign(s, "Al", { [`field-${textId}`]: long })).toEqual({ status: 400, body: { error: "FIT" } });
-  expect(await sign(s, longName, { [`field-${textId}`]: "Acme" })).toEqual({ status: 400, body: { error: "FIT_NAME" } });
   // nothing was recorded: no fields_filled or signed event, the field empty, the signer not signed
   const kinds = ok(await admin.from("signing_events").select("kind").eq("signer_id", s.signerId), "read the events").map((e) => e.kind);
   expect(kinds).not.toContain("fields_filled");
@@ -229,8 +229,9 @@ test("fit: a value or a name too long for its box at 6 pt refuses the signing (F
   expect(ok(await admin.from("signing_signers").select("status").eq("id", s.signerId).single(), "read the signer").status).toBe("consented");
   expect((await requestOf(s)).status).not.toBe("signed");
 
-  // what fits signs
-  expect(await sign(s, "Al", { [`field-${textId}`]: "Acme" })).toEqual({ status: 200, body: { done: "signed" } });
+  // a name longer than its box signs: smaller, then cut in the box; whole in the certificate
+  expect(await sign(s, longName, { [`field-${textId}`]: "Acme" })).toEqual({ status: 200, body: { done: "signed" } });
+  expect(words(await pdfText(await copyOf(s)))).toContain(longName);
 });
 
 test("certificate: the audit trail's fingerprint is the chain head the signature continues, with the how-to-check paragraph", async () => {
@@ -306,7 +307,7 @@ test("fix 1b: a send with a box too narrow for one character is refused with pla
   );
   const initials = { signer_position: 1, kind: "initials", page: 1, x: 0.5, y: 0.7, w: 0.015, h: 0.03, required: true };
   await expect(send("Too narrow initials", "Robin", "Narrow", [BOXES[0], initials])).rejects.toThrow(
-    '"Initials, page 1" is too narrow to print one character. Make it at least 12 points wide (about 4 mm).',
+    '"Initials, page 1" is too narrow to print initials. Make it at least 30 points wide (about 11 mm).', // fix round 2 (I2): raised from 12
   );
 });
 
@@ -364,4 +365,50 @@ test("item 4 (M4): a copy signed before the seal shipped matches with plain word
   expect(html).toContain("unchanged since it was signed");
   expect(html).not.toContain("sealed");
   superuserQuery(`update public.signing_requests set sealed = true where id = ${Number(first.requestId)} returning id`);
+});
+
+// ---------------------------------------------------------------- ES-2a fix round 2 (EN996)
+
+// I2 (re-review): a box already out between the old floor and a name's width: "Robin Race" (31.2 points at 6 pt) in a 20-point name box,
+// "MAS" (17.9 points in the script face) in a 15-point initials box; both sign, printed smaller, then cut, and whole in the certificate
+test("fix 2 (I2): names and initials never leave a request stuck: Robin Race in a 20-point name box, MAS in a 15-point initials box", async () => {
+  for (const [kind, name, w] of [["name", "Robin Race", 20], ["initials", "Maria Ana Silva", 15]] as const) {
+    const s = await send(`Name box ${kind}`, "Robin", "Race", [BOXES[0], { signer_position: 1, kind, page: 1, x: 0.5, y: 0.6, w: 0.2, h: 0.03, required: true }]);
+    const ids = await fieldIds(s);
+    superuserQuery(`update public.signing_fields set w = ${w / 612} where id = ${Number(ids[kind])} returning id`); // as sent before the floors
+    await consent(s);
+    expect(await sign(s, name)).toEqual({ status: 200, body: { done: "signed" } });
+    expect(words(await pdfText(await copyOf(s)))).toContain(name);
+  }
+});
+
+test("fix 2 (I2): a send with a name box under 72 points, initials under 30 or a date box under 61 is refused with plain words", async () => {
+  const box = (kind: string, w: number) => [BOXES[0], { signer_position: 1, kind, page: 1, x: 0.5, y: 0.6, w: w / 612, h: 0.03, required: true }];
+  for (const [kind, w, said] of [
+    ["name", 70, '"Name, page 1" is too narrow to print a name. Make it at least 72 points wide (about 25 mm).'],
+    ["initials", 28, '"Initials, page 1" is too narrow to print initials. Make it at least 30 points wide (about 11 mm).'],
+    ["date_signed", 58, '"Date signed, page 1" is too narrow to print the date. Make it at least 61 points wide (about 22 mm).'],
+  ] as const) {
+    await expect(send(`Floor ${kind}`, "Robin", "Floor", box(kind, w))).rejects.toThrow(said);
+  }
+});
+
+// Options (re-review): a dropdown or radio option the copy cannot print is refused when the request is sent, as one too long is
+test("fix 2: a dropdown option the copy cannot print is refused at send with plain words", async () => {
+  const options = { signer_position: 1, kind: "dropdown", page: 1, x: 0.5, y: 0.6, w: 0.3, h: 0.03, required: true, label: "Plan", options: ["Gold", "Gold 😀"] };
+  await expect(send("Option glyph", "Robin", "Glyph", [BOXES[0], options])).rejects.toThrow(
+    'An option of "Plan, page 1" has a character the document cannot print, such as an emoji or Hebrew or Arabic letters. Change the option.',
+  );
+});
+
+// N5 (security re-review): a name with a hidden format character (a direction mark, a zero-width space) is refused, as the hand-off does
+test("fix 2 (N5): a name with a hidden format character is refused with plain words, and nothing is recorded", async () => {
+  const s = await send("Hidden", "Robin", "Hidden");
+  await consent(s);
+  const before = (await signerEvents(s)).map((e) => e.kind);
+  for (const name of ["Robin\u200bHidden", "Robin \u202eneddiH", "Robin\u2066 Hidden", "Robin\u00ad Hidden"]) {
+    expect(await sign(s, name)).toEqual({ status: 400, body: { error: "NAME_HIDDEN" } });
+  }
+  expect((await signerEvents(s)).map((e) => e.kind)).toEqual(before);
+  expect(await sign(s, "Robin Hidden")).toEqual({ status: 200, body: { done: "signed" } });
 });

@@ -30,7 +30,7 @@ import { GET as templatePdf } from "@/app/(app)/clients/[clientId]/documents/tem
 import { POST as consentRoute } from "@/app/(public)/s/[token]/consent/route";
 import { POST as signRoute } from "@/app/(public)/s/[token]/sign/route";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
-import { saveSigningTemplate, sendFromTemplate } from "@/lib/actions/signing";
+import { saveSigningTemplate, sendFromTemplate, startBulkSend } from "@/lib/actions/signing";
 import { EXECUTORS } from "@/lib/automation/executors";
 import { beginVaultUpload, finishVaultUpload } from "@/lib/actions/vault";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -309,4 +309,32 @@ test("the template PDF opens only through vault_open with MFA in this sign-in", 
   const later = await pdfGet(templateId);
   expect(later.status).toBe(200);
   expect((await opens()).at(-1)).toEqual({ action: "download", reason: "review", refusal: null });
+});
+
+// ---------------------------------------------------------------- ES-2a fix round 2 (EN996)
+
+// N3 (security re-review): a template saved before the floors (its name box 30 points wide) is refused at every send from it, with the words
+// of the box and the template to open and save again; the workflow step records that as its failure reason (TEMPLATE_RESAVE)
+test("fix 2 (N3): a template below the floors is refused at its send, its bulk send and its workflow step, naming the template to save again", async () => {
+  const templateId = await saveTemplate("Old boxes", [{ position: 1, role: "Client", signer: "contact" }], [field(1, "signature", 1, 0.8), field(1, "name", 1, 0.6)]);
+  superuserExec(`update public.signing_fields set w = 0.05 where template_id = ${templateId} and kind = 'name'`); // as saved before the floors
+  const said = '"Name, page 1" is too narrow to print a name. Make it at least 72 points wide (about 25 mm). Open the template "Old boxes" and save it again.';
+  session.client = owner.client;
+  expect(await sendFromTemplate({ client_id: clientId, template_id: templateId, contact_id: contactId, opportunity_id: null })).toEqual({ ok: false, error: said });
+  expect(await startBulkSend({ client_id: clientId, template_id: templateId, selection: { ids: [contactId] }, send_window: null })).toEqual({ ok: false, error: said });
+  const { workflowId } = await onlyWorkflow(templateId);
+  const dealId = await newDeal("Old boxes plan");
+  for (let i = 0; i < 3; i += 1) await tick({ log: quiet });
+  expect(await runSteps(workflowId)).toEqual([expect.objectContaining({ node_id: "n_sign0001", status: "failed", error_code: "TEMPLATE_RESAVE" })]);
+  expect(ok(await admin.from("signing_requests").select("id").eq("opportunity_id", dealId), "read the requests")).toEqual([]);
+});
+
+test("fix 2: a template whose dropdown option the copy cannot print is refused at save with plain words", async () => {
+  session.client = owner.client;
+  const saved = await saveSigningTemplate({
+    client_id: clientId, template_id: null, name: "Glyph option", title: "Glyph option agreement", document_id: contract,
+    roles: [{ position: 1, role: "Client", signer: "contact" }] as never, expires_in_days: 30, remind_every_days: 3, not_excluded: true,
+    fields: [field(1, "signature", 1, 0.8), field(1, "dropdown", 1, 0.5, { label: "Plan", options: ["Gold", "שלום"] })] as never,
+  });
+  expect(saved).toEqual({ ok: false, error: 'An option of "Plan, page 1" has a character the document cannot print, such as an emoji or Hebrew or Arabic letters. Change the option.' });
 });
