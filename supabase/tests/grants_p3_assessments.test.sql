@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(27);
+select plan(28);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -153,6 +153,9 @@ select throws_ok($$select grant_assessment_save(pg_temp.app('K2'), pg_temp.p(pg_
   'a check of another application is refused');
 select throws_ok($$select grant_assessment_save(pg_temp.app('K2'), pg_temp.p(pg_temp.check_of('opportunity_change'), '{"note": "x"}'))$$, '22023', null,
   'an unknown field is refused');
+-- Task 42a (Gate 3C M-8): test data gets no band, in the table itself (assess() already writes none)
+select throws_ok($$select grant_assessment_save(pg_temp.app('K2'), pg_temp.p(pg_temp.check_of('opportunity_change'), '{"research_confidence": "test_data"}'))$$,
+  '23514', null, 'a band on test data is refused');
 select lives_ok($$select grant_assessment_save(pg_temp.app('K2'), pg_temp.p(pg_temp.check_of('opportunity_change')))$$, 'W2''s application is assessed');
 reset role;
 select throws_ok($$insert into grant_assessments (client_id, workspace_id, application_id, eligibility_check_id, package_in_hand, package_total,

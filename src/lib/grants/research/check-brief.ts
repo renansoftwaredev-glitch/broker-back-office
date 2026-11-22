@@ -7,7 +7,7 @@ import { STATES } from "@/lib/funding/rules";
 import type { Assessment } from "@/lib/grants/assess";
 import { PATTERN_MIN_AWARDS } from "@/lib/grants/awards/patterns";
 import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
-import { holdsId, MONTH } from "@/lib/grants/extract/quote-check";
+import { datesIn, holdsId, MONTH } from "@/lib/grants/extract/quote-check";
 import { FACT_CATALOGUE } from "@/lib/grants/facts";
 import {
   bannedWords, hasNumberOrNumberWord, numbersOf, numberWordsOf, PREFERENCE_WORDS, REF_KINDS, type BriefSectionKey, type ClaimType, type RefKind,
@@ -63,10 +63,15 @@ const MONTHS = new RegExp(`\\b(?:${MONTH})\\b`, "gi");
 /** The months a text names, by their first three letters. In a claim only a capitalised one is a month, so "may" is not May. */
 const monthsOf = (text: string, claim: boolean) =>
   [...text.matchAll(MONTHS)].map((m) => m[0]).filter((m) => !claim || m[0] !== m[0]!.toLowerCase()).map((m) => m.slice(0, 3).toLowerCase());
-/** Every number the claim writes is written by one of the texts; with dates (spec §6.4 rows 1 and 2), every month it names too (fix round 1, I-2). */
-const numbersIn = (text: string, texts: readonly string[], dates = false) => {
-  const held = new Set(texts.flatMap((t) => [...said(cleanQuote(t)), ...(dates ? monthsOf(t, false) : [])]));
-  return [...said(text), ...(dates ? monthsOf(text, true) : [])].every((n) => held.has(n));
+/**
+ * Every number and month the claim writes is written by one of the sources (fix round 1, I-2), and each whole date it writes (datesIn: ISO,
+ * US and month-name forms) is a date of ONE source, never pieced from several (Task 42a, Gate 3C I-5; spec §6.1 S8). A source is the texts of
+ * one cited record, as grant_claim_valid reads a cited row. Every label reads dates (gap 5).
+ */
+const numbersIn = (text: string, sources: readonly (readonly string[])[]) => {
+  const held = new Set(sources.flat().flatMap((t) => [...said(cleanQuote(t)), ...monthsOf(t, false)]));
+  const dated = sources.map((s) => new Set(s.flatMap((t) => [...datesIn(t)])));
+  return [...said(text), ...monthsOf(text, true)].every((n) => held.has(n)) && [...datesIn(text)].every((d) => dated.some((s) => s.has(d)));
 };
 
 // shortcut: a capitalised word stands for a proper name (fix round 1, I-2). A name the records write another way ("DOE" for "Department of
@@ -134,7 +139,7 @@ function fault(c: ProposedClaim, ctx: BriefContext, claims: ReadonlyMap<string, 
   const official = (r: Cited) => r.kind === "requirement" || r.quoted || r.claim_type === "official_requirement";
   // a preference put in the funder's mouth stands only with an official requirement cited
   if (PREFERENCE.test(c.text) && !cited.some(official)) return "preference_words";
-  const fromCited = () => (numbersIn(c.text, cited.flatMap((r) => r.texts)) ? null : "numbers_not_in_sources");
+  const fromCited = () => (numbersIn(c.text, cited.map((r) => r.texts)) ? null : "numbers_not_in_sources");
 
   switch (c.claim_type) {
     case "verified_fact": {
@@ -143,16 +148,15 @@ function fault(c: ProposedClaim, ctx: BriefContext, claims: ReadonlyMap<string, 
       if (records.length === 0) return "no_fact_finding_or_award";
       // a finding of the current check whose outcome is known (carry 3)
       if (records.some((r) => r.outcome === "unknown")) return "finding_unknown";
-      const texts = records.flatMap((r) => r.texts);
-      if (!numbersIn(c.text, texts, true)) return "numbers_not_in_sources";
-      const words = new Set(texts.flatMap((t) => t.toLowerCase().match(WORDS) ?? []));
+      if (!numbersIn(c.text, records.map((r) => r.texts))) return "numbers_not_in_sources";
+      const words = new Set(records.flatMap((r) => r.texts).flatMap((t) => t.toLowerCase().match(WORDS) ?? []));
       return namesOf(c.text).every((n) => words.has(n)) ? null : "names_not_in_sources";
     }
     case "official_requirement": {
-      // an approved rule, an official statement, or a section quote; one of them writes every number and month of the claim
+      // an approved rule, an official statement, or a section quote; one of them writes every number, month and date of the claim
       const sources = cited.filter((r) => r.kind === "requirement" || r.quoted || (r.kind === "profile_item" && r.claim_type === "official_requirement"));
       if (sources.length === 0) return "no_official_source";
-      return sources.some((s) => numbersIn(c.text, s.texts, true)) ? null : "numbers_not_in_sources";
+      return sources.some((s) => numbersIn(c.text, [s.texts])) ? null : "numbers_not_in_sources";
     }
     case "historical_pattern": {
       if (c.origin !== "code") return "pattern_not_by_code";

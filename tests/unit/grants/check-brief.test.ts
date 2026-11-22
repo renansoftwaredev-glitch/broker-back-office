@@ -34,6 +34,8 @@ const RECORDS: Row[] = [
   fact(7, "employees", "Employees: 12", { supersedes_id: 6 }),
   fact(8, "project_start", "Project start: March 1, 2027"),
   fact(9, "project_end", "Project end: Dec. 31, 2027"),
+  fact(13, "founded_on", "Founded on: June 15, 2009"), // Task 42a (I-5): a date, and another fact holding its changed day
+  fact(14, "affiliate_employees", "Affiliate employees: 21"),
 ];
 const { usable } = usableFacts(RECORDS, TODAY);
 
@@ -45,9 +47,13 @@ const ctx = (): BriefContext => ({
     [10, { text: "The customer is located in Texas: met", outcome: "met" }],
     [11, { text: "Employees under 500: not known yet", outcome: "unknown" }],
   ]),
-  requirements: new Map([[20, { text: "Awards are made for up to $250,000 per project." }]]),
+  requirements: new Map([
+    [20, { text: "Awards are made for up to $250,000 per project." }],
+    [21, { text: "Letters of intent are due March 3, 2027; the narrative may run to 15 pages." }], // Task 42a (I-5): a date's numbers apart
+  ]),
   profileItems: new Map([
     [30, { claim_type: "official_requirement", text: "A one-to-one cost share from non-federal sources is required.", quote: Q_COST }],
+    [33, { claim_type: "official_requirement", text: "Applications are due March 16, 2027.", quote: null }], // Task 42a (I-5)
     [31, { claim_type: "historical_pattern", text: "In the 212 award records retrieved, 58 had a recipient recorded as a small business.", quote: null }],
     [32, { claim_type: "reasonable_analysis", text: "Partnerships seem to matter to reviewers.", quote: null }],
   ]),
@@ -244,6 +250,30 @@ describe("checkBrief: missing evidence (§6.4 row 5)", () => {
   });
   it("writes no number absent from what it cites", () => {
     expect(verdict(missing({ text: "Upload the 2024 project budget.", needed_fact_key: null, needed_doc_kind: "project_budget" }))).toBe("numbers_not_in_sources");
+  });
+});
+
+describe("checkBrief: whole dates in every label (Task 42a, Gate 3C I-5, eval gap 5; spec §6.1 S8)", () => {
+  const deadline = [ref("profile_item", 33)]; // "Applications are due March 16, 2027."
+  it("drops an analysis that moves a deadline's month, and keeps the date its statement writes", () => {
+    const analysis = (text: string) => verdict(claim({ section: "risks", claim_type: "reasonable_analysis", text, refs: deadline }));
+    expect(analysis("With an April 16, 2027 deadline, the letters can be gathered in time.")).toBe("numbers_not_in_sources");
+    expect(analysis("With a March 16, 2027 deadline, the letters can be gathered in time.")).toBe("kept");
+  });
+  it("drops a missing-evidence claim that moves a date's month, and keeps the date its cause writes", () => {
+    const missing = (text: string) => verdict(claim({ section: "missing_evidence", claim_type: "missing_evidence", text, refs: deadline, needed_other: "Letters of support" }));
+    expect(missing("Gather the letters of support before April 16, 2027.")).toBe("numbers_not_in_sources");
+    expect(missing("Gather the letters of support before March 16, 2027.")).toBe("kept");
+  });
+  it("drops a verified fact whose date takes its day from another cited fact, and keeps the founding fact's own date", () => {
+    expect(verdict(claim({ text: "The customer was founded on June 21, 2009.", refs: [ref("fact", 13), ref("fact", 14)] }))).toBe("numbers_not_in_sources");
+    expect(verdict(claim({ text: "The customer was founded on June 15, 2009 and has 21 affiliate employees.", refs: [ref("fact", 13), ref("fact", 14)] }))).toBe("kept");
+  });
+  it("drops an official requirement whose date is pieced together inside its one source", () => {
+    // rule 21 writes March, 15 and 2027, but its date is March 3, 2027
+    expect(verdict(claim({ section: "criteria", claim_type: "official_requirement", text: "Letters of intent are due March 15, 2027.", refs: [ref("requirement", 21)] })))
+      .toBe("numbers_not_in_sources");
+    expect(verdict(claim({ section: "criteria", claim_type: "official_requirement", text: "Letters of intent are due March 3, 2027.", refs: [ref("requirement", 21)] }))).toBe("kept");
   });
 });
 

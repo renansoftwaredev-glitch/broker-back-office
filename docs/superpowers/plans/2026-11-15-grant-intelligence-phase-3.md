@@ -72,6 +72,7 @@ Every task's requirements include this section. An implementer sees only this se
 | GR045 | "This item was reported by another site. Check it on the official page before it is used." |
 | GR046 | "This funder's rule on AI-written text has not been recorded. Find it in the funder's documents and record it before drafting sections." |
 | GR052 | "This permission cannot be recorded. Choose the client's signed permission form from this customer's documents, and confirm the client received this as the applicant." (Task 39, ruling T39-a: `grant_consent_record`, for every input it refuses) |
+| GR053 | "Write only what the funder's document says. This statement names one of your customers." (Task 42a, Gate 3C I-6: `grant_profile_item_add`, for a statement naming a company of the agency's grant workspaces, or a confirmed legal name, that its checked quote does not) |
 
 **Values, used exactly (spec §25 and Phases 1–2)**
 
@@ -1424,7 +1425,7 @@ Flow (spec §15.7): starts in the queue or "Add a program lead"; lands in the qu
 - Produces:
   - `grant_service_disclosures` (spec §4.7; `evidence_document_id` through `grant_documents (workspace_id, id)`, the unique key of Task 39); `grant_disclosure_record(p jsonb) returns bigint` and `grant_disclosure_review(p_id bigint, p_note text)` (assigned staff; GR038 when the reviewer is the recorder, unless the agency has one member only, in which case a note is required and the row records it).
   - `private.grant_may_cover_services(p_opportunity_id bigint, p_agency_id bigint) returns boolean` (the program's `eligible_expense_types` overlaps the agency's `service_expense_types`).
-  - `grant_application_stage_move` into `strategy_in_progress` now also raises GR037 when the grant may cover our services and no disclosure of the current version is recorded, and GR038 when it is recorded and not reviewed.
+  - `private.grant_strategy_guard` (Task 33, `20261115003310`) is re-created here with its full body and now also raises GR037 when the grant may cover our services and no disclosure of the current version is recorded, and GR038 when it is recorded and not reviewed. The guard is the one place these checks live (Task 42a, Gate 3C I-3), so the move into `strategy_in_progress` (`grant_application_stage_move`), `grant_brief_submit` and `grant_brief_request` (both of its paths, the move back from `strategy_approval` included) all raise them; none of the three writes the checks inline.
   - `EXPENSE_TYPES`; `DISCLOSURE_VERSION = 1`; `DISCLOSURE_TEXT` (the paragraph of spec §12.6, word for word); `mayCoverServices(eligible: readonly string[], sold: readonly string[]): boolean`; `paymentWords(basis: "reimbursement" | "advance" | "direct_to_vendor" | "mixed" | "not_stated"): string` (`reimbursement`: "The client pays first and is paid back later, and only if the paperwork is accepted."); `servicesRiskClaim(inputs: BriefInputs): ProposedClaim | null`.
   - Actions `saveServices`, `recordDisclosure`, `reviewDisclosure`.
 

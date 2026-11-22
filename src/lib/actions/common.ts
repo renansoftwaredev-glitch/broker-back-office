@@ -456,6 +456,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   GR051: "This grant's funder research is test data. Build briefs from live research only.",
   // Phase 3 Task 39 (ruling T39-a): grant_consent_record, for every input it refuses
   GR052: "This permission cannot be recorded. Choose the client's signed permission form from this customer's documents, and confirm the client received this as the applicant.",
+  // Phase 3 Task 42a (Gate 3C I-6): grant_profile_item_add, for a statement naming one of the agency's customers that its checked quote does not
+  GR053: "Write only what the funder's document says. This statement names one of your customers.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

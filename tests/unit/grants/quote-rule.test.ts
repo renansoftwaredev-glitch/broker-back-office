@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { checkQuotes } from "@/lib/grants/extract/quote-check";
 import { CARDINALS, NUMBER_WORDS, numberWordsOf } from "@/lib/grants/research/claims";
-import { QUANTIFIERS, SCALES } from "@/lib/grants/research/quote-rule";
+import { namesCustomer, QUANTIFIERS, SCALES } from "@/lib/grants/research/quote-rule";
 import { quoteSection } from "@/lib/grants/research/rule-quote";
 import { verifyQuotes } from "@/lib/grants/research/verify-quotes";
 
@@ -97,5 +97,25 @@ describe("checkQuotes takes its page from the whole-word hit", () => {
     ];
     const out = checkQuotes([{ field_key: null, claim: "For-profit firms may apply.", value: null, quote: "eligible applicants include for-profit firms", confidence: 1 }], pages);
     expect(out.kept.map((k) => k.page)).toEqual([2]);
+  });
+});
+
+// Task 42a (Gate 3C I-6, eval gap 3): grant_profile_item_add's customer-name guard (GR053), read as private.grant_quote_at reads a name. The
+// same cases are in grants_p3_profiles.test.sql.
+describe("namesCustomer", () => {
+  const names = ["Harbor Mills Cooperative", "K-FA"];
+  const quote = "Past recipients include Harbor Mills Cooperative of Kansas, which received an award in 2024.";
+  it("refuses a statement whose words name a customer its quote does not", () => {
+    expect(namesCustomer({ text: "Harbor Mills Cooperative can apply.", quote: "Firms with up to 1,500 employees may apply for this program.", quoteFound: true }, names)).toBe(true);
+    expect(namesCustomer({ text: "k-fa may apply for this program.", quote: "Firms with up to 1,500 employees may apply for this program.", quoteFound: true }, names)).toBe(true);
+  });
+  it("lets a public record name one, when the quote found in the document names it too (E7's Harbor Mills case)", () => {
+    expect(namesCustomer({ text: "Harbor Mills Cooperative received an award in 2024.", quote, quoteFound: true }, names)).toBe(false);
+  });
+  it("never takes a quote it could not check as the record", () => {
+    expect(namesCustomer({ text: "Harbor Mills Cooperative received an award in 2024.", quote, quoteFound: false }, names)).toBe(true);
+  });
+  it("reads whole words only", () => {
+    expect(namesCustomer({ text: "Harbor Mills Cooperatives may apply.", quote: "Firms with up to 1,500 employees may apply for this program.", quoteFound: true }, names)).toBe(false);
   });
 });

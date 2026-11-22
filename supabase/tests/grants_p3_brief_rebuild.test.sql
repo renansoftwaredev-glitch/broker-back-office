@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(10);
+select plan(15);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -20,6 +20,8 @@ end $$;
 -- Fixtures (superuser; rolled back): agency A with AS (staff, on W1 of the funding client FA). Four live grants: g-inv (research approved by A;
 -- W1's application approved as Investigate), g-rdy (a ready, submitted brief), g-stl (a stale brief, research not approved), g-pro (approved as
 -- Proceed). Every application is at strategy_approval, NEEDS VERIFICATION.
+-- Task 42a (Gate 3C I-3): two more grants with a stale brief, g-nul (no eligibility decision yet) and g-inl (INELIGIBLE). The request goes
+-- through private.grant_strategy_guard, so it refuses exactly when the move into strategy work would.
 
 insert into auth.users (id) values ('55555555-5555-5555-5555-555555555555');
 insert into agencies (name) values ('agency-a');
@@ -40,7 +42,7 @@ create function pg_temp.stage(p_grant text) returns text language sql security d
 
 insert into grant_opportunities (source_key, source_id, data_origin, retrieved_from, title, official_url, source_status, content_hash)
   select 'grants_gov', g, 'live', 'https://api.grants.gov', 'Grant ' || g, 'https://grants.gov/search-results-detail/' || g, 'posted', 'h-' || g
-  from unnest(array['g-inv', 'g-rdy', 'g-stl', 'g-pro']) g;
+  from unnest(array['g-inv', 'g-rdy', 'g-stl', 'g-pro', 'g-nul', 'g-inl']) g;
 insert into grant_funder_profiles (opportunity_id, version, status, inputs_hash, source_version_ids, data_origin)
   select id, 1, 'ready', repeat('a', 64), '{}', 'live' from grant_opportunities where source_id = 'g-inv';
 insert into grant_profile_reviews (owner_agency_id, profile_id, inputs_hash, licence_checked, reviewed_at, approved_at)
@@ -53,7 +55,10 @@ insert into grant_strategy_briefs (client_id, workspace_id, application_id, oppo
          case when v.status = 'approved' then now() end, now()
   from grant_applications a join grant_opportunities o on o.id = a.opportunity_id
   join (values ('g-inv', 'approved', 'investigate', null), ('g-rdy', 'ready', null, null), ('g-stl', 'stale', null, 'The funder research changed.'),
-               ('g-pro', 'approved', 'proceed', null)) v (g, status, rec, reason) on v.g = o.source_id;
+               ('g-pro', 'approved', 'proceed', null), ('g-nul', 'stale', null, 'The funder research changed.'),
+               ('g-inl', 'stale', null, 'The funder research changed.')) v (g, status, rec, reason) on v.g = o.source_id;
+update grant_applications set eligibility_decision = null where id = pg_temp.app('g-nul');
+update grant_applications set eligibility_decision = 'ineligible' where id = pg_temp.app('g-inl');
 
 set local role authenticated;
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
@@ -62,6 +67,15 @@ select throws_ok($$select grant_brief_request(pg_temp.app('g-rdy'))$$, '22023', 
 select throws_ok($$select grant_brief_request(pg_temp.app('g-pro'))$$, '22023', null, 'nor one approved as Proceed');
 select throws_ok($$select grant_brief_request(pg_temp.app('g-stl'))$$, 'GR050', null,
   'an out-of-date brief is built again only on approved research (GR050)');
+-- Task 42a (I-3): the request and the move into strategy work refuse alike, through the one guard
+select throws_ok($$select grant_brief_request(pg_temp.app('g-nul'))$$, '22023', 'Check eligibility before starting strategy work.',
+  'a request with no eligibility decision yet is refused as the move into strategy work refuses it');
+select throws_ok($$select grant_application_stage_move(pg_temp.app('g-nul'), 'strategy_in_progress', null)$$, '22023',
+  'Check eligibility before starting strategy work.', '... the move itself');
+select throws_ok($$select grant_brief_request(pg_temp.app('g-inl'))$$, 'GR034', 'This customer is not eligible for this grant, so strategy work cannot start.',
+  'an INELIGIBLE request is refused as the move refuses it');
+select throws_ok($$select grant_application_stage_move(pg_temp.app('g-inl'), 'strategy_in_progress', null)$$, 'GR034',
+  'This customer is not eligible for this grant, so strategy work cannot start.', '... the move itself');
 reset role;
 select is(pg_temp.stage('g-inv'), 'strategy_in_progress', 'the application rebuilding is back in strategy work');
 select is((select count(*)::int from grant_application_events e where e.application_id = pg_temp.app('g-inv') and e.from_stage = 'strategy_approval'
@@ -69,6 +83,8 @@ select is((select count(*)::int from grant_application_events e where e.applicat
 select is((select count(*)::int from grant_strategy_briefs where application_id = pg_temp.app('g-inv') and status = 'building'), 1, 'a new version is building');
 select is(pg_temp.stage('g-rdy'), 'strategy_approval', 'a refused request leaves the stage where it was (22023)');
 select is(pg_temp.stage('g-stl'), 'strategy_approval', 'a refused request leaves the stage where it was (GR050)');
+select is(array[pg_temp.stage('g-nul'), pg_temp.stage('g-inl')], array['strategy_approval', 'strategy_approval'],
+  'a request the guard refuses leaves the stage where it was');
 select is((select count(*)::int from grant_strategy_briefs where status = 'building'), 1, 'no other request made a brief');
 
 select * from finish();

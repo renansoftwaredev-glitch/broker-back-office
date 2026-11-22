@@ -3,7 +3,7 @@
 // 2026-11-16, and PG_SPACES is every code point its \s matched in a scan of all of Unicode.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { AWARD_RAW_MAX_BYTES, capAwardRaw, normalizeOpportunityNumber } from "@/lib/grants/awards/normalized";
+import { AWARD_RAW_MAX_BYTES, capAwardRaw, normalizeOpportunityNumber, opportunityNumberPrefix } from "@/lib/grants/awards/normalized";
 
 const cp = (c: number) => String.fromCodePoint(c);
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
@@ -61,6 +61,13 @@ describe("normalizeOpportunityNumber (agrees with the SQL normalizer, T10-a)", (
     }
     for (const c of PG_SPACES) expect(normalizeOpportunityNumber(`NSF${cp(c)}24${cp(c)}-580`)).toBe("24-580");
     expect(normalizeOpportunityNumber(`NSF${cp(0xfeff)}24-580`)).toBe(`NSF${cp(0xfeff)}24-580`); // JS \s would have matched it
+  });
+
+  // Task 42a (Gate 3C I-4): the prefix it drops, as private.grant_opportunity_number_prefix gives it (grants_p3_awards.test.sql pins the same)
+  it("names the agency prefix it drops, or null when it drops none", () => {
+    const probes: [string | null, string | null][] = [["NSF 24-580", "NSF"], ["HHS NIH 24-580", "HHS"], [" nsf  24 - 580", "NSF"], ["24-580", null],
+      ["pa-24-245", null], ["NSF", null], [null, null], [`NSF${cp(160)}1`, "NSF"]];
+    for (const [input, prefix] of probes) expect(opportunityNumberPrefix(input), String(input)).toBe(prefix);
   });
 
   it("is idempotent, so the database normalizing the value again changes nothing", () => {

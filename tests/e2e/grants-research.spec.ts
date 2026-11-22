@@ -650,6 +650,7 @@ test.describe.serial("grant funder research", () => {
     // the scoring sentence the checker dropped for its changed number, added from the document: a changed word gets GR031's words
     await published.locator("summary", { hasText: "Add a missed statement" }).click();
     const add = published.getByRole("form", { name: "Add a missed statement" });
+    await expect(add).toContainText("Write only what the funder's document says, never a customer's details."); // Task 42a (Gate 3C I-6)
     await add.getByRole("combobox", { name: "The official document that says it" }).selectOption({ label: NOFO });
     await add.getByRole("combobox", { name: "What it is about" }).selectOption({ label: "Scoring criteria" });
     const sentence = add.getByRole("textbox", { name: "The sentence, copied from the document" });

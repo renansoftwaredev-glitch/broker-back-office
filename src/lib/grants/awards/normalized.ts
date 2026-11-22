@@ -25,7 +25,7 @@ export const AWARD_RAW_MAX_BYTES = 50_000;
 // Postgres's \s on our database (PostgreSQL 17, ICU locale en-US: u_isspace), from a scan of every code point on 2026-11-16 (Task 11 report).
 // It is not JS's \s: it adds U+001C-U+001F and U+0085 and leaves out U+FEFF. NBSP (U+00A0) is whitespace on both sides.
 const PG_SPACE = "\\t\\n\\v\\f\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
-const PREFIX = new RegExp(`^[${PG_SPACE}]*[A-Z]+[${PG_SPACE}]+`);
+const PREFIX = new RegExp(`^[${PG_SPACE}]*([A-Z]+)[${PG_SPACE}]+`);
 const SPACES = new RegExp(`[${PG_SPACE}]`, "g");
 
 /**
@@ -39,6 +39,9 @@ export function normalizeOpportunityNumber(s: string | null | undefined): string
   const out = s.toUpperCase().replace(PREFIX, "").replace(SPACES, "");
   return out === "" ? null : out;
 }
+
+/** The agency prefix normalizeOpportunityNumber drops ("NSF" of "NSF 24-580"), upper case, or null when it drops none (Task 42a, Gate 3C I-4). Twin of private.grant_opportunity_number_prefix. */
+export const opportunityNumberPrefix = (s: string | null | undefined): string | null => (s == null ? null : s.toUpperCase().match(PREFIX)?.[1] ?? null);
 
 // Removed from raw wherever they appear: postal address lines and ZIP codes (contact fields; for an individual USAspending already masks the
 // street), the executive compensation block (officer names), and description text (the award description, which is often the applicant's

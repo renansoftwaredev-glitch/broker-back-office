@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(105);
+select plan(111);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -597,6 +597,52 @@ select throws_ok($$select public.grant_profile_item_add(pg_temp.profile('pr-loop
     'quote', 'Firms with up to 1,500 employees may apply for this program.'))$$,
   '22023', 'Every number and number word in the statement must be written in its quote.', 'and so is one saying a number its quote does not write');
 reset role;
+
+-- ---------------------------------------------------------------- Task 42a (Gate 3C I-6, eval gap 3): no customer's name in shared research
+
+-- FA's company is K-FA, and its confirmed legal name Harbor Mills Cooperative; a pr-loop page names Harbor Mills as a past recipient (a
+-- public record, E7's case). FB is agency B's customer, so agency A's statement may name it.
+insert into grant_facts (client_id, workspace_id, field_key, claim, value, source, state, confirmed_by, confirmed_at, confirm_note)
+  select w.client_id, w.id, 'legal_name', 'Harbor Mills Cooperative', '"Harbor Mills Cooperative"', 'staff_entry', 'confirmed',
+         '22222222-2222-2222-2222-222222222222', now(), 'Seen on the filing'
+  from grant_workspaces w join clients c on c.id = w.client_id where c.name = 'FA';
+insert into grant_knowledge_items (scope, opportunity_id, doc_type, title, source_url, licence_status, licence_basis, evidence_label, data_origin, retrieved_from)
+  select 'program', o.id, 'guidance_page', 'PR loop awards', 'https://grants.gov/pr-loop/awards', 'public_domain_us_gov', '17 U.S.C. 105', 'verified', 'live', 'https://example.gov'
+  from grant_opportunities o where o.source_id = 'pr-loop';
+insert into grant_knowledge_versions (item_id, text_hash, text_status, text_stored, page_starts, retrieved_from, data_origin)
+  select id, encode(sha256(convert_to(source_url, 'UTF8')), 'hex'), 'read', true, '{0}', 'https://example.gov', 'live' from grant_knowledge_items where title = 'PR loop awards';
+insert into grant_knowledge_sections (version_id, item_id, section_no, heading, char_start, char_end, section_hash, text)
+  select v.id, i.id, 1, 'Past awards', 0, char_length(t.body), encode(sha256(convert_to(t.body, 'UTF8')), 'hex'), t.body
+  from grant_knowledge_items i join grant_knowledge_versions v on v.item_id = i.id
+  cross join (values ('Past recipients include Harbor Mills Cooperative of Kansas, which received an award in 2024 for grain storage. Firms of any size in rural counties may apply.')) t (body)
+  where i.title = 'PR loop awards';
+update grant_knowledge_items i set current_version_id = v.id from grant_knowledge_versions v where v.item_id = i.id and i.title = 'PR loop awards';
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select throws_ok($$select public.grant_profile_item_add(pg_temp.profile('pr-loop', 2), jsonb_build_object('part', 'eligibility',
+    'text', 'Harbor Mills Cooperative may apply.', 'section_id', pg_temp.section('PR loop awards'),
+    'quote', 'Firms of any size in rural counties may apply.'))$$,
+  'GR053', 'Write only what the funder''s document says. This statement names one of your customers.',
+  'a statement naming a customer''s confirmed legal name that its quote does not is refused (GR053)');
+select throws_ok($$select public.grant_profile_item_add(pg_temp.profile('pr-loop', 2), jsonb_build_object('part', 'eligibility',
+    'text', 'Firms such as K-FA in rural counties may apply.', 'section_id', pg_temp.section('PR loop awards'),
+    'quote', 'Firms of any size in rural counties may apply.'))$$,
+  'GR053', null, 'and one naming a customer''s company');
+select isnt(public.grant_profile_item_add(pg_temp.profile('pr-loop', 2), jsonb_build_object('part', 'eligibility',
+    'text', 'Harbor Mills Cooperative received an award in 2024.', 'section_id', pg_temp.section('PR loop awards'),
+    'quote', 'Past recipients include Harbor Mills Cooperative of Kansas, which received an award in 2024')), null::bigint,
+  'a public record may name one: its quote, found in the document, names it too');
+select isnt(public.grant_profile_item_add(pg_temp.profile('pr-loop', 2), jsonb_build_object('part', 'eligibility',
+    'text', 'Firms such as K-FB in rural counties may apply.', 'section_id', pg_temp.section('PR loop awards'),
+    'quote', 'Firms of any size in rural counties may apply.')), null::bigint,
+  'another agency''s customer is not this agency''s to guard');
+select throws_ok($$select public.grant_profile_item_add(pg_temp.profile('pr-pub', 2), jsonb_build_object('part', 'application_instruction',
+    'text', 'Harbor Mills Cooperative names each partner organization in full.', 'section_id', pg_temp.section('PR agency A note'),
+    'quote', 'Harbor Mills Cooperative names each partner organization in full'))$$,
+  'GR053', null, 'a quote the database cannot check (no stored text) is never taken as the record');
+reset role;
+select is((select count(*)::int from grant_profile_items where profile_id = pg_temp.profile('pr-loop', 2) and section_id = pg_temp.section('PR loop awards')), 2,
+  'only the public record and the other agency''s name were written');
 
 -- ---------------------------------------------------------------- supersede, and the audit trail
 

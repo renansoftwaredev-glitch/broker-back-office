@@ -32,6 +32,18 @@ describe("linkLevel (the shared case table)", () => {
     expect(linkLevel({ opportunity_number: an, assistance_listings: al, funder_id: af }, { opportunity_number: gn, assistance_listings: gl, funderIds: gf })).toBe(want);
   });
 
+  // Task 42a (Gate 3C I-4, eval gap 2): equal numbers are exact only when the dropped agency prefixes agree (when both have one), the award's
+  // funder is in the grant's chain, or a listing is shared. Also pinned in supabase/tests/grants_p3_awards.test.sql.
+  it("never links another agency's notice as exact once its prefix drops", () => {
+    const grant = { opportunity_number: "NSF 26-512", assistance_listings: ["47.084"], funderIds: of.NSF };
+    expect(linkLevel({ opportunity_number: "NIH 26-512", assistance_listings: ["93.855"], funder_id: NIH }, grant)).toBeNull();
+    expect(linkLevel({ opportunity_number: "NIH 26-512", assistance_listings: [], funder_id: null }, grant)).toBeNull();
+    // the same digits stay exact on any one of the three
+    expect(linkLevel({ opportunity_number: "NSF 26-512", assistance_listings: [], funder_id: null }, grant)).toBe("exact");
+    expect(linkLevel({ opportunity_number: "NIH 26-512", assistance_listings: [], funder_id: NSF }, grant)).toBe("exact");
+    expect(linkLevel({ opportunity_number: "NIH 26-512", assistance_listings: ["47.084"], funder_id: NIH }, grant)).toBe("exact");
+  });
+
   it("never calls two missing numbers equal, nor two numbers that normalize to nothing", () => {
     const award = { opportunity_number: null, assistance_listings: [], funder_id: NSF };
     expect(linkLevel(award, { opportunity_number: null, assistance_listings: [], funderIds: of.NSF })).toBeNull();

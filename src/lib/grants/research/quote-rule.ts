@@ -120,3 +120,11 @@ export function quoteHits(hay: string, needle: string): number[] {
 
 /** The rule on a text and a quote as written: where the quote starts, or -1. private.grant_quote_at gives this plus one (0: not found). */
 export const quoteAt = (text: string, quote: string): number => quoteHits(quoteHay(text), cleanQuote(quote))[0] ?? -1;
+
+/**
+ * grant_profile_item_add's customer-name guard (Task 42a, Gate 3C I-6), each name read as private.grant_quote_at reads a quote: a statement
+ * on shared research is refused (GR053) when its words name one of the agency's customers, unless its quote, found in the document's stored
+ * text, names that customer too (a public record, as an award list may). The SQL is the guard; this twin lets eval E7 replay it.
+ */
+export const namesCustomer = (statement: { text: string; quote: string; quoteFound: boolean }, names: readonly string[]): boolean =>
+  names.some((n) => quoteAt(statement.text, n) >= 0 && !(statement.quoteFound && quoteAt(statement.quote, n) >= 0));

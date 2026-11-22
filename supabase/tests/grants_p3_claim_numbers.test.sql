@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(12);
+select plan(18);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -21,6 +21,8 @@ end $$;
 -- Fixtures (superuser; rolled back): agency A with AA (admin) and AS (staff, on workspace W1 of the funding client FA); one live grant with its
 -- NOFO section, research approved by A (one budget statement quoting the ceiling), an approved rule stating the range, and W1's application
 -- with a ready brief and two confirmed facts (its state, and the amount it wants).
+-- Task 42a (Gate 3C I-5, eval gap 5; spec §6.1 S8): each whole date a staff claim writes is a whole date of ONE cited source, in every label.
+-- Two more confirmed facts (its founding date, and 21 affiliate employees) and an approved rule with a deadline.
 
 insert into auth.users (id) values ('22222222-2222-2222-2222-222222222222'), ('55555555-5555-5555-5555-555555555555');
 insert into agencies (name) values ('agency-a');
@@ -83,9 +85,17 @@ begin
   insert into ids select 'brief', id from grant_strategy_briefs where application_id = v_app;
   insert into grant_facts (client_id, workspace_id, field_key, claim, value, source, state, confirmed_by, confirmed_at, confirm_note)
   select client_id, id, f.k, f.claim, f.v::jsonb, 'staff_entry', 'confirmed', '22222222-2222-2222-2222-222222222222', now(), 'Seen on the filing'
-  from grant_workspaces cross join (values ('state', 'Based in Texas', '"TX"'), ('desired_amount', 'Wants $40,000', '4000000')) f (k, claim, v);
+  from grant_workspaces cross join (values ('state', 'Based in Texas', '"TX"'), ('desired_amount', 'Wants $40,000', '4000000'),
+    ('founded_on', 'Founded on June 15, 2009', '"2009-06-15"'), ('affiliate_employees', 'Has 21 affiliate employees', '{"count": 21}')) f (k, claim, v);
   insert into ids select 'fact', id from grant_facts where field_key = 'state';
   insert into ids select 'amount', id from grant_facts where field_key = 'desired_amount';
+  insert into ids select 'founded', id from grant_facts where field_key = 'founded_on';
+  insert into ids select 'affiliates', id from grant_facts where field_key = 'affiliate_employees';
+  insert into grant_requirements (opportunity_id, kind, requirement_text, citation_url, origin, review_state, derived_from_hash)
+  values (v_grant, 'applicant_type', 'Applications are due March 3, 2027; the narrative may run to 16 pages.', 'https://grants.gov/g-num', 'source_field',
+          'approved', 'h-g-num')
+  returning id into v_req;
+  insert into ids values ('due', v_req);
 end $$;
 
 set local role authenticated;
@@ -127,6 +137,31 @@ select is(private.grant_claim_valid(jsonb_build_object('brief_id', pg_temp.id('b
     'text', 'The ceiling leaves room for a request of $80,000.'), jsonb_build_array(jsonb_build_object('kind', 'profile_item', 'profile_item_id', pg_temp.id('item'))),
     (select id from agencies)),
   null, 'a model claim is not held to this rule (checkBrief holds it before the save)');
+
+-- Task 42a (I-5): whole dates, one cited source each
+create function pg_temp.two(p_type text, p_text text, p_kind_a text, p_a bigint, p_kind_b text, p_b bigint) returns jsonb language sql stable as $$
+  select jsonb_build_object('section', 'budget', 'claim_type', p_type, 'text', p_text, 'refs',
+    jsonb_build_array(jsonb_build_object('kind', p_kind_a, 'id', p_a), jsonb_build_object('kind', p_kind_b, 'id', p_b))) $$;
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select throws_ok(format($$select grant_brief_claim_add(%s, %L)$$, pg_temp.id('brief'),
+    pg_temp.two('verified_fact', 'The customer was founded on June 21, 2009.', 'fact', pg_temp.id('founded'), 'fact', pg_temp.id('affiliates'))),
+  'GR031', null, 'a verified fact whose date takes its day from another cited fact is refused');
+select ok(grant_brief_claim_add(pg_temp.id('brief'),
+    pg_temp.two('verified_fact', 'The customer was founded on June 15, 2009 and has 21 affiliate employees.', 'fact', pg_temp.id('founded'), 'fact', pg_temp.id('affiliates'))) > 0,
+  'a date its founding fact writes whole is accepted');
+select throws_ok(format($$select grant_brief_claim_add(%s, %L)$$, pg_temp.id('brief'),
+    pg_temp.two('reasonable_analysis', 'The April 3, 2027 deadline leaves time to gather letters under the $50,000 ceiling.', 'profile_item', pg_temp.id('item'), 'requirement', pg_temp.id('due'))),
+  'GR031', null, 'an analysis that moves a deadline''s month is refused');
+select ok(grant_brief_claim_add(pg_temp.id('brief'),
+    pg_temp.two('reasonable_analysis', 'The March 3, 2027 deadline leaves time to gather letters under the $50,000 ceiling.', 'profile_item', pg_temp.id('item'), 'requirement', pg_temp.id('due'))) > 0,
+  'the deadline as its rule writes it is accepted');
+select throws_ok(format($$select grant_brief_claim_add(%s, %L)$$, pg_temp.id('brief'),
+    pg_temp.claim('official_requirement', 'Applications are due March 16, 2027.', 'requirement', pg_temp.id('due'))),
+  'GR031', null, 'an official requirement holds each whole date to a date its one source writes (not 16 and 2027 apart)');
+reset role;
+select is(array(select d from private.grant_dates_of('Due 2027-03-16, 3/2/2027, March 16th 2027, 2 Mar. 2027, Feb. 30, 2027 and 13/1/2027.') d order by 1),
+  array['2027-03-02', '2027-03-16'], 'grant_dates_of reads ISO, US and month-name dates as datesIn does, and no day a month lacks');
 
 select * from finish();
 rollback;

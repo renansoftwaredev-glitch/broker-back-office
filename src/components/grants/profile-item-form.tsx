@@ -36,6 +36,8 @@ export function ProfileItemForm({ clientId, profileId, documents }: { clientId: 
   if (documents.length === 0) return <p className="text-sm text-muted-foreground">No official document with stored text is read yet, so nothing can be quoted.</p>;
   return (
     <form ref={formRef} aria-label="Add a missed statement" onSubmit={(event) => void onSubmit(event)} onKeyDown={stopEnterSubmit} noValidate className="flex max-w-2xl flex-col gap-4">
+      {/* Task 42a (Gate 3C I-6): statements are shared research, seen on every customer's work for this grant (GR053 guards it) */}
+      <p className="text-sm text-muted-foreground">Write only what the funder&apos;s document says, never a customer&apos;s details.</p>
       <SelectField label="The official document that says it" id={id("document")} error={fieldErrors.document_id}>
         {documents.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
       </SelectField>

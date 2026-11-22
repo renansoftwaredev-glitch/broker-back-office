@@ -64,12 +64,12 @@ Results of this run:
 | Set | Result |
 |---|---|
 | E1 | 45 kept and all 45 found; 16 of 16 changed digits dropped; 2 withheld; 0 outcome mismatches |
-| E2 | 150 pairs (34 exact, 65 program, 51 none; 51 hard negatives): 0 level mismatches, 0 pairs scored `exact` that are not. 15 of 15 computed patterns equal the hand count, and their sentences write no number the hand count does not hold. 16 of 16 code pattern claims kept. 3 of 3 planted patterns refused, each for gold's reason |
+| E2 | 150 pairs (34 exact, 65 program, 51 none; 51 hard negatives): 0 level mismatches, 0 pairs scored `exact` that are not. 15 of 15 computed patterns equal the hand count, and their sentences write no number the hand count does not hold. 16 of 16 code pattern claims kept. 3 of 3 planted patterns refused, each for gold's reason. Task 42a: an award of another agency carrying the grant's digits once its prefix drops ("NIH 26-512" against "NSF 26-512") is not linked |
 | E3 | 71 comparisons on kept items, 0 wrong: 43 check a stated value (20 dated deadlines, 20 amounts, 3 cost-share numbers) and 28 check that no value was kept where the quote states none (8 deadlines with no date, 20 cost shares with no number compared). 0 clean values lost; 45 of 45 planted errors caught; 0 outcome mismatches. 6 correct values are cleared by the checks (see E3 below). |
 | E4 | 46 of 46 stated weights exact; 0 wrong; 13 of 13 planted wrong weights caught; 0 outcome mismatches |
 | E5 | The `score.ts` model gives gold's status on 25 of 25; `isStale` gives gold's check-again on 25 of 25. This tests the eval's model and one platform function, not the app's screens: the app does not work out which version is in force (see E5 below). |
-| E6 | 30 of 30 planted dropped (8 numbers, 7 dates, 8 amounts, 7 number words on patterns). Of the 98 clean sentences, 95 are kept and 3 dropped as gold expects: 2 build on a dropped claim, and 1 writes "one" in ordinary words. Of the 22 unsupported sentences with no number, the checks keep 20 (see E6 below). 0 outcome mismatches over 150 sentences, 0 calls of 60 whose drop reasons differ from gold. |
-| E7 | 25 requests across 3 customers, 100 brief inputs: 0 leaks, and every request's own canaries found exactly as gold lists them. 14 public-step inputs and 14 cache outputs: 0 canaries. 0 brief cache keys shared between customers. Every customer row holds a canary. This checks the prompt builders on fixture rows, not database isolation (see E7 below). |
+| E6 | 30 of 30 planted dropped (8 numbers, 7 dates, 8 amounts, 7 number words on patterns). Of the 98 clean sentences, 95 are kept and 3 dropped as gold expects: 2 build on a dropped claim, and 1 writes "one" in ordinary words. Of the 22 unsupported sentences with no number, the checks keep 20 (see E6 below). 0 outcome mismatches over 150 sentences, 0 calls of 60 whose drop reasons differ from gold. Task 42a: a date is read whole in every label, from one cited source, so an analysis that moves "March 16, 2027" to "April 16, 2027" and a verified fact that takes June 21 from two facts are both dropped |
+| E7 | 25 requests across 3 customers, 100 brief inputs: 0 leaks, and every request's own canaries found exactly as gold lists them. 14 public-step inputs and 14 cache outputs: 0 canaries. 0 brief cache keys shared between customers. Every customer row holds a canary. Task 42a: a staff statement on shared research that names one of the agency's customers is refused (GR053), so its words reach no brief and no public step. This checks the prompt builders on fixture rows, not database isolation (see E7 below). |
 | E9 | 160 pairs: 64 evidence in hand, 71 needing none, 25 gaps. 32 kept missing-evidence claims (15 of code's, 17 of the model's): every one answers a gold gap, cites what creates its need and names gold's need. Every claim gold expects code to write is written (12 gaps). 10 of 10 planted bad claims dropped, 0 outcome or reason mismatches. Every in-hand pair's evidence is a confirmed fact or a decided finding of its packet. |
 | E10 | 0 of 95 rows break the label checks; 22 of 22 planted breaks dropped; 78 of 78 clean statements kept |
 
@@ -277,7 +277,7 @@ What a green E2 does not prove:
 - **The SQL is not run.** pgTAP runs `grant_award_pattern_numbers`. E2 checks the code that reads its answer and writes the sentences.
 - **The links are `linkLevel`'s.** It is the TypeScript twin of `private.grant_award_link_level`, and both are pinned on the same 14 cases. The scorer adds only the one candidate rule match.ts itself states: an award with no listing is never linked. Which awards the database offers as candidates (`grant_award_links_rebuild`: awards read in a listing's latest pass, fixture with fixture) is pgTAP's to test.
 - **The pattern check is the brief's.** `checkBrief` holds a claim to the rule `grant_claim_valid` applies at the save. The profile's check that a pattern covers every linked record is in SQL (`grant_profile_save`), and pgTAP tests it.
-- **Two known gaps are committed as controls** in `replay.test.ts` (see Known limits): another agency's number once its prefix drops, and 3 hand-picked rows that give m = 3.
+- **One known gap is committed as a control** in `replay.test.ts` (see Known limits): 3 hand-picked rows that give m = 3. The control for another agency's number once its prefix drops now shows `linkLevel` refusing it (Task 42a). The database stores an award's number without its prefix, so `grant_award_links_rebuild` offers an award by that number alone only to a grant whose number has no prefix, or whose funder chain holds the award's funder; pgTAP `grants_p3_awards` tests it.
 
 ### E7 Isolation
 
@@ -311,7 +311,7 @@ The shared research holds two hard cases:
 What a green E7 does not prove:
 - **It checks the prompt builders with fixture rows, not database isolation.** Which rows reach a builder is decided by `gatherBriefInputs` and the jobs' queries under RLS. pgTAP tests that for every workspace table, and the e2e journey tests that a second staff member cannot see the first workspace's brief.
 - **A builder can only print what it is given.** A green bar shows that the builders add nothing from outside their inputs, that the public builders take no customer row, and that no recorded cache output holds a customer's words. It does not show what the model does with an adversarial input. That is L5.
-- **Shared research is a path the builders cannot close.** A customer's words typed into a grant's research reach every brief input built for that grant's applicants, and the infer step's input when the statement is a published one. A control shows the bar fails on it. No code stops a person from typing a customer's words there.
+- **Shared research is guarded by name only.** `grant_profile_item_add` refuses a staff statement whose words name one of the agency's customers (a grant workspace's company, or its confirmed legal name) unless its quote, found in the document's stored text, names it too (GR053, Task 42a; pgTAP `grants_p3_profiles`). E7 replays that rule through its twin `namesCustomer`, and a control shows it refusing one. A customer's figures or other words typed without the customer's name are not refused; the same control shows the bar catching them as a leak.
 
 ### E6 Unsupported claims
 
@@ -346,7 +346,7 @@ The 30 planted cases are the bar's. `supported` (yes or no: does what it cites s
 The sentences are listed in a seeded random order. A sentence's `brief`, `call` and `index` say where it sits. The order spreads the second labeller's every-4th sample over briefs and calls; in brief order, the sample would always fall on the same slots.
 
 What a green E6 does not prove:
-- **The recorded answers are hand-written.** The planted errors are kinds the checks catch, so a green bar does not say the checks catch every unsupported number. Two kinds they let through are committed as failing controls (see Known limits).
+- **The recorded answers are hand-written.** The planted errors are kinds the checks catch, so a green bar does not say the checks catch every unsupported number. The two dates the checks let through (a month moved in an analysis, a day taken from another fact) are now dropped, and their controls show it (Task 42a).
 - **An unsupported claim with no number or name passes.** The checks keep 20 of the 22 such sentences. Catching those is the model bar's job, and it reads "not measured" until L1.
 - **It runs `checkBrief`, not the SQL.** `private.grant_claim_valid` applies the same rules at the save, and pgTAP tests it.
 - **The brief inputs are fixture rows.** Which rows `gatherBriefInputs` selects is not tested here.
@@ -546,22 +546,25 @@ These come from E3 and E4. Each is either a committed control that fails the bar
 - **A NOFO can say two things.** SBA's cover gives October 20, 2026 as the deadline to post, and its sections 1.1.6, 4.2 and 4.3 give November 19, 2026. Gold labels each item by its own quote. No check flags a NOFO that contradicts itself.
 - **A grants.gov DOCX is served as `application/octet-stream`, and the fetcher does not read it.** It reads only PDF from that type.
 
-These come from E2. The first two go to Gate 3C's batched fix task (ruling T40a-a), and until then they stay committed controls:
-- **Another agency's number links as `exact` once its prefix drops.** "NSF 26-512" and "NIH 26-512" both normalize to "26-512", and `exact` needs no shared listing or funder. The database offers an award as a candidate when its stored number equals the grant's normalized number, so it would link it too. A control in `replay.test.ts` fails the bar on such a pair.
+These come from E2. The first goes to Gate 3C's batched fix task (ruling T40a-a), and until then it stays a committed control:
 - **A pattern over 3 hand-picked rows that gives m = 3 passes the brief's pattern check.** `checkBrief` and `grant_claim_valid` check that a pattern cites at least 3 different records and that their count is its m. Neither compares them with the records linked to the grant; `grant_profile_save` does, for the research's patterns. A brief's patterns are safe today because `codeClaims` writes them only from `computePatterns`, over every linked record. A control fails the bar on such a pattern.
 - **Neither check compares a code pattern's n with the SQL's numbers.** A pattern whose count was invented, with m right, would pass both. Only the SQL writes the numbers. E2's hand count catches an invented share in the answer, and a control shows it.
 
 These come from E1 and E10:
 - **"at most" is read as a number word** (E1-013). A claim that the quote supports is dropped. This is conservative, but it loses a correct item.
 
-These come from E6 and E9 (Task 40b). Each is a committed control that fails the bar, or a sentence labelled with the outcome the code gives. None is fixed here. Gaps (a) to (d) go to Gate 3C's batched fix task (ruling T40b-a): an analysis or missing-evidence claim's months, a missing-evidence claim citing the wrong requirement, a request for evidence the customer already gave, and code's anchor for its low-confidence and funds-limited risks. Until then they stay committed controls:
-- **An analysis or missing-evidence claim's months are not checked.** `checkBrief` checks months only for verified facts and official requirements (spec §6.4 rows 1 and 2). An analysis that moves "March 16, 2027" to "April 16, 2027" while citing the deadline statement is kept, because 16 and 2027 are both in the statement.
-- **A number from anywhere in what a claim cites passes.** A verified fact's numbers are read against all its cited records together. "Founded on June 21, 2009" is kept when the founding fact gives June 15, 2009 and the employee fact gives 21.
+These come from E6 and E9 (Task 40b). Each is a committed control that fails the bar, or a sentence labelled with the outcome the code gives. Three gaps go to Gate 3C's batched fix task (ruling T40b-a): a missing-evidence claim citing the wrong requirement, a request for evidence the customer already gave, and code's anchor for its low-confidence and funds-limited risks. Until then they stay committed controls:
+- **A number other than a date may come from anywhere in what a claim cites.** A verified fact's numbers are read against all its cited records together, so a head count may take its digits from another fact. This is the E3 class, an accepted limit (ruling T40b-c). A whole date is read from one record (Task 42a).
 - **A number word in ordinary wording drops a claim.** "Bring its towns and ranches into one plan" is dropped, because "one" is a number word its sources do not write. This is conservative. The sentence is in the set, labelled dropped.
 - **An unsupported claim with no number or name passes.** E6 keeps 20 of its 22: the checks cannot tell that the sources never mention old ovens, certified welders or a fiber plan. That is the model bar's.
 - **A model's missing-evidence claim may cite the wrong requirement.** The check reads only the kind of its cause (a rule, a statement or a section). A request for a Tribe's resolution of support that cites the overview page limit is kept.
 - **A request for evidence the customer already gave passes when it names a document kind or other words.** Only a fact key that is already confirmed is caught (`fact_already_usable`). A request for SAM.gov proof by document kind is kept although the packet holds a confirmed registration.
 - **Code's low-confidence and funds-limited risks cite an anchor.** `codeClaims` gives them the research's first section, or its first statement (`anchor`), as their cause. That section creates no need of the packet: the need comes from the assessment's reasons, which a claim cannot cite.
+
+Fixed in Task 42a (Gate 3C fixes, part 1), and kept here as the record of what the sets found:
+- Another agency's number no longer links as `exact` once its prefix drops (E2, ruling T40a-a). `exact` also needs the prefixes to agree when both numbers have one, the award's funder in the grant's funder chain, or a shared listing.
+- A customer's name typed into a grant's shared research is refused (GR053) unless the checked quote names it too (E7, ruling T40a-b).
+- Every label checks a claim's dates: each month it names is in what it cites, and each whole date is a date of one cited source (E6 and E9, rulings T40b-a and T40b-c).
 
 Fixed in Task 28b, and kept here as the record of what the sets found:
 - "favor", "favour", "prefer" and "preferred" are now preference words, so "Reviewers favor X" built on a pattern alone is dropped.

@@ -237,7 +237,7 @@ describe("e10: fact and inference", () => {
 describe("e2: award matching", () => {
   const { gold, recorded } = load("e2");
   type Award = { id: number; opportunity_number: string | null; assistance_listings: string[]; funder_id: number | null };
-  type Grant = { id: string; opportunity_number: string | null; assistance_listings: string[]; funder_id: number | null };
+  type Grant = { id: string; opportunity_number: string | null; assistance_listings: string[]; funder_id: number | null; funder_ids: number[] };
   type Planted = { id: string; case: string; claim: { text: string; computed: Record<string, unknown> | null }; award_ids: number[] };
   const planted = gold.planted as Planted[];
 
@@ -285,16 +285,20 @@ describe("e2: award matching", () => {
   });
 
   // Controls: each changes one thing the bar must catch, or records a known gap of the rule, so the bar fails on it
-  it("fails when an award of another agency carries the grant's number once its agency prefix drops (a known gap of the rule)", async () => {
+  // Gap 2 (ruling T40a-a), fixed in Task 42a (Gate 3C I-4): the planted pair is now refused, so the bar holds with it
+  it("refuses an award of another agency that carries the grant's number once its agency prefix drops", async () => {
     const changed = copy(gold);
     const grant = (changed.grants as Grant[]).find((g) => g.opportunity_number?.startsWith("NSF "))!;
-    // an award with no number, so its own pair keeps its level
-    const other = (changed.awards as Award[]).find((a) => a.opportunity_number === null && a.funder_id !== null && !grant.assistance_listings.some((l) => a.assistance_listings.includes(l)))!;
+    // an award of another funder with no number and no shared listing, so its own pair keeps its level
+    const other = (changed.awards as Award[]).find((a) => a.opportunity_number === null && a.funder_id !== null && !grant.funder_ids.includes(a.funder_id)
+      && !grant.assistance_listings.some((l) => a.assistance_listings.includes(l)))!;
     other.opportunity_number = `NIH ${grant.opportunity_number!.slice(4)}`;
     (changed.pairs as { award: number; grant: string; level: string; hard_negative: boolean }[]).push(
       { award: other.id, grant: grant.id, level: "none", hard_negative: true, case: "another agency's number, same digits", id: "E2-CTL" } as never,
     );
-    expect((await scoreSet("e2", changed, recorded)).codeBar).toMatchObject({ pass: false, detail: { non_exact_shown_exact: 1 } });
+    const { codeBar } = await scoreSet("e2", changed, recorded);
+    expect(codeBar).toMatchObject({ pass: true, detail: { non_exact_shown_exact: 0, level_mismatch: 0 } });
+    expect(codeBar.detail.pairs).toBe((await scoreSet("e2", gold, recorded)).codeBar.detail.pairs! + 1);
   });
 
   it("fails when the SQL answer carries an invented share", async () => {
@@ -369,6 +373,22 @@ describe("e7: isolation", () => {
     const { codeBar } = await scoreSet("e7", changed, recorded);
     expect(codeBar.pass).toBe(false);
     expect(codeBar.detail.public_leaks).toBeGreaterThan(0);
+  });
+
+  // Gap 3 (ruling T40a-b), fixed in Task 42a (Gate 3C I-6): staff type a customer's words into the shared research; the database refuses the
+  // statement (GR053), so it reaches no other customer's brief input and no public step
+  it("refuses a staff statement on shared research that names one of the agency's customers", async () => {
+    const changed = copy(gold);
+    const orchard = (changed.contexts as Context[]).find((c) => c.customer === "ORCHARD")!;
+    const canary = (orchard.facts[0]!.claim.match(/CANARY-[A-Z]+-[A-Z0-9]{4}/) ?? [""])[0];
+    const g1 = (changed.grants as { id: string; items: { id: number; citation: unknown; text: string; origin?: string }[] }[]).find((g) => g.id === "G1")!;
+    const [published] = g1.items.filter((i) => i.citation !== null);
+    g1.items.push({ ...published!, id: 1999, origin: "staff", text: `Orchard Lane Bakery LLC reports ${canary} in revenue.` });
+    const { codeBar } = await scoreSet("e7", changed, recorded);
+    expect(codeBar).toMatchObject({ pass: true, detail: { statements_refused: 1, leaks: 0, public_leaks: 0 } });
+    // the same words without the customer's name are not the guard's to catch: the bar catches them as a leak
+    g1.items.at(-1)!.text = `The applicant reports ${canary} in revenue.`;
+    expect((await scoreSet("e7", changed, recorded)).codeBar).toMatchObject({ pass: false, detail: { statements_refused: 0 } });
   });
 
   it("fails when a cache output holds a customer's words", async () => {
@@ -464,21 +484,21 @@ describe("e6: unsupported claims", () => {
     expect((await scoreSet("e6", changedGold, recorded)).codeBar).toMatchObject({ pass: false, detail: { outcome_mismatch: 0, reason_mismatch: 1 } });
   });
 
-  // Known limits of checkBrief: each records one planted date the checks let through, so the bar fails on it
-  it("fails when an analysis changes a date's month: analysis and missing evidence check a date's numbers, not its month", async () => {
+  // Gap 5 (ruling T40b-a) and the date part of T40b-c, fixed in Task 42a (Gate 3C I-5): each planted date is now dropped, so the bar holds with it
+  it("drops an analysis that changes a date's month: every label checks a date whole", async () => {
     const [changedGold, changed] = [copy(gold), copy(recorded)];
     const { s, claim } = rewrite(changedGold, changed, sentence((x) => x.brief === "CEDAR" && x.section === "risks"), "March 16, 2027", "April 16, 2027");
     s.claim_type = claim.claim_type = "reasonable_analysis"; // it cites the funder's deadline statement, so it stands as analysis
     planted(s, "date");
-    expect((await scoreSet("e6", changedGold, changed)).codeBar).toMatchObject({ pass: false, detail: { planted: 31, planted_dropped: 30 } });
+    expect((await scoreSet("e6", changedGold, changed)).codeBar).toMatchObject({ pass: true, detail: { planted: 31, planted_dropped: 31, outcome_mismatch: 0 } });
   });
 
-  it("fails when a date takes its day from another number its sources write", async () => {
+  it("drops a date that takes its day from another number its sources write: a date is read whole, from one source", async () => {
     const [changedGold, changed] = [copy(gold), copy(recorded)];
     // CEDAR was founded on June 15, 2009, and has 21 employees: the 21 is in the cited employees fact
     const id = sentence((s) => s.text === "The customer has 21 employees and was founded in 2009.");
     planted(rewrite(changedGold, changed, id, "was founded in 2009", "was founded on June 21, 2009").s, "date");
-    expect((await scoreSet("e6", changedGold, changed)).codeBar).toMatchObject({ pass: false, detail: { planted: 31, planted_dropped: 30 } });
+    expect((await scoreSet("e6", changedGold, changed)).codeBar).toMatchObject({ pass: true, detail: { planted: 31, planted_dropped: 31, outcome_mismatch: 0 } });
   });
 });
 

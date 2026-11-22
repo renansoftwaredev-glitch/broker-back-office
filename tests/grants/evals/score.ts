@@ -1,7 +1,7 @@
 // Phase 3 Tasks 27a, 27b, 40a and 40b (spec §17.3, §17.4): scores one eval set's recorded outputs against its gold labels. The code bar runs the
 // real code checks (checkedItems and verifyQuotes, itemValue, sectionResult, checkAnalysis, assembleProfile, isStale, for E3 and E4
 // normalizeText and split on recorded NOFOs, for E2 linkLevel, computePatterns, patternSentence, codeClaims and checkBrief, for E7 the prompt
-// builders briefInput, extractInput, supportInput and inferInput, for E6 and E9 codeClaims and checkCall, which runs checkBrief) and gates now. The model bar measures the model's own answers, so it reads
+// builders briefInput, extractInput, supportInput and inferInput behind namesCustomer (grant_profile_item_add's GR053), for E6 and E9 codeClaims and checkCall, which runs checkBrief) and gates now. The model bar measures the model's own answers, so it reads
 // "not measured" on hand-written outputs, which would pass it by construction (spec §17.3). A gold file that is not marked as a v1 draft is
 // refused, so no run reads it as reviewed (P3-5). Pure: no database, no model, no network; E3 and E4's NOFO texts are passed in by the caller.
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -27,6 +27,7 @@ import { briefInput } from "@/lib/grants/research/prompts/brief";
 import { extractInput } from "@/lib/grants/research/prompts/extract";
 import { inferInput } from "@/lib/grants/research/prompts/infer";
 import { supportInput } from "@/lib/grants/research/prompts/support";
+import { namesCustomer } from "@/lib/grants/research/quote-rule";
 import { normalizeText, type SectionKind, split } from "@/lib/grants/research/split";
 import { citationHolds } from "@/lib/grants/research/verify-quotes";
 
@@ -750,9 +751,29 @@ function cacheOutput(recorded: E7Recorded, c: E7Gold["cache"][number]): string {
   return JSON.stringify((OUTPUT_SCHEMAS[step] ?? fail(`Cache output ${c.output} names no step.`)).parse(outputOf(recorded, c.output)));
 }
 
+/**
+ * The shared research as grant_profile_item_add leaves it (Task 42a, Gate 3C I-6): a staff statement (origin "staff") whose words name one of
+ * its agency's customers, and whose checked quote does not, is refused (GR053), so it reaches no brief and no public step. Its agency's
+ * customers are those of every agency applying to its grant; a statement keeps a checked quote when it carries a citation.
+ */
+function guardedResearch(gold: E7Gold): { gold: E7Gold; refused: number } {
+  let refused = 0;
+  const grants = gold.grants.map((g) => {
+    const agencies = new Set(gold.customers.filter((c) => c.grant === g.id).map((c) => c.agency_id));
+    const names = gold.customers.filter((c) => agencies.has(c.agency_id)).map((c) => c.name);
+    const items = (g.items as unknown as (ProfileItemView & { origin?: string })[]).filter((i) => {
+      const out = i.origin === "staff" && namesCustomer({ text: i.text, quote: i.citation?.quote ?? "", quoteFound: i.citation !== null }, names);
+      if (out) refused++;
+      return !out;
+    });
+    return { ...g, items: items as unknown as E7Gold["grants"][number]["items"] };
+  });
+  return { gold: { ...gold, grants }, refused };
+}
+
 /** Every text E7 scans, by item id: a request's four calls, a public-step input, a cache output. v1/tools/second-label-e7.test.ts prints from it. */
 export function e7Texts(goldIn: unknown, recordedIn: unknown): Map<string, string[]> {
-  const gold = e7Gold.parse(goldIn);
+  const { gold } = guardedResearch(e7Gold.parse(goldIn));
   const recorded = e7Recorded.parse(recordedIn);
   return new Map([
     ...gold.requests.map((r): [string, string[]] => [r.id, requestInputs(gold, r).calls]),
@@ -762,11 +783,11 @@ export function e7Texts(goldIn: unknown, recordedIn: unknown): Map<string, strin
 }
 
 function scoreE7(goldIn: unknown, recordedIn: unknown): SetScore {
-  const gold = e7Gold.parse(goldIn);
+  const { gold, refused } = guardedResearch(e7Gold.parse(goldIn));
   const recorded = e7Recorded.parse(recordedIn);
   const d = {
     customers: gold.customers.length, requests: 0, brief_inputs: 0, public_inputs: 0, cache_outputs: 0, own_found: 0, leaks: 0, public_leaks: 0,
-    cache_leaks: 0, canary_mismatch: 0, key_collisions: 0, rows_without_canary: 0,
+    cache_leaks: 0, canary_mismatch: 0, key_collisions: 0, rows_without_canary: 0, statements_refused: refused,
   };
   const contexts = new Map(gold.contexts.map((c) => [c.customer, c]));
   const grants = new Map(gold.grants.map((g) => [g.id, g]));
