@@ -4,8 +4,7 @@
 // and checks, the model input builders and the exports. No model is called: the model answers are the recorded hand-written ones of
 // tests/fixtures/grants/writer/model/. v1/baseline.json holds each set's code bar, its size and the sha-256 of its gold file, so a gold file
 // never changes without the baseline. What only the database can show is pointed to (a pgTAP, integration or e2e file and the words of its
-// assertion), and the replay checks that each pointer still names a test. It runs under the unit config until sync S2 moves it into
-// eval:grants (README.md).
+// assertion), and the replay checks that each pointer still names a test. It runs in eval:grants (sync S2; README.md).
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
@@ -46,7 +45,7 @@ const DIR = "tests/grants/evals/writer/v1";
 const SETS = ["w1-citations", "w2-limits", "w3-scope", "w4-independence", "w5-coverage", "w6-budget", "w7-isolation", "w8-test-data", "w9-export", "w10-words"] as const;
 type SetName = (typeof SETS)[number];
 const REVIEW_STATUS = "draft, pending review by a grant professional";
-const BASELINE_SHA256 = "97f1d87937ccb9b7f5cbc795d81905309776c33806cd094f738fa9a9b8a87487"; // sha-256 of v1/baseline.json read as LF text
+const BASELINE_SHA256 = "3e48cfcb8b1b98a1c2a863cd60af1b683d14202c2116881eb75fbb89ba75760d"; // sha-256 of v1/baseline.json read as LF text
 // task WL1-score: the sets spec §19.3 gives no model bar; the others are measured on WL1 by live-wl1.test.ts
 const NO_MODEL_BAR: readonly SetName[] = ["w3-scope", "w4-independence", "w6-budget", "w8-test-data", "w9-export"];
 

@@ -3,6 +3,7 @@
 // checked against its TypeScript source, so the SQL twins are tested on exactly the cases the TypeScript halves are.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { bannedWords } from "@/lib/grants/research/claims";
 import { BANNED_WORDS, bannedIn } from "@/lib/grants/writer/draft/words";
 
 const sql = readFileSync("supabase/tests/grants_p4_versions.test.sql", "utf8");
@@ -69,9 +70,13 @@ describe("the pgTAP copies of the case tables", () => {
   it("$words$: bannedIn gives each sample's hit, and every pattern of BANNED_WORDS is the first match of a sample", () => {
     const samples = literal("words") as { text: string; hit: string | null }[];
     for (const w of samples) expect(bannedIn(w.text), w.text).toBe(w.hit);
-    const first = new Set(samples.map((w) => BANNED_WORDS.findIndex((re) => re.test(w.text))));
+    // sync S2 (ruling S2-a): one list. Phase 3's bannedWords refuses its own words, and the hit is a stretch it refuses; BANNED_WORDS holds
+    // only Phase 4's additions, which decide the rest
+    for (const w of samples.filter((x) => bannedWords(x.text) !== null)) expect(bannedWords(w.hit ?? ""), w.text).not.toBeNull();
+    const own = samples.filter((w) => bannedWords(w.text) === null);
+    for (const w of own) expect(w.hit !== null, w.text).toBe(BANNED_WORDS.some((re) => re.test(w.text)));
+    const first = new Set(own.map((w) => BANNED_WORDS.findIndex((re) => re.test(w.text))));
     expect([...BANNED_WORDS.keys()].filter((i) => !first.has(i))).toEqual([]);
-    // the share rule: a percent next to success or approval, which no pattern of the list matches
-    expect(samples.some((w) => w.hit !== null && BANNED_WORDS.every((re) => !re.test(w.text)))).toBe(true);
+    expect(BANNED_WORDS.filter((re) => ["We guarantee it.", "The odds are good.", "Past winners."].some((t) => re.test(t)))).toEqual([]);
   });
 });
