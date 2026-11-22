@@ -61,7 +61,9 @@ const WHY: Record<string, string> = {
 const GLOBALS = new Set(["Boolean", "Number"]);
 const CONSTRUCTORS = new Set(["Date", "Error", "RegExp", "Intl.DateTimeFormat"]);
 // a page script's calls: its own functions, and these reads
-const PAGE_READS = new Set(["getAttribute", "closest", "querySelector", "querySelectorAll", "matches", "contains", "getBoundingClientRect", "trim", "keys", "some", "every", "startsWith"]);
+const PAGE_READS = new Set(["getAttribute", "closest", "querySelector", "querySelectorAll", "matches", "contains", "getBoundingClientRect", "trim", "keys", "some", "every", "startsWith",
+  // ES-2a fix round 1 (item 15): the signature pad's pixels, read from its canvas
+  "getContext", "getImageData"]);
 const IN_PAGE = new Set(["evaluate", "waitForFunction"]);
 // the packages an editor spec may import from, by name (a type-only import does nothing at run time and is not checked)
 const MODULES: Record<string, string[]> = { "@playwright/test": ["expect", "test"], "@pdfme/pdf-lib": ["PDFDocument"], "node:fs": ["mkdirSync"] };

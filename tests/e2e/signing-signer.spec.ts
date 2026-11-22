@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { PDFDocument } from "@pdfme/pdf-lib";
 import { expect, test } from "@playwright/test";
 import { axe, hydrated } from "./helpers";
-import { corruptSignedCopy, createClientAsAdmin, deleteClientsNamed, seedSigningRequest, setSigningAccessCode, signingEventKinds, signingMethods } from "./users";
+import { addSigningField, corruptSignedCopy, createClientAsAdmin, deleteClientsNamed, seedSigningRequest, setSigningAccessCode, signingEventKinds, signingMethods } from "./users";
 
 // The signer link, /s/<token> (engine Task 84a), opened in fresh browser contexts with no login. Each test seeds its own request with the
 // service role (the send form is Task 84b).
@@ -170,4 +170,53 @@ test("an access code: only the code step until the code passes, without JavaScri
   await axe(shown);
   expect(await signingEventKinds(other)).toEqual(["sent"]);
   await js.close();
+});
+
+// ES-2a fix round 1 (item 9, review m3): the fit check runs again when the signer switches to drawing, so a name too long for the typed
+// signature's box stops blocking once the signature is drawn (and blocks again on Type instead).
+test("switching between typing and drawing checks again whether the name fits its box", async ({ browser }) => {
+  const token = await seedSigningRequest(clientId, await contract());
+  addSigningField(token, "signature", { x: 0.1, y: 0.8, w: 0.1, h: 0.03 });
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/s/${token}`);
+  await hydrated(page);
+  const name = page.getByLabel("Type your name");
+  await name.fill("Casey Signerwithaverylongname Andanotherlongfamilyname Thirdname Fourthname");
+  await expect(name).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByText(/Your name is too long to print in its box/).first()).toBeVisible();
+  await page.getByRole("button", { name: "Draw instead" }).click();
+  await expect(name).not.toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByText(/Your name is too long to print in its box/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Type instead" }).click();
+  await expect(name).toHaveAttribute("aria-invalid", "true");
+  await context.close();
+});
+
+// ES-2a fix round 1 (item 15, review m10): a stroke the browser cancels (a scroll, a palm, a call) is kept as drawn, and later moves with
+// the button still down draw nothing. The browser's pointercancel cannot come from the mouse, so it is sent to the pad here.
+test("a stroke the browser cancels is kept, and nothing more is drawn until the next press", async ({ browser }) => {
+  const token = await seedSigningRequest(clientId, await contract());
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/s/${token}`);
+  await hydrated(page);
+  await page.getByRole("button", { name: "Draw instead" }).click();
+  const pad = page.getByLabel("Signature drawing area");
+  await pad.scrollIntoViewIfNeeded();
+  const box = (await pad.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.5);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.5, { steps: 5 });
+  await pad.dispatchEvent("pointercancel", { pointerId: 1, pointerType: "mouse", isPrimary: true });
+  await expect(page.getByText("Drawing ready.")).toBeVisible();
+  await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.5, { steps: 5 });
+  await page.mouse.up();
+  const ink = (x: number) =>
+    pad.evaluate((canvas: HTMLCanvasElement, at: number) => canvas.getContext("2d")!.getImageData(at * canvas.width, canvas.height / 2, 1, 1).data[3]! > 0, x);
+  expect(await ink(0.3)).toBe(true);
+  expect(await ink(0.7)).toBe(false);
+  await context.close();
 });
