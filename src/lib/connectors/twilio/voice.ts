@@ -20,6 +20,8 @@ export const voiceStepUrl = (step: VoiceStep) => appUrl(`/api/hooks/twilio/voice
 
 /** §9.1: the end of a screened team ring (backup mode): `after` then reads the call's answered mark, not DialCallStatus (C286). */
 export const screenedAfterUrl = () => appUrl("/api/hooks/twilio/voice/after?ring=screen");
+/** F2-O (EN963): the end of the first ring of a number given to a team member: answered ends there; else the number's own way. */
+export const memberAfterUrl = () => appUrl("/api/hooks/twilio/voice/after?ring=member");
 /** EN536 (I2, M5): the key window's and the screen's addresses carry what the caller (the notice) and the screened phone (the screen) were
  *  told about recording, signed like `gen`; the key step records only on its mark, and the screen says it only on its own, never on a
  *  fresh read of the settings. */
@@ -88,8 +90,9 @@ export function voiceAnswer(
   urls: VoiceUrls,
   ring: { browsers: string[]; contactId: number | null } = { browsers: [], contactId: null },
   screened = false,
+  noticeSaid = false, // F2-O: after a member's own ring, which said the recording notice already
 ): string {
-  const first = n.record_calls ? say(n.record_notice) : "";
+  const first = n.record_calls && !noticeSaid ? say(n.record_notice) : "";
   // Task R4b-2 (Twilio's <Client> page): each person who takes calls in the browser rings too, by identity, with the caller's contact for
   // the pop-up; a Dial rings at most ten nouns [A] (the page says up to ten), the forward numbers first
   const browsers = ring.browsers.slice(0, Math.max(0, DIAL_MAX - n.forward_to.length));
@@ -106,6 +109,24 @@ export function voiceAnswer(
     ? ` record="record-from-answer-dual" recordingStatusCallback="${esc(urls.recording)}" recordingStatusCallbackMethod="POST" recordingStatusCallbackEvent="completed"`
     : "";
   return twiml(`${first}<Dial timeout="${n.ring_seconds}" action="${esc(screened ? screenedAfterUrl() : urls.after)}"${record}>${numbers}</Dial>`);
+}
+
+/** F2-O (EN963): a call to a number given to a team member rings that member first, alone, for the number's ring time: their browser
+ *  (by identity, with the caller's contact for the pop-up) and/or their cell, as their My calls settings say; each answer reports to `leg`,
+ *  as the number's own ring does. The recording notice and the recording are the number's own. The Dial's end goes to memberAfterUrl. */
+export function memberRingTwiml(
+  n: { ring_seconds: number; record_calls: boolean; record_notice: string },
+  member: { identity: string | null; cell: string | null; contactId: number | null },
+  urls: Pick<VoiceUrls, "leg" | "recording">,
+): string {
+  const contact = member.contactId === null ? "" : `<Parameter name="contact" value="${member.contactId}"/>`;
+  const nouns =
+    (member.identity ? `<Client statusCallbackEvent="answered" statusCallback="${esc(urls.leg)}"><Identity>${esc(member.identity)}</Identity>${contact}</Client>` : "") +
+    (member.cell ? `<Number statusCallbackEvent="answered" statusCallback="${esc(urls.leg)}">${esc(member.cell)}</Number>` : "");
+  const record = n.record_calls
+    ? ` record="record-from-answer-dual" recordingStatusCallback="${esc(urls.recording)}" recordingStatusCallbackMethod="POST" recordingStatusCallbackEvent="completed"`
+    : "";
+  return twiml(`${n.record_calls ? say(n.record_notice) : ""}<Dial timeout="${n.ring_seconds}" action="${esc(memberAfterUrl())}"${record}>${nouns}</Dial>`);
 }
 
 /** §9.1 (I8, EN310's pattern): what a forward phone hears when it answers a screened ring: who the call is for ("This call is recorded."

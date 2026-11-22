@@ -5,7 +5,7 @@ import "server-only";
 import type { PollSpec } from "@/lib/automation/polls";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
-import { pollA2p } from "./a2p";
+import { pollA2p, pollSharedA2p } from "./a2p";
 import { asHold, type TwilioAuth, twilioCall, twilioCredentials } from "./client";
 import { applyTwilioStatus } from "./sms";
 
@@ -67,14 +67,16 @@ export const twilioAccountPoll: PollSpec = {
   everyMs: 24 * 3_600_000,
   jitterMs: 3_600_000,
   async run({ db, now, deadline }) {
-    const { auth, serviceSid } = await twilioCredentials(db);
+    const { auth, serviceSid, shared } = await twilioCredentials(db);
     const account = await readAccount(auth).catch((error: unknown) => {
       throw asHold(error);
     });
     const problem = accountProblem(account);
     if (problem) throw new ProviderError(problem, 401, false, null);
     await recheckStuck(db, auth, now, deadline);
-    await pollA2p(db, auth, serviceSid, deadline);
+    // F2-O (EN964): a shared registered service's status is its campaign's; the client's own registration steps are for its own service
+    if (shared && serviceSid) await pollSharedA2p(db, auth, serviceSid, deadline);
+    else await pollA2p(db, auth, serviceSid, deadline);
     return { cursor: null };
   },
 };

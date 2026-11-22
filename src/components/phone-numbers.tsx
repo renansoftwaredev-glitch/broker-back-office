@@ -4,13 +4,13 @@ import { Check, ChevronDown, Phone, Search } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { NumberCallSettings } from "@/components/phone-number-settings";
-import { FormError, TextField } from "@/components/text-field";
+import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { RowMenu } from "@/components/ui/row-menu";
 import { useSubmit } from "@/components/use-submit";
 import { buyTwilioNumber, type FoundNumbers, findTwilioNumbers } from "@/lib/actions/connections";
-import { makeNumberDefault, setCallsAbroad, setNumberLabel } from "@/lib/actions/phone-numbers";
+import { makeNumberDefault, setCallsAbroad, setNumberLabel, setNumberMember } from "@/lib/actions/phone-numbers";
 import { ABROAD_WORDS, forwardRefusal, spokenNumber } from "@/lib/calls/words";
 import type { NumberCalls } from "@/lib/connectors/twilio/spec";
 
@@ -18,11 +18,13 @@ import type { NumberCalls } from "@/lib/connectors/twilio/spec";
 // known, and Default; owners and admins rename it and make it the default from the row's menu. "Call settings" opens the number's own
 // settings under its row (moved here from the Connections page's Twilio row; staff read them in one sentence). Add a number (owners and
 // admins, Twilio connected): search Twilio's numbers by area code or by city and state, choose one, and buy it only after the yes to
-// "Buy <number> for $<price> a month on your Twilio account?", the price being Twilio's.
-export type PhoneNumberRow = NumberCalls & { label: string | null; number_type: string | null; is_default: boolean };
+// "Buy <number> for $<price> a month on your Twilio account?", the price being Twilio's. Task F2-O (EN963): a number given to one team
+// member says who has it; owners and admins give it from the row's menu, or make it shared again.
+export type PhoneNumberRow = NumberCalls & { label: string | null; number_type: string | null; is_default: boolean; member_user_id: string | null };
 const TYPE_WORDS: Record<string, string> = { local: "Local", toll_free: "Toll-free", mobile: "Mobile" };
+type TeamOption = { userId: string; email: string };
 
-export function PhoneNumberItem({ clientId, number, admin, editable, business, hipaa, abroad }: {
+export function PhoneNumberItem({ clientId, number, admin, editable, business, hipaa, abroad, team }: {
   clientId: number;
   number: PhoneNumberRow;
   admin: boolean;
@@ -30,16 +32,20 @@ export function PhoneNumberItem({ clientId, number, admin, editable, business, h
   business: string;
   hipaa: boolean;
   abroad: boolean; // Task C174 (C169): the client's "Allow calls to other countries"
+  team: TeamOption[]; // who can be given the number (F2-O)
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [giving, setGiving] = useState(false);
   const [status, setStatus] = useState("");
   const [problem, setProblem] = useState("");
   const menu = useRef<HTMLButtonElement>(null);
   const settingsId = useId();
   const spoken = spokenNumber(number.e164);
   const name = number.label ?? spoken;
+  // F2-O: who has the number; someone no longer on the team reads as such until the database clears it
+  const holder = number.member_user_id ? (team.find((m) => m.userId === number.member_user_id)?.email ?? "someone no longer on this team") : null;
   // Task C174 (C169): a forward number saved before the call rule, or one the switch no longer allows, stays stored and is not rung
   const skipped = number.forward_to.flatMap((e164) => {
     const why = forwardRefusal(e164, abroad);
@@ -78,6 +84,7 @@ export function PhoneNumberItem({ clientId, number, admin, editable, business, h
               </Chip>
             )}
             <span>{number.voice_on ? "Takes calls here" : "Calls not taken here"}</span>
+            {holder && <span className="[overflow-wrap:anywhere]">Given to {holder}</span>}
           </p>
         </div>
         <div className="flex items-center gap-1">
@@ -93,6 +100,7 @@ export function PhoneNumberItem({ clientId, number, admin, editable, business, h
               items={[
                 { label: "Rename", run: () => setRenaming(true), opens: true },
                 ...(number.is_default ? [] : [{ label: "Make default", run: () => void makeDefault() }]),
+                { label: "Give to a team member", run: () => setGiving(true), opens: true },
               ]}
             />
           )}
@@ -118,6 +126,17 @@ export function PhoneNumberItem({ clientId, number, admin, editable, business, h
           onDone={(saved) => {
             setRenaming(false);
             if (saved !== undefined) setStatus(saved ? `Renamed to ${saved}.` : "Name cleared.");
+            menu.current?.focus();
+          }}
+        />
+      )}
+      {giving && (
+        <GiveForm
+          number={number}
+          team={team}
+          onDone={(words) => {
+            setGiving(false);
+            if (words) setStatus(words);
             menu.current?.focus();
           }}
         />
@@ -208,6 +227,53 @@ function RenameForm({ number, onDone }: { number: PhoneNumberRow; onDone: (saved
         Cancel
       </Button>
       <FormError id={errorId} message={error && !fieldErrors.label ? error : null} />
+    </form>
+  );
+}
+
+/** F2-O (EN963): give the number to one team member, or leave it shared; the field takes focus, Save or Cancel gives it back to the menu. */
+function GiveForm({ number, team, onDone }: { number: PhoneNumberRow; team: TeamOption[]; onDone: (words?: string) => void }) {
+  const router = useRouter();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const id = `member_${number.id}`;
+  const errorId = useId();
+  useEffect(() => document.getElementById(id)?.focus(), [id]);
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const userId = String(new FormData(event.currentTarget).get(id) ?? "") || null;
+    if (!(await submit(() => setNumberMember({ phoneNumberId: number.id, userId })))) return;
+    router.refresh();
+    onDone(userId ? `Given to ${team.find((m) => m.userId === userId)?.email ?? "them"}.` : "Shared now.");
+  }
+
+  return (
+    <form
+      ref={formRef}
+      method="post"
+      onSubmit={onSubmit}
+      onKeyDown={(event) => event.key === "Escape" && onDone()}
+      noValidate
+      aria-label={`Give ${spokenNumber(number.e164)} to a team member`}
+      className="flex flex-wrap items-end gap-2 px-5 pb-4 pl-[4.5rem] max-md:px-4"
+    >
+      <div className="w-full max-w-80">
+        <SelectField label="Given to" id={id} defaultValue={number.member_user_id ?? ""} hint="Their calls and texts go out from it, and calls and texts to it reach them." error={fieldErrors.userId}>
+          <option value="">Shared (no one)</option>
+          {team.map((m) => (
+            <option key={m.userId} value={m.userId}>
+              {m.email}
+            </option>
+          ))}
+        </SelectField>
+      </div>
+      <Button type="submit" disabled={busy} aria-describedby={error ? errorId : undefined}>
+        Save
+      </Button>
+      <Button type="button" variant="ghost" onClick={() => onDone()}>
+        Cancel
+      </Button>
+      <FormError id={errorId} message={error && !fieldErrors.userId ? error : null} />
     </form>
   );
 }

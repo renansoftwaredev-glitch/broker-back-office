@@ -15,7 +15,7 @@ import { CONNECT_GHL_FIRST } from "@/lib/connectors/ghl-sms/spec";
 import { type GbpLocation, listGbpLocations } from "@/lib/connectors/google/gbp";
 import { googleAuthUrl, googleConfigured, googleRedirectUri, revokeGoogle, stateParam } from "@/lib/connectors/google/oauth";
 import { GOOGLE_SCOPE_KEYS, GOOGLE_SCOPES, type GoogleScopeKey } from "@/lib/connectors/google/spec";
-import { pollA2p, readSite, readStep, REGISTRATION_COLUMNS, type Registration, registrationStatus, statusLabel, type StepDone, stepRefusal, stepsOf } from "@/lib/connectors/twilio/a2p";
+import { pollA2p, pollSharedA2p, readSite, readStep, REGISTRATION_COLUMNS, type Registration, registrationStatus, serviceCampaign, statusLabel, type StepDone, stepRefusal, stepsOf } from "@/lib/connectors/twilio/a2p";
 import {
   A2P_FIELD_KEYS,
   A2P_STATUS_WORDS,
@@ -45,9 +45,28 @@ import {
 import { readAccount, twilioAccountPoll } from "@/lib/connectors/twilio/account";
 import { inactiveCode, type TwilioAuth, twilioCredentials } from "@/lib/connectors/twilio/client";
 import { inboundUrl } from "@/lib/connectors/twilio/inbound";
-import { attachNumber, buyNumber, ensureService, listNumbers, localPrice, ownedNumber, readNumber, searchLocal, serviceNumbers } from "@/lib/connectors/twilio/numbers";
+import {
+  attachNumber,
+  buyNumber,
+  detachNumber,
+  ensureService,
+  hostOf,
+  listNumbers,
+  listServices,
+  localPrice,
+  type NumberSettings,
+  numberSettings,
+  ownedNumber,
+  pointNumber,
+  readNumber,
+  readService,
+  searchLocal,
+  serviceMembers,
+  serviceNumbers,
+  settingsForm,
+} from "@/lib/connectors/twilio/numbers";
 import { ACCOUNT_SID, AUTH_TOKEN, FORWARD_MAX, INACTIVE_WORDS, twilioCard, type TwilioNumber, VOICE_ELSEWHERE_WORDS } from "@/lib/connectors/twilio/spec";
-import { setNumberVoice, type VoiceBefore } from "@/lib/connectors/twilio/voice";
+import { setNumberVoice, type VoiceBefore, voiceStepUrl } from "@/lib/connectors/twilio/voice";
 import { removeVoiceApp } from "@/lib/connectors/twilio/voice-app";
 import { dmarcProblem, dmarcRecords, organizationalDomain } from "@/lib/connectors/dmarc";
 import { resendKey } from "@/lib/connectors/resend/client";
@@ -66,7 +85,7 @@ import { GhlAuthError } from "@/lib/ghl/types";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 import { CONTACT_ZONES } from "@/lib/time";
-import { attempt, begin, CODE_MESSAGES, changes, dbFailure, fail, idOnly, invalid, isDay, recordId, requireClientAdmin, requiredText, type Supabase, writtenId } from "./common";
+import { attempt, begin, CODE_MESSAGES, changes, dbFailure, fail, idOnly, invalid, isDay, recordId, refuseDemo, requireClientAdmin, requiredText, type Supabase, writtenId } from "./common";
 import type { ActionResult } from "./result";
 
 // The client's Connections and Closed days settings (engine Task 15), and a contact's time zone. Owners and admins change everything here
@@ -526,7 +545,7 @@ function twilioFailed(error: unknown, client: number, what: string): never {
 }
 
 // The client's stored account and token; a client with none is told to connect first.
-async function storedTwilio(db: ScopedDb, client: number, connected = true): Promise<{ auth: TwilioAuth; serviceSid: string | null }> {
+async function storedTwilio(db: ScopedDb, client: number, connected = true): Promise<{ auth: TwilioAuth; serviceSid: string | null; shared: boolean }> {
   try {
     return await twilioCredentials(db, { connected });
   } catch (error) {
@@ -572,15 +591,23 @@ export async function connectTwilio(input: { client_id: number; account_sid: str
     if (account.status !== "active") throw fail(`This Twilio account is ${["suspended", "closed"].includes(account.status) ? account.status : "not active"}. Fix it in Twilio first.`);
 
     // everything Twilio must accept comes first (review M1): a failure at Twilio writes nothing, so a previous connection stays as it was
-    const before = await db.select("messaging_settings", "twilio_account_sid, messaging_service_sid, a2p_provider").maybeSingle();
+    const before = await db.select("messaging_settings", "twilio_account_sid, messaging_service_sid, a2p_provider, twilio_service_shared").maybeSingle();
     if (before.error) throw dbFailure(before.error, "connect Twilio");
-    const was = before.data as { twilio_account_sid: string | null; messaging_service_sid: string | null; a2p_provider: string | null } | null;
+    const was = before.data as { twilio_account_sid: string | null; messaging_service_sid: string | null; a2p_provider: string | null; twilio_service_shared: boolean } | null;
     const sameAccount = was?.twilio_account_sid === auth.accountSid;
+    // F2-O (EN964): connecting the same account again keeps a shared registered service as it is (read, never changed); one gone from the
+    // account falls back to the CRM's own
+    const keptShared = sameAccount && was?.twilio_service_shared ? was.messaging_service_sid : null;
     let serviceSid: string;
-    let onService: { sid: string; phone_number: string }[];
+    let shared = false;
+    let onService: { sid: string; phone_number: string }[] = [];
     try {
-      serviceSid = await ensureService(auth, client, sameAccount ? (was?.messaging_service_sid ?? null) : null, inbound);
-      onService = await serviceNumbers(auth, serviceSid);
+      shared = !!keptShared && (await readService(auth, keptShared)) !== null;
+      if (shared) serviceSid = keptShared!;
+      else {
+        serviceSid = await ensureService(auth, client, sameAccount && !keptShared ? (was?.messaging_service_sid ?? null) : null, inbound);
+        onService = await serviceNumbers(auth, serviceSid);
+      }
     } catch (failure) {
       return twilioFailed(failure, client, "make the Messaging Service");
     }
@@ -598,10 +625,14 @@ export async function connectTwilio(input: { client_id: number; account_sid: str
       // through a2p_status_set, so the client and the agency's onboarding deal are told (review M4)
       if (was.a2p_provider === "twilio") await setA2pStatus(db, "not_started");
     }
-    const saved = await db.upsert("messaging_settings", { twilio_account_sid: auth.accountSid, messaging_service_sid: serviceSid }, { onConflict: "client_id" });
+    const saved = await db.upsert(
+      "messaging_settings",
+      { twilio_account_sid: auth.accountSid, messaging_service_sid: serviceSid, twilio_service_shared: shared },
+      { onConflict: "client_id" },
+    );
     if (saved.error) throw dbFailure(saved.error, "connect Twilio");
-    // the numbers already on the client's service are its own again (a reconnect after Disconnect, review I1); one another Trifecta client
-    // holds stays that client's (23505)
+    // the numbers already on the client's own service are its own again (a reconnect after Disconnect, review I1); one another Trifecta
+    // client holds stays that client's (23505). On a shared service (F2-O) only numbers moved here are, and those rows are kept
     const known = await db.select("phone_numbers", "provider_ref").eq("provider", "twilio");
     if (known.error) throw dbFailure(known.error, "connect Twilio");
     const mine = new Set(((known.data ?? []) as { provider_ref: string }[]).map((n) => n.provider_ref));
@@ -614,7 +645,7 @@ export async function connectTwilio(input: { client_id: number; account_sid: str
       .eq("provider", "twilio");
     if (connected.error) throw dbFailure(connected.error, "connect Twilio");
     await wakeHeld(db, client);
-    await a2pAfterConnect(db, client, auth, serviceSid);
+    await a2pAfterConnect(db, client, auth, serviceSid, shared);
     return { ok: true, data: { client_id: client } };
   });
 }
@@ -643,16 +674,257 @@ export async function checkTwilio(input: { client_id: number }): Promise<ActionR
   });
 }
 
-/** The account's numbers: texting through Trifecta, used elsewhere, or not in use (EN113). */
-export async function listTwilioNumbers(input: { client_id: number }): Promise<ActionResult<{ numbers: TwilioNumber[] }>> {
+// Task F2-O (Rulings EN963, EN964): Settings, Phone numbers lists the account's numbers and its Messaging Services; a client may text through
+// an existing registered service of its account that another app (GoHighLevel) uses too. The CRM only reads that service (never its inbound
+// settings, never UseInboundWebhookOnNumber), reads its A2P campaign, and moves a number to the CRM one at a time: the number's own SMS and
+// voice settings are stored first (twilio_number_move_save), then pointed here; moving it back puts back exactly what was stored. Numbers not
+// moved are never touched. Owners and admins only (twilioAdmin), never on credit repair, never for a demo client.
+
+const SHARED_USE_MOVE = "On a shared Messaging Service, use Move here.";
+const SERVICE_GONE = "This Messaging Service is not in this Twilio account any more. Refresh the list.";
+const SERVICE_TAKEN = "Another business here texts through this Messaging Service.";
+const SERVICE_HAS_NUMBERS =
+  "Numbers already text from the CRM's own Messaging Service here. Take them off it in your Twilio Console first, then disconnect Twilio, connect again and choose this service.";
+const MOVE_BACK_FIRST = "Move every number back first, then switch to the CRM's own service.";
+const NOT_SHARED = "Choose a registered Messaging Service first.";
+const NOT_MOVED = "This number was not moved here, so there is nothing to put back.";
+const A2P_SHARED = "This Messaging Service's A2P registration is read from Twilio. Change it where it was filed.";
+const onOtherService = (name: string) => `This number is on the Messaging Service ${name}, so it cannot move here. Choose that service to use it.`;
+
+export type TwilioAccountView = { numbers: TwilioNumber[]; service: { sid: string; name: string; shared: boolean; oneAddress: string | null } | null };
+export type TwilioServiceRow = { sid: string; name: string; a2p: A2pStatus; numbers: number; current: boolean };
+type Move = { provider_ref: string; e164: string; before: Partial<NumberSettings>; added: boolean };
+
+async function movesOf(db: ScopedDb): Promise<Move[]> {
+  const { data, error } = await db.rpc("twilio_number_moves_of", {});
+  if (error) throw dbFailure(error, "read the moved numbers");
+  return (Array.isArray(data) ? data : []) as Move[];
+}
+// A demo agency's client never changes an outside account (EN004, as Connect), and a typed demo client sends nothing (DS-9)
+async function refuseDemoAccount(supabase: Supabase, client: number) {
+  const { data: row, error } = await supabase.from("clients").select("agencies!clients_agency_id_fkey(is_demo)").eq("id", client).maybeSingle();
+  if (error) throw dbFailure(error, "check the client");
+  if (row?.agencies?.is_demo) throw fail(CODE_MESSAGES.EN004!);
+  await refuseDemo(supabase, client);
+}
+// A shared registered service's registration was filed with the other app: it is read from Twilio, never filed or set here (EN964)
+async function refuseShared(db: ScopedDb) {
+  const { data, error } = await db.select("messaging_settings", "twilio_service_shared").maybeSingle();
+  if (error) throw dbFailure(error, "read the Messaging Service");
+  if ((data as { twilio_service_shared: boolean } | null)?.twilio_service_shared) throw fail(A2P_SHARED);
+}
+async function recordedRefs(db: ScopedDb): Promise<Set<string>> {
+  const { data, error } = await db.select("phone_numbers", "provider_ref").eq("provider", "twilio");
+  if (error) throw dbFailure(error, "read the numbers");
+  return new Set(((data ?? []) as { provider_ref: string }[]).map((n) => n.provider_ref));
+}
+function crmInbound(): string {
+  try {
+    return inboundUrl();
+  } catch {
+    throw fail(TWILIO_NO_APP_URL);
+  }
+}
+// What a moved number gets (EN964): its own SMS address and its calls point here (an app SID would take over the addresses, so it goes),
+// as Connect's service and Take calls here set them; its SMS fallback goes, its fallback's method is left
+const crmSettings = (inbound: string) => ({
+  SmsUrl: inbound,
+  SmsMethod: "POST",
+  SmsFallbackUrl: "",
+  SmsApplicationSid: "",
+  VoiceUrl: voiceStepUrl("in"),
+  VoiceMethod: "POST",
+  VoiceFallbackUrl: voiceStepUrl("fallback"),
+  VoiceFallbackMethod: "POST",
+  VoiceApplicationSid: "",
+  StatusCallback: voiceStepUrl("status"),
+  StatusCallbackMethod: "POST",
+});
+const voiceOf = (b: Partial<NumberSettings>): VoiceBefore => ({
+  voice_url: b.voice_url ?? "",
+  voice_method: b.voice_method ?? "POST",
+  voice_fallback_url: b.voice_fallback_url ?? "",
+  voice_fallback_method: b.voice_fallback_method ?? "POST",
+  status_callback: b.status_callback ?? "",
+  status_callback_method: b.status_callback_method ?? "POST",
+});
+
+/** The account's numbers, each in use here, used elsewhere (and where) or free, with what one press does, and the Messaging Service texts go
+ *  through (EN113; F2-O). A shared service that sends every text to one address names that address's host (oneAddress; "" for none). */
+export async function listTwilioNumbers(input: { client_id: number }): Promise<ActionResult<TwilioAccountView>> {
+  return attempt(async () => {
+    const { db, client } = await twilioAdmin(twilioClient, input);
+    const { auth, serviceSid, shared } = await storedTwilio(db, client);
+    const [recorded, moves] = await Promise.all([recordedRefs(db), movesOf(db)]);
+    try {
+      const [numbers, service] = await Promise.all([
+        listNumbers(auth, serviceSid, { shared, recorded, moved: new Set(moves.map((m) => m.provider_ref)) }),
+        serviceSid ? readService(auth, serviceSid) : null,
+      ]);
+      const oneAddress = shared && service?.use_inbound_webhook_on_number === false ? (hostOf(service.inbound_request_url) ?? "") : null;
+      return { ok: true, data: { numbers, service: service && { sid: service.sid, name: service.friendly_name || service.sid, shared, oneAddress } } };
+    } catch (failure) {
+      return twilioFailed(failure, client, "list the numbers");
+    }
+  });
+}
+
+/** The account's Messaging Services, each with its A2P campaign's status as Twilio reads it and how many numbers it holds. */
+export async function listTwilioServices(input: { client_id: number }): Promise<ActionResult<{ services: TwilioServiceRow[] }>> {
   return attempt(async () => {
     const { db, client } = await twilioAdmin(twilioClient, input);
     const { auth, serviceSid } = await storedTwilio(db, client);
     try {
-      return { ok: true, data: { numbers: await listNumbers(auth, serviceSid) } };
+      const services: TwilioServiceRow[] = [];
+      for (const s of await listServices(auth)) {
+        const [a2p, numbers] = await Promise.all([serviceCampaign(auth, s.sid), serviceNumbers(auth, s.sid)]);
+        services.push({ sid: s.sid, name: s.friendly_name || s.sid, a2p, numbers: numbers.length, current: s.sid === serviceSid });
+      }
+      return { ok: true, data: { services } };
     } catch (failure) {
-      return twilioFailed(failure, client, "list the numbers");
+      return twilioFailed(failure, client, "list the Messaging Services");
     }
+  });
+}
+
+const serviceSchema = z.object({ client_id: clientId, service_sid: z.string().regex(/^MG[0-9a-f]{32}$/, "Choose a service from the list").nullable() });
+
+/**
+ * Texts go through an existing Messaging Service of the account (EN964: shared, read only, its A2P status from its campaign), or (null, or
+ * the CRM's own "Trifecta <id>" chosen from the list) through the CRM's own as Connect makes it. A client with numbers on its own service
+ * keeps it until they are off it; a shared one is left only once every moved number is back.
+ */
+export async function chooseTwilioService(input: { client_id: number; service_sid: string | null }): Promise<ActionResult<{ shared: boolean; a2p: A2pStatus }>> {
+  return attempt<{ shared: boolean; a2p: A2pStatus }>(async () => {
+    const { data, supabase, db, client } = await twilioAdmin(serviceSchema, input);
+    await refuseDemoAccount(supabase, client);
+    const { auth, serviceSid, shared } = await storedTwilio(db, client);
+    let chosen: Awaited<ReturnType<typeof readService>> = null;
+    try {
+      chosen = data.service_sid ? await readService(auth, data.service_sid) : null;
+    } catch (failure) {
+      return twilioFailed(failure, client, "read the Messaging Service");
+    }
+    if (data.service_sid && !chosen) throw fail(SERVICE_GONE);
+    const own = !chosen || chosen.friendly_name === `Trifecta ${client}`;
+
+    if (own) {
+      if ((await movesOf(db)).length > 0) throw fail(MOVE_BACK_FIRST);
+      let sid: string;
+      try {
+        sid = await ensureService(auth, client, shared ? null : serviceSid, crmInbound()); // never the shared one's SID: it would be changed
+      } catch (failure) {
+        return twilioFailed(failure, client, "make the Messaging Service");
+      }
+      const saved = await db.update("messaging_settings", { messaging_service_sid: sid, twilio_service_shared: false }).select("client_id");
+      if (saved.error) throw dbFailure(saved.error, "change the Messaging Service");
+      if (shared) await setA2pStatus(db, "not_started"); // the shared campaign is not the CRM service's; its own registration is read next
+      await a2pAfterConnect(db, client, auth, sid, false);
+      const after = await db.select("messaging_settings", "a2p_status").maybeSingle();
+      return { ok: true, data: { shared: false, a2p: ((after.data as { a2p_status: A2pStatus } | null)?.a2p_status ?? "not_started") as A2pStatus } };
+    }
+
+    if (chosen!.sid !== serviceSid && (await recordedRefs(db)).size > 0) throw fail(shared ? "Move every number back first, then choose another service." : SERVICE_HAS_NUMBERS);
+    const saved = await db.update("messaging_settings", { messaging_service_sid: chosen!.sid, twilio_service_shared: true }).select("client_id");
+    if (saved.error?.code === "23505") throw fail(SERVICE_TAKEN);
+    if (saved.error) throw dbFailure(saved.error, "change the Messaging Service");
+    try {
+      return { ok: true, data: { shared: true, a2p: await pollSharedA2p(db, auth, chosen!.sid) } };
+    } catch (failure) {
+      console.error("twilio: the shared service's A2P status was not read", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
+      return { ok: true, data: { shared: true, a2p: "not_started" } }; // the daily check reads it
+    }
+  });
+}
+
+const moveSchema = z.object({ client_id: clientId, provider_ref: z.string().regex(/^PN[0-9a-f]{32}$/, "Choose numbers from the list") });
+
+/**
+ * Moves one number to the CRM on a shared service (EN964): its own SMS and voice settings are stored first (a second press keeps the first
+ * stored ones), it joins the service when it was on none, then its texts and calls point here; it is recorded as the client's, taking
+ * calls, with its earlier call setup kept for Calls off (EN143). A number on another service, or answered by a trunk, is refused.
+ */
+export async function moveTwilioNumber(input: { client_id: number; provider_ref: string }): Promise<ActionResult<{ e164: string }>> {
+  return attempt(async () => {
+    const { data, supabase, db, client, userId } = await twilioAdmin(moveSchema, input);
+    await refuseDemoAccount(supabase, client);
+    const { auth, serviceSid, shared } = await storedTwilio(db, client);
+    if (!serviceSid || !shared) throw fail(NOT_SHARED);
+    const inbound = crmInbound();
+    const ref = data.provider_ref;
+    let read: Awaited<ReturnType<typeof readNumber>>;
+    let on: { sid: string; name: string } | undefined;
+    try {
+      [read, on] = await Promise.all([readNumber(auth, ref), serviceMembers(auth).then((members) => members.get(ref))]);
+    } catch (failure) {
+      if (failure instanceof ProviderError && failure.status === 404) throw fail(NUMBER_GONE);
+      return twilioFailed(failure, client, "read the number");
+    }
+    if (on && on.sid !== serviceSid) throw fail(onOtherService(on.name));
+    if (read.trunk_sid) throw fail(VOICE_ELSEWHERE_WORDS);
+    const kept = await db.rpc("twilio_number_move_save", { p_provider_ref: ref, p_e164: read.phone_number, p_before: numberSettings(read) as Json, p_added: !on, p_actor: userId });
+    if (kept.error) throw dbFailure(kept.error, "move the number");
+    try {
+      if (!on && (await attachNumber(auth, serviceSid, ref)) === "elsewhere") {
+        await db.rpc("twilio_number_move_drop", { p_provider_ref: ref, p_actor: userId });
+        throw fail("This number joined another Messaging Service just now. Refresh the list.");
+      }
+      await pointNumber(auth, ref, crmSettings(inbound));
+    } catch (failure) {
+      if (!(failure instanceof ProviderError)) throw failure;
+      return twilioFailed(failure, client, "move the number"); // what was stored stays: Move here again, or Move back, finishes it
+    }
+    const known = await db.select("phone_numbers", "id").eq("provider", "twilio").eq("provider_ref", ref).maybeSingle();
+    if (known.error) throw dbFailure(known.error, "save the number");
+    if (!known.data) {
+      const added = await db.insert("phone_numbers", { provider: "twilio", e164: read.phone_number, provider_ref: ref }).select("id").single();
+      if (added.error?.code === "23505") throw fail("This number is used by another business here."); // two clients on one account
+      if (added.error) throw dbFailure(added.error, "save the number");
+      const calls = await db.rpc("number_calls_set", {
+        p_phone_number_id: (added.data as { id: number }).id,
+        p_voice_on: true,
+        p_forward_to: [],
+        p_ring_seconds: 20,
+        p_greeting: null as unknown as string,
+        p_before: voiceOf(numberSettings(read)) as unknown as Json,
+        p_actor: userId,
+      });
+      if (calls.error) throw dbFailure(calls.error, "save the number's calls");
+    }
+    return { ok: true, data: { e164: read.phone_number } };
+  });
+}
+
+// Puts a moved number back exactly as stored (and off the service when the CRM added it), then it is no longer the client's. Best effort
+// at Disconnect too (restoreMoves); a number gone from the account only loses its record.
+async function putBack(db: ScopedDb, auth: TwilioAuth, serviceSid: string | null, move: Move, actor: string | null) {
+  try {
+    await pointNumber(auth, move.provider_ref, settingsForm(move.before));
+    if (move.added && serviceSid) await detachNumber(auth, serviceSid, move.provider_ref);
+  } catch (failure) {
+    if (!(failure instanceof ProviderError && failure.status === 404)) throw failure;
+  }
+  const gone = await db.delete("phone_numbers").eq("provider", "twilio").eq("provider_ref", move.provider_ref);
+  if (gone.error) throw dbFailure(gone.error, "move the number back");
+  const dropped = await db.rpc("twilio_number_move_drop", { p_provider_ref: move.provider_ref, p_actor: actor as string });
+  if (dropped.error) throw dbFailure(dropped.error, "move the number back");
+}
+
+/** Moves a number back where it was before the CRM (EN964): exactly its stored settings, and off the service when the CRM added it. */
+export async function moveTwilioNumberBack(input: { client_id: number; provider_ref: string }): Promise<ActionResult<{ e164: string }>> {
+  return attempt(async () => {
+    const { data, supabase, db, client, userId } = await twilioAdmin(moveSchema, input);
+    await refuseDemoAccount(supabase, client);
+    const { auth, serviceSid } = await storedTwilio(db, client);
+    const move = (await movesOf(db)).find((m) => m.provider_ref === data.provider_ref);
+    if (!move) throw fail(NOT_MOVED);
+    try {
+      await putBack(db, auth, serviceSid, move, userId);
+    } catch (failure) {
+      if (!(failure instanceof ProviderError)) throw failure;
+      return twilioFailed(failure, client, "move the number back");
+    }
+    return { ok: true, data: { e164: move.e164 } };
   });
 }
 
@@ -671,8 +943,10 @@ export async function attachTwilioNumbers(
 ): Promise<ActionResult<{ attached: string[]; elsewhere: string[]; voice_changed?: string[] }>> {
   return attempt(async () => {
     const { data, db, client } = await twilioAdmin(attachSchema, input);
-    const { auth, serviceSid } = await storedTwilio(db, client);
+    const { auth, serviceSid, shared } = await storedTwilio(db, client);
     if (!serviceSid) throw fail(TWILIO_NOT_CONNECTED);
+    // F2-O (EN964): a shared service defers to each number's own address, so a number joins it only by a move (its address set here)
+    if (shared) throw fail(SHARED_USE_MOVE);
     const attached: string[] = [];
     const elsewhere: string[] = [];
     const voiceChanged: string[] = [];
@@ -756,8 +1030,8 @@ const buySchema = z.object({
 const BUY_BUSY = "A number is being bought for this business now. Wait a minute, then refresh the page.";
 // fix round 1, m5: the words name the buttons there are (Choose, then Yes, buy it)
 const BUY_UNSURE = "Not sure it was bought. Choose the number and press Yes, buy it again: it looks in your Twilio account first and never buys a number twice.";
-// fix round 1, m2: a number of the account that is set up for something else is never taken as bought; Connections connects it, with its warning
-const OWNED_ELSEWHERE = "This number is already in the Twilio account and set up for something else. Use it from Settings, Connections, which says what that changes.";
+// fix round 1, m2: a number of the account that is set up for something else is never taken as bought; the account's list on Phone numbers uses it, with its warning
+const OWNED_ELSEWHERE = "This number is already in the Twilio account and set up for something else. Use it from the numbers in your Twilio account on this page, which say what that changes.";
 // a number of the account this buy may take as its own: one set up for nothing else (no SMS address or app of its own; its Messaging
 // Service is checked when it is added)
 const setUpForNothing = (n: { sms_url?: string | null; sms_application_sid?: string | null }) => !n.sms_url && !n.sms_application_sid;
@@ -773,8 +1047,9 @@ const setUpForNothing = (n: { sms_url?: string | null; sms_application_sid?: str
 export async function buyTwilioNumber(input: { client_id: number; e164: string; monthly_price: string }): Promise<ActionResult<{ e164: string }>> {
   return attempt(async () => {
     const { data, db, client, userId } = await twilioAdmin(buySchema, input);
-    const { auth, serviceSid } = await storedTwilio(db, client);
+    const { auth, serviceSid, shared } = await storedTwilio(db, client);
     if (!serviceSid) throw fail(TWILIO_NOT_CONNECTED);
+    const inbound = shared ? crmInbound() : null; // F2-O: a number bought on a shared service gets its own SMS address here
     let price: string | null;
     try {
       price = await localPrice(auth);
@@ -812,14 +1087,23 @@ export async function buyTwilioNumber(input: { client_id: number; e164: string; 
         }
       }
       // added for texting first: a number on another Messaging Service is refused before anything is recorded (m2)
+      // F2-O (EN964): on a shared service a bought number is a move from nothing (its blank settings kept), so Move back takes it off again
+      if (inbound) {
+        const kept = await db.rpc("twilio_number_move_save", { p_provider_ref: bought.sid, p_e164: bought.phone_number, p_before: numberSettings(bought) as Json, p_added: true, p_actor: userId });
+        if (kept.error) throw dbFailure(kept.error, "save the number");
+      }
       let added: Awaited<ReturnType<typeof attachNumber>>;
       try {
         added = await attachNumber(auth, serviceSid, bought.sid);
+        if (inbound && added === "attached") await pointNumber(auth, bought.sid, { SmsUrl: inbound, SmsMethod: "POST" });
       } catch (failure) {
         console.error("twilio: add a bought number", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
         throw fail("The number was bought, but it could not be added for texting. Choose it and press Yes, buy it again: nothing more is bought.");
       }
-      if (added === "elsewhere") throw fail(OWNED_ELSEWHERE);
+      if (added === "elsewhere") {
+        if (inbound) await db.rpc("twilio_number_move_drop", { p_provider_ref: bought.sid, p_actor: userId }); // not the client's after all
+        throw fail(OWNED_ELSEWHERE);
+      }
       const known = await db.select("phone_numbers", "id").eq("provider", "twilio").eq("provider_ref", bought.sid).maybeSingle();
       if (known.error) throw dbFailure(known.error, "save the number");
       if (!known.data) {
@@ -851,8 +1135,14 @@ async function resetRegistration(db: ScopedDb, what: string) {
 
 // After a Connect (Task 27 concern): another account than the registration's starts its steps over (that account's profile, brand and
 // campaign are not this one's; the form is kept); the same account again is read back at once, as Disconnect reset gate 5's status. A
-// failed read is logged by code and waits for the daily check.
-async function a2pAfterConnect(db: ScopedDb, client: number, auth: TwilioAuth, serviceSid: string) {
+// failed read is logged by code and waits for the daily check. A shared registered service (F2-O) is read from its campaign instead.
+async function a2pAfterConnect(db: ScopedDb, client: number, auth: TwilioAuth, serviceSid: string, shared: boolean) {
+  if (shared) {
+    await pollSharedA2p(db, auth, serviceSid, Date.now() + 10_000).catch((failure: unknown) =>
+      console.error("twilio: the shared service's A2P status was not read", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client }),
+    );
+    return;
+  }
   const { data, error } = await db.select("a2p_registrations", "twilio_account_sid").maybeSingle();
   if (error) throw dbFailure(error, "connect Twilio");
   const account = (data as { twilio_account_sid: string | null } | null)?.twilio_account_sid;
@@ -889,6 +1179,7 @@ export type A2pView = {
   reopen: A2pField[];
   resubmitNote: string | null;
   offService: { e164: string; provider_ref: string }[];
+  shared: boolean; // F2-O (EN964): a shared registered service, its status read from its campaign
   timeline: string;
 };
 
@@ -928,12 +1219,12 @@ export async function loadA2p(input: { client_id: number }): Promise<ActionResul
     const { supabase, db, client } = await twilioAdmin(twilioClient, input);
     const [r, settings, named] = await Promise.all([
       a2pRegistration(db),
-      db.select("messaging_settings", "messaging_service_sid, a2p_status, a2p_provider").maybeSingle(),
+      db.select("messaging_settings", "messaging_service_sid, a2p_status, a2p_provider, twilio_service_shared").maybeSingle(),
       supabase.from("clients").select("name").eq("id", client).maybeSingle(),
     ]);
     if (settings.error) throw dbFailure(settings.error, "load the registration");
     if (named.error) throw dbFailure(named.error, "load the registration");
-    const s = settings.data as { messaging_service_sid: string | null; a2p_status: string; a2p_provider: string | null } | null;
+    const s = settings.data as { messaging_service_sid: string | null; a2p_status: string; a2p_provider: string | null; twilio_service_shared: boolean } | null;
     let form = formOf(r);
     if (!r) {
       const { data: me } = await supabase.auth.getUser();
@@ -992,6 +1283,7 @@ export async function loadA2p(input: { client_id: number }): Promise<ActionResul
         // review M7: Twilio says the fourth brand resubmission may cost a fee (error 21724)
         resubmitNote: (r?.brand_resubmissions ?? 0) >= 3 ? `This brand has been resubmitted ${r!.brand_resubmissions} times. Twilio says a further resubmission may cost a fee (Twilio code 21724).` : null,
         offService,
+        shared: s?.twilio_service_shared === true,
         timeline: TIMELINE,
       },
     };
@@ -1039,6 +1331,7 @@ const submitSchema = z.object({ client_id: clientId, fees_accepted: z.boolean("T
 export async function submitA2p(input: { client_id: number; fees_accepted: boolean }): Promise<ActionResult<{ submitted: boolean; problems: A2pProblem[] }>> {
   return attempt<{ submitted: boolean; problems: A2pProblem[] }>(async () => {
     const { data, db, userId, client } = await twilioAdmin(submitSchema, input);
+    await refuseShared(db); // F2-O (EN964)
     const r = await a2pRegistration(db);
     if (!r) throw fail(A2P_NO_FORM);
     // the type changed around the form after the fees were accepted (review I1): that is a new registration with its own fees
@@ -1092,6 +1385,7 @@ const stepSchema = z.object({ client_id: clientId, step: z.enum(A2P_STEPS, "Choo
 export async function markA2pStepDone(input: { client_id: number; step: A2pStep; sid: string }): Promise<ActionResult<{ status: A2pStatus; read: boolean }>> {
   return attempt(async () => {
     const { data, db, client } = await twilioAdmin(stepSchema, input);
+    await refuseShared(db); // F2-O (EN964)
     const r = await a2pRegistration(db);
     if (!r) throw fail(A2P_NO_FORM);
     const refusal = stepRefusal(r, data.step);
@@ -1170,6 +1464,7 @@ export async function setA2pStatusByHand(input: {
 }): Promise<ActionResult<{ status: A2pStatus }>> {
   return attempt(async () => {
     const { data, db, userId } = await twilioAdmin(byHandSchema, input);
+    await refuseShared(db); // F2-O (EN964)
     const r = await a2pRegistration(db);
     if (!r || stepsOf(r)[data.step]?.read !== false) throw fail("Twilio's own status is read every day for this step, so it is not set by hand.");
     const value = BY_HAND[data.step][data.status];
@@ -1311,25 +1606,34 @@ export async function saveNumberCalls(input: {
 // Read before the disconnect, since the numbers' rows and the token go with the connection; put back only after it succeeded (review M6),
 // so a refused disconnect changes nothing at Twilio. Best effort, at most 20 numbers [A]: a failure is logged by code and the disconnect
 // stands (the owner can set the number in Twilio's Console).
-type CallsToRestore = { auth: TwilioAuth; numbers: { ref: string; before: VoiceBefore | null }[] } | null;
+// F2-O (EN964): numbers moved here from a shared service's other app are put back too, exactly as stored (their stored settings outlive
+// the disconnect when this fails, so a later connect can still move them back).
+type CallsToRestore = { auth: TwilioAuth; serviceSid: string | null; numbers: { ref: string; before: VoiceBefore | null }[]; moves: Move[] } | null;
 async function callsToRestore(client: number): Promise<CallsToRestore> {
   try {
     const db = clientDb(client);
     const read = await db.select("phone_numbers", "id, provider_ref").eq("voice_on", true).order("id").limit(20);
-    if (read.error || !read.data?.length) return null;
-    const { auth } = await twilioCredentials(db, { connected: false });
+    if (read.error) return null;
+    const moves = await movesOf(db);
+    if (!read.data?.length && moves.length === 0) return null;
+    const { auth, serviceSid } = await twilioCredentials(db, { connected: false });
     const numbers = [];
-    for (const n of read.data as { id: number; provider_ref: string }[]) numbers.push({ ref: n.provider_ref, before: await keptVoice(db, n.id) });
-    return { auth, numbers };
+    for (const n of (read.data ?? []) as { id: number; provider_ref: string }[]) numbers.push({ ref: n.provider_ref, before: await keptVoice(db, n.id) });
+    return { auth, serviceSid, numbers, moves };
   } catch (failure) {
     console.error("twilio: calls not put back", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
     return null;
   }
 }
-async function restoreCalls(client: number, calls: CallsToRestore) {
+async function restoreCalls(client: number, calls: CallsToRestore, actor: string) {
   for (const n of calls?.numbers ?? []) {
     await setNumberVoice(calls!.auth, n.ref, false, n.before).catch((failure: unknown) =>
       console.error("twilio: calls not put back", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client }),
+    );
+  }
+  for (const move of calls?.moves ?? []) {
+    await putBack(clientDb(client), calls!.auth, calls!.serviceSid, move, actor).catch((failure: unknown) =>
+      console.error("twilio: a moved number not put back", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client }),
     );
   }
 }
@@ -1403,7 +1707,7 @@ export async function disconnectProvider(input: { client_id: number; provider: s
       // a Disconnect that did not delete the row lets its lease go (its own only); after a delete there is nothing to let go
       if (held && held !== "none") await clientDb(data.client_id).update("connections", { poll_locked_until: null }).eq("provider", "calendly").eq("poll_locked_until", held.lease);
     }
-    await restoreCalls(data.client_id, calls);
+    await restoreCalls(data.client_id, calls, userId);
     return { ok: true, data: { message: card.afterDisconnect! } };
   });
 }

@@ -76,7 +76,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
   // the composer's own reads (Task R4a-2), for the open conversation only; texting is on when the notice above is not shown
   // fix round 1 (review m1): the button's check beside the composer's reads, not after them
   const [composerData, suggest] = thread
-    ? await Promise.all([readComposer(supabase, client.id, thread.contact.id, settings?.email_provider ?? null), suggestOn(client.id, isStatusOnly(client.pack_key) || demo)])
+    ? await Promise.all([readComposer(supabase, client.id, thread.contact.id, settings?.email_provider ?? null, userId), suggestOn(client.id, isStatusOnly(client.pack_key) || demo)])
     : [null, false];
   const composer = thread
     ? composerProps(thread, composerData!, {
@@ -218,7 +218,8 @@ function composerProps(
     defaultChannel: conversation.last_channel === "email" ? "email" : "sms",
     off: { sms, email },
     numbers: data.numbers,
-    defaultNumber: messages.find((m) => m.channel === "sms" && m.client_number)?.client_number ?? data.defaultNumber,
+    // F2-O (EN963): the person's own number first, then the conversation's, then the default
+    defaultNumber: data.ownNumber ?? messages.find((m) => m.channel === "sms" && m.client_number)?.client_number ?? data.defaultNumber,
     emailFrom: data.emailFrom,
     replySubject: (subject && !/^re:/i.test(subject) ? `Re: ${subject}` : subject).slice(0, 200),
     snippets: data.snippets,

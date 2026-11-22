@@ -140,9 +140,10 @@ export function missingWords(ready: CallReady, admin: boolean): { words: string;
     : { words: MY_CALLS_WORDS.needNumberStaff, link: null };
 }
 
-/** Task R4b-4 (EN345): the number a call goes from: the one the contact last texted with, else the client's default, else the first. */
-export function pickNumber<T extends { e164: string; is_default: boolean }>(numbers: T[], last: string | null | undefined): T | null {
-  return numbers.find((n) => n.e164 === last) ?? numbers.find((n) => n.is_default) ?? numbers[0] ?? null;
+/** Task R4b-4 (EN345): the number a call goes from: the one given to the person calling (F2-O, EN963), else the one the contact last
+ *  texted with, else the client's default, else the first. */
+export function pickNumber<T extends { e164: string; is_default: boolean; member_user_id?: string | null }>(numbers: T[], last: string | null | undefined, me?: string): T | null {
+  return (me ? numbers.find((n) => n.member_user_id === me) : undefined) ?? numbers.find((n) => n.e164 === last) ?? numbers.find((n) => n.is_default) ?? numbers[0] ?? null;
 }
 
 /** Task DS-3 (demo spec §8): a typed demo chat's call reads as one, never as a customer's. Provider demo and in: a demo agency's outgoing

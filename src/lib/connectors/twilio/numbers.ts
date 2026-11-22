@@ -5,11 +5,11 @@ import { ProviderError } from "@/lib/automation/errors";
 import type { TwilioNumber } from "./spec";
 import { type TwilioAuth, twilioCall } from "./client";
 
-type Service = { sid: string; friendly_name?: string };
-type Incoming = { sid: string; phone_number: string; friendly_name?: string; sms_url?: string | null; sms_application_sid?: string | null; voice_url?: string | null };
+type Service = { sid: string; friendly_name?: string; inbound_request_url?: string | null; use_inbound_webhook_on_number?: boolean };
+type Incoming = { sid: string; phone_number: string; friendly_name?: string; trunk_sid?: string | null } & Partial<Record<keyof NumberSettings, string | null>>;
 
 // ponytail: one page each of Twilio's largest page size (1000 numbers, 1000 services) and at most MAX_SERVICES services walked; an
-// account past that shows its extra numbers as "not in use", and attaching one still meets 21712 if it is on another service.
+// account past that shows its extra numbers as "free", and using one still meets 21712 if it is on another service.
 const PAGE = { PageSize: "1000" };
 const MAX_SERVICES = 100;
 
@@ -50,29 +50,93 @@ export async function serviceNumbers(auth: TwilioAuth, serviceSid: string): Prom
   return phone_numbers.filter((n) => /^PN[0-9a-f]{32}$/.test(n.sid) && /^\+[1-9][0-9]{1,14}$/.test(n.phone_number));
 }
 
-/** The PN SIDs on each Messaging Service of the account (EN113: a number's service is visible only from the service's side). */
-async function serviceMembers(auth: TwilioAuth): Promise<Map<string, string>> {
+/** The account's Messaging Services, as Twilio lists them (one page, at most MAX_SERVICES). */
+export async function listServices(auth: TwilioAuth): Promise<Service[]> {
   const { services = [] } = await twilioCall<{ services?: Service[] }>(auth, "messaging", "/v1/Services", { query: PAGE });
-  const owner = new Map<string, string>();
-  for (const service of services.slice(0, MAX_SERVICES)) {
-    const { phone_numbers = [] } = await twilioCall<{ phone_numbers?: { sid: string }[] }>(auth, "messaging", `/v1/Services/${service.sid}/PhoneNumbers`, { query: PAGE });
-    for (const n of phone_numbers) owner.set(n.sid, service.sid);
+  return services.filter((service) => /^MG[0-9a-f]{32}$/.test(service.sid)).slice(0, MAX_SERVICES);
+}
+
+/** One Messaging Service of the account, read only (F2-O: a shared one is never changed); null when it is not this account's (404). */
+export async function readService(auth: TwilioAuth, sid: string): Promise<Service | null> {
+  try {
+    return await twilioCall<Service>(auth, "messaging", `/v1/Services/${sid}`);
+  } catch (error) {
+    if (error instanceof ProviderError && error.status === 404) return null;
+    throw error;
+  }
+}
+
+/** The service holding each number of the account, by PN SID (EN113: a number's service is visible only from the service's side). */
+export async function serviceMembers(auth: TwilioAuth): Promise<Map<string, { sid: string; name: string }>> {
+  const owner = new Map<string, { sid: string; name: string }>();
+  for (const service of await listServices(auth)) {
+    for (const n of await serviceNumbers(auth, service.sid)) owner.set(n.sid, { sid: service.sid, name: service.friendly_name || service.sid });
   }
   return owner;
 }
 
-/** The account's numbers: ours (on the client's service), used elsewhere (on another service, or with an SMS address or app of their
- *  own), or not in use. */
-export async function listNumbers(auth: TwilioAuth, serviceSid: string | null): Promise<TwilioNumber[]> {
+/** A web address's host, for the words ("texts go to ghl.example.com"); null when there is none to read. */
+export const hostOf = (url: string | null | undefined): string | null => (url && URL.canParse(url) ? new URL(url).host : null);
+
+/**
+ * The account's numbers (F2-O, EN963): in use here (recorded for the client; on the CRM's own service, on it), used elsewhere and where
+ * (another service, its own SMS address, a Twilio app; on a shared service, the other app's), or free; and what one press does: use it
+ * (the CRM's own service), move it here (a shared service, EN964), or move it back (one the CRM moved). A number on another service has
+ * no press: that service is chosen instead.
+ */
+export async function listNumbers(auth: TwilioAuth, serviceSid: string | null, mode: { shared: boolean; recorded: Set<string>; moved: Set<string> }): Promise<TwilioNumber[]> {
   const [{ incoming_phone_numbers: numbers = [] }, members] = await Promise.all([
     twilioCall<{ incoming_phone_numbers?: Incoming[] }>(auth, "api", `/2010-04-01/Accounts/${auth.accountSid}/IncomingPhoneNumbers.json`, { query: PAGE }),
     serviceMembers(auth),
   ]);
-  return numbers.map((n) => {
+  return numbers.map((n): TwilioNumber => {
+    const one = { provider_ref: n.sid, e164: n.phone_number, name: n.friendly_name || n.phone_number };
     const on = members.get(n.sid);
-    const state = on && on === serviceSid ? "ours" : on || n.sms_url || n.sms_application_sid ? "elsewhere" : "free";
-    return { provider_ref: n.sid, e164: n.phone_number, name: n.friendly_name || n.phone_number, state };
+    const onOurs = on?.sid === serviceSid;
+    const host = hostOf(n.sms_url);
+    const own = n.sms_application_sid ? "texts go to a Twilio app" : host ? `texts go to ${host}` : n.sms_url ? "texts go to another address" : null;
+    const press = mode.shared ? "move" : "use";
+    if (mode.recorded.has(n.sid) || (onOurs && !mode.shared)) return { ...one, state: "ours", where: null, action: mode.moved.has(n.sid) ? "back" : null };
+    if (on && !onOurs) return { ...one, state: "elsewhere", where: `on the Messaging Service ${on.name}`, action: null };
+    if (on) return { ...one, state: "elsewhere", where: own ?? `on the Messaging Service ${on.name}`, action: "move" };
+    if (own) return { ...one, state: "elsewhere", where: own, action: press };
+    return { ...one, state: "free", where: null, action: press };
   });
+}
+
+// F2-O (EN964): a number's own SMS and voice settings, by Twilio's field names and as its answer gives them: what a move stores first and a
+// move back puts back exactly (an app SID takes over its addresses, so it is kept too).
+const NUMBER_FIELDS = {
+  SmsUrl: "sms_url",
+  SmsMethod: "sms_method",
+  SmsFallbackUrl: "sms_fallback_url",
+  SmsFallbackMethod: "sms_fallback_method",
+  SmsApplicationSid: "sms_application_sid",
+  VoiceUrl: "voice_url",
+  VoiceMethod: "voice_method",
+  VoiceFallbackUrl: "voice_fallback_url",
+  VoiceFallbackMethod: "voice_fallback_method",
+  VoiceApplicationSid: "voice_application_sid",
+  StatusCallback: "status_callback",
+  StatusCallbackMethod: "status_callback_method",
+} as const;
+export type NumberSettings = Record<(typeof NUMBER_FIELDS)[keyof typeof NUMBER_FIELDS], string>;
+export const numberSettings = (n: Incoming): NumberSettings =>
+  Object.fromEntries(Object.values(NUMBER_FIELDS).map((key) => [key, typeof n[key] === "string" ? n[key] : ""])) as NumberSettings;
+export const settingsForm = (b: Partial<NumberSettings>): Record<string, string> =>
+  Object.fromEntries(Object.entries(NUMBER_FIELDS).map(([param, key]) => [param, typeof b[key] === "string" ? b[key] : ""]));
+
+/** Sets the number's own settings: the fields given; the others are kept. */
+export const pointNumber = (auth: TwilioAuth, sid: string, form: Record<string, string>) =>
+  twilioCall(auth, "api", `/2010-04-01/Accounts/${auth.accountSid}/IncomingPhoneNumbers/${sid}.json`, { method: "POST", form });
+
+/** Takes a number off a Messaging Service (the move back of one the CRM added); one already off it is fine. */
+export async function detachNumber(auth: TwilioAuth, serviceSid: string, numberSid: string): Promise<void> {
+  try {
+    await twilioCall(auth, "messaging", `/v1/Services/${serviceSid}/PhoneNumbers/${numberSid}`, { method: "DELETE" });
+  } catch (error) {
+    if (!(error instanceof ProviderError && error.status === 404)) throw error;
+  }
 }
 
 /** One of the account's numbers (404 when it is not this account's). */

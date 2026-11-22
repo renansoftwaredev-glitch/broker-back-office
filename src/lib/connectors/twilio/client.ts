@@ -59,14 +59,15 @@ export async function twilioCall<T>(auth: TwilioAuth, host: keyof typeof HOSTS, 
 
 /** The client's stored account, Messaging Service and Auth Token (from Vault, for this call only). Not connected: TWILIO_NOT_CONNECTED
  *  (401, nothing sent: the step waits for the owner). A database failure before anything is sent is not reached either. */
-export async function twilioCredentials(db: ScopedDb, opts: { connected?: boolean } = {}): Promise<{ auth: TwilioAuth; serviceSid: string | null }> {
+// `shared` (F2-O, EN964): the service is an existing registered one the client shares with another app (GoHighLevel), never changed here.
+export async function twilioCredentials(db: ScopedDb, opts: { connected?: boolean } = {}): Promise<{ auth: TwilioAuth; serviceSid: string | null; shared: boolean }> {
   const [connection, settings] = await Promise.all([
     db.select("connections", "status, vault_secret_name").eq("provider", "twilio").maybeSingle(),
-    db.select("messaging_settings", "twilio_account_sid, messaging_service_sid").maybeSingle(),
+    db.select("messaging_settings", "twilio_account_sid, messaging_service_sid, twilio_service_shared").maybeSingle(),
   ]);
   for (const result of [connection, settings]) if (result.error) throw notReached(new DbError("read the Twilio connection", result.error.code));
   const row = connection.data as { status: string; vault_secret_name: string | null } | null;
-  const ids = settings.data as { twilio_account_sid: string | null; messaging_service_sid: string | null } | null;
+  const ids = settings.data as { twilio_account_sid: string | null; messaging_service_sid: string | null; twilio_service_shared: boolean } | null;
   const needsConnected = opts.connected ?? true;
   if (!row?.vault_secret_name || !ids?.twilio_account_sid || (needsConnected && row.status !== "connected")) {
     throw new ProviderError("TWILIO_NOT_CONNECTED", 401, false, null);
@@ -74,7 +75,7 @@ export async function twilioCredentials(db: ScopedDb, opts: { connected?: boolea
   const secret = await db.rpc("connection_secret_read", { p_name: row.vault_secret_name });
   if (secret.error) throw notReached(new DbError("read the Twilio token", secret.error.code));
   if (!secret.data) throw new ProviderError("TWILIO_NOT_CONNECTED", 401, false, null);
-  return { auth: { accountSid: ids.twilio_account_sid, authToken: secret.data }, serviceSid: ids.messaging_service_sid };
+  return { auth: { accountSid: ids.twilio_account_sid, authToken: secret.data }, serviceSid: ids.messaging_service_sid, shared: ids.twilio_service_shared === true };
 }
 
 // A database error before anything left: a code on the ladder, not reached (gmail.ts's rule).

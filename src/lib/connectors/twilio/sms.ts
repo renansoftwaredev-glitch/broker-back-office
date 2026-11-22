@@ -21,12 +21,16 @@ export function twilioSender(db: ScopedDb): SmsSender {
       } catch {
         throw new ProviderError("APP_URL_MISSING", null, false, null); // nothing sent: the ladder, never unknown
       }
-      const { auth, serviceSid } = await twilioCredentials(db);
+      const { auth, serviceSid, shared } = await twilioCredentials(db);
       if (!serviceSid) throw new ProviderError("TWILIO_NOT_CONNECTED", 401, false, null);
+      // F2-O (EN964): a shared service's pool holds the other app's numbers (GoHighLevel's) too, so a text there always names one of the
+      // client's own (its default first); with none, nothing is sent (21704 is Twilio's "no phone numbers" on the service)
+      const sender = from ?? (shared ? await defaultNumber(db) : undefined);
+      if (shared && !sender) throw new ProviderError("TWILIO_21704", 400, false, null);
       const answer = await twilioCall<{ sid?: unknown }>(auth, "api", `/2010-04-01/Accounts/${auth.accountSid}/Messages.json`, {
         method: "POST",
         // a From from the service's own sender pool picks that number (Task R4a-2); without one Twilio picks
-        form: { MessagingServiceSid: serviceSid, ...(from && { From: from }), To: to, Body: body, StatusCallback: callback },
+        form: { MessagingServiceSid: serviceSid, ...(sender && { From: sender }), To: to, Body: body, StatusCallback: callback },
       }).catch((error: unknown) => {
         throw asHold(error);
       });
@@ -34,6 +38,13 @@ export function twilioSender(db: ScopedDb): SmsSender {
       return { providerId: answer.sid };
     },
   };
+}
+
+// The client's default number (else its oldest), or undefined when it has none.
+async function defaultNumber(db: ScopedDb): Promise<string | undefined> {
+  const { data, error } = await db.select("phone_numbers", "e164").eq("provider", "twilio").order("is_default", { ascending: false }).order("created_at").order("id").limit(1);
+  if (error) throw new ProviderError(`DB_${error.code ?? "unknown"}`.slice(0, 64), null, false, null);
+  return (data as { e164: string }[] | null)?.[0]?.e164;
 }
 
 // A text's status only moves forward (EN115: callbacks arrive out of order): sending → sent → delivered or failed, never back.

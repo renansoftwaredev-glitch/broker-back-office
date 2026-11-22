@@ -62,12 +62,19 @@ type MessageInput = {
   suggestion?: { text: string; proof: string } | null;
 };
 
-// A number the composer offers is one of the client's, under the member's own session.
-async function checkNumber(supabase: Supabase, clientId: number, from: string | null | undefined) {
-  if (!from) return;
+// A number the composer offers is one of the client's, under the member's own session. None chosen (the contact page's form): a text goes
+// from the number given to this person (F2-O, EN963), else as before (the conversation's or the service's pick).
+async function checkNumber(supabase: Supabase, clientId: number, from: string | null | undefined, mine?: { userId: string; channel: "sms" | "email" }) {
+  if (!from) {
+    if (mine?.channel !== "sms") return undefined;
+    const own = await supabase.from("phone_numbers").select("e164").eq("client_id", clientId).eq("member_user_id", mine.userId).order("e164").limit(1);
+    if (own.error) throw dbFailure(own.error, "read the business's numbers");
+    return own.data?.[0]?.e164;
+  }
   const { data, error } = await supabase.from("phone_numbers").select("id").eq("client_id", clientId).eq("e164", from).limit(1);
   if (error) throw dbFailure(error, "read the business's numbers");
   if (!data?.length) throw invalid({ from: "That number is not one of this business's texting numbers." });
+  return from;
 }
 
 /** A text or an email to the contact now. A refused text says why and may offer the email (emailInstead). */
@@ -76,7 +83,7 @@ export async function sendContactMessage(input: MessageInput): Promise<ActionRes
     const { data, supabase, userId } = await begin(messageSchema, input);
     const to = await recipientOf(supabase, data.contact_id);
     await refuseDemo(supabase, to.clientId);
-    await checkNumber(supabase, to.clientId, data.from);
+    const from = await checkNumber(supabase, to.clientId, data.from, { userId, channel: data.channel });
     const aiAssist = assistOf({ userId, contactId: data.contact_id, channel: data.channel, suggestion: data.suggestion, body: data.body });
     return oneOffAction(scopedDb(createAdminSupabase(), to.clientId), to, {
       channel: data.channel,
@@ -84,7 +91,7 @@ export async function sendContactMessage(input: MessageInput): Promise<ActionRes
       body: data.body,
       requestId: data.request_id,
       userId,
-      ...(data.from && { from: data.from }),
+      ...(from && { from }),
       ...(data.cc?.length && { cc: data.cc }),
       ...(data.bcc?.length && { bcc: data.bcc }),
       ...(aiAssist ? { aiAssist: aiAssist.assist, aiNonce: aiAssist.nonce } : { typed: true }), // Ruling EN968: the person's own words
@@ -147,14 +154,14 @@ export async function scheduleMessage(input: Omit<MessageInput, "request_id"> & 
     const { data, supabase, userId } = await begin(laterSchema, input);
     const to = await recipientOf(supabase, data.contact_id);
     await refuseDemo(supabase, to.clientId);
-    await checkNumber(supabase, to.clientId, data.from);
+    const from = await checkNumber(supabase, to.clientId, data.from, { userId, channel: data.channel });
     const when = sendAt(data.at, to.client.timezone);
     await precheck(to, data);
     const aiAssist = assistOf({ userId, contactId: data.contact_id, channel: data.channel, suggestion: data.suggestion, body: data.body });
     const { data: added, error } = await supabase.rpc("scheduled_message_add", {
       p_contact_id: data.contact_id,
       p_channel: data.channel,
-      p_from_number: (data.from ?? null) as string,
+      p_from_number: (from ?? null) as string,
       p_subject: data.channel === "email" ? data.subject : "",
       p_body: data.body,
       p_cc: data.cc ?? [],

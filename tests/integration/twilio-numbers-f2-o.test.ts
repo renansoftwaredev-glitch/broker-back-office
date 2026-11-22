@@ -17,6 +17,7 @@ import { POST as voiceRoute } from "@/app/api/hooks/twilio/voice/[step]/route";
 import { saveMyCalls, startCall } from "@/lib/actions/calls";
 import {
   attachTwilioNumbers,
+  buyTwilioNumber,
   connectTwilio,
   disconnectProvider,
   listTwilioNumbers,
@@ -25,14 +26,14 @@ import {
   moveTwilioNumberBack,
   saveNumberCalls,
   setA2pStatusByHand,
-  useTwilioService,
+  chooseTwilioService,
 } from "@/lib/actions/connections";
+import { CODE_MESSAGES } from "@/lib/actions/common";
 import { sendContactMessage } from "@/lib/actions/messages";
 import { setNumberMember } from "@/lib/actions/phone-numbers";
 import { voiceIdentity } from "@/lib/calls/token";
 import { twilioAccountPoll } from "@/lib/connectors/twilio/account";
 import { twilioSignature } from "@/lib/connectors/twilio/signature";
-import { DEMO_WORDS } from "@/lib/demo/words";
 import type { TablesInsert } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { Fixture, localAdmin, type Member, ok } from "./db";
@@ -338,7 +339,7 @@ test("an existing registered service is chosen without changing it, and its A2P 
     },
   });
   const since = twilio.requests.length;
-  expect(await as(owner, () => useTwilioService({ client_id: c, service_sid: g.service.sid }))).toEqual({ ok: true, data: { shared: true, a2p: "submitted" } });
+  expect(await as(owner, () => chooseTwilioService({ client_id: c, service_sid: g.service.sid }))).toEqual({ ok: true, data: { shared: true, a2p: "submitted" } });
   expect(writesTo(g.account, since)).toEqual([]); // read only: nothing is changed in the account
   expect(g.service).toEqual(kept);
   expect(await settingsOf(c)).toEqual({ messaging_service_sid: g.service.sid, twilio_service_shared: true, a2p_status: "submitted", a2p_provider: "twilio" });
@@ -371,7 +372,7 @@ test("an existing registered service is chosen without changing it, and its A2P 
   // the old attach path never adds a number to a shared service without its own address
   expect(await as(owner, () => attachTwilioNumbers({ client_id: c, provider_refs: [g.free.sid] }))).toEqual({ ok: false, error: "On a shared Messaging Service, use Move here." });
   // back to the CRM's own service: no number moved, so it switches, and the shared one is still untouched
-  expect(await as(owner, () => useTwilioService({ client_id: c, service_sid: null }))).toEqual({ ok: true, data: { shared: false, a2p: "not_started" } });
+  expect(await as(owner, () => chooseTwilioService({ client_id: c, service_sid: null }))).toEqual({ ok: true, data: { shared: false, a2p: "not_started" } });
   expect(await settingsOf(c)).toMatchObject({ messaging_service_sid: own.sid, twilio_service_shared: false });
   expect(g.service).toEqual(kept);
 });
@@ -380,7 +381,7 @@ test("a number moves from GoHighLevel to the CRM and back: its own settings are 
   const c = await client("F2-O move");
   const g = await ghlAccount();
   expect((await connect(c, g.account)).ok).toBe(true);
-  expect((await as(owner, () => useTwilioService({ client_id: c, service_sid: g.service.sid }))).ok).toBe(true);
+  expect((await as(owner, () => chooseTwilioService({ client_id: c, service_sid: g.service.sid }))).ok).toBe(true);
   const [one, two, free, service] = [snapshot(g.one), snapshot(g.two), snapshot(g.free), snapshot(g.service)];
 
   expect(await move(c, g.one)).toEqual({ ok: true, data: { e164: "+13125550301" } });
@@ -432,12 +433,21 @@ test("a number moves from GoHighLevel to the CRM and back: its own settings are 
   const audits = ok(await admin.from("audit_log").select("action").eq("client_id", c).in("action", ["messaging.number_moved", "messaging.number_moved_back"]).order("id"), "read the audit");
   expect(audits.map((a) => a.action)).toEqual(["messaging.number_moved", "messaging.number_moved_back", "messaging.number_moved", "messaging.number_moved_back"]);
 
+  // a number bought while texting through the shared service gets its own SMS address here; Move back takes it off the service again
+  expect(await as(owner, () => buyTwilioNumber({ client_id: c, e164: "+13125550142", monthly_price: "1.15" }))).toEqual({ ok: true, data: { e164: "+13125550142" } });
+  const bought = g.account.numbers.find((n) => n.phone_number === "+13125550142")!;
+  expect(bought.sms_url).toBe(INBOUND);
+  expect(g.service.numbers).toContain(bought.sid);
+  expect((await back(c, bought)).ok).toBe(true);
+  expect(bought.sms_url).toBe("");
+  expect(g.service).toEqual(service);
+
   // a number on another service is refused, and a moved number is put back at Disconnect
   const elsewhere = twilio.addNumber(g.account, "+13125550304");
   g.account.services.push({ sid: `MG${hex()}`, friendly_name: "Old app", inbound_request_url: null, use_inbound_webhook_on_number: true, numbers: [elsewhere.sid] });
   expect(await move(c, elsewhere)).toEqual({ ok: false, error: "This number is on the Messaging Service Old app, so it cannot move here. Choose that service to use it." });
   expect((await move(c, g.two)).ok).toBe(true);
-  expect(await as(owner, () => useTwilioService({ client_id: c, service_sid: null }))).toEqual({ ok: false, error: "Move every number back first, then switch to the CRM's own service." });
+  expect(await as(owner, () => chooseTwilioService({ client_id: c, service_sid: null }))).toEqual({ ok: false, error: "Move every number back first, then switch to the CRM's own service." });
   expect((await as(owner, () => disconnectProvider({ client_id: c, provider: "twilio" }))).ok).toBe(true);
   expect(g.two).toEqual(two);
   expect(g.service).toEqual(service);
@@ -448,7 +458,7 @@ test("a shared service that sends every text to one address is named plainly, an
   const g = await ghlAccount(false);
   expect((await connect(c, g.account)).ok).toBe(true);
   const kept = snapshot(g.service);
-  expect((await as(owner, () => useTwilioService({ client_id: c, service_sid: g.service.sid }))).ok).toBe(true);
+  expect((await as(owner, () => chooseTwilioService({ client_id: c, service_sid: g.service.sid }))).ok).toBe(true);
   expect(await as(owner, () => listTwilioNumbers({ client_id: c }))).toMatchObject({ ok: true, data: { service: { sid: g.service.sid, shared: true, oneAddress: "ghl.example.test" } } });
   expect(g.service).toEqual(kept);
 });
@@ -457,11 +467,11 @@ test("a business with numbers on the CRM's own service cannot switch services un
   const { clientId: c, account } = await ownClient("F2-O has numbers", 1);
   const other: MockService = { sid: `MG${hex()}`, friendly_name: "Registered", inbound_request_url: null, use_inbound_webhook_on_number: true, numbers: [] };
   account.services.push(other);
-  expect(await as(owner, () => useTwilioService({ client_id: c, service_sid: other.sid }))).toEqual({
+  expect(await as(owner, () => chooseTwilioService({ client_id: c, service_sid: other.sid }))).toEqual({
     ok: false,
     error: "Numbers already text from the CRM's own Messaging Service here. Take them off it in your Twilio Console first, then disconnect Twilio, connect again and choose this service.",
   });
-  expect(await as(owner, () => useTwilioService({ client_id: c, service_sid: `MG${hex()}` }))).toMatchObject({ ok: false });
+  expect(await as(owner, () => chooseTwilioService({ client_id: c, service_sid: `MG${hex()}` }))).toMatchObject({ ok: false });
   expect((await settingsOf(c))!.twilio_service_shared).toBe(false);
 });
 
@@ -470,7 +480,7 @@ test("credit repair stays off Twilio, and a demo agency changes nothing in an ac
   for (const result of [
     await as(owner, () => listTwilioNumbers({ client_id: cr })),
     await as(owner, () => listTwilioServices({ client_id: cr })),
-    await as(owner, () => useTwilioService({ client_id: cr, service_sid: `MG${hex()}` })),
+    await as(owner, () => chooseTwilioService({ client_id: cr, service_sid: `MG${hex()}` })),
     await as(owner, () => moveTwilioNumber({ client_id: cr, provider_ref: `PN${hex()}` })),
     await as(owner, () => moveTwilioNumberBack({ client_id: cr, provider_ref: `PN${hex()}` })),
   ])
@@ -482,8 +492,9 @@ test("credit repair stays off Twilio, and a demo agency changes nothing in an ac
   ok(await admin.from("agencies").update({ is_demo: true }).eq("id", fx.agencyId).select("id"), "make the agency a demo");
   try {
     const since = twilio.requests.length;
-    expect(await as(owner, () => useTwilioService({ client_id: c, service_sid: g.service.sid }))).toEqual({ ok: false, error: DEMO_WORDS.refused });
-    expect(await move(c, g.one)).toEqual({ ok: false, error: DEMO_WORDS.refused });
+    // a demo agency never changes an outside account (EN004, as Connect); a typed demo client is refused too (refuseDemo)
+    expect(await as(owner, () => chooseTwilioService({ client_id: c, service_sid: g.service.sid }))).toEqual({ ok: false, error: CODE_MESSAGES.EN004 });
+    expect(await move(c, g.one)).toEqual({ ok: false, error: CODE_MESSAGES.EN004 });
     expect(writesTo(g.account, since)).toEqual([]);
   } finally {
     ok(await admin.from("agencies").update({ is_demo: false }).eq("id", fx.agencyId).select("id"), "the agency is not a demo");

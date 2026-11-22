@@ -94,6 +94,7 @@ export const REASON_TEXT: Record<string, string> = {
   TWILIO_30002: "the texting account was suspended",
   TWILIO_NOT_CONNECTED: "texting is not connected for this client",
   TWILIO_ANSWER_INVALID: "the texting service's answer could not be read",
+  TWILIO_21704: "no number texts from here yet: move or add one on the Phone numbers page", // F2-O: a shared service with none moved
   // texting through the client's own GoHighLevel account (Task 70)
   GHL_DND: "they are on do-not-disturb in GoHighLevel",
   GHL_TEXTING_OFF: "GoHighLevel texting is off for this client",

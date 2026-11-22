@@ -16,6 +16,8 @@ import { failureCode } from "@/lib/sync/worker";
 // (no signature, a wrong one, another AccountSid), and nothing is counted; a client in Deleted still records a signed opt-out (EN109).
 // A failure that every try repeats (C81: SQLSTATE class 22 or 23) answers the same empty TwiML 200; any other answers 500. Outside the
 // proxy's session check (src/proxy.ts): the signature guards it. The body, numbers and token are never logged; logs hold codes and ids only.
+// F2-O (EN964): on a shared registered service, only the numbers moved to the CRM point their own SMS address here; Twilio still names the
+// service (MessagingServiceSid) and signs with the same Auth Token, so they are found and checked as above.
 export const maxDuration = 20;
 
 const MAX_BODY = 65_536; // [A] carry 4: an inbound text is a few kilobytes at most (Body up to 1600 characters)

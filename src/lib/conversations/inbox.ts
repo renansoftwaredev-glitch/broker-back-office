@@ -157,10 +157,10 @@ export type Snippet = { id: number; name: string; folder: string | null; body: s
 
 /** What the composer offers for this contact (Task R4a-2): the client's texting numbers, its saved replies, the address email goes from, and
  *  what stops each channel (Do not disturb per channel, a STOP for their number). */
-export async function readComposer(supabase: Supabase, clientId: number, contactId: number, emailProvider: string | null) {
+export async function readComposer(supabase: Supabase, clientId: number, contactId: number, emailProvider: string | null, userId?: string) {
   const connection = emailProvider === "gmail" ? "google" : emailProvider;
   const [numbers, snippets, from, dnd, stopped] = await Promise.all([
-    supabase.from("phone_numbers").select("e164, is_default").eq("client_id", clientId).order("e164"),
+    supabase.from("phone_numbers").select("e164, is_default, member_user_id").eq("client_id", clientId).order("e164"),
     supabase.from("snippets").select("id, name, folder, body, channel").eq("client_id", clientId).order("folder", { nullsFirst: true }).order("name"),
     connection ? supabase.from("connections").select("account_ref").eq("client_id", clientId).eq("provider", connection).eq("status", "connected").limit(1) : null,
     supabase.from("contact_dnd").select("channel").eq("client_id", clientId).eq("contact_id", contactId),
@@ -170,6 +170,8 @@ export async function readComposer(supabase: Supabase, clientId: number, contact
     numbers: rows(numbers, "load the business's numbers").map((n) => n.e164),
     // Task R4b-4: the client's default number, where a conversation that never texted starts from
     defaultNumber: rows(numbers, "load the business's numbers").find((n) => n.is_default)?.e164 ?? null,
+    // F2-O (EN963): the number given to this person, which their texts start from
+    ownNumber: (userId && rows(numbers, "load the business's numbers").find((n) => n.member_user_id === userId)?.e164) || null,
     snippets: rows(snippets, "load the saved replies") as Snippet[],
     emailFrom: (from ? rows(from, "load the email address")[0]?.account_ref : null) ?? null,
     dnd: rows(dnd, "load Do not disturb").map((d) => d.channel),

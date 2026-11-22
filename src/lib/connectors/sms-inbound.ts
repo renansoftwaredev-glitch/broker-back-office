@@ -188,6 +188,12 @@ export async function handleInboundSms(db: ScopedDb, input: InboundText, client:
     if (lifted.error) throw new DbError("record the opt-in", lifted.error.code);
     if (lifted.data === true) return "opt_in";
   }
+  // F2-O (EN963): a text to a number given to a team member reaches them (never fails the text: logged by code)
+  if (contactId !== null && input.provider === "twilio" && input.to && E164.test(input.to)) {
+    await toMember(db, client.id, contactId, input.to, input.providerId).catch((error: unknown) =>
+      console.error("inbound text: the number's member not told", { code: codeOf(error), clientId: client.id }),
+    );
+  }
   if (kind === "help" || contactId === null) return "reply";
   const added = await db.rpc("engine_event_add", {
     p_kind: "message.replied",
@@ -210,6 +216,27 @@ export async function handleInboundSms(db: ScopedDb, input: InboundText, client:
     if (queued.error) console.error("inbound text: not queued for a reply", { code: `DB_${queued.error.code}`, clientId: client.id });
   }
   return "reply";
+}
+
+// F2-O (EN963): the team member the number is given to gets the conversation when nobody owns it yet (owner_guard checks they still reach
+// the client), and an alert in the app with a link to it, once per text (notification_add counts the same words within 10 minutes once).
+async function toMember(db: ScopedDb, clientId: number, contactId: number, to: string, providerId: string) {
+  const number = await db.select("phone_numbers", "member_user_id").eq("provider", "twilio").eq("e164", to).not("member_user_id", "is", null).limit(1);
+  if (number.error) throw new DbError("read the number's member", number.error.code);
+  const member = (number.data as { member_user_id: string }[] | null)?.[0]?.member_user_id;
+  if (!member) return;
+  const owned = await db.update("contacts", { owner_user_id: member }).eq("id", contactId).is("owner_user_id", null);
+  if (owned.error) throw new DbError("give the conversation to the number's member", owned.error.code);
+  const conversation = await db.select("conversations", "id").eq("contact_id", contactId).maybeSingle();
+  if (conversation.error) throw new DbError("find the conversation", conversation.error.code);
+  const id = (conversation.data as { id: number } | null)?.id;
+  const told = await db.rpc("notification_add", {
+    p_user_id: member,
+    p_text: `New text to your number ${to.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3")}.`,
+    p_link: `/clients/${clientId}/conversations${id ? `?c=${id}` : ""}`,
+    p_engine_key: `sms_in:${providerId}`,
+  });
+  if (told.error) throw new DbError("tell the number's member", told.error.code);
 }
 
 // The text answers the contact's first booked or confirmed appointment that was ahead when it was received (fix round 1, M4: a late read

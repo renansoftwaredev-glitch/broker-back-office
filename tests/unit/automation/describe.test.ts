@@ -153,6 +153,8 @@ const NOT_REASONS: Record<string, string> = {
   PN002: "a porting checklist for a funding or credit-repair client",
   PN003: "the cancel step marked done before test calls pass",
   PN004: "test calls undone while the cancel step is done",
+  // Task F2-O (EN963): phone_number_member_set's refusal of someone off the client's team (a CODE_MESSAGES code); no run meets it
+  PN005: "a number given to someone who does not reach the client",
   // Task R4c-2: the AI replies settings (ai_replies_set, business_hours_set), said by CODE_MESSAGES; never a run's reason
   AR001: "AI replies switched on for a client they are never for",
   AR002: "Auto-pilot switched on before 20 suggested replies were sent (EN339)",

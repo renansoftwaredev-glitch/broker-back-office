@@ -204,6 +204,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   // Task R4b-4: Settings > Phone numbers (phone_number_label_set, phone_number_default_set): a number that is missing, another client's or
   // not reachable now reads the same (no oracle)
   PN001: "This number was not found. Refresh the page.",
+  PN005: "Choose someone on this business's team.", // F2-O (EN963): phone_number_member_set
   // Task RXd-4: Bring your own number (number_port_start, number_port_step_set); PN001 also reads a checklist that is not there
   PN002: "Bringing a number isn't available for this kind of business.",
   PN003: "Mark that test calls pass first: the old service is cancelled only once calls work on the new line.",

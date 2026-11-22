@@ -16,6 +16,7 @@ import {
   type A2pStatus,
   type A2pStep,
   a2pStatus,
+  campaignStatus,
   type SitePage,
   STEP_SID,
 } from "./a2p-checks";
@@ -203,4 +204,27 @@ export async function pollA2p(db: ScopedDb, auth: TwilioAuth, serviceSid: string
   if (status === "not_started") return;
   const set = await db.rpc("a2p_status_set", { p_status: status, p_label: statusLabel(status) });
   if (set.error) throw new ProviderError(`DB_${set.error.code ?? "unknown"}`.slice(0, 64), null, false, null);
+}
+
+// ---------------------------------------------------------------- a shared registered service (F2-O, Ruling EN964)
+
+/** A Messaging Service's A2P status from its campaign as Twilio gives it (GET only; one campaign per service, row 10); not_started with
+ *  none. A "not active" answer is the hold code. */
+export async function serviceCampaign(auth: TwilioAuth, serviceSid: string, deadline?: number): Promise<A2pStatus> {
+  try {
+    const { compliance = [] } = await twilioCall<{ compliance?: { campaign_status?: unknown }[] }>(auth, "messaging", `/v1/Services/${serviceSid}/Compliance/Usa2p`, { deadline });
+    return campaignStatus(text(compliance[0]?.campaign_status));
+  } catch (error) {
+    if (error instanceof ProviderError && (error.status === 404 || error.status === 403)) return "not_started";
+    throw asHold(error);
+  }
+}
+
+/** Gate 5's status for a client texting through a shared service: what Twilio says of its campaign, never set by hand (the registration
+ *  was filed with the other app). */
+export async function pollSharedA2p(db: ScopedDb, auth: TwilioAuth, serviceSid: string, deadline?: number): Promise<A2pStatus> {
+  const status = await serviceCampaign(auth, serviceSid, deadline);
+  const set = await db.rpc("a2p_status_set", { p_status: status, p_label: statusLabel(status) });
+  if (set.error) throw new ProviderError(`DB_${set.error.code ?? "unknown"}`.slice(0, 64), null, false, null);
+  return status;
 }

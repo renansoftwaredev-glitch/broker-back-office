@@ -2,6 +2,7 @@ import Link from "next/link";
 import { type DncList, DncLists } from "@/components/dnc-lists";
 import { NumberPorting, type PortChecklist } from "@/components/number-porting";
 import { AddNumber, CallsAbroadSwitch, type PhoneNumberRow, PhoneNumberItem } from "@/components/phone-numbers";
+import { TwilioAccountNumbers } from "@/components/twilio-numbers";
 import { twilioOff } from "@/lib/automation/content";
 import { PORT_STEPS, PORT_WORDS } from "@/lib/calls/porting";
 import { getAgencyRole, getClient, getClientPowers, parseId, rows } from "@/lib/data/load";
@@ -19,6 +20,9 @@ export const metadata = { title: "Phone numbers" };
 // Task R6a-6: in Trifecta's own account, the national do-not-call lists sales calls check (every member reads them, an owner uploads one).
 // Task RXd-4: "Bring your own number", the porting checklist (every member reads it; owners and admins work it), oldest first; who marked a
 // step is the team member's email, and when is the day in the client's time zone.
+// Task F2-O (Rulings EN963, EN964): each number may be given to one team member (who has it is read by every member; owners and admins
+// change it), and owners and admins see every number of the connected Twilio account (loaded from Twilio after the page, the only Twilio
+// read here) with one press each, and the Messaging Service texts go through.
 export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[clientId]/settings/phone-numbers">) {
   const clientId = parseId((await params).clientId);
   const supabase = await createServerSupabase();
@@ -27,7 +31,7 @@ export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[
     getClientPowers(clientId),
     supabase
       .from("phone_numbers")
-      .select("id, e164, label, number_type, is_default, voice_on, forward_to, ring_seconds, voicemail_greeting, record_calls, record_notice, transcribe_calls")
+      .select("id, e164, label, number_type, is_default, voice_on, forward_to, ring_seconds, voicemail_greeting, record_calls, record_notice, transcribe_calls, member_user_id")
       .eq("client_id", clientId)
       .order("is_default", { ascending: false })
       .order("created_at")
@@ -55,6 +59,7 @@ export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[
   const dncLists = (dnc?.data ?? null) as DncList[] | null;
   const connections = `/clients/${clientId}/settings/connections`;
   const emails = new Map(team.map((m) => [m.userId, m.email]));
+  const teamOptions = team.map((m) => ({ userId: m.userId, email: m.email })); // F2-O: who a number can be given to
   const portRows = rows(ports, "load the porting checklists");
   const checklists: PortChecklist[] = [...new Set(portRows.map((r) => r.number))].map((number) => ({
     number,
@@ -97,7 +102,7 @@ export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[
                 "Ask an owner to connect a phone number."
               )
             ) : admin ? (
-              "Add one below, or use a number already in the Twilio account from Settings, Connections."
+              "Use a number already in the Twilio account, or add one, below."
             ) : (
               "Ask an owner to connect a phone number."
             )}
@@ -105,11 +110,12 @@ export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[
         ) : (
           <ul aria-label="Phone numbers" className="flex flex-col">
             {list.map((n) => (
-              <PhoneNumberItem key={n.id} clientId={clientId} number={n} admin={admin} editable={admin && connected} business={client.name} hipaa={hipaa} abroad={abroad} />
+              <PhoneNumberItem key={n.id} clientId={clientId} number={n} admin={admin} editable={admin && connected} business={client.name} hipaa={hipaa} abroad={abroad} team={teamOptions} />
             ))}
           </ul>
         )}
       </section>
+      {admin && connected && !twilioOff(client.pack_key) && <TwilioAccountNumbers clientId={clientId} />}
       {connected && !twilioOff(client.pack_key) && <CallsAbroadSwitch clientId={clientId} on={abroad} owner={owner} />}
       {admin && connected && !twilioOff(client.pack_key) && <AddNumber clientId={clientId} />}
       {!twilioOff(client.pack_key) && <NumberPorting clientId={clientId} admin={admin} checklists={checklists} />}
