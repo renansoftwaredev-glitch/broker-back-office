@@ -522,6 +522,23 @@ test("a payment link for an accepted estimate's invoice held as a draft waits an
   expect(ok(await admin.from("invoices").select("provider_invoice_id, hosted_url").eq("estimate_id", est.id).single(), "read its invoice")).toEqual({ provider_invoice_id: null, hosted_url: null });
 });
 
+// Task SEC-2 (C595 m3): an estimate whose last valid day passed more than 30 days ago has a closed link (SEC-1), and Extend would open
+// it again when the hourly sweep missed it (cron down, or the client back from Deleted): refused, with words, and nothing changes.
+test("SEC-2: an estimate whose day passed more than 30 days ago is not extended", async () => {
+  const shop = await stripeShop("Extend closed");
+  const { ana, deal } = await customer(shop.c);
+  const est = await sent(shop.c, ana, deal, { expires_on: addDays(today(), 2) });
+  ok(await admin.from("invoices").update({ expires_on: addDays(today(), -31) }).eq("id", est.id).select("id"), "its day passed 31 days ago");
+  expect(await extendEstimate({ invoice_id: est.id })).toEqual({
+    ok: false,
+    error: "This estimate's last valid day was more than 30 days ago, so its link is closed. Make a copy of it instead.",
+  });
+  expect(ok(await admin.from("invoices").select("status, expires_on").eq("id", est.id).single(), "read the estimate")).toEqual({ status: "open", expires_on: addDays(today(), -31) });
+  expect(await admin.rpc("estimate_view", { p_token: est.token })).toMatchObject({ data: null, error: null });
+  ok(await admin.from("invoices").update({ expires_on: addDays(today(), -30) }).eq("id", est.id).select("id"), "its day passed 30 days ago");
+  expect(await extendEstimate({ invoice_id: est.id })).toMatchObject({ ok: true });
+});
+
 // Task 92-5 (C97, Task 36 review): an open estimate is extended by the client's default days (from its day, or from today once it passed);
 // an answered one is no longer extended but copied into a new draft estimate (its lines and money; valid from today), never an invoice.
 test("an open estimate is extended; a declined one is copied into a new draft estimate", async () => {
