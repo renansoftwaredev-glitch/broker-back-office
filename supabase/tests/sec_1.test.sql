@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(46);
+select plan(65);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -48,20 +48,24 @@ create function pg_temp.inv(p_kind text, p_status text) returns bigint language 
 $$;
 create function pg_temp.tok(p_n text) returns text language sql immutable as $$ select repeat(p_n, 43) $$;
 create function pg_temp.hash(p_n text) returns bytea language sql immutable as $$ select sha256(convert_to(pg_temp.tok(p_n), 'UTF8')) $$;
+-- the record's key now (null: none), which the app passes with the hash it made with it (fix round 1, M2)
+create function pg_temp.key(p_id bigint) returns text language sql as $$
+  select encode(k.link_key, 'hex') from private.invoice_link_keys k where k.invoice_id = p_id;
+$$;
 create function pg_temp.issue(p_id bigint, p_n text) returns void language plpgsql as $$
 begin
   if (select kind from invoices where id = p_id) = 'estimate' then
-    perform estimate_issue_token((select a from fx), p_id, pg_temp.hash(p_n));
+    perform estimate_issue_token((select a from fx), p_id, pg_temp.hash(p_n), pg_temp.key(p_id));
   else
-    perform invoice_issue_token((select a from fx), p_id, pg_temp.hash(p_n));
+    perform invoice_issue_token((select a from fx), p_id, pg_temp.hash(p_n), pg_temp.key(p_id));
   end if;
 end $$;
--- the link was issued p_days ago (only the issue functions set link_issued_at; the test moves it back with their marker)
-create function pg_temp.issued_ago(p_id bigint, p_days int) returns void language plpgsql as $$
+-- a void or uncollectible invoice's last change was p_days ago (set_updated_at stamps now(), so it is off for this one write)
+create function pg_temp.changed_ago(p_id bigint, p_days int) returns void language plpgsql as $$
 begin
-  perform set_config('trifecta.invoice_token', p_id::text, true);
-  update invoices set link_issued_at = now() - make_interval(days => p_days) where id = p_id;
-  perform set_config('trifecta.invoice_token', '', true);
+  alter table invoices disable trigger set_updated_at;
+  update invoices set updated_at = now() - make_interval(days => p_days) where id = p_id;
+  alter table invoices enable trigger set_updated_at;
 end $$;
 
 -- ---------------------------------------------------------------- the record's own key
@@ -87,6 +91,13 @@ select throws_ok($$select link_key((select b from fx), 'appointment', (select id
 select throws_ok($$select link_key((select a from fx), 'contact', (select ann from fx))$$, '22023', null, 'only invoices and appointments have keys');
 set local role authenticated;
 select throws_ok($$select link_key((select a from fx), 'invoice', (select id from i1))$$, '42501', null, 'a member cannot read a link key');
+reset role;
+-- fix round 1 (M6): the keys are read only through link_key; no API role reads their tables, the service role included
+set local role service_role;
+select throws_ok($$select * from private.invoice_link_keys$$, '42501', null, 'the service role cannot read the invoice keys'' table');
+select throws_ok($$select * from private.appointment_link_keys$$, '42501', null, 'nor the appointment keys'' table');
+reset role;
+set local role authenticated;
 select throws_ok($$select invoice_link_renew((select a from fx), (select id from i1))$$, '42501', null, 'a member cannot renew a link (the app checks the owner first)');
 reset role;
 
@@ -106,50 +117,85 @@ create temp table e1 as select pg_temp.inv('estimate', 'open') as id;
 select pg_temp.issue((select id from e1), 'e');
 select invoice_link_renew((select a from fx), (select id from e1));
 select is(estimate_view(pg_temp.tok('e')), null, 'an estimate''s link is renewed the same way');
+-- fix round 1 (M2): a hash made with a key that changed meanwhile (a new link) is refused, so a revoked link never comes back
+select throws_ok(format('select invoice_issue_token(%s, %s, pg_temp.hash(''c''), %L)', (select a from fx), (select id from i1), (select k from k1)), '40001', null,
+  'a link made with the key before a new link is refused (the app tries once more with the new key)');
+select throws_ok(format('select invoice_issue_token(%s, %s, pg_temp.hash(''c''))', (select a from fx), (select id from i1)), '40001', null,
+  'and so is an old-style issue for an invoice that has a key');
+select is(invoice_view(pg_temp.tok('d'), false) ->> 'status', 'open', 'the new link still opens');
 
 -- ---------------------------------------------------------------- 30 days after it closed
 
 create temp table paid_old as select pg_temp.inv('invoice', 'paid') as id;
+select pg_temp.issue((select id from paid_old), 'f'); -- issued once paid (no key: a record linked before SEC-1)
 update invoices set amount_paid_cents = 1000, paid_at = now() - interval '31 days' where id = (select id from paid_old);
-select pg_temp.issue((select id from paid_old), 'f');
-select pg_temp.issued_ago((select id from paid_old), 40);
 select is(invoice_view(pg_temp.tok('f'), false), null, 'an invoice paid 31 days ago no longer opens');
-select pg_temp.issued_ago((select id from paid_old), 1);
-select is(invoice_view(pg_temp.tok('f'), false) ->> 'status', 'paid', 'unless its link was issued again since (Copy link, a new link): 30 days from then');
+-- fix round 1 (I1): only a new link opens it again; Copy link, a workflow's {{invoice.link}} or Send never do (PY004, nothing written)
+select throws_ok($$select pg_temp.issue((select id from paid_old), 'f')$$, 'PY004', null, 'issuing its link again is refused: it has expired');
+select is(invoice_view(pg_temp.tok('f'), false), null, 'so Copy link does not open it again');
+set local role authenticated;
+select throws_ok(format('select invoice_issue_token(%s, %s, pg_temp.hash(''f''), null)', (select a from fx), (select id from paid_old)), '42501', null,
+  'a member cannot issue a link at all');
+reset role;
+select invoice_link_renew((select a from fx), (select id from paid_old));
+select pg_temp.issue((select id from paid_old), 'p');
+select is(invoice_view(pg_temp.tok('p'), false) ->> 'status', 'paid', 'an owner''s new link opens it for 30 days from the new link');
+select is(invoice_view(pg_temp.tok('f'), false), null, 'and the old link stays closed');
+create temp table paid_keyed as select pg_temp.inv('invoice', 'paid') as id;
+select link_key((select a from fx), 'invoice', (select id from paid_keyed));
+select pg_temp.issue((select id from paid_keyed), 'q');
+update invoices set amount_paid_cents = 1000, paid_at = now() - interval '31 days' where id = (select id from paid_keyed);
+update private.invoice_link_keys set created_at = now() - interval '40 days' where invoice_id = (select id from paid_keyed);
+select is(invoice_view(pg_temp.tok('q'), false), null, 'a keyed invoice paid 31 days ago closes too (its key is older)');
 create temp table paid_new as select pg_temp.inv('invoice', 'paid') as id;
-update invoices set amount_paid_cents = 1000, paid_at = now() - interval '29 days' where id = (select id from paid_new);
 select pg_temp.issue((select id from paid_new), 'g');
-select pg_temp.issued_ago((select id from paid_new), 40);
+update invoices set amount_paid_cents = 1000, paid_at = now() - interval '29 days' where id = (select id from paid_new);
 select is(invoice_view(pg_temp.tok('g'), false) ->> 'status', 'paid', 'an invoice paid 29 days ago still opens');
 create temp table void_old as select pg_temp.inv('invoice', 'open') as id;
 select pg_temp.issue((select id from void_old), 'h');
-select pg_temp.issued_ago((select id from void_old), 40);
 update invoices set status = 'void' where id = (select id from void_old);
 select is(invoice_view(pg_temp.tok('h'), false) ->> 'status', 'void', 'an invoice voided today says it was voided');
--- a void invoice's last change is when it was voided (nothing changes it after that); set_updated_at would stamp now(), so it is off here
-alter table invoices disable trigger set_updated_at;
-update invoices set updated_at = now() - interval '31 days' where id = (select id from void_old);
-alter table invoices enable trigger set_updated_at;
+select pg_temp.changed_ago((select id from void_old), 31); -- a void invoice's last change is its void: nothing changes it after that
 select is(invoice_view(pg_temp.tok('h'), false), null, 'one voided 31 days ago no longer opens');
 create temp table open_old as select pg_temp.inv('invoice', 'open') as id;
 select pg_temp.issue((select id from open_old), 'i');
-select pg_temp.issued_ago((select id from open_old), 400);
+select pg_temp.changed_ago((select id from open_old), 400);
 select is(invoice_view(pg_temp.tok('i'), false) ->> 'status', 'open', 'an open invoice''s link never expires');
+-- fix round 1 (M4): an uncollectible invoice closes 30 days after it was marked so (its last change)
+create temp table unc as select pg_temp.inv('invoice', 'open') as id;
+select pg_temp.issue((select id from unc), 'r');
+update invoices set status = 'uncollectible' where id = (select id from unc);
+select is(invoice_view(pg_temp.tok('r'), false) ->> 'status', 'uncollectible', 'an invoice marked uncollectible today still opens');
+select pg_temp.changed_ago((select id from unc), 31);
+select is(invoice_view(pg_temp.tok('r'), false), null, 'one marked uncollectible 31 days ago no longer opens');
 create temp table acc_old as select pg_temp.inv('estimate', 'open') as id;
 select pg_temp.issue((select id from acc_old), 'j');
-select pg_temp.issued_ago((select id from acc_old), 40);
 update invoices set status = 'accepted', decided_at = now() - interval '31 days' where id = (select id from acc_old);
 select is(estimate_view(pg_temp.tok('j')), null, 'an estimate accepted 31 days ago no longer opens');
+-- fix round 1 (M5): its "opened" is not recorded either
+select estimate_viewed(pg_temp.tok('j'));
+select is((select viewed_at from invoices where id = (select id from acc_old)), null, 'and opening it records nothing');
 create temp table dec_old as select pg_temp.inv('estimate', 'open') as id;
 select pg_temp.issue((select id from dec_old), 'k');
-select pg_temp.issued_ago((select id from dec_old), 40);
 update invoices set status = 'declined', decided_at = now() - interval '31 days' where id = (select id from dec_old);
 select is(estimate_view(pg_temp.tok('k')), null, 'nor one declined 31 days ago');
 create temp table acc_new as select pg_temp.inv('estimate', 'open') as id;
 select pg_temp.issue((select id from acc_new), 'l');
-select pg_temp.issued_ago((select id from acc_new), 40);
 update invoices set status = 'accepted', decided_at = now() - interval '2 days' where id = (select id from acc_new);
 select is(estimate_view(pg_temp.tok('l')) ->> 'status', 'accepted', 'one accepted 2 days ago still opens');
+-- fix round 1 (M4): an estimate past its last valid day (the client's local day) closes 30 days after that day ended, open or expired
+create temp table exp_open as select pg_temp.inv('estimate', 'open') as id;
+select pg_temp.issue((select id from exp_open), 's');
+update invoices set expires_on = (now() at time zone 'America/Chicago')::date - 5 where id = (select id from exp_open);
+select is(estimate_view(pg_temp.tok('s')) ->> 'status', 'expired', 'an estimate past its day 5 days ago reads expired');
+update invoices set expires_on = (now() at time zone 'America/Chicago')::date - 32 where id = (select id from exp_open);
+select is(estimate_view(pg_temp.tok('s')), null, 'one past its day 32 days ago no longer opens, still open in the database');
+create temp table exp_swept as select pg_temp.inv('estimate', 'open') as id;
+select pg_temp.issue((select id from exp_swept), 't');
+update invoices set status = 'expired', expires_on = (now() at time zone 'America/Chicago')::date - 32 where id = (select id from exp_swept);
+select is(estimate_view(pg_temp.tok('t')), null, 'nor one the sweep marked expired');
+select estimate_viewed(pg_temp.tok('t'));
+select is((select viewed_at from invoices where id = (select id from exp_swept)), null, 'and opening it records nothing');
 
 -- ---------------------------------------------------------------- the booking's pay link and change link
 
@@ -164,6 +210,12 @@ select is(booking_pay_legacy((select a from fx), (select id from ap)), false, 'a
 update appointments set created_at = now() - interval '1 year' where id = (select id from ap0);
 select is(booking_pay_legacy((select a from fx), (select id from ap0)), true, 'and kept for one made before');
 select is(booking_pay_legacy((select b from fx), (select id from ap0)), false, 'never for another client''s');
+-- fix round 1 (M3): an appointment the old code linked after the migration ran (between a db push and its deploy: a change link and no
+-- key) keeps its old-style pay link for good
+create temp table ap_window as select pg_temp.appt(4) as id;
+select booking_change_issue((select a from fx), (select id from ap_window), pg_temp.hash('u'));
+select is(booking_pay_legacy((select a from fx), (select id from ap_window)), true, 'so does one linked the old way after the migration (no key)');
+select is(booking_pay_legacy((select b from fx), (select id from ap_window)), false, 'but never for another client''s');
 update appointments set starts_at = now() - interval '1 hour', ends_at = now() where id = (select id from ap0);
 select is(booking_change_view(pg_temp.hash('b')) ->> 'cancel', 'expired', 'a change link stops once the appointment''s time has come');
 

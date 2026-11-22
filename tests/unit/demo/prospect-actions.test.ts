@@ -5,7 +5,7 @@
 import { beforeEach, expect, test, vi } from "vitest";
 
 const log = vi.hoisted(() => [] as string[]);
-const owned = vi.hoisted(() => ({ agencies: [{ agency_id: 1 }] as { agency_id: number }[] }));
+const owned = vi.hoisted(() => ({ agencies: [{ agency_id: 1 }] as { agency_id: number }[], aal: "aal2" }));
 
 const PROSPECT = { id: 9, agency_id: 1, client_id: 5, business_name: "Valley Heating", business_phone: "+16105550142", website: "https://valley.example/", trade: "hvac", area: "Allentown", urgent_words: ["no heat"], on_call_phone: null, timezone: "America/New_York", fee_cents: null, fee_label: null, live: false };
 const READS: Record<string, unknown> = {
@@ -23,7 +23,7 @@ function query(table: string): unknown {
   return chain;
 }
 const fake = {
-  auth: { getClaims: async () => (log.push("sign in"), { data: { claims: { sub: "user-1", aal: "aal2" } } }) }, // SEC-1: aal2 claims
+  auth: { getClaims: async () => (log.push("sign in"), { data: { claims: { sub: "user-1", aal: owned.aal } } }) }, // SEC-1: aal2 claims
   from: (table: string) => (log.push(`read ${table}`), query(table)),
   rpc: async (name: string) => (log.push(`call ${name}`), { data: CALLS[name] ?? null, error: null }),
 };
@@ -47,6 +47,7 @@ const before = (first: string, then: string) => {
 beforeEach(() => {
   log.length = 0;
   owned.agencies = [{ agency_id: 1 }];
+  owned.aal = "aal2";
 });
 
 test("Start checks the owner first, and reads the prospect with the member's session before the pre-fill's service role", async () => {
@@ -64,6 +65,16 @@ test("Save and Make live read the owner, then the prospect, before any call, and
     expect((await run()).ok).toBe(true);
     expect(log.slice(0, 3)).toEqual(["sign in", "read agency_members", "read demo_prospects"]);
     expect(log.some((line) => line.startsWith("service role"))).toBe(false);
+  }
+});
+
+// SEC-1 fix round 1 (M6): a password-only session (aal1) is refused at the sign-in step, with nothing read or called
+test("a password-only session is refused before the role read", async () => {
+  owned.aal = "aal1";
+  for (const run of [() => startProspect(START), () => saveProspect(SAVE), () => makeProspectLive({ prospectId: 9 })]) {
+    log.length = 0;
+    expect(await run()).toEqual({ ok: false, error: "Sign in again with the code from your authenticator app, then try again." });
+    expect(log).toEqual(["sign in"]);
   }
 });
 

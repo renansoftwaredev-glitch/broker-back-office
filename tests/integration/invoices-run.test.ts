@@ -163,6 +163,22 @@ test("SEC-1: an invoice's link is its own key's; Copy link gives the sent link; 
   expect(ok(await admin.rpc("invoice_view", { p_token: fresh!, p_record: false }), "read the new link")).toMatchObject({ status: "open" });
   expect(await send(id)).toMatchObject({ ok: true });
   expect(linkIn(email.sent[1]!.body)).toBe(fresh);
+
+  // fix round 1 (I1): paid more than 30 days ago (and its key older), the link is closed; Copy link, by staff or an owner, never opens it
+  // again; only an owner's new link does, for 30 days from then
+  expect(await recordPayment({ invoice_id: id, amount: "1,250", method: "check" })).toMatchObject({ ok: true });
+  superuserExec(`update public.invoices set paid_at = now() - interval '31 days' where id = ${id}`);
+  superuserExec(`update private.invoice_link_keys set created_at = now() - interval '40 days' where invoice_id = ${id}`);
+  expect(await admin.rpc("invoice_view", { p_token: fresh!, p_record: false })).toMatchObject({ data: null, error: null });
+  const expired = { ok: false, error: "This link has expired. An owner or admin can make a new link." };
+  session.client = staff.client;
+  expect(await invoiceLink({ invoice_id: id })).toEqual(expired);
+  session.client = owner.client;
+  expect(await invoiceLink({ invoice_id: id })).toEqual(expired);
+  expect(await admin.rpc("invoice_view", { p_token: fresh!, p_record: false })).toMatchObject({ data: null, error: null });
+  const reopened = await renewLink({ invoice_id: id });
+  if (!reopened.ok) throw new Error(reopened.error);
+  expect(ok(await admin.rpc("invoice_view", { p_token: reopened.data.link.split("/i/")[1]!, p_record: false }), "read the reopened link")).toMatchObject({ status: "paid" });
 });
 
 // Task 26 review M1, now at Send: an unclear answer keeps the draft (and stops changes to it, since Stripe may hold it); the next Send

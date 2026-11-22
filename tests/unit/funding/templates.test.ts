@@ -126,7 +126,7 @@ test("queueClientMessage turns a database error into the action's failure, loggi
     ok: false,
     error: "Could not add the reminder task. Please try again.",
   });
-  expect(log).toHaveBeenCalledWith("could not add the reminder task", { code: "XX000", message: "boom" });
+  expect(log).toHaveBeenCalledWith("could not add the reminder task", { code: "XX000" }); // SEC-1 fix round 1 (M1): the code only
   log.mockRestore();
 });
 
@@ -218,7 +218,7 @@ test("a queue the database refuses is the action's failure, logged by code and m
     ok: false,
     error: "Could not queue the message. Please try again.",
   });
-  expect(log).toHaveBeenCalledWith("could not queue the client message", { code: "XX000", message: "boom" });
+  expect(log).toHaveBeenCalledWith("could not queue the client message", { code: "XX000" }); // SEC-1 fix round 1 (M1): the code only
   log.mockRestore();
 });
 
