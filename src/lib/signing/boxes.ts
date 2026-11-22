@@ -1,7 +1,10 @@
 import "server-only";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { CHOICE_KINDS, type FieldKind, fieldName, tooNarrowToPrint, tooNarrowWords, tooSmallToPrint, tooSmallWords } from "./fields";
 import { measureFaces, unprintable } from "./fonts";
 import { fits, pageSizes } from "./pdf";
+import { readSealed } from "./store";
 
 /** A box as the send checks it: a field of a one-off send or a template's row (its kind a FieldKind, its options a list of strings). */
 export type CheckedBox = { kind: string; page: number; w: number | string; h: number | string; label?: string | null; options?: unknown };
@@ -32,6 +35,14 @@ export async function boxProblem(bytes: Uint8Array, boxes: readonly CheckedBox[]
   const faces = await measureFaces(choices.flatMap((f) => f.options ?? []).join(""));
   const long = choices.find((f) => sizes[f.page - 1] && (f.options ?? []).some((value) => !fits(faces, sizes[f.page - 1]!, { kind: f.kind, w: f.w, h: f.h, value })));
   return long ? `An option of "${fieldName(long)}" is too long to print in its box. Make the box bigger or the option shorter.` : null;
+}
+
+/**
+ * The workflow step's check of its template (fix round 2, N3): the template's file read from the vault (the service role, its own client),
+ * then boxProblem. A file no longer there throws SG002, as readSealed does.
+ */
+export async function templateBoxProblem(db: ScopedDb, documentId: number, boxes: readonly CheckedBox[]): Promise<string | null> {
+  return boxProblem(await readSealed(db, createAdminSupabase(), documentId, null), boxes);
 }
 
 /** The words a send from a template below the floors gets: the box's own, and the template to open and save again. */

@@ -18,11 +18,9 @@ import { type PayContext, paymentProvider, paymentRegistry } from "@/lib/payment
 import { type PayAmount, percentOf } from "@/lib/payments/spec";
 import { cancelAtProvider, replacedPlan, SUBSCRIPTION_COLUMNS, type SubscriptionRow } from "@/lib/payments/subscriptions";
 import { newLinkToken } from "@/lib/proposals/token";
-import { boxProblem, type CheckedBox } from "@/lib/signing/boxes";
+import { type CheckedBox, templateBoxProblem } from "@/lib/signing/boxes";
 import { missingPrefill, prefillValues } from "@/lib/signing/fields";
 import { businessEmail, sendSigningRequest } from "@/lib/signing/mail";
-import { readSealed } from "@/lib/signing/store";
-import { createAdminSupabase } from "@/lib/supabase/admin";
 import { localDate } from "@/lib/time";
 import { appointmentOpen, loadAppointment, loadInvoice, loadInvoiceById } from "./conditions";
 import { contentCheck } from "./content";
@@ -330,14 +328,11 @@ const signingSend: Executor = async (ctx, node, key, step) => {
   const { data: template, error: templateError } = await ctx.db.select("signing_templates", "document_id").eq("id", params.template_id).maybeSingle();
   if (templateError) throw new DbError("read the template", templateError.code);
   if (template) {
-    let bytes: Uint8Array;
-    try {
-      bytes = await readSealed(ctx.db, createAdminSupabase(), (template as { document_id: number }).document_id, null);
-    } catch (caught) {
+    const problem = await templateBoxProblem(ctx.db, (template as { document_id: number }).document_id, fields).catch((caught: unknown) => {
       if ((caught as { code?: unknown }).code === "SG002") throw new ProviderError("TEMPLATE_GONE", 400, false, null);
       throw caught;
-    }
-    if (await boxProblem(bytes, fields)) throw new ProviderError("TEMPLATE_RESAVE", 400, false, null);
+    });
+    if (problem) throw new ProviderError("TEMPLATE_RESAVE", 400, false, null);
   }
 
   const { token, hash } = newLinkToken();
