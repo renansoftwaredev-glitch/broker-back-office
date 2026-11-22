@@ -1,7 +1,7 @@
 // Phase 3 Task 49 (spec §5.7 rules 3 to 5, §15.8; task-49-carries.md carries 2 and 4): what the page monitor (Task 50's watch_page job)
-// computes from a page it read: the main text and its hash, the change flags against the last check, and its own identity (off unless
-// GRANT_MONITOR_AGENT_NAME and GRANT_MONITOR_CONTACT_URL are both set). Only the hash and the flags are stored (grant_source_checks has no
-// column for the page's text). Pure; nothing here fetches a page.
+// computes from a page it read: the main text and its hash, its fingerprint, the change flags against the last read, and its own identity
+// (off unless GRANT_MONITOR_AGENT_NAME and GRANT_MONITOR_CONTACT_URL are both set). Only hashes, status words and flags are stored (no column
+// holds the page's text; ruling T49-a). Pure; nothing here fetches a page.
 import { sha256Hex } from "../research/split";
 import { sourceText } from "../search";
 
@@ -33,24 +33,41 @@ const AMOUNTS = /\$\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s?(?:thousand|mill
 // the distinct matches in a text, in lower case with whitespace runs made one space (spaces dropped for an amount: "$ 5" is "$5")
 const found = (pattern: RegExp, text: string, gap = " "): Set<string> =>
   new Set([...text.toLowerCase().matchAll(pattern)].map((m) => m[0].replace(/\s+/g, gap)));
-const same = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every((x) => b.has(x));
+const listHash = (tokens: Set<string>) => sha256Hex([...tokens].sort().join("\n")); // no token holds a line break; none is the empty list's hash
+
+/** STATUS's four words as found (grant_watched_pages.last_status_words' check holds the same four). */
+export const WATCH_STATUS_WORDS = ["closed", "funds exhausted", "paused", "now open"] as const;
+export type WatchStatusWord = (typeof WATCH_STATUS_WORDS)[number];
 
 /**
- * The flags a check raises against the last one (`before`, null for a page's first check), in WatchFlag's order. Content flags come from a
- * 2xx page only: a status word not on the page before (with no earlier check, any status word), a changed set of dates, a changed set of
- * dollar amounts. A new final URL is a redirect; 404 and 410 are not_found. dns_failure and robots_disallow are the job's own, from a fetch
- * that read nothing.
+ * What a check keeps of a page's text instead of the text (ruling T49-a): the SHA-256 (hex) of its sorted, distinct, normalized dates and of
+ * its dollar amounts, and the status words on it, in WATCH_STATUS_WORDS' order. grant_source_check_save stores them on the page.
+ */
+export function watchFingerprint(text: string): { datesHash: string; amountsHash: string; statusWords: WatchStatusWord[] } {
+  const words = found(STATUS, text);
+  return {
+    datesHash: listHash(found(DATES, text)),
+    amountsHash: listHash(found(AMOUNTS, text, "")),
+    statusWords: WATCH_STATUS_WORDS.filter((w) => words.has(w)),
+  };
+}
+
+/**
+ * The flags a check raises against the last page read (`before`: its stored fingerprint and final URL; null for a page's first read), in
+ * WatchFlag's order. Content flags come from a 2xx page only: a status word not in before's (with no earlier read, any status word), a changed
+ * dates hash, a changed amounts hash. A new final URL is a redirect; 404 and 410 are not_found. dns_failure and robots_disallow are the job's
+ * own, from a fetch that read nothing.
  */
 export function changeFlags(
-  before: { text: string; finalUrl: string } | null,
+  before: { datesHash: string; amountsHash: string; statusWords: string[]; finalUrl: string } | null,
   after: { text: string; finalUrl: string; httpStatus: number },
 ): WatchFlag[] {
   const flags: WatchFlag[] = [];
   if (after.httpStatus >= 200 && after.httpStatus < 300) {
-    const was = before ? found(STATUS, before.text) : new Set<string>();
-    if ([...found(STATUS, after.text)].some((w) => !was.has(w))) flags.push("status_word");
-    if (before && !same(found(DATES, before.text), found(DATES, after.text))) flags.push("date_changed");
-    if (before && !same(found(AMOUNTS, before.text, ""), found(AMOUNTS, after.text, ""))) flags.push("amount_changed");
+    const now = watchFingerprint(after.text);
+    if (now.statusWords.some((w) => !before || !before.statusWords.includes(w))) flags.push("status_word");
+    if (before && now.datesHash !== before.datesHash) flags.push("date_changed");
+    if (before && now.amountsHash !== before.amountsHash) flags.push("amount_changed");
   }
   if (before && after.finalUrl !== before.finalUrl) flags.push("redirect");
   if (after.httpStatus === 404 || after.httpStatus === 410) flags.push("not_found");

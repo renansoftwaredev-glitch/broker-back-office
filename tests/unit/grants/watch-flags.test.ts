@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { changeFlags, mainText, mainTextHash, monitorAgent } from "@/lib/grants/discovery/watch";
+import { sha256Hex } from "@/lib/grants/research/split";
+import { changeFlags, mainText, mainTextHash, monitorAgent, watchFingerprint } from "@/lib/grants/discovery/watch";
 
 // Phase 3 Task 49 (spec §5.7 rules 3 to 5, §15.8; task-49-carries.md carries 2 and 4): a watched page's main text and its hash, the change
-// flags a check raises, and the monitor's identity (off unless both settings are set). Pure; nothing here fetches a page.
+// flags a check raises, and the monitor's identity (off unless both settings are set). Pure; nothing here fetches a page. Fix round 1 (ruling
+// T49-a): the earlier check is its stored fingerprint (hashes of the dates and amounts, the status words), never its text.
 const URL = "https://www.city.example.gov/grants/small-business";
 const page = (text: string, over: { finalUrl?: string; httpStatus?: number } = {}) => ({ text, finalUrl: over.finalUrl ?? URL, httpStatus: over.httpStatus ?? 200 });
 const BEFORE = "Small business grant. Applications are accepted until March 31, 2027. Awards up to $25,000.";
-const before = { text: BEFORE, finalUrl: URL };
+// an earlier check as grant_watched_pages keeps it: the fingerprint of its text and where it ended
+const prior = (text: string, finalUrl = URL) => ({ ...watchFingerprint(text), finalUrl });
+const before = prior(BEFORE);
 
 describe("mainText and mainTextHash", () => {
   it("hash the page's words: scripts, styles and markup changes do not change the hash", () => {
@@ -25,6 +29,22 @@ describe("mainText and mainTextHash", () => {
   });
 });
 
+describe("watchFingerprint", () => {
+  it("hashes the sorted, distinct, normalized dates and amounts; none found hashes the empty list", () => {
+    const empty = sha256Hex("");
+    expect(watchFingerprint("No dates or money here.")).toEqual({ datesHash: empty, amountsHash: empty, statusWords: [] });
+    const a = watchFingerprint("Due March 5, 2027 or Jan. 2. Up to $5,000 or $ 1.5 million.");
+    expect(a.datesHash).toBe(sha256Hex(["jan. 2", "march 5, 2027"].join("\n")));
+    expect(a.amountsHash).toBe(sha256Hex(["$1.5million", "$5,000"].join("\n")));
+    expect(watchFingerprint("$1.5 million, then $5,000, then $5,000 again; due jan. 2 or MARCH  5, 2027.")).toEqual(a); // order, repeats, case, spaces
+  });
+
+  it("lists the status words found, of the four, in their fixed order", () => {
+    expect(watchFingerprint("Now  open. Funds exhausted soon? Applications CLOSED; enclosed forms.").statusWords).toEqual(["closed", "funds exhausted", "now open"]);
+    expect(watchFingerprint("The program is paused.").statusWords).toEqual(["paused"]);
+  });
+});
+
 describe("changeFlags", () => {
   it("an unchanged page gives none", () => {
     expect(changeFlags(before, page(BEFORE))).toEqual([]);
@@ -36,23 +56,28 @@ describe("changeFlags", () => {
     }
   });
 
-  it("a status word already on the page is no change; one inside another word is no word", () => {
+  it("an old status word still on the page gives none; a new status word gives status_word", () => {
     const closed = `${BEFORE} The office is closed on holidays.`;
-    expect(changeFlags({ text: closed, finalUrl: URL }, page(`${closed} Call us.`))).toEqual([]);
+    expect(changeFlags(prior(closed), page(`${closed} Call us.`))).toEqual([]);
+    expect(changeFlags(prior(closed), page(`${closed} Round 2 is paused.`))).toEqual(["status_word"]);
+    expect(changeFlags(prior(`${closed} Paused.`), page(closed))).toEqual([]); // a word gone is no flag: a flag only moves a program down
+  });
+
+  it("a status word inside another word is no word", () => {
     expect(changeFlags(before, page(`${BEFORE} Forms are enclosed and disclosed.`))).toEqual([]);
   });
 
   it("a changed date gives date_changed", () => {
     expect(changeFlags(before, page(BEFORE.replace("March 31, 2027", "April 15, 2027")))).toEqual(["date_changed"]);
-    expect(changeFlags({ text: "Due 3/31/2027.", finalUrl: URL }, page("Due 4/15/2027."))).toEqual(["date_changed"]);
-    expect(changeFlags({ text: "Due 2027-03-31.", finalUrl: URL }, page("Due 2027-04-15."))).toEqual(["date_changed"]);
+    expect(changeFlags(prior("Due 3/31/2027."), page("Due 4/15/2027."))).toEqual(["date_changed"]);
+    expect(changeFlags(prior("Due 2027-03-31."), page("Due 2027-04-15."))).toEqual(["date_changed"]);
     expect(changeFlags(before, page(`${BEFORE} Webinar on Jan. 5.`))).toEqual(["date_changed"]); // a new date is a change
     expect(changeFlags(before, page(BEFORE.replace("March 31, 2027", "march  31, 2027")))).toEqual([]); // case and spacing are not
   });
 
   it("a changed dollar amount gives amount_changed", () => {
     expect(changeFlags(before, page(BEFORE.replace("$25,000", "$10,000")))).toEqual(["amount_changed"]);
-    expect(changeFlags({ text: "A $2 million fund.", finalUrl: URL }, page("A $1.5 million fund."))).toEqual(["amount_changed"]);
+    expect(changeFlags(prior("A $2 million fund."), page("A $1.5 million fund."))).toEqual(["amount_changed"]);
     expect(changeFlags(before, page(`${BEFORE} Awards up to $25,000.`))).toEqual([]); // the same amount again is not
   });
 

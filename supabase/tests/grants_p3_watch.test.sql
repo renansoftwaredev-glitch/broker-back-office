@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(34);
+select plan(38);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -69,6 +69,11 @@ select is((select array_agg(column_name::text order by ordinal_position) from in
            where table_schema = 'public' and table_name = 'grant_source_checks'),
   array['id', 'watched_page_id', 'fetched_at', 'http_status', 'final_url', 'content_hash', 'changed', 'flags', 'error_code', 'created_at', 'updated_at'],
   'a check stores the hash and the flags, and no column for the page''s text');
+select is((select array_agg(column_name::text order by ordinal_position) from information_schema.columns
+           where table_schema = 'public' and table_name = 'grant_watched_pages'),
+  array['id', 'source_key', 'url', 'opportunity_id', 'owner_agency_id', 'interval_hours', 'last_checked_at', 'next_check_at', 'last_hash', 'last_status',
+        'robots_status', 'consecutive_failures', 'active', 'created_by', 'created_at', 'updated_at', 'last_dates_hash', 'last_amounts_hash', 'last_status_words'],
+  'fix round 1 (T49-a): a page keeps the last read''s fingerprint (two hashes and the status words), and no column for its text');
 select is(array[has_table_privilege('authenticated', 'public.grant_watched_pages', 'insert'), has_table_privilege('service_role', 'public.grant_watched_pages', 'update'),
                 has_table_privilege('service_role', 'public.grant_source_checks', 'insert')],
   array[false, false, false], 'nobody writes either table but the two writers');
@@ -129,23 +134,34 @@ select throws_ok(format('select pg_temp.save(%L)', jsonb_build_object('watched_p
 reset role;
 set local role service_role;
 select lives_ok(format('select pg_temp.save(%L)', jsonb_build_object('watched_page_id', pg_temp.page_id('wp-a'), 'http_status', 200,
-  'final_url', 'https://www.city.example.gov/grants/small-business', 'content_hash', repeat('a', 64), 'robots_status', 'allowed')), 'the first check');
+  'final_url', 'https://www.city.example.gov/grants/small-business', 'content_hash', repeat('a', 64), 'robots_status', 'allowed',
+  'dates_hash', repeat('c', 64), 'amounts_hash', repeat('d', 64), 'status_words', '[]'::jsonb)), 'the first check');
 select lives_ok(format('select pg_temp.save(%L)', jsonb_build_object('watched_page_id', pg_temp.page_id('wp-a'), 'http_status', 200,
-  'final_url', 'https://www.city.example.gov/grants/small-business', 'content_hash', repeat('b', 64), 'flags', '["status_word", "amount_changed"]'::jsonb)),
+  'final_url', 'https://www.city.example.gov/grants/small-business', 'content_hash', repeat('b', 64), 'flags', '["status_word", "amount_changed"]'::jsonb,
+  'dates_hash', repeat('e', 64), 'amounts_hash', repeat('f', 64), 'status_words', '["paused", "closed"]'::jsonb)),
   'a check that found a change');
 select lives_ok(format('select pg_temp.save(%L)', jsonb_build_object('watched_page_id', pg_temp.page_id('wp-a'), 'flags', '["dns_failure"]'::jsonb, 'error_code', 'dns_failure')),
   'a check that read nothing');
 select throws_ok(format('select pg_temp.save(%L)', jsonb_build_object('watched_page_id', pg_temp.page_id('wp-a'), 'text', 'Funds exhausted')), '22023', null,
   'a check takes no page text');
 select throws_ok($$select pg_temp.save('{"watched_page_id": -1}')$$, 'P0002', null, 'a page that does not exist is refused');
+-- fix round 1 (T49-a): a page read gives its hash and its fingerprint together, and a status word is one of the four
+select throws_ok(format('select pg_temp.save(%L)', jsonb_build_object('watched_page_id', pg_temp.page_id('wp-a'), 'content_hash', repeat('a', 64))), '22023', null,
+  'a hash without its fingerprint is refused');
+select throws_ok(format('select pg_temp.save(%L)', jsonb_build_object('watched_page_id', pg_temp.page_id('wp-a'), 'dates_hash', repeat('a', 64),
+  'amounts_hash', repeat('a', 64), 'status_words', '[]'::jsonb)), '22023', null, 'a fingerprint without a page read is refused');
+select throws_ok(format('select pg_temp.save(%L)', jsonb_build_object('watched_page_id', pg_temp.page_id('wp-a'), 'content_hash', repeat('a', 64),
+  'dates_hash', repeat('a', 64), 'amounts_hash', repeat('a', 64), 'status_words', '["weather"]'::jsonb)), '23514',
+  'new row for relation "grant_watched_pages" violates check constraint "grant_watched_pages_last_status_words_check"', 'the check refuses an unknown status word');
 reset role;
 select results_eq($$select c.http_status, c.changed, c.flags, c.error_code from grant_source_checks c where c.watched_page_id = pg_temp.page_id('wp-a') order by c.id$$,
   $$values (200, false, '{}'::text[], null::text), (200, true, '{amount_changed,status_word}', null), (null, false, '{dns_failure}', 'dns_failure')$$,
   'each check keeps its status, flags and code; it is changed when its hash differs from the last one read');
-select results_eq($$select w.last_hash = repeat('b', 64), w.last_status, w.robots_status, w.consecutive_failures, w.next_check_at > now() + interval '71 hours'
+select results_eq($$select w.last_hash = repeat('b', 64), w.last_status, w.robots_status, w.consecutive_failures, w.next_check_at > now() + interval '71 hours',
+                           w.last_dates_hash = repeat('e', 64), w.last_amounts_hash = repeat('f', 64), w.last_status_words
                     from grant_watched_pages w where w.id = pg_temp.page_id('wp-a')$$,
-  $$values (true, null::int, 'allowed'::text, 1, true)$$,
-  'the page keeps the last hash read and its robots status, counts the failure and is next due one interval later');
+  $$values (true, null::int, 'allowed'::text, 1, true, true, true, '{closed,paused}'::text[])$$,
+  'the page keeps the last read''s hash and fingerprint (status words sorted) and its robots status, counts the failure and is next due one interval later');
 
 -- ---------------------------------------------------------------- the trim (180 days)
 
