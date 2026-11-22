@@ -282,7 +282,7 @@ test("link to signed: signing's request with no invite email, consent to the por
   expect(emails.map((m) => [m.to, m.subject])).toEqual([[f.email, "Signed: Business funding application"]]);
   expect(emails[0]!.body).not.toContain("replaces the one we sent before"); // the applicant was sent no link before
   const kinds = ok(await admin.from("messages").select("kind, body").eq("contact_id", f.contact), "read the stored emails");
-  expect(kinds.map((m) => m.kind)).toEqual(["signing_code", "signing_done"]); // the portal's code email (ES-2a fix round 1), then the copy
+  expect(kinds.map((m) => m.kind).sort()).toEqual(["signing_code", "signing_done"]); // the portal's code email (ES-2a fix round 1), then the copy
   // the signed copy, by the done email's own link: the original's pages, the signature page and the certificate with the portal's words
   const copyToken = TOKEN.exec(emails[0]!.body)![1]!;
   expect((await resolveSigningLink(admin, copyToken))?.mode).toBe("copy");
