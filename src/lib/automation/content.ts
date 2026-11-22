@@ -15,6 +15,12 @@ export const isStatusOnly = (packKey: string | null): boolean => packKey !== nul
 // Ruling EN962 (F2-N): a status-only pack that may not use Twilio for texts, calls or numbers: every one but funding, so credit repair today
 // (its texts go through GoHighLevel only, gate 2a). Funding accounts are Trifecta's own and may. The SQL twin is private.twilio_off.
 export const twilioOff = (packKey: string | null): boolean => isStatusOnly(packKey) && packKey !== "funding";
+// Ruling EN970 (F2-P): a funding client of Trifecta's own agency (`own`: the database's private.is_own_agency_client, read on the server by
+// src/lib/clients/own-agency.ts; never a demo agency, nobody while own_agency_id is unset) gets AI help, its workflow's own texts and the
+// small money items. Credit repair keeps every limit, ours too. SQL twin: private.own_funding_client.
+export const ownFunding = (packKey: string | null, own: boolean): boolean => own && packKey === "funding";
+// No AI for a status-only client but our own funding client (SQL twin: private.ai_off).
+export const aiOff = (packKey: string | null, own: boolean): boolean => isStatusOnly(packKey) && !ownFunding(packKey, own);
 
 // A card number that passes Luhn, or an SSN (F's findSensitive), read on folded text (EN41): fullwidth digits, en-dash separators and
 // hidden zero-width characters are the same number to the customer, so no card number or SSN reaches any message.

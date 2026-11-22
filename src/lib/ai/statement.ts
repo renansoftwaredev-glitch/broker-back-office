@@ -108,7 +108,8 @@ export type StatementAnswer = { is_bank_statement: boolean; unreadable_pages: nu
 export function statementReaderBlocked(facts: { lenderHub: boolean; pages: number } & Pick<AiFacts, "used_microcents" | "cap_cents">, client?: Anthropic): "PL001" | "FN005" | "AI_NOT_CONFIGURED" | null {
   if (!facts.lenderHub) return "PL001";
   // fix round 1 M8: this file's most (its billed estimate) must fit under the limit too, so the limit holds to the cent
-  if (facts.used_microcents + timeoutUsage(facts.pages).costMicrocents > facts.cap_cents * 1_000_000) return "FN005";
+  // Ruling EN970 (F2-P): null is no monthly limit (a client of our own agency)
+  if (facts.cap_cents !== null && facts.used_microcents + timeoutUsage(facts.pages).costMicrocents > facts.cap_cents * 1_000_000) return "FN005";
   if (!aiConfigured(client)) return "AI_NOT_CONFIGURED";
   return null;
 }

@@ -24,6 +24,7 @@ test("one-off.ts declares the mark and copies it into p_send for a text only", (
 });
 
 test("no other file names the mark", () => {
-  const named = SRC.filter((s) => /\bmessage\.typed\b|\{ typed: true \}/.test(s.text)).map((s) => s.file).sort();
+  // Ruling EN970 (F2-P): the two senders set it on every text, a suggestion the person sends too (`typed: true`)
+  const named = SRC.filter((s) => /\bmessage\.typed\b|\btyped: true\b/.test(s.text)).map((s) => s.file).sort();
   expect(named).toEqual(["src/lib/actions/messages.ts", "src/lib/automation/one-off.ts", "src/lib/conversations/drain.ts"]);
 });

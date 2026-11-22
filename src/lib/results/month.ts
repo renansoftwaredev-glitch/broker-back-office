@@ -119,12 +119,15 @@ export const DONE_LINES = [
 /**
  * The monthly email, as plain text (the transactional senders send text). Its numbers are the page's headline numbers, last month in
  * brackets, and the link to the page. A funding or credit-repair client's email names no source (a lead tool's free text) and has no
- * revenue or recovery lines; a funding client's says applications, funded deals and fees. No contact, no lender, no AI wording.
+ * revenue or recovery lines; a funding client's says applications, funded deals and fees. No contact, no lender, no AI wording. Ruling EN970
+ * (F2-P): our own agency's funding client's (`own`) has the revenue, recovered and installment lines too (only owners are sent it, and
+ * they hold the money power); still no sources.
  */
 export function resultsEmail({
   clientName,
   agencyName,
   packKey,
+  own = false,
   month,
   results: r,
   previous: p,
@@ -133,12 +136,14 @@ export function resultsEmail({
   clientName: string;
   agencyName: string;
   packKey: string | null;
+  own?: boolean;
   month: string;
   results: MonthResults;
   previous: MonthResults;
   link: string;
 }): { subject: string; body: string } {
   const statusOnly = packKey === "funding" || packKey === "credit-repair";
+  const moneyLines = !statusOnly || (own && packKey === "funding");
   const n = (v: number, was: number) => `${formatCount(v)} (${formatCount(was)})`;
   const money = (v: number, was: number) => `${formatMoney(v)} (${formatMoney(was)})`;
   const lines: string[] = [
@@ -155,11 +160,11 @@ export function resultsEmail({
     lines.push(`Applications in: ${n(r.funding.applications, p.funding.applications)}`, `Funded deals: ${n(r.funding.funded, p.funding.funded)}`);
     if (r.funding.fees_cents !== null && p.funding.fees_cents !== null) lines.push(`Fees collected: ${money(r.funding.fees_cents, p.funding.fees_cents)}`);
   }
-  if (!statusOnly && r.revenue && p.revenue) {
+  if (moneyLines && r.revenue && p.revenue) {
     lines.push("", `Revenue from paid invoices: ${money(r.revenue.cents, p.revenue.cents)}`);
   }
-  if (!statusOnly && r.recovered && p.recovered) lines.push(`Money recovered after a reminder: ${money(r.recovered.cents, p.recovered.cents)}`);
-  if (!statusOnly && r.installments && p.installments) lines.push(`Deposits and installments collected: ${money(r.installments.cents, p.installments.cents)}`);
+  if (moneyLines && r.recovered && p.recovered) lines.push(`Money recovered after a reminder: ${money(r.recovered.cents, p.recovered.cents)}`);
+  if (moneyLines && r.installments && p.installments) lines.push(`Deposits and installments collected: ${money(r.installments.cents, p.installments.cents)}`);
   lines.push("", "Done for you:", ...DONE_LINES.map((d) => `- ${d.label}: ${n(r.done[d.key], p.done[d.key])}`));
   const now = timeGivenBack(r.done).minutes;
   const was = timeGivenBack(p.done).minutes;

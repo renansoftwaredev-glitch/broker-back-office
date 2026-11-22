@@ -283,10 +283,10 @@ test("our own funding client gets a suggestion from a stripped thread, and sendi
     expect(vi.mocked(runAiStep).mock.calls.at(-1)![0]).toMatchObject({ kind: "reply", funding: true });
     expect(claude.bodies.at(-1)).not.toContain("3456789");
     const { proof } = (asked as { data: { text: string; proof: string } }).data;
-    const offer = await sendContactMessage({ contact_id: t.contactId, channel: "sms", body: "Your offer is ready", request_id: randomUUID(), suggestion: { text: REPLY, proof } });
+    const offer = await sendContactMessage({ contact_id: t.contactId, channel: "sms", subject: "", body: "Your offer is ready", request_id: randomUUID(), suggestion: { text: REPLY, proof } });
     expect(offer).toMatchObject({ ok: false, error: expect.stringContaining("Send offers and amounts by email, not text.") });
-    expect(await sendContactMessage({ contact_id: t.contactId, channel: "sms", body: REPLY, request_id: randomUUID(), suggestion: { text: REPLY, proof } })).toMatchObject({ ok: true });
-    expect(ok(await admin.from("messages").select("ai_assist").eq("contact_id", t.contactId).eq("direction", "out").eq("body", REPLY), "read the sent text")).toEqual([{ ai_assist: "suggested" }]);
+    expect(await sendContactMessage({ contact_id: t.contactId, channel: "sms", subject: "", body: REPLY, request_id: randomUUID(), suggestion: { text: REPLY, proof } })).toMatchObject({ ok: true });
+    expect(ok(await admin.from("messages").select("ai_assist").eq("contact_id", t.contactId).eq("direction", "out").like("body", `%${REPLY}%`), "read the sent text")).toEqual([{ ai_assist: "suggested" }]);
   } finally {
     restore();
   }

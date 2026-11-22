@@ -30,7 +30,7 @@ import { MAILBOX_NAME_RESTRICTED, OUTREACH_PROVIDER, sendFromMailbox } from "@/l
 import { OutreachSendError, prepareOutreachSend } from "@/lib/outreach/send";
 import { actionSpec, type AiInputKey, aiLabels, aiTag } from "./catalog";
 import { appointmentOpen, invoiceOpen, loadAppointment, loadAppointmentById, loadFacts, loadInvoice, loadInvoiceById, matchesWhen, type RunAppointment } from "./conditions";
-import { clientCopyProblem, contentCheck } from "./content";
+import { clientCopyProblem, contentCheck, ownFunding } from "./content";
 import { findNode, inApprovalTimeout, nextNodeId, senderDetails, type SendWindow, walkNodes, type WorkflowDefinition, type WorkflowNode } from "./definition";
 import { failureTitle } from "./describe";
 import { buildEffect, type Effect, loadRecord } from "./effects";
@@ -70,6 +70,9 @@ export type StepContext = {
   random: () => number;
   demo: boolean;
   statusOnly: boolean;
+  // Ruling EN970 (F2-P): the client is one of Trifecta's own agency's (private.is_own_agency_client, read by run.ts); a funding one gets AI
+  // steps and may send the invoice total to its webhooks (ownFunding). Unset is false
+  own?: boolean;
   providers: Providers;
   post: SafePost;
   log: Pick<Console, "error"> & Partial<Pick<Console, "info">>; // info: an AI step's model, token counts and label (Task 33)
@@ -1095,6 +1098,7 @@ async function runAi(ctx: StepContext, node: ActionNode, spec: ActionSpec, param
         labels,
         instructions: typeof params.instructions === "string" ? params.instructions : undefined,
         model: params.model === "opus" ? "opus" : "default",
+        funding: ctx.client.packKey === "funding", // Ruling EN970: our own funding client's values reach the model stripped
         client: ctx.providers.ai,
       });
       await aiSpent(ctx, out);
@@ -1119,9 +1123,9 @@ async function runAi(ctx: StepContext, node: ActionNode, spec: ActionSpec, param
 }
 
 // The checks before an AI step reads or calls anything (Task 33): the funding and credit exclusion, then having AI, the pack's healthcare flag
-// and the dollar cap (ai_step_facts). The facts, or null once the step has failed.
+// and the dollar cap (ai_step_facts). The facts, or null once the step has failed. Ruling EN970 (F2-P): our own funding client has AI.
 async function aiReady(ctx: StepContext, node: ActionNode, spec: ActionSpec): Promise<AiFacts | null> {
-  if (ctx.statusOnly) {
+  if (ctx.statusOnly && !ownFunding(ctx.client.packKey, ctx.own === true)) {
     await fail(ctx, node, spec, "AI_PACK_EXCLUDED");
     return null;
   }

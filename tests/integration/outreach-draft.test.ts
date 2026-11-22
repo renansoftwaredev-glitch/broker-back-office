@@ -253,20 +253,20 @@ test("H3 (review T6): an answer outside the structure is retried once, told why,
   quiet();
 });
 
-test("H3 fails closed with no key, and with no AI for the account", async () => {
+// Ruling EN970 (F2-P): prospecting runs only in Trifecta's own account (OB001), and our own agency's accounts have AI with no add-on, so the
+// account without the add-on still writes the draft; the add-on rule holds for every other agency's account (aiBlocked, ai_step_facts)
+test("H3 fails closed with no key; our own account needs no AI add-on (EN970)", async () => {
   const lead = await newLead(runId);
   vi.stubEnv("ANTHROPIC_API_KEY", "");
   await expect(draftOutreachForLead(db(), lead.leadId, 1)).rejects.toThrow("AI_NOT_CONFIGURED");
+  expect(callsOf(lead.leadId)).toEqual([]);
   vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-real");
-  ok(await admin.from("client_billing").update({ ai_addon: null }).eq("client_id", own).select("client_id"), "take AI away");
+  ok(await admin.from("client_billing").update({ ai_addon: null }).eq("client_id", own).select("client_id"), "take the add-on away");
   try {
-    const before = mock.requests.length;
-    await expect(draftOutreachForLead(db(), lead.leadId, 1)).rejects.toThrow("AI_ADDON_NEEDED");
-    expect(mock.requests.length).toBe(before);
+    await expect(draftOutreachForLead(db(), lead.leadId, 1)).resolves.toMatchObject({ checkId: expect.any(Number) });
   } finally {
     ok(await admin.from("client_billing").update({ ai_addon: "growth" }).eq("client_id", own).select("client_id"), "give AI back");
   }
-  expect(callsOf(lead.leadId)).toEqual([]);
 });
 
 test("step 1 of the prospecting template sends only the approved first email with both checks passed, and calls the model zero times", async () => {
@@ -430,7 +430,7 @@ test("EN450 I1: retryable failures count as calls: an always-failing or always-r
   expect(await failedLines(c.workflowId)).toContain("OUTREACH_NO_DRAFT");
 }, 60_000);
 
-test("review T9: the engine's outreach step fails closed with no key and with no AI for the account, before any call is taken", async () => {
+test("review T9: the engine's outreach step fails closed with no key, before any call is taken; our own account needs no add-on (EN970)", async () => {
   const before = mock.requests.length;
   vi.stubEnv("ANTHROPIC_API_KEY", "");
   try {
@@ -441,16 +441,16 @@ test("review T9: the engine's outreach step fails closed with no key and with no
   } finally {
     vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-real");
   }
-  ok(await admin.from("client_billing").update({ ai_addon: null }).eq("client_id", own).select("client_id"), "take AI away");
+  expect(mock.requests.length).toBe(before);
+  // Ruling EN970 (F2-P): our own account has AI with no add-on, so the step never fails AI_ADDON_NEEDED here (every other account still does)
+  ok(await admin.from("client_billing").update({ ai_addon: null }).eq("client_id", own).select("client_id"), "take the add-on away");
   try {
-    const noAi = await startStep2();
+    const noAddon = await startStep2();
     await tick();
-    expect(await failedLines(noAi.workflowId)).toContain("AI_ADDON_NEEDED");
-    expect(callsOf(noAi.lead.leadId)).toEqual([]);
+    expect(await failedLines(noAddon.workflowId)).not.toContain("AI_ADDON_NEEDED");
   } finally {
     ok(await admin.from("client_billing").update({ ai_addon: "growth" }).eq("client_id", own).select("client_id"), "give AI back");
   }
-  expect(mock.requests.length).toBe(before);
 });
 
 test("review M4: a demo agency's outreach step writes its draft without the model and goes to the approval", async () => {

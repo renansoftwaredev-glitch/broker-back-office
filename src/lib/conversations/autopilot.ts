@@ -2,7 +2,9 @@
 // inbound text never calls the AI inline: handleInboundSms queues its conversation (ai_reply_queue_add), and after the settle time
 // (SETTLE_SECONDS [A]) ai_reply_claim takes it across clients with a 2-minute lease (dropping one whose contact stopped texts or has Do not
 // disturb, so no AI is spent on it). Each conversation, once per burst (the texts since the business's last message):
-//  * never for a deleted, funding or credit-repair, healthcare, demo or no-AI client, or with no key;
+//  * never for a deleted, funding or credit-repair, healthcare, demo or no-AI client, or with no key; Ruling EN970 (F2-P): a funding client of
+//    Trifecta's own agency is answered, from input with what funding never sends to the model taken out (runAiStep `funding`), and its text
+//    meets the gate as a person's own does (consent, STOP, quiet hours, the offer check);
 //  * Auto-pilot (the switch on; not paused there): a burst 12 hours old [A] is handed over ("late"); one while the business is closed
 //    (closed days counted) or in the contact's quiet hours waits for both to allow (Ruling EN358: ai_reply_done keeps it queued, never past
 //    12 hours, and a team member's reply since means it is not answered). Then it hands over
@@ -25,8 +27,9 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AiError, type AiFacts, aiBlocked, aiConfigured, runAiStep } from "@/lib/ai/step";
-import { isStatusOnly } from "@/lib/automation/content";
+import { aiOff } from "@/lib/automation/content";
 import { DbError } from "@/lib/automation/errors";
+import { isOwnAgencyClient } from "@/lib/clients/own-agency";
 import { claimProblems } from "@/lib/funding/claims";
 import { readRecipient, sendOneOff } from "@/lib/automation/one-off";
 import type { Providers } from "@/lib/automation/run";
@@ -93,7 +96,10 @@ const must = <T>(result: { data: T; error: { code?: string } | null }, what: str
 async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claimed, providers: Providers, log: Pick<Console, "error">): Promise<Outcome> {
   // the conversation's own client by its id (clients has no client_id for scopedDb to filter on)
   const client = must(await admin.from("clients").select("name, timezone, pack_key, deleted_at, agencies!clients_agency_id_fkey(is_demo)").eq("id", row.client_id).single(), "read the client")!;
-  if (client.deleted_at || isStatusOnly(client.pack_key) || client.agencies?.is_demo === true) return "skipped";
+  if (client.deleted_at || client.agencies?.is_demo === true) return "skipped";
+  // Ruling EN970 (F2-P): a status-only client never, but a funding client of Trifecta's own agency (its texts then pass the gate's offer check)
+  if (aiOff(client.pack_key, client.pack_key === "funding" && (await isOwnAgencyClient(db)))) return "skipped";
+  const funding = client.pack_key === "funding";
   const switches = must(await db.select("client_ai_replies", "auto_pilot, auto_suggest").maybeSingle(), "read the switches") as { auto_pilot: boolean; auto_suggest: boolean } | null;
   if (!switches?.auto_pilot && !switches?.auto_suggest) return "skipped";
   const facts = must(await db.rpc("ai_step_facts", {}), "read the AI add-on") as AiFacts | null;
@@ -198,7 +204,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     const asked = { ...autoInput, "business.knowledge": await loadKnowledge(db, { business: client.name, timeZone: client.timezone }) };
     let out: Awaited<ReturnType<typeof runAiStep>>;
     try {
-      out = await runAiStep({ kind: "autopilot", input: asked, guardrails: facts!.never, facts: facts!.jobs, client: providers.ai });
+      out = await runAiStep({ kind: "autopilot", input: asked, guardrails: facts!.never, facts: facts!.jobs, funding, client: providers.ai });
     } catch (failure) {
       if (!(failure instanceof AiError) || failure.retryable) throw failure; // Claude did not answer: the lease runs out, tried again
       if (failure.usage) await spent(failure.usage);
@@ -248,7 +254,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
   if (!switches.auto_suggest || prospect || blocked === "AI_CAP_REACHED" || !(await take())) return "skipped";
   let out: Awaited<ReturnType<typeof runAiStep>>;
   try {
-    out = await runAiStep({ kind: "reply", channel: "sms", input, guardrails: facts!.never, facts: facts!.jobs, client: providers.ai });
+    out = await runAiStep({ kind: "reply", channel: "sms", input, guardrails: facts!.never, facts: facts!.jobs, funding, client: providers.ai });
   } catch (failure) {
     if (!(failure instanceof AiError) || failure.retryable) throw failure;
     if (failure.usage) await spent(failure.usage);

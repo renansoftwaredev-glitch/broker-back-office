@@ -5,7 +5,8 @@ import { type LeadSourceRow, LeadSources } from "@/components/lead-sources";
 import { MessageLinksForm, PauseWorkflowsForm, type SendingRules, SendingRulesForm } from "@/components/sending-rules-form";
 import { type EndpointRow, WebhookEndpoints } from "@/components/webhook-endpoints";
 import { appUrl } from "@/lib/app-url";
-import { isStatusOnly, twilioOff } from "@/lib/automation/content";
+import { isStatusOnly, ownFunding, twilioOff } from "@/lib/automation/content";
+import { getOwnAgencyClient } from "@/lib/clients/own-agency";
 import { deliveryWords, leadSourceStatus } from "@/lib/automation/describe";
 import { type AuthMode, mappingSchema, PRESETS } from "@/lib/automation/webhooks";
 import { GOOGLE_SCOPES, googleReturnNotice, locationNote } from "@/lib/connectors/google/spec";
@@ -122,8 +123,11 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
     : DEFAULT_RULES;
   // the AI spending cap's line (Task 33): this month's use, and the add-on's tier for owners and admins (ai_status); unread, no line
   const ai = await supabase.rpc("ai_status", { p_client_id: clientId });
-  const aiStatus = ai.data as { addon: boolean; tier: string | null; used_microcents: number } | null;
-  const aiUse = aiStatus ? { addon: aiStatus.addon, tier: aiStatus.tier, usedCents: Math.ceil(aiStatus.used_microcents / 1_000_000) } : null;
+  // Ruling EN970 (F2-P): cap_cents null is no monthly cap (our own agency's clients)
+  const aiStatus = ai.data as { addon: boolean; tier: string | null; used_microcents: number; cap_cents: number | null } | null;
+  const aiUse = aiStatus ? { addon: aiStatus.addon, tier: aiStatus.tier, usedCents: Math.ceil(aiStatus.used_microcents / 1_000_000), capCents: aiStatus.cap_cents } : null;
+  // Ruling EN970: our own agency's funding client may send the invoice total to its own webhooks
+  const amountsOut = !isStatusOnly(client.pack_key) || ownFunding(client.pack_key, client.pack_key === "funding" && (await getOwnAgencyClient(clientId)));
   // "Send email through" (Task 58): the accounts that can send now, each with its line; a stored sender that cannot send now is named too
   const emailChoices = emailSenderChoices(connectionRows);
   if (rules.email_provider && !emailChoices.some((c) => c.provider === rules.email_provider)) {
@@ -225,7 +229,7 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
           admin={admin}
           clientId={clientId}
           presets={Object.entries(PRESETS).map(([key, preset]) => ({ key, label: preset.label }))}
-          statusOnly={isStatusOnly(client.pack_key)}
+          statusOnly={!amountsOut}
         />
       </section>
 

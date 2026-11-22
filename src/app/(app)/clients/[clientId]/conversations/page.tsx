@@ -12,8 +12,9 @@ import { OwnerForm } from "@/components/owner-form";
 import { PageHeader } from "@/components/page-header";
 import { Chip } from "@/components/ui/chip";
 import { type AiFacts, aiConfigured } from "@/lib/ai/step";
-import { isStatusOnly } from "@/lib/automation/content";
+import { aiOff, isStatusOnly } from "@/lib/automation/content";
 import { callReadiness } from "@/lib/calls/ready";
+import { getOwnAgencyClient } from "@/lib/clients/own-agency";
 import { sendingReady } from "@/lib/automation/needs";
 import { contactName, formatPhone } from "@/lib/contacts/phone";
 import { COMPOSE_WORDS } from "@/lib/conversations/compose";
@@ -75,8 +76,10 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
   const listHref = inboxHref(base, filters, {});
   // the composer's own reads (Task R4a-2), for the open conversation only; texting is on when the notice above is not shown
   // fix round 1 (review m1): the button's check beside the composer's reads, not after them
+  // Ruling EN970 (F2-P): a funding client of Trifecta's own agency has it too
+  const aiExcluded = async () => demo || aiOff(client.pack_key, client.pack_key === "funding" && (await getOwnAgencyClient(client.id)));
   const [composerData, suggest] = thread
-    ? await Promise.all([readComposer(supabase, client.id, thread.contact.id, settings?.email_provider ?? null, userId), suggestOn(client.id, isStatusOnly(client.pack_key) || demo)])
+    ? await Promise.all([readComposer(supabase, client.id, thread.contact.id, settings?.email_provider ?? null, userId), aiExcluded().then((excluded) => suggestOn(client.id, excluded))])
     : [null, false];
   const composer = thread
     ? composerProps(thread, composerData!, {

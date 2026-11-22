@@ -94,7 +94,9 @@ export async function sendContactMessage(input: MessageInput): Promise<ActionRes
       ...(from && { from }),
       ...(data.cc?.length && { cc: data.cc }),
       ...(data.bcc?.length && { bcc: data.bcc }),
-      ...(aiAssist ? { aiAssist: aiAssist.assist, aiNonce: aiAssist.nonce } : { typed: true }), // Ruling EN968: the person's own words
+      ...(aiAssist && { aiAssist: aiAssist.assist, aiNonce: aiAssist.nonce }),
+      // Ruling EN968: the person's own words; Ruling EN970 (F2-P): a suggestion they send is their own text too (consent, the offer check)
+      typed: true,
     });
   });
 }

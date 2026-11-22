@@ -200,6 +200,7 @@ function Editor({
     def,
     options,
     statusOnly: client.statusOnly,
+    ownFunding: client.ownFunding,
     ai: client.ai,
     clientId,
     canManage,

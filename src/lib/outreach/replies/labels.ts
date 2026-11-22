@@ -189,7 +189,8 @@ export async function labelReply(db: ScopedDb, text: string, client?: Anthropic)
   if (facts!.plan_counts && must(await db.rpc("usage_take", { p_metric: "ai_messages", p_qty: 1, p_always: false }), "count the written replies") === "limit") return null;
   const spend = async (usage: { model: string; costMicrocents: number }) => must(await db.rpc("ai_usage_add", { p_model: usage.model, p_cost: usage.costMicrocents }), "count the AI use");
   try {
-    const out = await runAiStep({ kind: "classify", input: { "message.last_inbound": text }, labels: Object.keys(MODEL_WORDS), guardrails: facts!.never, facts: facts!.jobs, client });
+    // funding: false: prospecting runs only in Trifecta's own ai-agency account (OB001), never a funding one
+    const out = await runAiStep({ kind: "classify", input: { "message.last_inbound": text }, labels: Object.keys(MODEL_WORDS), guardrails: facts!.never, facts: facts!.jobs, funding: false, client });
     await spend(out);
     return Object.hasOwn(MODEL_WORDS, out.output) ? MODEL_WORDS[out.output]! : null;
   } catch (failure) {

@@ -7,10 +7,11 @@ import { getClientTeam } from "@/lib/data/team";
 import { formatDateTime, relativeTime } from "@/lib/format";
 import { CAPABILITIES, isPaymentProvider } from "@/lib/payments/capabilities";
 import { bookingLink } from "@/lib/booking/links";
+import { getOwnAgencyClient } from "@/lib/clients/own-agency";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { addDays, wallClockToIso } from "@/lib/time";
 import { triggerSpec } from "./catalog";
-import { isStatusOnly, twilioOff } from "./content";
+import { aiOff, isStatusOnly, twilioOff } from "./content";
 import { parseDefinition, type WorkflowDefinition, walkNodes } from "./definition";
 import { bulkState, describeEvent, FORMER_MEMBER, finalText, reviewSubject, runStatus, startReason, stepLabel, stepName } from "./describe";
 import { agencyOnly, agencyOnlyKeys, type GalleryTemplate, galleryFor, latestPacks, packTemplateKeys, recordNeeds, startsWords, whenWords } from "./gallery";
@@ -76,6 +77,8 @@ export async function clientFacts(supabase: Supabase, clientId: number) {
     supabase.rpc("client_booking_path", { p_client_id: clientId }),
   ]);
   const business = row(read, "load the client") ?? notFound();
+  // Ruling EN970 (F2-P): a funding client of Trifecta's own agency sends its workflow's own texts (through the offer check) and its amounts
+  const ownFunding = business.pack_key === "funding" && (await getOwnAgencyClient(clientId));
   const bookingPage = row(page, "load the booking link");
   const settingsRow = one(business.messaging_settings);
   const sending: Sending = settingsRow ? { email_provider: settingsRow.email_provider, sms_provider: settingsRow.sms_provider } : null;
@@ -97,7 +100,8 @@ export async function clientFacts(supabase: Supabase, clientId: number) {
     connected: new Set([...live, ...(hooks.length ? ["webhooks"] : [])]),
     statusOnly: isStatusOnly(business.pack_key), // gate 2a's clients (Task 30 fix round 1, M1)
     ghlOnly: twilioOff(business.pack_key), // credit repair: GoHighLevel only (Ruling EN962)
-    funding: business.pack_key === "funding", // its workflow texts never go (review I3)
+    funding: business.pack_key === "funding" && !ownFunding, // its workflow texts never go (review I3), but ours (EN970)
+    ownFunding,
   };
   const context: PlaceholderContext = {
     client: { name: business.name, timezone: business.timezone, booking_url: bookingLink(bookingPage, business.booking_url), review_url: business.review_url },
@@ -114,7 +118,7 @@ export async function clientFacts(supabase: Supabase, clientId: number) {
   // the From address on the client's verified domain when Resend sends (Task 58)
   const fromConnection = ({ gmail: "google", resend: "resend" } as Record<string, string | undefined>)[sending?.email_provider ?? ""];
   const fromAddress = fromConnection ? (connectionRows.find((c) => c.provider === fromConnection)?.account_ref ?? null) : null;
-  return { status, context, endpoints: hooks, demo: one(business.agencies)?.is_demo === true, fromAddress };
+  return { status, context, endpoints: hooks, demo: one(business.agencies)?.is_demo === true, fromAddress, ownFunding };
 }
 
 // A draft or a version as the list reads it; one that does not read (written outside the app) describes nothing.
@@ -329,13 +333,14 @@ export async function isAgencyOwnClient(supabase: Supabase, clientId: number): P
   return (Array.isArray(agency) ? agency[0] : agency)?.alert_client_id === clientId;
 }
 
-/** What the builder says about the AI steps (Task 33): "off" for a funding or credit client, "addon" without the AI add-on, else "ready" with
- *  this month's use against the cap (ai_status). Unread (null): the step says nothing, and the engine still checks when it runs. */
-export type BuilderAi = { access: "ready" | "addon" | "off"; usedCents: number; capCents: number } | null;
-export function builderAi(statusOnly: boolean, status: unknown): BuilderAi {
+/** What the builder says about the AI steps (Task 33): "off" for a funding or credit client (aiOff: but our own agency's funding client,
+ *  Ruling EN970), "addon" without the AI add-on, else "ready" with this month's use against the cap (ai_status; null: no cap, our own
+ *  agency's client). Unread (null): the step says nothing, and the engine still checks when it runs. */
+export type BuilderAi = { access: "ready" | "addon" | "off"; usedCents: number; capCents: number | null } | null;
+export function builderAi(off: boolean, status: unknown): BuilderAi {
   const s = status as { addon?: unknown; used_microcents?: unknown; cap_cents?: unknown } | null;
-  if (statusOnly) return { access: "off", usedCents: 0, capCents: 0 };
-  if (!s || typeof s.used_microcents !== "number" || typeof s.cap_cents !== "number") return null;
+  if (off) return { access: "off", usedCents: 0, capCents: 0 };
+  if (!s || typeof s.used_microcents !== "number" || (typeof s.cap_cents !== "number" && s.cap_cents !== null)) return null;
   return { access: s.addon === true ? "ready" : "addon", usedCents: Math.ceil(s.used_microcents / 1_000_000), capCents: s.cap_cents };
 }
 
@@ -415,7 +420,8 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
     counts: Object.fromEntries(rows(countRows, "load the step counts").map((c) => [c.node_id, { reached: c.reached, held: c.held, failed: c.failed }])) as StepCounts,
     canManage: powers.admin,
     olderRuns,
-    client: { name: client.name, timezone: client.timezone, statusOnly: isStatusOnly(client.pack_key), agencyOwn, ai: builderAi(isStatusOnly(client.pack_key), aiRow.data) },
+    // Ruling EN970 (F2-P): our own agency's funding client has AI steps and may send the invoice total (ownFunding)
+    client: { name: client.name, timezone: client.timezone, statusOnly: isStatusOnly(client.pack_key), ownFunding: facts.ownFunding, agencyOwn, ai: builderAi(aiOff(client.pack_key, facts.ownFunding), aiRow.data) },
     options,
     // what the workflow still needs, worked out in the builder as the draft changes (workflowNeeds, as the list reads it): the publish
     // dialog lists it (Task 95k)

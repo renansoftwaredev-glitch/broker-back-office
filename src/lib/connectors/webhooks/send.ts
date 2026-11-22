@@ -4,7 +4,8 @@
 //   Vault for this call only (connection_secret_read) and is never logged, returned or stored.
 // - The body is { type, timestamp, data }, data holding only the values ticked on the step AND allowed on the endpoint (its field_list,
 //   the owner's allow-list, EN57; an empty list sends none), each passed through Task 5's redaction. A status-only client (funding,
-//   credit-repair) never sends an invoice total (EN10): such a step fails with WEBHOOK_FIELD_NOT_ALLOWED.
+//   credit-repair) never sends an invoice total (EN10): such a step fails with WEBHOOK_FIELD_NOT_ALLOWED. Ruling EN970 (F2-P): a funding
+//   client of Trifecta's own agency may (its endpoints are set by owners and admins).
 // - Signed as Standard Webhooks: webhook-id is the step key, the same on every attempt of the step, so the receiver can drop a repeat.
 // - Every attempt writes the endpoint's last_delivery_at and last_status (0 when no answer came); that write never changes the outcome.
 // - 2xx is done. Anything else is a ProviderError WEBHOOK_HTTP_<status> for classify: 3xx and 4xx permanent (429 waits for Retry-After,
@@ -14,6 +15,7 @@ import "server-only";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import type { ActionNode } from "@/lib/automation/executors";
 import type { SafePost } from "@/lib/automation/net";
+import { ownFunding } from "@/lib/automation/content";
 import { redact } from "@/lib/automation/redact";
 import type { StepContext } from "@/lib/automation/step";
 import { signStandardWebhook } from "@/lib/automation/webhooks";
@@ -55,7 +57,9 @@ async function recordDelivery(ctx: StepContext, endpointId: number, status: numb
 
 export async function sendWebhook(ctx: StepContext, node: ActionNode, key: string): Promise<{ status: "done" }> {
   const { endpoint_id: endpointId, fields } = node.params as { endpoint_id: number; fields: WebhookField[] };
-  if (ctx.statusOnly && fields.some((field) => STATUS_ONLY_REFUSED.includes(field))) throw refusal("WEBHOOK_FIELD_NOT_ALLOWED");
+  if (ctx.statusOnly && !ownFunding(ctx.client.packKey, ctx.own === true) && fields.some((field) => STATUS_ONLY_REFUSED.includes(field))) {
+    throw refusal("WEBHOOK_FIELD_NOT_ALLOWED");
+  }
 
   const { data, error } = await ctx.db.select("webhook_endpoints", "id, direction, url, enabled, field_list").eq("id", endpointId).maybeSingle();
   if (error) throw new DbError("read the webhook", error.code);

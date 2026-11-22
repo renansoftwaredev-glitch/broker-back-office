@@ -188,7 +188,7 @@ reset role;
 select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
            from unnest(array['public.workflow_test_log(bigint, bigint, jsonb)', 'public.client_closed_until(bigint, timestamptz)',
                              'public.workflow_set_aside_events(bigint)',
-                             'public.send_gate_preview(bigint, bigint, text, text, bigint, text, boolean, timestamptz)']) f,
+                             'public.send_gate_preview(bigint, bigint, text, text, bigint, text, boolean, timestamptz, text)']) f,
                 unnest(array['anon', 'authenticated']) r),
   array[false, true, false, true, false, true, false, true], 'the four are for members only');
 select is((select count(*) from pg_proc p

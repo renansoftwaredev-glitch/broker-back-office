@@ -189,8 +189,9 @@ export function menuHome(pathname: string, items: NavItem[]): NavItem | undefine
 // ---- Settings (Task 96f, direction §3.5): a home grouped by job instead of a row of 15 tabs. One list feeds the home, its sub-menu, the
 // palette and the route test. `admin`: owners and admins only (today's Access, Billing and Plan tabs); `packs`: only on those packs.
 
-// `own`: Trifecta's own account only (the database's private.is_trifecta_account, Task R6c-2 fix round 1).
-export type SettingsPage = { slug: string; label: string; does: string; admin?: boolean; packs?: readonly string[]; notPacks?: readonly string[]; money?: boolean; own?: boolean };
+// `own`: Trifecta's own account only (the database's private.is_trifecta_account, Task R6c-2 fix round 1). `ai`: an AI page, never for a
+// funding or credit-repair client but a funding client of Trifecta's own agency (Ruling EN970; aiOff in src/lib/automation/content.ts).
+export type SettingsPage = { slug: string; label: string; does: string; admin?: boolean; packs?: readonly string[]; notPacks?: readonly string[]; money?: boolean; own?: boolean; ai?: boolean };
 export type SettingsGroup = { label: string; pages: SettingsPage[] };
 
 const FUNDING_AND_CREDIT = ["funding", "credit-repair"] as const;
@@ -229,8 +230,8 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       // Task R4b-4 (EN345): not for credit repair, whose texts go through GoHighLevel only (no Twilio numbers); Ruling EN962: funding has it
       { slug: "phone-numbers", label: "Phone numbers", does: "The numbers this business texts and calls from: names, the default, call settings and new numbers.", notPacks: ["credit-repair"] },
       { slug: "saved-replies", label: "Saved replies", does: "Short replies to insert by typing / when you write to a customer." },
-      // Task R4c-2: never for funding and credit repair (their texts are status only, and AI replies are never theirs)
-      { slug: "ai-replies", label: "AI replies", does: "Auto-pilot for texts, and a suggested reply when a text comes in.", notPacks: FUNDING_AND_CREDIT },
+      // Task R4c-2: never for funding and credit repair (their texts are status only, and AI replies are never theirs); Ruling EN970: but ours
+      { slug: "ai-replies", label: "AI replies", does: "Auto-pilot for texts, and a suggested reply when a text comes in.", ai: true },
       { slug: "my-calls", label: "My calls", does: "The cell we ring when you press Call. Yours alone, on every client." },
     ],
   },
@@ -238,8 +239,8 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     label: "Receptionist",
     pages: [
       // Task RXc-1: what the receptionist answers callers from; owners and admins only (the database lets staff add questions and notes, off);
-      // never for funding and credit repair, which have no receptionist (RC001)
-      { slug: "receptionist-knowledge", label: "Knowledge", does: "What the receptionist tells callers: questions and answers, notes and pages of your website.", admin: true, notPacks: FUNDING_AND_CREDIT },
+      // never for funding and credit repair, which have no receptionist (RC001); Ruling EN970: but our own agency's funding client
+      { slug: "receptionist-knowledge", label: "Knowledge", does: "What the receptionist tells callers: questions and answers, notes and pages of your website.", admin: true, ai: true },
     ],
   },
   {
@@ -283,13 +284,17 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
 ];
 
 /** The settings groups this member sees on this client: pages for other packs, owner-and-admin pages for staff, and Trifecta's own account's
- *  pages on any other account (`own`) are left out. */
-export function settingsFor({ admin, packKey, own = false }: { admin: boolean; packKey: string | null; own?: boolean }): SettingsGroup[] {
+ *  pages on any other account (`own`) are left out. `ownAgency`: the client is one of Trifecta's own agency's (Ruling EN970), so a funding
+ *  one has the AI pages. */
+export function settingsFor({ admin, packKey, own = false, ownAgency = false }: { admin: boolean; packKey: string | null; own?: boolean; ownAgency?: boolean }): SettingsGroup[] {
+  // aiOff's rule, kept here so the menu (and the palette in the browser) pulls in no content checks; tests/unit/funding/own-agency.test.ts
+  const aiOff = packKey !== null && (FUNDING_AND_CREDIT as readonly string[]).includes(packKey) && !(ownAgency && packKey === "funding");
   return SETTINGS_GROUPS.map((group) => ({
     label: group.label,
     pages: group.pages.filter(
       (page) =>
-        (!page.admin || admin) && (!page.own || own) && (!page.packs || (packKey !== null && page.packs.includes(packKey))) && !(packKey !== null && page.notPacks?.includes(packKey)),
+        (!page.admin || admin) && (!page.own || own) && (!page.packs || (packKey !== null && page.packs.includes(packKey))) && !(packKey !== null && page.notPacks?.includes(packKey)) &&
+        !(page.ai && aiOff),
     ),
   })).filter((group) => group.pages.length > 0);
 }

@@ -6338,6 +6338,9 @@ isOneToOne: false
 "override_save":
 { Args: { "p_id": number,"p_override": Json,"p_schedule_id": number }; Returns: number
                            },
+"own_agency_client":
+{ Args: { "p_client_id": number }; Returns: boolean
+                           },
 "owner_link_ask":
 { Args: { "p_contact_id": number,"p_opportunity_id": number }; Returns: number
                            },
@@ -6716,7 +6719,7 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_mailbox_id": number,"p_results": Json,"p_sent_at": string }; Returns: number
                            },
 "send_gate_preview":
-{ Args: { "p_at"?: string,"p_channel": string,"p_client_id": number,"p_contact_id": number,"p_content_class": string,"p_purpose": string,"p_send_anyway"?: boolean,"p_workflow_id": number }; Returns: Json
+{ Args: { "p_at"?: string,"p_body"?: string,"p_channel": string,"p_client_id": number,"p_contact_id": number,"p_content_class": string,"p_purpose": string,"p_send_anyway"?: boolean,"p_workflow_id": number }; Returns: Json
                            },
 "sender_domain_add":
 { Args: { "p_client_id": number,"p_domain": string }; Returns: number

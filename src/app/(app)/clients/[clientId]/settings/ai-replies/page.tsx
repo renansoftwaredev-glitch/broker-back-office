@@ -1,5 +1,6 @@
 import { AiRepliesSettings, type Unavailable } from "@/components/ai-replies-settings";
-import { isStatusOnly } from "@/lib/automation/content";
+import { aiOff } from "@/lib/automation/content";
+import { getOwnAgencyClient } from "@/lib/clients/own-agency";
 import { getClient, getClientPowers, one, parseId, row, rows } from "@/lib/data/load";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -7,7 +8,8 @@ export const metadata = { title: "AI replies" };
 
 // Task R4c-2 (EN339, EN354): the client's "Auto-pilot for texts" (unlocked at 20 suggested replies sent, shown with the count) and "Suggest a
 // reply when a text comes in". Every member reads them under their own session; owners and admins turn them on or off. Never for a funding
-// or credit-repair client, a healthcare pack, a plan without AI or a demo agency (the switches say why).
+// or credit-repair client, a healthcare pack, a plan without AI or a demo agency (the switches say why). Ruling EN970 (F2-P): a funding client of
+// Trifecta's own agency has them.
 export default async function AiRepliesPage({ params }: PageProps<"/clients/[clientId]/settings/ai-replies">) {
   const clientId = parseId((await params).clientId);
   const supabase = await createServerSupabase();
@@ -23,7 +25,8 @@ export default async function AiRepliesPage({ params }: PageProps<"/clients/[cli
   ]);
   const on = row(switches, "load AI replies");
   const flags = (pack ? (row(pack, "load the pack") as { definition: { compliance_flags?: unknown } } | null)?.definition?.compliance_flags : null) ?? [];
-  const unavailable: Unavailable | null = isStatusOnly(client.pack_key)
+  const off = aiOff(client.pack_key, client.pack_key === "funding" && (await getOwnAgencyClient(clientId)));
+  const unavailable: Unavailable | null = off
     ? "status_only"
     : Array.isArray(flags) && flags.includes("hipaa")
       ? "healthcare"

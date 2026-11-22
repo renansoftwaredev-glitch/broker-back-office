@@ -74,7 +74,8 @@ async function sendScheduled(db: ScopedDb, to: Recipient | null, providers: Prov
         ...(row.cc.length > 0 && { cc: row.cc }),
         ...(row.bcc.length > 0 && { bcc: row.bcc }),
         // Task R4c-2 (EN339): a suggestion sent later keeps its mark and nonce
-        ...(row.ai_assist && row.ai_nonce ? { aiAssist: row.ai_assist as "suggested" | "edited", aiNonce: row.ai_nonce } : { typed: true }), // EN968: the person's own words
+        ...(row.ai_assist && row.ai_nonce && { aiAssist: row.ai_assist as "suggested" | "edited", aiNonce: row.ai_nonce }),
+        typed: true, // EN968: the person's own words; EN970 (F2-P): a suggestion they scheduled too
       },
       { sms: providers.sms, email: providers.email },
     );

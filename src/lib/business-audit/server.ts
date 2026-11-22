@@ -185,8 +185,9 @@ async function runAnswers(check: Claimed, services: AuditServices, notAfter: num
   if (!city) return skipped("NO_CITY");
   const facts = await db.rpc("ai_step_facts", {});
   if (facts.error) return failed(`DB_${facts.error.code ?? "UNKNOWN"}`);
-  const cap = facts.data as { used_microcents?: number; cap_cents?: number } | null;
-  if ((cap?.used_microcents ?? 0) >= (cap?.cap_cents ?? 0) * 1_000_000) return skipped("AI_CAP_REACHED");
+  const cap = facts.data as { used_microcents?: number; cap_cents?: number | null } | null;
+  // Ruling EN970 (F2-P): a null cap is none (our own agency's account); a missing one is $0 (fail closed)
+  if (cap?.cap_cents !== null && (cap?.used_microcents ?? 0) >= (cap?.cap_cents ?? 0) * 1_000_000) return skipped("AI_CAP_REACHED");
 
   const spend = async (model: string, cost: number) => {
     if (cost <= 0) return;

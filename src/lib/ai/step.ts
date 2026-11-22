@@ -13,6 +13,7 @@ import { z } from "zod";
 import { AI_INPUT_KEYS, AUTOPILOT_INPUT_KEYS, REPLY_INPUT_KEYS } from "@/lib/automation/catalog";
 import { testBase } from "@/lib/connectors/test-override";
 import { KNOWLEDGE_BUDGET } from "@/lib/receptionist/knowledge-words";
+import { fundingSafe } from "./funding-input";
 import { linkLike, SCHEME_LINK } from "./link-like";
 import { aiCostMicrocents } from "./prices";
 
@@ -88,18 +89,20 @@ export class AiError extends Error {
 }
 
 // What ai_step_facts answers (migration 20261015010906_ai_plan_tier): `addon` is having AI at all (the plan's tier, Stripe's add-on or the
-// agency's own client); `plan_counts`: the plan counts each call against its written replies (usage_take 'ai_messages').
-export type AiFacts = { addon: boolean; tier: string | null; plan_counts: boolean; hipaa: boolean; never: string[]; jobs: string[]; used_microcents: number; cap_cents: number };
+// agency's own client); `plan_counts`: the plan counts each call against its written replies (usage_take 'ai_messages'). Ruling EN970
+// (F2-P): a client of Trifecta's own agency has AI with no add-on and `cap_cents` null, no monthly cap.
+export type AiFacts = { addon: boolean; tier: string | null; plan_counts: boolean; hipaa: boolean; never: string[]; jobs: string[]; used_microcents: number; cap_cents: number | null };
 
-/** Why an AI step may not call anything for this client, or null. A status-only (funding or credit) client first, before any read. */
-export function aiBlocked(statusOnly: boolean, facts: AiFacts | null): "AI_PACK_EXCLUDED" | "AI_ADDON_NEEDED" | "AI_HEALTHCARE_EXCLUDED" | "AI_CAP_REACHED" | null {
-  if (statusOnly) return "AI_PACK_EXCLUDED";
+/** Why an AI step may not call anything for this client, or null. `off` first, before any read: a status-only (funding or credit) client
+ *  but a funding client of our own agency (aiOff, Ruling EN970). */
+export function aiBlocked(off: boolean, facts: AiFacts | null): "AI_PACK_EXCLUDED" | "AI_ADDON_NEEDED" | "AI_HEALTHCARE_EXCLUDED" | "AI_CAP_REACHED" | null {
+  if (off) return "AI_PACK_EXCLUDED";
   if (!facts?.addon) return "AI_ADDON_NEEDED";
   if (facts.hipaa) return "AI_HEALTHCARE_EXCLUDED";
   // Review M8: the count of written replies is taken atomically (usage_take, row lock) before each call; this dollar backstop is read
   // before the call, so steps in flight at once can pass it by at most one tick's claims (CLAIM_BATCH 25) times the dearest call (about
   // $0.06 on Sonnet, $0.12 on Opus; more if a fallback is priced at the dearest row). No reservation in SQL is needed for that bound.
-  if (facts.used_microcents >= facts.cap_cents * 1_000_000) return "AI_CAP_REACHED";
+  if (facts.cap_cents !== null && facts.used_microcents >= facts.cap_cents * 1_000_000) return "AI_CAP_REACHED";
   return null;
 }
 
@@ -151,6 +154,9 @@ export type RunAiStepInput = ({ kind: Exclude<AiKind, "reply" | "outreach_draft"
   labels?: string[]; // classify
   instructions?: string; // draft
   model?: "default" | "opus";
+  // Ruling EN970 (F2-P): the client is on funding, so every input value is passed through fundingSafe first (no SSN, ITIN, EIN, birth
+  // date, account or routing number, or statement line reaches the model). Every caller says it (tests/unit/ai/funding-input.test.ts)
+  funding?: boolean;
   client?: Anthropic;
 };
 
@@ -298,7 +304,8 @@ export async function runAiStep(
   // a call summary reads its transcript only; a reply its own keys; every other kind the whitelisted values only (never a transcript)
   const keys: readonly string[] = step.kind === "call" ? ["call.transcript"] : step.kind === "autopilot" ? AUTOPILOT_INPUT_KEYS : step.kind === "reply" ? REPLY_INPUT_KEYS : AI_INPUT_KEYS;
   const cap = (name: string) => (step.kind === "call" ? TRANSCRIPT_MAX : name === "business.knowledge" ? KNOWLEDGE_MAX : INPUT_MAX);
-  const input = Object.fromEntries(keys.flatMap((name) => (typeof step.input[name] === "string" ? [[name, step.input[name].slice(0, cap(name))]] : [])));
+  const safe = step.funding ? fundingSafe : (text: string) => text;
+  const input = Object.fromEntries(keys.flatMap((name) => (typeof step.input[name] === "string" ? [[name, safe(step.input[name]).slice(0, cap(name))]] : [])));
   const { raw, usage, out } = await ask({ client: step.client, model, system, data: JSON.stringify(input), schema: SCHEMAS[step.kind], maxTokens: MAX_TOKENS });
   const bad = () => new AiError("AI_BAD_OUTPUT", null, null, usage);
 

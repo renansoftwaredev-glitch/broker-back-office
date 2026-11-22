@@ -155,6 +155,7 @@ export type Builder = {
   def: WorkflowDefinition;
   options: BuilderOptions;
   statusOnly: boolean;
+  ownFunding?: boolean; // Ruling EN970 (F2-P): a funding client of Trifecta's own agency, which may send the invoice total to its webhooks
   timezone: string;
   counts: StepCounts;
   splits: Record<string, Record<string, number>>; // each split step's runs per path id over the last 30 days (Task 75)
@@ -338,7 +339,7 @@ function PayAmountInput({ id, label, value, onChange }: { id: string; label: str
 
 // One field of an action's or a trigger's params, drawn from its ParamField. `where`: endpoints are outbound for a step, inbound for a trigger.
 function ParamInput({ id, field, params, where, onChange }: { id: string; field: ParamField; params: Params; where: "step" | "trigger"; onChange: (params: Params) => void }) {
-  const { options, statusOnly } = useBuilder();
+  const { options, statusOnly, ownFunding } = useBuilder();
   const value = valueAt(params, field.key);
   const set = (next: unknown) => onChange(withValue(params, field.key, next));
   const text = typeof value === "string" ? value : "";
@@ -518,8 +519,8 @@ function ParamInput({ id, field, params, where, onChange }: { id: string; field:
       if (!field.options)
         return <Check id={id} label={field.label} checked={value === undefined ? field.checked === true : value === true} onChange={(on) => set(where === "trigger" && !on ? undefined : on)} />;
       const ticked = Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : (field.ticked ?? []);
-      // a funding or credit-repair client's amounts never leave (EN10): not offered, and shown only to be unticked
-      const offered = (field.options ?? []).filter((o) => !statusOnly || !(STATUS_ONLY_REFUSED as readonly string[]).includes(o) || ticked.includes(o));
+      // a funding or credit-repair client's amounts never leave (EN10): not offered, and shown only to be unticked; Ruling EN970: but ours
+      const offered = (field.options ?? []).filter((o) => !statusOnly || ownFunding || !(STATUS_ONLY_REFUSED as readonly string[]).includes(o) || ticked.includes(o));
       // EN57: the chosen webhook's allow-list decides what leaves; a value it does not allow is marked, so a tick that sends nothing is no surprise
       const endpoint = options.endpoints.find((e) => e.id === params.endpoint_id);
       const blocked = (option: string) => !!endpoint && !endpoint.field_list.includes(option);
@@ -1165,6 +1166,17 @@ function AiStatus({ id }: { id: string }) {
       </p>
     );
   if (!ai) return null;
+  // Ruling EN970 (F2-P): no monthly cap on our own agency's accounts
+  if (ai.capCents === null)
+    return (
+      <div className="ai-use">
+        <p className="flex items-baseline justify-between gap-2 text-sm tabular-nums">
+          <span className="font-medium">AI this month</span>
+          <span>{formatMoney(ai.usedCents)}</span>
+        </p>
+        <p className="text-xs leading-5 text-muted-foreground">{"No monthly cap: this is one of our own agency's accounts."}</p>
+      </div>
+    );
   const words = `${formatMoney(ai.usedCents)} of ${formatMoney(ai.capCents)}`;
   return (
     <div className="ai-use">

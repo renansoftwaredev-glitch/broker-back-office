@@ -103,16 +103,17 @@ async function readVersion(db: ScopedDb, id: number): Promise<Version | null> {
   return { def: parsed.def, number: data.version };
 }
 
-type ReadClient = ClientFacts & { demo: boolean; deleted: boolean; agencyName: string; alertClientId: number | null };
+type ReadClient = ClientFacts & { demo: boolean; deleted: boolean; agencyName: string; alertClientId: number | null; own: boolean };
 async function readClient(admin: SupabaseClient<Database>, db: ScopedDb, clientId: number): Promise<ReadClient> {
   // clients has no client_id column for scopedDb to filter on: this reads the run's own client by its id, and nothing else
-  const [client, location, settings, page] = await Promise.all([
+  const [client, location, settings, page, own] = await Promise.all([
     admin.from("clients").select("name, timezone, booking_url, review_url, pack_key, deleted_at, agencies!clients_agency_id_fkey(name, is_demo, alert_client_id)").eq("id", clientId).single(),
     db.select("locations", "phone, address").order("id").limit(1).maybeSingle(),
     db.select("messaging_settings", "*").maybeSingle(),
     db.rpc("client_booking_path", {}), // Task R5b-3: {{business.booking_link}}, the client's default booking page
+    db.rpc("own_agency_client", {}), // Ruling EN970 (F2-P): one of Trifecta's own agency's clients
   ]);
-  for (const [what, result] of [["the client", client], ["its location", location], ["its sending rules", settings], ["its booking link", page]] as const) {
+  for (const [what, result] of [["the client", client], ["its location", location], ["its sending rules", settings], ["its booking link", page], ["whether it is ours", own]] as const) {
     if (result.error) throw dbError(`read ${what}`, result.error);
   }
   const row = client.data!;
@@ -131,6 +132,7 @@ async function readClient(admin: SupabaseClient<Database>, db: ScopedDb, clientI
     deleted: row.deleted_at !== null,
     agencyName: row.agencies?.name ?? "",
     alertClientId: row.agencies?.alert_client_id ?? null, // the client whose email account sends the agency's own mail (Task 21)
+    own: own.data === true,
   };
 }
 
@@ -160,7 +162,7 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
         log.error("engine: a run's version does not read", { code: "INVALID_DEFINITION", runId: run.id, clientId: run.client_id });
         return await failRun({ db, run, now: now(), random }, "INVALID_DEFINITION");
       }
-      await runStep({ db, run, def: version.def, now: now(), random, demo: client.demo, statusOnly: isStatusOnly(client.packKey), providers, post, log, client, version: version.number, deadline });
+      await runStep({ db, run, def: version.def, now: now(), random, demo: client.demo, statusOnly: isStatusOnly(client.packKey), own: client.own, providers, post, log, client, version: version.number, deadline });
     } catch (error) {
       totals.stalled++;
       log.error("engine: a step stopped", { code: failureCode(error), runId: run.id, clientId: run.client_id });
@@ -387,7 +389,7 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
       try {
         const client = await once(clients, row.client_id, () => readClient(admin, db, row.client_id));
         const facts = { name: client.name, timezone: client.timezone, booking_url: client.bookingUrl, review_url: client.reviewUrl, pack_key: client.packKey, demo: client.demo };
-        const sent = await sendIssuedInvoice(db, row.invoice_id, { ...facts, location: client.location, settings: client.settings, statusOnly: isStatusOnly(client.packKey) }, { payments: providers.payments, email: providers.email });
+        const sent = await sendIssuedInvoice(db, row.invoice_id, { ...facts, location: client.location, settings: client.settings, statusOnly: isStatusOnly(client.packKey), own: client.own }, { payments: providers.payments, email: providers.email });
         if (sent.outcome === "busy") {
           // Task C166 re-review I-1: its own earlier try, stopped by the route, holds the draft's lease: this claim tried nothing, so it
           // waits until the lease ends and gives its try back; after INVOICE_SEND_TRIES stopped tries the owners are told
@@ -605,7 +607,7 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
           to,
           userId: row.user_id,
           month: row.month,
-          client: { id: row.client_id, name: client.name, packKey: client.packKey, agencyName: client.agencyName },
+          client: { id: row.client_id, name: client.name, packKey: client.packKey, agencyName: client.agencyName, own: client.own },
         });
         await done(sent.outcome, sent.code);
       } catch (error) {

@@ -126,8 +126,10 @@ async function readOne(admin: Admin, read: Claimed, deadline: number, client?: A
   const file = { sha256: check.sha256, pageCount: check.pageCount, pagesScanned: scanned };
   const { data: facts, error: factsError } = await db.rpc("ai_step_facts", {});
   if (factsError) throw dbError("read the AI limit", factsError);
-  const limit = facts as { used_microcents?: number; cap_cents?: number } | null;
-  const blocked = statementReaderBlocked({ lenderHub: read.lender_hub, pages: check.pageCount, used_microcents: limit?.used_microcents ?? 0, cap_cents: limit?.cap_cents ?? 0 }, client);
+  const limit = facts as { used_microcents?: number; cap_cents?: number | null } | null;
+  // Ruling EN970 (F2-P): a null cap is none (our own agency's client); a missing one is $0 (fail closed)
+  const cap = limit?.cap_cents === undefined ? 0 : limit.cap_cents;
+  const blocked = statementReaderBlocked({ lenderHub: read.lender_hub, pages: check.pageCount, used_microcents: limit?.used_microcents ?? 0, cap_cents: cap }, client);
   if (blocked) return fail(blocked, null, null);
 
   let result;

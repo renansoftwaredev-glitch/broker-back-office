@@ -8,7 +8,8 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { AiError, type AiFacts, aiConfigured, runAiStep } from "@/lib/ai/step";
-import { isStatusOnly } from "@/lib/automation/content";
+import { aiOff } from "@/lib/automation/content";
+import { getOwnAgencyClient } from "@/lib/clients/own-agency";
 import { hoursInput } from "@/lib/conversations/hours";
 import { readInbox, type InboxRow } from "@/lib/conversations/inbox";
 import { mentionsIn } from "@/lib/conversations/notes";
@@ -199,7 +200,9 @@ const suggestSchema = z.object({ conversationId: recordId(), channel: z.enum(["s
  *  answers as one that does not exist (CV001). Then, as R4b-3's summary: never for a funding or credit client or a demo agency (before
  *  anything else is read), the member's 10 a minute [A], having AI, healthcare and the dollar cap (ai_step_facts), a key, the inputs (the member's own reads),
  *  the plan's written replies (usage_take, before the call), the call on Claude Haiku 5.5 and its cost added to the month (a refused or
- *  unusable answer too). Nothing is sent and nothing is stored; the proof lets Send record that the message came from it. */
+ *  unusable answer too). Nothing is sent and nothing is stored; the proof lets Send record that the message came from it. Ruling EN970
+ *  (F2-P): a funding client of Trifecta's own agency gets one, from the thread with what funding never sends to the model taken out; sent,
+ *  it is the person's own text (sendContactMessage's typed mark, EN968). */
 export async function suggestReply(input: { conversationId: number; channel: "sms" | "email" }): Promise<ActionResult<{ text: string; proof: string | null }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(suggestSchema, input);
@@ -209,7 +212,9 @@ export async function suggestReply(input: { conversationId: number; channel: "sm
     const { client_id: clientId, contact_id: contactId } = conversation;
     const client = conversation.clients as { pack_key: string | null; name: string; timezone: string; agencies: { is_demo: boolean } | null };
     // fix round 1 (review m2): a demo agency never spends on Trifecta's key, as a demo client's workflow AI steps never do
-    if (isStatusOnly(client.pack_key) || client.agencies?.is_demo === true) throw fail(SUGGEST_WORDS.off);
+    if (client.agencies?.is_demo === true) throw fail(SUGGEST_WORDS.off);
+    const funding = client.pack_key === "funding";
+    if (aiOff(client.pack_key, funding && (await getOwnAgencyClient(clientId)))) throw fail(SUGGEST_WORDS.off);
     const { data: allowed, error: takeError } = await supabase.rpc("reply_suggest_take", { p_client_id: clientId });
     if (takeError) throw dbFailure(takeError, "count the suggestions");
     if (!allowed) throw fail(SUGGEST_WORDS.busy);
@@ -259,7 +264,7 @@ export async function suggestReply(input: { conversationId: number; channel: "sm
       if (added.error) throw dbFailure(added.error, "count the AI use");
     };
     try {
-      const out = await runAiStep({ kind: "reply", channel: data.channel, input: replyIn, guardrails: ai!.never, facts: ai!.jobs });
+      const out = await runAiStep({ kind: "reply", channel: data.channel, input: replyIn, guardrails: ai!.never, facts: ai!.jobs, funding });
       await spent(out);
       return { ok: true, data: { text: out.output, proof: suggestionProof({ userId, contactId, channel: data.channel, text: out.output }) } };
     } catch (failure) {

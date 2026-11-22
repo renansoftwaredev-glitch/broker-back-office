@@ -3,7 +3,7 @@ create extension if not exists pgtap with schema extensions;
 -- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id.
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
-select plan(58);
+select plan(60);
 
 -- Self-contained: every agency deleted inside this file's transaction (own_agency_id goes null with it), put back by the rollback.
 do $$ begin
@@ -83,6 +83,7 @@ create function pg_temp.flow(p_client bigint, p_contact bigint, p_body text, p_p
                            jsonb_build_object('workflow_text', p_body)) - 'first_sms'
 $$;
 grant execute on function pg_temp.auto(bigint, bigint, text) to service_role;
+grant execute on function pg_temp.w(bigint) to authenticated;
 
 -- ---------------------------------------------------------------- the switch: fail closed while own_agency_id is unset
 select is((select own_agency_id from private.platform_settings), null, 'own_agency_id is unset here');
@@ -212,22 +213,35 @@ select is(pg_temp.flow((select of_ from fx), (select of1 from fx), 'Your stateme
   '... and only from a workflow');
 select is(pg_temp.flow((select xf from fx), (select xf1 from fx), 'Your statements are in') ->> 'reason', 'FUNDING_TEXT_NOT_ALLOWED', 'another agency''s funding workflow: refused as before');
 select is(pg_temp.flow((select df from fx), (select df1 from fx), 'Your statements are in') ->> 'reason', 'FUNDING_TEXT_NOT_ALLOWED', '... a demo agency''s too');
+select pg_temp.as_user((select m from fx));
+set local role authenticated;
+select is(array[public.send_gate_preview((select of_ from fx), (select of1 from fx), 'sms', 'transactional', pg_temp.w((select of_ from fx)), 'status', false, null,
+                                         'Your statements are in') ->> 'decision',
+                public.send_gate_preview((select of_ from fx), (select of1 from fx), 'sms', 'transactional', pg_temp.w((select of_ from fx)), 'status', false, null,
+                                         'Your offer is ready') ->> 'reason'],
+  array['send', 'FUNDING_TEXT_OFFER'], 'a test run of our funding workflow''s text meets the offer check as its run will (send_gate_preview p_body)');
+reset role;
+select pg_temp.as_user((select n from fx));
+set local role authenticated;
+select is(public.send_gate_preview((select xf from fx), (select xf1 from fx), 'sms', 'transactional', pg_temp.w((select xf from fx)), 'status', false, null,
+                                   'Your statements are in') ->> 'reason', 'FUNDING_TEXT_NOT_ALLOWED', '... another agency''s: refused as before');
+reset role;
 
 -- ---------------------------------------------------------------- lift 4: the month's money lines
 set local role service_role;
 select set_config('request.jwt.claims', '{"role": "service_role"}', true);
-select is(array[public.results_month((select of_ from fx), date_trunc('month', now())::date) -> 'revenue' is not null,
-                public.results_month((select of_ from fx), date_trunc('month', now())::date) -> 'recovered' is not null,
-                public.results_month((select of_ from fx), date_trunc('month', now())::date) -> 'installments' is not null],
+select is(array[jsonb_typeof(public.results_month((select of_ from fx), date_trunc('month', now())::date) -> 'revenue') = 'object',
+                jsonb_typeof(public.results_month((select of_ from fx), date_trunc('month', now())::date) -> 'recovered') = 'object',
+                jsonb_typeof(public.results_month((select of_ from fx), date_trunc('month', now())::date) -> 'installments') = 'object'],
   array[true, true, true], 'our funding client''s month has revenue, recovered money and installments');
-select is(array[public.results_month((select xf from fx), date_trunc('month', now())::date) -> 'revenue' is null,
-                public.results_month((select oc from fx), date_trunc('month', now())::date) -> 'revenue' is null],
+select is(array[jsonb_typeof(public.results_month((select xf from fx), date_trunc('month', now())::date) -> 'revenue') = 'null',
+                jsonb_typeof(public.results_month((select oc from fx), date_trunc('month', now())::date) -> 'revenue') = 'null'],
   array[true, true], 'another agency''s funding client and our credit-repair client: none, as before');
 reset role;
 select pg_temp.own(null);
 set local role service_role;
 select set_config('request.jwt.claims', '{"role": "service_role"}', true);
-select is(public.results_month((select of_ from fx), date_trunc('month', now())::date) -> 'revenue', null, 'with own_agency_id unset, none for our funding client either');
+select is(jsonb_typeof(public.results_month((select of_ from fx), date_trunc('month', now())::date) -> 'revenue'), 'null', 'with own_agency_id unset, none for our funding client either');
 select is(pg_temp.auto((select of_ from fx), (select of1 from fx), 'Thanks') ->> 'reason', 'FUNDING_TEXT_NOT_ALLOWED', '... and Auto-pilot''s text is refused');
 reset role;
 select ok(private.ai_off((select of_ from fx)) and public.ai_step_facts((select of_ from fx)) -> 'cap_cents' = '2000'::jsonb, '... and AI is off again, with the cap');

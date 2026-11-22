@@ -5,8 +5,9 @@
 // through scopedDb (ruling 53, EF13): members write no invoice row themselves. Payments go through the database's own functions
 // (payment_record_manual, payment_void_manual) in the member's name; a fee line through fee_invoice (the money power).
 import { z } from "zod";
-import { isStatusOnly } from "@/lib/automation/content";
+import { isStatusOnly, ownFunding } from "@/lib/automation/content";
 import { DbError, logCode, ProviderError } from "@/lib/automation/errors";
+import { getOwnAgencyClient } from "@/lib/clients/own-agency";
 import { oneOffAction, oneOffProblem, recipientOf } from "@/lib/automation/one-off";
 import type { Json, TablesUpdate } from "@/lib/database.types";
 import { MAX_VALUE_CENTS, formatMoney, toCents } from "@/lib/money";
@@ -58,6 +59,9 @@ async function clientRow(supabase: Supabase, clientId: number): Promise<{ pack_k
   return data;
 }
 const clientPack = async (supabase: Supabase, clientId: number) => (await clientRow(supabase, clientId)).pack_key;
+// EN10: a status-only client's stored copy says [amount] (staff without the money power read its messages). Ruling EN970 (F2-P): our own
+// agency's funding client's keeps the real amount.
+const amountHidden = async (clientId: number, pack: string | null) => isStatusOnly(pack) && !ownFunding(pack, pack === "funding" && (await getOwnAgencyClient(clientId)));
 
 // A funding client's invoices need the money power (EN10); credit repair is on hold (EN7).
 async function requireMoney(supabase: Supabase, clientId: number, pack: string | null) {
@@ -902,7 +906,7 @@ export async function sendInvoice(input: { invoice_id: number; channel: "sms" | 
       const sent = await oneOffAction(db, to, {
         ...message,
         values: messageValues(invoice, link, plan),
-        masked: { link: "[invoice link]", ...(statusOnly && { amount: "[amount]" }) },
+        masked: { link: "[invoice link]", ...((await amountHidden(read.client_id, client.pack_key)) && { amount: "[amount]" }) },
       });
       // a message that went (or may have gone: oneOffWords' SEND_UNKNOWN words) opens the invoice and records the first send; a refused one
       // leaves it as it was
@@ -1170,7 +1174,8 @@ export async function sendEstimate(input: { invoice_id: number; channel: "sms" |
         console.error("estimate: no link", { code: logCode(error), clientId: estimate.client_id });
         throw fail(linkWords(error, "estimate"));
       }
-      const sent = await oneOffAction(db, to, { ...message, values: estimateValues(estimate, link), masked: { link: "[estimate link]", ...(statusOnly && { amount: "[amount]" }) } });
+      const masked = { link: "[estimate link]", ...((await amountHidden(estimate.client_id, client.pack_key)) && { amount: "[amount]" }) };
+      const sent = await oneOffAction(db, to, { ...message, values: estimateValues(estimate, link), masked });
       if (sent.ok || /not known whether/.test(sent.error)) {
         letGo = false;
         await claim?.keep(); // the point of no return
@@ -1352,8 +1357,9 @@ Pay here: {{invoice.pay_link}}
       body: text,
       requestId: data.request_id,
       userId,
-      // EN10: staff without the money power read a funding client's messages, so the stored copy has neither the link nor the amount
-      masked: statusOnly ? { amount: "[amount]", pay_link: "[payment link]" } : undefined,
+      // EN10: staff without the money power read a funding client's messages, so the stored copy has neither the link nor the amount.
+      // Ruling EN970 (F2-P): our own agency's funding client's keeps the amount; the link stays masked
+      masked: statusOnly ? { ...((await amountHidden(to.clientId, pack)) && { amount: "[amount]" }), pay_link: "[payment link]" } : undefined,
     };
     // review M1: the copy rules, placeholders, content gate, length and sender first, with a stand-in link as long as a real one, so a
     // message refused for its words makes no live link

@@ -32,6 +32,9 @@ export type NeedsStatus = {
   ghlOnly?: boolean;
   // F2-N fix round 1 (review I3): a funding client, whose workflow texts never go (only queued status updates and reminders text, F1-1)
   funding?: boolean;
+  // Ruling EN970 (F2-P): a funding client of Trifecta's own agency, whose workflow texts go under the status-only rule (`funding` is false
+  // for it), to contacts with a deal who agreed to texts and through the offer check (gate 2a)
+  ownFunding?: boolean;
 };
 
 const actions = (def: Def) => walkNodes(def).flatMap(({ node }) => (node.type === "action" ? [node] : []));
@@ -156,12 +159,15 @@ export function workflowNeeds(def: Def, status: NeedsStatus): string[] {
 // A step that makes or refunds a payment (payment.create_link, payment.refund): Manual cannot do it, whatever a text says.
 const paymentSteps = (def: Def) => actions(def).some((node) => actionSpec(node.kind)?.needs === "payment_provider");
 
-/** What the list says under Ready that does not stop a workflow (Task 26 review M8): under Manual a text's payment link sentence is left out. */
+/** What the list says under Ready that does not stop a workflow (Task 26 review M8): under Manual a text's payment link sentence is left out.
+ *  Ruling EN970 (F2-P): our own funding client's texts, who gets them and what they never say. */
 export function workflowHints(def: Def, status: NeedsStatus): string[] {
-  return status.paymentManual && !paymentSteps(def) && neededConnectors(def).includes("payment_provider")
-    ? ["Manual makes no payment links, so texts leave out the payment link sentence"]
-    : [];
+  return [
+    ...(status.paymentManual && !paymentSteps(def) && neededConnectors(def).includes("payment_provider") ? ["Manual makes no payment links, so texts leave out the payment link sentence"] : []),
+    ...(status.ownFunding && actions(def).some((node) => node.kind === "send_sms") ? [OWN_FUNDING_TEXTS] : []),
+  ];
 }
+export const OWN_FUNDING_TEXTS = "Funding texts go only to contacts with a deal who agreed to texts, and never with offers or amounts.";
 
 export const PROVIDER_WORDS: Record<string, string> = { google: "Google", microsoft: "Microsoft", resend: "Resend", twilio: "Twilio", telnyx: "Telnyx", ghl: "GoHighLevel" };
 

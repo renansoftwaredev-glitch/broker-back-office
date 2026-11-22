@@ -183,6 +183,9 @@ const ALLOWED = [
   // the live tools, ai_usage_add) and the setup's knowledge pages (DS-3, DS-4)
   "src/lib/demo/**",
   "src/lib/actions/demo-*.ts",
+  // Task F2-P (Ruling EN970): the one read of whether a client is our own agency's (public.own_agency_client, the service role's only), for
+  // a page or action that has already reached the client with the member's own session, through scopedDb
+  "src/lib/clients/own-agency.ts",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 

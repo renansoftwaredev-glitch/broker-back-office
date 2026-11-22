@@ -38,7 +38,8 @@ export type TestLookups = {
   // the record a live run would be for (its subject_type and subject_id): a split draws on it. `standIn`: a deal workflow tested on a contact
   // with no deal has no deal to draw on, so the contact stands in and the test promises nothing
   subject: { workflowId: number; type: string; id: number; standIn?: boolean };
-  gate(channel: "sms" | "email", purpose: string, sendAnyway: boolean, contentClass: ContentClass | null, at: Date): Promise<GateDecision>;
+  // body: the rendered text, which the gate reads for our own agency's funding client's offer check (Ruling EN970), as engine_begin hands it
+  gate(channel: "sms" | "email", purpose: string, sendAnyway: boolean, contentClass: ContentClass | null, at: Date, body?: string): Promise<GateDecision>;
   closedUntil(at: Date): Promise<Date | null>;
   context: PlaceholderContext;
   zone: string;
@@ -253,7 +254,7 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
         steps.push({ nodeId: node.id, kind: "held", reason: "SEND_WINDOW", detail: { until: iso(opens) }, text });
         now = opens;
       }
-      const decision = await lookups.gate(channel, node.purpose, node.send_anyway ?? false, node.content_class ?? null, new Date(now));
+      const decision = await lookups.gate(channel, node.purpose, node.send_anyway ?? false, node.content_class ?? null, new Date(now), rendered.body);
       if (decision.decision === "send") {
         let body = rendered.body;
         if (channel === "sms" && decision.first_sms) {

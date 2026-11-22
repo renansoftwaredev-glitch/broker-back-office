@@ -198,7 +198,7 @@ test("with no key nothing is called, the check is unavailable and not passed", a
   expect(mock.requests.length).toBe(before);
 });
 
-test("a person's edit is checked again on save: the Fact check runs, and a supported edit is passed; with no AI for the account it is unavailable", async () => {
+test("a person's edit is checked again on save: the Fact check runs, and a supported edit is passed; with the model out of reach it is unavailable", async () => {
   const lead = await newLead();
   answers({ structure: valid(lead), email: "unsupported" });
   const { checkId } = await draftOutreachForLead(db(), lead.leadId, 1);
@@ -208,15 +208,16 @@ test("a person's edit is checked again on save: the Fact check runs, and a suppo
   expect(mock.requests.slice(before).map((r) => r.model)).toEqual([CHECKER, CHECKER]);
   const check = await checkOf(edited.checkId);
   expect([check.revision, check.rules_result, check.fact_result, check.passed]).toEqual([2, "passed", "supported", true]);
-  // the account's AI taken away: the edit is saved, the Fact check does not run, and it is not passed
-  ok(await admin.from("client_billing").update({ ai_addon: null }).eq("client_id", own).select("client_id"), "take AI away");
+  // the model out of reach: the edit is saved, the Fact check does not run, and it is not passed. Ruling EN970 (F2-P): our own account has AI
+  // with no add-on, so no key stands in for "no AI" (an outside agency's account without AI is unavailable the same way, aiBlocked)
+  vi.stubEnv("ANTHROPIC_API_KEY", "");
   try {
     const again = await reviseOutreachDraft(owner.client, db(), { clientId: own, checkId: edited.checkId, structure: withWords(lead, "Your site has no way to book online yet.") });
     expect(mock.requests.length - before).toBe(2);
     const unchecked = await checkOf(again.checkId);
     expect([unchecked.fact_result, unchecked.fact_reasons, unchecked.passed]).toEqual(["unavailable", [FACT_UNAVAILABLE], false]);
   } finally {
-    ok(await admin.from("client_billing").update({ ai_addon: "growth" }).eq("client_id", own).select("client_id"), "give AI back");
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-real");
   }
   quiet();
 });
