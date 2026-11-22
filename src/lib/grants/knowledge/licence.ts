@@ -15,8 +15,9 @@ export type LicenceFields = {
 };
 
 // The registrable domains of federal bodies (plan values table). Only these, .mil and .fed.us are public_domain_us_gov. Task 43a fix round 1
-// (M-1, ruling T43a-d): doe.gov, neh.gov and sbir.gov, the federal grant-making bodies the repo itself names (a recorded Grants.gov notice, and
-// the knowledge seed's DOE, NEH and SBA sources); a host is added only when the repo shows it, never guessed. private.grant_knowledge_federal_host
+// (M-1, ruling T43a-d): doe.gov, neh.gov and sbir.gov, the federal grant-making bodies the repo itself names (doe.gov as the contact domain
+// id.doe.gov in a recorded Grants.gov notice; neh.gov and sbir.gov as the knowledge seed's NEH and SBA sources); a host is added only when
+// the repo shows it, never guessed. private.grant_knowledge_federal_host
 // (20261115004310) is the same list.
 export const FEDERAL_DOMAINS: readonly string[] = [
   "grants.gov", "nsf.gov", "nih.gov", "hhs.gov", "energy.gov", "usda.gov", "sba.gov", "ed.gov", "commerce.gov", "eda.gov", "osti.gov", "ftc.gov",
