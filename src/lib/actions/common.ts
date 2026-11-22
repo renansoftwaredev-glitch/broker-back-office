@@ -462,6 +462,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   GR054: "A quote from a program's page can be at most 30 words. Paste only the sentence that says it.",
   // Phase 3 Task 43a fix round 1 (M-8): the program writers, for a staff note naming one of the agency's customers
   GR055: "A note on a program is read by everyone in your agency. Leave out the customer's name.",
+  // Phase 3 Task 43b fix round 1 (I-2): grant_opportunity_review, for an Upcoming staff grant without its evidence (Open keeps GR039)
+  GR056: "A program can be marked upcoming only with its official page, the sentence that gives its dates, and the date you saw it.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

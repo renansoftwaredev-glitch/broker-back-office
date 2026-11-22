@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(41);
+select plan(48);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -156,7 +156,9 @@ select throws_ok($$select pg_temp.review('Aggregator Grant', 'approved')$$, 'GR0
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select pg_temp.manual('Spring Grant', 'upcoming', jsonb_build_object('open_date', current_date + 3));
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
-select throws_ok($$select pg_temp.review('Spring Grant', 'approved')$$, 'GR039', null, 'an Upcoming grant with no check raises GR039 too');
+select throws_ok($$select pg_temp.review('Spring Grant', 'approved')$$, 'GR056',
+  'A program can be marked upcoming only with its official page, the sentence that gives its dates, and the date you saw it.',
+  'fix round 1 (I-2): an Upcoming grant with no check is refused in words of its own (GR056)');
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select pg_temp.verify(pg_temp.check_p('Spring Grant', 'upcoming', '{"for_profit_quote": null}'));
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
@@ -164,6 +166,24 @@ select lives_ok($$select pg_temp.review('Spring Grant', 'approved')$$, 'with the
 reset role;
 select is((select recheck_due from grant_opportunities where title = 'Spring Grant'), (current_date + 3)::timestamp at time zone 'UTC',
   'its re-check is the open date, sooner than 7 days after the page was seen');
+
+-- fix round 1 (I-1): a check whose re-check is already due is no evidence: approval refuses and leaves the grant as it was (spec §12.3: only a
+-- fresh check moves a program up)
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select pg_temp.manual('Stale Grant', 'open');
+select pg_temp.verify(pg_temp.check_p('Stale Grant', 'open', jsonb_build_object('evidence', jsonb_build_array(jsonb_build_object(
+  'url', 'https://business.example.gov/' || md5('Stale Grant'), 'quote', 'Applications are open now.', 'seen_at', now() - interval '10 days')))));
+select pg_temp.manual('Late Spring Grant', 'upcoming', jsonb_build_object('open_date', current_date - 1));
+select pg_temp.verify(pg_temp.check_p('Late Spring Grant', 'upcoming', '{"for_profit_quote": null}'));
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select throws_ok($$select pg_temp.review('Stale Grant', 'approved')$$, 'GR039', null,
+  'I-1: an Open check seen 10 days ago is past its 7-day window: approval raises GR039');
+select throws_ok($$select pg_temp.review('Late Spring Grant', 'approved')$$, 'GR056', null,
+  'I-1, I-2: an Upcoming check whose open date has passed is out of date too (GR056)');
+reset role;
+select is((select array_agg(row(review_state, recheck_due, reviewed_at)::text order by title) from grant_opportunities where title in ('Late Spring Grant', 'Stale Grant')),
+  array['(pending,,)', '(pending,,)'], 'both stay waiting as they were: no review written, no re-check set');
 
 -- Closed: approved without evidence, as before
 set local role authenticated;
@@ -232,17 +252,17 @@ select lives_ok($$select pg_temp.review('Harbor Grant', 'rejected'), pg_temp.rev
                         pg_temp.review('Dock Grant', 'rejected')$$, 'the owner rejects four grants');
 reset role;
 select is(pg_temp.told('55555555-5555-5555-5555-555555555555', 'grant_review:grant_rejected:' || pg_temp.opp('Harbor Grant') || ':%'),
-  array['Harbor Grant was rejected in review. To show as Open it needs the official page, the sentence that says it is open, the date you saw the page and the sentence that says who may apply. Open the program''s page to read the reviewer''s note. | '
+  array['Harbor Grant was rejected in review. To show as Open it needs a check of its official page: the sentence saying it is open, the date you saw the page and the sentence on who may apply. Open it to read the reviewer''s note, then add it again with the correction. | '
         || pg_temp.opp('Harbor Grant')],
-  'T43b-d: an Open grant with no check: its author is told each piece missing, with a link to the program''s page');
+  'T43b-d (fix round 1, M-2): a grant entered by hand with no check: its author is told the check is missing and what it holds, keeps the Phase 2 step, and the link to the grant');
 select is(pg_temp.told('55555555-5555-5555-5555-555555555555', 'grant_review:grant_rejected:' || pg_temp.opp('Pier Grant') || ':%'),
-  array['Pier Grant was rejected in review. To show as Open it needs the date you saw the page. Open the program''s page to read the reviewer''s note. | '
+  array['Pier Grant was rejected in review. To show as Open it needs the date you saw the page. Open it to read the reviewer''s note, then add it again with the correction. | '
         || pg_temp.opp('Pier Grant')],
   'a check missing only the date seen names only that');
 select is(pg_temp.told('55555555-5555-5555-5555-555555555555', 'grant_review:grant_rejected:' || pg_temp.opp('Bay Grant') || ':%'),
-  array['Bay Grant was rejected in review. To show as Upcoming it needs the sentence that gives its dates. Open the program''s page to read the reviewer''s note. | '
+  array['Bay Grant was rejected in review. To show as Upcoming it needs the sentence giving its dates. Open it to read the reviewer''s note, then check its official page again. | '
         || pg_temp.opp('Bay Grant')],
-  'an Upcoming check with its page and date but no sentence names the sentence');
+  'an Upcoming program (checked, so it has program details) with its page and date but no sentence: the sentence, and the program''s next step');
 select is(pg_temp.told('55555555-5555-5555-5555-555555555555', 'grant_review:grant_rejected:' || pg_temp.opp('Dock Grant') || ':%'),
   array['Dock Grant was rejected in review. Open it to read the reviewer''s note, then add it again with the correction. | ' || pg_temp.opp('Dock Grant')],
   'a Closed grant needs no evidence: its author gets the Phase 2 words');
@@ -252,9 +272,53 @@ select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
 select pg_temp.review('Flagged Program', 'rejected');
 reset role;
 select is(pg_temp.told('55555555-5555-5555-5555-555555555555', 'grant_review:grant_rejected:' || pg_temp.opp('Flagged Program') || ':%'),
-  array['Flagged Program was rejected in review. To show as Open it needs a new check of the official page since it was flagged as changed. Open the program''s page to read the reviewer''s note. | '
+  array['Flagged Program was rejected in review. To show as Open it needs a new check, as its official page changed after the last one. Open it to read the reviewer''s note, then check its official page again. | '
         || pg_temp.opp('Flagged Program')],
   'a flagged program with no newer check: the new check is what is missing');
+set local role authenticated;
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+select pg_temp.review('Stale Grant', 'rejected');
+reset role;
+select is(pg_temp.told('55555555-5555-5555-5555-555555555555', 'grant_review:grant_rejected:' || pg_temp.opp('Stale Grant') || ':%'),
+  array['Stale Grant was rejected in review. To show as Open it needs a new check, as the last one is out of date. Open it to read the reviewer''s note, then check its official page again. | '
+        || pg_temp.opp('Stale Grant')],
+  'fix round 1 (I-1): a program whose check is past its re-check: a new check is what is missing');
+-- a notice holds 300 characters: the words stay whole and a title too long to fit beside them is cut with an ellipsis
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select pg_temp.manual(repeat('Long name ', 15) || 'Grant', 'open');
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+select pg_temp.review(repeat('Long name ', 15) || 'Grant', 'rejected');
+reset role;
+select is((select array[char_length(t) <= 300, t like 'Long name Long name %… was rejected in review. To show as Open it needs a check of its official page: the sentence saying it is open, the date you saw the page and the sentence on who may apply. Open it to read the reviewer''s note, then add it again with the correction.']
+           from unnest(pg_temp.told('55555555-5555-5555-5555-555555555555', 'grant_review:grant_rejected:' || pg_temp.opp(repeat('Long name ', 15) || 'Grant') || ':%')) n
+                cross join lateral (select split_part(n, ' | ', 1) as t) x),
+  array[true, true], 'a 155-character title is cut with an ellipsis so the whole instruction fits in the notice');
+
+-- ---------------------------------------------------------------- fix round 1 (M-5): the daily re-check of a grant entered by hand
+
+-- as pg_cron runs it (nobody acting): Closed Grant (Closed, past its re-check) keeps the Phase 2 words; an Open one is told a new check comes first
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select pg_temp.manual('Hand Open Grant', 'open');
+reset role;
+insert into grant_program_verifications (owner_agency_id, opportunity_id, status_set, evidence, for_profit_quote, verified_by)
+  select owner_agency_id, id, 'open', jsonb_build_array(jsonb_build_object('url', 'https://business.example.gov/' || md5('Hand Open Grant'), 'quote', 'Applications are open now.',
+    'seen_at', now() - interval '1 hour')), 'Small businesses may apply.', '55555555-5555-5555-5555-555555555555'
+  from grant_opportunities where title = 'Hand Open Grant';
+set local role authenticated;
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+select pg_temp.review('Hand Open Grant', 'approved');
+reset role;
+update grant_opportunities set recheck_due = now() - interval '1 day' where title = 'Hand Open Grant';
+select set_config('request.jwt.claims', '', true);
+select is(private.grant_staff_recheck_notices(), 2, 'the daily run tells the authors of the grants entered by hand past their re-check');
+select is(array[pg_temp.told('55555555-5555-5555-5555-555555555555', 'grant_review:recheck:' || pg_temp.opp('Closed Grant') || ':%'),
+                pg_temp.told('55555555-5555-5555-5555-555555555555', 'grant_review:recheck:' || pg_temp.opp('Hand Open Grant') || ':%')],
+  array[array['Closed Grant is due for its 30-day re-check. Check its official page; an owner or admin approves it again on Review. | ' || pg_temp.opp('Closed Grant')],
+        array['Hand Open Grant is due for its re-check. Staff check its official page again and record what it says; an owner or admin then approves it on Review. | '
+              || pg_temp.opp('Hand Open Grant')]],
+  'M-5: a Closed one keeps the Phase 2 words; an Open one is told a new check of its official page comes first');
 
 -- ---------------------------------------------------------------- T43a-e: the funder the build read, compared at the save
 

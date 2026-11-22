@@ -163,7 +163,7 @@ select lives_ok(format('select grant_opportunity_review(%s, %L, %L)', pg_temp.id
 select lives_ok(format('select grant_opportunity_review(%s, %L, %L)', pg_temp.id('g1'), 'approved', 'Checked the official page'), 'and approves g1');
 reset role;
 select is(pg_temp.told('grant_review:grant_rejected:' || pg_temp.id('g2')),
-  '4 | F | Harbor music grant was rejected in review. To show as Open it needs the official page, the sentence that says it is open, the date you saw the page and the sentence that says who may apply. Open the program''s page to read the reviewer''s note. | /clients/#/grants/' || pg_temp.id('g2'),
+  '4 | F | Harbor music grant was rejected in review. To show as Open it needs a check of its official page: the sentence saying it is open, the date you saw the page and the sentence on who may apply. Open it to read the reviewer''s note, then add it again with the correction. | /clients/#/grants/' || pg_temp.id('g2'),
   'the rejected grant''s author is told, and (Task 43b, ruling T43b-d) what its evidence lacked');
 select is((select count(*)::int from notifications where engine_key like 'grant_review:grant_rejected:%'), 1, 'an approval tells nobody');
 
@@ -193,8 +193,8 @@ select is(pg_temp.counts() ->> 'rechecks', '1', 'a staff grant past its re-check
 reset role;
 select is(private.grant_staff_recheck_notices(), 1, 'the daily run tells one author');
 select is(pg_temp.told('grant_review:recheck:' || pg_temp.id('g1')),
-  '4 | F | Harbor arts grant is due for its 30-day re-check. Check its official page; an owner or admin approves it again on Review. | /clients/#/grants/'
-  || pg_temp.id('g1'), 'the author is told, linking to the grant');
+  '4 | F | Harbor arts grant is due for its re-check. Staff check its official page again and record what it says; an owner or admin then approves it on Review. | /clients/#/grants/'
+  || pg_temp.id('g1'), 'the author is told, linking to the grant (Task 43b fix round 1, M-5: g1 is Open, so a new check of its page comes first)');
 select is(private.grant_staff_recheck_notices(), 0, 'the next run tells nobody again for the same due date');
 select is((select count(*)::int from cron.job where jobname = 'grants-staff-recheck-due' and command = 'select private.grant_staff_recheck_notices()'), 1,
   'the daily cron runs it');

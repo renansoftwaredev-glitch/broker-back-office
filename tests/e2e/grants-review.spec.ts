@@ -172,7 +172,9 @@ test.describe.serial("grant review", () => {
 
   test("the owner sees the count on Review and approves the grant there", async ({ page }) => {
     // Task 43b (ruling T43b-c): an Open grant is approved only after staff check it against its official page; S's check is written as a
-    // fixture, as the verification screen comes in Task 44
+    // fixture, as the verification screen comes in Task 44. Fix round 1 (M-3): as grant_program_verify writes it, with the program's details, so
+    // the grant waits under Programs waiting for review and is approved there
+    superuser(`insert into public.grant_program_details (opportunity_id) values (${grantId})`);
     superuser(`insert into public.grant_program_verifications (owner_agency_id, opportunity_id, status_set, evidence, for_profit_quote, verified_by)
       select o.owner_agency_id, o.id, 'open', jsonb_build_array(jsonb_build_object('url', o.official_url, 'quote', 'Applications are open until the close date (synthetic).',
         'seen_at', now())), '${WHO}', u.id
@@ -183,7 +185,7 @@ test.describe.serial("grant review", () => {
     await expect(page).toHaveURL(new RegExp(`${base}/review$`));
     await hydrated(page);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Review");
-    const grants = page.getByRole("region", { name: /^Grants waiting for review/ });
+    const grants = page.getByRole("region", { name: /^Programs waiting for review/ });
     const item = grants.getByRole("listitem").filter({ has: page.getByRole("link", { name: TITLE }) });
     await expect(item).toContainText(OFFICIAL);
     await axe(page);

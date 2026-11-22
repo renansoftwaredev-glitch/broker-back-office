@@ -443,14 +443,16 @@ test.describe.serial("grant journey", () => {
 
   test("5 (staff-entered): the owner approves the grant and its rules; checking the customer asks for the employee count, with a task", async ({ page }) => {
     // Task 43b (ruling T43b-c): an Open grant is approved only after staff check it against its official page; S1's check is written as a
-    // fixture, as the verification screen comes in Task 44
+    // fixture, as the verification screen comes in Task 44. Fix round 1 (M-3): as grant_program_verify writes it, with the program's details, so
+    // the grant waits under Programs waiting for review and is approved there
+    superuser(`insert into public.grant_program_details (opportunity_id) values (${staffGrantId})`);
     superuser(`insert into public.grant_program_verifications (owner_agency_id, opportunity_id, status_set, evidence, for_profit_quote, verified_by)
       select o.owner_agency_id, o.id, 'open', jsonb_build_array(jsonb_build_object('url', o.official_url, 'quote', 'Applications are open until the close date (synthetic).',
         'seen_at', now())), '${WHO}', u.id
       from public.grant_opportunities o, auth.users u where o.id = ${staffGrantId} and u.email = '${s1Email}'`);
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/grants/review`);
-    const grants = page.getByRole("region", { name: /^Grants waiting for review/ });
+    const grants = page.getByRole("region", { name: /^Programs waiting for review/ });
     const item = grants.getByRole("listitem").filter({ has: page.getByRole("link", { name: STAFF_TITLE }) });
     await expect(item).toContainText(STAFF_URL);
     await item.getByLabel("Note").fill("Checked the official page: open, Texas only (synthetic).");

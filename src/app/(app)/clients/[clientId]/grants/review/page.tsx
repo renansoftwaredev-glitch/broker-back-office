@@ -187,7 +187,7 @@ export default async function ReviewPage({ params }: PageProps<"/clients/[client
       </Section>
 
       <Section id="rechecks" title={`Re-checks due (${q.rechecks.length})`}>
-        <p className="text-sm text-muted-foreground">A grant entered by hand shows Unverified once its re-check is due: 30 days after its review, or for a program, 7 days or less after its official page was seen. Check the official page again, then approve or reject.</p>
+        <p className="text-sm text-muted-foreground">A grant entered by hand shows Unverified once its re-check is due: 30 days after its review, or 7 days or less after its official page was seen when it is marked Open or Upcoming. One marked Open or Upcoming needs staff&apos;s new check of its official page first; it then waits under Programs waiting for review. Approve a Closed one again here once you have checked its page.</p>
         <GrantQueue
           clientId={client.id}
           again
