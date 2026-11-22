@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(102);
+select plan(104);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration runs, manual use).
 -- Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back. The delete sits in a guard
@@ -19,12 +19,12 @@ end $$;
 
 -- Task RXd-4 (spec rx-receptionist-spec.md revision 2.2, §2 row F2, §5 item 10, §17): the porting checklist ("Bring your own number"). Its
 -- table (members read their clients' rows, only definers write it, the service role included), number_port_start and number_port_step_set
--- (owners and admins, aal2; never a funding or credit-repair client, PN002; nothing for a client in Deleted), the cancel step locked until
+-- (owners and admins, aal2; never a credit-repair client, PN002, while funding may since Ruling EN962; nothing for a client in Deleted), the cancel step locked until
 -- test calls pass (PN003, and test calls not undone under a done cancel, PN004), and every note stored masked: a PIN, a card, a tax id or any
 -- run of 4 or more digits never reaches the table.
 -- Fixtures (superuser; rolled back):
 -- M = owner of agency 1   D = admin of agency 1   S = staff of agency 1, assigned to A   U = staff of agency 1, assigned to nothing
--- O = owner of agency 2. Agency 1: A (no pack), F (funding pack), Z (put in Deleted later). Agency 2: C.
+-- O = owner of agency 2. Agency 1: A (no pack), F (credit-repair pack), G (funding pack), Z (put in Deleted later). Agency 2: C.
 insert into auth.users (id) values
   ('11111111-1111-1111-1111-111111111111'),
   ('22222222-2222-2222-2222-222222222222'),
@@ -41,12 +41,12 @@ insert into agency_members (agency_id, user_id, role)
                ('agency-2', '33333333-3333-3333-3333-333333333333', 'owner')) v (n, u, r) on v.n = a.name;
 insert into clients (agency_id, name, pack_key, timezone)
   select a.id, v.c, v.p, 'America/Chicago' from agencies a
-  join (values ('agency-1', 'A', null), ('agency-1', 'F', 'funding'), ('agency-1', 'Z', null), ('agency-2', 'C', null)) v (n, c, p) on v.n = a.name;
+  join (values ('agency-1', 'A', null), ('agency-1', 'F', 'credit-repair'), ('agency-1', 'G', 'funding'), ('agency-1', 'Z', null), ('agency-2', 'C', null)) v (n, c, p) on v.n = a.name;
 insert into client_assignments (agency_id, client_id, user_id)
   select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name = 'A';
 
 create temp table fx as
-select (select id from clients where name = 'A') as a, (select id from clients where name = 'F') as f,
+select (select id from clients where name = 'A') as a, (select id from clients where name = 'F') as f, (select id from clients where name = 'G') as g,
        (select id from clients where name = 'Z') as z, (select id from clients where name = 'C') as c;
 grant select on fx to authenticated, service_role;
 
@@ -110,7 +110,10 @@ select throws_ok($$select number_port_start((select a from fx), '+18135550142')$
 select pg_temp.as_o();
 select throws_ok($$select number_port_start((select a from fx), '+18135550142')$$, '42501', null, 'another agency''s owner cannot');
 select pg_temp.as_m();
-select throws_ok($$select number_port_start((select f from fx), '+18135550142')$$, 'PN002', null, 'a funding client has no checklist (it texts through another system)');
+select throws_ok($$select number_port_start((select f from fx), '+18135550142')$$, 'PN002', null, 'a credit-repair client has no checklist (it texts through another system)');
+-- Ruling EN962 (F2-N): a funding account texts and calls through its own Twilio, so it brings numbers as every other pack does
+select lives_ok($$select number_port_start((select g from fx), '+18135550199')$$, 'a funding client starts a checklist (EN962)');
+select lives_ok($$select number_port_step_set((select g from fx), '+18135550199', 'forwarding', true, null)$$, '... and marks its steps');
 select throws_ok($$select number_port_start((select a from fx), '8135550142')$$, '22023', null, 'the number is E.164');
 select throws_ok($$select number_port_start((select a from fx), null)$$, '22023', null, '... and given');
 select lives_ok($$select number_port_start((select a from fx), '+18135550142')$$, 'the owner starts the checklist for a number');
@@ -287,10 +290,10 @@ delete from number_port_steps where number = '+18135550177';
 
 -- ---------------------------------------------------------------- packs and Deleted
 
--- a funding client's rows made by hand (it can never start one): it can never be marked either
+-- a credit-repair client's rows made by hand (it can never start one): it can never be marked either
 insert into number_port_steps (client_id, number, step) values ((select f from fx), '+18135550142', 'forwarding');
 select pg_temp.as_m();
-select throws_ok($$select number_port_step_set((select f from fx), '+18135550142', 'forwarding', true, null)$$, 'PN002', null, 'a funding client''s step cannot be marked');
+select throws_ok($$select number_port_step_set((select f from fx), '+18135550142', 'forwarding', true, null)$$, 'PN002', null, 'a credit-repair client''s step cannot be marked');
 select lives_ok($$select number_port_start((select z from fx), '+18135550142')$$, 'a checklist on Z');
 reset role;
 update clients set deleted_at = now(), deleted_from_status = 'active', status = 'archived' where id = (select z from fx);

@@ -12,10 +12,12 @@ import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, 
 const ownerEmail = "e2e-twilio-owner@example.com";
 const staffEmail = "e2e-twilio-staff@example.com";
 const CLIENT = "E2E Twilio";
+const FUNDING = "E2E Twilio Funding";
 const BILLED = "Texts and numbers are billed by Twilio to your Twilio account.";
 let owner: Credentials;
 let staff: Credentials;
 let clientId = 0;
+let fundingId = 0;
 let twilio: TwilioMock;
 
 const card = (page: Page) =>
@@ -24,15 +26,18 @@ const card = (page: Page) =>
 test.describe.serial("twilio", () => {
   test.beforeAll(async () => {
     await deleteClientsNamed(CLIENT); // left by an interrupted run
+    await deleteClientsNamed(FUNDING);
     twilio = await startTwilioMock({ port: TWILIO_MOCK_PORT });
     const made = await createMember(ownerEmail, { role: "owner" });
     owner = { email: ownerEmail, password: made.password, totpSecret: await enrollTotp(ownerEmail, made.password) };
     clientId = await createPackClient(owner, CLIENT, "hvac");
+    fundingId = await createPackClient(owner, FUNDING, "funding");
     const assigned = await createMember(staffEmail, { role: "staff", clientIds: [clientId] });
     staff = { email: staffEmail, password: assigned.password, totpSecret: await enrollTotp(staffEmail, assigned.password) };
   });
   test.afterAll(async () => {
     await deleteClientsNamed(CLIENT);
+    await deleteClientsNamed(FUNDING);
     await deleteUserByEmail(staffEmail);
     await deleteUserByEmail(ownerEmail);
     await twilio.close();
@@ -113,5 +118,33 @@ test.describe.serial("twilio", () => {
     await expect(twilioCard.getByLabel("Account SID")).toBeFocused();
     await expect(twilioCard.getByText("Not connected", { exact: true })).toBeVisible();
     await expect(twilioCard.getByRole("button", { name: "Check again" })).toHaveCount(0);
+  });
+
+  // Ruling EN962 (F2-N): a funding account is Trifecta's own; its owner connects Twilio as on any other pack, chooses Twilio or GoHighLevel
+  // for texts (which stay status updates and reminders), and gets Settings, Phone numbers
+  test("an owner connects Twilio on a funding account, and Text through offers Twilio and GoHighLevel", async ({ page }) => {
+    const account = twilio.addAccount();
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${fundingId}/settings/connections`);
+    await hydrated(page);
+    const twilioCard = card(page);
+    await openConnection(twilioCard);
+    await expect(twilioCard).toContainText("Not connected");
+    await expect(twilioCard).not.toContainText("We text callers you miss"); // gate 2a refuses a funding client's missed-call text
+    await twilioCard.getByLabel("Account SID").fill(account.sid);
+    await twilioCard.getByLabel("Auth Token").fill(account.token);
+    await twilioCard.getByRole("button", { name: "Connect", exact: true }).click();
+    await expect(twilioCard.getByRole("status").filter({ hasText: "Twilio connected." })).toBeVisible();
+    await expect(twilioCard.getByText("Connected", { exact: true })).toBeVisible();
+    expect(account.services.map((s) => s.friendly_name)).toEqual([`Trifecta ${fundingId}`]);
+    await expect(page.getByLabel("Text through").locator("option")).toHaveText(["Twilio", "GoHighLevel"]);
+    await expect(page.getByText("Funding texts are status updates and appointment reminders only. Offers go by email.")).toBeVisible();
+    const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(violations.map((v) => v.id)).toEqual([]);
+    await page.goto(`/clients/${fundingId}/settings/phone-numbers`);
+    await expect(page.getByRole("heading", { name: "Phone numbers", level: 2 })).toBeVisible();
+    await expect(page.getByText("No numbers yet.")).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "the page does not scroll sideways").toBe(true);
   });
 });

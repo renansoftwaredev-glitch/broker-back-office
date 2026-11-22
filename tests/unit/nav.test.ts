@@ -154,8 +154,8 @@ describe("settings", () => {
     const funding = settingsFor({ admin: true, packKey: "funding" }).flatMap((g) => g.pages.map((p) => p.slug));
     expect(funding).toEqual(expect.arrayContaining(["registrations", "authorizations", "vault-log"]));
     expect(funding).not.toContain("fees"); // FX-0: no default fee; staff set each client's fee in its fee consent
-    // Task R4b-4: Phone numbers is for clients that text through Twilio; funding and credit repair text through GoHighLevel only
-    expect(funding).not.toContain("phone-numbers");
+    // Task R4b-4: Phone numbers is for clients that text through Twilio; Ruling EN962: funding may, credit repair texts through GoHighLevel only
+    expect(funding).toContain("phone-numbers");
     expect(funding).not.toContain("ai-replies"); // Task R4c-2: never for funding and credit repair
     // Task RXc-1: the receptionist's knowledge is owners' and admins', never for funding and credit repair (RC001)
     expect(funding).not.toContain("receptionist-knowledge");

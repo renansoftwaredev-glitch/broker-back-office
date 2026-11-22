@@ -496,9 +496,10 @@ test("a form whose registration type no longer matches the fees accepted is a ne
   expect((await registration(c))!.fees_brand_type).toBe("standard");
 });
 
-test("a funding or credit-repair client cannot use Twilio or its A2P help: their texts go through GoHighLevel (review M2)", async () => {
+// Ruling EN962 (F2-N): funding accounts connect Twilio and use its A2P help as every other pack; credit repair still cannot
+test("a credit-repair client cannot use Twilio or its A2P help: its texts go through GoHighLevel (review M2)", async () => {
   const words = "This client texts through GoHighLevel, so Twilio is not used here.";
-  for (const pack of ["funding", "credit-repair"]) {
+  for (const pack of ["credit-repair"]) {
     const c = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `A2P ${pack} ${randomUUID().slice(0, 6)}`, pack_key: pack }).select("id").single(), "make a client").id;
     const account = twilio.addAccount();
     expect(await as(owner, () => connectTwilio({ client_id: c, account_sid: account.sid, auth_token: account.token })), pack).toEqual({ ok: false, error: words });
@@ -506,6 +507,14 @@ test("a funding or credit-repair client cannot use Twilio or its A2P help: their
     expect(await as(owner, () => saveA2pForm({ client_id: c, form: form("https://x.example") })), pack).toEqual({ ok: false, error: words });
     expect(account.services, pack).toEqual([]);
   }
+});
+
+test("a funding client connects Twilio and opens its A2P help (EN962)", async () => {
+  const c = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `A2P funding ${randomUUID().slice(0, 6)}`, pack_key: "funding" }).select("id").single(), "make a client").id;
+  const account = twilio.addAccount();
+  expect(await as(owner, () => connectTwilio({ client_id: c, account_sid: account.sid, auth_token: account.token }))).toEqual({ ok: true, data: { client_id: c } });
+  expect(account.services).toHaveLength(1);
+  expect(await as(owner, () => loadA2p({ client_id: c }))).toMatchObject({ ok: true });
 });
 
 test("an owner's own status is traced to the member who set it (review M3)", async () => {
