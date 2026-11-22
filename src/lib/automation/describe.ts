@@ -45,9 +45,9 @@ export const REASON_TEXT: Record<string, string> = {
   SMS_CONTENT_CLASS: "only status texts can go to this client's customers",
   SMS_NOT_A_CLIENT: "they have no deal, so they get no status texts",
   // Task F1-1 (funding spec §9, §10): FN002's words for the gate's refusal, and FN001 (a funding marketing email with no footer)
-  // Ruling EN968 (F2-N fix round 1): a person's own text goes (FUNDING_TEXT_OFFER when it reads as an offer); the rest is a workflow's or
-  // the system's, which text only the queued status updates and appointment reminders
-  FUNDING_TEXT_NOT_ALLOWED: "funding workflows text only status updates and appointment reminders",
+  // Ruling EN968 (F2-N fix round 1): a person's own text goes (FUNDING_TEXT_OFFER when it reads as an offer); the rest (a workflow's, the
+  // system's, a single invoice a person texts) is refused. Fix round 2 (re-review M1): words that name no workflow
+  FUNDING_TEXT_NOT_ALLOWED: "on funding, only your team's own texts, status updates and appointment reminders go by text",
   FUNDING_TEXT_OFFER: "offers and amounts go to funding customers by email, not text",
   FN001: "the business address is missing from Broker profile, and funding marketing emails must show it",
   DEMO_CLIENT: "this is a typed demo client, so no calls or messages go out", // Task DS-9 (C541): the gate's block for a demo prospect's client

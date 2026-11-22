@@ -9,7 +9,7 @@
 // time; the engine's tick sends it through the same path with every gate.
 import { refresh } from "next/cache";
 import { z } from "zod";
-import { oneOffAction, oneOffProblem, oneOffWords, type Recipient, recipientOf } from "@/lib/automation/one-off";
+import { fundingOfferWords, oneOffAction, oneOffProblem, oneOffWords, type Recipient, recipientOf } from "@/lib/automation/one-off";
 import { addressList } from "@/lib/conversations/compose";
 import { assistOf } from "@/lib/conversations/suggest";
 import { createAdminSupabase } from "@/lib/supabase/admin";
@@ -110,10 +110,12 @@ function sendAt(local: string, timeZone: string): string {
   if (Date.parse(iso) > Date.now() + YEAR_MS) throw invalid({ at: CODE_MESSAGES.CV003! });
   return iso;
 }
-// the database's refusals that belong to a field (CV003 the time, CR020 a sensitive number in the words), there
-function refusal(error: { code?: string; message?: string }, what: string) {
+// the database's refusals that belong to a field (CV003 the time, CR020 a sensitive number in the words, FN012 a funding text that reads as
+// an offer, with its first match as the detail: F2-N fix round 2, re-review M6), there
+function refusal(error: { code?: string; message?: string; details?: string | null }, what: string) {
   if (error.code === "CV003") return invalid({ at: CODE_MESSAGES.CV003! });
   if (error.code === "CR020") return invalid({ body: CODE_MESSAGES.CR020! });
+  if (error.code === "FN012") return invalid({ body: fundingOfferWords(error.details) });
   return dbFailure(error, what);
 }
 

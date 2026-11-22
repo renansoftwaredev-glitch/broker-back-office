@@ -87,6 +87,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   // Task F1-3b (funding spec §16, §18.4): the bank-statement reader. FN004 to FN008 from its definers (statement_read_request, the confirm);
   // FN005 and FN006 are also the codes a failed read keeps (the worker's own checks; FN006's words are READ_WORDS.pages)
   FN004: "Choose bank statements saved on this deal.",
+  // Task F2-N fix round 2 (re-review M6): Send later's refusal of a funding text that reads as an offer (scheduleMessage adds the match)
+  FN012: "Send offers and amounts by email, not text.",
   FN011: "No other fee text is published. Ask an owner to publish one in Settings › Authorizations.", // F2-B: "Another fee" never takes the agreement's
   FN005: "The monthly AI limit for this client is reached. Raise it in Sending settings, or type the numbers by hand.",
   FN006: "This file is over 60 pages. Upload each statement on its own.",

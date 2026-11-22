@@ -300,14 +300,16 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
   }
   const { data, error } = await db.rpc("message_begin", { p_contact_id: to.contactId, p_send: send as Json });
   if (error) throw new DbError("check the sending rules", error.code);
-  const begun = data as { go?: boolean; existing?: string; message_id?: number; first_sms?: boolean; to?: string; decision?: string; reason?: string; until?: string; fallback?: string };
+  const begun = data as { go?: boolean; existing?: string; message_id?: number; first_sms?: boolean; to?: string; decision?: string; reason?: string; until?: string; fallback?: string; detail?: { match?: unknown } };
   if (begun.existing === "failed") return refused("ALREADY_FAILED");
   if (begun.existing === "unknown") return refused("SEND_UNKNOWN", { messageId: begun.message_id }); // review M3: a lost send is never "Sent."
   if (begun.existing) return { ok: true, status: begun.existing, messageId: begun.message_id! };
   if (!begun.go) {
     const reason = begun.reason ?? "GATE_ERROR";
     const offer = channel === "sms" && to.contact.email !== null && (begun.decision === "hold" ? HOLD_EMAIL_OK.has(reason) : begun.fallback === "email");
-    return refused(reason, { until: begun.decision === "hold" ? begun.until : undefined, emailInstead: offer });
+    // fix round 2 (re-review M3): a funding offer's refusal names what tripped it
+    const match = reason === "FUNDING_TEXT_OFFER" && typeof begun.detail?.match === "string" ? begun.detail.match : undefined;
+    return refused(reason, { until: begun.decision === "hold" ? begun.until : undefined, emailInstead: offer, ...(match && { key: match }) });
   }
   const messageId = begun.message_id!;
   // the number this text goes from, so the composer starts from it next time (Task R4a-2), and who an email was copied to (fix round 1,
@@ -389,14 +391,18 @@ const MESSAGE_WORDS: Record<string, string> = {
   CONNECTION_MISSING: "No account is connected to send this. An owner can connect one in Settings, Connections.",
   CONNECTION_INVALID: "The account that sends this needs to be connected again. An owner can do it in Settings, Connections.",
   ALREADY_FAILED: "This message was not sent. Close the form and open it again to send a new one.",
-  FUNDING_TEXT_OFFER: "Send offers and amounts by email, not text.", // Ruling EN968
 };
+
+/** Ruling EN968: a funding text that reads as an offer, with what tripped it (fix round 2, re-review M3: the gate's first match). */
+export const fundingOfferWords = (match?: string | null): string =>
+  `Send offers and amounts by email, not text.${match ? ` (It mentions "${match}".)` : ""}`;
 
 /** A refused one-off message in words, with the email offer for a text. */
 export function oneOffWords(result: Extract<OneOffResult, { ok: false }>, channel: Channel, timeZone: string): string {
   const what = channel === "sms" ? "text" : "email";
   let words: string;
   if (result.code === "SEND_UNKNOWN") words = `It is not known whether the ${what} was sent${result.key ? ` (${reasonText(result.key)})` : ""}. Ask the contact before you send it again.`;
+  else if (result.code === "FUNDING_TEXT_OFFER") words = fundingOfferWords(result.key);
   else if (Object.hasOwn(MESSAGE_WORDS, result.code)) words = MESSAGE_WORDS[result.code]!;
   else if (result.code === "NO_CONSENT") words = `This contact has not agreed to ${channel === "sms" ? "texts" : "email"}.`;
   else if (result.until) words = `${capital(reasonText(result.code))}, so it cannot go now. It can go ${formatDateTime(result.until, timeZone)}.`;

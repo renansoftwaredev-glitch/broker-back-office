@@ -35,8 +35,10 @@ export const A2P_CONFIRM_WORDS =
 
 /** Credit repair (Ruling EN962: the status-only pack that texts through GoHighLevel only): the only provider, and what for (F rule 14). */
 export const STATUS_ONLY_TEXT_WORDS = "Credit repair texts go through GoHighLevel only, and only for status, document, stip and appointment messages.";
-/** Funding (Ruling EN962: Twilio or GoHighLevel): what its texts are for (F rule 14, Task F1-1). Funding is never offered by text. */
-export const FUNDING_TEXT_WORDS = "Funding texts are status updates and appointment reminders only. Offers go by email.";
+/** Funding (Ruling EN962: Twilio or GoHighLevel): what its texts are (F rule 14, Task F1-1; EN968: the team's own texts too). Funding is
+ *  never offered by text. */
+export const FUNDING_TEXT_WORDS =
+  "Funding texts are your team's own texts to people who agreed to texts, status updates and appointment reminders. Offers and amounts go by email.";
 
 export type GhlTextingFacts = {
   /** The core GHL connection (ghl_connections.status), "none" when the client has none. */
