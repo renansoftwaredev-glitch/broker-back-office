@@ -1303,3 +1303,32 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
 - Task 47 re-review (sonnet): all addressed (I-1, M-1 to M-5). Named risks clear: only the services risk gets the CFR links; the triggers fire only on a real change, and the no-op case is tested; the longest variant is 593 characters.
 - Minor (deferred, final review): deleting a grant_settings or grant_program_details row stales nothing (no delete trigger). Those rows go only with their agency or program, and those cascades remove the briefs too.
 - Task 47: complete (c801a342, 150a1c8a).
+- Task 49: BASE 587c6056; brief task-49-brief.md; carries task-49-carries.md; implementer a97ef52d70aab8ddd dispatched (opus).
+- Task 49: d9e872d0 (DONE_WITH_CONCERNS). Focused unit 46/46 (robots 25); full npm test only P5 (one outreach DuckDB load timeout, passes alone 23/23); pgTAP watch 34/34; test:db 308 files, 15,715 tests after a clean reset and the three seeds; grants_p3_lists and rls.test updated; typecheck and lint clean.
+- Ruling T49-a (concern 2, a conflict between plan and spec): spec §5.4 flags changed dates and amounts, and §5.5 stores only the hash and the flags. The plan's `changeFlags(before: { text, finalUrl } | null, ...)` needs stored page text, so it cannot meet both; the spec wins.
+  - The fix: a fingerprint of hashes. `watchFingerprint(text)` returns `{ datesHash, amountsHash, statusWords }`. The two hashes are taken over the sorted, unique, normalized date and dollar-amount tokens. `statusWords` is the subset of the four fixed words found.
+  - `changeFlags`'s `before` becomes `{ datesHash, amountsHash, statusWords, finalUrl } | null`.
+  - `grant_watched_pages` gains `last_dates_hash`, `last_amounts_hash` and `last_status_words text[]` (checked against the four words). `grant_source_check_save` writes them. There is still no text column.
+  - `status_word` fires for a status word that is new since the last check; on the first check (before = null), any status word fires (concern 3, the safe side, since a flag only moves down).
+  - Why: hashes of tokens are not page text, so §5.5 holds, and §5.4's date and amount flags work in production. Cost if wrong: three columns and one function.
+- Ruling T49-b (concerns 1, 4, 5, 6): kept. The host check (a page's host must be the source's home_url host or in its allowed_hosts, else GR042) stops one terms approval covering any site. The audit row goes on the platform agency, as grant_source.* does. Reads are owners and admins only, as grant_sources. The robots percent-encoding shortcut stays, with its comment; the reviewer judges it.
+- Task 49 fix round 0 (before review, a correctness concern): implementer resumed with T49-a.
+- Task 49 fix round 0 (T49-a): c4957dce (DONE). Unit 28/28 and pgTAP 38/38, RED first; full npm test only P5 for real (13 load timeouts in 8 files, those files alone 212/212); test:db 308 files, 15,719 tests; typecheck, lint and gen:types clean. Accepted additions: `last_hash` and the three fingerprint columns are set together or all null; the writer refuses a hash without its fingerprint (22023). Task 50 takes before.finalUrl from the page's latest check with a final URL.
+- Task 49 review: dispatched (opus), package 587c6056..c4957dce4.
+- Task 49 review (opus): spec ✅; quality changes requested; 0 Critical, 2 Important, 5 Minor (task-49-review.md). Additions 1 and 2 accepted; addition 3 accepted with M3's change.
+- Ruling T49-c:
+  - Fix now: I1, I2, M1, M2 and M4.
+    - I1: canonical tokens before hashing, since stored hashes freeze the normalizer.
+    - I2: robots group values are cut to their product token, and `monitorAgent` gives null unless the name is `^[A-Za-z_-]+$`.
+    - M1: percent-encoding is normalized on both rule and path; a politeness rule must not fail open.
+    - M2: a 429 robots answer is treated like a 5xx (complete disallow, no requests to that host). Why: "too many requests" is the clearest sign to back off. Cost if wrong: a host that answers 429 is checked by hand until its robots answer changes.
+    - M4: a pgTAP case for cross-agency reads of checks.
+  - Carry to Task 50: M3 and M5.
+    - M3: before.finalUrl comes from the latest check with a non-null content_hash, else the page url.
+    - M5: the Sources view needs an owner reader for pages tied to other agencies' grants. The writer's existence oracle is accepted, since only the platform owner can call it.
+- Task 49 fix round 1: implementer resumed.
+- Task 49 fix round 1: 27eb8977 (DONE). Focused 68/68, RED first (robots 3, watch-flags 5); watch pgTAP 39/39 (the M4 case passed at once: the policy was already right); full npm test only P5; test:db 308 files, 15,720 tests; typecheck and lint clean. No SQL changed. Accepted addition: a month and year with no day gives `yyyy-mm`.
+- Task 49 re-review: dispatched (sonnet), package c4957dce4..27eb89773.
+- Task 49 re-review (sonnet): all addressed (I1, I2, M1, M2, M4). Risks clear: "3/31" and "31/3" give no token; $25K equals $25,000; $1.5M equals $1,500,000; no double encoding; no raw control characters.
+- Minor (carried to Task 50, item 13): `encoded` in robots.ts can throw URIError on a lone surrogate. Fetch text and URL.pathname cannot produce one.
+- Task 49: complete (d9e872d0, c4957dce, 27eb8977).
