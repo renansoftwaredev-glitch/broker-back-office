@@ -1,6 +1,6 @@
 // Grant writer Phase 4 Task 16 (spec §13.4): the compliance pass, code only, run with every review. Every required section has text on the
-// proposal's research; every instruction is held by a section; counts within limits; every word or page limit applied to a section (Task
-// 26a, I3); every gap listed; every attachment against the
+// proposal's research; every instruction is held by a section; counts within limits; every word or page limit applied to a section or held as
+// a hand check (Task 26a, I3, T26a-b); every gap listed; every attachment against the
 // workspace's documents of its kind (read, not expired); registrations against the eligibility findings; a grant that is closed (fix wave
 // FW-e M5); the deadline with its time and zone (F2); the AI-use disclosure where the rule requires one. Each failure is a critical or major finding with origin "code"; what code cannot
 // decide is major, a check by hand. The texts quote the funder, the grant record and the current text only, never the brief: a finding's
@@ -11,7 +11,7 @@ import { zonedWords } from "@/lib/grants/time";
 import type { WriterInputV1 } from "../contract/packet-v1";
 import type { SectionBody } from "../draft/body";
 import { counts } from "../draft/counts";
-import { type SkeletonSection, wordIn } from "../plan/skeleton";
+import { limitOf, type SkeletonSection, wordIn } from "../plan/skeleton";
 
 export const FINDING_TEXT_MAX = 600; // characters of a finding's text and of its advice (spec §5.4)
 const QUOTE_MAX = 300;
@@ -33,6 +33,7 @@ export type ComplianceState = {
   inputId: number; // the proposal's research
   // the proposal's sections, each with its current version (null: none yet)
   sections: (Pick<SkeletonSection, "title" | "required" | "sourceRefKeys" | "limit"> & { id: number; current: { body: SectionBody; inputId: number } | null })[];
+  handChecks: string[]; // the ref keys of the plan's "Check by hand" limits (grant_proposals.plan_hand_checks)
   documents: { kind: string; textStatus: string; validUntil: string | null }[]; // the workspace's grant_documents, none disposed (documentsOf)
   closed: boolean; // fix wave FW-e M5: the grant is certainly closed now (private.grant_application_closed, through grant_writer_grant_closed)
 };
@@ -51,6 +52,8 @@ const clip = (s: string, max: number) => {
 const q = (s: string) => `"${clip(s, QUOTE_MAX)}"`;
 const textOf = (b: SectionBody) => b.paragraphs.map((p) => p.sentences.map((x) => x.text).join(" ")).join(" ");
 const CONFIRM = "Confirm it with the funder before the client submits.";
+const LIMIT_APPLY = "Apply it to a section on the Plan page. If it was checked another way, an owner or admin can reject this finding with a note saying how.";
+const LIMIT_BY_HAND = "The Plan page cannot apply a limit in this unit, so check it by hand. Then an owner or admin can reject this finding with a note saying how it was checked.";
 
 export function compliance(input: WriterInputV1, state: ComplianceState): Finding[] {
   const p = input.packet;
@@ -96,13 +99,15 @@ export function compliance(input: WriterInputV1, state: ComplianceState): Findin
         "Add it to a section's sources on the Plan page, or check by hand that the application meets it.", { refs: [key] });
   }
 
-  // Task 26a (whole-branch review I3): the plan takes the funder's limits once, when it is built, so a limit that newer research brought (or
-  // one with a unit code cannot count) reaches no section; every word or page limit that no section names is a hand check
-  const applied = new Set(state.sections.flatMap((s) => (s.limit === null ? [] : [s.limit.refKey])));
+  // Task 26a (whole-branch review I3; ruling T26a-b): the plan takes the funder's limits once, when it is built, so a limit that newer research
+  // brought reaches no section and no hand check. Every word or page limit that no section applies and the plan's hand checks do not hold is
+  // critical. The Plan page applies a limit in pages, words or characters (limitOf); it adds no hand check of its own, so a limit checked
+  // another way clears by an owner's or admin's rejection with a note, which the release honours (T17-a)
+  const placed = new Set([...state.sections.flatMap((s) => (s.limit === null ? [] : [s.limit.refKey])), ...state.handChecks]);
   for (const r of p.requirements.submission)
-    if ((r.value.kind === "word_limit" || r.value.kind === "page_limit") && !applied.has(`item:${r.id}`))
-      add("limit_unapplied", "major", "limit", `This limit of the funder is not applied to any section: ${q(r.text)}`,
-        "Apply it to a section on the Plan page, or check it by hand.", { refs: [`item:${r.id}`] });
+    if ((r.value.kind === "word_limit" || r.value.kind === "page_limit") && !placed.has(`item:${r.id}`))
+      add("limit_unapplied", "critical", "limit", `This limit of the funder is not applied to any section: ${q(r.text)}`,
+        limitOf(r) === null ? LIMIT_BY_HAND : LIMIT_APPLY, { refs: [`item:${r.id}`] });
 
   for (const r of p.requirements.submission) {
     const v = r.value;

@@ -274,7 +274,7 @@ describe("W2 Limits: 30 sections against their limits", () => {
     });
     const sections = g.items.map((item, i) => ({ id: i + 1, title: item.title, required: true, limit: { ...item.limit, refKey: "item:-1401" } }));
     const inReview = new Set(compliance(nsf, {
-      today: "2026-11-19", inputId: INPUT_ID, documents: [], closed: false,
+      today: "2026-11-19", inputId: INPUT_ID, documents: [], closed: false, handChecks: [],
       sections: sections.map((s, i) => ({ ...s, sourceRefKeys: [], current: { body: bodies[i]!, inputId: INPUT_ID } })),
     }).filter((f) => f.rule === "limit").map((f) => f.sectionId));
     const rows = rowsOf(nsf, sections, bodies);

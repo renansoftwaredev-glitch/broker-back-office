@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(51);
+select plan(52);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -130,7 +130,7 @@ select is(has_function_privilege('authenticated', 'public.grant_writer_input_see
 select is(array[has_function_privilege('authenticated', 'public.grant_writer_input_take(bigint, jsonb)', 'execute'),
                 has_function_privilege('anon', 'public.grant_writer_input_take(bigint, jsonb)', 'execute'),
                 has_function_privilege('service_role', 'public.grant_writer_input_take(bigint, jsonb)', 'execute')],
-  array[true, false, false], 'grant_writer_input_take is for signed-in members only');
+  array[false, false, false], 'no API role executes grant_writer_input_take until Task 26b (ruling T26a-c)');
 
 -- ---------------------------------------------------------------- test data only from the seed (GR008)
 
@@ -247,19 +247,23 @@ select is((select count(*) from grant_writer_inputs where application_id = (sele
 
 -- ---------------------------------------------------------------- the take: GR120 until Task 26
 
+-- ruling T26a-c: no API role executes the take until Task 26b; its body (run here by the database owner, with each member's claims) still
+-- checks reach and raises GR120
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select throws_ok($$select grant_writer_input_take(ax, j) from fx, pk$$, 'GR120', 'Writing cannot start yet: the research handoff is not switched on in this build.',
-  'staff on the workspace: GR120');
-select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
-select throws_ok($$select grant_writer_input_take(ax, j) from fx, pk$$, 'GR120', null, 'an owner: GR120');
-select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
-select throws_ok($$select grant_writer_input_take(ax, j) from fx, pk$$, '42501', null, 'staff on another workspace of the client: 42501 first');
-select pg_temp.as_user('77777777-7777-7777-7777-777777777777');
-select throws_ok($$select grant_writer_input_take(ax, j) from fx, pk$$, '42501', null, 'unassigned staff: 42501');
-select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
-select throws_ok($$select grant_writer_input_take(ax, j) from fx, pk$$, '42501', null, 'a member of another agency: 42501');
+select throws_ok($$select grant_writer_input_take(ax, j) from fx, pk$$, '42501', 'permission denied for function grant_writer_input_take',
+  'staff on the workspace cannot call the take (T26a-c)');
 reset role;
+select throws_ok($$select grant_writer_input_take(ax, j) from fx, pk$$, 'GR120', 'Writing cannot start yet: the research handoff is not switched on in this build.',
+  'its body, for staff on the workspace: GR120');
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select throws_ok($$select grant_writer_input_take(ax, j) from fx, pk$$, 'GR120', null, 'its body, for an owner: GR120');
+select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
+select throws_ok($$select grant_writer_input_take(ax, j) from fx, pk$$, '42501', 'application not found', 'its body, for staff on another workspace of the client: 42501 first');
+select pg_temp.as_user('77777777-7777-7777-7777-777777777777');
+select throws_ok($$select grant_writer_input_take(ax, j) from fx, pk$$, '42501', 'application not found', 'its body, for unassigned staff: 42501');
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select throws_ok($$select grant_writer_input_take(ax, j) from fx, pk$$, '42501', 'application not found', 'its body, for a member of another agency: 42501');
 
 -- ---------------------------------------------------------------- who reads (the five-role read test)
 

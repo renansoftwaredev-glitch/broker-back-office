@@ -248,6 +248,10 @@ export async function loadComplianceState(supabase: Supabase, proposal: { id: nu
   // fix wave FW-e M5: whether the grant is closed now, as private.grant_application_closed says
   const { data: closed, error: closedError } = await supabase.rpc("grant_writer_grant_closed", { p_proposal_id: proposal.id });
   if (closedError) throw dbFailure(closedError, "read whether the grant is closed");
+  // Task 26a (ruling T26a-b): the limits the plan holds as "Check by hand"
+  const { data: plan, error: planError } = await supabase.from("grant_proposals").select("plan_hand_checks").eq("id", proposal.id).single();
+  if (planError) throw dbFailure(planError, "read the plan");
+  const handChecks = (Array.isArray(plan.plan_hand_checks) ? plan.plan_hand_checks : []) as { refKey?: unknown }[];
   return {
     state: {
       today: localDate(new Date(), timeZone),
@@ -258,6 +262,7 @@ export async function loadComplianceState(supabase: Supabase, proposal: { id: nu
         const limit: Limit | null = s.limit_kind && s.limit_value && s.limit_ref_key ? { kind: s.limit_kind as Limit["kind"], value: s.limit_value, refKey: s.limit_ref_key } : null;
         return { id: s.id, title: s.title, required: s.required, sourceRefKeys: s.source_ref_keys, limit, current: v && body.success ? { body: body.data, inputId: v.input_id } : null };
       }),
+      handChecks: handChecks.flatMap((h) => (typeof h.refKey === "string" ? [h.refKey] : [])),
       documents: documentsOf(documents.map((d) => ({ ...d, vault_documents: one(d.vault_documents) }))),
       closed: closed !== false, // a proposal the caller does not reach reads as nothing: closed (fail closed)
     },

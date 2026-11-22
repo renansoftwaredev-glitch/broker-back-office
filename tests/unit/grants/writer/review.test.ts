@@ -8,7 +8,7 @@ import { refsOf } from "@/lib/grants/writer/contract/refs";
 import type { SectionBody } from "@/lib/grants/writer/draft/body";
 import { bannedIn } from "@/lib/grants/writer/draft/words";
 import { buildSkeleton } from "@/lib/grants/writer/plan/skeleton";
-import { compliance, type ComplianceState, documentsOf } from "@/lib/grants/writer/review/compliance";
+import { compliance, type ComplianceState, documentsOf, unrejectedCritical } from "@/lib/grants/writer/review/compliance";
 import { buildReviewInput } from "@/lib/grants/writer/review/input";
 import { NO_GAIN_ADVICE, noGainStreak, REVIEW_NO_GAIN_ROUNDS } from "@/lib/grants/writer/review/loop";
 import { NO_RUBRIC, NO_WEIGHTS, practiceScore, SCORE_RULE, scoreLine, scoreSentence, weightsOf } from "@/lib/grants/writer/review/score";
@@ -260,6 +260,7 @@ describe("compliance (spec §13.4)", () => {
     today: TODAY,
     inputId: 1,
     sections: buildSkeleton(input).sections.map((s, i) => ({ id: i + 1, title: s.title, required: s.required, sourceRefKeys: s.sourceRefKeys, limit: s.limit, current: { body: short, inputId: 1 } })),
+    handChecks: buildSkeleton(input).handChecks.map((h) => h.refKey),
     documents,
     closed: false,
   });
@@ -370,9 +371,9 @@ describe("compliance (spec §13.4)", () => {
     expect(f[0]!.advice).toMatch(/Plan page/);
     checkWords(f);
   });
-  // Task 26a (whole-branch review I3): new research can bring a limit the plan never applied (the skeleton is built once), so every word or
-  // page limit no section names is a major hand check, on every review and at the release
-  it("a word or page limit that no section applies is a major finding: limit_unapplied", () => {
+  // Task 26a (whole-branch review I3; ruling T26a-b): new research can bring a limit the plan never applied (the skeleton is built once), so
+  // every word or page limit that no section applies and the plan's hand checks do not hold is critical, on every review and at the release
+  it("a word or page limit that no section applies and no hand check holds is a critical finding: limit_unapplied", () => {
     const docs = [{ kind: "support_letter", textStatus: "read", validUntil: null }];
     const state = clean(nsf, docs); // the plan as built on the research before the funder added two limits
     const amended = clone(nsf);
@@ -383,15 +384,23 @@ describe("compliance (spec §13.4)", () => {
     );
     const f = compliance(amended, state);
     expect(f.map((x) => [x.rule, x.severity, x.kind, x.sectionId, x.evidenceRefKeys])).toEqual([
-      ["limit_unapplied", "major", "limit", null, ["item:-1498"]], ["limit_unapplied", "major", "limit", null, ["item:-1499"]],
+      ["limit_unapplied", "critical", "limit", null, ["item:-1498"]], ["limit_unapplied", "critical", "limit", null, ["item:-1499"]],
     ]);
     expect(f[0]!.text).toBe('This limit of the funder is not applied to any section: "The Project Narrative may not exceed 5 pages."');
-    for (const x of f) expect(x.advice).toBe("Apply it to a section on the Plan page, or check it by hand.");
+    // what the product can do: the Plan page applies a limit in pages, words or characters; one in another unit it cannot apply. Either way
+    // the way past a limit checked otherwise is an owner's or admin's rejection with a note, which the release honours (T17-a)
+    expect(f[0]!.advice).toBe("Apply it to a section on the Plan page. If it was checked another way, an owner or admin can reject this finding with a note saying how.");
+    expect(f[1]!.advice).toBe("The Plan page cannot apply a limit in this unit, so check it by hand. Then an owner or admin can reject this finding with a note saying how it was checked.");
     checkWords(f);
-    // applied to a section, it is no finding; the limits the plan already applies are none either
+    // applied to a section, or held by the plan's hand checks, it is no finding; the limits the plan already applies are none either
     state.sections[2]!.limit = { kind: "pages", value: 5, refKey: "item:-1498" };
     expect(compliance(amended, state).map((x) => x.evidenceRefKeys)).toEqual([["item:-1499"]]);
+    expect(compliance(amended, { ...state, handChecks: ["item:-1499"] })).toEqual([]);
     expect(compliance(nsf, clean(nsf, docs))).toEqual([]);
+    // the release refuses it until an owner or admin rejects it in the round (the same rule and subject)
+    const rejected = f.map((x) => ({ code_rule: x.rule, kind: x.kind, section_id: x.sectionId, sentence_ids: x.sentenceIds, evidence_ref_keys: x.evidenceRefKeys, text: x.text }));
+    expect(unrejectedCritical(f, [])).toHaveLength(2);
+    expect(unrejectedCritical(f, rejected)).toEqual([]);
   });
   it("a count over the section's limit is a critical limit finding; a page limit is measured at export", () => {
     const s = clean(nsf, [{ kind: "support_letter", textStatus: "read", validUntil: null }]);
