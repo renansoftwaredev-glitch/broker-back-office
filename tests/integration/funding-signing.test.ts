@@ -213,15 +213,29 @@ test("a refused sign leaves nothing behind: no request, no document, no permissi
   expect(await application(f.linkId)).toBe("needed");
 });
 
-// ES-2a fix round 1 (as /s/ since item 14, review m8): a name the copy cannot print is refused before the portal's consent is recorded
-test("ES-2a fix 1: a portal sign refused for its name (GLYPH) records no view and no consent", async () => {
+// ES-2a fix round 1 (as /s/ since item 14, review m8): a name the copy cannot print is refused before anything is written, on both branches
+// of link_application_sign (a new request, the reuse of one staff emailed): no request, no portal or code event, no consent, no permission,
+// no signature; then a name that prints signs (the fee agreement alone: the F2-B test below)
+test("ES-2a fix 1: a portal sign refused for its name (GLYPH) records nothing on either branch; a name that prints then signs", async () => {
+  const glyph = async (response: Response) => expect([response.status, ((await response.json()) as { error: string }).error]).toEqual([400, "GLYPH"]);
   const f = await file("Gil");
-  const response = await sign(f, { name: "Gil 😀 Reyes" });
-  expect([response.status, ((await response.json()) as { error: string }).error]).toEqual([400, "GLYPH"]);
-  const kinds = (await Promise.all((await requestsOf(f.deal)).map((r) => eventsOf(r.id)))).flat().map((e) => e.kind);
-  expect(kinds).not.toContain("viewed");
-  expect(kinds).not.toContain("consented");
-  expect(kinds).not.toContain("signed");
+  await glyph(await sign(f, { name: "Gil 😀 Reyes" }));
+  expect([await requestsOf(f.deal), await contracts(f.deal), await granted(f.contact)]).toEqual([[], [], []]);
+  expect(await (await sign(f)).json()).toEqual({ done: "signed" });
+  const [made] = await requestsOf(f.deal);
+  expect(made).toMatchObject({ purpose: "funding_application", status: "signed" });
+  expect((await eventsOf(made!.id)).map((e) => e.kind)).toEqual(expect.arrayContaining(["consented", "signed"]));
+
+  const g = await file("Hal");
+  session.client = owner.client;
+  const sent = await sendApplicationToSign({ opportunity_id: g.deal });
+  if (!sent.ok) throw new Error(sent.error);
+  const before = (await eventsOf(sent.data.request_id)).map((e) => e.kind);
+  await glyph(await sign(g, { name: "Hal כהן" }));
+  expect((await eventsOf(sent.data.request_id)).map((e) => e.kind)).toEqual(before);
+  expect(await granted(g.contact)).toEqual([]);
+  expect(await (await sign(g)).json()).toEqual({ done: "signed" });
+  expect((await requestsOf(g.deal)).map((r) => [r.id, r.status])).toEqual([[sent.data.request_id, "signed"]]); // the emailed one, reused
 });
 
 // ES-2a fix round 1 (item 1, security review I1): the portal asks the emailed code before it signs, with the signer link's rules, by plain
@@ -560,7 +574,7 @@ test("F2-B: one Sign and send signs the application and the fee agreement, the c
   expect(listed).not.toContain(agreement!.original_document_id);
 });
 
-test("F2-B: on a link holding only the agreement, the press signs it alone; INITIALS and CHANGED write nothing", async () => {
+test("F2-B: on a link holding only the agreement, the press signs it alone; INITIALS, CHANGED and GLYPH write nothing", async () => {
   const f = await file("Ann");
   const linkId = ok(
     await admin.from("document_links").insert({ client_id: clientId, contact_id: f.contact, opportunity_id: f.deal, token_hash: newLinkToken().hash, expires_at: new Date(Date.now() + 14 * 86_400_000).toISOString() }).select("id").single(),
@@ -574,7 +588,8 @@ test("F2-B: on a link holding only the agreement, the press signs it alone; INIT
   const shown = shownHash([...CLAUSES], (await portalDisclosure(scopedDb(admin, clientId), business)).lines);
   const cookie = await portalPass(token); // ES-2a fix round 1 (item 1)
   const press = (body: Record<string, unknown>) => portalSign(json(`/d/${token}/sign`, { requestIds: [asked.id], eRecords: true, name: "Ann Reyes", initials: TYPED, shown, ...body }, cookie), ctx(token));
-  for (const [body, status, error] of [[{ initials: [...TYPED.slice(0, 6), ""] }, 400, "INITIALS"], [{ shown: await shownNow(f.deal) }, 409, "CHANGED"]] as const) {
+  // ES-2a fix round 1 (m8 on the portal): a name the copy cannot print, before the agreement's request, consent or signature
+  for (const [body, status, error] of [[{ initials: [...TYPED.slice(0, 6), ""] }, 400, "INITIALS"], [{ shown: await shownNow(f.deal) }, 409, "CHANGED"], [{ name: "Ann 😀 Reyes" }, 400, "GLYPH"]] as const) {
     const refused = await press(body);
     expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([status, error]);
   }
