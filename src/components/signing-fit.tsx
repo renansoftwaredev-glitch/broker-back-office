@@ -54,7 +54,8 @@ export function FitCheck() {
     };
     const typed = (event: Event) => {
       const el = event.target;
-      if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) || !(el.name === "name" || el.name.startsWith("field-"))) return;
+      // the name, an entry, or the signing method (ES-2a fix round 1, item 9: Draw instead and Type instead change what prints)
+      if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) || !(el.name === "name" || el.name === "method" || el.name.startsWith("field-"))) return;
       clearTimeout(timer);
       timer = setTimeout(() => void check(), WAIT_MS);
     };

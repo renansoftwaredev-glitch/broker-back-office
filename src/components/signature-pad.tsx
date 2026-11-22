@@ -56,7 +56,10 @@ export function SignaturePad() {
 
   const method = (value: "typed" | "drawn") => {
     const field = signature.current?.form?.elements.namedItem("method");
-    if (field instanceof HTMLInputElement) field.value = value;
+    if (!(field instanceof HTMLInputElement)) return;
+    field.value = value;
+    // ES-2a fix round 1 (item 9, review m3): a script's change fires no input event, so say it, and the fit check (signing-fit.tsx) runs again
+    field.dispatchEvent(new Event("input", { bubbles: true }));
   };
   const point = (element: HTMLCanvasElement, { clientX, clientY }: { clientX: number; clientY: number }): Point => {
     const box = element.getBoundingClientRect();

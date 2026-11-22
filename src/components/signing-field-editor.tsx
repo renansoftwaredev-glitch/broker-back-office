@@ -9,7 +9,9 @@ import { FormError, SelectField, TextAreaField, TextField } from "@/components/t
 import { Button } from "@/components/ui/button";
 import { saveSigningTemplate } from "@/lib/actions/signing";
 import { PLACEHOLDERS } from "@/lib/automation/placeholders";
-import { CHOICE_KINDS, FIELD_KINDS, FIELD_WORDS, type FieldKind, FILLED_KINDS, MAX_FIELDS, MAX_OPTIONS, PREFILL_KEYS } from "@/lib/signing/fields";
+import {
+  CHOICE_KINDS, FIELD_KINDS, FIELD_WORDS, type FieldKind, FILLED_KINDS, MAX_FIELDS, MAX_OPTIONS, MIN_TEXT_BOX, PREFILL_KEYS, tooSmallToPrint, tooSmallWords,
+} from "@/lib/signing/fields";
 import type { WrittenBlock } from "@/lib/signing/document";
 import { photosToPdf } from "@/lib/signing/photos";
 import { MAX_SIGNERS, placeToSign, type Roles } from "@/lib/signing/signers";
@@ -288,6 +290,14 @@ export function SigningFieldEditor({
     const who = missing.map((s) => signerWords(s.key));
     setToBoxes(missing.length > 0 && !!blocks);
     if (missing.length > 0) return stop(blocks ? placeToSign(who) : `Add a signature field for ${who.join(" and ")}.`);
+    // ES-2a fix round 1 (item 6, review R2): a box that prints text holds one line at 6 pt (the save checks again); the box is chosen
+    const small = blocks ? undefined : boxes.find((b) => pages[b.page - 1] && tooSmallToPrint(b.kind, b.h * pages[b.page - 1]!.height));
+    if (small) {
+      setSelected(small.key);
+      focusBox(small.key);
+      const share = Math.ceil((MIN_TEXT_BOX / pages[small.page - 1]!.height) * 1000) / 10;
+      return stop(`${tooSmallWords(small)} On this page that is ${share} % of its height or more.`);
+    }
     setStatus(written ? "Making the PDF and saving…" : "Saving…");
     const result = await saveSigningTemplate({
       client_id: clientId,
