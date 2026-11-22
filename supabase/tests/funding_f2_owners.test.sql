@@ -213,23 +213,33 @@ select throws_ok($$insert into document_requests (client_id, link_id, kind, posi
 select ok(exists (select 1 from document_requests where link_id = (select link from dana_link) and authorization_kind = 'fee_terms'),
   'the applicant''s own link still asks the fee agreement');
 
+-- ES-2a fix round 1 (item 1): the portal signs only for a browser that passed the emailed code on that link token; this marks the token's
+-- link passed for the browser 'browser' and gives that browser's session hash
+create function pg_temp.passed(p_client bigint, p_token bytea) returns bytea language sql security definer as $$
+  insert into private.link_identities (link_id, client_id, link_hash, session_hash, session_expires_at, passed_at)
+  select l.id, l.client_id, p_token, sha256('browser'::bytea), now() + interval '1 hour', now() from private.document_link_by_token(p_client, p_token) l where l.id is not null
+  on conflict (link_id) do update set link_hash = excluded.link_hash, session_hash = excluded.session_hash, session_expires_at = excluded.session_expires_at,
+    passed_at = excluded.passed_at;
+  select sha256('browser'::bytea)
+$$;
+grant execute on function pg_temp.passed(bigint, bytea) to authenticated, service_role;
 -- ---------------------------------------------------------------- Luis signs his own copy (link_application_sign as owner 2)
 
 create temp table doc as select id from public.link_application_document_begin((select k from fx), pg_temp.h('owner-luis'), 1000, '\x01', 'v1');
 select is((select row(d.contact_id = (select luis from fx), d.opportunity_id = (select biz from fx), d.status)::text from vault_documents d where d.id = (select id from doc)),
   '(t,t,pending)', 'his copy is begun on the deal, as his');
-select is(public.link_application_sign((select k from fx), pg_temp.h('owner-luis'), null, pg_temp.h('copy v1'), 2, pg_temp.h('answers v1')), '{"request_id": null}'::jsonb,
+select is(public.link_application_sign((select k from fx), pg_temp.h('owner-luis'), null, pg_temp.h('copy v1'), 2, pg_temp.h('answers v1'), pg_temp.passed((select k from fx), pg_temp.h('owner-luis'))), '{"request_id": null}'::jsonb,
   'hash first: nothing to reuse yet');
-create temp table s1 as select public.link_application_sign((select k from fx), pg_temp.h('owner-luis'), (select id from doc), pg_temp.h('copy v1'), 2, pg_temp.h('answers v1')) as out;
+create temp table s1 as select public.link_application_sign((select k from fx), pg_temp.h('owner-luis'), (select id from doc), pg_temp.h('copy v1'), 2, pg_temp.h('answers v1'), pg_temp.passed((select k from fx), pg_temp.h('owner-luis'))) as out;
 select is((select row(r.contact_id = (select luis from fx), r.purpose, r.answers_sha256 = pg_temp.h('answers v1'))::text from signing_requests r where r.id = ((select out from s1) ->> 'request_id')::bigint),
   '(t,funding_application,t)', 'the request is his: the same application, with the answers'' digest (C575)');
 select is((select string_agg((x.contact_id = (select luis from fx))::text || ':' || x.email, ',') from signing_signers x where x.request_id = ((select out from s1) ->> 'request_id')::bigint),
   'true:luis@example.test', 'he is its one signer');
-select is((public.link_application_sign((select k from fx), pg_temp.h('owner-luis'), null, pg_temp.h('copy v1'), 2, pg_temp.h('answers v1')) ->> 'reused')::boolean, true,
+select is((public.link_application_sign((select k from fx), pg_temp.h('owner-luis'), null, pg_temp.h('copy v1'), 2, pg_temp.h('answers v1'), pg_temp.passed((select k from fx), pg_temp.h('owner-luis'))) ->> 'reused')::boolean, true,
   'the same copy is reused');
 select throws_ok($$select id from public.link_application_document_begin((select k from fx), pg_temp.h('owner-ana'), 1000, '\x01', 'v1')$$, '22023', 'no open file',
   'under 20%: Ana''s link signs nothing');
-select throws_ok($$select public.link_application_sign((select k from fx), pg_temp.h('owner-luis'), null, pg_temp.h('copy v1'), 2, '\x01')$$, '22023', 'not a digest',
+select throws_ok($$select public.link_application_sign((select k from fx), pg_temp.h('owner-luis'), null, pg_temp.h('copy v1'), 2, '\x01', pg_temp.passed((select k from fx), pg_temp.h('owner-luis')))$$, '22023', 'not a digest',
   'a digest is 32 bytes');
 
 -- the portal's view: an owner link has its own stops only (no file view, the applicant's), and once he signs, his own copy

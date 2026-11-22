@@ -419,6 +419,19 @@ test.describe.serial("the online application", () => {
     await shot(later, "step-3-200-percent");
     await later.context().close();
 
+    // ES-2a fix round 1 (item 1): before signing, the code emailed to the applicant, by plain form posts; the page comes back on step 5
+    const confirm = page.getByRole("region", { name: "Confirm it is you" });
+    await confirm.getByRole("button", { name: "Email me a code" }).click();
+    await expect(confirm.getByRole("status")).toHaveText("We emailed you a code. It works for 10 minutes.", { timeout: PAGE_LOAD_MS });
+    const codeEmail = account.emails.findLast((e) => e.to.includes(APPLICANT) && e.subject.startsWith("Your code to sign with"))!;
+    await confirm.getByLabel(/^The 6-digit code we emailed to /).fill(/\b(\d{6})\b/.exec(codeEmail.text)![1]!);
+    await confirm.getByRole("button", { name: "Confirm the code" }).click();
+    await expect(page.getByText(/^Done: you typed the code we emailed to /)).toBeVisible({ timeout: PAGE_LOAD_MS });
+    await expect(page.getByRole("heading", { level: 2, name: "Application for business funding" })).toBeVisible();
+    expect(await fits(page)).toBe(true);
+    await phoneButtons(page);
+    await axe(page);
+
     // sign and send: the e-records box first, then the typed name; the page becomes the file
     // F2-B (§5.2 (c)): the fee agreement is signed with it: the client's own initials next to each of its 7 points, by keyboard only
     await expect(sign.getByRole("heading", { level: 3, name: LINK_COPY.agreementTitle })).toBeVisible();

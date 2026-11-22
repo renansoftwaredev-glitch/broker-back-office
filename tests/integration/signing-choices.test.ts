@@ -13,10 +13,12 @@ process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // FC7: this ru
 
 const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
-const mail = vi.hoisted(() => ({ sent: [] as { to: string; subject: string; body: string }[], n: 0 }));
+// `refuse`: addresses the provider refuses (ES-2a fix round 1, item 7: a copy email that failed)
+const mail = vi.hoisted(() => ({ sent: [] as { to: string; subject: string; body: string }[], n: 0, refuse: new Set<string>() }));
 vi.mock("@/lib/connectors/email", () => ({
   emailSenderFor: () => ({
     send: async (m: { to: string; subject: string; body: string }) => {
+      if (mail.refuse.has(m.to)) throw Object.assign(new Error("refused"), { code: "SEND_REFUSED", status: 422 });
       mail.sent.push(m);
       mail.n += 1;
       return { providerId: `fake-${mail.n}` };
@@ -24,10 +26,11 @@ vi.mock("@/lib/connectors/email", () => ({
   }),
 }));
 
+import { POST as codeRoute } from "@/app/(public)/s/[token]/code/route";
 import { POST as consentRoute } from "@/app/(public)/s/[token]/consent/route";
 import { GET as documentRoute } from "@/app/(public)/s/[token]/document/route";
 import { POST as signRoute } from "@/app/(public)/s/[token]/sign/route";
-import { changeSigningDeadline, saveSigningTemplate, sendFromTemplate } from "@/lib/actions/signing";
+import { changeSigningDeadline, saveSigningTemplate, sendCopiesAgain, sendFromTemplate, sendSigningAgain } from "@/lib/actions/signing";
 import { beginVaultUpload, finishVaultUpload } from "@/lib/actions/vault";
 import { readSealed } from "@/lib/signing/store";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -216,4 +219,96 @@ test("a later deadline brings an expired request back, on the link the signer al
   expect((await consent(token)).status).toBe(200);
   const audit = ok(await admin.from("audit_log").select("action").eq("object_id", String(requestId)).eq("action", "signing.deadline_changed"), "read the audit log");
   expect(audit).toHaveLength(1);
+});
+
+// ---------------------------------------------------------------- ES-2a fix round 1 (EN995)
+
+const copyRows = async (requestId: number) => ok(await admin.from("signing_copies").select("email, sent_at").eq("request_id", requestId).order("position"), "read the copies");
+const copyEvents = async (requestId: number) =>
+  ok(await admin.from("signing_events").select("kind, detail").eq("request_id", requestId).like("kind", "copy_%").order("id"), "read the copy events")
+    .filter((e) => e.kind !== "copy_added")
+    .map((e) => [e.kind, (e.detail as { code?: string }).code ?? null]);
+
+test("ES-2a fix 1 (item 7): a copy email that failed is on the history and goes again with Send the copy again", async () => {
+  const saved = await saveTemplate("Retry", [field("signature", 0.8)]);
+  if (!saved.ok) throw new Error(saved.error);
+  mail.sent.length = 0;
+  mail.refuse.add("cc-fail@example.com");
+  const { request_id: requestId } = await send(saved.data.template_id, [{ email: "cc-fail@example.com" }, { email: "cc-ok@example.com" }]);
+  expect((await sign(tokenFor("robin@example.com"), {})).status).toBe(200);
+  expect((await copyRows(requestId)).map((c) => [c.email, !!c.sent_at])).toEqual([["cc-fail@example.com", false], ["cc-ok@example.com", true]]);
+  const [failed, went] = await copyEvents(requestId);
+  expect([failed![0], went]).toEqual(["copy_not_sent", ["copy_sent", null]]);
+  mail.refuse.clear();
+  session.client = staff.client;
+  expect(await sendCopiesAgain({ client_id: clientId, request_id: requestId })).toEqual({ ok: true, data: { sent: 1, left: 0 } });
+  expect((await copyRows(requestId)).every((c) => c.sent_at)).toBe(true);
+  expect(mail.sent.filter((m) => m.to === "cc-fail@example.com").map((m) => m.subject)).toEqual([expect.stringMatching(/^Signed copy: /)]);
+  expect(mail.sent.filter((m) => m.to === "cc-ok@example.com")).toHaveLength(1); // the one that went is not sent twice
+  expect(await sendCopiesAgain({ client_id: clientId, request_id: requestId })).toEqual({ ok: true, data: { sent: 0, left: 0 } });
+});
+
+test("ES-2a fix 1 (item 7): with no email sender connected the copy is recorded as not sent (NO_EMAIL_SENDER), and goes once one is", async () => {
+  const saved = await saveTemplate("No sender", [field("signature", 0.8)]);
+  if (!saved.ok) throw new Error(saved.error);
+  mail.sent.length = 0;
+  const { request_id: requestId } = await send(saved.data.template_id, [{ email: "cc-later@example.com" }]);
+  const token = tokenFor("robin@example.com");
+  ok(await admin.from("connections").update({ status: "invalid" }).eq("client_id", clientId).eq("provider", "google").select("id"), "disconnect Gmail");
+  try {
+    expect((await sign(token, {})).status).toBe(200);
+    expect(await copyEvents(requestId)).toEqual([["copy_not_sent", "NO_EMAIL_SENDER"]]);
+    session.client = staff.client;
+    expect(await sendCopiesAgain({ client_id: clientId, request_id: requestId })).toMatchObject({ ok: false, error: "Connect an email account first" });
+  } finally {
+    ok(await admin.from("connections").update({ status: "connected" }).eq("client_id", clientId).eq("provider", "google").select("id"), "connect Gmail again");
+  }
+  expect(await sendCopiesAgain({ client_id: clientId, request_id: requestId })).toEqual({ ok: true, data: { sent: 1, left: 0 } });
+  expect(mail.sent.filter((m) => m.to === "cc-later@example.com")).toHaveLength(1);
+});
+
+test("ES-2a fix 1 (item 8): Send again keeps the deadline the sender chose, and gives an expired link the request's own days", async () => {
+  session.client = owner.client;
+  const saved = await saveSigningTemplate({
+    client_id: clientId, template_id: null, name: "Twelve days", title: "Twelve days order", document_id: contract, roles: ROLES as never, expires_in_days: 12, remind_every_days: 3,
+    fields: [field("signature", 0.8)] as never, not_excluded: true,
+  });
+  if (!saved.ok) throw new Error(saved.error);
+  const { request_id: requestId } = await send(saved.data.template_id);
+  const { timezone } = ok(await admin.from("clients").select("timezone").eq("id", clientId).single(), "read the client's zone");
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: timezone }).format(new Date());
+  session.client = staff.client;
+  const changed = await changeSigningDeadline({ client_id: clientId, request_id: requestId, until: new Date(Date.parse(today) + 45 * 86_400_000).toISOString().slice(0, 10) });
+  if (!changed.ok) throw new Error(changed.error);
+  const deadline = async () => Date.parse(ok(await admin.from("signing_signers").select("expires_at").eq("request_id", requestId).single(), "read the signer").expires_at!);
+  expect(await sendSigningAgain({ client_id: clientId, request_id: requestId })).toMatchObject({ ok: true });
+  expect(await deadline()).toBe(Date.parse(changed.data.expires_at)); // the 45-day deadline survives, never 30 days
+  // an expired link: the request's own 12 days from now
+  superuserExec(`update public.signing_signers set expires_at = now() - interval '1 minute' where request_id = ${requestId}`);
+  superuserExec("select private.signing_expire()");
+  const before = Date.now();
+  expect(await sendSigningAgain({ client_id: clientId, request_id: requestId })).toMatchObject({ ok: true });
+  const after = await deadline();
+  expect(after).toBeGreaterThanOrEqual(before + 12 * 86_400_000);
+  expect(after).toBeLessThan(before + 12 * 86_400_000 + 10 * 60_000);
+});
+
+test("ES-2a fix 1 (item 17): a template send offers each signer the access code too", async () => {
+  const saved = await saveTemplate("Coded", [field("signature", 0.8)]);
+  if (!saved.ok) throw new Error(saved.error);
+  session.client = staff.client;
+  for (const identity of [[{ position: 2, check: "email_code" as const }], [{ position: 1, check: "none" as const }, { position: 1, check: "email_code" as const }]]) {
+    const refused = await sendFromTemplate({ client_id: clientId, template_id: saved.data.template_id, contact_id: contactId, opportunity_id: null, identity });
+    expect(refused).toMatchObject({ ok: false, error: "Choose one identity check for each signer of the template." });
+  }
+  const bad = await sendFromTemplate({ client_id: clientId, template_id: saved.data.template_id, contact_id: contactId, opportunity_id: null, identity: [{ position: 1, check: "access_code", code: "12" }] });
+  expect(bad).toMatchObject({ ok: false, fieldErrors: { identity: "Use 4 to 20 letters or numbers for each access code." } });
+  mail.sent.length = 0;
+  const sent = await sendFromTemplate({ client_id: clientId, template_id: saved.data.template_id, contact_id: contactId, opportunity_id: null, identity: [{ position: 1, check: "access_code", code: "Gold-4410" }] });
+  if (!sent.ok) throw new Error(sent.error);
+  expect(mail.sent.some((m) => /gold-?4410/i.test(m.body))).toBe(false); // the sender gives it themselves
+  const token = tokenFor("robin@example.com");
+  expect((await consent(token)).status).toBe(403); // IDENTITY until the code passes
+  const passed = await codeRoute(form(`/s/${token}/code`, { action: "check", code: "gold 4410" }), ctx(token));
+  expect([passed.status, await passed.json()]).toEqual([200, { done: "identity" }]);
 });

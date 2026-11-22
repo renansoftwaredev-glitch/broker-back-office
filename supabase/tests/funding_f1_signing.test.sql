@@ -71,8 +71,19 @@ end $$;
 create function pg_temp.begin(p_file text, p_client bigint default null) returns bigint language sql as $$
   select id from public.link_application_document_begin(coalesce(p_client, (select f from fx)), pg_temp.h('own-' || p_file), 1000, '\x01', 'v1')
 $$;
+-- ES-2a fix round 1 (item 1): the portal signs only for a browser that passed the emailed code on that link token; this marks the token's
+-- link passed for the browser 'browser' and gives that browser's session hash
+create function pg_temp.passed(p_client bigint, p_token bytea) returns bytea language sql security definer as $$
+  insert into private.link_identities (link_id, client_id, link_hash, session_hash, session_expires_at, passed_at)
+  select l.id, l.client_id, p_token, sha256('browser'::bytea), now() + interval '1 hour', now() from private.document_link_by_token(p_client, p_token) l where l.id is not null
+  on conflict (link_id) do update set link_hash = excluded.link_hash, session_hash = excluded.session_hash, session_expires_at = excluded.session_expires_at,
+    passed_at = excluded.passed_at;
+  select sha256('browser'::bytea)
+$$;
+grant execute on function pg_temp.passed(bigint, bytea) to authenticated, service_role;
 create function pg_temp.sign(p_file text, p_doc bigint, p_answers text, p_client bigint default null) returns jsonb language sql as $$
-  select public.link_application_sign(coalesce(p_client, (select f from fx)), pg_temp.h('own-' || p_file), p_doc, sha256(convert_to(p_answers, 'UTF8')), 2)
+  select public.link_application_sign(coalesce(p_client, (select f from fx)), pg_temp.h('own-' || p_file), p_doc, sha256(convert_to(p_answers, 'UTF8')), 2, null,
+                                    pg_temp.passed(coalesce(p_client, (select f from fx)), pg_temp.h('own-' || p_file)))
 $$;
 -- the staff's own fresh upload of the composed PDF, as vault_document_begin and _complete leave it
 create function pg_temp.upload() returns bigint language sql security definer as $$
@@ -88,7 +99,7 @@ select throws_ok($$insert into signing_requests (client_id, title, source, origi
                    select f, 'X', 'text', pg_temp.upload(), sha256('x'::bytea), 1, 'contract' from fx$$,
   '23514', null, 'purpose is null or funding_application');
 select is((select string_agg(f || ':' || r || ':' || has_function_privilege(r, f, 'execute'), ',' order by f, r)
-           from unnest(array['public.link_application_sign(bigint, bytea, bigint, bytea, integer, bytea)',
+           from unnest(array['public.link_application_sign(bigint, bytea, bigint, bytea, integer, bytea, bytea)',
                              'public.link_application_document_begin(bigint, bytea, integer, bytea, text)']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r
            where has_function_privilege(r, f, 'execute') <> (r = 'service_role')),
@@ -151,7 +162,7 @@ select is((select s.contact_id || ':' || s.email || ':' || s.position from signi
 select is((select out ->> 'email' from s1), 'dee@example.test', 'the route is told the address signing_issue_token checks');
 select is((select status from vault_documents where id = (select doc from d1)), 'stored', 'the document is stored with the request');
 select is((select string_agg(e.kind || ':' || coalesce(e.email, '-'), ',' order by e.id) from signing_events e where e.signer_id = (select (out ->> 'signer_id')::bigint from s1)),
-  'portal:-', 'the first event is the portal''s, naming no email (m8)');
+  'portal:-,identity_passed:dee@example.test', 'the first event is the portal''s, naming no email (m8); then the code the browser passed (ES-2a fix 1)');
 select is((select count(*)::int from messages) + (select count(*)::int from client_messages), 0, 'no invite email is queued');
 select is((select count(*)::int from audit_log where action = 'signing.sent' and object_id = (select out ->> 'request_id' from s1)), 1, 'one audit row');
 
@@ -207,7 +218,7 @@ select lives_ok($$select public.signing_complete((select f from fx), (select (ou
   'and the signature through the server''s signer token');
 reset role;
 select is((select string_agg(e.kind || coalesce(':' || (e.detail ->> 'disclosure_version'), ''), ',' order by e.id) from signing_events e where e.signer_id = (select (out ->> 'signer_id')::bigint from s1)),
-  'portal,viewed,consented:2,signed', 'the events: the portal, viewed, consent with the disclosure version, signed');
+  'portal,identity_passed,viewed,consented:2,signed', 'the events: the portal, viewed, consent with the disclosure version, signed');
 select is((select status from signing_requests where id = (select (out ->> 'request_id')::bigint from s1)), 'signed', 'the request is signed');
 select is((select string_agg(status, ',') from document_requests where link_id = (select dee_link from fx) and kind = 'application'), 'done',
   'the link''s application request ends done');

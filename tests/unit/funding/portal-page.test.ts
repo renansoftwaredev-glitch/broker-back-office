@@ -37,6 +37,17 @@ const reads = vi.hoisted(() => ({
   offerTerms: [] as unknown[],
   owner: null as { open: boolean; signs: boolean; applicant: string | null; business: string | null } | null,
 }));
+// ES-2a fix round 1 (item 1): every sign stop shows the emailed code step first, with this browser's pass (its cookie); the page reads it only
+const cookie = vi.hoisted(() => ({ value: undefined as string | undefined }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => (cookie.value ? { value: cookie.value } : undefined) }) }));
+const identity = vi.hoisted(() => ({ calls: [] as unknown[][] }));
+vi.mock("@/lib/signing/identity", async (actual) => ({
+  ...(await actual<typeof import("@/lib/signing/identity")>()),
+  linkIdentityState: async (...args: unknown[]) => {
+    identity.calls.push(args);
+    return { passed: false, locked: false, codeLive: false, salt: null, triesLeft: 5, email: "dana@example.com" };
+  },
+}));
 vi.mock("@/lib/supabase/admin", () => {
   const chain = { select: () => chain, eq: () => chain, maybeSingle: async () => ({ data: { booking_slug: "example-plumbing" }, error: null }) };
   return { createAdminSupabase: () => ({ from: () => chain }) };
@@ -98,6 +109,7 @@ import { OwnerDone, OwnerSteps } from "@/components/funding/apply/owner-steps";
 import { heldGroups } from "@/components/funding/apply/steps";
 import { DocumentItem, LinkPage } from "@/components/funding/link-page";
 import { WhatYouSigned } from "@/components/funding/portal-file";
+import { PortalCodeStep } from "@/components/funding/portal-code-step";
 import { CERTIFICATION } from "@/lib/funding/application-pdf";
 import { portalDisclosureText } from "@/lib/signing/disclosure";
 
@@ -106,7 +118,8 @@ function find(node: ReactNode, type: unknown): ReactElement<Record<string, unkno
   if (!isValidElement<Record<string, unknown>>(node)) return undefined;
   return node.type === type ? node : find(node.props.children as ReactNode, type);
 }
-const render = async () => (await DocumentLinkPage({ params: Promise.resolve({ token: "t".repeat(43) }) } as never)) as ReactNode;
+const render = async (query: Record<string, string> = {}) =>
+  (await DocumentLinkPage({ params: Promise.resolve({ token: "t".repeat(43) }), searchParams: Promise.resolve(query) } as never)) as ReactNode;
 const linkPage = async () => find(await render(), LinkPage)?.props;
 const empty = async () => (await linkPage())?.empty;
 const NEEDED = { requestId: 1, title: "Bank statements", status: "needed", reason: null, plainText: false };
@@ -359,6 +372,7 @@ test("F2-C2: an owner's link gets the owner's steps with the owner's own copy, n
   expect(steps).toMatchObject({ business: "Example Plumbing", details: { asked: true, done: false }, document: OWNER_DOCUMENT, certification: CERTIFICATION });
   expect((steps?.boxes as { requestId: number }[]).map((b) => b.requestId)).toEqual([4, 5]);
   expect(steps?.shown).toBe(`hash of ${JSON.stringify([OWNER_DOCUMENT, steps?.disclosure])}`);
+  expect(find(steps?.identity as ReactNode, PortalCodeStep)?.props).toMatchObject({ action: `/d/${"t".repeat(43)}/code` }); // ES-2a fix 1
   // EN908 (M5): the page leads with who listed them, on which business's application
   expect(steps?.intro).toBe("Dana Whitfield listed you as an owner on Brightline Plumbing LLC's application. Add your details and a photo of your ID, then read it and sign.");
   // EN913: a deal with no company of its own names its contact's (the application's legal name), as the application does
@@ -407,4 +421,26 @@ test("EN908 I2: an owner who signed sees the day and what they signed; a closed 
     expect(done?.line).toBe(line);
     expect(find(done?.children as ReactNode, WhatYouSigned)).toBeUndefined(); // nothing to tick, nothing listed
   }
+});
+
+// ES-2a fix round 1 (item 1, security review I1): step 5 shows the emailed code step before Sign and send: this browser's cookie is handed to
+// the state read (which writes nothing), the code route's outcome is said in plain words, and no code is sent by the page itself
+test("ES-2a fix 1: step 5 carries the code step, with this browser's cookie and the code route's outcome", async () => {
+  reads.pack = "funding";
+  reads.file = FILE;
+  reads.application = true;
+  reads.authorizations = [BOX(4, "data_sharing")];
+  identity.calls = [];
+  cookie.value = "c".repeat(43);
+  const steps = find(await render({ code_error: "CODE_WRONG" }), ApplicationSteps)?.props;
+  const step = find(steps?.identity as ReactNode, PortalCodeStep)?.props;
+  expect(step).toMatchObject({ action: `/d/${"t".repeat(43)}/code`, notice: { error: "That code is not right. Check it and try again.", sent: false } });
+  expect(identity.calls.map((c) => c.slice(1))).toEqual([["t".repeat(43), "c".repeat(43)]]);
+  // a cookie that is not a token's shape is never looked up; an unknown outcome says nothing
+  cookie.value = "not a token";
+  identity.calls = [];
+  const plain = find(find(await render({ code_error: "ANYTHING", code: "sent" }), ApplicationSteps)?.props.identity as ReactNode, PortalCodeStep)?.props;
+  expect(plain?.notice).toEqual({ error: null, sent: true });
+  expect(identity.calls.map((c) => c[2])).toEqual([null]);
+  cookie.value = undefined;
 });

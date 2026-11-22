@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { type Browser, expect, type Locator, type Page, test } from "@playwright/test";
 import { claimProblems } from "../../src/lib/funding/claims";
 import { LINK_COPY } from "../../src/lib/funding/templates";
-import { axe, type Credentials, deleteE2eAuthorizations, hydrated, localQuery, PAGE_LOAD_MS, PDF } from "./helpers";
+import { axe, type Credentials, deleteE2eAuthorizations, hydrated, localQuery, PAGE_LOAD_MS, passPortalCode, PDF } from "./helpers";
 import {
   createPackClient, dealStage, deleteClientsNamed, deleteUserByEmail, expireDocumentLink, LINK_TEXTS, publishAuthorizationTexts, seedDocumentLink, seedFeeConsent, seedOwnerLink,
   signedUp, SUBMISSION_TEXTS,
@@ -500,7 +500,9 @@ test.describe.serial("the client's funding file", () => {
       await page.context().close();
     }
     const page = await open(browser, link.token, 390);
+    await passPortalCode(page, link.token); // ES-2a fix round 1 (item 1): the emailed code first (no email sender in this spec)
     const stop = page.getByRole("region", { name: LINK_COPY.agreementStep, exact: true });
+    await expect(stop.getByText(/^Done: you typed the code we emailed to /)).toBeVisible();
     // nothing typed: the first point is the one marked and focused
     await stop.getByRole("button", { name: LINK_COPY.agreementSign }).click();
     await expect(stop.locator("#sign-status")).toHaveText(LINK_COPY.signInitials);

@@ -50,10 +50,20 @@ grant select on fx to service_role;
 
 create function pg_temp.h(p text) returns bytea language sql immutable as $$ select sha256(convert_to(p, 'UTF8')) $$;
 -- an application request made through the portal's own steps (the document begun, then the request), as the sign route makes it
+-- ES-2a fix round 1 (item 1): the portal signs only for a browser that passed the emailed code on that link token; this marks the token's
+-- link passed for the browser 'browser' and gives that browser's session hash
+create function pg_temp.passed(p_client bigint, p_token bytea) returns bytea language sql security definer as $$
+  insert into private.link_identities (link_id, client_id, link_hash, session_hash, session_expires_at, passed_at)
+  select l.id, l.client_id, p_token, sha256('browser'::bytea), now() + interval '1 hour', now() from private.document_link_by_token(p_client, p_token) l where l.id is not null
+  on conflict (link_id) do update set link_hash = excluded.link_hash, session_hash = excluded.session_hash, session_expires_at = excluded.session_expires_at,
+    passed_at = excluded.passed_at;
+  select sha256('browser'::bytea)
+$$;
+grant execute on function pg_temp.passed(bigint, bytea) to authenticated, service_role;
 create function pg_temp.request(p_file text, p_answers text) returns bigint language sql as $$
   select (public.link_application_sign((select f from fx), pg_temp.h('own-' || p_file),
             (select id from public.link_application_document_begin((select f from fx), pg_temp.h('own-' || p_file), 1000, '\x01', 'v1')),
-            sha256(convert_to(p_answers, 'UTF8')), 2) ->> 'request_id')::bigint
+            sha256(convert_to(p_answers, 'UTF8')), 2, null, pg_temp.passed((select f from fx), pg_temp.h('own-' || p_file))) ->> 'request_id')::bigint
 $$;
 create function pg_temp.keep(p_file text, p_request bigint, p_lines text[], p_client bigint default null) returns void language sql as $$
   select public.link_application_text(coalesce(p_client, (select f from fx)), pg_temp.h('own-' || p_file), p_request, p_lines)

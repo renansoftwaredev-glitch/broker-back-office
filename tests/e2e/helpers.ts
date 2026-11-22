@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto";
 // Shared by the e2e specs: the e2e owner's credentials (written by global setup), the real login and MFA steps, and the admin scripts.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -116,6 +117,27 @@ export function localQuery<T>(sql: string): T[] {
     stdio: "pipe",
   });
   return JSON.parse(out) as T[];
+}
+
+// ES-2a fix round 1 (item 1): the portal signs only for a browser that passed the code emailed to the link's contact. For a spec with no
+// email sender, this marks the link token passed for a new browser session (as link_identity_try leaves it) and gives the page's browser
+// that session's cookie on the link's path, then loads the page again.
+export async function passPortalCode(page: Page, token: string) {
+  const session = randomBytes(32).toString("base64url");
+  const hex = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
+  localQuery(
+    `with l as (select coalesce((select x.id from public.document_links x where x.token_hash = decode('${hex(token)}', 'hex')),
+                                (select t.link_id from private.document_link_tokens t where t.token_hash = decode('${hex(token)}', 'hex'))) as id)
+     insert into private.link_identities (link_id, client_id, link_hash, session_hash, session_expires_at, passed_at)
+     select d.id, d.client_id, decode('${hex(token)}', 'hex'), decode('${hex(session)}', 'hex'), now() + interval '1 hour', now()
+     from public.document_links d join l on l.id = d.id
+     on conflict (link_id) do update set link_hash = excluded.link_hash, session_hash = excluded.session_hash, session_expires_at = excluded.session_expires_at,
+       passed_at = excluded.passed_at
+     returning link_id`,
+  );
+  await page.context().addCookies([{ name: "signer_check", value: session, url: new URL(`/d/${token}`, page.url()).href }]);
+  await page.reload();
+  await hydrated(page);
 }
 
 // FR26: an authorization is kept 5 years, so a client or agency holding one cannot be deleted (CR032), and no API role may delete one.

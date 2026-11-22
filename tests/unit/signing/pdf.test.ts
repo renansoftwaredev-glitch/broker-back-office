@@ -473,3 +473,18 @@ test("Task ES-2a (item 8): the certificate says which identity check each signer
   expect(await lines({ events: [portal] })).toContain("Identity check: not asked, signed in the applicant's own portal");
   expect(await lines({ events: [{ ...portal, kind: "identity_passed" }] })).toContain("Identity check passed");
 });
+
+test("ES-2a fix round 1 (item 1): a portal signature says the emailed code it passed, and that it was signed in the portal", async () => {
+  const at = new Date("2026-11-22T15:04:05.000Z");
+  const lines = async (one: Partial<Signer>) => certificateLines({ ...(await input({}, one)), pages: 1 }).join("\n");
+  const sent: CertificateEvent = { kind: "sent", at: at.toISOString(), ip: null, userAgent: null, email: "ann@example.com" };
+  const portal: CertificateEvent = { ...sent, kind: "portal", email: null };
+  // a new portal request (its first event the portal's) and one staff emailed first (sent, then portal): both say what really happened
+  for (const events of [[portal], [sent, portal]]) {
+    const text = await lines({ email: "ann@example.com", events, identity: { check: "email_code", at, portal: true } });
+    expect(text).toContain("Identity check: a code emailed to ann@example.com, passed 2026-11-22 15:04:05 UTC, signed in the applicant's own portal");
+    expect(text).toContain("Signed through the applicant's own portal");
+  }
+  // a request staff emailed and the portal signed before the code was asked there: never "the emailed link alone"
+  expect(await lines({ events: [sent, portal], identity: null })).toContain("Identity check: not asked, signed in the applicant's own portal");
+});

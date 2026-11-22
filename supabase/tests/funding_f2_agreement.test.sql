@@ -246,9 +246,9 @@ reset role;
 
 select is((select pg_get_constraintdef(c.oid) from pg_constraint c where c.conname = 'signing_requests_purpose_check'),
   'CHECK (((purpose IS NULL) OR (purpose = ANY (ARRAY[''funding_application''::text, ''fee_agreement''::text]))))', 'a signing request''s purpose may be fee_agreement, and nothing else new');
-select ok(not has_function_privilege('authenticated', 'public.link_fee_agreement_sign(bigint, bytea, bigint, bytea, integer)', 'execute')
-          and not has_function_privilege('anon', 'public.link_fee_agreement_sign(bigint, bytea, bigint, bytea, integer)', 'execute')
-          and has_function_privilege('service_role', 'public.link_fee_agreement_sign(bigint, bytea, bigint, bytea, integer)', 'execute'),
+select ok(not has_function_privilege('authenticated', 'public.link_fee_agreement_sign(bigint, bytea, bigint, bytea, integer, bytea)', 'execute')
+          and not has_function_privilege('anon', 'public.link_fee_agreement_sign(bigint, bytea, bigint, bytea, integer, bytea)', 'execute')
+          and has_function_privilege('service_role', 'public.link_fee_agreement_sign(bigint, bytea, bigint, bytea, integer, bytea)', 'execute'),
   'link_fee_agreement_sign is the service role''s only');
 select ok(not has_function_privilege('authenticated', 'public.link_fee_agreement_begin(bigint, bytea, integer, bytea, text)', 'execute')
           and has_function_privilege('service_role', 'public.link_fee_agreement_begin(bigint, bytea, integer, bytea, text)', 'execute'),
@@ -257,18 +257,28 @@ select ok(has_function_privilege('authenticated', 'public.fee_agreement_ask(bigi
   'fee_agreement_ask is any member''s, never anon''s');
 select ok(not has_function_privilege('authenticated', 'private.fee_agreement_text_id(bigint)', 'execute'), 'fee_agreement_text_id is no API role''s');
 
+-- ES-2a fix round 1 (item 1): the portal signs only for a browser that passed the emailed code on that link token; this marks the token's
+-- link passed for the browser 'browser' and gives that browser's session hash
+create function pg_temp.passed(p_client bigint, p_token bytea) returns bytea language sql security definer as $$
+  insert into private.link_identities (link_id, client_id, link_hash, session_hash, session_expires_at, passed_at)
+  select l.id, l.client_id, p_token, sha256('browser'::bytea), now() + interval '1 hour', now() from private.document_link_by_token(p_client, p_token) l where l.id is not null
+  on conflict (link_id) do update set link_hash = excluded.link_hash, session_hash = excluded.session_hash, session_expires_at = excluded.session_expires_at,
+    passed_at = excluded.passed_at;
+  select sha256('browser'::bytea)
+$$;
+grant execute on function pg_temp.passed(bigint, bytea) to authenticated, service_role;
 -- the portal's agreement-only path: Pia's link (P) asks only the agreement, and she has signed none, so link_fee_agreement_sign, hash first,
 -- answers that no request is reused yet; each link gets a token the portal holds
 select private.link_token_insert((select p from fx), (select l.id from document_links l join document_requests r on r.link_id = l.id
                                                       where l.client_id = (select p from fx) and r.authorization_kind = 'fee_terms' limit 1), sha256('pia-token'), 'staff');
 select private.link_token_insert((select k from fx), (select link from asked), sha256('asked-token'), 'staff');
 select private.link_token_insert((select k from fx), (select link from made where n = 'pers'), sha256('pers-token'), 'staff');
-select is(public.link_fee_agreement_sign((select p from fx), sha256('pia-token'), null, sha256('doc'), 1),
+select is(public.link_fee_agreement_sign((select p from fx), sha256('pia-token'), null, sha256('doc'), 1, pg_temp.passed((select p from fx), sha256('pia-token'))),
   '{"request_id": null}'::jsonb, 'hash first: no request reused, so the document is asked for');
-select throws_ok($$select public.link_fee_agreement_sign((select k from fx), sha256('pers-token'), null, sha256('doc'), 1)$$,
+select throws_ok($$select public.link_fee_agreement_sign((select k from fx), sha256('pers-token'), null, sha256('doc'), 1, pg_temp.passed((select k from fx), sha256('pers-token')))$$,
   '22023', 'no fee agreement to sign', 'a link with no agreement to sign is refused');
 update document_requests set status = 'done' where link_id = (select link from asked);
-select throws_ok($$select public.link_fee_agreement_sign((select k from fx), sha256('asked-token'), null, sha256('doc'), 1)$$,
+select throws_ok($$select public.link_fee_agreement_sign((select k from fx), sha256('asked-token'), null, sha256('doc'), 1, pg_temp.passed((select k from fx), sha256('asked-token')))$$,
   '22023', 'already signed', 'one signed is refused as already signed');
 
 -- ---------------------------------------------------------------- the Missing item's key
@@ -333,7 +343,7 @@ insert into document_requests (client_id, link_id, kind, position, title, author
   select (select k from fx), l.id, 'authorization', 40, 'x', 'fee_terms', (select text_k from ag), (select terms from ag)
   from document_links l where l.token_hash = sha256('newest') and not exists (select 1 from document_requests r where r.link_id = l.id and r.authorization_kind = 'fee_terms' and r.status = 'needed');
 select private.link_token_insert((select k from fx), (select id from document_links where token_hash = sha256('newest')), sha256('newest-token'), 'staff');
-select throws_ok($$select public.link_fee_agreement_sign((select k from fx), sha256('newest-token'), null, sha256('doc'), 1)$$,
+select throws_ok($$select public.link_fee_agreement_sign((select k from fx), sha256('newest-token'), null, sha256('doc'), 1, pg_temp.passed((select k from fx), sha256('newest-token')))$$,
   '22023', 'already signed', 'M2: the agreement in force: already signed');
 
 -- ---------------------------------------------------------------- EN904: one signature answers every link that asks it
@@ -357,7 +367,7 @@ select is((select row(r.status, r.authorization_id = (select id from pia_grant))
 select is((select count(*) from document_requests r join document_links l on l.id = r.link_id
            where l.contact_id = (select pia from fx) and r.authorization_kind = 'fee_terms' and r.status = 'needed'), 0::bigint,
   '... and no agreement request of Pia''s still waits');
-select throws_ok($$select public.link_fee_agreement_sign((select p from fx), sha256('pia-token'), null, sha256('doc'), 1)$$,
+select throws_ok($$select public.link_fee_agreement_sign((select p from fx), sha256('pia-token'), null, sha256('doc'), 1, pg_temp.passed((select p from fx), sha256('pia-token')))$$,
   '22023', 'already signed', '... while link A itself answers already signed (the backstop)');
 -- another fee's grant answers nothing of the agreement's
 insert into authorizations (client_id, contact_id, kind, text_id, text_sha256, status, scope)
