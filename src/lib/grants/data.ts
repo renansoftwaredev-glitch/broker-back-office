@@ -357,7 +357,7 @@ export async function loadGrant(supabase: Supabase, opportunityId: number, { age
   const mine = `owner_agency_id.is.null,owner_agency_id.eq.${agencyId}`;
   const record = row(await supabase.from("grant_opportunities").select(GRANT_COLUMNS).eq("id", opportunityId).or(mine).maybeSingle(), "load the grant");
   if (!record) return null;
-  const [requirements, changes, review, applications, related] = await Promise.all([
+  const [requirements, changes, review, applications, related, details] = await Promise.all([
     allRows(
       (from, to) =>
         supabase.from("grant_requirements").select("id, kind, requirement_text, citation_url, citation_section, severity, origin, review_state, approved_hash")
@@ -379,8 +379,10 @@ export async function loadGrant(supabase: Supabase, opportunityId: number, { age
       ? supabase.from("grant_opportunities").select("id, title").eq("record_type", "opportunity").overlaps("assistance_listings", record.assistance_listings).or(mine)
           .order("id", { ascending: false }).limit(20).then((r) => rows(r, "load the listing's opportunities"))
       : [],
+    // Task 45 (ruling T45-b): whether the date may be a letter-of-intent deadline
+    supabase.from("grant_program_details").select("deadline_kind").eq("opportunity_id", record.id).maybeSingle().then((r) => row(r, "load the grant's program details")),
   ]);
-  return { record, requirements, changes, review, applications, related };
+  return { record, requirements, changes, review, applications, related, deadlineKind: details?.deadline_kind ?? null };
 }
 
 // The client's workspaces the caller reaches (row-level security, as loadWorkspaces), each with its company, active first, then by name:

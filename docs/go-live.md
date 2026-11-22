@@ -474,6 +474,7 @@ Each job is listed once, `active` = `true`:
 | `funding-abandoned-sweep` | `29 * * * *` | Online applications left before Submitted with no action for 60 days close as Did not finish; the owners get the count (Task F1-2a) |
 | `funding-intake-trim` | `43 3 * * *` | Portal link tokens 30 days past their expiry and identity numbers left in review 30 days go (Task F1-2a) |
 | `estimate-expiry` | `13 * * * *` | Open estimates past their last valid day (the client's own date) expire and start the "Estimate expired" workflows |
+| `grants-ca-portal-daily` | `30 9 * * *` | Queues the day's California Grants Portal sync from its first page; each page queues the next a second later. Nothing is queued until the platform owner approves the source on the Sources page (grants Phase 3 Task 45) |
 | `grants-expire-daily` | `0 6 * * *` | Queues the day's grant fact expiry: facts past their valid date expire and each workspace's people are told how many (grants Task 18) |
 | `grants-jobs-trim` | `30 5 * * *` | Finished grant jobs (done or failed) over 30 days old go (grants Task 18) |
 | `grants-programs-daily` | `30 6 * * *` | Tells each agency's owners and admins, and the program's author, of each approved program whose re-check is due within 2 days, and of each program lead still new or in review after 5 business days; once a day per item (grants Phase 3 Task 43a) |

@@ -10,6 +10,7 @@ import { inferProfile } from "./infer-profile";
 import type { GrantJobHandler, GrantJobKind } from "./queue";
 import { recheck } from "./recheck";
 import { syncAwards } from "./sync-awards";
+import { syncCaPortal } from "./sync-ca-portal";
 import { syncGrantsGov } from "./sync-grants-gov";
 import { syncSam } from "./sync-sam";
 
@@ -32,4 +33,5 @@ export const grantJobHandlers: Partial<Record<GrantJobKind, GrantJobHandler>> = 
   extract_section: extractSection, // Phase 3 Task 23: one section of an official document read by the model, or its support check
   infer_profile: inferProfile, // Phase 3 Task 24: a grant's research profile assembled, with its one analysis call when final
   build_brief: buildBrief, // Phase 3 Task 35: one of a strategy brief's four calls, and its save after the last
+  sync_ca_portal: syncCaPortal, // Phase 3 Task 45: one page of the California Grants Portal
 };

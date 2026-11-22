@@ -152,7 +152,7 @@ export async function bulkCheck(supabase: Supabase, workspaceId: number, now = n
   const open = <Q extends { or(f: string): Q; eq(c: string, v: string): Q; in(c: string, v: string[]): Q }>(query: Q) =>
     query.or(`owner_agency_id.is.null,owner_agency_id.eq.${c.agencyId}`)
       .eq("record_type", "opportunity")
-      .in("source_status", ["posted", "open", "forecasted", "upcoming"])
+      .in("source_status", ["posted", "open", "forecasted", "upcoming", "active"]) // active: the California Grants Portal's posted (record_type leaves SAM.gov's out)
       .or(`archive_date.is.null,archive_date.gt.${day}`)
       .or("is_grant.eq.true,instruments.eq.{}")
       .or("review_state.is.null,review_state.neq.rejected");

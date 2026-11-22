@@ -71,7 +71,7 @@ export function jobErrorOf(key: SourceKey, error: unknown): JobError {
   if (error instanceof JobError) return error;
   if (!(error instanceof ProviderError)) return new JobError(failureCode(error), true);
   if (key === "sam_listings" && error.status === 429) return new JobError("quota_exceeded", false);
-  const code = error.code.replace(/^(SIMPLER_GRANTS_GOV|GRANTS_GOV|SAM|USASPENDING|NIH_REPORTER|NSF_AWARDS)_/, "").toLowerCase();
+  const code = error.code.replace(/^(SIMPLER_GRANTS_GOV|GRANTS_GOV|SAM|USASPENDING|NIH_REPORTER|NSF_AWARDS|CA_GRANTS)_/, "").toLowerCase();
   const refused = error.status !== null && error.status >= 400 && error.status < 500 && error.status !== 429;
   return new JobError(code, !refused && !PERMANENT_CODES.has(error.code), error.retryAfterMs);
 }

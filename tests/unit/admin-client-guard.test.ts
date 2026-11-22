@@ -742,6 +742,16 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/sync-awards.ts: rpc grant_funder_code_set",
   "src/lib/grants/jobs/sync-awards.ts: rpc grant_funder_upsert",
   "src/lib/grants/jobs/sync-awards.ts: rpc grant_source_usable", // GR029's gate (usable)
+  // Phase 3 Task 45: one California Grants Portal page; the public records it writes go through saveRecord, their details through the
+  // service-role grant_program_details_set (ruling T45-a)
+  "src/lib/grants/jobs/sync-ca-portal.ts: handed to enqueueGrantJob", // the next page, a second later
+  "src/lib/grants/jobs/sync-ca-portal.ts: handed to saveRecord",
+  "src/lib/grants/jobs/sync-ca-portal.ts: handed to setSourceState", // the last page: available
+  "src/lib/grants/jobs/sync-ca-portal.ts: handed to sourceFailed", // a failed page
+  "src/lib/grants/jobs/sync-ca-portal.ts: handed to sourceFailed", // a page whose every row was refused
+  "src/lib/grants/jobs/sync-ca-portal.ts: handed to sourceRecords",
+  "src/lib/grants/jobs/sync-ca-portal.ts: rpc grant_program_details_set", // a stored row's program details
+  "src/lib/grants/jobs/sync-ca-portal.ts: rpc grant_source_usable", // GR029's gate, before any request
   "src/lib/grants/jobs/sync-grants-gov.ts: from grant_funder_codes", // Task 4 (P3): seedFunders reads the codes it already has
   "src/lib/grants/jobs/sync-grants-gov.ts: from grant_opportunities", // the last page: public Grants.gov records this run did not see
   "src/lib/grants/jobs/sync-grants-gov.ts: handed to enqueueGrantJob", // a changed record's re-check (saveRecord)

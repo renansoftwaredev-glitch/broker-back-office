@@ -28,26 +28,27 @@ const dbError = (what: string, error: { code?: string }) => new Error(`Could not
 /**
  * Upserts one record (as its connector returned it, plus its origin; `detail` after a full record) and queues its re-check when a field
  * changed (recheck:<id>; Task 20's handler re-checks the open applications on it). A record the database refuses (22xxx, 23xxx) is skipped and
- * logged, so one odd record never sticks a sync; false then.
+ * logged, so one odd record never sticks a sync; null then. Else the record's id (Task 45: its program details are written under it).
  */
-export async function saveRecord(admin: Admin, record: Record<string, unknown> & Origin, detail = false): Promise<boolean> {
+export async function saveRecord(admin: Admin, record: Record<string, unknown> & Origin, detail = false): Promise<number | null> {
   const { data, error } = await admin.rpc("grant_opportunity_upsert", { p: (detail ? { ...record, detail: true } : record) as Json });
   if (error && /^2[23]/.test(error.code ?? "")) {
     console.error("grants sync: a record was refused", { sourceKey: record.source_key, sourceId: record.source_id, code: error.code });
-    return false;
+    return null;
   }
   if (error) throw dbError("save a grant record", error);
   const row = data?.[0];
-  if (row && row.changed.length > 0) {
+  if (!row) throw dbError("save a grant record", { code: "no_row" }); // the upsert always returns its row
+  if (row.changed.length > 0) {
     await enqueueGrantJob(admin, { kind: "recheck", payload: { opportunity_id: row.id }, dedupeKey: `recheck:${row.id}` });
   }
-  return true;
+  return row.id;
 }
 
 /** Saves a page's records with their origin; false when there were some and the database refused every one (a shape change in our mapping). */
 export async function savePage(admin: Admin, records: Record<string, unknown>[], origin: Origin, detail = false): Promise<boolean> {
   let saved = 0;
-  for (const record of records) if (await saveRecord(admin, { ...record, ...origin }, detail)) saved++;
+  for (const record of records) if ((await saveRecord(admin, { ...record, ...origin }, detail)) !== null) saved++;
   return records.length === 0 || saved > 0;
 }
 

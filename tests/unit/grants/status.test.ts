@@ -188,3 +188,29 @@ describe("closedOn (Task 23a)", () => {
     expect(closed(program(), now)).toEqual({ closed: false, on: null });
   });
 });
+
+// Phase 3 Task 45 (spec §5.6, §4.9's source map): a California Grants Portal record reads active as posted, forecasted as forecasted and
+// closed as closed; nothing else changes (every case above still holds)
+describe("California Grants Portal statuses", () => {
+  const ca = (over: Partial<StatusInput> = {}): StatusInput => posted({ source_key: "ca_grants_portal", source_status: "active", ...unknown, close_date: "2026-12-18", ...over });
+  it("active with a future close date reads Open; forecasted reads Upcoming; closed reads Closed", () => {
+    expect(grantStatus(ca(), now)).toMatchObject({ shown: "open", underlying: "open", verification: "verified" });
+    expect(grantStatus(ca({ source_status: "forecasted" }), now).shown).toBe("upcoming");
+    expect(grantStatus(ca({ source_status: "closed" }), now).shown).toBe("closed");
+  });
+  it("active reads as posted on every branch: rolling, its close day, a passed date, the 72-hour rule, test data", () => {
+    expect(grantStatus(ca({ close_date: null, rolling: true }), now).shown).toBe("open");
+    expect(at(ca(), "2026-12-18T12:00:00Z")).toMatchObject({ shown: "unverified", verification: "closes_today_time_unknown" });
+    expect(at(ca(), "2026-12-20T12:00:00Z").shown).toBe("closed");
+    expect(grantStatus(ca({ last_verified_at: iso(73) }), now)).toMatchObject({ shown: "unverified", verification: "stale" });
+    expect(grantStatus(ca({ data_origin: "simulated", last_verified_at: null }), now).shown).toBe("test_data");
+  });
+  it("a passed deadline closes an active California grant (closedOn, as grant_application_start refuses it)", () => {
+    const when = new Date("2026-12-20T12:00:00Z");
+    expect(closedOn(ca(), grantStatus(ca(), when), when)).toEqual({ closed: true, on: "Dec 18, 2026" });
+    expect(closedOn(ca(), grantStatus(ca(), now), now)).toEqual({ closed: false, on: null });
+  });
+  it("another source's active status is not read as posted", () => {
+    expect(grantStatus(posted({ source_key: "grants_gov", source_status: "active" }), now)).toMatchObject({ shown: "unverified", reason: "status not recognised" });
+  });
+});

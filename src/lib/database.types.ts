@@ -7247,6 +7247,9 @@ isOneToOne: false
 "grant_program_candidate_set":
 { Args: { "p": Json,"p_id": number }; Returns: undefined
                            },
+"grant_program_details_set":
+{ Args: { "p": Json,"p_opportunity_id": number }; Returns: undefined
+                           },
 "grant_program_flag":
 { Args: { "p_flags": (string)[],"p_opportunity_id": number }; Returns: undefined
                            },

@@ -10,7 +10,8 @@ import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
 import { enqueueGrantJob } from "@/lib/grants/jobs/queue";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
 import { grantStatus, type StatusInput } from "@/lib/grants/status";
-import { dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, trackTestTrigger } from "../db";
+import { dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, trackTestTrigger } from "../db";
+import { type CaPortalMock, startCaPortalMock } from "../mocks/ca-portal";
 import { type GrantsGovMock, recorded, startGrantsGovMock } from "../mocks/grants-gov";
 
 const admin = localAdmin();
@@ -21,6 +22,8 @@ let workspaceId = 0;
 let owner: Member;
 let adminMember: Member;
 let gov: GrantsGovMock;
+let ca: CaPortalMock;
+let caApproval: { approved_at: string | null; approved_by: string | null } = { approved_at: null, approved_by: null };
 let sources: Pick<Tables<"grant_sources">, "key" | "status" | "status_reason" | "last_attempt_at" | "last_success_at" | "last_error_code" | "records">[] = [];
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -39,7 +42,7 @@ const dropFunders = () => {
   superuserExec("delete from public.grant_funder_codes where funder_id in (select id from public.grant_funders where data_origin = 'simulated')");
   superuserExec("delete from public.grant_funders where data_origin = 'simulated'");
 };
-const CLEANUP = "delete from public.grant_opportunities where source_key in ('grants_gov', 'sam_listings') and (data_origin = 'simulated' or source_id = '990001')";
+const CLEANUP = "delete from public.grant_opportunities where source_key in ('grants_gov', 'sam_listings', 'ca_grants_portal') and (data_origin = 'simulated' or source_id = '990001')";
 
 // A SAM.gov stand-in: `answer` gives each page's status and body (pageNumber is the request's); `calls` counts the requests.
 async function samMock(answer: (n: number) => { status: number; body: unknown }) {
@@ -59,6 +62,7 @@ async function samMock(answer: (n: number) => { status: number; body: unknown })
   };
 }
 const LISTING = JSON.parse(readFileSync("tests/fixtures/grants/sam/search.json", "utf8")).response.assistanceListingsData[0];
+const recordedCa = (): Record<string, unknown>[] => JSON.parse(readFileSync("tests/fixtures/grants/ca-portal/page-1.json", "utf8")).response.result.records;
 
 // Runs every due job until none is left (each worker run stops when nothing is due).
 async function drain() {
@@ -73,6 +77,8 @@ async function syncDay() {
 
 beforeAll(async () => {
   gov = await startGrantsGovMock();
+  ca = await startCaPortalMock();
+  caApproval = (superuserQuery("select approved_at, approved_by from public.grant_sources where key = 'ca_grants_portal'") as (typeof caApproval)[])[0]!;
   fx = await Fixture.create(admin);
   clientId = (await fx.client(`Grant sync ${Date.now()}`, { connect: false })).id;
   ok(await admin.from("clients").update({ pack_key: "funding", timezone: "UTC" }).eq("id", clientId).select("id"), "put the client on the funding pack");
@@ -97,8 +103,11 @@ afterAll(async () => {
   superuserExec(CLEANUP);
   dropFunders();
   for (const { key, ...state } of sources) await admin.from("grant_sources").update(state).eq("key", key);
+  const v = (x: string | null) => (x === null ? "null" : `'${x}'`);
+  superuserExec(`update public.grant_sources set approved_at = ${v(caApproval.approved_at)}, approved_by = ${v(caApproval.approved_by)} where key = 'ca_grants_portal'`);
   await fx?.cleanup();
   await gov?.close();
+  await ca?.close();
 });
 beforeEach(async () => {
   vi.stubEnv("GRANTS_GOV_BASE_URL", gov.url);
@@ -389,4 +398,86 @@ it("expire_facts: a fact past its date expires and the workspace's people are to
   const notes = await told(`grant_facts_expired:${workspaceId}`);
   expect(notes.map((n) => n.user_id).sort()).toEqual([owner.id, adminMember.id].sort());
   for (const n of notes) expect(n).toMatchObject({ text: "1 fact expired: review it", link: `/clients/${clientId}/grants/customers/${workspaceId}/evidence` });
+});
+
+// ---------------------------------------------------------------- Phase 3 Task 45: the California Grants Portal (spec §5.6; ruling T45-a)
+
+const caRows = async () =>
+  ok(await admin.from("grant_opportunities").select("*, grant_program_details(deadline_kind, coverage, flags, flagged_at, updated_at)").eq("source_key", "ca_grants_portal")
+    .eq("data_origin", "simulated").order("source_id"), "read the California records");
+const caApprove = (on: boolean) =>
+  superuserExec(`update public.grant_sources set approved_at = ${on ? "coalesce(approved_at, now())" : "null"}, approved_by = ${on ? "coalesce(approved_by, gen_random_uuid())" : "null"} where key = 'ca_grants_portal'`);
+// One day's California sync, queued as pg_cron grants-ca-portal-daily queues it, then every job that is due.
+async function caDay() {
+  await enqueueGrantJob(admin, { kind: "sync_ca_portal", payload: { offset: 0 }, dedupeKey: `sync_ca_portal:${today()}` });
+  await drain();
+}
+
+it("California: one sync of the recorded page stores its rows as simulated, never verified, each with its program details", async () => {
+  vi.stubEnv("CA_GRANTS_BASE_URL", ca.url);
+  vi.spyOn(console, "error").mockImplementation(() => {}); // the three rows whose official page is http are skipped and logged
+  caApprove(true);
+  ca.requests.length = 0;
+  ca.rows = recordedCa();
+  await caDay();
+  expect(ca.requests.map((r) => `${r.method} ${r.path} ${JSON.stringify(r.query)} ${r.userAgent}`)).toEqual([
+    `GET /api/3/action/datastore_search {"resource_id":"111c8c88-21f6-453c-ae2c-b4785a0624f5","limit":"100","offset":"0"} TrifectaCRM-grants/1.0`,
+  ]);
+  const stored = await caRows();
+  expect(stored).toHaveLength(97); // the recorded page's 100 rows less the 3 whose GrantURL is http
+  for (const r of stored) {
+    expect(r).toMatchObject({ data_origin: "simulated", retrieved_from: ca.url, last_verified_at: null, locations: ["CA"], record_type: "opportunity", owner_agency_id: null });
+    expect(grantStatus(r as unknown as StatusInput, new Date()).shown).toBe("test_data"); // F4: "Test data", never Open
+    expect(r.grant_program_details).toMatchObject({ coverage: "state", flags: [], flagged_at: null });
+  }
+  expect(stored.find((r) => r.source_id === "194472")!.grant_program_details).toMatchObject({ deadline_kind: "loi" }); // recorded LOI "Yes"
+  expect(stored.find((r) => r.source_id === "194916")).toMatchObject({ close_date: "2026-12-18", close_date_text: "2026-12-18 16:00:00", close_time_basis: "unknown", close_at: null });
+  expect(await source("ca_grants_portal")).toMatchObject({ status: "available", last_error_code: null, records: 97 });
+  // a California record is a public record under the 72-hour rule: no verification row
+  expect(ok(await admin.from("grant_program_verifications").select("id").in("opportunity_id", stored.map((r) => r.id)), "read the checks")).toEqual([]);
+});
+
+it("California: a second run of the same page changes nothing", async () => {
+  vi.stubEnv("CA_GRANTS_BASE_URL", ca.url);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  caApprove(true);
+  const since = new Date().toISOString();
+  const before = await caRows();
+  await caDay();
+  const after = await caRows();
+  // every upsert moves these three; the details' updated_at is kept in the comparison: they were not written again
+  const same = (rows: typeof before) => rows.map((r) => ({ ...r, retrieved_at: null, detail_retrieved_at: null, updated_at: null }));
+  expect(same(after)).toEqual(same(before));
+  expect(ok(await admin.from("grant_opportunity_changes").select("id").in("opportunity_id", after.map((r) => r.id)).gte("detected_at", since), "read the changes")).toEqual([]);
+  expect(await jobsSince("recheck", since)).toEqual([]);
+});
+
+it("California: a dataset over one page is read a page a job, the next a second later, and the last page records the source", async () => {
+  vi.stubEnv("CA_GRANTS_BASE_URL", ca.url);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  caApprove(true);
+  const since = new Date().toISOString();
+  ca.rows = [...recordedCa(), ...recordedCa().slice(0, 20).map((r) => ({ ...r, PortalID: 900_000 + Number(r.PortalID) }))];
+  ca.requests.length = 0;
+  await caDay();
+  const next = (await jobsSince("sync_ca_portal", since)).find((j) => j.status === "queued");
+  expect(next).toMatchObject({ payload: { offset: 100 }, dedupe_key: `sync_ca_portal:${today()}:100` });
+  const due = ok(await admin.from("grant_jobs").select("run_after").eq("id", next!.id).single(), "read the next page's job").run_after;
+  expect(Date.parse(due) - ca.requests[0]!.at).toBeGreaterThanOrEqual(1_000); // at most one request a second
+  superuserExec(`update public.grant_jobs set run_after = now() where id = ${next!.id}`);
+  await drain();
+  expect(ca.requests.map((r) => r.query.offset)).toEqual(["0", "100"]);
+  expect((await caRows()).filter((r) => Number(r.source_id) >= 900_000)).toHaveLength(20);
+  expect(await source("ca_grants_portal")).toMatchObject({ status: "available", records: 117 });
+});
+
+it("California: with the source not approved the job makes no call", async () => {
+  vi.stubEnv("CA_GRANTS_BASE_URL", ca.url);
+  caApprove(false);
+  ca.requests.length = 0;
+  const job = await enqueueGrantJob(admin, { kind: "sync_ca_portal", payload: { offset: 0 } });
+  await drain();
+  expect(ca.requests).toEqual([]);
+  expect(ok(await admin.from("grant_jobs").select("status, attempts, last_error_code").eq("id", job).single(), "read the job"))
+    .toEqual({ status: "failed", attempts: 1, last_error_code: "source_not_approved" });
 });

@@ -27,6 +27,7 @@ const Q_MAX = 200;
 export const SOURCE_NAMES: Readonly<Record<string, string>> = {
   grants_gov: "Grants.gov",
   sam_listings: "SAM.gov Assistance Listings",
+  ca_grants_portal: "California Grants Portal",
   staff: "Entered by staff",
 };
 export const sourceName = (key: string): string => SOURCE_NAMES[key] ?? "Another source";
@@ -133,8 +134,9 @@ const SUPERSET: Readonly<Record<FinderStatus, string>> = {
   program_only: "and(data_origin.eq.live,record_type.eq.program)",
   historical: `and(${LIVE_OPPORTUNITY},or(source_status.eq.archived,archive_date.not.is.null))`,
   upcoming: `and(${LIVE_OPPORTUNITY},source_status.in.(forecasted,upcoming))`,
-  open: `and(${LIVE_OPPORTUNITY},source_status.in.(posted,open))`,
-  closed: `and(${LIVE_OPPORTUNITY},source_status.in.(closed,posted,open))`,
+  // active: the California Grants Portal's posted (readsAsPosted); SAM.gov's active listings are programs, left out by record_type
+  open: `and(${LIVE_OPPORTUNITY},source_status.in.(posted,open,active))`,
+  closed: `and(${LIVE_OPPORTUNITY},source_status.in.(closed,posted,open,active))`,
   unverified: `and(${LIVE_OPPORTUNITY},source_status.not.in.(closed,archived))`,
 };
 const superset = (statuses: readonly FinderStatus[]) => (Object.keys(SUPERSET) as FinderStatus[]).filter((s) => statuses.includes(s)).map((s) => SUPERSET[s]).join(",");
