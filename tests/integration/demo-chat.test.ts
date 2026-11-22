@@ -415,7 +415,7 @@ describe("the typed demo chat", () => {
     );
     ok(await admin.from("call_transcripts").insert({ call_id: callId, client_id: demo.clientId, origin: "recording", status: "done", source_ref: `RE${randomUUID().replaceAll("-", "")}`, body }).select("call_id").single(), "store a recorded call's text");
     claude.bodies.length = 0;
-    await summarizeCall(scopedDb(admin, demo.clientId), callId, { statusOnly: false });
+    await summarizeCall(scopedDb(admin, demo.clientId), callId, { statusOnly: false, funding: false });
     const sent = (JSON.parse(claude.bodies.find((raw) => raw.includes("call.transcript"))!) as { messages: { content: string }[] }).messages[0]!.content;
     expect(sent).toContain(JSON.stringify({ "call.transcript": body }).slice(1, -1));
   });

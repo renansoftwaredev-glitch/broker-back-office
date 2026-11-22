@@ -149,6 +149,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     stage: (deal.data?.[0] as { pipeline_stages: { name: string } | null } | undefined)?.pipeline_stages?.name ?? null,
     business: client.name,
     hours: hoursInput({ hours: hoursRows, closed: closed.data ?? [], timeZone: client.timezone, now }),
+    funding, // F2-P fix round 2 (re-review R1): each message stripped before the mask
   });
   // review m9: the deal's internal stage name never reaches an unattended reply (a suggestion, read by a person first, keeps it)
   const autoInput = { ...input };
@@ -237,7 +238,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
         ...(newest.client_number && { from: newest.client_number }), // from the number the contact texted
         aiAssist: "auto",
         replyTo: newest.id, // review I3: a team member's reply since stops it, under the send lock
-        aiSources: { keys: Object.keys(asked), messages: threadIds(lines) }, // review m1: the messages the AI read
+        aiSources: { keys: Object.keys(asked), messages: threadIds(lines, funding) }, // review m1: the messages the AI read
       },
       { sms: providers.sms },
     );

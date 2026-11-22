@@ -5,7 +5,7 @@
 // channel: the caller. Card numbers and SSNs are removed here, before anything is stored or sent to the AI (stripSensitive); fix round 1
 // (review I-2) then any other run of 8 or more digits (a bank account, a routing number) and of 8 or more number words, which neither
 // stripSensitive nor Twilio's redaction (no bank entity) catches. Long order numbers are lost too; phone numbers Twilio redacts already. Pure.
-import { stripSensitive } from "@/lib/funding/sensitive";
+import { asciiDigits, stripSensitive } from "@/lib/funding/sensitive";
 
 export type Sentence = { sentence_index: number; media_channel: number; transcript: string };
 export const TRANSCRIPT_MAX = 60_000; // the table's ceiling: about an hour and a half of talk [A]
@@ -15,12 +15,17 @@ const WORD = "(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)";
 const SPOKEN = new RegExp(`\\b${WORD}(?:[\\s,.-]+${WORD}){7,}\\b`, "gi");
 // 8 or more digits, with single spaces, dashes or dots between them (CARD_PATTERN's joining)
 const DIGITS = /\d(?:[ .-]?\d){7,}/g;
-// Task F2-P fix round 1 (review I1): what a number is written with never hides it: fullwidth digits read as digits (NFKC), hidden characters
-// dropped, every dash and the minus sign read as "-", and a dash or dot with spaces around it between digits joined ("123 - 45 - 6789").
-const HIDDEN = /[​-‍⁠﻿]/g;
-const DASHES = /[‐-―−]/g;
-const SPACED = /(\d)[ \t]*([-.])[ \t]*(?=\d)/g;
-export const foldNumbers = (text: string) => text.normalize("NFKC").replace(HIDDEN, "").replace(DASHES, "-").replace(SPACED, "$1$2");
+// Task F2-P fix round 1 (review I1), fix round 2 (re-review R2, m1): what a number is written with never hides it: NFKC (fullwidth digits),
+// every default-ignorable character dropped (zero-width, soft hyphen, marks, isolates, variation selectors), every dash, the minus sign and the
+// hyphen bullet read as "-", other scripts' digits read as 0-9 (F's asciiDigits), and only an SSN or EIN shape written with spaces or tabs
+// (around its dashes or dots, or as three groups) joined, so no other client's number changes: a sentence-end number, a range or a phone stays.
+const HIDDEN = /\p{Default_Ignorable_Code_Point}/gu;
+const DASHES = /[\p{Pd}−⁃]/gu;
+const ID_SHAPE = /(?<!\d)\d{2,3}[ \t]*[-.][ \t]*(?:\d{2}[ \t]*[-.][ \t]*\d{4}|\d{7})(?!\d)|(?<!\d)\d{3}[ \t]+\d{2}[ \t]+\d{4}(?!\d)/g;
+export const foldNumbers = (text: string): string => {
+  const folded = text.normalize("NFKC").replace(HIDDEN, "").replace(DASHES, "-");
+  return (asciiDigits(folded)?.text ?? folded).replace(ID_SHAPE, (shape) => shape.replace(/[ \t]/g, ""));
+};
 /** A line with card numbers, SSNs and any other long run of digits or number words removed (also used by Suggest reply, Task R4c-1), read
  *  folded (foldNumbers). */
 export const mask = (line: string) => stripSensitive(foldNumbers(line)).text.replace(SPOKEN, "[removed]").replace(DIGITS, "[removed]");

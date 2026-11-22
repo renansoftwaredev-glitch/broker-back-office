@@ -133,13 +133,13 @@ describe("fundingSafe", () => {
   });
 
   // fix round 2, R1: a pasted statement in one thread line (replyInput collapses each message to one line, as Suggest reply and Auto-pilot read it)
-  const thread = (body: string) => replyInput({ messages: [{ direction: "in", body }], firstName: null, stage: null, business: "Our Funding" })["thread.messages"]!;
+  const thread = (body: string) => replyInput({ messages: [{ direction: "in", body }], firstName: null, stage: null, business: "Our Funding", funding: true })["thread.messages"]!;
   it.each([
     "Here is my statement:\n10/02 WALMART SUPERCENTER 45.67\n10/03 STRIPE TRANSFER 2,500.00\n10/04 SHELL 38.12",
     "Oct 2 Grocery Outlet 45.67\nOct 3 Mobile Transfer 300.00",
     "copied from the bank: 10-05 Venmo 120.00 10-06 Payroll 2,310.44",
   ])("removes a pasted statement in a collapsed thread line: %s", (body) => {
-    expect(fundingSafe(thread(body))).toBe("[removed]");
+    expect(fundingSafe(thread(body))).toBe("Contact: [removed]");
   });
   it.each(["Your appointment is 12/01/2026 at 10:30", "On 11/20 we sent $50,000.00", "Call me Nov 21 at 3"])("keeps the thread line %s", (body) => {
     expect(fundingSafe(thread(body))).toBe(`Contact: ${body}`);

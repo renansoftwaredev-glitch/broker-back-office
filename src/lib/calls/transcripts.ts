@@ -172,7 +172,7 @@ export async function receiveTranscript(db: ScopedDb, auth: TwilioAuth, row: { c
  *  one rule for code's fee line, here and in the sweep alike; a recorded call's text is read as stored. The stored text never changes.
  *  Ruling EN970 (F2-P): `funding` (the client is on funding): a funding client of Trifecta's own agency (read here, private.is_own_agency_client)
  *  is summarized, from the transcript with what funding never sends to the model taken out (runAiStep's fundingSafe). */
-export async function summarizeCall(db: ScopedDb, callId: number, opts: { statusOnly: boolean; funding?: boolean; ai?: Anthropic }): Promise<void> {
+export async function summarizeCall(db: ScopedDb, callId: number, opts: { statusOnly: boolean; funding: boolean; ai?: Anthropic }): Promise<void> {
   const skip = (reason: string) => db.update("call_transcripts", { summary_skip: safeCode(reason) }).eq("call_id", callId).eq("status", "done").is("summary", null).is("summary_skip", null);
   try {
     if (opts.statusOnly && !(opts.funding && (await isOwnAgencyClient(db)))) return void (await skip("AI_PACK_EXCLUDED"));
@@ -199,7 +199,7 @@ export async function summarizeCall(db: ScopedDb, callId: number, opts: { status
     };
     let summary: string;
     try {
-      const out = await runAiStep({ kind: "call", input: { "call.transcript": body }, guardrails: ai!.never, facts: ai!.jobs, funding: opts.funding === true, client: opts.ai });
+      const out = await runAiStep({ kind: "call", input: { "call.transcript": body }, guardrails: ai!.never, facts: ai!.jobs, funding: opts.funding, client: opts.ai });
       await spent(out);
       summary = out.output;
     } catch (failure) {

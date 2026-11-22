@@ -158,7 +158,7 @@ test("a recorded call is written out once by the client's own Twilio, read on it
   await admin.from("call_transcripts").update({ summary_skip: null }).eq("call_id", call.callId);
   await withAddon(c.clientId);
   const ai = fakeAi();
-  await summarizeCall(scopedDb(admin, c.clientId), call.callId, { statusOnly: false, ai: ai.client });
+  await summarizeCall(scopedDb(admin, c.clientId), call.callId, { statusOnly: false, funding: false, ai: ai.client });
   expect(ai.create).toHaveBeenCalledTimes(1);
   const sent = ai.create.mock.calls[0]![0] as unknown as { model: string; messages: { content: string }[] };
   expect(sent.model).toBe("claude-haiku-5-5");
@@ -166,7 +166,7 @@ test("a recorded call is written out once by the client's own Twilio, read on it
   expect(sent.messages[0]!.content).not.toContain("4111");
   expect(await rowOf(call.callId)).toMatchObject({ summary: `${SUMMARY.wanted}\n${SUMMARY.agreed}\n${SUMMARY.next_step}`, summary_skip: null });
   expect(ok(await admin.from("ai_usage").select("calls").eq("client_id", c.clientId), "read the AI use")[0]?.calls).toBe(1);
-  await summarizeCall(scopedDb(admin, c.clientId), call.callId, { statusOnly: false, ai: ai.client });
+  await summarizeCall(scopedDb(admin, c.clientId), call.callId, { statusOnly: false, funding: false, ai: ai.client });
   expect(ai.create).toHaveBeenCalledTimes(1);
 });
 
@@ -259,7 +259,7 @@ test("no summary for a funding client (nothing read, nothing called), at the pla
   const db = scopedDb(admin, c.clientId);
   const ai = fakeAi();
   const funding = await done();
-  await summarizeCall(db, funding, { statusOnly: true, ai: ai.client });
+  await summarizeCall(db, funding, { statusOnly: true, funding: true, ai: ai.client });
   expect(await rowOf(funding)).toMatchObject({ body: expect.stringContaining("Contact:"), summary: null, summary_skip: "AI_PACK_EXCLUDED" });
   expect(ai.create).not.toHaveBeenCalled();
   // Task F2-P (Ruling EN970): a funding client of another agency (this one is not ours here) is still refused, said to be on funding
@@ -270,14 +270,14 @@ test("no summary for a funding client (nothing read, nothing called), at the pla
 
   ok(await admin.from("messaging_settings").update({ ai_monthly_cap_cents: 0 }).eq("client_id", c.clientId).select("client_id"), "set the cap to nothing");
   const capped = await done();
-  await summarizeCall(db, capped, { statusOnly: false, ai: ai.client });
+  await summarizeCall(db, capped, { statusOnly: false, funding: false, ai: ai.client });
   expect((await rowOf(capped))?.summary_skip).toBe("AI_CAP_REACHED");
   expect(ai.create).not.toHaveBeenCalled();
   ok(await admin.from("messaging_settings").update({ ai_monthly_cap_cents: 2000 }).eq("client_id", c.clientId).select("client_id"), "put the cap back");
 
   const amount = fakeAi({ ...SUMMARY, agreed: "A visit for $89." });
   const priced = await done();
-  await summarizeCall(db, priced, { statusOnly: false, ai: amount.client });
+  await summarizeCall(db, priced, { statusOnly: false, funding: false, ai: amount.client });
   expect((await rowOf(priced))?.summary_skip).toBe("AI_AMOUNT");
   expect(ok(await admin.from("ai_usage").select("calls").eq("client_id", c.clientId), "read the AI use")[0]?.calls).toBe(1);
 
@@ -286,7 +286,7 @@ test("no summary for a funding client (nothing read, nothing called), at the pla
   const month = `${new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago", year: "numeric", month: "2-digit" }).format(new Date())}-01`;
   ok(await admin.from("usage_counters").upsert({ client_id: c.clientId, metric: "ai_messages", month, used: 1_500 }, { onConflict: "client_id,metric,month" }).select("client_id"), "use up the written replies");
   const limited = await done();
-  await summarizeCall(db, limited, { statusOnly: false, ai: ai.client });
+  await summarizeCall(db, limited, { statusOnly: false, funding: false, ai: ai.client });
   expect((await rowOf(limited))?.summary_skip).toBe("AI_REPLIES_USED_UP");
   expect(ai.create).not.toHaveBeenCalled();
 });

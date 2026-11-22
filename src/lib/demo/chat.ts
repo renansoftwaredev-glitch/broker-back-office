@@ -90,7 +90,7 @@ async function endSession(db: ScopedDb, row: SessionRow, end: { state: State | n
 }
 // the call's three-line summary under every AI guard; it writes only while the call has no summary and no reason for none, so asking again
 // (End on a chat the receptionist ended, End twice) calls nothing
-const summarize = (db: ScopedDb, line: DemoLine, row: SessionRow) => summarizeCall(db, row.call_id, { statusOnly: isStatusOnly(line.packKey) });
+const summarize = (db: ScopedDb, line: DemoLine, row: SessionRow) => summarizeCall(db, row.call_id, { statusOnly: isStatusOnly(line.packKey), funding: line.packKey === "funding" });
 
 // every open typed chat of this client, newest first (provider demo: a phone call's live session is never touched here)
 async function openSessions(db: ScopedDb): Promise<SessionRow[]> {

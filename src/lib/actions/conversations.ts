@@ -252,6 +252,7 @@ export async function suggestReply(input: { conversationId: number; channel: "sm
       stage,
       business: client.name,
       hours: hoursInput({ hours: hours.data ?? [], closed: closed.data ?? [], timeZone: client.timezone, now: new Date() }),
+      funding, // F2-P fix round 2 (re-review R1): each message stripped before the mask
     });
 
     if (ai!.plan_counts) {

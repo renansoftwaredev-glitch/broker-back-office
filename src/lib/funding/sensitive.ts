@@ -54,7 +54,7 @@ function digitValue(codePoint: number): string {
 
 // The text with every digit as 0-9, and where each of its positions (and its end) sits in `text`: a digit beyond U+FFFF is two UTF-16
 // units read as one, so positions can move. Null when nothing changes.
-function asciiDigits(text: string): { text: string; at: number[] } | null {
+export function asciiDigits(text: string): { text: string; at: number[] } | null {
   if (!OTHER_DIGIT.test(text)) return null;
   let out = "";
   const at: number[] = [];
