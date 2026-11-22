@@ -134,6 +134,20 @@ test.describe.serial("fields and templates", () => {
     await expect(page.getByText('"Company name, page 1" is too small to print a line of text. Make it at least 8 points tall (about 3 mm). On this page that is 1.1 % of its height or more.')).toBeVisible();
   });
 
+  // ES-2a fix round 1b: and wide enough for one character at 6 pt
+  test("the editor refuses to save a text box too narrow to print one character, and says how wide to make it", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await page.goto(templatePath);
+    await hydrated(page);
+    await expect(page.getByText("Page 1 of 2")).toBeVisible();
+    await page.getByRole("button", { name: "Company name for signer 1 (Client), page 1", exact: true }).first().click();
+    await press(page, "Width (%)", "Control+a");
+    await page.keyboard.type("1");
+    await expect(page.getByLabel("Width (%)")).toHaveValue("1");
+    await press(page, "Save template", "Enter");
+    await expect(page.getByText('"Company name, page 1" is too narrow to print one character. Make it at least 8 points wide (about 3 mm). On this page that is 1.4 % of its width or more.')).toBeVisible();
+  });
+
   test("a client signs, then the countersigner signs, and the deal moves to won", async ({ page, browser }) => {
     test.setTimeout(120_000);
     await loginWithMfa(page, owner);

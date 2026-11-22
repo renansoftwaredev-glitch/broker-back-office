@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { PLACEHOLDERS } from "@/lib/automation/placeholders";
 import {
   dateSignedText, FIELD_KINDS, fieldName, fieldSchema, fieldsForSigner, fieldsSchema, initialsOf, isNumberValue, MAX_FIELDS, missingPrefill, missingRequired,
-  MIN_TEXT_BOX, PREFILL_KEYS, prefillValues, signersWithoutSignature, tooSmallToPrint, tooSmallWords,
+  MIN_TEXT_BOX, minTextWidth, PREFILL_KEYS, prefillValues, signersWithoutSignature, tooNarrowToPrint, tooNarrowWords, tooSmallToPrint, tooSmallWords,
 } from "@/lib/signing/fields";
 
 const box = { page: 1, x: 0.1, y: 0.2, w: 0.3, h: 0.05 };
@@ -72,6 +72,24 @@ test("ES-2a fix round 1 (item 6): a box that prints text must hold one line at 6
   expect(tooSmallWords({ kind: "text", page: 2, label: "Company" })).toBe(
     '"Company, page 2" is too small to print a line of text. Make it at least 8 points tall (about 3 mm).',
   );
+});
+
+test("ES-2a fix round 1b: a box that prints text holds one character at 6 pt: 8 points wide, 12 for a signature or initials (the script face)", () => {
+  for (const kind of ["name", "date_signed", "text", "number", "dropdown", "radio"] as const) {
+    expect(minTextWidth(kind), kind).toBe(8);
+    expect(tooNarrowToPrint(kind, 7.9), kind).toBe(true);
+    expect(tooNarrowToPrint(kind, 8), kind).toBe(false);
+  }
+  for (const kind of ["signature", "initials"] as const) {
+    expect(minTextWidth(kind), kind).toBe(12);
+    expect(tooNarrowToPrint(kind, 11.9), kind).toBe(true);
+    expect(tooNarrowToPrint(kind, 12), kind).toBe(false);
+  }
+  expect(tooNarrowToPrint("checkbox", 2)).toBe(false);
+  expect(tooNarrowWords({ kind: "text", page: 2, label: "Company" })).toBe(
+    '"Company, page 2" is too narrow to print one character. Make it at least 8 points wide (about 3 mm).',
+  );
+  expect(tooNarrowWords({ kind: "initials", page: 1 })).toBe('"Initials, page 1" is too narrow to print one character. Make it at least 12 points wide (about 4 mm).');
 });
 
 test("missingRequired lists empty required text and checkbox fields only", () => {

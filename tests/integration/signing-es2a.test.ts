@@ -299,6 +299,35 @@ test("item 6 (R2): a box already out under 8 points tall still signs, its value 
   expect(words(await pdfText(await copyOf(s)))).toContain("Acme");
 });
 
+// ES-2a fix round 1b: a box that prints text holds one character at 6 pt (8 points wide; a signature or initials 12, the script face's)
+test("fix 1b: a send with a box too narrow for one character is refused with plain words, and nothing goes out", async () => {
+  await expect(send("Too narrow", "Robin", "Narrow", [BOXES[0], { ...BOXES[1], w: 0.01 }])).rejects.toThrow(
+    '"Company, page 1" is too narrow to print one character. Make it at least 8 points wide (about 3 mm).',
+  );
+  const initials = { signer_position: 1, kind: "initials", page: 1, x: 0.5, y: 0.7, w: 0.015, h: 0.03, required: true };
+  await expect(send("Too narrow initials", "Robin", "Narrow", [BOXES[0], initials])).rejects.toThrow(
+    '"Initials, page 1" is too narrow to print one character. Make it at least 12 points wide (about 4 mm).',
+  );
+});
+
+// A box the signer cannot change, made before the floor: a name box 3 points wide refused even a one-letter name (FIT_NAME), initials 9
+// points wide a script "H", a required text box 3 points wide every value (FIT), so the request could only be voided. Now each signs, cut.
+test("fix 1b: boxes already out too narrow for one character never leave the request stuck: the sign goes through", async () => {
+  const s = await send("Narrow out", "Hal", "Out", [
+    BOXES[0],
+    { signer_position: 1, kind: "name", page: 1, x: 0.5, y: 0.6, w: 0.2, h: 0.03, required: true },
+    { signer_position: 1, kind: "initials", page: 1, x: 0.5, y: 0.5, w: 0.1, h: 0.03, required: true },
+    { ...BOXES[1], required: true },
+  ]);
+  const ids = await fieldIds(s);
+  for (const [kind, w] of [["name", 0.005], ["initials", 0.015], ["text", 0.005]] as const) {
+    superuserQuery(`update public.signing_fields set w = ${w} where id = ${Number(ids[kind])} returning id`); // as made before this shipped
+  }
+  await consent(s);
+  expect(await sign(s, "H", { [`field-${ids.text}`]: "A" })).toEqual({ status: 200, body: { done: "signed" } });
+  expect((await requestOf(s)).status).toBe("signed");
+});
+
 test("item 12 (m6): the certificate's fingerprint and event count cover every event, past the 2,000 the app once read", async () => {
   const s = await send("Many events", "Robin", "Many");
   superuserQuery(

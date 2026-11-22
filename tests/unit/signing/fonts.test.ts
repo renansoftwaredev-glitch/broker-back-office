@@ -1,5 +1,6 @@
 import { PDFDict, PDFDocument, PDFName } from "@pdfme/pdf-lib";
 import { expect, test } from "vitest";
+import { MIN_TEXT_BOX, minTextWidth } from "@/lib/signing/fields";
 import { measureFaces, unprintable } from "@/lib/signing/fonts";
 import { certificateLines, facePen, fitValue, fits, MIN_FIT_SIZE, type StampInput, stampSigned, textToPdf } from "@/lib/signing/pdf";
 
@@ -123,4 +124,18 @@ test("item 6: a box made before boxes had to be 8 points tall still prints one l
   expect(fitValue(pen, "text", "Al", 60, 4)).toEqual({ size: 3, lines: ["Al"] });
   expect(fitValue(pen, "text", "Al", 60, 8)!.size).toBe(MIN_FIT_SIZE);
   expect(fitValue(pen, "name", "Wolfeschlegelsteinhausenbergerdorff", 60, 7)).toBeNull(); // still too wide
+});
+
+test("fix 1b: one character prints at 6 pt in a box at the width floor (8 points; 12 in the script face); a box made narrower never refuses", async () => {
+  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@%&—ÆŒ中";
+  const faces = await measureFaces(chars);
+  const page = { across: 612, down: 792 };
+  for (const kind of ["text", "number", "name", "date_signed", "signature", "initials"] as const) {
+    const box = { kind, w: (minTextWidth(kind) + 0.01) / page.across, h: MIN_TEXT_BOX / page.down };
+    for (const value of chars) expect(fits(faces, page, { ...box, value }), `${kind} ${value}`).toBe(true);
+  }
+  // a box sent before the floor (3 points wide; initials 9): no value refuses, and it prints cut, as a prefill does
+  expect(fits(faces, page, { kind: "name", w: 3 / page.across, h: 20 / page.down, value: "H" })).toBe(true);
+  expect(fits(faces, page, { kind: "initials", w: 9 / page.across, h: 20 / page.down, value: "HH" })).toBe(true);
+  expect(fitValue(facePen(faces.regular), "name", "H", 3, 20)).toBeNull();
 });
