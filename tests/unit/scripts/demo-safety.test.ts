@@ -39,7 +39,7 @@ test.each([
 });
 
 test("the API port is read from the [api] section of supabase/config.toml, and only from there", () => {
-  expect(apiPortOf(readFileSync("supabase/config.toml", "utf8"))).toBe(55321);
+  expect(apiPortOf(readFileSync("supabase/config.toml", "utf8"))).toBe(54321);
   expect(apiPortOf("[db]\nport = 54322\n\n[api]\nenabled = true\nport = 60000 # comment\n\n[studio]\nport = 54323\n")).toBe(60000);
   expect(apiPortOf("[db]\r\nport = 54322\r\n[api]\r\nport = 61000\r\n")).toBe(61000);
   expect(apiPortOf("[db]\nport = 54322\n")).toBeNull();
@@ -71,7 +71,7 @@ test.each([
   ["https://abcdefgh.supabase.co", "abcdefgh.supabase.co", []],
   ["https://abcdefgh.supabase.co", "abcdefgh.supabase.co", ["reset"]],
   ["http://127.0.0.1:54322", "127.0.0.1:54322", []], // a local host on the wrong port
-  ["https://127.0.0.1:55321", "127.0.0.1:55321", ["reset"]], // the right port over https
+  ["https://127.0.0.1:54321", "127.0.0.1:54321", ["reset"]], // the right port over https
 ])("demo script refuses %s, says so, and does not echo the key", (url, host, args) => {
   const result = run(url, ...args);
   expect(result.status).toBe(1);
@@ -83,7 +83,7 @@ test.each([
 
 // The right local address with a key that is not the running stack's key (or no stack at all): refused either way, with the same advice.
 test("demo script refuses a key that does not belong to the local stack, and does not echo it", () => {
-  const result = run("http://127.0.0.1:55321", "reset");
+  const result = run("http://127.0.0.1:54321", "reset");
   expect(result.status).toBe(1);
   expect(result.stderr).toContain("Refusing to run");
   expect(result.stderr).toContain("npx supabase start");
