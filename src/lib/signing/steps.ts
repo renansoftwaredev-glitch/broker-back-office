@@ -41,6 +41,7 @@ type EventRow = {
     check?: "access_code" | "email_code"; // Task ES-2a (item 8): identity_passed
     portal?: boolean; // ES-2a fix round 1 (item 1): passed in the portal, at passed_at (recorded when the press made or reused the request)
     passed_at?: string;
+    demo?: boolean; // fix round 2 (I1): the code was shown on screen (a typed demo client), not emailed
     // a hand-off (Task 87)
     from_name?: string | null;
     from_email?: string | null;
@@ -97,7 +98,8 @@ async function auditHead(db: ScopedDb, requestId: number): Promise<{ sha256: str
 function passed(rows: EventRow[]): StampSigner["identity"] {
   const before = rows.slice(0, rows.findIndex((e) => e.kind === "signed") + 1 || rows.length);
   const pass = before.findLast((e) => e.kind === "identity_passed" && e.detail?.check);
-  return pass ? { check: pass.detail.check!, at: new Date(pass.detail.passed_at ?? pass.at), portal: !!pass.detail.portal } : null;
+  // fix round 2: the address the code went to (N2) and whether it was a demo code shown on screen (I1)
+  return pass ? { check: pass.detail.check!, at: new Date(pass.detail.passed_at ?? pass.at), portal: !!pass.detail.portal, email: pass.email, demo: !!pass.detail.demo } : null;
 }
 
 function seen(rows: EventRow[]): "opened" | "shown" | null {

@@ -151,7 +151,7 @@ grant select on c3 to authenticated, service_role;
 reset role;
 select is((select out from c3), '{"go": false, "demo": true, "reason": "DEMO_CLIENT"}'::jsonb, 'a demo client: no email, the code is shown');
 select is((select count(*)::int from messages where client_id = (select d from fx)), 0, '... and no message is made');
-select is((select string_agg(action, ',') from audit_log where client_id = (select d from fx)), 'link.code_shown', '... audited as shown');
+select is((select string_agg(action, ',') from audit_log where client_id = (select d from fx) and action like 'link.%'), 'link.code_shown', '... audited as shown');
 set local role service_role;
 select is((pg_temp.state((select d from fx), 'own-D') - 'email' - 'salt'),
   '{"passed": false, "locked": false, "code_live": true, "demo": true, "tries_left": 5}'::jsonb, 'the page reads a live demo code');

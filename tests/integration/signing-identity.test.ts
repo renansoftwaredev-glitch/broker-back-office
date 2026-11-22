@@ -46,8 +46,11 @@ const ROBIN = "robin@example.com";
 const tokenOf = (body: string) => /\/s\/([A-Za-z0-9_-]{43})/.exec(body)?.[1] ?? "";
 const tokenFor = (to: string) => tokenOf(mail.sent.findLast((m) => m.to === to && /\/s\//.test(m.body))!.body);
 const ctx = (token: string) => ({ params: Promise.resolve({ token }) });
+// each post from its own address (the /s/ limit counts 60 posts a minute per address [A]; this file posts more)
+let posts = 0;
 const form = (path: string, fields: Record<string, string>, cookie?: string, json = true) => {
   const body = new URLSearchParams(fields).toString();
+  posts += 1;
   return new Request(`http://localhost:3100${path}`, {
     method: "POST",
     body,
@@ -55,7 +58,7 @@ const form = (path: string, fields: Record<string, string>, cookie?: string, jso
       "content-type": "application/x-www-form-urlencoded",
       "content-length": String(Buffer.byteLength(body)),
       "user-agent": "Integration",
-      "x-forwarded-for": "203.0.113.8",
+      "x-forwarded-for": `203.0.113.${(posts % 250) + 1}`,
       ...(json && { accept: "application/json" }),
       ...(cookie && { cookie }),
     },
@@ -251,11 +254,11 @@ const copyWords = async (requestId: number) => {
 };
 
 test("fix 2 (I1): on a closed day the code the signer asked for still goes", async () => {
+  mail.sent.length = 0;
+  const requestId = await send("email_code"); // the request email goes before the business closes (a closed day holds it)
+  const token = tokenFor(ROBIN);
   const closed = ok(await admin.from("client_closed_days").insert({ client_id: clientId, label: "Holiday", starts_on: "2000-01-01", ends_on: "2099-12-31" }).select("id").single(), "close the business").id;
   try {
-    mail.sent.length = 0;
-    const requestId = await send("email_code");
-    const token = tokenFor(ROBIN);
     expect(await (await code(token, { action: "send" })).json()).toEqual({ done: "code_sent" });
     const typed = /\b(\d{6})\b/.exec(mail.sent.at(-1)!.body)![1]!;
     const passed = await check(token, typed);
@@ -271,14 +274,15 @@ test("fix 2 (I1): a demo client's signer sees the code on the page, never by ema
   mail.sent.length = 0;
   const requestId = await send("email_code"); // sent while the client was real (a demo client sends nothing new)
   const token = tokenFor(ROBIN);
-  const agency = ok(await admin.from("clients").select("agency_id").eq("id", clientId).single(), "read the agency").agency_id;
-  const demo = ok(await admin.from("demo_prospects").insert({ agency_id: agency, client_id: clientId, business_name: "Demo Plumbing", trade: "plumbing" }).select("id").single(), "make the client a demo").id;
+  // the service role cannot write demo_prospects: the superuser makes the client a demo for this test
+  superuserExec(`insert into public.demo_prospects (agency_id, client_id, business_name, trade) select agency_id, id, 'Demo Plumbing', 'plumbing' from public.clients where id = ${clientId}`);
   try {
     const before = mail.sent.length;
     const shown = await code(token, { action: "send" }, false);
     expect([shown.status, shown.headers.get("location")]).toEqual([303, `/s/${token}?done=code_shown`]);
     const cookie = shown.headers.get("set-cookie")!;
-    expect(cookie).toMatch(new RegExp(`^signer_demo_code=\d{6}; Path=/s/${token}; Max-Age=600; HttpOnly; SameSite=Lax`));
+    expect(cookie).toMatch(/^signer_demo_code=\d{6}; Path=\/s\/[A-Za-z0-9_-]{43}; Max-Age=600; HttpOnly; SameSite=Lax/);
+    expect(cookie).toContain(`Path=/s/${token};`);
     expect(mail.sent.length).toBe(before);
     const typed = /^signer_demo_code=(\d{6})/.exec(cookie)![1]!;
     const passed = await check(token, typed);
@@ -286,6 +290,6 @@ test("fix 2 (I1): a demo client's signer sees the code on the page, never by ema
     expect((await sign(token, cookieOf(passed))).status).toBe(200);
     expect(await copyWords(requestId)).toMatch(/Identity check: a demo code shown on screen \(a typed demo client: no email goes out\), passed/);
   } finally {
-    ok(await admin.from("demo_prospects").delete().eq("id", demo).select("id"), "the client is real again");
+    superuserExec(`delete from public.demo_prospects where client_id = ${clientId}`);
   }
 });

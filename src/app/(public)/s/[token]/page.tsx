@@ -11,7 +11,7 @@ import { formatDateTime } from "@/lib/format";
 import { CONSENT_LINE, disclosureText } from "@/lib/signing/disclosure";
 import { handOffAllowed, MAX_HANDOFFS, resolveSigningLink, SIGNER_ERRORS, type SigningLink, signingLinkPath } from "@/lib/signing/link";
 import { resolveCopyLink } from "@/lib/signing/copies";
-import { IDENTITY_COOKIE, identityOpen, identityState, type IdentityState, maskEmail } from "@/lib/signing/identity";
+import { DEMO_COOKIE, demoCode, demoCodeWords, IDENTITY_COOKIE, identityOpen, identityState, type IdentityState, maskEmail } from "@/lib/signing/identity";
 import { isLinkToken } from "@/lib/proposals/token";
 import { businessEmail } from "@/lib/signing/mail";
 import { createAdminSupabase } from "@/lib/supabase/admin";
@@ -74,9 +74,13 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
   const link = found;
   const error = typeof query.error === "string" && Object.hasOwn(SIGNER_ERRORS, query.error) ? SIGNER_ERRORS[query.error] : null;
   if (!link.inPerson) {
-    const session = (await cookies()).get(IDENTITY_COOKIE)?.value;
+    const jar = await cookies();
+    const session = jar.get(IDENTITY_COOKIE)?.value;
     const identity = await identityState(scopedDb(createAdminSupabase(), link.clientId), link, isLinkToken(session) ? session : null);
-    if (!identityOpen(identity, link)) return <CodeStep link={link} identity={identity} base={base} error={error ?? null} sent={query.done === "code_sent"} />;
+    if (!identityOpen(identity, link)) {
+      const demo = demoCode(identity, jar.get(DEMO_COOKIE)?.value); // fix round 2 (I1): a typed demo client's code, shown, never emailed
+      return <CodeStep link={link} identity={identity} base={base} error={error ?? null} sent={query.done === "code_sent"} demo={demo} />;
+    }
   }
 
   if (link.mode === "between") {
@@ -297,7 +301,7 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
 }
 
 // The code step (Task ES-2a, item 8): plain forms that work without JavaScript, each input labelled, the outcome in a status region.
-function CodeStep({ link, identity, base, error, sent }: { link: SigningLink; identity: IdentityState; base: string; error: string | null; sent: boolean }) {
+function CodeStep({ link, identity, base, error, sent, demo }: { link: SigningLink; identity: IdentityState; base: string; error: string | null; sent: boolean; demo: string | null }) {
   const note = error ?? (sent ? "We emailed you a code. It works for 10 minutes." : null);
   const tries = `${identity.triesLeft} ${identity.triesLeft === 1 ? "try" : "tries"} left before this link locks.`;
   const input = "min-h-11 rounded-md border border-border bg-card px-3 text-base";
@@ -328,11 +332,12 @@ function CodeStep({ link, identity, base, error, sent }: { link: SigningLink; id
         </form>
       ) : identity.codeLive ? (
         <>
+          {demo && <p className="font-medium">{demoCodeWords(demo)}</p>}
           <form method="post" action={`${base}/code`} className="card flex flex-col gap-4 p-4">
             <input type="hidden" name="action" value="check" />
             <div className="flex flex-col gap-1">
               <label htmlFor="identity-code" className="text-sm font-medium">
-                {`The 6-digit code we emailed to ${maskEmail(link.email)}`}
+                {demo ? "The 6-digit code shown above" : `The 6-digit code we emailed to ${maskEmail(link.email)}`}
               </label>
               <input id="identity-code" name="code" required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" aria-describedby="identity-tries" className={input} />
               <p id="identity-tries" className="meta">{tries}</p>

@@ -169,10 +169,24 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
       boxes.flatMap((b) => (b.authorization_texts ? [{ ...b.authorization_texts, ...(isAgreement(b) && { title: LINK_COPY.agreementTitle }), scope: describeScope(b.scope, b.authorization_kind) }] : [])),
       disclosure.lines,
     );
+    // fix round 2: another press on the link at the same moment got there first (it granted a box, signed or ended the request): this one
+    // stops and is answered as the link stands now (SIGNED, CLOSED, else Try again), never with a server error
+    const lost = async () => {
+      const now = await sign(null);
+      return now.error ? refused(now.error) : refuse("RETRY", 409);
+    };
     const { error: keptError } = await db.rpc("link_application_text", { p_token_hash: tokenHash(token), p_request_id: made.request_id!, p_lines: lines });
+    if (keptError?.code === "22023") return lost();
     if (keptError) throw failure("keep the text signed", keptError.code);
 
-    for (const box of needed.filter((b) => b !== agreement)) await authorize(db, token, box.id, who);
+    for (const box of needed.filter((b) => b !== agreement)) {
+      try {
+        await authorize(db, token, box.id, who);
+      } catch (caught) {
+        if ((caught as { code?: unknown }).code === "22023") return lost(); // granted by the other press meanwhile
+        throw caught;
+      }
+    }
     // F2-B: the fee agreement before the application's own signature, so a retry finds it done and signs the application alone
     if (agreement) {
       const refusal = await signAgreement(db, admin, token, link, agreement.id, { name, initials, disclosure, who, alone: false, session });
@@ -180,9 +194,14 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
     }
     // the signer's token: made here, its hash the signer's one working link for a day, the token itself never leaving this request
     const signer = newLinkToken();
-    await issueSigningHash(db, made.signer_id!, signer.hash, new Date(Date.now() + DAY + 60_000).toISOString(), made.email!);
+    try {
+      await issueSigningHash(db, made.signer_id!, signer.hash, new Date(Date.now() + DAY + 60_000).toISOString(), made.email!);
+    } catch (caught) {
+      if ((caught as { code?: unknown }).code === "SG005") return lost();
+      throw caught;
+    }
     const signing = await resolveSigningLink(admin, signer.token);
-    if (!signing || signing.mode !== "open") return refuse("RETRY", 409);
+    if (!signing || signing.mode !== "open") return lost();
     // C448: the portal's own disclosure, as step 5 shows it; recorded only once the name is accepted (ES-2a fix round 1, as /s/ since item 14)
     const before = () => consentStep(db, signing, who, disclosure);
     const signed = await signStep(db, admin, signing, signer.token, { name, method: "typed", field: () => null }, who, { portal: true, before });

@@ -15,7 +15,8 @@ import { bytea } from "./store";
 // sender: each goes through signing_message_begin (the send gate; the stored copy has the link masked) and signing_message_finish. Every
 // one with a link says how to ask for paper. Nothing here logs an address, a name or the link.
 
-export type SigningMail = { sent: boolean; code?: string };
+// shown: a typed demo client's code, which goes to no one and is shown on the page instead (fix round 2, I1)
+export type SigningMail = { sent: boolean; code?: string; shown?: string };
 type Kind = "signing_request" | "signing_reminder" | "signing_done" | "signing_turn" | "signing_cancelled";
 
 const failure = (what: string, code: string | undefined) => Object.assign(new Error(`Could not ${what}`), { code });
@@ -285,7 +286,8 @@ async function sendCode(
   m: { subject: string; lines: string[]; business: string; from: ["signing_signers" | "document_links", number]; begin: (salt: string, hash: string, subject: string, body: string) => Rpc; finish: (f: Finished) => Rpc },
 ): Promise<SigningMail> {
   const from = await businessEmail(db);
-  if (!from.sender) return { sent: false, code: "NO_EMAIL_SENDER" };
+  // fix round 2 (I1): a typed demo client needs no sender, as its code is shown, not emailed (the database decides again in begin)
+  if (!from.sender && !(await isDemoClient(db))) return { sent: false, code: "NO_EMAIL_SENDER" };
   const code = emailCode();
   const salt = randomBytes(16);
   const footer = await footed(
@@ -296,8 +298,15 @@ async function sendCode(
   );
   const { data, error } = await m.begin(bytea(salt), bytea(await codeHash(code, salt)), m.subject, footer.body);
   if (error) throw failure("start a code email", error.code);
-  const begun = data as { go: boolean; reason?: string; message_id?: number; to?: string };
+  const begun = data as { go: boolean; demo?: boolean; reason?: string; message_id?: number; to?: string };
+  if (begun.demo) return { sent: false, code: "DEMO_CLIENT", shown: code };
   if (!begun.go || !begun.message_id || !begun.to) return { sent: false, code: begun.reason ?? "BLOCKED" };
+  if (!from.sender) {
+    // the client stopped being a demo between the two reads: the email cannot go, so the code is taken back
+    const { error: finishError } = await m.finish({ p_message_id: begun.message_id, p_provider_id: null as unknown as string, p_error_code: "NO_EMAIL_SENDER", p_permanent: false });
+    if (finishError) throw failure("record a code email", finishError.code);
+    return { sent: false, code: "NO_EMAIL_SENDER" };
+  }
   let providerId: string | null = null;
   let failed: string | null = null;
   let permanent = false;
@@ -313,6 +322,13 @@ async function sendCode(
   const { error: finishError } = await m.finish({ p_message_id: begun.message_id, p_provider_id: providerId as string, p_error_code: failed as string, p_permanent: permanent });
   if (finishError) throw failure("record a code email", finishError.code);
   return failed ? { sent: false, code: failed } : { sent: true };
+}
+
+// A typed demo client (public.demo_prospects: the send gate's own DEMO_CLIENT test, through client_is_demo), read with the service role.
+async function isDemoClient(db: ScopedDb): Promise<boolean> {
+  const { data, error } = await db.rpc("client_is_demo", {});
+  if (error) throw failure("read the client", error.code);
+  return data === true;
 }
 
 export type Stopped = "voided" | "declined" | "paper_requested";

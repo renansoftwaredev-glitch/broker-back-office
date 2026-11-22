@@ -104,7 +104,7 @@ select ok(not has_function_privilege('authenticated', 'public.signing_identity_s
 
 set local role service_role;
 select is(pg_temp.state((select id from q1), 'link-1'),
-  jsonb_build_object('check', 'access_code', 'passed', false, 'locked', false, 'code_live', false, 'salt', (select salt from k), 'tries_left', 5),
+  jsonb_build_object('check', 'access_code', 'passed', false, 'locked', false, 'code_live', false, 'demo', false, 'salt', (select salt from k), 'tries_left', 5),
   'the link starts unchecked, with the salt to hash a typed code and 5 tries');
 select is(pg_temp.try((select id from q1), 'link-1', '9999'), 'wrong', 'a wrong code is refused');
 select pg_temp.try((select id from q1), 'link-1', '9999') from generate_series(1, 3);

@@ -1,5 +1,5 @@
 import { buttonVariants } from "@/components/ui/button";
-import { type LinkIdentityState, maskEmail } from "@/lib/signing/identity";
+import { demoCodeWords, type LinkIdentityState, maskEmail } from "@/lib/signing/identity";
 import { SIGNER_ERRORS } from "@/lib/signing/link";
 
 // What the code step says after a post, by the code= or code_error= the code route sends back (anything else: nothing).
@@ -23,7 +23,8 @@ const INPUT = "min-h-11 w-40 rounded-md border border-current bg-transparent px-
  * forms posting to /d/<token>/code, each input labelled, the outcome in a status region. The page's GET never sends a code; the client asks
  * for one. Once this browser passed, one line says so and the Sign button works. `base` is /d/<token>/code (the action of every form).
  */
-export function PortalCodeStep({ base, state, notice, level = 2 }: { base: string; state: LinkIdentityState; notice: { error: string | null; sent: boolean }; level?: 2 | 3 }) {
+// demo: a typed demo client's live code, shown here because no email goes out (fix round 2, I1); null for every real client
+export function PortalCodeStep({ base, state, notice, level = 2, demo = null }: { base: string; state: LinkIdentityState; notice: { error: string | null; sent: boolean }; level?: 2 | 3; demo?: string | null }) {
   const Heading = level === 2 ? "h2" : "h3";
   const to = maskEmail(state.email);
   const note = notice.error ?? (notice.sent ? "We emailed you a code. It works for 10 minutes." : null);
@@ -45,11 +46,12 @@ export function PortalCodeStep({ base, state, notice, level = 2 }: { base: strin
         <p className="text-sm">Too many wrong codes, so signing is locked on this link. Ask your funding specialist for a new link.</p>
       ) : state.codeLive ? (
         <>
+          {demo && <p className="text-sm font-medium">{demoCodeWords(demo)}</p>}
           <form method="post" action={base} className="flex flex-col gap-3">
             <input type="hidden" name="action" value="check" />
             <div className="flex flex-col gap-1">
               <label htmlFor="portal-code" className="text-sm font-medium">
-                {`The 6-digit code we emailed to ${to}`}
+                {demo ? "The 6-digit code shown above" : `The 6-digit code we emailed to ${to}`}
               </label>
               <input id="portal-code" name="code" required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" aria-describedby="portal-code-tries" className={INPUT} />
               <p id="portal-code-tries" className="text-xs">

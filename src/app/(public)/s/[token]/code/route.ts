@@ -1,8 +1,8 @@
 import { createAdminSupabase } from "@/lib/supabase/admin";
-import { identityState, sessionCookie, tryCode } from "@/lib/signing/identity";
+import { demoCookie, identityState, sessionCookie, tryCode } from "@/lib/signing/identity";
 import { caller, signerAnswer, signingRoute } from "@/lib/signing/link";
 import { sendSigningCode } from "@/lib/signing/mail";
-import { linkNotFound, smallBody } from "@/lib/vault/link";
+import { linkNotFound, linkReply, smallBody } from "@/lib/vault/link";
 
 // What a code email that did not go reads as on the page.
 const NOT_SENT: Record<string, [string, number]> = { TOO_SOON: ["CODE_SOON", 429], TOO_MANY: ["CODE_MANY", 429], LOCKED: ["LOCKED", 403], DEMO_CLIENT: ["DEMO", 409] };
@@ -28,6 +28,13 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
         if (state.check !== "email_code") return signerAnswer(request, token, { error: "SG005" }, 409);
         const mail = await sendSigningCode(db, { clientId: link.clientId, signerId: link.signerId, linkHash: link.hash, title: link.title, business: link.business, name: link.name });
         if (mail.sent) return signerAnswer(request, token, { done: "code_sent" });
+        // fix round 2 (I1): a typed demo client emails no one; this browser alone is shown the code (a script gets it, a form a cookie)
+        if (mail.shown) {
+          if (request.headers.get("accept")?.includes("application/json")) return linkReply({ done: "code_shown", code: mail.shown });
+          const shown = signerAnswer(request, token, { done: "code_shown" });
+          shown.headers.append("Set-Cookie", demoCookie(token, mail.shown, "/s"));
+          return shown;
+        }
         const [error, status] = NOT_SENT[mail.code ?? ""] ?? ["CODE_NOT_SENT", 409];
         return signerAnswer(request, token, { error }, status);
       }

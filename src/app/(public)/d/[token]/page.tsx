@@ -20,7 +20,7 @@ import { isRoutePipeline } from "@/lib/funding/phases";
 import { feeLine, fileSummary, hoursLine, neededGroups, nothingAsked, portalDate, signedCards, statementsLine, stillAsked, withOfferTerms } from "@/lib/funding/portal";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
-import { IDENTITY_COOKIE, linkIdentityState } from "@/lib/signing/identity";
+import { DEMO_COOKIE, demoCode, IDENTITY_COOKIE, linkIdentityState } from "@/lib/signing/identity";
 import { portalDisclosure } from "@/lib/signing/steps";
 import { isLinkToken } from "@/lib/proposals/token";
 import { formatMoneyShort } from "@/lib/money";
@@ -73,9 +73,11 @@ export default async function DocumentLinkPage({ params, searchParams }: PagePro
   const query = await searchParams;
   const fromCode = typeof query.code === "string" || typeof query.code_error === "string";
   const identity = async (level?: 3) => {
-    const session = (await cookies()).get(IDENTITY_COOKIE)?.value;
+    const jar = await cookies();
+    const session = jar.get(IDENTITY_COOKIE)?.value;
     const state = await linkIdentityState(db, token, isLinkToken(session) ? session : null);
-    return <PortalCodeStep base={`/d/${token}/code`} state={state} notice={codeNotice(query.code_error, query.code)} level={level} />;
+    const demo = demoCode(state, jar.get(DEMO_COOKIE)?.value); // fix round 2 (I1): a typed demo client's code, shown, never emailed
+    return <PortalCodeStep base={`/d/${token}/code`} state={state} notice={codeNotice(query.code_error, query.code)} level={level} demo={demo} />;
   };
   const [view, portal] = await Promise.all([linkView(db, link), portalView(db, link, token)]);
   const funding = portal.pack === "funding";

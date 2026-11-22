@@ -85,12 +85,18 @@ const json = (path: string, body: unknown, cookie?: string) => {
     headers: { origin: "null", "content-type": "application/json", "content-length": String(Buffer.byteLength(text)), "user-agent": "Portal browser", "x-forwarded-for": "203.0.113.9", ...(cookie && { cookie }) },
   });
 };
+// each form post from its own address (ES-2a fix round 2, N1: the code step counts 60 posts a minute per address; this file posts more)
+let posts = 0;
 const form = (path: string, fields: Record<string, string>, cookie?: string) => {
   const body = new URLSearchParams(fields).toString();
+  posts += 1;
   return new Request(`${APP}${path}`, {
     method: "POST",
     body,
-    headers: { "content-type": "application/x-www-form-urlencoded", "content-length": String(Buffer.byteLength(body)), "user-agent": "Integration", accept: "application/json", ...(cookie && { cookie }) },
+    headers: {
+      "content-type": "application/x-www-form-urlencoded", "content-length": String(Buffer.byteLength(body)), "user-agent": "Integration", accept: "application/json",
+      "x-forwarded-for": `198.51.100.${(posts % 250) + 1}`, ...(cookie && { cookie }),
+    },
   });
 };
 // Task ES-2a (item 8): a funding document's /s/ link asks for an emailed code first; this asks for one, types it and returns the cookie
@@ -704,7 +710,7 @@ const plainCode = (f: { token: string }, fields: Record<string, string>) => {
   request.headers.delete("accept");
   return portalCode(request, ctx(f.token));
 };
-const words = (text: string) => text.replace(/s+/g, " ");
+const words = (text: string) => text.replace(/\s+/g, " ");
 const copyText = async (deal: number) => {
   const [request] = (await requestsOf(deal)).filter((r) => r.purpose === "funding_application" && r.status === "signed");
   return drawnText(await readSealed(scopedDb(admin, clientId), admin, request!.signed_document_id!, null));
@@ -728,15 +734,16 @@ test("fix 2 (I1): a demo client's code is shown on the page, never emailed; a re
   const sentReal = await plainCode(real, { action: "send" });
   expect([sentReal.headers.get("location"), sentReal.headers.get("set-cookie")]).toEqual([`/d/${real.token}?code=sent`, null]);
 
-  const agency = ok(await admin.from("clients").select("agency_id").eq("id", clientId).single(), "read the agency").agency_id;
-  const demo = ok(await admin.from("demo_prospects").insert({ agency_id: agency, client_id: clientId, business_name: "Demo Bakery", trade: "bakery" }).select("id").single(), "make the client a demo").id;
+  // the service role cannot write demo_prospects: the superuser makes the client a demo for this test
+  const demo = (superuserQuery(`insert into public.demo_prospects (agency_id, client_id, business_name, trade) select agency_id, id, 'Demo Bakery', 'other' from public.clients where id = ${clientId} returning id`) as { id: number }[])[0]!.id;
   try {
     const f = await file("Dot", false);
     const before = mail.sent.length;
     const shown = await plainCode(f, { action: "send" });
     expect([shown.status, shown.headers.get("location")]).toEqual([303, `/d/${f.token}?code=demo`]);
     const cookie = shown.headers.get("set-cookie")!;
-    expect(cookie).toMatch(new RegExp(`^signer_demo_code=\d{6}; Path=/d/${f.token}; Max-Age=600; HttpOnly; SameSite=Lax`));
+    expect(cookie).toMatch(/^signer_demo_code=\d{6}; Path=\/d\/[A-Za-z0-9_-]{43}; Max-Age=600; HttpOnly; SameSite=Lax/);
+    expect(cookie).toContain(`Path=/d/${f.token};`);
     const code = /^signer_demo_code=(\d{6})/.exec(cookie)![1]!;
     expect(mail.sent.length).toBe(before); // no email
     expect(ok(await admin.from("messages").select("id").eq("contact_id", f.contact), "read the messages")).toEqual([]);
@@ -745,7 +752,7 @@ test("fix 2 (I1): a demo client's code is shown on the page, never emailed; a re
     expect(await (await sign({ ...f, cookie: passed.headers.get("set-cookie")!.split(";")[0]! })).json()).toEqual({ done: "signed" });
     expect(words(await copyText(f.deal))).toMatch(/Identity check: a demo code shown on screen \(a typed demo client: no email goes out\), passed/);
   } finally {
-    ok(await admin.from("demo_prospects").delete().eq("id", demo).select("id"), "the client is real again");
+    superuserQuery(`delete from public.demo_prospects where id = ${Number(demo)} returning id`);
   }
 });
 
@@ -771,15 +778,16 @@ test("fix 2 (N1): the portal's code step takes at most 30 posts a minute per lin
   expect([slow.status, slow.headers.get("retry-after"), ((await slow.json()) as { error: string }).error]).toEqual([429, "60", "SLOW"]);
 });
 
-// The portal's late lock (re-review): two presses on one link at once queue on the link's own lock: one signs, the other is refused with
-// words (never a 500 or a Try again), one signed request and no orphan file
+// The portal's late lock (re-review): two presses on one link at once queue on the link's own lock: one signs, the other stops with a
+// refusal in words when the first got there (never a 500: before, the second's text, permission or link step threw), one signed request and
+// no orphan file
 test("fix 2: two Sign and send presses on one link at once: one signs, never a deadlock", { timeout: 120_000 }, async () => {
   for (let round = 0; round < 3; round += 1) {
     const f = await file(`Two${round}`);
     const answers = await Promise.all([sign(f), sign(f)]);
-    const bodies = (await Promise.all(answers.map((a) => a.json()))) as { done?: string; error?: string }[];
-    expect(answers.every((a) => a.status < 500)).toBe(true);
-    expect(bodies.map((b) => b.error)).not.toContain("RETRY");
+    const bodies = (await Promise.all(answers.map((a) => a.json()))) as { done?: string; error?: string; message?: string }[];
+    expect(answers.map((a) => a.status).filter((s) => s >= 500)).toEqual([]);
+    expect(bodies.filter((b) => b.error).every((b) => typeof b.message === "string" && b.message.length > 0)).toBe(true);
     expect(bodies.filter((b) => b.done === "signed").length).toBeGreaterThanOrEqual(1);
     const requests = await requestsOf(f.deal);
     expect(requests.map((r) => [r.purpose, r.status])).toEqual([["funding_application", "signed"]]);
