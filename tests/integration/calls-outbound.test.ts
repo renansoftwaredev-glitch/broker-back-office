@@ -321,6 +321,19 @@ test("a credit-repair client's Call is refused on the server and nothing rings; 
   expect(funding.account.calls).toHaveLength(1);
 });
 
+// F2-N fix round 2 (re-review M5): the demo exception of the credit-repair refusal: a demo agency's calls are recorded on any pack (EN283)
+test("a demo agency's credit-repair client's Call is still recorded Demo", async () => {
+  const demo = await fx.member("owner");
+  ok(await admin.from("agencies").update({ is_demo: true }).eq("id", fx.agencyId).select("id"), "make the agency a demo");
+  try {
+    const clientId = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `Demo Credit ${randomUUID().slice(0, 6)}`, pack_key: "credit-repair" }).select("id").single(), "a demo credit-repair client").id;
+    const ann = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ann", phone: ANN }).select("id").single(), "add Ann").id;
+    expect(await as(demo, () => startCall({ clientId, contactId: ann }))).toMatchObject({ ok: true, data: { demo: true, cellEnding: null } });
+  } finally {
+    ok(await admin.from("agencies").update({ is_demo: false }).eq("id", fx.agencyId).select("id"), "the agency is no demo again");
+  }
+});
+
 test("a demo agency's Call is recorded Demo and never reaches Twilio (EN283)", async () => {
   const demo = await fx.member("owner");
   ok(await admin.from("agencies").update({ is_demo: true }).eq("id", fx.agencyId).select("id"), "make the agency a demo");

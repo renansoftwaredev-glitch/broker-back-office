@@ -625,7 +625,7 @@ test.describe.serial("conversations", () => {
       await expect(mara.getByText("Texts go only to people who agreed to texts. Send offers and amounts by email.")).toBeVisible();
       await mara.getByRole("combobox", { name: "Message" }).fill("Your offer: $50,000 at a 1.35 factor");
       await mara.getByRole("button", { name: "Send", exact: true }).click();
-      await expect(mara.getByRole("alert")).toContainText("Send offers and amounts by email, not text.");
+      await expect(mara.getByRole("alert")).toContainText('Send offers and amounts by email, not text. (It mentions "offer".)'); // fix round 2, M3
       await mara.getByRole("combobox", { name: "Message" }).fill("Got your statements, thanks.");
       await mara.getByRole("button", { name: "Send", exact: true }).click();
       await expect(mara.getByText("Demo: not sent.", { exact: true })).toBeVisible();

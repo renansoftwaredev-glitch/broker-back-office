@@ -141,7 +141,8 @@ test.describe.serial("twilio", () => {
     await expect(twilioCard.getByText("Connected", { exact: true })).toBeVisible();
     expect(account.services.map((s) => s.friendly_name)).toEqual([`Trifecta ${fundingId}`]);
     await expect(page.getByLabel("Text through").locator("option")).toHaveText(["Twilio", "GoHighLevel"]);
-    await expect(page.getByText("Funding texts are status updates and appointment reminders only. Offers go by email.")).toBeVisible();
+    // fix round 2 (re-review I2; Ruling EN968): the team's own texts go too
+    await expect(page.getByText("Funding texts are your team's own texts to people who agreed to texts, status updates and appointment reminders. Offers and amounts go by email.")).toBeVisible();
     const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(violations.map((v) => v.id)).toEqual([]);
     await page.goto(`/clients/${fundingId}/settings/phone-numbers`);

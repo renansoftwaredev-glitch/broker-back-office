@@ -95,7 +95,8 @@ test("FN001 and FN002 in the spec's words (§18.4), and the run log's words for 
   expect(CODE_MESSAGES.FN002).toBe(
     "On funding, your own texts go to people who agreed to texts, with no offers or amounts, and workflows text only status updates and appointment reminders. Use email for the rest.",
   );
-  expect(reasonText("FUNDING_TEXT_NOT_ALLOWED")).toBe("funding workflows text only status updates and appointment reminders");
+  // fix round 2 (re-review M1): a person meets it too (a single invoice by text), so the words name no workflow
+  expect(reasonText("FUNDING_TEXT_NOT_ALLOWED")).toBe("on funding, only your team's own texts, status updates and appointment reminders go by text");
   expect(reasonText("FUNDING_TEXT_OFFER")).toBe("offers and amounts go to funding customers by email, not text");
   expect(reasonText("FN001")).toBe("the business address is missing from Broker profile, and funding marketing emails must show it");
 });

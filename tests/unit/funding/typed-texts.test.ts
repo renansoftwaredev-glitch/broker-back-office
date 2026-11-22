@@ -18,6 +18,10 @@ test("a funding text that reads as an offer is refused in plain words, with the 
   expect(oneOffWords({ ok: false, code: "FUNDING_TEXT_OFFER", emailInstead: true }, "sms", "America/Chicago")).toBe(
     "Send offers and amounts by email, not text. Send it by email instead?",
   );
+  // fix round 2 (re-review M3): with what tripped it, the gate's first match
+  expect(oneOffWords({ ok: false, code: "FUNDING_TEXT_OFFER", key: "50,000", emailInstead: false }, "sms", "America/Chicago")).toBe(
+    'Send offers and amounts by email, not text. (It mentions "50,000".)',
+  );
 });
 
 // review I2: the code fires for credit repair and for a client with no provider it may use (no sending row, or one set to Telnyx)

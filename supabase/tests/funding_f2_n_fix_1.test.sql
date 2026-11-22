@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(24);
+select plan(27);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -82,7 +82,8 @@ select is(pg_temp.sent((select f from fx), (select fn from fx), 'Got your statem
 select is(pg_temp.sent((select f from fx), (select fs from fx), 'Got your statements, thanks') ->> 'reason', 'OPTED_OUT', 'after a STOP it is refused');
 select is(pg_temp.sent((select f from fx), (select fq from fx), 'Got your statements, thanks') ->> 'reason', 'QUIET_HOURS', 'at night it waits');
 select is(pg_temp.sent((select f from fx), (select f1 from fx), 'Your offer is ready, call me'),
-  '{"go": false, "decision": "block", "reason": "FUNDING_TEXT_OFFER", "fallback": "email"}', 'one that reads as an offer is refused, by email instead');
+  '{"go": false, "decision": "block", "reason": "FUNDING_TEXT_OFFER", "fallback": "email", "detail": {"match": "offer"}}',
+  'one that reads as an offer is refused, by email instead, naming what tripped it (fix round 2, re-review M3)');
 select is((select count(*)::int from messages m where m.contact_id = (select f1 from fx)), 1, 'the refused offer began no message');
 reset role;
 update messaging_settings set a2p_status = 'submitted' where client_id = (select f from fx);
@@ -102,13 +103,28 @@ select is(private.send_gate((select f from fx), (select f1 from fx), 'sms', 'tra
 select is(private.send_gate((select f from fx), (select f1 from fx), 'sms', 'marketing', null, null, 'status', false, now(), '{"typed": "Hi"}'::jsonb) ->> 'reason',
   'SMS_CONTENT_CLASS', 'a marketing text is refused whatever it carries');
 set local role service_role;
-select throws_ok($$select public.message_begin((select f from fx), (select f1 from fx), pg_temp.typed('Hi') - 'user_id')$$, '22023', null, 'typed is a person''s own');
-select throws_ok($$select public.message_begin((select f from fx), (select f1 from fx), pg_temp.typed('Hi', '{"user_id": null, "ai_assist": "auto", "ai_sources": {}, "reply_to": "1"}'))$$,
-  '22023', null, '... never Auto-pilot''s');
-select throws_ok($$select public.message_begin((select f from fx), (select f1 from fx), pg_temp.typed('Hi', '{"channel": "email", "subject": "Hi"}'))$$, '22023', null, '... a text');
-select throws_ok($$select public.message_begin((select f from fx), (select f1 from fx), pg_temp.typed('Hi', '{"purpose": "marketing"}'))$$, '22023', null, '... transactional');
-select throws_ok($$select public.message_begin((select f from fx), (select f1 from fx), pg_temp.typed('Hi', '{"kind": "chase"}'))$$, '22023', null, '... of no kind');
-select throws_ok($$select public.message_begin((select f from fx), (select f1 from fx), pg_temp.typed('Hi', '{"typed": "yes"}'))$$, '22023', null, '... and marked true');
+-- fix round 2 (re-review M5): each with the typed check's own words, so each case proves its own condition
+reset role;
+create function pg_temp.refused(p_extra jsonb, p_minus text default null) returns text language plpgsql as $f$
+begin
+  perform public.message_begin((select f from fx), (select f1 from fx), case when p_minus is null then pg_temp.typed('Hi', p_extra) else pg_temp.typed('Hi', p_extra) - p_minus end);
+  return 'no error';
+exception when sqlstate '22023' then
+  return sqlerrm;
+end
+$f$;
+grant execute on function pg_temp.refused(jsonb, text) to service_role;
+set local role service_role;
+select is(pg_temp.refused('{}', 'user_id'), 'a typed text is a person''s own transactional text, from server code only', 'typed is a person''s own');
+select is(pg_temp.refused('{"ai_assist": "auto", "ai_sources": {}, "reply_to": "1"}'), 'a typed text is a person''s own transactional text, from server code only', '... never Auto-pilot''s');
+select is(pg_temp.refused('{"channel": "email", "subject": "Hi"}'), 'a typed text is a person''s own transactional text, from server code only', '... a text');
+select is(pg_temp.refused('{"purpose": "marketing"}'), 'a typed text is a person''s own transactional text, from server code only', '... transactional');
+select is(pg_temp.refused('{"kind": "chase"}'), 'a typed text is a person''s own transactional text, from server code only', '... of no kind');
+select is(pg_temp.refused('{"typed": "yes"}'), 'a typed text is a person''s own transactional text, from server code only', '... and marked true');
+select is(pg_temp.refused('{"template": "status_update"}'), 'a typed text is a person''s own transactional text, from server code only', '... never with a template key');
+select is(pg_temp.refused('{"system": "invoice"}'), 'a typed text is a person''s own transactional text, from server code only', '... never a system send');
+select is(pg_temp.refused('{"receptionist_session": "00000000-0000-0000-0000-000000000001", "from": "+13125550100"}'),
+  'a typed text is a person''s own transactional text, from server code only', '... never a receptionist''s');
 
 -- ---------------------------------------------------------------- credit repair exactly as before
 select is(pg_temp.sent((select r from fx), (select r1 from fx), 'Thanks!', '{"provider": "ghl"}'), '{"go": true}', 'a credit-repair typed text to a contact with a deal goes');
@@ -119,7 +135,7 @@ reset role;
 select is((select array_agg(t) from unnest(array[
     '$5,000 is ready', 'about $ 500', 'You could get 50k', 'around 1.5K this week', 'a 12% fee', '12 % back', 'ten percent', 'Your OFFER is in',
     'two offers', 'You are approved', 'the approval came', 'pre-approved', 'You were preapproved', 'You qualify', 'you qualified', 'the rate',
-    'rates went up', 'a factor of 1.3', 'payback in 6 months', 'the term sheet', 'Term Sheets attached', E'＄５０', E'of​fer']) t
+    'rates went up', 'a factor of 1.3', 'payback in 6 months', 'the term sheet', 'Term Sheets attached', E'\uFF04\uFF15\uFF10', E'of\u200Bfer']) t
   where not private.funding_offer_words(t)), null, 'every offer word, amount and percentage is caught, fullwidth and hidden characters too');
 select is((select array_agg(t) from unnest(array[
     'Got your statements, thanks', 'Can you send the June statement?', 'Call me at 3 PM', 'We need page 2 of 4', 'Thanks!', 'We operate on Fridays',

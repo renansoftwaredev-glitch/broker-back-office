@@ -26,7 +26,10 @@ test("a funding account chooses Twilio or GoHighLevel, its stored choice selecte
   const html = form({ statusOnly: true });
   expect(choices(html)).toEqual(["twilio", "ghl"]);
   expect(html).toMatch(/<option[^>]*value="twilio"[^>]*selected/);
-  expect(textOf(html)).toContain("Funding texts are status updates and appointment reminders only. Offers go by email.");
+  // fix round 2 (re-review I2; Ruling EN968): the team's own texts go too
+  expect(textOf(html)).toContain(
+    "Funding texts are your team's own texts to people who agreed to texts, status updates and appointment reminders. Offers and amounts go by email.",
+  );
   expect(textOf(html)).not.toContain("GoHighLevel only");
 });
 

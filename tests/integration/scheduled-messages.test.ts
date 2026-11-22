@@ -123,8 +123,18 @@ test("a funding account's own texts go through Twilio, now and later; an offer i
   session.client = owner.client;
   expect(await text(contactId, "Got your statements, thanks")).toMatchObject({ ok: true });
   expect(account.messages.map((m) => m.body)).toEqual([expect.stringContaining("Got your statements, thanks")]);
-  expect(await text(contactId, "Your offer: $50,000 at a 1.35 factor")).toEqual({ ok: false, error: "Send offers and amounts by email, not text." });
+  // fix round 2 (re-review M3): the refusal names what tripped it, the first match in the text
+  expect(await text(contactId, "Your offer: $50,000 at a 1.35 factor")).toEqual({ ok: false, error: 'Send offers and amounts by email, not text. (It mentions "offer".)' });
   expect(account.messages).toHaveLength(1);
+  // fix round 2 (re-review M6): Send later refuses an offer text when it is scheduled, in the same words, so it never fails later
+  const { timezone } = ok(await admin.from("clients").select("timezone").eq("id", clientId).single(), "read the zone");
+  const at = isoToWallClock(new Date(Date.now() + 120_000).toISOString(), timezone);
+  expect(await scheduleMessage({ contact_id: contactId, channel: "sms", subject: "", body: "You qualify for 50 thousand", from: number, at })).toEqual({
+    ok: false,
+    error: expect.any(String),
+    fieldErrors: { body: 'Send offers and amounts by email, not text. (It mentions "qualify".)' },
+  });
+  expect(ok(await admin.from("scheduled_messages").select("id").eq("client_id", clientId), "the scheduled rows")).toEqual([]);
   const later = await scheduleDue(clientId, contactId, number, "Can you send the June statement?");
   await drain();
   expect(ok(await admin.from("scheduled_messages").select("status").eq("id", later).single(), "read the row").status).toBe("sent");
