@@ -168,6 +168,8 @@ select is((select email || ':' || (detail ? 'demo')::text from signing_events wh
 
 -- ---------------------------------------------------------------- I1: a typed demo client sees its code on screen
 
+-- C608: a typed demo client counts only in Trifecta's own agency (platform_settings.own_agency_id); agency 1 is ours from here on
+update private.platform_settings set own_agency_id = (select id from agencies where name = 'agency-1');
 set local role service_role;
 create temp table c3 as select pg_temp.code((select d from fx), 'own-D', '777777') as out;
 grant select on c3 to authenticated, service_role;

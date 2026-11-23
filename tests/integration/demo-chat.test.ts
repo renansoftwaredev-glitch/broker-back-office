@@ -16,7 +16,7 @@ import type { ActionResult } from "@/lib/actions/result";
 import { DEMO_WORDS } from "@/lib/demo/context";
 import { TRADE_FACTS } from "@/lib/demo/trades";
 import { LINES } from "@/lib/receptionist/lines";
-import { dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, trackTestTrigger } from "./db";
+import { asOwnAgency, dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, trackTestTrigger } from "./db";
 import { type AnthropicMock, startAnthropicMock } from "./mocks/anthropic";
 
 const admin = localAdmin();
@@ -70,14 +70,19 @@ async function demoProspect(name: string, { open = true }: { open?: boolean } = 
     ${open ? `insert into public.client_business_hours (client_id, weekday, opens, closes) select ${clientId}, d, '00:00', '23:59' from generate_series(0, 6) d;` : ""}
   end $$`);
   const calendarId = ok(await admin.from("calendars").select("id").eq("client_id", clientId).single(), "read the calendar").id;
-  const prospectId = ok(
-    await owner.client.rpc("demo_prospect_save", {
-      p_client_id: clientId, p_business_name: name, p_business_phone: "+16105551234", p_website: "https://comfort.example.com", p_trade: "hvac", p_area: "Allentown, PA",
-      p_fee_cents: 8_900, p_fee_label: "diagnostic", p_urgent_words: [...TRADE_FACTS.hvac.urgent], p_on_call_phone: "+16105559876", p_timezone: ZONE, p_calendar_id: calendarId,
-    }),
-    "save the prospect",
-  );
-  return { prospectId, clientId, calendarId };
+  const restore = asOwnAgency(fx.agencyId); // C608: only our own agency's owner saves a demo prospect; the chat itself needs nothing more
+  try {
+    const prospectId = ok(
+      await owner.client.rpc("demo_prospect_save", {
+        p_client_id: clientId, p_business_name: name, p_business_phone: "+16105551234", p_website: "https://comfort.example.com", p_trade: "hvac", p_area: "Allentown, PA",
+        p_fee_cents: 8_900, p_fee_label: "diagnostic", p_urgent_words: [...TRADE_FACTS.hvac.urgent], p_on_call_phone: "+16105559876", p_timezone: ZONE, p_calendar_id: calendarId,
+      }),
+      "save the prospect",
+    );
+    return { prospectId, clientId, calendarId };
+  } finally {
+    restore();
+  }
 }
 const start = (demo: Demo) => as(owner, () => startDemoChat({ prospectId: demo.prospectId })).then(data);
 const say = (demo: Demo, chat: { session: string; gen: number }, text: string) => as(owner, () => sayDemoLine({ prospectId: demo.prospectId, ...chat, text }));

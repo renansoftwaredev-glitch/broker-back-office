@@ -125,6 +125,9 @@ select lives_ok($$select client_internal_set((select p from fx), true), client_i
 reset role;
 select is((select array[ai_step_facts(p) ->> 'addon', ai_step_facts(p) ->> 'tier', ai_step_facts(q) ->> 'addon'] from fx), array['true', 'growth', 'false'],
   'ai_step_facts(the demo client).addon is true with the tier (Q has none yet)');
+-- C608: the demo line is Trifecta's own agency's only (platform_settings.own_agency_id); agency 1 is ours from here on
+-- (c608_demo_own_agency.test.sql has the other agencies and the unset case)
+update private.platform_settings set own_agency_id = (select id from agencies where name = 'agency-1');
 
 -- ---------------------------------------------------------------- save: who, and what is refused
 

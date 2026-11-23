@@ -12,13 +12,14 @@ end $$;
 
 -- ES-2a fix round 4b (EN1003): a client of the demo agency (agencies.is_demo) gets the portal's code on screen, as a typed demo client
 -- does; our own agency's client and an outside client are emailed theirs. Fixtures (superuser; rolled back): agency 'outside' with client
--- F and the typed demo client D, our own agency 'own' (platform_settings.own_agency_id) with client O, the demo agency 'demo' with client
--- X; each a funding client with Dee, a deal and a live portal link (hash 'own-<client>').
+-- F, our own agency 'own' (platform_settings.own_agency_id) with client O and the typed demo client D (C608: a typed demo client counts in
+-- our own agency only; c608_demo_own_agency.test.sql has an outside one), the demo agency 'demo' with client X; each a funding client with
+-- Dee, a deal and a live portal link (hash 'own-<client>').
 insert into agencies (name, is_demo) values ('outside', false), ('own', false), ('demo', true);
 update private.platform_settings set own_agency_id = (select id from agencies where name = 'own');
 insert into clients (agency_id, name, timezone, pack_key, created_at)
   select a.id, v.n, 'America/New_York', 'funding', now() - interval '400 days'
-  from (values ('F', 'outside'), ('D', 'outside'), ('O', 'own'), ('X', 'demo')) v (n, agency) join agencies a on a.name = v.agency;
+  from (values ('F', 'outside'), ('D', 'own'), ('O', 'own'), ('X', 'demo')) v (n, agency) join agencies a on a.name = v.agency;
 insert into demo_prospects (agency_id, client_id, business_name, trade) select agency_id, id, 'Demo Plumbing', 'plumbing' from clients where name = 'D';
 insert into pipelines (client_id, key, name) select id, 'business_funding', 'Business funding' from clients;
 insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind) select p.client_id, p.id, 'new_application', 'New', 1, 'open' from pipelines p;

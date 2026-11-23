@@ -6618,7 +6618,7 @@ isOneToOne: false
                            },
 "receptionist_knowledge_refresh_claim":
 { Args: { "p_limit": number }; Returns: {
-              "business": string,"client_id": number,"id": number,"source_url": string
+              "business": string,"client_id": number,"id": number,"pack_key": string,"source_url": string
             }[]
                            },
 "receptionist_knowledge_refresh_save":

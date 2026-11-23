@@ -5,7 +5,7 @@ import { type AnthropicMock, startAnthropicMock } from "../integration/mocks/ant
 import { type SiteMock, startSiteMock } from "../integration/mocks/site";
 import { ANTHROPIC_MOCK_PORT, AUDIT_SITE_MOCK_PORT } from "./app-url";
 import { axe, type Credentials, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
-import { createClientAsAdmin, deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
+import { createClientAsAdmin, deleteClientsNamed, deleteUserByEmail, makeSingleAgencyOwn, restoreOwnAgency, signedUp } from "./users";
 
 // Task DS-4 (demo-sprint-spec.md §2 D-b to D-e, §5 Flow A): the demo line, as the owner uses it, by real input only (clicks and the keys).
 // Agency → Demo line → New: name, phone, website, trade, town, Start; the website (the site mock) is read and its facts (the Claude
@@ -30,6 +30,7 @@ const FACTS = {
 let owner: Credentials;
 let adminUser: Credentials;
 let staff: Credentials;
+let ownBefore: number | null | undefined;
 let site: SiteMock;
 let claude: AnthropicMock;
 
@@ -68,6 +69,7 @@ test.describe.serial("the demo line", () => {
     adminUser = await signedUp(adminEmail, { role: "admin" });
     staff = await signedUp(staffEmail, { role: "staff" });
     await createClientAsAdmin(PLAIN);
+    ownBefore = await makeSingleAgencyOwn(); // C608: the demo line is our own agency's only
     site = await startSiteMock({ port: AUDIT_SITE_MOCK_PORT });
     site.html(`https://${HOST}/`, `<title>Valley Heating</title><nav><a href="/services">Services</a><a href="/contact">Contact</a></nav>
       <main><p>Heating and cooling for the Lehigh Valley since 1998.</p></main>`);
@@ -77,6 +79,7 @@ test.describe.serial("the demo line", () => {
     claude.answer = FACTS as unknown as Record<string, string>;
   });
   test.afterAll(async () => {
+    if (ownBefore !== undefined) restoreOwnAgency(ownBefore);
     await site?.close();
     await claude?.close();
     for (const name of [`${VALLEY} (Demo)`, `${RIDGE} (Demo)`, PLAIN, `${HALF} (Demo)`]) await deleteClientsNamed(name);

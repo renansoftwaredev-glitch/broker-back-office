@@ -276,6 +276,8 @@ test("fix 2 (I1): a demo client's signer sees the code on the page, never by ema
   const token = tokenFor(ROBIN);
   // the service role cannot write demo_prospects: the superuser makes the client a demo for this test
   superuserExec(`insert into public.demo_prospects (agency_id, client_id, business_name, trade) select agency_id, id, 'Demo Plumbing', 'plumbing' from public.clients where id = ${clientId}`);
+  // C608: the typed demo path is our own agency's only; this file's agency is an outside one until asOwnAgency names it
+  const restore = asOwnAgency(fx.agencyId);
   try {
     const before = mail.sent.length;
     const shown = await code(token, { action: "send" }, false);
@@ -290,6 +292,7 @@ test("fix 2 (I1): a demo client's signer sees the code on the page, never by ema
     expect((await sign(token, cookieOf(passed))).status).toBe(200);
     expect(await copyWords(requestId)).toMatch(/Identity check: a demo code shown on screen \(a demo client: no email goes out\), passed/);
   } finally {
+    restore();
     superuserExec(`delete from public.demo_prospects where client_id = ${clientId}`);
   }
 });

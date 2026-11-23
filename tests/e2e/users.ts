@@ -2252,6 +2252,16 @@ export async function makePlatformOwner(clientId: number): Promise<number | null
   superuser(`update private.platform_settings set own_agency_id = ${agency}`);
   return before;
 }
+// C608: the single ordinary agency named Trifecta's own (only our own agency's owner saves a demo prospect), for a spec that sets the demo
+// line up through its pages; returns the one before, which restoreOwnAgency puts back.
+export async function makeSingleAgencyOwn(): Promise<number | null> {
+  const agencies = must(await adminClient().from("agencies").select("id").eq("is_demo", false).limit(2), "find the agency");
+  if (agencies.length !== 1) throw new Error("The e2e suite expects a single agency.");
+  const before = (superuserRows("select own_agency_id from private.platform_settings")[0] as { own_agency_id: number | null } | undefined)?.own_agency_id ?? null;
+  superuser(`update private.platform_settings set own_agency_id = ${agencies[0]!.id}`);
+  return before;
+}
+export const restoreOwnAgency = (before: number | null) => superuser(`update private.platform_settings set own_agency_id = ${before ?? "null"}`);
 export async function restorePlatformOwner(before: number | null, uploaderEmail: string): Promise<void> {
   superuser(`update private.platform_settings set own_agency_id = ${before ?? "null"}`);
   const user = await findUserByEmail(adminClient(), uploaderEmail);
@@ -2428,10 +2438,17 @@ export async function seedDemoProspect(member: Member, clientId: number, busines
     insert into public.client_business_hours (client_id, weekday, opens, closes) select ${clientId}, d, '00:00', '23:59' from generate_series(0, 6) d on conflict do nothing;
   end $$`);
   const calendar = must(await adminClient().from("calendars").select("id").eq("client_id", clientId).eq("slug", "service-visits").single(), "find the calendar");
-  const saved = await user.rpc("demo_prospect_save", {
-    p_client_id: clientId, p_business_name: business, p_business_phone: "+16105551234", p_website: "https://comfort-e2e.example.com", p_trade: "hvac", p_area: "Allentown, PA",
-    p_fee_cents: 8_900, p_fee_label: "diagnostic", p_urgent_words: [...urgent], p_on_call_phone: "+16105559876", p_timezone: "America/Chicago", p_calendar_id: calendar.id,
-  });
-  if (saved.error) throw saved.error;
-  return saved.data;
+  // C608: only our own agency's owner saves a demo prospect, so the client's agency is named ours for the save and put back after (the chat
+  // itself needs nothing more)
+  const before = await makePlatformOwner(clientId);
+  try {
+    const saved = await user.rpc("demo_prospect_save", {
+      p_client_id: clientId, p_business_name: business, p_business_phone: "+16105551234", p_website: "https://comfort-e2e.example.com", p_trade: "hvac", p_area: "Allentown, PA",
+      p_fee_cents: 8_900, p_fee_label: "diagnostic", p_urgent_words: [...urgent], p_on_call_phone: "+16105559876", p_timezone: "America/Chicago", p_calendar_id: calendar.id,
+    });
+    if (saved.error) throw saved.error;
+    return saved.data;
+  } finally {
+    restoreOwnAgency(before);
+  }
 }
