@@ -92,7 +92,7 @@ test.describe.serial("grant applications", () => {
     superuser(`insert into grant_workspace_staff (client_id, workspace_id, user_id) select ${clientId}, ${workspaceId}, id from auth.users where email = '${staffEmail}'`);
     superuser(`insert into grant_facts (client_id, workspace_id, field_key, claim, value, source, state, confirmed_by, confirmed_at, confirm_note)
       select ${clientId}, ${workspaceId}, f.k, f.claim, f.v::jsonb, 'staff_entry', 'confirmed', u.id, now(), 'Checked against the state filing (synthetic)'
-      from auth.users u, (values ('entity_type', 'An LLC', '"llc"'), ('state', 'Based in Texas', '"TX"')) f (k, claim, v)
+      from auth.users u, (values ('entity_type', 'Type of organization: LLC', '"llc"'), ('state', 'Based in Texas', '"TX"')) f (k, claim, v)
       where u.email = '${ownerEmail}'`);
     seed({ source_status: "posted", title: FIXTURE, funder_name: "Department of Synthetic Tools", official_url: "https://grants.gov/search-results-detail/e2e-apps-fixture",
       instruments: ["grant"], applicant_codes: ["22", "23"], close_date: closes });

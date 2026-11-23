@@ -41,7 +41,8 @@ describe("sourceStateView", () => {
 describe("needsAttention: the count", () => {
   const row = (key: string, o: Partial<SourceRow> & { needsKey?: boolean; keyPresent?: boolean } = {}) =>
     ({ ...synced, needsKey: false, keyPresent: false, ...o, key });
-  it("warning and failing sources count; the licensed database never does", () => {
+  // FR-3 fix round 1 (M-2): nor does the Federal Audit Clearinghouse, whose card says there is nothing to do until its connector is built
+  it("warning and failing sources count; the licensed database and the Clearinghouse never do", () => {
     expect([
       row("grants_gov"),
       row("sam_listings", { needsKey: true }),
@@ -49,7 +50,8 @@ describe("needsAttention: the count", () => {
       row("licensed_database", { status: "unavailable", reason: "No licence", lastAttemptAt: null, retrieval: "licensed_feed" }),
       row("nih_reporter", { status: "failing", errorCode: "http_500" }),
       row("usaspending", { lastAttemptAt: null }),
-    ].filter(needsAttention)).toHaveLength(3);
+    ].filter(needsAttention).map((r) => r.key)).toEqual(["sam_listings", "nih_reporter"]);
+    expect(needsAttention(row("fac", { status: "unavailable", reason: "Key not set", lastAttemptAt: null, needsKey: true }))).toBe(false);
     expect(needsAttention(row("licensed_database", { status: "unavailable", reason: "No licence", lastAttemptAt: null, retrieval: "licensed_feed" }))).toBe(false);
   });
 });

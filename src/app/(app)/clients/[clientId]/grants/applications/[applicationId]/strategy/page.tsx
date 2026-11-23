@@ -121,7 +121,8 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
   const reserve = ((primary === "start" && !state.researched) || recover) && role !== "staff" ? await startReserve(client.id, r.id) : null;
   const questions = clientQuestions(snapshot.missingFactKeys, claims.filter((c) => !c.removed && (c.claimType !== "missing_evidence" || forClient(c))),
     { openGapIds: openGaps, objectivesConfirmed: confirmedSteps.has("objectives"), budgetConfirmed: confirmedSteps.has("budget") });
-  const accepted = brief && status !== "stale" ? acceptedSinceBuilt(gaps.map((c) => ({ id: c.id, text: c.text })), confirmedSteps) : null; // FR-3 (L48)
+  // FR-3 (L48): spec §4.7 does not stale a brief when the client accepts a missing item, so the brief keeps its words and says so under its recommendation
+  const accepted = brief && status !== "stale" ? acceptedSinceBuilt(gaps.map((c) => ({ id: c.id, text: c.text })), confirmedSteps) : null;
   const signable = open && (status === "ready" || status === "approved");
   const rule = page.aiRule;
 
@@ -224,10 +225,8 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
           proposed={brief.recommendation_proposed as Recommendation | null} cap={brief.recommendation_cap as Recommendation | null}
           today={page.today} timeZone={client.timezone} researchHref={`${base}/${r.id}/research`} applicationHref={appHref}
           evidenceHref={`${base}/customers/${app.workspace_id}/evidence`} programHref={r.source_key === "staff" ? `${base}/programs/grant/${r.id}` : `${base}/${r.id}`} editable={open && status === "ready"} briefId={brief.id}
-          options={page.options} />
+          options={page.options} accepted={accepted} />
       )}
-      {/* FR-3 (L48): spec §4.7 does not stale a brief when the client accepts a missing item, so the brief keeps its words and says so here */}
-      {accepted && <p role="note" className="max-w-[75ch] rounded-lg bg-info-soft px-4 py-3 text-sm text-info [overflow-wrap:anywhere]">{accepted}</p>}
 
       {brief && status !== "stale" && (
         <Section id="signoffs" title="Client confirmations and review">

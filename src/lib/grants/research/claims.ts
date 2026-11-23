@@ -24,9 +24,10 @@ export const AWARD_RECORD_LABEL = {
   term: "Award record",
   tip: "A public record of money awarded, read from official award data. It is not an application, and it does not show why the recipient was chosen.",
 } as const;
-export function claimLabel(claimType: ClaimType, sourceKinds: readonly string[]): { term: string; tip: string | null } {
-  if (claimType === "verified_fact" && sourceKinds.length > 0 && sourceKinds.every((k) => k === "award")) return AWARD_RECORD_LABEL;
-  return { term: CLAIM_LABELS[claimType], tip: null };
+// Fix round 1 (M-3): a comparable award whose record cannot be read has no source left, so its section says what it is.
+export function claimLabel(claimType: ClaimType, sourceKinds: readonly string[], section: string | null = null): { term: string; tip: string | null } {
+  const awards = sourceKinds.length > 0 ? sourceKinds.every((k) => k === "award") : section === "comparable_awards";
+  return claimType === "verified_fact" && awards ? AWARD_RECORD_LABEL : { term: CLAIM_LABELS[claimType], tip: null };
 }
 
 /** FR-3 (L49): "$40000" reads "$40,000"; an amount that already has its separators, or under 1,000, is left as written. */

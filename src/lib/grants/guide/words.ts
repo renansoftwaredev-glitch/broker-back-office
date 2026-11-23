@@ -85,14 +85,15 @@ const QUESTION_FOR = (key: string) => `Please tell us: ${(FACT_CATALOGUE as Reco
 /**
  * Plain questions to copy into an email: one per missing fact, then the brief's claims still open for the client, as written. Repeats are
  * dropped. FR-3 (L47): a missing item only while it is open (openGapIds, the guide's own count), and an objectives or budget claim marked
- * ask_client only until the client confirms that step; a confirmed or accepted one is never asked again.
+ * ask_client only until the client confirms that step; a confirmed or accepted one is never asked again. Fix round 1 (M-4): nor twice, so a
+ * missing item whose fact is already asked for as a missing fact is left out.
  */
 export function clientQuestions(
   missingFactKeys: readonly string[],
-  claims: readonly { id: number; text: string; section: string; claimType: string; needs: string }[],
+  claims: readonly { id: number; text: string; section: string; claimType: string; needs: string; neededFactKey: string | null }[],
   open: { openGapIds: ReadonlySet<number>; objectivesConfirmed: boolean; budgetConfirmed: boolean },
 ): string[] {
-  const asked = claims.filter((c) => (c.claimType === "missing_evidence" ? open.openGapIds.has(c.id)
+  const asked = claims.filter((c) => (c.claimType === "missing_evidence" ? open.openGapIds.has(c.id) && !missingFactKeys.includes(c.neededFactKey ?? "")
     : c.needs === "ask_client" && !(c.section === "objectives" && open.objectivesConfirmed) && !(c.section === "budget" && open.budgetConfirmed)));
   return [...new Set([...missingFactKeys.map(QUESTION_FOR), ...asked.map((c) => c.text)])];
 }

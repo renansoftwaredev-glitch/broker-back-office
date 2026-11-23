@@ -1674,7 +1674,7 @@ export type ClaimSource =
   | { kind: "statement"; text: string; analysis: boolean; quote: string | null; page: number | null; title: string | null; url: string | null; retrievedAt: string | null }
   | { kind: "section"; quote: string | null; page: number | null; title: string | null; url: string | null; retrievedAt: string | null }
   | { kind: "award"; award: AwardRow }
-  | { kind: "claim"; text: string; claimType: ClaimType }
+  | { kind: "claim"; text: string; claimType: ClaimType; section: string; sourceKinds: string[] } // fix round 1 (M-3): what the cited claim rests on
   /** Task 43a (ruling G3C-c): the program's own words that funds are limited (its details' funds quote), on its official page */
   | { kind: "program"; quote: string | null; url: string | null };
 export type ClaimView = {
@@ -1841,7 +1841,8 @@ export async function loadStrategyPage(supabase: Supabase, clientId: number, app
       return d ? [{ kind: "program", quote: d.funds_quote, url: httpsUrl(record.official_url) }] : [];
     }
     const c = r.ref_claim_id === null ? undefined : claimBy.get(r.ref_claim_id);
-    return c ? [{ kind: "claim", text: c.text, claimType: c.claim_type as ClaimType }] : [];
+    return c ? [{ kind: "claim", text: c.text, claimType: c.claim_type as ClaimType, section: c.section,
+      sourceKinds: refs.filter((x) => x.claim_id === c.id).map((x) => (x.award_id !== null ? "award" : "other")) }] : [];
   };
   const views = claims.map((c): ClaimView => {
     const own = refs.filter((r) => r.claim_id === c.id);

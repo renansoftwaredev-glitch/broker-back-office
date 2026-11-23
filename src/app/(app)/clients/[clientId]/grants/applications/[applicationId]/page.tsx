@@ -22,7 +22,7 @@ import { DOC_KIND_LABELS, type GrantDocKind } from "@/lib/grants/documents";
 import { NV_REASONS, type NvReason } from "@/lib/grants/eligibility";
 import { guideFor } from "@/lib/grants/guide/steps";
 import { httpsUrl, originWords, plainText } from "@/lib/grants/search";
-import { checkedWords, closedOn, ENDED_STAGES, grantStatus, neverRechecked, readiness, type StatusInput, unsettledWords } from "@/lib/grants/status";
+import { checkedWords, closedOn, ENDED_STAGES, grantStatus, neverRechecked, readiness, type StatusInput, triggerWords, unsettledWords } from "@/lib/grants/status";
 import { dateWords } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -38,10 +38,6 @@ export async function generateMetadata({ params }: PageProps<"/clients/[clientId
 }
 
 const DECISION: Readonly<Record<string, string>> = { eligible: "Eligible", ineligible: "Ineligible", needs_verification: "Needs verification" };
-const TRIGGER: Readonly<Record<string, string>> = {
-  manual: "run by a person", fact_change: "the customer's facts changed", opportunity_change: "the grant's record changed", fact_expired: "a fact expired",
-  review_approved: "the grant's rules were reviewed", scheduled: "the daily re-check",
-};
 const ENDED = new Set<string>(ENDED_STAGES);
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -116,9 +112,9 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
   }));
   const history = [
     ...events.map((e) => ({ key: `e${e.id}`, at: e.at, text: `${e.from_stage ? `${humanize(e.from_stage)} to ` : ""}${humanize(e.to_stage)}${e.note ? `: ${e.note}` : ""}`, by: who(e.actor) })),
-    // FR-3 (L43): a check run by a person never says "The automatic re-check": with no one recorded, that person has left the team
-    ...checks.map((c) => ({ key: `c${c.id}`, at: c.checked_at, text: `Checked: ${DECISION[c.decision] ?? c.decision} (${TRIGGER[c.trigger] ?? "re-check"})`,
-      by: c.checked_by === null && c.trigger === "manual" ? "A former team member" : who(c.checked_by) })),
+    // FR-3 (L43; fix round 1, M-1): one account per entry: a person named only when one ran it (who: a former member when gone), the worker's
+    // re-check after a step that could not finish in its own words (triggerWords), never "run by a person" beside "The automatic re-check"
+    ...checks.map((c) => ({ key: `c${c.id}`, at: c.checked_at, text: `Checked: ${DECISION[c.decision] ?? c.decision} (${triggerWords(c.trigger, c.checked_by)})`, by: who(c.checked_by) })),
   ].sort((a, b) => b.at.localeCompare(a.at));
 
   return (
@@ -215,7 +211,7 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
         {latest ? (
           <>
             <p className="meta">
-              Checked {formatDateTime(latest.checked_at, client.timezone)} ({TRIGGER[latest.trigger] ?? "re-check"}). Each requirement cites where the funder states it.
+              Checked {formatDateTime(latest.checked_at, client.timezone)} ({triggerWords(latest.trigger, latest.checked_by)}). Each requirement cites where the funder states it.
             </p>
             {findings.length > 0 ? (
               <FindingsTable findings={findings} facts={facts} checkedStates={checkedStates} links={{ workspace: wsBase, requirements: `${grants}/${r.id}/requirements` }} />

@@ -116,6 +116,17 @@ export function readiness(r: Pick<StatusInput, "close_date" | "close_at" | "clos
 export const preparationWords = (daysLeft: number, prepDays: number, reviewed: boolean): string =>
   `${plural(daysLeft, "day")} left to ${reviewed ? "the deadline recorded in the rules review" : "the close date on the grant's record"}; this application usually needs ${plural(prepDays, "day")}`;
 
+const TRIGGER_WORDS: Readonly<Record<string, string>> = {
+  manual: "run by a person", fact_change: "the customer's facts changed", opportunity_change: "the grant's record changed", fact_expired: "a fact expired",
+  review_approved: "the grant's rules were reviewed", scheduled: "the daily re-check",
+};
+/**
+ * FR-3 fix round 1 (M-1): what ran a check, from its trigger. checked_by is null only for the worker (no foreign key clears it), and the
+ * worker saves "manual" when it runs again a first check or an assessment that could not finish (grant-applications.ts, build-brief.ts).
+ */
+export const triggerWords = (trigger: string, checkedBy: string | null): string =>
+  trigger === "manual" && checkedBy === null ? "run again automatically after a step could not finish" : (TRIGGER_WORDS[trigger] ?? "re-check");
+
 export const NO_REASON_RECORDED = "This check recorded no reason, and every finding below is met. Next: choose Check eligibility again.";
 /**
  * FR-3 (L11): what a NEEDS VERIFICATION check left to settle when it recorded no reason (the engine always records one; an older or hand-saved

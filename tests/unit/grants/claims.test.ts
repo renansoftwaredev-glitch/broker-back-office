@@ -121,6 +121,15 @@ describe("claimLabel", () => {
     expect(claimLabel("verified_fact", []).term).toBe("Verified fact");
     expect(claimLabel("historical_pattern", ["award"]).term).toBe("Historical pattern");
   });
+  // FR-3 fix round 1 (M-3): a comparable award whose record cannot be read has no source left, and still shows as an award record; a statement
+  // in that section that cites a customer fact stays a verified fact
+  it("shows a comparable-awards statement with no readable source as Award record", () => {
+    expect(claimLabel("verified_fact", [], "comparable_awards").term).toBe("Award record");
+    expect(claimLabel("verified_fact", ["award"], "comparable_awards").term).toBe("Award record");
+    expect(claimLabel("verified_fact", ["fact"], "comparable_awards").term).toBe("Verified fact");
+    expect(claimLabel("verified_fact", [], "budget").term).toBe("Verified fact");
+    expect(claimLabel("reasonable_analysis", [], "comparable_awards").term).toBe("Analysis, not a published rule");
+  });
   it("adds thousands separators to dollar amounts that have none", () => {
     expect(dollarsWithCommas("TEST DATA: Cedar Recipient 1, TX, $40000, fiscal year 2025.")).toBe("TEST DATA: Cedar Recipient 1, TX, $40,000, fiscal year 2025.");
     expect(dollarsWithCommas("$1234567.50 and $500 and $45,000")).toBe("$1,234,567.50 and $500 and $45,000");

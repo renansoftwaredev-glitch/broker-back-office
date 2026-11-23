@@ -71,7 +71,8 @@ describe("clientQuestions", () => {
       expect(q[0], key).not.toContain("_");
     }
   });
-  const claim = (id: number, text: string, section: string, claimType: string, needs = "ask_client") => ({ id, text, section, claimType, needs });
+  const claim = (id: number, text: string, section: string, claimType: string, needs = "ask_client", neededFactKey: string | null = null) =>
+    ({ id, text, section, claimType, needs, neededFactKey });
   const none = { openGapIds: new Set<number>(), objectivesConfirmed: false, budgetConfirmed: false };
   it("adds the ask_client claims as written and drops repeats", () => {
     const asked = [claim(1, "Confirm the budget.", "budget", "reasonable_analysis"), claim(2, "Confirm the budget.", "budget", "reasonable_analysis"), claim(3, "Send the lease.", "risks", "reasonable_analysis")];
@@ -82,15 +83,16 @@ describe("clientQuestions", () => {
   it("lists only the items still open", () => {
     const claims = [
       claim(1, "Aim to serve forty rural shops in the first year.", "objectives", "reasonable_analysis"),
-      claim(2, "Confirm the number of employees on the latest payroll.", "missing_evidence", "missing_evidence", "none"),
+      claim(2, "Confirm the number of employees on the latest payroll.", "missing_evidence", "missing_evidence", "none", "employees"),
       claim(3, "Ask for a letter of support from a rural partner.", "missing_evidence", "missing_evidence", "none"),
       claim(4, "Keep the request near $40,000.", "budget", "reasonable_analysis"),
     ];
     expect(words.clientQuestions([], claims, { openGapIds: new Set([2]), objectivesConfirmed: true, budgetConfirmed: true }))
       .toEqual(["Confirm the number of employees on the latest payroll."]);
+    // FR-3 fix round 1 (M-4): a missing item whose fact is already asked for as a missing fact is not asked twice
     expect(words.clientQuestions(["employees"], claims, { openGapIds: new Set([2, 3]), objectivesConfirmed: false, budgetConfirmed: false })).toEqual([
-      `Please tell us: ${FACT_CATALOGUE.employees.label}.`, "Aim to serve forty rural shops in the first year.", "Confirm the number of employees on the latest payroll.",
-      "Ask for a letter of support from a rural partner.", "Keep the request near $40,000.",
+      `Please tell us: ${FACT_CATALOGUE.employees.label}.`, "Aim to serve forty rural shops in the first year.", "Ask for a letter of support from a rural partner.",
+      "Keep the request near $40,000.",
     ]);
   });
 });

@@ -7,7 +7,7 @@ import { CFR_200_318, CFR_200_319, namesFederalBuyingRules } from "@/lib/grants/
 import { datesIn } from "@/lib/grants/extract/quote-check";
 import { FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
 import { TERM_TOOLTIPS } from "@/lib/grants/guide/words";
-import { CLAIM_LABELS, type ClaimType, claimLabel, dollarsWithCommas } from "@/lib/grants/research/claims";
+import { type ClaimType, claimLabel, dollarsWithCommas } from "@/lib/grants/research/claims";
 import { agencyFixOf } from "@/lib/grants/strategy-state";
 import { daysBetween } from "@/lib/time";
 import { RemoveClaimForm } from "./claim-form";
@@ -16,7 +16,7 @@ import { Termed, TermTip } from "./term-tip";
 
 // spec §6.4: each of the five labels in plain words, so a person with no grant expertise reads what kind of statement it is
 export const CLAIM_TIPS: Readonly<Record<ClaimType, string>> = {
-  verified_fact: "Rests on a confirmed fact of the customer, a finding of the eligibility check or an award record.",
+  verified_fact: "Rests on a confirmed fact of the customer or a finding of the eligibility check.", // an award record has its own label (claimLabel)
   official_requirement: "The funder's own rule, with the sentence that states it.",
   historical_pattern: "Computed by code from the award records retrieved. Award records show who was funded, not why.",
   reasonable_analysis: "Our own reading, built on the statements it cites. It is not a published rule.",
@@ -90,7 +90,7 @@ function Source({ s, day }: { s: ClaimSource; day: (iso: string) => string }) {
       );
     }
     case "claim":
-      return <p><span className="font-medium">Builds on ({CLAIM_LABELS[s.claimType]}):</span> {s.text}</p>;
+      return <p><span className="font-medium">Builds on ({claimLabel(s.claimType, s.sourceKinds, s.section).term}):</span> {s.text}</p>;
     case "program":
       return (
         <>
@@ -116,7 +116,7 @@ export function ClaimRow({ claim, today, timeZone, researchHref, applicationHref
   const short = claim.text.slice(0, 80);
   const awardsHref = `${researchHref}#award-records`;
   const fix = agencyFixOf(claim, { applicationHref, researchHref, evidenceHref, programHref });
-  const label = claimLabel(claim.claimType, claim.sources.map((s) => s.kind));
+  const label = claimLabel(claim.claimType, claim.sources.map((s) => s.kind), claim.section);
   const missing = claim.neededOther ?? (fix && claim.neededFactKey && Object.hasOwn(FACT_CATALOGUE, claim.neededFactKey) ? FACT_CATALOGUE[claim.neededFactKey as FactKey].label : null);
   return (
     <li className={`flex min-w-0 flex-col gap-1.5 border-b py-3 first:pt-0 last:border-b-0 last:pb-0 ${claim.removed ? "text-muted-foreground" : ""}`}>

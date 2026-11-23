@@ -41,7 +41,12 @@ const NOT_PREDICTION = "This is not a prediction of the funder's decision.";
 const SUBMISSION = "The client reviews, signs and submits. We never submit or certify for them.";
 const GR044 = "Remove the promise or the odds. We never promise an award or state a chance of winning.";
 const NOT_IN_SOURCES = "This number is not in the sources you cited. Write each number as a cited source writes it."; // GR031, fix round 1 (T37-a)
-const POINTS = ["The grant requires cost share or a match.", "This is a federal award, so the federal grant rules (2 CFR 200) apply."];
+// FR-3 fix round 1 (M-6): the points professionalPoints gives this seed: a budget rule (the ceiling), a federal award, and an AI rule not in
+// force (its source changed); no cost share, as the assessment's cost share part says (the grant's cost_sharing is false)
+const POINTS = [
+  "An indirect-cost or other budget rule applies to this grant.", "This is a federal award, so the federal grant rules (2 CFR 200) apply.",
+  "The funder's rule on AI-written text limits it, or has not been recorded.",
+];
 const SECTIONS = [
   "Why the client is eligible", "How closely the project fits the funder's mission", "What the evaluation criteria actually require",
   "What comparable award records show", "Which verified client strengths to emphasize", "Which weaknesses need to be addressed",
@@ -111,11 +116,16 @@ const COMPONENTS = {
     { key: "cost_share", assessed: true, points: 15, possible: 15, reason: "The grant requires no cost share.", inputs: {} },
   ],
   match_decision: "needs_verification", package_scope: "full",
-  package_missing: [{ label: "Client confirmation of the objectives", href: "/" }], by_hand: [],
+  // FR-3 fix round 1 (M-6): as packageCount gives them: in hand + missing = total, the brief's two open missing items among the missing
+  package_missing: [
+    { label: "Client confirmation of the objectives", href: "/" }, { label: "Client confirmation of the budget", href: "/" }, { label: LETTER, href: "/" },
+    { label: EMPLOYEES, href: "/" },
+  ],
+  by_hand: [],
   confidence_reasons: [{ text: "This grant's records are test data.", fix: "Use a live grant for client work." }],
 };
 const assessment = (checkId: string, o: Record<string, unknown>) => `public.grant_assessment_save(%APP%, jsonb_build_object('eligibility_check_id', ${checkId},
-  'brief_id', null, 'package_in_hand', 14, 'package_total', 22, 'research_confidence', 'test_data', 'components', ${sql(COMPONENTS)},
+  'brief_id', null, 'package_in_hand', 18, 'package_total', 22, 'research_confidence', 'test_data', 'components', ${sql(COMPONENTS)},
   'inputs_hash', repeat('c', 64), 'engine_version', 'grants-assess-1', 'computed_at', now()) || ${sql(o)})`;
 const on = (s: string, appId: string, grant = "v_grant") => s.replaceAll("%APP%", appId).replaceAll("%GRANT%", grant);
 
@@ -144,7 +154,7 @@ test.describe.serial("grant strategy", () => {
     const grant = (sourceId: string, title: string) => sql({
       source_key: "grants_gov", source_id: sourceId, record_type: "opportunity", data_origin: "fixture", retrieved_from: "tests/e2e", title,
       funder_name: "TEST DATA: Rural Strategy Office", opportunity_number: sourceId.toUpperCase(), official_url: `https://example.org/test-data/grants/${sourceId}`,
-      source_status: "posted", close_date: "2029-06-29", instruments: ["grant"], assistance_listings: ["10.351"], detail: true,
+      source_status: "posted", close_date: "2029-06-29", instruments: ["grant"], assistance_listings: ["10.351"], detail: true, cost_sharing: false,
     });
     const text = [CRITERION, MISSION, CEILING, DEADLINE, AI_TEXT].join(" ");
     write(`do $$ begin perform set_config('app.grants_seed', 'on', true);
@@ -184,7 +194,7 @@ test.describe.serial("grant strategy", () => {
         insert into grant_facts (client_id, workspace_id, field_key, claim, value, source, document_id, location, quote, state, confirmed_by, confirmed_at, confirm_note)
         select ${clientId}, v_ws, f.k, f.claim, f.v::jsonb, f.src, case when f.src = 'document' then v_doc end, case when f.src = 'document' then 'Page 2' end,
                case when f.src = 'document' then ${lit(REVENUE_QUOTE)} end, 'confirmed', v_owner, now(), 'Checked against the filing (synthetic)'
-        from (values ('entity_type', 'An LLC', '"llc"', 'staff_entry'), ('state', 'Based in Texas', '"TX"', 'staff_entry'),
+        from (values ('entity_type', 'Type of organization: LLC', '"llc"', 'staff_entry'), ('state', 'Based in Texas', '"TX"', 'staff_entry'),
                      ('desired_amount', 'Wants $40,000', '4000000', 'staff_entry'),
                      ('annual_revenue', 'Revenue of $900,000 in 2025', '{"cents": 90000000, "fiscal_year": 2025}', 'document')) f (k, claim, v, src);
         insert into companies (client_id, name) values (${clientId}, 'Birch Works Co (synthetic)') returning id into v_company;
@@ -192,7 +202,7 @@ test.describe.serial("grant strategy", () => {
         insert into grant_workspaces (client_id, company_id, primary_contact_id, created_by) values (${clientId}, v_company, v_contact, v_owner) returning id into v_ws;
         insert into grant_workspace_staff (client_id, workspace_id, user_id) values (${clientId}, v_ws, v_s1);
         insert into grant_facts (client_id, workspace_id, field_key, claim, value, source, state, confirmed_by, confirmed_at, confirm_note)
-        values (${clientId}, v_ws, 'entity_type', 'An LLC', '"llc"', 'staff_entry', 'confirmed', v_owner, now(), 'Checked against the filing (synthetic)');
+        values (${clientId}, v_ws, 'entity_type', 'Type of organization: LLC', '"llc"', 'staff_entry', 'confirmed', v_owner, now(), 'Checked against the filing (synthetic)');
       end $$`);
     const ws = (company: string) => `(select w.id from grant_workspaces w join companies k on k.id = w.company_id where k.name = '${company}')`;
 
@@ -239,17 +249,17 @@ test.describe.serial("grant strategy", () => {
         select latest_check_id into v_check from grant_applications where id = v_app;
         insert into grant_eligibility_findings (workspace_id, check_id, requirement_id, kind, outcome, severity, requirement_text, citation_url, fact_id, explanation)
         values (v_cedar, v_check, v_req, 'applicant_type', 'met', 'hard', 'Small businesses may apply', 'https://example.org/test-data/grants/e2e-strategy-1',
-                (select id from grant_facts where workspace_id = v_cedar and field_key = 'entity_type'), 'Small businesses may apply; the customer is An LLC');
+                (select id from grant_facts where workspace_id = v_cedar and field_key = 'entity_type'), 'Small businesses may apply; this customer''s type is LLC');
         perform ${on(assessment("v_check", { match_points: 25, match_possible: 25 }), "v_app")};
         insert into grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version, status, inputs_hash, built_at, profile_id, eligibility_check_id,
                                            dropped, section_notes, recommendation_proposed, recommendation_cap, professional_points, awards_used, test_data, requested_by)
         select ${clientId}, v_cedar, v_app, v_grant, 1, 'ready', repeat('b', 64), now() - interval '1 minute', v_profile, v_check, 3,
-               '{"weaknesses": "no_supported_claims", "positioning": "all_claims_dropped"}', 'investigate', 'investigate', '["cost_share", "federal_award"]',
+               '{"weaknesses": "no_supported_claims", "positioning": "all_claims_dropped"}', 'investigate', 'investigate', '["budget_rule", "federal_award", "ai_rule_not_allowed"]',
                (select jsonb_agg(jsonb_build_object('award_id', id, 'rule', 'same program, same recipient type, amount near the request, same state') order by id)
                 from grant_awards where source_id in ('e2e-strategy-aw-1', 'e2e-strategy-aw-2', 'e2e-strategy-aw-3')), true, v_owner
         returning id into v_brief;
         insert into grant_brief_claims (client_id, workspace_id, brief_id, section, position, claim_type, text, origin, needs, needed_fact_key, needed_doc_kind, computed)
-        values (${clientId}, v_cedar, v_brief, 'eligibility', 0, 'verified_fact', 'Rule met: Small businesses may apply; the customer is An LLC', 'code', 'none', null, null, null),
+        values (${clientId}, v_cedar, v_brief, 'eligibility', 0, 'verified_fact', 'Rule met: Small businesses may apply; this customer''s type is LLC', 'code', 'none', null, null, null),
                (${clientId}, v_cedar, v_brief, 'mission_fit', 0, 'verified_fact', ${lit(MISSION_CLAIM)}, 'model', 'none', null, null, null),
                (${clientId}, v_cedar, v_brief, 'criteria', 0, 'official_requirement', ${lit(CRITERION)}, 'code', 'none', null, null, null),
                (${clientId}, v_cedar, v_brief, 'comparable_awards', 0, 'historical_pattern',
@@ -344,7 +354,8 @@ test.describe.serial("grant strategy", () => {
     const row = page.getByRole("region", { name: "Assessments" });
     await expect(row).toContainText(/Match: 25 of 25 points assessed\./);
     await expect(row).toContainText("Provisional: eligibility is not confirmed");
-    await expect(row).toContainText("14 of 22 in hand");
+    await expect(row).toContainText("18 of 22 in hand");
+    await expect(row).toContainText("4 items not in hand yet, listed in How this is calculated."); // FR-3 fix round 1 (M-6): 18 + 4 = 22
     await expect(row.getByRole("button", { name: "Application Readiness" })).toHaveAccessibleDescription(PACKAGE_TIP);
     await expect(row).toContainText("Research Confidence");
     await expect(row).toContainText("This grant's records are test data.");
@@ -480,7 +491,7 @@ test.describe.serial("grant strategy", () => {
     const questions = guide(page).getByRole("list", { name: "Questions for the client" }).getByRole("listitem");
     await expect(questions).toHaveText([EMPLOYEES]);
     // FR-3 (L48): the brief keeps its words, and says under it what the client accepted since it was built
-    await expect(page.getByRole("note").filter({ hasText: "Built before the client accepted going without this:" })).toHaveText(
+    await expect(brief(page).getByRole("note").filter({ hasText: "Built before the client accepted going without this:" })).toHaveText(
       `Built before the client accepted going without this: ${LETTER} The brief's words may still ask for it.`);
   });
 

@@ -546,7 +546,8 @@ test.describe.serial("grant journey", () => {
     await expect(results.getByRole("definition").nth(1)).toContainText("Every reviewed rule is met on confirmed facts. Ready for strategy research.");
     // readiness, a warning only (R3)
     await expect(results.getByRole("definition").nth(2)).toContainText("On track");
-    await expect(results.getByRole("definition").nth(2)).toContainText(/\d+ days left to the (close date on the grant's record|deadline recorded in the rules review); this application usually needs 21 days/);
+    // the review recorded no deadline of its own, so the days count to the close date staff entered (FR-3 fix round 1, M-5)
+    await expect(results.getByRole("definition").nth(2)).toContainText(/\d+ days left to the close date on the grant's record; this application usually needs 21 days/);
     const findings = ownerPage.getByRole("table", { name: "Findings" });
     for (const rule of SENTENCES.slice(0, 2)) await expect(findings.getByRole("row").filter({ hasText: rule })).toContainText("Met");
     // T25-c: a staff entry's fact names its question once
@@ -620,7 +621,8 @@ test.describe.serial("grant journey", () => {
     await expect(results.getByRole("definition").nth(1)).toContainText("Needs verification");
     await expect(results.getByRole("list", { name: "Why it needs verification" }).getByRole("listitem")).toHaveText(["Source out of date"]);
     await expect(results.getByRole("definition").nth(2)).toContainText("On track");
-    await expect(results.getByRole("definition").nth(2)).toContainText(/[\d,]+ days left to the (close date on the grant's record|deadline recorded in the rules review); this application usually needs 21 days/);
+    // its review recorded no deadline either: the days count to the record's close date (M-5)
+    await expect(results.getByRole("definition").nth(2)).toContainText(/[\d,]+ days left to the close date on the grant's record; this application usually needs 21 days/);
     const findings = page.getByRole("table", { name: "Findings" });
     for (const rule of ["Eligible applicant codes: 22, 23", ...SENTENCES.slice(0, 2)]) await expect(findings.getByRole("row").filter({ hasText: rule })).toContainText("Met");
     await expect(findings.getByRole("row").filter({ hasText: "The full eligibility rules of this grant have not been reviewed yet" })).toHaveCount(0);

@@ -695,6 +695,8 @@ Every call follows the existing spend order: check the cap with the worst case, 
 | `reasonable_analysis` | Analysis, not a published rule | At least one other claim or item | Every `builds_on` id exists; at least one is not itself analysis; the text holds no number that is in none of the cited items. When it builds on a pattern it holds no digit and no number word at all ("most", "majority", "half", "few" included): it may only say what the computed sentence says. Words that put a preference in the funder's mouth ("prefers", "favors", "looks for") fail unless the claim also cites an official requirement. |
 | `missing_evidence` | Missing evidence | The requirement, criterion, profile item or section that creates the need. Code's own claims may instead cite an unknown finding or a fact whose evidence is gone, or be the profile's "the funder publishes no X". | It names one fact key, one document kind, or "other" with words. A named fact key is not already a usable fact of the workspace. The text holds no number that is absent from what it cites. |
 
+An award record keeps the `verified_fact` label in the data, and the screen shows it as "Award record" (FR-3, L49): a `verified_fact` claim that cites award records only, or a comparable award whose record cannot be read. There are still five labels; "Award record" is a display name.
+
 Rules for all:
 - A claim that fails is **dropped and counted**. It is never relabelled. The screen says "N statements were removed because they could not be traced."
 - Promise and odds words fail any claim: "guarantee", "will win", "likely to win", "chance", "odds", "probability", "%" next to "success" or "approval" (the list lives in `check-brief.ts`; staff-written text with them is refused with GR044).

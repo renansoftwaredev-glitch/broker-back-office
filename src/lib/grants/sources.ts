@@ -117,11 +117,12 @@ export function sourceStateView(s: SourceRow, key: { needsKey: boolean; keyPrese
 
 /**
  * Whether the Sources page header names a source as needing attention (FR-3, L35: named, not only counted): one shown warning or failing.
- * Never the licensed database, a licence the owner may never buy (ruling T3-a, spec §22 Q6); the Federal Audit Clearinghouse with no key
- * counts, as SAM.gov with no key does.
+ * Never the licensed database, a licence the owner may never buy (ruling T3-a, spec §22 Q6), nor the Federal Audit Clearinghouse, whose card
+ * says there is nothing to do until its connector is built (FR-3 fix round 1, M-2).
  */
+const NOTHING_TO_DO: readonly string[] = ["licensed_database", "fac"];
 export const needsAttention = (s: SourceRow & { key: string; needsKey: boolean; keyPresent: boolean }): boolean =>
-  s.key !== "licensed_database" && ["warning", "danger"].includes(sourceStateView(s, s).tone);
+  !NOTHING_TO_DO.includes(s.key) && ["warning", "danger"].includes(sourceStateView(s, s).tone);
 
 export type FailedJobRow = { kind: string; attempts: number; last_error_code: string | null; finished_at: string | null; client_job: boolean };
 export type FailureGroup = { kind: string; code: string | null; clientJob: boolean; count: number; lastAt: string | null; attempts: number };

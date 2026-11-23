@@ -173,7 +173,7 @@ test.describe.serial("grant guided journey", () => {
         insert into grant_workspace_staff (client_id, workspace_id, user_id) select ${clientId}, v_ws, id from auth.users where email = '${s1Email}';
         insert into grant_facts (client_id, workspace_id, field_key, claim, value, source, state, confirmed_by, confirmed_at, confirm_note)
         select ${clientId}, v_ws, f.k, f.claim, f.v::jsonb, 'staff_entry', 'confirmed', v_owner, now(), 'Checked against the state filing (synthetic)'
-        from (values ('entity_type', 'An LLC', '"llc"'), ('state', 'Based in Texas', '"TX"'), ('desired_amount', 'Wants $100,000', '10000000')) f (k, claim, v);
+        from (values ('entity_type', 'Type of organization: LLC', '"llc"'), ('state', 'Based in Texas', '"TX"'), ('desired_amount', 'Wants $100,000', '10000000')) f (k, claim, v);
         insert into companies (client_id, name) values (${clientId}, ${lit(OTHER_COMPANY)}) returning id into v_company;
         insert into contacts (client_id, company_id, first_name, last_name) values (${clientId}, v_company, 'Wes', 'Synthetic') returning id into v_contact;
         insert into grant_workspaces (client_id, company_id, primary_contact_id, created_by) values (${clientId}, v_company, v_contact, v_owner) returning id into v_ws;

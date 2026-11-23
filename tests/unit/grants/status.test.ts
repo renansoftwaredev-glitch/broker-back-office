@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { DEADLINE_ZONES, isDeadlineZone, zonedParts } from "@/lib/grants/time";
 import {
-  closedOn, deadlineWords, effectiveDeadline, grantStatus, NO_REASON_RECORDED, preparationWords, readiness, STATUS_WORDS, unknownTimeWindow, unsettledWords, zonedInstant,
+  closedOn, deadlineWords, effectiveDeadline, grantStatus, NO_REASON_RECORDED, preparationWords, readiness, STATUS_WORDS, triggerWords, unknownTimeWindow, unsettledWords,
+  zonedInstant,
   type StatusInput,
 } from "@/lib/grants/status";
 
@@ -240,5 +241,17 @@ describe("California Grants Portal statuses", () => {
   });
   it("another source's active status is not read as posted", () => {
     expect(grantStatus(posted({ source_key: "grants_gov", source_status: "active" }), now)).toMatchObject({ shown: "unverified", reason: "status not recognised" });
+  });
+});
+
+// FR-3 fix round 1 (M-1): a "manual" check saved with no person is the worker's re-check of a first check or an assessment that could not
+// finish (grant-applications.ts, build-brief.ts); it never reads as run by a person
+describe("triggerWords", () => {
+  it("says who or what ran the check, from its trigger and whether a person is recorded", () => {
+    expect(triggerWords("manual", "8f1d6c2e-0000-4000-8000-000000000001")).toBe("run by a person");
+    expect(triggerWords("manual", null)).toBe("run again automatically after a step could not finish");
+    expect(triggerWords("scheduled", null)).toBe("the daily re-check");
+    expect(triggerWords("fact_change", null)).toBe("the customer's facts changed");
+    expect(triggerWords("something_else", null)).toBe("re-check");
   });
 });
