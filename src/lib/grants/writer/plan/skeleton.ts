@@ -41,7 +41,7 @@ const blank = (title: string, sourceRefKeys: string[], text: string): Work => ({
 // 1, or a unit other than words, characters or pages (a hand check). The Plan page applies the funder's limits through it too (Task 7 I2).
 export function limitOf(r: SubmissionItem): Limit | null {
   const v = r.value;
-  if (v.kind !== "word_limit" && v.kind !== "page_limit") return null;
+  if (v?.kind !== "word_limit" && v?.kind !== "page_limit") return null;
   const unit = fold(v.unit ?? "").replace(/s$/, "");
   const kind = v.kind === "page_limit" ? "pages" : unit === "word" ? "words" : unit === "character" ? "characters" : null;
   return kind === null || v.number === null || !Number.isInteger(v.number) || v.number < 1 ? null : { kind, value: v.number, refKey: key(r.id) };
@@ -51,8 +51,8 @@ export function limitOf(r: SubmissionItem): Limit | null {
 // savePlan recomputes it after staff change a section's criteria or limit.
 export function wordBudgetOf(input: WriterInputV1, criterionRefKeys: string[], limit: Limit | null): Record<string, number> | null {
   const all: CriterionView[] = input.packet.rubric.published ? input.packet.rubric.criteria : [];
-  const points = new Map(all.map((c) => [key(c.id), c.value.points]));
-  const parents = new Set(all.map((c) => c.value.parent_item_id).filter((p) => p !== null).map((p) => key(p)));
+  const points = new Map(all.map((c) => [key(c.id), c.value?.points ?? null]));
+  const parents = new Set(all.map((c) => c.value?.parent_item_id ?? null).filter((p) => p !== null).map((p) => key(p)));
   const leaves = criterionRefKeys.filter((k) => !parents.has(k)); // a parent's points are its children's: count the leaves only
   if (!limit || limit.kind === "pages" || leaves.length < 2) return null;
   const words = limit.kind === "words" ? limit.value : Math.floor(limit.value / CHARS_PER_WORD_GUIDE);
@@ -62,8 +62,8 @@ export function wordBudgetOf(input: WriterInputV1, criterionRefKeys: string[], l
 export function buildSkeleton(input: WriterInputV1): Skeleton {
   const { requirements: req, rubric } = input.packet;
   const all: CriterionView[] = rubric.published ? rubric.criteria : [];
-  const top = all.filter((c) => c.value.parent_item_id === null);
-  const kids = (c: CriterionView) => all.filter((k) => k.value.parent_item_id === c.id).map((k) => key(k.id));
+  const top = all.filter((c) => (c.value?.parent_item_id ?? null) === null); // a criterion with no typed value stands on its own
+  const kids = (c: CriterionView) => all.filter((k) => k.value?.parent_item_id === c.id).map((k) => key(k.id));
   const sections: Work[] = [];
   const unplacedCriteria: string[] = [];
 
@@ -101,6 +101,7 @@ export function buildSkeleton(input: WriterInputV1): Skeleton {
   const attachments: string[] = [];
   for (const r of req.submission) {
     const v = r.value;
+    if (v === null) continue; // the research stored no typed value: no limit or attachment to place
     if (v.kind === "attachment") {
       attachments.push(v.name ?? r.text);
       continue;

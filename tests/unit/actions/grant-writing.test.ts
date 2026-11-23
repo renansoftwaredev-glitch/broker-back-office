@@ -64,7 +64,7 @@ test("moveWritingStage: each note refusal is its own field error (Task 4 M1)", a
 
 // Task 23 fix round 1 (M9): research that is not current is refused before the move to internal review, as every approval is (spec §16.1)
 test("moveWritingStage: to internal review only on current research (GR101); back to drafting asks nothing of it", async () => {
-  fake.ok("grant_writer_inputs.select", { origin: "phase3", superseded_at: null }); // no phase3 input is current before Task 26
+  fake.ok("grant_writer_inputs.select", { origin: "phase3", superseded_at: "2026-11-20T10:00:00Z" }); // newer research supersedes it: not current
   expect(await moveWritingStage(7, 5, "internal_review", "")).toEqual({ ok: false, error: CODE_MESSAGES.GR101 });
   expect(fake.all("rpc.grant_writing_stage_move")).toEqual([]);
   fake.ok("rpc.grant_writing_stage_move", null);
@@ -131,7 +131,7 @@ test("moveWritingStage: the guards name the sections, the points and the items",
 // Fix wave FW-e M4 (contract §8.2): every approval asks whether the research is current; confirming the plan is one
 test("confirmPlan: refused while the research is not current (GR101), before anything is confirmed", async () => {
   fake.ok("grant_applications.select", { client_id: 7, stage: "drafting" });
-  fake.ok("grant_writer_inputs.select", { origin: "phase3", superseded_at: null }); // no phase3 input is current before Task 26
+  fake.ok("grant_writer_inputs.select", { origin: "phase3", superseded_at: "2026-11-20T10:00:00Z" }); // newer research supersedes it: not current
   expect(await confirmPlan(7, 5)).toEqual({ ok: false, error: CODE_MESSAGES.GR101 });
   expect(fake.all("rpc.grant_plan_confirm")).toEqual([]);
   fake.ok("grant_writer_inputs.select", { origin: "fixture", superseded_at: null });

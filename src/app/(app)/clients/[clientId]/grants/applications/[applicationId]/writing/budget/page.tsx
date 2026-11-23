@@ -381,7 +381,7 @@ export default async function BudgetPage({ params }: Props) {
                     <h3 className="text-sm font-semibold">Cost share</h3>
                     <p className="max-w-[70ch] text-sm tabular-nums">
                       {share === 0 ? "No line is cost share yet." : needAmount.length > 0 ? `${formatMoney(share)} so far. Its share of the whole project is worked out once every line has its amount.` : `${formatMoney(share)} of a whole project of ${formatMoney(request + share)} (${(Math.round((share * 1000) / (request + share)) / 10).toLocaleString("en-US")} percent of the project).`}
-                      {" "}{packet.packet.requirements.budgetRules.filter((r) => r.value.kind === "cost_share").map((r) => quoteOf(`item:${r.id}`)).filter(Boolean).map((q, i) => (
+                      {" "}{packet.packet.requirements.budgetRules.filter((r) => r.value?.kind === "cost_share").map((r) => quoteOf(`item:${r.id}`)).filter(Boolean).map((q, i) => (
                         <span key={i}>The funder&apos;s rule: <q>{q}</q> </span>
                       ))}
                     </p>

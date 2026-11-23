@@ -37,7 +37,7 @@ describe("buildSkeleton", () => {
     const i = load("no-parts");
     if (!i.packet.rubric.published) throw new Error("fixture");
     const c = i.packet.rubric.criteria as [CriterionView, CriterionView, CriterionView];
-    c[2] = { ...c[2], value: { ...c[2].value, parent_item_id: c[0].id } };
+    c[2] = { ...c[2], value: { ...c[2].value!, parent_item_id: c[0].id } };
     const s = buildSkeleton(i);
     expect(s.sections.map((x) => x.title)).toEqual(["Need", "Solution"]);
     expect(s.sections[0]!.criterionRefKeys).toEqual(["item:-5408", "item:-5410"]);
@@ -48,8 +48,8 @@ describe("buildSkeleton", () => {
     const i = load("no-parts");
     if (!i.packet.rubric.published) throw new Error("fixture");
     const c = i.packet.rubric.criteria as [CriterionView, CriterionView, CriterionView];
-    c[1] = { ...c[1], value: { ...c[1].value, parent_item_id: c[0].id } };
-    c[2] = { ...c[2], value: { ...c[2].value, parent_item_id: c[0].id } };
+    c[1] = { ...c[1], value: { ...c[1].value!, parent_item_id: c[0].id } };
+    c[2] = { ...c[2], value: { ...c[2].value!, parent_item_id: c[0].id } };
     const s = buildSkeleton(i);
     expect(s.sections.map((x) => x.title)).toEqual(["Need"]);
     expect(s.sections[0]!.criterionRefKeys).toEqual(["item:-5408", "item:-5409", "item:-5410"]);
@@ -97,7 +97,7 @@ describe("buildSkeleton", () => {
   it("unknown unit and unmatched name go to hand checks", () => {
     const i = load("nsf-rubric-full");
     const [a, b] = i.packet.requirements.submission as [SubmissionItem, SubmissionItem];
-    if (a.value.kind !== "word_limit" || b.value.kind !== "word_limit") throw new Error("fixture");
+    if (a.value?.kind !== "word_limit" || b.value?.kind !== "word_limit") throw new Error("fixture");
     a.value.unit = "lines";
     b.value.name = "Nothing like it";
     const s = buildSkeleton(i);
@@ -109,7 +109,7 @@ describe("buildSkeleton", () => {
   it("a second limit on one section goes to the hand checks", () => {
     const i = load("no-parts");
     const [a, b] = i.packet.requirements.submission as [SubmissionItem, SubmissionItem];
-    if (a.value.kind !== "word_limit" || b.value.kind !== "word_limit") throw new Error("fixture");
+    if (a.value?.kind !== "word_limit" || b.value?.kind !== "word_limit") throw new Error("fixture");
     b.value.name = a.value.name;
     b.value.unit = "words";
     const s = buildSkeleton(i);
@@ -154,7 +154,7 @@ describe("splitWordBudget", () => {
 // Task 7 fix round 1 (I2): the limits the Plan page lets staff apply are the skeleton's own
 describe("limitOf", () => {
   const [words] = load("nsf-rubric-full").packet.requirements.submission;
-  const item = (value: Partial<SubmissionItem["value"]>): SubmissionItem => ({ ...words!, id: -9, value: { ...words!.value, ...value } });
+  const item = (value: Partial<SubmissionItem["value"]>): SubmissionItem => ({ ...words!, id: -9, value: { ...words!.value!, ...value } });
   it("reads words, characters and pages; anything else is checked by hand", () => {
     expect(limitOf(words!)).toEqual({ kind: "words", value: 2500, refKey: "item:-1401" });
     expect(limitOf(item({ unit: "Characters" }))).toEqual({ kind: "characters", value: 2500, refKey: "item:-9" });

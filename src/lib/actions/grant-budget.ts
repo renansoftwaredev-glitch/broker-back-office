@@ -179,7 +179,7 @@ async function requireCurrent(supabase: Supabase, budgetId: number): Promise<voi
   if (error) throw dbFailure(error, "read the budget");
   const { data: proposal, error: proposalError } = await supabase.from("grant_proposals").select("input_id").eq("id", budget.proposal_id).single();
   if (proposalError) throw dbFailure(proposalError, "read the proposal");
-  const { data: input, error: inputError } = await supabase.from("grant_writer_inputs").select("origin, superseded_at").eq("id", proposal.input_id).single();
+  const { data: input, error: inputError } = await supabase.from("grant_writer_inputs").select("id, application_id, packet, origin, superseded_at").eq("id", proposal.input_id).single();
   if (inputError) throw dbFailure(inputError, "read the research");
   if (!(await inputCurrent(supabase, input))) throw fail(CODE_MESSAGES.GR101!);
 }

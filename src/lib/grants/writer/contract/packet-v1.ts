@@ -55,29 +55,31 @@ const Citation = z.strictObject({
 const item = <P extends z.ZodType, C extends z.ZodType, V extends z.ZodType>(part: P, claim_type: C, value: V) =>
   z.strictObject({ id: Id, part, claim_type, text: words(600), value, citation: Citation.nullable(), awardIds: Ids, buildsOn: Ids });
 
-// value typed per part (P3 §4.4) where Phase 4 reads it; null where the funder does not state the field
+// value typed per part (P3 §4.4) where Phase 4 reads it; null where the funder does not state the field, and (Phase 3's note) a whole value
+// null where the research stored none
 const SubmissionItem = item(z.literal("submission_rule"), Official, z.strictObject({
   kind: z.enum(["page_limit", "word_limit", "attachment", "format", "registration"]),
   number: z.number().min(0).nullable(),
   unit: words(50).nullable(), // "words", "characters", ...: any other unit is a hand check (spec §9.1 rule 3)
   name: words(300).nullable(), // the part or attachment it applies to, in the funder's words
   doc_kind: z.enum(GRANT_DOC_KINDS).nullable(),
-}));
-// the narrative part an instruction names (spec §9.1 rule 1); P3 does not type this value yet, null = names no part
-const InstructionItem = item(z.literal("application_instruction"), Official, z.strictObject({ name: words(300).nullable() }).nullable());
+}).nullable()).extend({ requirementFindingId: Id.nullable() }); // A7: the met registration finding a registration restates
+// A5: the narrative part an instruction names (spec §9.1 rule 1), never empty; null where the research stored none (the caller's fallback)
+const InstructionItem = item(z.literal("application_instruction"), Official, z.strictObject({ name: words(300) }).nullable());
 const BudgetRuleItem = item(z.literal("budget_rule"), Official, z.strictObject({
-  kind: words(100), // "cost_share", "indirect_rate", "cap", ...: P3 names no list
+  kind: words(100), // A6: "cost_share", "indirect_rate", "cap", ...: free text, P3 names no list
   amount_cents: z.int().nullable(),
   pct: z.number().min(0).max(100).nullable(),
-}));
+}).nullable());
 const CriterionItem = item(z.literal("criterion"), Official, z.strictObject({
   points: z.number().min(0).nullable(),
   weight_pct: z.number().min(0).max(100).nullable(),
   parent_item_id: Id.nullable(),
-  scored: z.boolean().nullable(),
-}));
+  scored: z.boolean(), // as Phase 3 types it (CriterionView)
+}).nullable());
 const RubricNote = item(z.literal("criterion"), z.literal("missing_evidence"), z.unknown()); // "the funder publishes no criteria"
-const GuidanceItem = item(z.literal("reviewer_guidance"), Official, z.strictObject({ criterion_item_id: Id }).nullable());
+// null criterion_item_id: the guidance explains no single criterion
+const GuidanceItem = item(z.literal("reviewer_guidance"), Official, z.strictObject({ criterion_item_id: Id.nullable() }).nullable());
 const published = <P extends (typeof PROFILE_PARTS)[number]>(part: P) => list(item(z.literal(part), Official, z.unknown()));
 const AnalysisItem = item(z.enum(PROFILE_PARTS), z.literal("reasonable_analysis"), z.unknown());
 const PatternItem = item(z.literal("historical_award"), z.literal("historical_pattern"), z.strictObject({
@@ -89,9 +91,9 @@ const PatternItem = item(z.literal("historical_award"), z.literal("historical_pa
   capped: z.boolean(),
 }));
 
-const FactView = z.strictObject({
+const factView = <C extends z.ZodType>(claim_type: C) => z.strictObject({
   id: Id,
-  claim_type: z.literal("verified_fact"),
+  claim_type,
   fieldKey: words(100).nullable(), // the fact catalogue key; null for a free claim
   value: z.unknown(),
   claim: words(1000), // the value in words
@@ -101,6 +103,9 @@ const FactView = z.strictObject({
   quote: z.string().max(2000).nullable(), // the document's own words, for a document fact
   confirmedAt: Time,
 });
+const FactView = factView(z.literal("verified_fact"));
+// a fact whose document was disposed of (Phase 3's note): never a verified fact (spec §18.3), never a ref (refsOf does not walk it)
+const GoneFactView = factView(z.literal("missing_evidence"));
 const FindingView = z.strictObject({
   id: Id,
   requirementId: Id.nullable(),
@@ -133,19 +138,23 @@ const ClaimView = z.strictObject({
   id: Id,
   claim_type: z.enum(CLAIM_TYPES),
   text: words(600),
-  needs: z.enum(["none", "ask_client", "grant_professional"]),
+  needs: z.enum(["none", "ask_client", "grant_professional", "agency"]), // agency: the agency's own work, never the client's (P3 T42b-a)
   neededFactKey: words(100).nullable(),
   neededDocKind: z.enum(GRANT_DOC_KINDS).nullable(),
   neededOther: words(500).nullable(),
-  refs: list(z.strictObject({ kind: z.enum(["fact", "finding", "requirement", "profile_item", "award", "claim"]), id: Id })),
+  // program: a claim citing the grant's program details (P3 Task 43a); the claim itself is its ref (claim:<id>), as for every other kind
+  refs: list(z.strictObject({ kind: z.enum(["fact", "finding", "requirement", "profile_item", "award", "claim", "program"]), id: Id })),
   citations: list(Citation), // the claim's section references, with their quotes
 });
 const DocumentRef = z.strictObject({ id: Id, kind: z.enum(GRANT_DOC_KINDS), pages: z.int().min(0).nullable(), docDate: Day.nullable(), validUntil: Day.nullable() });
 const linkOnlyHasNoText = (v: { licenceStatus: string; text: string | null }) => v.licenceStatus !== "link_only" || v.text === null;
 const NO_TEXT = { message: "A link_only source carries no text", path: ["text"] };
-// one section of a licence-cleared example (a sample application or playbook); its text only where the licence allows storing it
+// one section of a licence-cleared example (a sample application or playbook), its text only where the licence allows quoting and model
+// processing; or (Phase 3's note) a link_only item alone, never fetched: sectionId and text null, listed for the operator, never sent to the
+// model and never cited (refsOf leaves it out)
 const KnowledgeRef = z.strictObject({
-  sectionId: Id,
+  itemId: Id,
+  sectionId: Id.nullable(),
   title: words(2000),
   heading: words(500).nullable(),
   licenceStatus: z.enum(LICENCE_STATUSES),
@@ -153,7 +162,7 @@ const KnowledgeRef = z.strictObject({
   summaryNote: words(1000).nullable(), // our own note: all a link_only item shows
   maxQuoteWords: z.int().min(0).nullable(),
   text: words(60_000).nullable(),
-}).refine(linkOnlyHasNoText, NO_TEXT);
+}).refine(linkOnlyHasNoText, NO_TEXT).refine((v) => v.sectionId !== null || v.text === null, { message: "An example without a section carries no text", path: ["text"] });
 // reviewer guidance and form instructions of this funder (P3 §18.1)
 const SectionRef = z.strictObject({
   id: Id,
@@ -171,6 +180,9 @@ const AssessmentView = z.strictObject({
   researchConfidence: z.enum(["high", "medium", "low", "insufficient", "test_data"]),
   reasons: z.array(words(1000)).max(50),
 });
+
+// A8: the licence of the record a quoted field quotes, and its link (kept when the text is cut or withheld)
+const QuoteLicence = z.strictObject({ licenceStatus: words(100), maxQuoteWords: z.int().min(0).nullable(), url: Https.nullable() });
 
 const claims = list(ClaimView);
 const BriefSections = z.strictObject(Object.fromEntries(BRIEF_SECTION_KEYS.map((k) => [k, claims])) as Record<BriefSectionKey, typeof claims>);
@@ -192,7 +204,10 @@ export const WriterPacketV1 = z
       ruleId: Id.nullable(),
       citation: Citation.nullable(),
       scope: z.enum(["full_drafting", "strategy_outline_review_only"]),
-      disclosureText: words(2000).nullable(),
+      // the join of disclosures' texts (refine below): two or more can pass 2,000 characters; each text stays within it
+      disclosureText: z.string().min(1).nullable(),
+      // A8 (P3 ruling T51-b): every fresh disclosure rule, in id order, its wording cut to its source's licence (null when quoting is banned)
+      disclosures: list(z.strictObject({ ruleId: Id, text: words(2000).nullable(), licence: QuoteLicence })),
     }),
     eligibility: z.strictObject({ decision: z.literal("eligible"), checkedAt: Time, findings: list(FindingView) }),
     requirements: z.strictObject({
@@ -200,7 +215,10 @@ export const WriterPacketV1 = z
       submission: list(SubmissionItem),
       instructions: list(InstructionItem),
       budgetRules: list(BudgetRuleItem),
-      deadline: z.strictObject({ closeAt: Time.nullable(), basis: z.enum(["stated", "source_default", "unknown"]), text: words(1000).nullable() }),
+      // A8: text cut to its licence; textLicence null when there is no text
+      deadline: z.strictObject({
+        closeAt: Time.nullable(), basis: z.enum(["stated", "source_default", "unknown"]), text: words(1000).nullable(), textLicence: QuoteLicence.nullable(),
+      }),
     }),
     rubric: z.discriminatedUnion("published", [
       z.strictObject({ published: z.literal(true), criteria: list(CriterionItem).min(1) }),
@@ -222,16 +240,16 @@ export const WriterPacketV1 = z
       approvedBy: words(200),
       recommendation: z.literal("proceed"),
       sections: BriefSections,
-      professionalReview: z.enum(["recorded", "waived"]),
+      professionalReview: z.enum(["recorded", "waived"]).nullable(), // null: the brief listed no professional points
     }),
     client: z.strictObject({
       facts: z.array(FactView).max(WRITER_FACTS_MAX),
-      claimsWithoutEvidence: list(FactView),
+      claimsWithoutEvidence: list(GoneFactView),
       documents: list(DocumentRef),
       ownPastApplications: list(DocumentRef),
     }),
     guidance: z.strictObject({ examples: list(KnowledgeRef), sections: list(SectionRef) }),
-    assessments: AssessmentView,
+    assessments: AssessmentView.nullable(), // null while the assessment of the current check is being recalculated
   })
   .superRefine((p, ctx) => {
     const gone = new Set(p.client.claimsWithoutEvidence.map((f) => f.id));
@@ -240,6 +258,9 @@ export const WriterPacketV1 = z
       if (f.source === "document" && f.quote === DISPOSED)
         ctx.addIssue({ code: "custom", path: ["client", "facts", i, "quote"], message: "A fact whose document was disposed of is never a usable fact (G2)" });
     });
+    const worded = p.aiUse.disclosures.flatMap((d) => (d.text === null ? [] : [d.text]));
+    if (p.aiUse.disclosureText !== (worded.length === 0 ? null : worded.join("\n\n")))
+      ctx.addIssue({ code: "custom", path: ["aiUse", "disclosureText"], message: "The disclosure wording is not the join of the disclosure rules' wordings" });
     if (p.aiUse.scope === "full_drafting" && !DRAFTING_RULES.includes(p.aiUse.rule))
       ctx.addIssue({ code: "custom", path: ["aiUse", "scope"], message: "The funder's AI-use rule does not allow drafting" });
   });
@@ -277,6 +298,7 @@ export type WriterInputV1 = z.infer<typeof WriterInputV1>;
 type P = WriterPacketV1;
 export type Citation = z.infer<typeof Citation>;
 export type FactView = z.infer<typeof FactView>;
+export type GoneFactView = z.infer<typeof GoneFactView>;
 export type FindingView = z.infer<typeof FindingView>;
 export type RequirementView = z.infer<typeof RequirementView>;
 export type CriterionView = z.infer<typeof CriterionItem>;

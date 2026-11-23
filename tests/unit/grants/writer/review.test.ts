@@ -172,7 +172,7 @@ describe("practiceScore and weightsOf (spec §13.3)", () => {
   it("weightsOf: a published share as points out of 100, never a fraction", () => {
     const r = clone(load("nsf-rubric-full").packet.rubric);
     if (!r.published) throw new Error("fixture");
-    r.criteria = r.criteria.map((c, i) => ({ ...c, value: { ...c.value, points: null, weight_pct: [60, 25, 15][i]! } }));
+    r.criteria = r.criteria.map((c, i) => ({ ...c, value: { ...c.value!, points: null, weight_pct: [60, 25, 15][i]! } }));
     const w = weightsOf(r);
     expect(w?.map((x) => x.weightPoints)).toEqual([60, 25, 15]);
     noShare(w);
@@ -183,29 +183,29 @@ describe("practiceScore and weightsOf (spec §13.3)", () => {
     expect(w?.reduce((n, x) => n + x.weightPoints, 0)).toBe(100);
     const r = clone(load("nsf-rubric-full").packet.rubric);
     if (!r.published) throw new Error("fixture");
-    r.criteria[2] = { ...r.criteria[2]!, value: { ...r.criteria[2]!.value, scored: false } };
+    r.criteria[2] = { ...r.criteria[2]!, value: { ...r.criteria[2]!.value!, scored: false } };
     expect(weightsOf(r)?.map((x) => x.refKey)).toEqual(["item:-1408", "item:-1409"]);
   });
   it("weightsOf: children count when their parent states no points", () => {
     const r = clone(load("cost-share-indirect").packet.rubric);
     if (!r.published) throw new Error("fixture");
-    r.criteria = r.criteria.map((c) => (c.id === -4410 ? { ...c, value: { ...c.value, points: null } } : c));
+    r.criteria = r.criteria.map((c) => (c.id === -4410 ? { ...c, value: { ...c.value!, points: null } } : c));
     expect(weightsOf(r)?.map((x) => x.refKey)).toEqual(["item:-4408", "item:-4409", "item:-4419"]);
   });
   it("weightsOf: one unit only (M6): a rubric mixing points and shares has no score; shares when every weighted criterion states one", () => {
     const mixed = clone(load("nsf-rubric-full").packet.rubric);
     if (!mixed.published) throw new Error("fixture");
-    mixed.criteria[2] = { ...mixed.criteria[2]!, value: { ...mixed.criteria[2]!.value, points: null, weight_pct: 20 } };
+    mixed.criteria[2] = { ...mixed.criteria[2]!, value: { ...mixed.criteria[2]!.value!, points: null, weight_pct: 20 } };
     expect(weightsOf(mixed)).toBeNull();
     const shares = clone(load("nsf-rubric-full").packet.rubric);
     if (!shares.published) throw new Error("fixture");
-    shares.criteria = shares.criteria.map((c, i) => ({ ...c, value: { ...c.value, points: i === 0 ? 60 : null, weight_pct: [60, 25, 15][i]! } }));
+    shares.criteria = shares.criteria.map((c, i) => ({ ...c, value: { ...c.value!, points: i === 0 ? 60 : null, weight_pct: [60, 25, 15][i]! } }));
     expect(weightsOf(shares)?.map((x) => x.weightPoints)).toEqual([60, 25, 15]);
   });
   it("weightsOf: a parent with 0 points carries no weight, so its children count (M6)", () => {
     const r = clone(load("cost-share-indirect").packet.rubric);
     if (!r.published) throw new Error("fixture");
-    r.criteria = r.criteria.map((c) => (c.id === -4410 ? { ...c, value: { ...c.value, points: 0 } } : c));
+    r.criteria = r.criteria.map((c) => (c.id === -4410 ? { ...c, value: { ...c.value!, points: 0 } } : c));
     expect(weightsOf(r)?.map((x) => x.refKey)).toEqual(["item:-4408", "item:-4409", "item:-4419"]);
   });
   it("weightsOf: null when a published rubric states no weights (no score)", () => {
@@ -235,9 +235,9 @@ describe("scoreLine (spec §13.3, §18)", () => {
   // I1: true in every case weightsOf gives no weights, and never says the funder states none when it states some
   it("every published rubric weightsOf gives no weights for: words true in each case", () => {
     const mixed = published("nsf-rubric-full");
-    mixed.criteria[2] = { ...mixed.criteria[2]!, value: { ...mixed.criteria[2]!.value, points: null, weight_pct: 20 } };
+    mixed.criteria[2] = { ...mixed.criteria[2]!, value: { ...mixed.criteria[2]!.value!, points: null, weight_pct: 20 } };
     const childShare = published("cost-share-indirect"); // a share under a parent with points
-    childShare.criteria = childShare.criteria.map((c) => (c.id === -4419 ? { ...c, value: { ...c.value, points: null, weight_pct: 10 } } : c));
+    childShare.criteria = childShare.criteria.map((c) => (c.id === -4419 ? { ...c, value: { ...c.value!, points: null, weight_pct: 10 } } : c));
     for (const [name, r] of [["no points or weights", load("nih-review-only").packet.rubric], ["points and shares mixed", mixed], ["a child share under points", childShare]] as const) {
       expect(weightsOf(r), name).toBeNull();
       expect(scoreLine(r, null), name).toBe(NO_SCORE);
@@ -300,7 +300,7 @@ describe("compliance (spec §13.4)", () => {
   });
   it("an attachment of no stated kind is a major hand check", () => {
     const i = clone(nsf);
-    i.packet.requirements.submission[2]!.value.doc_kind = null;
+    i.packet.requirements.submission[2]!.value!.doc_kind = null;
     const f = compliance(i, clean(i));
     expect(f.map((x) => [x.severity, x.kind])).toEqual([["major", "compliance"]]);
     checkWords(f);
@@ -379,8 +379,8 @@ describe("compliance (spec §13.4)", () => {
     const amended = clone(nsf);
     const base = amended.packet.requirements.submission[0]!;
     amended.packet.requirements.submission.push(
-      { ...base, id: -1498, text: "The Project Narrative may not exceed 5 pages.", value: { ...base.value, kind: "page_limit", number: 5, unit: "pages", name: "Project Narrative" } },
-      { ...base, id: -1499, text: "Each answer may not exceed 40 lines.", value: { ...base.value, kind: "word_limit", number: 40, unit: "lines", name: null } },
+      { ...base, id: -1498, text: "The Project Narrative may not exceed 5 pages.", value: { ...base.value!, kind: "page_limit", number: 5, unit: "pages", name: "Project Narrative" } },
+      { ...base, id: -1499, text: "Each answer may not exceed 40 lines.", value: { ...base.value!, kind: "word_limit", number: 40, unit: "lines", name: null } },
     );
     const f = compliance(amended, state);
     expect(f.map((x) => [x.rule, x.severity, x.kind, x.sectionId, x.evidenceRefKeys])).toEqual([
@@ -446,7 +446,7 @@ describe("compliance (spec §13.4)", () => {
     const i = clone(load("cost-share-indirect"));
     withSamRegistration(i); // met
     const sam = i.packet.requirements.submission[2]!;
-    i.packet.requirements.submission.push({ ...sam, id: -4407, text: "The applicant is registered in Grants.gov before applying.", value: { ...sam.value, name: "Grants.gov registration" } });
+    i.packet.requirements.submission.push({ ...sam, id: -4407, text: "The applicant is registered in Grants.gov before applying.", value: { ...sam.value!, name: "Grants.gov registration" } });
     // one met (SAM.gov), one with no finding: the second stays a hand check
     const f = compliance(i, disclosed(i));
     expect(f.map((x) => [x.severity, x.evidenceRefKeys])).toEqual([["major", ["item:-4407"]]]);
@@ -481,7 +481,7 @@ describe("compliance (spec §13.4)", () => {
     const i = clone(load("cost-share-indirect"));
     withSamRegistration(i); // met
     const sam = i.packet.requirements.submission[2]!;
-    i.packet.requirements.submission.push({ ...sam, id: -4407, text: "The applicant is registered in Grants.gov before applying.", value: { ...sam.value, name: "" } });
+    i.packet.requirements.submission.push({ ...sam, id: -4407, text: "The applicant is registered in Grants.gov before applying.", value: { ...sam.value!, name: "" } });
     const f = compliance(i, disclosed(i));
     expect(f.map((x) => [x.severity, x.evidenceRefKeys])).toEqual([["major", ["item:-4407"]]]);
     expect(f[0]!.text).toContain("The applicant is registered in Grants.gov before applying.");

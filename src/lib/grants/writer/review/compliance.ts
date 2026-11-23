@@ -105,13 +105,13 @@ export function compliance(input: WriterInputV1, state: ComplianceState): Findin
   // another way clears by an owner's or admin's rejection with a note, which the release honours (T17-a)
   const placed = new Set([...state.sections.flatMap((s) => (s.limit === null ? [] : [s.limit.refKey])), ...state.handChecks]);
   for (const r of p.requirements.submission)
-    if ((r.value.kind === "word_limit" || r.value.kind === "page_limit") && !placed.has(`item:${r.id}`))
+    if ((r.value?.kind === "word_limit" || r.value?.kind === "page_limit") && !placed.has(`item:${r.id}`))
       add("limit_unapplied", "critical", "limit", `This limit of the funder is not applied to any section: ${q(r.text)}`,
         limitOf(r) === null ? LIMIT_BY_HAND : LIMIT_APPLY, { refs: [`item:${r.id}`] });
 
   for (const r of p.requirements.submission) {
     const v = r.value;
-    if (v.kind !== "attachment") continue;
+    if (v?.kind !== "attachment") continue;
     const name = q(v.name ?? r.text);
     if (v.doc_kind === null) {
       add("attachment_kind_unknown", "major", "compliance", `The funder asks for ${name}, and does not say what kind of document it is.`, "Check by hand that the client has it.", { refs: [`item:${r.id}`] });
@@ -143,7 +143,7 @@ export function compliance(input: WriterInputV1, state: ComplianceState): Findin
     .filter((f) => f.kind === "registration" && f.outcome === "met")
     .flatMap((f) => [f.text, f.requirementId === null ? "" : (rules.get(f.requirementId)?.text ?? "")].map(fold));
   for (const r of p.requirements.submission) {
-    if (r.value.kind !== "registration") continue;
+    if (r.value?.kind !== "registration") continue;
     const name = r.value.name || r.text; // Task 17: a blank name is no name (wordIn("") would pass)
     if (!metTexts.some((t) => wordIn(fold(name), t)))
       add("registration_unlisted", "major", "compliance", `The funder asks for ${q(name)}, and the eligibility check shows no met registration that names it.`,

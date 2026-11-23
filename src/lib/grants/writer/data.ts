@@ -41,7 +41,7 @@ export async function loadWriting(supabase: Supabase, clientId: number, applicat
       .eq("application_id", app.id).eq("workspace_id", app.workspace_id).maybeSingle(),
     "load the proposal",
   );
-  const inputs = supabase.from("grant_writer_inputs").select("id, origin, taken_at, data_origin, ai_rule, ai_scope, superseded_at").eq("workspace_id", app.workspace_id);
+  const inputs = supabase.from("grant_writer_inputs").select("id, application_id, packet, origin, taken_at, data_origin, ai_rule, ai_scope, superseded_at").eq("workspace_id", app.workspace_id);
   const input = row(await (proposal ? inputs.eq("id", proposal.input_id) : inputs.eq("application_id", app.id).is("superseded_at", null)).maybeSingle(), "load the research");
   const sections = proposal === null ? [] : rows(
     await supabase.from("grant_proposal_sections").select(SECTION_COLUMNS).eq("proposal_id", proposal.id).eq("workspace_id", app.workspace_id).order("position").order("id"),
@@ -162,7 +162,7 @@ export async function loadExportRows(supabase: Supabase, m: Manifest, timeZone: 
   if (!proposal) return null;
   const w = proposal.workspace_id;
   const [inputs, sections, versions, budgets, documents, signoffs, scopes] = await Promise.all([
-    supabase.from("grant_writer_inputs").select("id, packet, origin, superseded_at").in("id", [...new Set([m.inputId, proposal.input_id])]).eq("workspace_id", w),
+    supabase.from("grant_writer_inputs").select("id, application_id, packet, origin, superseded_at").in("id", [...new Set([m.inputId, proposal.input_id])]).eq("workspace_id", w),
     supabase.from("grant_proposal_sections").select("id, title, required, limit_kind, limit_value, limit_ref_key, current_version_id")
       .eq("proposal_id", proposal.id).eq("workspace_id", w).order("position").order("id"),
     m.versionIds.length === 0 ? Promise.resolve({ data: [], error: null })

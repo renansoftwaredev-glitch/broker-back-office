@@ -46,7 +46,7 @@ async function proposalOf(supabase: Supabase, clientId: number, applicationId: n
 
 // The proposal's input, parsed before any use (GR100 for one that does not parse), refused while newer research waits to be taken (GR101).
 async function currentInput(supabase: Supabase, inputId: number): Promise<WriterInputV1> {
-  const { data, error } = await supabase.from("grant_writer_inputs").select("packet, origin, superseded_at").eq("id", inputId).single();
+  const { data, error } = await supabase.from("grant_writer_inputs").select("id, application_id, packet, origin, superseded_at").eq("id", inputId).single();
   if (error) throw dbFailure(error, "read the research");
   if (!(await inputCurrent(supabase, data))) throw fail(RESEARCH_CHANGED);
   const parsed = parseWriterInput(data.packet);

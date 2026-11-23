@@ -55,8 +55,9 @@ export function refsOf(input: WriterInputV1): Ref[] {
     for (const c of p.strategy.sections[section]) add("claim", c.id, c.claim_type, c.text, lines(c.text, ...c.citations.map((x) => x.quote)), claimUse(section, c));
   for (const a of p.awards.comparables)
     add("award", a.id, a.claim_type, a.title ?? "Award record", lines(a.title, a.recipientName, a.amountObligatedCents?.toString(), a.awardDate), "fact");
-  // examples are read for structure and wording, never cited (spec §10.5); a link_only one has no text (G5)
-  for (const e of p.guidance.examples) add("section", e.sectionId, "document", headed(e.title, e.heading), e.text ?? "", "document");
+  // examples are read for structure and wording, never cited (spec §10.5); a link_only one has no text (G5), and one with no section (an item
+  // never fetched) is no ref at all
+  for (const e of p.guidance.examples) if (e.sectionId !== null) add("section", e.sectionId, "document", headed(e.title, e.heading), e.text ?? "", "document");
   for (const s of p.guidance.sections) add("section", s.id, "official_requirement", headed(s.title, s.heading), lines(s.heading, s.text), "fact");
   const citations = [
     p.aiUse.citation, ...p.requirements.rules.map((r) => r.citation), ...items.map((i) => i.citation),
@@ -74,7 +75,7 @@ export function refsOf(input: WriterInputV1): Ref[] {
 export function quoteLimitsOf(input: WriterInputV1): Record<string, number | null> {
   const limits: Record<string, number | null> = {};
   const g = input.packet.guidance;
-  for (const [id, s] of [...g.examples.map((e) => [e.sectionId, e] as const), ...g.sections.map((s) => [s.id, s] as const)]) {
+  for (const [id, s] of [...g.examples.flatMap((e) => (e.sectionId === null ? [] : [[e.sectionId, e] as const])), ...g.sections.map((s) => [s.id, s] as const)]) {
     const key = `section:${id}`;
     if (!Object.hasOwn(limits, key)) limits[key] = s.licenceStatus === "link_only" ? 0 : s.maxQuoteWords;
   }

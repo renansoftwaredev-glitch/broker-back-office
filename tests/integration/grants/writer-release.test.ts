@@ -4,8 +4,9 @@
 // its test-data marks taken off, entered past the GR120 take) and deleted in afterAll: staff S start it (the proposal copies the live data
 // origin, M3), the plan, the text, a confirmed budget and a finished review round are written as the database owner. A fixture application
 // of the same packet, at internal review, proves GR102 on the action's path. No model.
-// shortcut: inputCurrent is stood in as true here. A phase3 input is never current before Task 26 switches the handoff on (currency.ts), so a
-// live release cannot pass integrityReport until then; Task 26's own test runs this path on Phase 3's real currency.
+// Task 26b (Task 23 M8): the research's currency is Phase 3's own (inputCurrent, no stand-in). The live application carries the Phase 3 rows
+// packetIsCurrent reads (an Eligible check, research approved by the agency, an approved Proceed brief), and the stored packet the versions
+// those rows give and no guidance sections (a fixture's negative section ids name no knowledge row).
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
@@ -15,7 +16,6 @@ process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // this run's o
 const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
-vi.mock("@/lib/grants/writer/contract/currency", () => ({ inputCurrent: async () => true }));
 // fix round 1 (M2): the compliance pass can be made to read other versions than the package names, as a save between the two reads would
 const race = vi.hoisted(() => ({ on: false }));
 vi.mock("@/lib/grants/writer/data", async (importOriginal) => {
@@ -84,17 +84,14 @@ beforeAll(async () => {
   // fix round 1 (T23-c): the research froze the funder's rule as it is now (none recorded: not_stated), so the release does not refuse GR101
   Object.assign(raw, { origin: "phase3", dataOrigin: "live", opportunity: { ...raw.opportunity, dataOrigin: "live", title: `Live release test ${stamp}` } });
   Object.assign((raw.packet as Record<string, unknown>), {
-    aiUse: { rule: "not_stated", ruleId: null, citation: null, scope: "strategy_outline_review_only", disclosureText: null },
+    aiUse: { rule: "not_stated", ruleId: null, citation: null, scope: "strategy_outline_review_only", disclosureText: null, disclosures: [] },
   });
-  const parsed = parseWriterInput(raw);
-  if (!parsed.ok) throw new Error(parsed.issues.join("; "));
-  input = parsed.input;
   superuserExec(`do $$ declare k bigint; w bigint; o bigint; f bigint; begin
     insert into public.companies (client_id, name) values (${clientId}, 'Release test company') returning id into k;
     insert into public.grant_workspaces (client_id, company_id) values (${clientId}, k) returning id into w;
     insert into public.grant_workspace_staff (client_id, workspace_id, user_id) values (${clientId}, w, '${staff.id}');
     insert into public.grant_opportunities (source_key, source_id, data_origin, title, official_url, source_status, content_hash)
-    values ('grants_gov', 'release-live-${stamp}', 'live', ${q(input.opportunity.title)}, 'https://grants.gov/search-results-detail/release-${stamp}', 'posted', 'h-release')
+    values ('grants_gov', 'release-live-${stamp}', 'live', ${q(String(raw.opportunity.title))}, 'https://grants.gov/search-results-detail/release-${stamp}', 'posted', 'h-release')
     returning id into o;
     insert into public.grant_applications (client_id, workspace_id, opportunity_id, stage) values (${clientId}, w, o, 'strategy_approval');
     perform set_config('app.grants_seed', 'on', true);
@@ -103,6 +100,32 @@ beforeAll(async () => {
     returning id into f;
     insert into public.grant_applications (client_id, workspace_id, opportunity_id, stage) values (${clientId}, w, f, 'strategy_approval');
   end $$`);
+  // the Phase 3 rows of the live application that packetIsCurrent reads (as grants_p4_live.test.sql writes them), and the packet's versions
+  superuserExec(`do $$ declare a public.grant_applications; v_check bigint; v_profile bigint; begin
+    select x.* into a from public.grant_applications x join public.grant_opportunities o on o.id = x.opportunity_id where o.source_id = 'release-live-${stamp}';
+    insert into public.grant_eligibility_checks (client_id, workspace_id, application_id, opportunity_id, decision, opportunity_status, opportunity_hash, engine_version,
+                                                 trigger, checked_at)
+    values (a.client_id, a.workspace_id, a.id, a.opportunity_id, 'eligible', 'open', 'h-release', 'grants-eligibility-1', 'manual', now()) returning id into v_check;
+    update public.grant_applications set latest_check_id = v_check, eligibility_decision = 'eligible' where id = a.id;
+    insert into public.grant_funder_profiles (opportunity_id, version, status, inputs_hash, source_version_ids, data_origin)
+    values (a.opportunity_id, 1, 'ready', repeat('b', 64), '{}', 'live') returning id into v_profile;
+    insert into public.grant_profile_reviews (owner_agency_id, profile_id, inputs_hash, licence_checked, reviewed_at, approved_at)
+    values (${fx.agencyId}, v_profile, repeat('b', 64), true, now(), now());
+    insert into public.grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version, status, inputs_hash, built_at, opportunity_hash, profile_id,
+                                              profile_inputs_hash, eligibility_check_id, facts_used, recommendation, professional_review, approved_by, approved_at)
+    values (a.client_id, a.workspace_id, a.id, a.opportunity_id, 1, 'approved', repeat('c', 64), now(), 'h-release', v_profile, repeat('b', 64), v_check, '[]',
+            'proceed', 'waived', '${owner.id}', now());
+  end $$`);
+  const { check } = sql1<{ check: number }>(`select a.latest_check_id as check from public.grant_applications a join public.grant_opportunities o on o.id = a.opportunity_id
+    where o.source_id = 'release-live-${stamp}'`);
+  Object.assign(raw.packet as Record<string, unknown>, {
+    versions: { opportunityHash: "h-release", profileInputsHash: "b".repeat(64), briefInputsHash: "c".repeat(64), checkId: check, engineVersion: "grants-eligibility-1",
+                assessVersion: "none" },
+    guidance: { examples: [], sections: [] },
+  });
+  const parsed = parseWriterInput(raw);
+  if (!parsed.ok) throw new Error(parsed.issues.join("; "));
+  input = parsed.input;
   // one packet a statement (a command line holds about 32,000 characters)
   for (const [source, origin, packet] of [["live", "phase3", JSON.stringify(raw)], ["fixture", "fixture", fixture]] as const)
     superuserExec(`do $$ begin perform set_config('app.grants_seed', 'on', true);
@@ -230,7 +253,8 @@ it("a section saved between the compliance pass's read and the package's is refu
 
 // fix wave round 1 (I1): the writing guide's step 16 waits on what the release refuses (T17-a): the compliance pass's critical findings now,
 // less those an owner or admin rejected in the newest round; never on the round's own open code finding the pass no longer raises (FW-e M6),
-// which the release below accepts
+// which the release below accepts. Task 26b: a closed grant now blocks Phase 3's packet, so the research stops being current (GR101) before
+// the pass's deadline_passed is reached; the critical code finding here is a limit no section applies (limit_unapplied).
 it("the guide's step 16 waits on exactly the critical code findings the release refuses (fix wave round 1, I1)", async () => {
   session.client = owner.client;
   const closed = "The grant is closed: its deadline has passed, or the funder closed it or archived it.";
@@ -240,23 +264,46 @@ it("the guide's step 16 waits on exactly the critical code findings the release 
     const { snapshot } = await loadWriterSnapshot(owner.client as never, found!, `/clients/${clientId}/grants/applications/${liveApp}`, "America/Chicago");
     return { review: snapshot.review, step16: writerGuide(snapshot).find((s) => s.n === 16)! };
   };
-  const finding = (rejected: boolean) => superuserExec(`insert into public.grant_review_findings (client_id, workspace_id, review_id, severity, kind, text,
-      advice, origin, code_rule, status, status_note, status_by, status_at)
-    select r.client_id, r.workspace_id, r.id, 'critical', 'compliance', ${q(closed)}, ${q(advice)}, 'code', 'deadline_passed',
-      ${rejected ? `'rejected', 'The funder still takes this application.', '${owner.id}', now()` : "'open', null, null, null"}
+  type Code = { rule: string; kind: string; text: string; advice: string; evidenceRefKeys: string[] };
+  const finding = (f: Code, rejected: boolean) => superuserExec(`insert into public.grant_review_findings (client_id, workspace_id,
+      review_id, severity, kind, evidence_ref_keys, text, advice, origin, code_rule, status, status_note, status_by, status_at)
+    select r.client_id, r.workspace_id, r.id, 'critical', ${q(f.kind)}, array[${f.evidenceRefKeys.map(q).join(", ")}]::text[], ${q(f.text)}, ${q(f.advice)}, 'code',
+      ${q(f.rule)}, ${rejected ? `'rejected', 'The limit is checked by hand.', '${owner.id}', now()` : "'open', null, null, null"}
     from public.grant_reviews r where r.proposal_id = ${proposalId} and r.round_no = 1`);
-  const grant = (status: string) => superuserExec(`update public.grant_opportunities set source_status = '${status}' where source_id = 'release-live-${stamp}'`);
+  const limit = (on: boolean) => superuserExec(`update public.grant_proposal_sections set limit_kind = ${on ? "'words'" : "null"}, limit_value = ${on ? 2500 : "null"},
+    limit_ref_key = ${on ? "'item:-1401'" : "null"} where proposal_id = ${proposalId} and title = 'Project Description'`);
 
-  finding(false); // the round's own record, open, of a grant the pass now finds open
+  finding({ rule: "deadline_passed", kind: "compliance", text: closed, advice, evidenceRefKeys: [] }, false); // the round's own record, open, of a grant the pass now finds open
   expect(await guide()).toMatchObject({ review: { openCritical: 0, codeCritical: [], openJudgement: 0 }, step16: { state: "done" } });
-  grant("closed");
+  limit(false);
   try {
-    expect(await guide()).toMatchObject({ review: { codeCritical: [`${closed} ${advice}`] },
-      step16: { state: "current", blockedBy: `${closed} ${advice} ${WRITER_WORDS.codeCriticalWays}`, action: { label: "Open the review" } } });
+    const proposal = sql1<{ id: number; input_id: number; workspace_id: number }>(`select id, input_id, workspace_id from public.grant_proposals where id = ${proposalId}`);
+    const [unapplied, ...more] = compliance(input, (await loadComplianceState(owner.client as never, proposal, "America/Chicago")).state)
+      .filter((f) => f.severity === "critical" && f.rule === "limit_unapplied");
+    expect(more).toEqual([]);
+    expect(await guide()).toMatchObject({ review: { codeCritical: [`${unapplied!.text} ${unapplied!.advice}`] },
+      step16: { state: "current", blockedBy: `${unapplied!.text} ${unapplied!.advice} ${WRITER_WORDS.codeCriticalWays}`, action: { label: "Open the review" } } });
     expect(await releaseToClient(clientId, liveApp, "Released after the internal review.")).toEqual({ ok: false, error: CODE_MESSAGES.GR110 });
     expect(exportsOf(liveApp)).toBe(0);
-    finding(true); // an owner rejects it with a note
+    finding(unapplied!, true); // an owner rejects it with a note
     expect(await guide()).toMatchObject({ review: { codeCritical: [] }, step16: { state: "done" } });
+  } finally {
+    limit(true);
+  }
+});
+
+// Task 26b (Task 23 M8): with the research's real currency, a grant the funder closed makes the research one that changed
+it("a closed grant: the research is no longer current, step 16 says so, and nothing is released", async () => {
+  session.client = owner.client;
+  const grant = (status: string) => superuserExec(`update public.grant_opportunities set source_status = '${status}' where source_id = 'release-live-${stamp}'`);
+  grant("closed");
+  try {
+    const found = await loadWriting(owner.client as never, clientId, liveApp);
+    const { snapshot } = await loadWriterSnapshot(owner.client as never, found!, `/clients/${clientId}/grants/applications/${liveApp}`, "America/Chicago");
+    expect(snapshot.input).toEqual({ current: false });
+    expect(writerGuide(snapshot).find((s) => s.n === 16)).toMatchObject({ state: "current", blockedBy: WRITER_WORDS.researchChanged });
+    expect((await releaseToClient(clientId, liveApp, "Released after the internal review.")).ok).toBe(false);
+    expect(exportsOf(liveApp)).toBe(0);
   } finally {
     grant("posted");
   }

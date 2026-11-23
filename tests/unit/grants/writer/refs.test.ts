@@ -120,6 +120,29 @@ describe("refsOf", () => {
     expect(byKey(i).get(`section:${example.sectionId}`)).toMatchObject({ kind: "section", claimType: "document", usableFor: "document", text: "" });
   });
 
+  // Task 26b (Phase 3's note): a link_only item is sent with no section; it is listed for the operator, never a ref
+  it("gives no ref for an example with no section, and keeps the other examples' refs", () => {
+    const i = input("nsf-rubric-full");
+    const before = refsOf(i).map((r) => r.key);
+    const linkOnly = i.packet.guidance.examples.find((e) => e.licenceStatus === "link_only")!;
+    Object.assign(linkOnly, { sectionId: null, heading: null, text: null });
+    const keys = refsOf(i).map((r) => r.key);
+    expect(keys).toEqual(before.filter((k) => k !== "section:-1751"));
+    expect(keys.some((k) => k.endsWith(":null"))).toBe(false);
+  });
+
+  // Task 26b (P3 Task 43a): a claim citing the grant's program details is the claim's own ref, with the text Phase 3 sends
+  it("gives a claim that cites the program its claim ref, its text the claim's and its citations' quotes", () => {
+    const i = input("nsf-rubric-full");
+    const claim = i.packet.strategy.sections.eligibility[0]!;
+    const before = byKey(i).get(`claim:${claim.id}`)!;
+    claim.refs.push({ kind: "program", id: i.packet.application.opportunityId });
+    const after = byKey(i).get(`claim:${claim.id}`)!;
+    expect(after).toEqual(before);
+    expect(after.text).toBe([claim.text, ...claim.citations.map((c) => c.quote)].join("\n"));
+    expect(refsOf(i).some((r) => r.key.startsWith("program:"))).toBe(false);
+  });
+
   it("hashes a fact's value text with its quote, and an award's title, recipient, amount and date (contract §5.2)", () => {
     const i = input("nsf-rubric-full");
     const fact = i.packet.client.facts.find((f) => f.quote !== null)!;
@@ -182,5 +205,11 @@ describe("quoteLimitsOf", () => {
     expect(quoteLimitsOf(i)["section:-1751"]).toBe(0);
     i.packet.guidance.sections[1]!.maxQuoteWords = 12;
     expect(quoteLimitsOf(i)["section:-1706"]).toBe(12);
+  });
+
+  it("gives no limit for an example with no section (Task 26b)", () => {
+    const i = input("nsf-rubric-full");
+    Object.assign(i.packet.guidance.examples[0]!, { sectionId: null, heading: null, text: null });
+    expect(quoteLimitsOf(i)).toEqual({ "section:-1752": null, "section:-1702": null, "section:-1706": null });
   });
 });

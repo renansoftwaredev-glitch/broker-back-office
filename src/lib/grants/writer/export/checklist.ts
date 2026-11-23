@@ -43,7 +43,7 @@ export function exportFormat(input: WriterInputV1): { format: { fontSizePt: numb
   const rules: { id: number; text: string; applied: boolean }[] = [];
   for (const r of input.packet.requirements.submission) {
     const v = r.value;
-    if (v.kind !== "format") continue;
+    if (v?.kind !== "format") continue;
     const unit = fold(v.unit ?? "");
     const key = INCHES.has(unit) || /margin/i.test(`${v.name ?? ""} ${r.text}`) ? "marginPt" : "fontSizePt";
     const pt = v.number === null ? NaN : INCHES.has(unit) ? v.number * 72 : POINTS.has(unit) ? v.number : NaN;
@@ -107,7 +107,7 @@ export function checklistBlocks(input: WriterInputV1, rows: ExportRows, pages: R
 
   const attachments = p.requirements.submission.flatMap((r) => {
     const v = r.value;
-    if (v.kind !== "attachment") return [];
+    if (v?.kind !== "attachment") return [];
     const name = v.name ?? r.text;
     if (v.doc_kind === null) return [para(`${name}: the funder does not say what kind of document it is. Check by hand that the client has it.`)];
     const label = DOC_KIND_LABELS[v.doc_kind].toLowerCase();
@@ -120,7 +120,7 @@ export function checklistBlocks(input: WriterInputV1, rows: ExportRows, pages: R
       const found = p.eligibility.findings.filter((f) => f.requirementId === r.id);
       return para(`${r.text} Eligibility check: ${found.length === 0 ? "no finding." : found.map((f) => `${OUTCOME[f.outcome]}, ${f.text}`).join(" ")}`);
     }),
-    ...p.requirements.submission.flatMap((r) => (r.value.kind === "registration" ? [para(`${r.value.name || r.text}: confirm the client holds it.`)] : [])),
+    ...p.requirements.submission.flatMap((r) => (r.value?.kind === "registration" ? [para(`${r.value.name || r.text}: confirm the client holds it.`)] : [])),
   ];
   const limits = rows.sections.flatMap((s) => {
     const v = versionOf(s);

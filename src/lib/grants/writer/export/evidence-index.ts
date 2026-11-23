@@ -30,7 +30,7 @@ export function sourcesOf(rows: Pick<ExportRows, "input" | "budget">): Map<strin
   for (const r of p.requirements.rules) put(`requirement:${r.id}`, [r.citation === null ? `Funder requirement: ${r.text}` : cite(r.citation)]);
   for (const i of itemsOf(p)) put(`item:${i.id}`, [i.citation === null ? `${itemKind(i)}: ${i.text}` : cite(i.citation)]);
   for (const a of p.awards.comparables) put(`award:${a.id}`, [`${a.title ?? "Award record"}, ${a.officialUrl}, retrieved ${day(a.retrievedAt)}`]);
-  for (const e of p.guidance.examples) put(`section:${e.sectionId}`, [[headed(e.title, e.heading), e.url ?? NO_LINK].join(", ")]);
+  for (const e of p.guidance.examples) if (e.sectionId !== null) put(`section:${e.sectionId}`, [[headed(e.title, e.heading), e.url ?? NO_LINK].join(", ")]);
   for (const s of p.guidance.sections)
     put(`section:${s.id}`, [[headed(s.title, s.heading), s.page === null ? null : `page ${s.page}`, s.url ?? NO_LINK, `retrieved ${day(s.retrievedAt)}`].filter((x) => x !== null).join(", ")]);
   const citations = [p.aiUse.citation, ...p.requirements.rules.map((r) => r.citation), ...itemsOf(p).map((i) => i.citation),

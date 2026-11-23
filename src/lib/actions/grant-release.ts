@@ -62,7 +62,7 @@ export async function recordSignoff(clientId: number, applicationId: number, sig
       .eq("client_id", data.client_id).maybeSingle();
     if (proposalError) throw dbFailure(proposalError, "read the proposal");
     if (!proposal) throw fail(NO_PROPOSAL);
-    const { data: research, error: researchError } = await supabase.from("grant_writer_inputs").select("origin, superseded_at").eq("id", proposal.input_id).single();
+    const { data: research, error: researchError } = await supabase.from("grant_writer_inputs").select("id, application_id, packet, origin, superseded_at").eq("id", proposal.input_id).single();
     if (researchError) throw dbFailure(researchError, "read the research");
     if (!(await inputCurrent(supabase, research))) throw fail(CODE_MESSAGES.GR101!);
     const { data: id, error } = await supabase.rpc("grant_writer_signoff_add", {

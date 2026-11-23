@@ -460,7 +460,7 @@ describe("checklistBlocks", () => {
       ...nsf,
       packet: { ...nsf.packet, requirements: { ...nsf.packet.requirements, submission: [...nsf.packet.requirements.submission, ...items.map((v, i) => ({
         id: -9000 - i, part: "submission_rule" as const, claim_type: "official_requirement" as const, text: v.text,
-        value: { kind: "format" as const, number: v.number, unit: v.unit, name: v.name, doc_kind: null }, citation: null, awardIds: [], buildsOn: [],
+        value: { kind: "format" as const, number: v.number, unit: v.unit, name: v.name, doc_kind: null }, citation: null, awardIds: [], buildsOn: [], requirementFindingId: null,
       }))] } },
     });
     // ruling T21-c: every format rule, applied or not, is a hand check that says what each file uses
@@ -513,7 +513,7 @@ describe("checklistBlocks", () => {
       ...nsf,
       packet: { ...nsf.packet, requirements: { ...nsf.packet.requirements, submission: [...nsf.packet.requirements.submission, {
         id: -9000, part: "submission_rule", claim_type: "official_requirement", text: "Use 11 point type.", value: { kind: "format", number: 11, unit: "pt", name: "Font size", doc_kind: null },
-        citation: null, awardIds: [], buildsOn: [],
+        citation: null, awardIds: [], buildsOn: [], requirementFindingId: null,
       }] } },
     });
     const rows = rowsOf(input);

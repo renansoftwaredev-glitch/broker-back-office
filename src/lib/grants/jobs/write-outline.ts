@@ -105,7 +105,7 @@ export const writeOutline: GrantJobHandler = async (job, { admin, deadline }) =>
   if (ended) return void (await end(null, ended.id));
   const blindBefore = runs.filter((r) => r.error_code === "AI_NO_ANSWER" && r.cost_microcents > 0).length;
 
-  const { data: inputRow, error: inputError } = await db.select("grant_writer_inputs", "packet, origin, superseded_at").eq("id", inputId).eq("workspace_id", workspaceId).single();
+  const { data: inputRow, error: inputError } = await db.select("grant_writer_inputs", "id, application_id, packet, origin, superseded_at").eq("id", inputId).eq("workspace_id", workspaceId).single();
   if (inputError) throw dbError("read a writer input", inputError);
   // spec §10.6: notes on research that changed since are never paid for
   if (!(await inputCurrent(db, inputRow as InputRow))) {

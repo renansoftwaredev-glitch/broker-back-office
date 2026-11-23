@@ -58,8 +58,8 @@ export function buildPlanInput(input: WriterInputV1, section: SkeletonSection): 
       criteria: criteria.map((c) => ({
         key: `item:${c.id}`,
         text: c.text,
-        points: c.value.points,
-        weightPct: c.value.weight_pct,
+        points: c.value?.points ?? null,
+        weightPct: c.value?.weight_pct ?? null,
         guidance: p.funder.reviewerGuidance.filter((g) => g.value?.criterion_item_id === c.id).map((g) => ({ key: `item:${g.id}`, text: g.text })),
       })),
       limit: section.limit === null ? null : { kind: section.limit.kind, value: section.limit.value },

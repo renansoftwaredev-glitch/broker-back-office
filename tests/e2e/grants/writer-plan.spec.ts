@@ -60,7 +60,7 @@ function copies(): WriterFixture[] {
   const [first] = nsf.input.packet.requirements.submission;
   nsf.input.packet.requirements.submission.push({
     ...first!, id: -1490, text: "The commercial plan may not exceed 1,000 words.",
-    value: { ...first!.value, number: 1000, unit: "words", name: "Commercial plan" },
+    value: { ...first!.value!, number: 1000, unit: "words", name: "Commercial plan" },
     citation: { ...first!.citation!, quote: "The commercial plan must not exceed 1,000 words" },
   });
   const empty = structuredClone(all.find((f) => f.name === "no-parts")!);

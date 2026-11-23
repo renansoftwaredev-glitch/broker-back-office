@@ -36,7 +36,8 @@
       "ruleId": -2006,
       "citation": { "sectionId": -2703, "quote": "Applications substantially written with AI tools will not be considered the original ideas of the applicant.", "page": 1, "title": "Test notice: Rural Health Diagnostics (R43)", "url": "https://www.example.org/fixtures/nih-review-only/notice", "retrievedAt": "2026-11-08T13:00:00+00:00", "licenceStatus": "public_domain_us_gov" },
       "scope": "strategy_outline_review_only",
-      "disclosureText": null
+      "disclosureText": null,
+      "disclosures": []
     },
     "eligibility": {
       "decision": "eligible",
@@ -52,9 +53,9 @@
         { "id": -2302, "kind": "location", "rule": { "country": "US" }, "text": "The research must be done in the United States.", "severity": "hard", "citation": { "sectionId": -2701, "quote": "All research must be performed in the United States.", "page": 3, "title": "Test notice: Rural Health Diagnostics (R43)", "url": "https://www.example.org/fixtures/nih-review-only/notice", "retrievedAt": "2026-11-08T13:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "claim_type": "official_requirement" }
       ],
       "submission": [
-        { "id": -2401, "part": "submission_rule", "claim_type": "official_requirement", "text": "The Specific Aims may not exceed 500 words.", "value": { "kind": "word_limit", "number": 500, "unit": "words", "name": "Specific Aims", "doc_kind": null }, "citation": { "sectionId": -2702, "quote": "The Specific Aims must not exceed 500 words.", "page": 5, "title": "Test notice: Rural Health Diagnostics (R43)", "url": "https://www.example.org/fixtures/nih-review-only/notice", "retrievedAt": "2026-11-08T13:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] },
-        { "id": -2402, "part": "submission_rule", "claim_type": "official_requirement", "text": "The Project Narrative may not exceed 1,000 characters.", "value": { "kind": "word_limit", "number": 1000, "unit": "characters", "name": "Project Narrative", "doc_kind": null }, "citation": { "sectionId": -2702, "quote": "The Project Narrative must not exceed 1,000 characters.", "page": 5, "title": "Test notice: Rural Health Diagnostics (R43)", "url": "https://www.example.org/fixtures/nih-review-only/notice", "retrievedAt": "2026-11-08T13:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] },
-        { "id": -2403, "part": "submission_rule", "claim_type": "official_requirement", "text": "The Research Strategy may not exceed 6 pages.", "value": { "kind": "page_limit", "number": 6, "unit": "pages", "name": "Research Strategy", "doc_kind": null }, "citation": { "sectionId": -2702, "quote": "The Research Strategy must not exceed 6 pages.", "page": 5, "title": "Test notice: Rural Health Diagnostics (R43)", "url": "https://www.example.org/fixtures/nih-review-only/notice", "retrievedAt": "2026-11-08T13:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+        { "id": -2401, "part": "submission_rule", "claim_type": "official_requirement", "text": "The Specific Aims may not exceed 500 words.", "value": { "kind": "word_limit", "number": 500, "unit": "words", "name": "Specific Aims", "doc_kind": null }, "citation": { "sectionId": -2702, "quote": "The Specific Aims must not exceed 500 words.", "page": 5, "title": "Test notice: Rural Health Diagnostics (R43)", "url": "https://www.example.org/fixtures/nih-review-only/notice", "retrievedAt": "2026-11-08T13:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [], "requirementFindingId": null },
+        { "id": -2402, "part": "submission_rule", "claim_type": "official_requirement", "text": "The Project Narrative may not exceed 1,000 characters.", "value": { "kind": "word_limit", "number": 1000, "unit": "characters", "name": "Project Narrative", "doc_kind": null }, "citation": { "sectionId": -2702, "quote": "The Project Narrative must not exceed 1,000 characters.", "page": 5, "title": "Test notice: Rural Health Diagnostics (R43)", "url": "https://www.example.org/fixtures/nih-review-only/notice", "retrievedAt": "2026-11-08T13:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [], "requirementFindingId": null },
+        { "id": -2403, "part": "submission_rule", "claim_type": "official_requirement", "text": "The Research Strategy may not exceed 6 pages.", "value": { "kind": "page_limit", "number": 6, "unit": "pages", "name": "Research Strategy", "doc_kind": null }, "citation": { "sectionId": -2702, "quote": "The Research Strategy must not exceed 6 pages.", "page": 5, "title": "Test notice: Rural Health Diagnostics (R43)", "url": "https://www.example.org/fixtures/nih-review-only/notice", "retrievedAt": "2026-11-08T13:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [], "requirementFindingId": null }
       ],
       "instructions": [
         { "id": -2404, "part": "application_instruction", "claim_type": "official_requirement", "text": "The application includes Specific Aims.", "value": { "name": "Specific Aims" }, "citation": { "sectionId": -2702, "quote": "The application must include Specific Aims, a Research Strategy and a Project Narrative.", "page": 5, "title": "Test notice: Rural Health Diagnostics (R43)", "url": "https://www.example.org/fixtures/nih-review-only/notice", "retrievedAt": "2026-11-08T13:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] },
@@ -64,7 +65,7 @@
       "budgetRules": [
         { "id": -2407, "part": "budget_rule", "claim_type": "official_requirement", "text": "Total costs for a Phase I award may not exceed $300,000.", "value": { "kind": "cap", "amount_cents": 30000000, "pct": null }, "citation": { "sectionId": -2707, "quote": "Total costs for a Phase I award may not exceed $300,000.", "page": 6, "title": "Test notice: Rural Health Diagnostics (R43)", "url": "https://www.example.org/fixtures/nih-review-only/notice", "retrievedAt": "2026-11-08T13:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
       ],
-      "deadline": { "closeAt": "2027-01-05T22:00:00+00:00", "basis": "stated", "text": "January 5, 2027, 5:00 p.m. local time of the applicant organization" }
+      "deadline": { "closeAt": "2027-01-05T22:00:00+00:00", "basis": "stated", "text": "January 5, 2027, 5:00 p.m. local time of the applicant organization", "textLicence": { "licenceStatus": "public_domain_us_gov", "maxQuoteWords": null, "url": "https://www.example.org/fixtures/nih-review-only/notice" } }
     },
     "rubric": {
       "published": true,
@@ -152,7 +153,7 @@
         { "id": -2107, "claim_type": "verified_fact", "fieldKey": "expected_outcomes", "value": "A prototype strip checked against a reference analyser by the end of the project.", "claim": "Expected outcomes: A prototype strip checked against a reference analyser by the end of the project.", "source": "client_statement", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-05T14:00:00+00:00" }
       ],
       "claimsWithoutEvidence": [
-        { "id": -2109, "claim_type": "verified_fact", "fieldKey": "past_grants", "value": "A state innovation voucher in 2024.", "claim": "Past grants: A state innovation voucher in 2024.", "source": "document", "documentId": -2802, "location": "page 1", "quote": "[document disposed]", "confirmedAt": "2026-11-04T09:00:00+00:00" }
+        { "id": -2109, "claim_type": "missing_evidence", "fieldKey": "past_grants", "value": "A state innovation voucher in 2024.", "claim": "Past grants: A state innovation voucher in 2024.", "source": "document", "documentId": -2802, "location": "page 1", "quote": "[document disposed]", "confirmedAt": "2026-11-04T09:00:00+00:00" }
       ],
       "documents": [
         { "id": -2801, "kind": "business_plan", "pages": 12, "docDate": "2026-08-15", "validUntil": null }

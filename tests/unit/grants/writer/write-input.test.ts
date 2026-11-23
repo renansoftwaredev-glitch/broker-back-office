@@ -108,6 +108,12 @@ describe("buildWriteInput", () => {
     expect(packetOf(buildWriteInput({ packet: cost }, narrative, "draft", null)).aiDisclosure).toBe(cost.packet.aiUse.disclosureText);
   });
 
+  it("leaves out an example with no section, an item never fetched (Task 26b)", () => {
+    const input = structuredClone(nsf);
+    Object.assign(input.packet.guidance.examples[0]!, { sectionId: null, heading: null, text: null });
+    expect(packetOf(buildWriteInput({ packet: input }, description, "draft", null)).examples.map((e) => e.title)).toEqual(["Agency playbook: Phase I pitches"]);
+  });
+
   it("a new draft says so, and a current version goes in its own draft block, escaped", () => {
     expect(packetOf(buildWriteInput({ packet: nsf }, description, "regenerate", null)).task).toMatch(/new draft/);
     expect(built).not.toContain("<draft>");

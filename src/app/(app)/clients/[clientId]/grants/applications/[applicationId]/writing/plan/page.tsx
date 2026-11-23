@@ -113,7 +113,7 @@ export default async function PlanPage({ params }: Props) {
   // I2: every limit the funder's submission items state in words, characters or pages, matched to a section by the skeleton or not
   const limits: LimitOption[] = packet.packet.requirements.submission.flatMap((r) => {
     const l = limitOf(r);
-    return l ? [{ refKey: l.refKey, words: `${formatCount(l.value)} ${UNIT[l.kind]}${r.value.name ? ` (${r.value.name})` : ""}` }] : [];
+    return l ? [{ refKey: l.refKey, words: `${formatCount(l.value)} ${UNIT[l.kind]}${r.value?.name ? ` (${r.value.name})` : ""}` }] : [];
   });
   const capWords = canManageBilling(roles, client.agency_id)
     ? <>This month&apos;s AI limit is reached, so these notes were not written. <AppLink href={`/clients/${client.id}/settings/connections`}>Raise the limit</AppLink></>

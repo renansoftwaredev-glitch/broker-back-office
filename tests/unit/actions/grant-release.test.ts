@@ -69,7 +69,7 @@ test("a number hidden by bidi controls in the account's name is found before any
 // Fix wave FW-e M4 (contract §8.2): every approval asks whether the research is current; a sign-off is one
 test("recordSignoff: refused while the research is not current (GR101), before anything is recorded", async () => {
   fake.ok("grant_proposals.select", { id: 11, input_id: 21 });
-  fake.ok("grant_writer_inputs.select", { origin: "phase3", superseded_at: null }); // no phase3 input is current before Task 26
+  fake.ok("grant_writer_inputs.select", { origin: "phase3", superseded_at: "2026-11-20T10:00:00Z" }); // newer research supersedes it: not current
   const signoff: Signoff = { kind: "hand_checks_done", personName: "Sam Staff", personRole: "Staff", covers: ["plan:item:-1"], note: "Checked every listed item." };
   expect(await recordSignoff(7, 5, signoff)).toEqual({ ok: false, error: CODE_MESSAGES.GR101 });
   expect(fake.all("rpc.grant_writer_signoff_add")).toEqual([]);

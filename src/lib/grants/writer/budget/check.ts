@@ -33,7 +33,7 @@ export function checkBudget(lines: BudgetLine[], ctx: { floorCents: number | nul
     if ((l.basisKind !== "fact" && l.basisKind !== "quote") || l.indirectRateBp === null || !l.indirectBaseCategories?.length)
       add("indirect_unsourced", l.id, "human_judgement");
     for (const r of rules)
-      if (r.value.kind === "indirect_rate" && r.value.pct !== null && l.indirectRateBp !== null && l.indirectRateBp > bp(r.value.pct)) add("rate_over_rule", l.id, "major", r);
+      if (r.value?.kind === "indirect_rate" && r.value.pct !== null && l.indirectRateBp !== null && l.indirectRateBp > bp(r.value.pct)) add("rate_over_rule", l.id, "major", r);
   }
 
   const request = sourceTotal(lines, "request");
@@ -42,6 +42,7 @@ export function checkBudget(lines: BudgetLine[], ctx: { floorCents: number | nul
 
   let shareStated = false;
   for (const r of rules) {
+    if (r.value === null) continue; // the research stored no typed value: nothing to check it against
     const { kind, amount_cents: amount, pct } = r.value;
     if ((kind === "cap" || kind === "fixed_amount") && amount !== null) {
       if (kind === "cap" ? request > amount : request !== amount) add("rate_over_rule", null, "major", r);

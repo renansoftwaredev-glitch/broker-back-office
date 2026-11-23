@@ -113,7 +113,7 @@ export const reviewProposal: GrantJobHandler = async (job, { admin, deadline }) 
   const blindBefore = runs.filter((r) => r.error_code === "AI_NO_ANSWER" && r.cost_microcents > 0).length;
 
   // spec §10.6: research that changed since is never paid for
-  const { data: inputRow, error: inputError } = await db.select("grant_writer_inputs", "packet, origin, superseded_at").eq("id", inputId).eq("workspace_id", workspaceId).single();
+  const { data: inputRow, error: inputError } = await db.select("grant_writer_inputs", "id, application_id, packet, origin, superseded_at").eq("id", inputId).eq("workspace_id", workspaceId).single();
   if (inputError) throw dbError("read a writer input", inputError);
   if (!(await inputCurrent(db, inputRow as InputRow)) || review.input_id !== inputId) {
     await record(null, "stale", "GR101");

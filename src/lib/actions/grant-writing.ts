@@ -133,7 +133,7 @@ async function inputOf(supabase: Supabase, inputId: number): Promise<WriterInput
 // Spec §10.6: model work waits until the new research is taken (GR101); its job asks again before any spend. `words`: what the refusal
 // says (Task 13 fix round 1: a restore says the T12-d words).
 async function requireCurrent(supabase: Supabase, inputId: number, words = CODE_MESSAGES.GR101!): Promise<void> {
-  const { data, error } = await supabase.from("grant_writer_inputs").select("origin, superseded_at").eq("id", inputId).single();
+  const { data, error } = await supabase.from("grant_writer_inputs").select("id, application_id, packet, origin, superseded_at").eq("id", inputId).single();
   if (error) throw dbFailure(error, "read the research");
   if (!(await inputCurrent(supabase, data))) throw fail(words);
 }
@@ -468,7 +468,7 @@ const SECTION_WRITING = "A section is being written. Take the new research when 
 // GR046; "Start this section over by hand" is the way on), or text that changed since it was read here (22023)
 const LEFT_BEHIND = ["GR043", "GR046", "22023"];
 
-// Takes the new research for an application ("Take the new research"): Phase 3's packet through phase3Source (GR120 until Task 26
+// Takes the new research for an application ("Take the new research"): Phase 3's packet through phase3Source (GR120 until Task 26c
 // switches the handoff on), or, for a fixture, the input the seed wrote last (tests only). The writing then moves onto it
 // (grant_writing_input_move, which waits while a section is being written, and tells the workspace's staff), and each section whose text
 // is on earlier research is rebased onto it (rebaseBody, one transaction each: a cite whose source changed is removed and its sentence
@@ -481,7 +481,7 @@ export async function takeNewResearch(clientId: number, applicationId: number)
     const { data: taken, error: takenError } = await supabase.from("grant_writer_inputs").select("origin").eq("id", proposal.input_id).single();
     if (takenError) throw dbFailure(takenError, "read the research");
     if (taken.origin === "phase3") {
-      // shortcut: phase3Source refuses (GR120) until Task 26b, which writes the packet it takes here through grant_writer_input_take.
+      // shortcut: a packet taken is still refused (GR120) until Task 26c writes it here through grant_writer_input_take.
       // Task 3 M1: the take is passed take.input (parseWriterInput's output, which supabase-js re-serializes with JSON.stringify), never the
       // provider's raw JSON; its SQL (private.grant_writer_input_check, then grant_writer_input_add) walks the refs that refsOf lists only
       // on JS-serialized JSON (tests/integration/grants/writer-contract.test.ts)

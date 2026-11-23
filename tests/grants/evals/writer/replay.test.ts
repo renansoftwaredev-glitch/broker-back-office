@@ -448,7 +448,8 @@ describe("W5 Criterion coverage: 6 rubrics, 40 criteria", () => {
       const raw = clone(loadRaw("nsf-rubric-full")) as { packet: Record<string, Record<string, unknown>> };
       const item = (id: number, part: string, text: string, value: unknown) => ({ id, part, claim_type: "official_requirement", text, value, citation: null, awardIds: [], buildsOn: [] });
       raw.packet.requirements!.instructions = rubric.instructions.map((i) => item(i.id, "application_instruction", i.text, i.name === null ? null : { name: i.name }));
-      raw.packet.rubric = { published: true, criteria: rubric.criteria.map((c) => item(c.id, "criterion", c.text, { points: c.points, weight_pct: c.weight_pct, parent_item_id: c.parent, scored: c.scored })) };
+      // Task 26b (S3-f): writer-packet/1 holds scored as Phase 3 sends it, always stated; the gold's null (not stated) reads as scored, as weightsOf reads it
+      raw.packet.rubric = { published: true, criteria: rubric.criteria.map((c) => item(c.id, "criterion", c.text, { points: c.points, weight_pct: c.weight_pct, parent_item_id: c.parent, scored: c.scored ?? true })) };
       raw.packet.funder!.reviewerGuidance = []; // the fixture's guidance names its own criteria
       const input = parsed(raw);
       const published = new Set(rubric.criteria.map((c) => `item:${c.id}`));

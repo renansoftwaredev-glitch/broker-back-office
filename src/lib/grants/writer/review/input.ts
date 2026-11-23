@@ -43,7 +43,7 @@ export function buildReviewInput(args: ReviewInputArgs): string {
   const c = args.criterion;
   const data = {
     task: c === null ? "Review the section against the funder's instructions for it." : "Review the sections against this criterion.",
-    criterion: c === null ? null : { key: `item:${c.id}`, text: c.text, points: c.value.points, weightPct: c.value.weight_pct },
+    criterion: c === null ? null : { key: `item:${c.id}`, text: c.text, points: c.value?.points ?? null, weightPct: c.value?.weight_pct ?? null },
     instructions: official(args.instructions),
     sections,
     guidance: official(args.guidance),

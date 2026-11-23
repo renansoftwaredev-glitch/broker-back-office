@@ -128,7 +128,7 @@ export const writeSection: GrantJobHandler = async (job, { admin, deadline }) =>
   }
 
   // spec §10.6: research that changed since is never paid for, nor text written on other research than the proposal's
-  const { data: inputRow, error: inputError } = await db.select("grant_writer_inputs", "packet, origin, superseded_at").eq("id", inputId).eq("workspace_id", workspaceId).single();
+  const { data: inputRow, error: inputError } = await db.select("grant_writer_inputs", "id, application_id, packet, origin, superseded_at").eq("id", inputId).eq("workspace_id", workspaceId).single();
   if (inputError) throw dbError("read a writer input", inputError);
   let parent: { body: unknown; input_id: number } | null = null;
   if (parentVersionId !== null) {

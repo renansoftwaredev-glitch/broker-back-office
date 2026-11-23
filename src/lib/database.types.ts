@@ -8134,6 +8134,9 @@ isOneToOne: false
 "grant_writer_grant_closed":
 { Args: { "p_proposal_id": number }; Returns: boolean
                            },
+"grant_writer_input_current":
+{ Args: { "p_client_id": number,"p_input_id": number }; Returns: boolean
+                           },
 "grant_writer_input_seed":
 { Args: { "p_application_id": number,"p_input": Json }; Returns: number
                            },

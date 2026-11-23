@@ -3,7 +3,7 @@
 // escaped, so no text in it can close a tag. The input holds one section of one application (its own plan notes, never another
 // section's) and the refs of that application's own input: the refs the notes name and the usable facts, at most WRITER_FACTS_MAX. No
 // workspace or application id, no other customer. Licence-cleared examples come in for structure and wording only; a link_only one gives
-// its title and our note. The model has no tools. Pure.
+// its title and our note, and one with no section (an item never fetched, Task 26b) stays out. The model has no tools. Pure.
 import { z } from "zod";
 import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
 import { FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
@@ -106,8 +106,8 @@ export function buildWriteInput(inputRow: { packet: WriterInputV1 }, section: Se
       criteria: criteria.map((c) => ({
         key: `item:${c.id}`,
         text: c.text,
-        points: c.value.points,
-        weightPct: c.value.weight_pct,
+        points: c.value?.points ?? null,
+        weightPct: c.value?.weight_pct ?? null,
         guidance: p.funder.reviewerGuidance.filter((g) => g.value?.criterion_item_id === c.id).map((g) => ({ key: `item:${g.id}`, text: g.text })),
       })),
       limit: section.limit_kind === null ? null : { kind: section.limit_kind, value: section.limit_value },
@@ -116,7 +116,7 @@ export function buildWriteInput(inputRow: { packet: WriterInputV1 }, section: Se
     },
     aiDisclosure: p.aiUse.rule === "disclosure_required" || p.aiUse.rule === "disclosure_encouraged" ? p.aiUse.disclosureText : null,
     sources: sources.map((r) => ({ key: r.key, kind: r.kind, label: r.claimType, usableFor: r.usableFor, text: cut(r.text) })),
-    examples: p.guidance.examples.map((e) => ({ title: e.title, heading: e.heading, text: e.text === null ? null : cut(e.text), note: e.summaryNote })),
+    examples: p.guidance.examples.filter((e) => e.sectionId !== null).map((e) => ({ title: e.title, heading: e.heading, text: e.text === null ? null : cut(e.text), note: e.summaryNote })),
   };
   return `<packet>\n${escaped(data)}\n</packet>${current === null ? "" : `\n<draft>\n${escaped(current)}\n</draft>`}`;
 }

@@ -71,7 +71,7 @@ export function sourceViews(input: WriterInputV1, timeZone: string, keys?: Itera
   for (const s of BRIEF_SECTION_KEYS) for (const c of p.strategy.sections[s]) put(`claim:${c.id}`, "Strategy brief", c.citations.map(cite));
   for (const a of p.awards.comparables)
     put(`award:${a.id}`, "Award record", [{ title: a.title ?? "Award record", quote: null, page: null, url: a.officialUrl, retrieved: day(a.retrievedAt) }], { note: AWARD });
-  for (const e of p.guidance.examples) put(`section:${e.sectionId}`, "Example", e.url ? [{ title: e.title, quote: null, page: null, url: e.url, retrieved: null }] : []);
+  for (const e of p.guidance.examples) if (e.sectionId !== null) put(`section:${e.sectionId}`, "Example", e.url ? [{ title: e.title, quote: null, page: null, url: e.url, retrieved: null }] : []);
   for (const s of p.guidance.sections) put(`section:${s.id}`, "Funder's guidance", [{ title: s.title, quote: null, page: s.page, url: s.url, retrieved: day(s.retrievedAt) }]);
   const cited = [p.aiUse.citation, ...p.requirements.rules.map((r) => r.citation), ...items.map((i) => i.citation),
                  ...BRIEF_SECTION_KEYS.flatMap((s) => p.strategy.sections[s].flatMap((c) => c.citations))];

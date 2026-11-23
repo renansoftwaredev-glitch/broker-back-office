@@ -105,7 +105,7 @@ export const buildBudget: GrantJobHandler = async (job, { admin, deadline }) => 
   }
 
   // spec §10.6: research that changed since is never paid for, nor a budget on other research than the proposal's
-  const { data: inputRow, error: inputError } = await db.select("grant_writer_inputs", "packet, origin, superseded_at").eq("id", inputId).eq("workspace_id", workspaceId).single();
+  const { data: inputRow, error: inputError } = await db.select("grant_writer_inputs", "id, application_id, packet, origin, superseded_at").eq("id", inputId).eq("workspace_id", workspaceId).single();
   if (inputError) throw dbError("read a writer input", inputError);
   if (!(await inputCurrent(db, inputRow as InputRow)) || budget.input_id !== inputId) {
     await record(null, "stale", "GR101");

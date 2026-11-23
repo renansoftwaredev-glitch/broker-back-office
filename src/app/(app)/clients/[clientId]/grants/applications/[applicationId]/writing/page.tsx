@@ -166,10 +166,10 @@ export default async function WritingPage({ params }: Props) {
             {input && (
               <p className="text-sm">
                 The research was taken on {dayIn(input.taken_at, client.timezone)}.{" "}
-                {input.superseded_at === null ? "It is the latest research for this application." : null}
+                {snapshot.input?.current ? "It is the latest research for this application." : null}
               </p>
             )}
-            {input?.superseded_at && <p role="note" className="rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning">{CHANGED}</p>}
+            {input && !snapshot.input?.current && <p role="note" className="rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning">{CHANGED}</p>}
             {input && ai && (
               <p className="max-w-[70ch] text-sm">
                 <TermTip term="AI rule" tip="What the funder's documents say about using AI to write an application. It decides what may be done here." />:{" "}

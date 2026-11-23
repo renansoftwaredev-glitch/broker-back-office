@@ -29,20 +29,20 @@ export function practiceScore(results: { weightPoints: number; level: ReviewLeve
 export function weightsOf(rubric: WriterPacketV1["rubric"]): { refKey: string; weightPoints: number }[] | null {
   if (!rubric.published) return null;
   const stated = (n: number | null) => (n !== null && n > 0 ? n : null);
-  const weighted = rubric.criteria.filter((c) => c.value.scored !== false && (stated(c.value.points) ?? stated(c.value.weight_pct)) !== null);
+  const weighted = rubric.criteria.filter((c) => c.value !== null && c.value.scored !== false && (stated(c.value.points) ?? stated(c.value.weight_pct)) !== null);
   const unit = weighted.length === 0 ? null
-    : weighted.every((c) => stated(c.value.points) !== null) ? "points"
-    : weighted.every((c) => stated(c.value.weight_pct) !== null) ? "weight_pct"
+    : weighted.every((c) => stated(c.value?.points ?? null) !== null) ? "points"
+    : weighted.every((c) => stated(c.value?.weight_pct ?? null) !== null) ? "weight_pct"
     : null;
   if (unit === null) return null;
   const byId = new Map(rubric.criteria.map((c) => [c.id, c]));
   const weight = (id: number) => {
     const v = byId.get(id)?.value;
-    return v === undefined || v.scored === false ? null : stated(v[unit]);
+    return v == null || v.scored === false ? null : stated(v[unit]);
   };
   const underWeighted = (id: number) => {
     const seen = new Set<number>(); // a parent cycle in bad data ends the walk
-    for (let p = byId.get(id)?.value.parent_item_id ?? null; p !== null && !seen.has(p); p = byId.get(p)?.value.parent_item_id ?? null) {
+    for (let p = byId.get(id)?.value?.parent_item_id ?? null; p !== null && !seen.has(p); p = byId.get(p)?.value?.parent_item_id ?? null) {
       if (weight(p) !== null) return true;
       seen.add(p);
     }

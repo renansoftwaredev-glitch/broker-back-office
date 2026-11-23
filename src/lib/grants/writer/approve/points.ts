@@ -31,7 +31,7 @@ export const POINT_WORDS: Record<PointKey, string> = {
 const NIH_NSF = /\b(nih|nsf)\b|national institutes? of health|national science foundation/i;
 
 export function professionalPoints(input: WriterInputV1, state: PointsState): { key: string; words: string }[] {
-  const rules = input.packet.requirements.budgetRules.map((r) => r.value.kind);
+  const rules = input.packet.requirements.budgetRules.flatMap((r) => (r.value === null ? [] : [r.value.kind]));
   const holds: Record<PointKey, boolean> = {
     budget: state.budgetCategories !== null,
     federal: state.federal,
