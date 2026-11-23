@@ -1600,3 +1600,22 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - robots that does not answer is held per process (RFC 9309).
   Cost if wrong: one more round.
 - FR-2 fix round 1: brief task-fr2-fix1-brief.md, FIX BASE 37614a4c; the implementer was resumed.
+- FR-2 fix round 1: DONE_WITH_CONCERNS at 39e0fafc (migration 005310). Runs:
+  - test:db: 314 files, 15923 tests;
+  - grants integration: 17 files, 229 tests;
+  - e2e grants-sources and grants-knowledge: 12/12 on a rerun. The first run timed out at grants-sources:172 on the scan-rule Save, which this round does not touch (EN688).
+  - npm test: 12795 passed, P5's 2 failed;
+  - typecheck and lint: clean.
+- Ruling FR-y on its concerns: all accepted.
+  - A turn's wait limit is the handler deadline plus the route's remaining time, less one fetch. Otherwise most late turns would burn retry attempts.
+  - A turn past the limit is not booked; it becomes a host_busy retry. A turn booked anyway would hold the host's other requests off for nothing.
+  - The comment's wording is accurate as it is.
+  - Under the docs mock, Crawl-delay is not waited (test only).
+  - A redirect to a new host reads its robots.txt within the fetch deadline.
+  Cost if wrong: one-line changes.
+- FR-2 fix round 1 re-review dispatched (sonnet, package review-79f6e418f..39e0fafca.diff).
+- FR-2 fix round 1 re-review (sonnet): approved. All six items are addressed: 0 Critical, 0 Important, 0 Minor (fr2-fix1-re-review.md). Two test-coverage notes are accepted:
+  - host_busy through every attempt is tested by unit only;
+  - a redirect to a second host in the same registrable domain is tested by unit with a fake hop.
+- Task FR-2: complete (37614a4c, 39e0fafc).
+- Gate 3D suites (the final run) dispatched to test-runner at HEAD 39e0fafc. The tree is clean apart from the ledger folder. It runs a clean reset, then seed:packs, demo:seed and seed:grants, then typecheck, lint, npm test, test:db, test:int --maxWorkers=1 and eval:grants, one at a time. The full e2e follows with the lock.
