@@ -282,7 +282,7 @@ test.describe.serial("grant applications", () => {
   test("T23-e: S judges the rural rule from the application: it waits for an owner or admin, and staff cannot confirm it", async ({ page }) => {
     await loginWithMfa(page, staff);
     await open(page, `${wsBase}/find?check=1`);
-    const unresolved = page.getByRole("main").getByRole("region", { name: /^Eligibility text not yet turned into rules \(\d+\)$/ });
+    const unresolved = page.getByRole("main").getByRole("region", { name: /^To verify: eligibility text not yet turned into rules \(\d+\)$/ }); // FR-3 (L17)
     const ruralRow = unresolved.getByRole("row").filter({ has: page.getByRole("link", { name: RURAL, exact: true }) });
     await ruralRow.getByRole("button", { name: `Save ${RURAL}` }).click();
     await ruralRow.getByRole("link", { name: `Open the application: ${RURAL}` }).click();

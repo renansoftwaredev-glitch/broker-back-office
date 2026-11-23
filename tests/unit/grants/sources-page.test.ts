@@ -134,6 +134,8 @@ describe("failureWords", () => {
     expect(failureWords("sync_sam", "too_many_pages")).toEqual({
       job: "SAM.gov sync", cause: "The source lists more pages than the daily sync reads.", next: "A SAM.gov role raises the number of pages read: see SAM.gov's setup above.",
     });
+    expect(failureWords("sync_ca_portal", "too_many_pages").next)
+      .toBe("The grants on the pages read are kept. Reading more pages is a change to the sync: contact support."); // never SAM.gov's words
     expect(failureWords("sync_sam", "quota_exceeded").next).toBe("Nothing to do: the next daily sync tries again.");
     expect(failureWords("sync_awards", "source_not_approved")).toMatchObject({
       cause: "The source's terms are not approved yet.", next: "The platform owner approves its terms on its card above. Nothing is read from it until then.",

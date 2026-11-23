@@ -146,14 +146,16 @@ const KIND_NEXT: Readonly<Record<string, string>> = {
 };
 const CODE_NEXT: Readonly<Record<string, string>> = {
   http_401: "The source's key needs checking: see its card above.", http_403: "The source's key needs checking: see its card above.",
-  quota_exceeded: DAILY, too_many_pages: "A SAM.gov role raises the number of pages read: see SAM.gov's setup above.",
+  quota_exceeded: DAILY, // a page cap is each sync's own, so its next step is keyed by kind and code
+  "sync_sam:too_many_pages": "A SAM.gov role raises the number of pages read: see SAM.gov's setup above.",
+  "sync_ca_portal:too_many_pages": "The grants on the pages read are kept. Reading more pages is a change to the sync: contact support.",
   source_not_approved: "The platform owner approves its terms on its card above. Nothing is read from it until then.", test_set_aside: "Nothing to do: it was test data.",
 };
 const SUPPORT = "If it keeps failing, contact support.";
 export function failureWords(kind: string, code: string | null): { job: string; cause: string; next: string } {
   const known = code !== null && (/^http_5\d\d$/.test(code) || Object.hasOwn(ERROR_WORDS, code));
   const cause = code === null ? "It stopped with no error code." : known ? `${errorWords(code)}.` : "It stopped on an error with no plain words yet.";
-  const next = (code !== null && CODE_NEXT[code]) || [KIND_NEXT[kind], !known && !KIND_NEXT[kind]?.startsWith("Nothing") ? SUPPORT : null].filter(Boolean).join(" ") || SUPPORT;
+  const next = (code !== null && (CODE_NEXT[`${kind}:${code}`] ?? CODE_NEXT[code])) || [KIND_NEXT[kind], !known && !KIND_NEXT[kind]?.startsWith("Nothing") ? SUPPORT : null].filter(Boolean).join(" ") || SUPPORT;
   return { job: JOB_WORDS[kind] ?? "A grant job", cause: cause.charAt(0).toUpperCase() + cause.slice(1), next };
 }
 
