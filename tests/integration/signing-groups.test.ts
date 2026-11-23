@@ -74,9 +74,9 @@ async function send(name: string, groups: [number, number, number] = [1, 1, 2]):
   return { title, requestId: sent.data.request_id, emails, ips };
 }
 const linkOf = (p: People, i: number) => tokenOf(mail.sent.findLast((m) => m.to === p.emails[i])?.body ?? "");
-const consent = async (p: People, i: number, token = linkOf(p, i)) => expect((await consentRoute(form(`/s/${token}/consent`, { consent: "on" }, p.ips[i]), ctx(token))).status).toBe(200);
+const consent = async (p: People, i: number, token = linkOf(p, i)) => expect((await consentRoute(form(`/s/${token}/consent`, { consent: "on" }, p.ips[i]!), ctx(token))).status).toBe(200);
 const sign = (p: People, i: number, token = linkOf(p, i)) =>
-  signRoute(form(`/s/${token}/sign`, { method: "typed", name: ["Ann Owner", "Bo Owner", "Cy Client"][i]! }, p.ips[i]), ctx(token)).then(answer);
+  signRoute(form(`/s/${token}/sign`, { method: "typed", name: ["Ann Owner", "Bo Owner", "Cy Client"][i]! }, p.ips[i]!), ctx(token)).then(answer);
 const statuses = async (p: People) => ok(await admin.from("signing_signers").select("status").eq("request_id", p.requestId).order("position"), "read the signers").map((s) => s.status);
 const requestOf = async (p: People) => ok(await admin.from("signing_requests").select("status, signed_document_id").eq("id", p.requestId).single(), "read the request");
 
