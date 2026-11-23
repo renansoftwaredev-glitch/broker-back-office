@@ -1332,3 +1332,25 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
 - Task 49 re-review (sonnet): all addressed (I1, I2, M1, M2, M4). Risks clear: "3/31" and "31/3" give no token; $25K equals $25,000; $1.5M equals $1,500,000; no double encoding; no raw control characters.
 - Minor (carried to Task 50, item 13): `encoded` in robots.ts can throw URIError on a lone surrogate. Fetch text and URL.pathname cannot produce one.
 - Task 49: complete (d9e872d0, c4957dce, 27eb8977).
+- Task 50: BASE c361b464; brief task-50-brief.md; carries task-50-carries.md (items 1-13); implementer a3629cf3fa7abbf5b dispatched (opus).
+- Task 50: 321b894b (DONE_WITH_CONCERNS). Integration watch 12/12; pgTAP watch_cron 29/29; test:db 309 files, 15,749 tests after a clean reset and the three seeds; e2e sources 7/7, coverage 2/2, programs 5/5; full npm test only P5 (admin-client-guard listed the job's service-role uses and passed alone 36/36); typecheck and lint clean.
+- Ruling T50-a (concern 5): a page that robots.txt forbids counts as Manual, not Failing, and is counted once. Spec §12.5 defines Manual as "terms or robots file forbid automation", and carry 3 makes such a page a manual check. Failing keeps failed checks, redirects and refusals at fetch time. Cost if wrong: a moved count between two columns.
+- Concerns 1-4 go to the reviewer for judgment: the robots cache lives in the process; the cron queues jobs while the identity is unset; a Crawl-delay over 120 s makes the page a manual check; the flag is raised inside grant_source_check_save.
+- Task 50 review: dispatched (opus), package c361b464c..321b894bb.
+- Task 50 review (opus): spec ❌ (I-1, I-2); quality: changes requested; 0 Critical, 2 Important, 5 Minor (task-50-review.md). Concern 4 confirmed: `grant_source_check_save` calls `public.grant_program_flag`, so nothing moves up. Named risks (b), (c) and (d) pass.
+- Ruling T50-b (I-1): the watch job never follows a redirect. A 3xx is recorded as `redirect`, with final_url set to the resolved Location and content_hash null, and nothing more is requested. `fetchOfficial` gets an opt-in no-follow option, so its guards stay and other callers are unchanged. Why: spec §5 flags redirects anyway, and following them would request paths and hosts whose robots file was never read. Cost if wrong: a moved page is checked by hand after one flag.
+- Ruling T50-c (I-2): a robots Retry-After is stored as a hold that `grant_watch_due` reads, so it survives the process. It is honoured as given up to 30 days and then robots is read again; a 429 again sets a new hold. Why: politeness must hold across serverless workers. Cost if wrong: one column and one condition.
+- Ruling T50-d (concern 3): a Crawl-delay over 120 s makes the page a manual check. Why: the job waits the delay in-process between the robots read and the page read, and a longer wait outlives the worker. Cost if wrong: a few slow sites checked by hand.
+- Ruling T50-e (Minors): fix M-1 to M-4 in this round.
+  - M-1: say "The Grant Finder shows it as Unverified." only when source_status is open or upcoming, else "Its check is due now."
+  - M-2: a retired program gets no flag and no notice; the check is still recorded.
+  - M-3: refusals that never reached the network save their own error_code, and `blocked_terms` counts as Manual.
+  - M-4: while status_word stays open, merge the stored words.
+  - M-5 accepted.
+- Task 50 fix round 1: implementer resumed.
+- Task 50 fix round 1: 76b947d2 (the implementer ended without a hand-back; results read from the report and git). Integration watch 15/15; pgTAP watch_cron, watch and coverage 102/102; test:db 309 files, 15,755 tests; e2e coverage 2/2 and sources 7/7 (the one timeout came while next dev recompiled after an edit; the file passed alone); full npm test only P5; typecheck and lint clean.
+- Ruling T50-f (fix concern F1): robots.txt's own redirects are still followed within fetchOfficial's same-site rules, as RFC 9309 §2.3.1.2 asks; only the page fetch uses noFollow. F2 (the database hold is stricter for www. against the bare host) and F3 (a short Retry-After is honoured as given) are accepted.
+- Task 50 re-review: dispatched (sonnet), package 321b894bb..76b947d27.
+- Task 50 re-review (sonnet): all addressed (I-1, I-2, M-1 to M-4); risks (a) to (d) clear. New N-1 (Minor): a robots Retry-After of 0, or a date already past, gave a 0 ms hold instead of 24 h (`??` only falls back on null).
+- Controller fix for N-1: 8edefac9, a one-character change (`||`) and one integration case. The case was RED first (hold -0.04 h); watch.test.ts then passed 16/16, and eslint was clean on both files. Gate 48 runs the full suites over it.
+- Task 50: complete (321b894b, 76b947d2, 8edefac9). Milestone 3D's build tasks are done (43a to 47, 49, 50; 3D-2 built).
