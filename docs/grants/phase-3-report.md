@@ -8,6 +8,26 @@ Sources are named in brackets. "Ledger" means `.superpowers/sdd/2026-11-15-grant
 
 Phase 3 adds research to the grant module. The system reads a grant's official documents section by section. It keeps only quotes it can find in the stored text. It shows the funder's words apart from award patterns and from our own analysis. It adds past award records, a strategy brief for each grant, three assessments (Grant Match, Application Readiness, Research Confidence), a guided mode for a person with no grant expertise, a check that a state or local program is real before it enters the Finder, and watched official pages. It also adds a packet that Phase 4 (the writer) reads. Staff review the research, and an owner or admin approves it. Every number below comes from tests on test data, not from a paid run. [Spec §1, §10 to §13, §18; Ledger]
 
+### The last review round
+
+A fresh reviewer read the whole branch, and a security reviewer checked it separately. They found 4 important problems, 5 minor ones and 5 low security items. All are fixed, in two fix tasks, each reviewed again until nothing was open. [Ledger, FR-a to FR-z]
+
+- **Paid work is kept.** A re-check or a lost approval in the middle of building a brief used to throw the brief away after the paid calls. Now the brief is saved and marked out of date, with the reason in words. While a re-check is running, "Build the brief" answers "Being recalculated. Try again in a minute." (GR058).
+- **Who is told.** When you run the desk alone, the out-of-date notice now reaches you. Approving or sending back a brief tells the people involved what happened and what comes next. A failed research job names the grant and links to its Research page.
+- **True guide words.** The guide says "Not ready for writing" when writing is blocked, and it offers Withdraw after a Decline.
+- **An AI-use rule change** marks a brief out of date only when it changes the rule that applies to that application.
+- **Polite fetching.** Every worker shares one gap per site. Scheduled document reads check robots.txt on every redirect, and they never wait past their time. A program marked "manual only" also blocks its home page's site.
+- **Privacy.** A note shared across the agency is refused if it names a customer (GR059). The copy a brief build keeps of its inputs is out of members' reach and is removed when the build ends.
+
+### The final test runs
+
+On the final code (commit `39e0fafc`), from a clean database and the three seed sets:
+
+- Typecheck and lint are clean.
+- Unit tests: 12,795 of 12,797 pass. The 2 that fail are the demo-safety tests (ruling P5-b), which fail on every branch with this stack.
+- Database tests: 314 files, 15,923 tests, all pass. Integration tests: 146 files, 1,550 tests, all pass. Grant evals: 92 pass, 5 skipped.
+- Full browser run: 754 passed, 3 failed, 1 skipped, 31 did not run, in 2.1 hours. The 3 failures are the Next.js overlay tests named in section 7, and the 31 that did not run sit behind them. No grant test failed. [Ledger, Gate 3D]
+
 ## 2. The eval sets
 
 An eval set is a list of labelled examples. We run our code against them and count the misses. Each set has two bars. The code bar checks our own code and runs now. The model bar checks the AI model's own answers and has not run. Every set below is "draft, pending review by a grant professional". Build agents wrote every label, and no grant professional has read them. [README, "The labels are drafts"]
@@ -168,7 +188,7 @@ One packet, sent when the build is done.
 **Deferred:**
 - **Funder-level profiles (ruling P3-12, Phase 1-2 ledger line 601).** A grant's profile carries the funder's mission and priorities as the funding notice or the funder's own page states them. A separate profile for each funder is deferred to a later phase.
 - **Instruction names in the packet (T51-c).** See section 7.
-- **Minor findings parked for the final review.** Deleting a `grant_settings` or `grant_program_details` row stales nothing. A citation quote saved earlier is not re-checked when its licence later ends. `page_status_words` is not cleared on approval. `grant_watched_page_set` leaves `next_check_at` alone when the interval changes. Calling `getSection` from plain JavaScript without `applicationId` fails with a database error, and it still fails closed. [Ledger, Minor (deferred) lines]
+- **Minor findings parked for the final review.** Deleting a `grant_settings` or `grant_program_details` row stales nothing. `page_status_words` is not cleared on approval. `grant_watched_page_set` leaves `next_check_at` alone when the interval changes. Calling `getSection` from plain JavaScript without `applicationId` fails with a database error, and it still fails closed. [Ledger, Minor (deferred) lines]
 
 **Not built (spec §24):**
 - Writing, outlines, budgets, review and export (Phase 4). Submissions, outcomes, lessons and client login (Phase 5).
@@ -197,7 +217,9 @@ One packet, sent when the build is done.
   - E7: it does not show what the model does with an adversarial input. That is L5.
 - **E3 and E4 recordings.** The DOE notice was typed as DOCX by hand, because the grants.gov server sends it as a generic binary type. The app's own fetcher would not read it. [README]
 - **E5 gaps.** Three points could not be settled and are left out of gold: early adoption of the 2024 cost revision between 2024-06-21 and 2024-09-30, when NIH's five review criteria took effect, and what NSF 24-1 says on topics the supplements changed. [README]
-- **Browser test coverage.** Three tests fail on the Next.js overlay and some do not run behind them (the Gate 3C run: 707 passed, 11 failed, 1 skipped, 62 did not run, with no grant spec failing). The Gate 3D full browser run waited on the shared test lock at the last ledger entry about it, and I found no recorded count. [Ledger, G3A-h, Gate 3C lines, line 1421]
+- **Browser test coverage.** Three tests fail on the Next.js overlay, and 31 do not run behind them (the Gate 3D run: 754 passed, 3 failed, 1 skipped, 31 did not run, with no grant test failing). [Ledger, G3A-h, Gate 3D]
+- **A brief can miss a change made in the last second before it is saved.** Changes made earlier in the build are caught. [Ledger, FR-e]
+- **"Try again in a minute" can mean longer.** That happens when the re-check is waiting to retry after a failure. [Ledger, FR-g]
 - **Shared test ports.** The default mock ports (4688, 4692, 4696) are shared by every worktree, so parallel lanes collide. Demo specs need `npm run demo:seed` after any `db reset`. [Ledger, Gate 3C]
 - **A temporary copy of a rule.** `findingCauses` keeps a copy of an eligibility-engine rule. A sweep test fails if the two ever disagree. When a later phase changes the engine, export the rules and delete the copy. [Ledger, G3C-f]
 - **Awards.** Award data cannot tell us why an award was made. USAspending shows only recipients and amounts. Award descriptions and abstracts are not stored. [Spec §9.4, §24]

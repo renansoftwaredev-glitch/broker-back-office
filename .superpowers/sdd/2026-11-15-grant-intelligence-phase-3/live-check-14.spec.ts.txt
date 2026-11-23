@@ -1,0 +1,154 @@
+import { expect, type Page, test } from "@playwright/test";
+import { type AnthropicMock, startAnthropicMock } from "../integration/mocks/anthropic";
+import { ANTHROPIC_MOCK_PORT } from "./app-url";
+import { type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
+import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, superuser } from "./users";
+
+// LIVE CHECK 14: Ohio TechCred, real words from its official page (live-check-14-page.md), closed round, end to end.
+const ownerEmail = "e2e-live14-owner@example.com";
+const adminEmail = "e2e-live14-admin@example.com";
+const staffEmail = "e2e-live14-staff@example.com";
+const CLIENT = "E2E Live Check 14";
+const NAME = "TechCred";
+const FUNDER = "State of Ohio";
+const OFFICIAL = "https://development.ohio.gov/business/workforce-development/tech-cred/apply";
+const OVERVIEW = "Ohio’s TechCred Program empowers employers to upskill their current and future workforce for today’s technology-driven economy by providing direct financial assistance for training.";
+const PERIOD = "The next application period will open at 9:00 a.m. on October 1, 2026, and close at 3:00 p.m. on October 30, 2026.";
+const WHO = "Ohio employers registered with the secretary of state and with a physical, non-residential business location in Ohio that employs Ohio resident W-2 employees are eligible to apply";
+const SHOTS = ".superpowers/sdd/2026-11-15-grant-intelligence-phase-3/screens";
+let owner: Credentials;
+let admin: Credentials;
+let staff: Credentials;
+let claude: AnthropicMock;
+let clientId = 0;
+let base = "";
+let agencyId = 0;
+
+async function open(page: Page, path: string) {
+  await page.goto(path);
+  await hydrated(page);
+}
+async function shot(page: Page, name: string) {
+  const style = "nextjs-portal { display: none !important; }";
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.screenshot({ path: `${SHOTS}/live-check-14-${name}.png`, fullPage: true, animations: "disabled", style });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: `${SHOTS}/live-check-14-${name}-phone.png`, fullPage: true, animations: "disabled", style });
+  await page.setViewportSize({ width: 1440, height: 900 });
+}
+const one = <T>(sql: string) => localQuery<T>(sql)[0]!;
+const status = (page: Page) => page.locator("#action-status");
+
+async function removeAll() {
+  superuser(`delete from public.grant_program_candidates where title = '${NAME}' and official_url = '${OFFICIAL}'`);
+  superuser(`delete from public.grant_opportunities where source_key = 'staff' and title = '${NAME}' and official_url = '${OFFICIAL}'`);
+  await deleteClientsNamed(CLIENT);
+}
+
+test.describe.serial("live check 14", () => {
+  test.beforeAll(async () => {
+    await removeAll();
+    claude = await startAnthropicMock({ port: ANTHROPIC_MOCK_PORT });
+    owner = await signedUp(ownerEmail, { role: "owner" });
+    clientId = await createPackClient(owner, CLIENT, "funding");
+    admin = await signedUp(adminEmail, { role: "admin" });
+    staff = await signedUp(staffEmail, { role: "staff", clientIds: [clientId] });
+    base = `/clients/${clientId}/grants`;
+    agencyId = one<{ a: number }>(`select agency_id as a from clients where id = ${clientId}`).a;
+    superuser(`insert into grant_settings (agency_id, coverage_states) values (${agencyId}, '{OH}') on conflict (agency_id) do update set coverage_states = '{OH}'`);
+  });
+  test.afterAll(async () => {
+    await claude?.close();
+    await removeAll();
+    superuser(`update grant_settings set coverage_states = '{}' where agency_id = ${agencyId}`);
+    for (const email of [staffEmail, adminEmail, ownerEmail]) await deleteUserByEmail(email);
+  });
+
+  test("steps 1 to 3: staff add the lead, open its page, paste the sentences", async ({ page }) => {
+    await loginWithMfa(page, staff);
+    await open(page, base);
+    await page.getByRole("main").getByRole("link", { name: "Add a program lead" }).click();
+    await hydrated(page);
+    const form = page.getByRole("region", { name: "Add a program lead" });
+    await form.getByLabel("Program name").fill(NAME);
+    await form.getByLabel("Funder (optional)").fill(FUNDER);
+    await form.getByLabel("Where you found it (https)").fill(OFFICIAL);
+    await form.getByLabel("How it was found").selectOption({ label: "Our own search" });
+    await form.getByLabel("Official page (optional)").fill(OFFICIAL);
+    await form.getByLabel("State (optional)").selectOption("OH");
+    await form.getByLabel("Kind of program (optional)").selectOption({ label: "State program" });
+    await form.getByRole("button", { name: "Add the lead" }).click();
+    await expect(status(page)).toHaveText(`Added ${NAME} to Programs to verify. Next, staff check it against its official page.`);
+    const leads = page.getByRole("region", { name: /^Program leads to check/ });
+    await expect(leads.getByRole("link", { name: NAME, exact: true })).toBeVisible();
+    expect(one<{ status: string }>(`select status from grant_program_candidates where title = '${NAME}'`).status).toBe("new");
+    await shot(page, "1-add-lead");
+
+    await leads.getByRole("link", { name: NAME, exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`${base}/programs/\\d+$`));
+    await hydrated(page);
+    const main = page.getByRole("main");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(NAME);
+    await expect(main.getByLabel("Official page (https)")).toHaveValue(OFFICIAL);
+    await shot(page, "2-official-page");
+
+    await main.getByRole("radio", { name: "Closed", exact: true }).check();
+    await main.getByLabel("The sentence, pasted exactly").fill(PERIOD);
+    await main.getByLabel("Opens (optional)").fill("2026-10-01");
+    await main.getByLabel("Closes").fill("2026-10-30");
+    // run 1: the app refused the full 58-word sentence ("A quote from a program's page can be at most 30 words."); the page's own opening clause is 27 words
+    await main.getByLabel("The sentence on who may apply").fill(WHO);
+    await main.getByLabel("Largest award").fill("1000");
+    await main.getByLabel("How it pays").selectOption("reimbursement");
+    await main.getByRole("group", { name: "Expense types it pays for" }).getByLabel("Training").check();
+    await main.getByLabel("Its words on what it pays for (optional)").fill(OVERVIEW);
+    await expect(main.getByLabel("The sentence, pasted exactly")).toHaveValue(PERIOD);
+    await expect(main.getByLabel("The sentence on who may apply")).toHaveValue(WHO);
+    await shot(page, "3-paste-sentences");
+    await main.getByRole("button", { name: "Save" }).click();
+    await expect(page).toHaveURL(new RegExp(`${base}/programs$`));
+    await expect(status(page)).toHaveText(`Saved the check of ${NAME}. It waits for an owner or admin to approve it on Review before the Grant Finder shows it as checked.`);
+    expect(one<{ set: string; review: string }>(`select v.status_set as set, o.review_state as review from grant_program_candidates c
+      join grant_opportunities o on o.id = c.opportunity_id join grant_program_verifications v on v.candidate_id = c.id where c.title = '${NAME}'`)).toEqual({ set: "closed", review: "pending" });
+  });
+
+  test("steps 4 to 6: an admin approves, the Finder shows it, the coverage report counts it", async ({ page }) => {
+    await loginWithMfa(page, admin);
+    await open(page, `${base}/review`);
+    const programs = page.getByRole("region", { name: /^Programs waiting for review/ });
+    const item = programs.getByRole("listitem").filter({ has: page.getByRole("link", { name: NAME, exact: true }) });
+    await expect(item).toContainText("Staff's check: Closed");
+    await expect(item).toContainText(`“${PERIOD}”`);
+    await expect(item).toContainText(`Who may apply: “${WHO}”`);
+    await item.getByLabel("Note").fill("Compared with the official page: the round closed on October 30, 2026.");
+    await item.getByRole("button", { name: "Approve" }).click();
+    await expect(programs.getByRole("status")).toContainText(`Approved ${NAME}`);
+    await shot(page, "4-review-approve");
+
+    await open(page, base);
+    await page.getByRole("searchbox", { name: "Search grants" }).fill(NAME);
+    await expect(page).toHaveURL(/q=TechCred/);
+    const row = () => page.getByRole("main").getByRole("row").filter({ has: page.getByRole("link", { name: NAME, exact: true }) });
+    let how = "default Finder view (no filter changed)";
+    if ((await row().count()) === 0) {
+      await page.getByRole("group", { name: "Status" }).getByLabel("Closed", { exact: true }).check();
+      await expect(page).toHaveURL(/status=closed/);
+      how = "the Finder's Status filter, Closed checkbox";
+    }
+    console.log(`FINDER VIEW: ${how}`);
+    await expect(row().locator("[data-slot=grant-status]")).toHaveText("Closed");
+    console.log(`FINDER ROW: ${(await row().innerText()).replaceAll("\n", " | ")}`);
+    await shot(page, "5-finder");
+
+    await open(page, `${base}/coverage`);
+    const main = page.getByRole("main");
+    await expect(main.getByRole("heading", { level: 2, name: "Ohio" })).toBeVisible();
+    const table = main.getByRole("table", { name: "Ohio" });
+    const kind = table.getByRole("row").filter({ has: page.getByRole("rowheader").filter({ hasText: "State program" }) }).filter({ hasNotText: "Test data" });
+    await expect(kind).toHaveCount(1);
+    console.log(`COVERAGE ROW: ${(await kind.innerText()).replaceAll("\n", " | ")}`);
+    await expect(kind).toContainText("1 closed"); // run 2: the row counts it as 1 closed, 0 open, 0 known (no official source registered)
+    await shot(page, "6-coverage");
+    expect(claude.requests).toHaveLength(0);
+  });
+});

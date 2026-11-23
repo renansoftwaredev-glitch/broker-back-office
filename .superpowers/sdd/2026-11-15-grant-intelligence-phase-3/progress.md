@@ -1629,3 +1629,24 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - Compared with Gate 3C: 707 passed, 11 failed, 62 did not run.
   - The lock was released at 17:07:31Z (it held our line). The screenshots in screens/ were refreshed in this run (all 44).
 - Gate 3D: closed. Suites at 39e0fafc as in the line above (typecheck, lint, npm test bar P5's 2, test:db 15,923, test:int 1,550, eval:grants 92/5). The full e2e is as above. FR-1 and FR-2 are complete, with all their findings fixed or ruled. This run also serves as the 3E gate run (FR-c).
+- Ruling FR-z (LIVE CHECK 14): the check runs as a one-off Playwright spec, not with hand clicks. It drives the same signed-in screens, with a screenshot at each step at 1440 and 390 px. The program is Ohio TechCred, a real state program. Its official page is read once (a free public read), and the sentences on it are pasted exactly. The spec is deleted after the run and kept as a .txt copy in this folder; it is never committed, so no suite holds a real program. Why: the same steps a person takes, but repeatable, with proof per step. Cost if wrong: one rerun by hand in the browser pane.
+- Screenshot review (opus, medium) dispatched over the 44 shots refreshed by the Gate 3D run. LIVE CHECK 14 dispatched (sonnet).
+- LIVE CHECK 14: the agent's fetch tool got 404 and 403 from ohio.gov and michigan.gov, so it invented nothing and stopped. The controller read TechCred's official page once in the app's browser pane (https://development.ohio.gov/business/workforce-development/tech-cred/apply; techcred.ohio.gov redirects there). The sentences, copied exactly, are in live-check-14-page.md. The round closed on 2026-10-30, so the check enters the program as Closed. The agent is resumed with the file.
+- Screenshot review (opus, medium): 8 Important and 35 Minor findings (screens-review.md). It found no forbidden words, vendor names, promises or odds. 5 shots are clean.
+  - The Important findings: the phone tab row hides the active tab; coverage says "not covered" beside counts; the dev indicator covers Approve; research section headings run into the body; "Needs verification" names nothing; two missing counts differ; two deadlines differ (947 days against 20); cost share is contradicted.
+- Ruling FR-aa: one more fix task, FR-3 (brief task-fr3-brief.md, opus), runs after LIVE CHECK 14's run ends, because the tree is shared.
+  - All 8 Important findings are fixed, or shown with evidence not to be defects.
+  - All Minors are fixed except the ruled ones: L19 is a screenshot artifact; "licence" stays as the spec's word and Renan is asked; L46's step title stays per FR-a.
+  - L26, L48 and L49 may be real logic gaps (Approve with no check; a missing item accepted after the brief; award records labelled "Verified fact"). Each gets a test.
+  - Then one playwright run of every grant spec plus design and navigation refreshes every shot. That run is not the full suite, so it needs no lock (FR-s).
+  - Why: Renan sees these screens first (memories "Grants: show me first" and "UX priority"), and a contradiction on screen breaks "deliver what we promise".
+  - Cost if wrong: about 3 hours before the look.
+- Gate 3D's evidence stands for code before FR-3. FR-3's own runs (unit, typecheck, lint, integration, test:db if SQL changes, and every grant spec) cover its change.
+- LIVE CHECK 14: settled (2026-11-23).
+  - The program was TechCred, a State of Ohio program, run through a temporary Playwright spec. Its text was the controller's browser read, live-check-14-page.md.
+  - It was entered as Closed, because the round closed on 2026-10-30.
+  - All six steps passed: lead, official page, pasted sentences, admin approval on Review, the Finder (the default view shows it Closed, with "date given by staff"), and coverage (the State program row reads "1 closed").
+  - Run 3 exited 0 with 2 tests passed. The spec is deleted, a copy is kept as live-check-14.spec.ts.txt, nothing is committed, and the shots are screens/live-check-14-*.
+  - Finding: the form refuses quotes over 30 words. That is the spec's limit for state and local pages, so the 58-word who-may-apply sentence went in as its first 27-word clause.
+- Ruling FR-ab: the 30-word limit stays (spec). The form now states it before typing (FR-3, L51). Cost if wrong: none to data; the operator pastes a clause.
+- FR-3: BASE recorded after this ledger commit. Implementer dispatched (opus).
