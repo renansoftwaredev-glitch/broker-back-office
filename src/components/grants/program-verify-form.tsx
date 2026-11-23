@@ -27,6 +27,8 @@ const CHECKLIST = [
   "Save. An owner or admin approves it.",
 ] as const;
 
+// FR-3 (L51): each quote field says its limit (spec: 30 words for a state or local page) before anything is typed; GR054 says the same
+const QUOTE_HINT = "Up to 30 words. Paste the part that says this.";
 const STATUSES = [["open", "Open"], ["upcoming", "Upcoming: not open yet"], ["closed", "Closed"], ["unverifiable", "Unverifiable: I could not confirm it"]] as const;
 const FIELDS = ["status_set", "official_url", "quote", "quote_url", "seen_on", "open_date", "close_date", "for_profit_quote", "for_profit_url", "award_floor", "award_ceiling",
   "payment_basis", "window_type", "deadline_kind", "reapply_limit", "approved_provider_required", "provider_list_url", "quotes_required", "funds_quote", "contact_note",
@@ -129,7 +131,7 @@ export function ProgramVerifyForm({ clientId, target, title, values, today, queu
             <p className="text-sm text-muted-foreground">Only what you tried is kept: the page below, the day you saw it and the note in step 5. The program stays off the Grant Finder&apos;s Open list.</p>
           )}
           <TextAreaField label="The sentence, pasted exactly" id={id("quote")} maxLength={2000} error={err("quote")}
-            hint="At most 30 words: only the sentence that says it is open, or gives its dates." />
+            hint={QUOTE_HINT} />
           <div className="grid gap-4 sm:grid-cols-2">
             <TextField label="Page with that sentence (optional)" id={id("quote_url")} type="url" autoComplete="off" error={err("quote_url")}
               hint="Leave blank when it is the official page. For Open it must be on the official page's own site." />
@@ -144,7 +146,7 @@ export function ProgramVerifyForm({ clientId, target, title, values, today, queu
         </Step>
         <Step n={3}>
           <TextAreaField label="The sentence on who may apply" id={id("for_profit_quote")} maxLength={2000} error={err("for_profit_quote")}
-            hint="The one that covers for-profit businesses, at most 30 words." />
+            hint={`${QUOTE_HINT} It is the one that covers for-profit businesses.`} />
           <TextField label="Page with the for-profit sentence (optional)" id={id("for_profit_url")} type="url" autoComplete="off" error={err("for_profit_url")}
             hint="Leave blank when it is the official page." />
         </Step>
@@ -176,15 +178,15 @@ export function ProgramVerifyForm({ clientId, target, title, values, today, queu
             Funds limited: the page says &ldquo;until funds are exhausted&rdquo;, or first come, first served
           </label>
           <TextAreaField label="The program's words on its funds" id={id("funds_quote")} maxLength={2000} defaultValue={values.funds_quote} error={err("funds_quote")}
-            hint="Needed while Funds limited is ticked, at most 30 words." />
+            hint={`${QUOTE_HINT} Needed while Funds limited is ticked.`} />
           <TextAreaField label="Who at the program office answered, and when (optional)" id={id("contact_note")} maxLength={2000} error={err("contact_note")}
             hint="Such as: Dana at the program office, by phone on March 3: funds remain. Everyone in your agency reads it, so leave out customers' names." />
         </Step>
         <Step n={6}>
           <Choices legend="Expense types it pays for" name={id("eligible")} words={EXPENSE_WORDS} checked={values.eligible_expense_types} />
-          <TextAreaField label="Its words on what it pays for (optional)" id={id("expense_quote")} maxLength={2000} defaultValue={values.expense_quote} error={err("expense_quote")} />
+          <TextAreaField label="Its words on what it pays for (optional)" id={id("expense_quote")} maxLength={2000} defaultValue={values.expense_quote} error={err("expense_quote")} hint={QUOTE_HINT} />
           <Choices legend="Expense types it does not pay for" name={id("excluded")} words={EXPENSE_WORDS} checked={values.excluded_expense_types} />
-          <TextAreaField label="Its words on what it does not pay for (optional)" id={id("excluded_quote")} maxLength={2000} defaultValue={values.excluded_quote} error={err("excluded_quote")} />
+          <TextAreaField label="Its words on what it does not pay for (optional)" id={id("excluded_quote")} maxLength={2000} defaultValue={values.excluded_quote} error={err("excluded_quote")} hint={QUOTE_HINT} />
         </Step>
         <Step n={7}>
           <FocusedError id={id("error")} message={error ? [error, ...others].join(" ") : null} />

@@ -125,6 +125,13 @@ function place(i: MatchInput): Component {
   return scored("place", inside ? WEIGHT.place : 0, WEIGHT.place, inside ? "The customer's state is one the grant lists." : "The customer's state is not one the grant lists.", inputs);
 }
 
+/**
+ * FR-3 (L14): whether the grant requires cost share, the one fact the match's cost share part and the brief's point for a grant professional
+ * read: an approved cost_share rule of the grant as it is now (the caller passes only those), else the grant's own field (null: not stated).
+ */
+export const costShareRequired = (approvedRules: readonly { kind: string }[], recordCostSharing: boolean | null): boolean | null =>
+  approvedRules.some((r) => r.kind === "cost_share") ? true : recordCostSharing;
+
 function costShare(i: MatchInput): Component {
   const { costSharing: req, requiredShareCents: need } = i.grant;
   const have = i.customer.matchingFundsCents;

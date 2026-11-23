@@ -2,7 +2,7 @@ import { RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
 import { Section } from "@/components/contact-sections";
 import { Chip } from "@/components/ui/chip";
-import { matchWords, packageWords } from "@/lib/grants/assess";
+import { matchWords, notInHandWords, packageWords } from "@/lib/grants/assess";
 import type { AssessmentShown } from "@/lib/grants/data";
 import { HowCalculated } from "./how-calculated";
 import { TermTip } from "./term-tip";
@@ -39,7 +39,7 @@ export function AssessmentsRow({ data }: { data: AssessmentShown }) {
           </Measure>
           <Measure term={<TermTip term="Application Readiness" tip={PACKAGE_TIP} />}>
             <p className="text-sm font-medium">{packageWords(a)}</p>
-            {data.packageMissing.length > 0 && <p className="text-sm text-muted-foreground">{data.packageMissing.length} still missing, listed in How this is calculated.</p>}
+            {data.packageMissing.length > 0 && <p className="text-sm text-muted-foreground">{notInHandWords(data.packageMissing.length)}</p>}
             <HowCalculated kind="package" assessment={a} missing={data.packageMissing} byHand={data.byHand} />
           </Measure>
           <Measure term={<TermTip term="Research Confidence" tip={CONFIDENCE_TIP} />}>

@@ -18,6 +18,20 @@ export const CLAIM_LABELS: Record<ClaimType, string> = {
   missing_evidence: "Missing evidence",
 };
 
+// FR-3 (L49): a statement that rests on award records alone is shown as an award record (spec §9.1), never as a verified fact about the
+// customer. Display only: its stored label stays verified_fact (spec §6.4), which the database and its twin check.
+export const AWARD_RECORD_LABEL = {
+  term: "Award record",
+  tip: "A public record of money awarded, read from official award data. It is not an application, and it does not show why the recipient was chosen.",
+} as const;
+export function claimLabel(claimType: ClaimType, sourceKinds: readonly string[]): { term: string; tip: string | null } {
+  if (claimType === "verified_fact" && sourceKinds.length > 0 && sourceKinds.every((k) => k === "award")) return AWARD_RECORD_LABEL;
+  return { term: CLAIM_LABELS[claimType], tip: null };
+}
+
+/** FR-3 (L49): "$40000" reads "$40,000"; an amount that already has its separators, or under 1,000, is left as written. */
+export const dollarsWithCommas = (text: string): string => text.replace(/\$(\d{4,})\b/g, (_, d: string) => `$${d.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}`);
+
 export const PROFILE_PARTS = [
   "mission", "priority", "program_purpose", "eligibility", "application_instruction", "submission_rule", "restriction", "criterion",
   "budget_rule", "reviewer_guidance", "historical_award", "outcome_information", "ai_use_rule",

@@ -137,7 +137,8 @@ test.describe.serial("coverage report", () => {
     await expect(vermont.getByRole("row")).toHaveCount(1 + KINDS.length + 1 + 1); // the header, each kind, May cover our services, the test-data row
 
     const workforce = kindRow(vermont, "Workforce training");
-    await expect(workforce).toContainText(NO_SOURCE); // no official source registered for Vermont
+    await expect(workforce).toContainText("No official source registered; 1 program and 1 lead found by staff."); // FR-3 (L8): both truths
+    await expect(kindRow(vermont, "State program")).toContainText(NO_SOURCE); // nothing found there either
     await expect(workforce).toContainText("0 known");
     await expect(workforce).toContainText("1 open");
     await expect(workforce).toContainText("1 lead");

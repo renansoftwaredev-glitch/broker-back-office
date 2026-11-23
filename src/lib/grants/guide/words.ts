@@ -82,7 +82,21 @@ export const TERM_TOOLTIPS = {
 
 const QUESTION_FOR = (key: string) => `Please tell us: ${(FACT_CATALOGUE as Record<string, { label: string }>)[key]?.label ?? "more about the business"}.`;
 
-/** Plain questions to copy into an email: one per missing fact, then the claims marked ask_client, as written. Repeats are dropped. */
-export function clientQuestions(missingFactKeys: readonly string[], askClientClaims: readonly string[]): string[] {
-  return [...new Set([...missingFactKeys.map(QUESTION_FOR), ...askClientClaims])];
+/**
+ * Plain questions to copy into an email: one per missing fact, then the brief's claims still open for the client, as written. Repeats are
+ * dropped. FR-3 (L47): a missing item only while it is open (openGapIds, the guide's own count), and an objectives or budget claim marked
+ * ask_client only until the client confirms that step; a confirmed or accepted one is never asked again.
+ */
+export function clientQuestions(
+  missingFactKeys: readonly string[],
+  claims: readonly { id: number; text: string; section: string; claimType: string; needs: string }[],
+  open: { openGapIds: ReadonlySet<number>; objectivesConfirmed: boolean; budgetConfirmed: boolean },
+): string[] {
+  const asked = claims.filter((c) => (c.claimType === "missing_evidence" ? open.openGapIds.has(c.id)
+    : c.needs === "ask_client" && !(c.section === "objectives" && open.objectivesConfirmed) && !(c.section === "budget" && open.budgetConfirmed)));
+  return [...new Set([...missingFactKeys.map(QUESTION_FOR), ...asked.map((c) => c.text)])];
 }
+
+/** FR-3 (L12): the guide's count, of the strategy brief's missing items still open; Application Readiness counts what is not in hand, in its own words. */
+export const openItemsWords = (n: number): string =>
+  n === 0 ? "No missing item in the strategy brief is still open." : `${n} missing item${n === 1 ? "" : "s"} in the strategy brief still open.`;

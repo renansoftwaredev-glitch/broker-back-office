@@ -1,7 +1,7 @@
 import { TriangleAlert } from "lucide-react";
 import { AppLink } from "@/components/app-link";
 import { dayIn, formatCount } from "@/lib/format";
-import { type ComputedPattern, formatDollars, PATTERN_MIN_AWARDS } from "@/lib/grants/awards/patterns";
+import { type ComputedPattern, formatDollars, PATTERN_MIN_AWARDS, patternScope } from "@/lib/grants/awards/patterns";
 import type { AwardGroup, AwardRow } from "@/lib/grants/data";
 import { TERM_TIPS } from "@/lib/grants/knowledge/words";
 import { SourceLink } from "./source-line";
@@ -74,6 +74,29 @@ export type AwardRecordsData = {
   failing: { since: string | null } | null;
 };
 
+/**
+ * FR-3 (L32): a list of patterns, the set of records they were computed over said once above it (patternScope) and the line on what they
+ * show once under it, when every pattern shares them; otherwise each keeps its own.
+ */
+export function Patterns({ texts, counts, label }: { texts: readonly string[]; counts: readonly number[]; label: string }) {
+  const { scope, items } = patternScope(texts);
+  const one = counts.every((m) => m === counts[0]);
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      {scope && <p className="max-w-[75ch] text-sm">{scope}</p>}
+      <ul aria-label={label} className="flex flex-col">
+        {items.map((t, i) => (
+          <li key={i} className="flex max-w-[75ch] flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
+            <p className="text-sm">{t}</p>
+            {!one && <p className="text-xs text-muted-foreground">{PATTERN_LINE(counts[i]!)}</p>}
+          </li>
+        ))}
+      </ul>
+      {one && counts.length > 0 && <p className="text-xs text-muted-foreground">{PATTERN_LINE(counts[0]!)}</p>}
+    </div>
+  );
+}
+
 // The Award records section of the Funder research page (spec §9.1 to §9.5, §16.2, §16.3; F4). Under the fixed heading line: USAspending's
 // failure with the date its records were last refreshed (the stored rows stay below); the patterns, each with the line on what it was computed
 // over, or why there are none; the records by match level, each with its source, link and retrieval date; what award data cannot tell; and
@@ -122,14 +145,7 @@ export function AwardRecords({ data, listings, timeZone, samKey, setup, profiled
                   <p className="text-sm text-muted-foreground">
                     Amounts are described by <TermTip term="percentiles" tip={PERCENTILE_TIP} />.
                   </p>
-                  <ul aria-label="Patterns in these records" className="flex flex-col">
-                    {data.patterns.map((p, i) => (
-                      <li key={i} className="flex max-w-[75ch] flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
-                        <p className="text-sm">{p.text}</p>
-                        <p className="text-xs text-muted-foreground">{PATTERN_LINE(p.value.m)}</p>
-                      </li>
-                    ))}
-                  </ul>
+                  <Patterns texts={data.patterns.map((p) => p.text)} counts={data.patterns.map((p) => p.value.m)} label="Patterns in these records" />
                 </>
               )}
             </div>
@@ -147,7 +163,7 @@ export function AwardRecords({ data, listings, timeZone, samKey, setup, profiled
       {!samKey && (
         // shortcut: with the key set nothing reads SAM.gov's award size yet, so the line shows only while the key is missing (spec §5.4: no fallback number)
         <p className="text-sm">
-          Typical award size from SAM.gov: unavailable, key not set.{" "}
+          Typical award size is not available yet: SAM.gov is not connected.{" "}
           {setup ? <AppLink href={setup} className="font-medium">Setup on the Sources page</AppLink> : <span className="text-muted-foreground">The platform team sets up the key.</span>}
         </p>
       )}

@@ -21,7 +21,7 @@ import type { z } from "zod";
 import { AI_MODELS } from "@/lib/ai/step";
 import { allRows, one } from "@/lib/data/load";
 import { localDate } from "@/lib/time";
-import { CONFIDENCE_REASONS, type ConfidenceLevel, recipientClassOf } from "../assess";
+import { CONFIDENCE_REASONS, type ConfidenceLevel, costShareRequired, recipientClassOf } from "../assess";
 import type { NvReason } from "../eligibility";
 import { type ComparableCandidate, selectComparables } from "../awards/comparables";
 import type { RecipientClass } from "../awards/normalized";
@@ -309,7 +309,7 @@ export async function gatherBriefInputs(admin: Admin, applicationId: number): Pr
   const servicesFederal = services?.federal ?? false;
   const needs: NeedsContext = {
     unclearGating: Array.isArray(research?.unclear_items) && research.unclear_items.length > 0, // the support check reads gating items only
-    costShareRequired: rules.some((r) => r.kind === "cost_share") || grant.cost_sharing === true,
+    costShareRequired: costShareRequired(rules, grant.cost_sharing) === true, // FR-3 (L14): the match's cost share part reads the same
     budgetRuleApplies: items.some((i) => i.part === "budget_rule" && i.claim_type === "official_requirement"),
     federalAward,
     funderKeys: funders.map((f) => f.funder_key),

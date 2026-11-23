@@ -50,16 +50,15 @@ export function FinderFilters({ action, values, statuses, applicants, instrument
           </label>
         ))}
       </fieldset>
-      <label className="flex min-h-6 basis-full items-center gap-2 text-sm">
-        <input type="checkbox" name="other_types" defaultChecked={values.other_types} className="size-4 accent-primary" />
-        Show other funding types
-        <span className="text-muted-foreground">(loans, contracts and other funding that is not a grant)</span>
+      {/* FR-3 (L16): label and hint as one text, so a phone wraps the hint under the label */}
+      <label className="flex min-h-6 basis-full items-start gap-2 text-sm">
+        <input type="checkbox" name="other_types" defaultChecked={values.other_types} className="mt-0.5 size-4 shrink-0 accent-primary" />
+        <span>Show other funding types <span className="text-muted-foreground">(loans, contracts and other funding that is not a grant)</span></span>
       </label>
       {/* Task 47 (spec §12.6): only the programs that pay for what we sell, ranked as without it */}
-      <label className="flex min-h-6 basis-full items-center gap-2 text-sm">
-        <input type="checkbox" name="services" value="1" defaultChecked={values.services} className="size-4 accent-primary" />
-        May cover our services
-        <span className="text-muted-foreground">(programs that pay for what we sell)</span>
+      <label className="flex min-h-6 basis-full items-start gap-2 text-sm">
+        <input type="checkbox" name="services" value="1" defaultChecked={values.services} className="mt-0.5 size-4 shrink-0 accent-primary" />
+        <span>May cover our services <span className="text-muted-foreground">(programs that pay for what we sell)</span></span>
       </label>
       <details open={more} className="group basis-full">
         <summary className="w-fit cursor-pointer text-sm font-medium underline-offset-2 hover:underline">More filters</summary>

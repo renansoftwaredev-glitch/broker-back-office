@@ -11,7 +11,7 @@ import { getClientTeam } from "@/lib/data/team";
 import { dayIn, plural } from "@/lib/format";
 import { evidencePages, loadReviewQueue, type ProgramCheck } from "@/lib/grants/data";
 import { DOC_TYPE_WORDS, WAITING_WORDS } from "@/lib/grants/knowledge/words";
-import { CHECK_WORDS, flagWords } from "@/lib/grants/program-words";
+import { approveOff, CHECK_WORDS, flagWords } from "@/lib/grants/program-words";
 import { ruleSummary } from "@/lib/grants/rule-form";
 import { httpsUrl, plainText } from "@/lib/grants/search";
 import { reviewSources } from "@/lib/grants/sentences";
@@ -96,7 +96,7 @@ export default async function ReviewPage({ params }: PageProps<"/clients/[client
     <div className="flex min-w-0 flex-col gap-6">
       <PageHeader
         title="Review"
-        intro="What waits for an owner or admin: grants entered by hand and programs staff checked against their official page, the rules staff wrote or the funder research drafted, requirement reviews, funder research and strategy briefs to approve, documents whose licence nobody has checked, staff judgements to confirm, grants due for their re-check, programs whose page changed, program leads not yet checked and documents due for disposal."
+        intro="What waits for an owner or admin to approve, check or decide. Each section says what to do."
         meta={waiting > 0 ? `${plural(waiting, "item")} waiting` : "Nothing waiting"}
       />
 
@@ -105,7 +105,7 @@ export default async function ReviewPage({ params }: PageProps<"/clients/[client
         <GrantQueue
           clientId={client.id}
           items={q.grants.map((g) => ({ id: g.id, title: plainText(g.title), funder: g.funder_name ? plainText(g.funder_name) : null, officialUrl: httpsUrl(g.official_url), when: `Entered ${day(g.created_at)}`,
-            check: checkOf(g.id, null), checkHref: checkHref(g.id) }))}
+            check: checkOf(g.id, null), checkHref: checkHref(g.id), approveOff: approveOff(g.source_status) }))}
           empty="No grant entered by hand waits for review."
         />
       </Section>
@@ -285,7 +285,7 @@ export default async function ReviewPage({ params }: PageProps<"/clients/[client
 
       <Section id="disposals" title={`Documents due for disposal (${q.disposals.length})`}>
         {q.disposals.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No grant document of this client is due for disposal.</p>
+          <p className="text-sm text-muted-foreground">No grant document is due for disposal.</p>
         ) : (
           <>
             <ul className="flex flex-col">

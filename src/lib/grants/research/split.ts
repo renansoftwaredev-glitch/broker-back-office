@@ -78,6 +78,40 @@ const LAYOUTS: Layout[] = [
   },
 ];
 
+// FR-3 (L10): flat text marks no heading's end, so the label is the designation ("Section G.") and the title only: a standard title of these
+// layouts when the text opens with one, else the run of capitalized and joining words, stopped by a full stop, less a sentence's opening word.
+const KNOWN_TITLES = [
+  "Program Description", "Federal Award Information", "Eligibility Information", "Application and Submission Information", "Application Review Information",
+  "Federal Award Administration Information", "Federal Awarding Agency Contact(s)", "Federal Awarding Agency Contacts", "Federal Awarding Agency Contact",
+  "Other Information", "Funding Opportunity Description", "Award Information", "Award Administration Information", "Agency Contacts",
+  "Overview Information", "Full Text of Announcement",
+].sort((a, b) => b.length - a.length); // the longest first, so "Award Administration Information" is never cut to "Award"
+const JOINING = new Set(["and", "of", "the", "for", "to", "or", "in", "on", "a", "an", "&", "with", "by"]);
+const OPENERS = new Set(["The", "This", "These", "That", "Those", "A", "An", "Each", "All", "Any", "No", "Nothing", "We", "You", "It", "If", "In", "For", "Our", "Your"]);
+const LABEL_MAX = 70;
+
+function titleOf(rest: string): string {
+  const known = KNOWN_TITLES.find((t) => rest.toLowerCase().startsWith(t.toLowerCase()) && /^(?:$|[\s.,:;])/.test(rest.slice(t.length)));
+  if (known) return rest.slice(0, known.length);
+  const run: string[] = [];
+  for (const word of rest.split(" ")) {
+    if (!/^[A-Z(]/.test(word) && !JOINING.has(word)) break;
+    run.push(word);
+    if (/[.:;]$/.test(word) && !/^(?:[A-Z]\.)+$/.test(word)) break; // "Goals." ends the title; "U.S." does not
+  }
+  while (run.length > 1 && (JOINING.has(run.at(-1)!) || OPENERS.has(run.at(-1)!))) run.pop();
+  return run.join(" ");
+}
+
+/** "Section G. Federal Awarding Agency Contacts": the designation and the title, at most 70 characters, never ending on punctuation or a joining word. */
+function labelOf(designation: string, rest: string): string {
+  let label = `${designation}${titleOf(rest)}`.trim();
+  if (label.length > LABEL_MAX) label = label.slice(0, LABEL_MAX).replace(/\s\S*$/, "");
+  const words = label.split(" ");
+  while (words.length > 2 && JOINING.has(words.at(-1)!)) words.pop();
+  return words.join(" ").replace(/[\s.,:;–—-]+$/, "");
+}
+
 type Heading = { at: number; kind: SectionKind; heading: string };
 const MATCH_CAP = 300; // shortcut: only the first 300 matches of a layout are weighed (the choice below is quadratic); a real document has under 50
 const MIN_HEADINGS = 3; // a family counts only with 3 or more headings, so prose such as "Section I. The applicant." makes none
@@ -92,9 +126,7 @@ function headingsOf(text: string, layout: Layout): Heading[] {
   const picked = all.flatMap((m, i) => {
     const title = text.slice(m.index, Math.min(m.index + 80, all[i + 1]?.index ?? Infinity));
     const entry = layout.entry(m as RegExpExecArray, title);
-    // shortcut: the heading's end is not marked in flat text, so the label is the next 70 characters, cut at a word only when cut
-    const label = title.length > 70 ? title.slice(0, 70).replace(/\s\S*$/, "") : title.trim();
-    return entry ? [{ at: m.index, rank: entry.rank, kind: entry.kind, heading: label }] : [];
+    return entry ? [{ at: m.index, rank: entry.rank, kind: entry.kind, heading: labelOf(m[0], title.slice(m[0].length)) }] : [];
   });
   const best: number[][] = [];
   const from: number[][] = [];

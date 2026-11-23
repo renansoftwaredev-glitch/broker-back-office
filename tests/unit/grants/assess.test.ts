@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { ENTITY_TYPES } from "@/lib/grants/facts";
 import {
-  ASSESS_VERSION, ENTITY_TO_CLASS, assess, bandOf, compareByMatch, matchScore, matchWords, packageCount, packageWords, recipientClassOf,
-  researchConfidence, type Assessment, type MatchInput,
+  ASSESS_VERSION, ENTITY_TO_CLASS, assess, bandOf, compareByMatch, costShareRequired, matchScore, matchWords, notInHandWords, packageCount, packageWords,
+  recipientClassOf, researchConfidence, type Assessment, type MatchInput,
 } from "@/lib/grants/assess";
+import { professionalPoints } from "@/lib/grants/research/needs";
 
 const base = (over: Partial<MatchInput> = {}): MatchInput => ({
   decision: "eligible", testData: false, briefApproved: true, criteriaClear: true, criteria: [], priorities: [],
@@ -297,5 +298,35 @@ describe("assess and words", () => {
     }
     expect(new Set(all.filter((c) => c.key === "award_size_pattern").map((c) => c.reason)).size).toBeGreaterThanOrEqual(3);
     for (const s of [...strings, ...all.map((c) => c.reason)]) expect(s).not.toMatch(/%|percent|chance|odds|winning|winners|successful proposal/i);
+  });
+});
+
+// FR-3 (L14): the brief's point for a grant professional and the match's cost share part read one fact, costShareRequired: an approved
+// cost_share rule of the grant as it is now, else the grant's own cost-sharing field (null: not stated)
+describe("costShareRequired", () => {
+  const rule = (kind: string) => ({ kind });
+  it("an approved cost_share rule says required; otherwise the grant's field decides, null when it states nothing", () => {
+    expect(costShareRequired([rule("cost_share")], false)).toBe(true);
+    expect(costShareRequired([rule("applicant_type")], true)).toBe(true);
+    expect(costShareRequired([rule("applicant_type")], false)).toBe(false);
+    expect(costShareRequired([], null)).toBeNull();
+  });
+  it("the point and the match part never disagree", () => {
+    const none = { unclearGating: false, budgetRuleApplies: false, federalAward: false, funderKeys: [], aiRule: "allowed" as const, hasOtherRule: false, servicesFederal: false };
+    for (const [rules, field] of [[[rule("cost_share")], false], [[], true], [[], false], [[], null]] as const) {
+      const required = costShareRequired(rules, field);
+      const point = professionalPoints({ ...none, costShareRequired: required === true }).some((p) => p.key === "cost_share");
+      const part = comp(cs(required, null, null), "cost_share");
+      expect(point, String(field)).toBe(required === true);
+      expect(part.reason === "The grant requires no cost share.", String(field)).toBe(required === false);
+    }
+  });
+});
+
+// FR-3 (L12): Application Readiness names what it counts, apart from the guide's count of the brief's missing items
+describe("notInHandWords", () => {
+  it("counts the items of this application not in hand yet", () => {
+    expect(notInHandWords(1)).toBe("1 item not in hand yet, listed in How this is calculated.");
+    expect(notInHandWords(8)).toBe("8 items not in hand yet, listed in How this is calculated.");
   });
 });

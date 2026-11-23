@@ -119,3 +119,18 @@ describe("coverageRows", () => {
     expect(r.every((x) => x.state === "VT")).toBe(true);
   });
 });
+
+// FR-3 (L8): a kind of program with no official source but programs or leads staff found says both
+describe("FR-3: the gap beside what staff found", () => {
+  it("says no source is registered and what staff found, beside the counts", () => {
+    const rows = coverageRows({
+      states: ["VT"], sources: [], today, candidates: [{ state: "VT", coverage: "workforce_training" }],
+      programs: [program({ coverage: "workforce_training" }), program({ coverage: "workforce_training", testData: true })],
+    });
+    const live = rows.find((r) => r.kind === "workforce_training" && !r.testData)!;
+    expect(live.gap).toBe("No official source registered; 1 program and 1 lead found by staff.");
+    expect(rows.find((r) => r.kind === "state")!.gap).toBe(NO_SOURCE);
+    expect(coverageRows({ states: ["VT"], sources: [], today, candidates: [], programs: [program({ coverage: "local", status: "closed" }), program({ coverage: "local" })] })
+      .find((r) => r.kind === "local")!.gap).toBe("No official source registered; 2 programs found by staff.");
+  });
+});

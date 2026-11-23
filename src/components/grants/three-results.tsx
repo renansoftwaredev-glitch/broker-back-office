@@ -2,11 +2,10 @@ import { CircleCheck, CircleHelp, CircleX, Clock, type LucideIcon, TriangleAlert
 import type { ReactNode } from "react";
 import { StatusBadge } from "@/components/grants/status-badge";
 import { Chip, type ChipTone } from "@/components/ui/chip";
-import { plural } from "@/lib/format";
 import { REASON_WORDS } from "@/lib/grants/bulk";
 import type { NvReason } from "@/lib/grants/eligibility";
 import type { GrantStatus } from "@/lib/grants/search";
-import type { checkedWords, readiness } from "@/lib/grants/status";
+import { type checkedWords, preparationWords, type readiness } from "@/lib/grants/status";
 
 type Decision = "eligible" | "ineligible" | "needs_verification";
 const DECISION: Readonly<Record<Decision | "none", { words: string; tone: ChipTone; Icon: LucideIcon }>> = {
@@ -26,13 +25,15 @@ const READY: Readonly<Record<"on_track" | "tight" | "not_enough_time", { words: 
 // "Closed on <date>: the deadline has passed" once it closed), the eligibility decision of the latest check with why, and preparation
 // readiness, a warning only ("12 days left; this application usually needs 21"). None of them changes another: a closed grant keeps its
 // decision, and too little time is never a reason for Ineligible. The decision says when it was checked, or that it may be out of date once
-// the check is over 36 hours old (fix wave A, F-A4: the daily re-check runs once it is a day old).
-export function ThreeResults({ status, lastVerifiedAt, timeZone, closed, closedOn, decision, reasons, checked, ready, prepDays }: {
+// the check is over 36 hours old (fix wave A, F-A4: the daily re-check runs once it is a day old). FR-3: a NEEDS VERIFICATION check with no
+// reason recorded names what is unsettled from its own findings (`unsettled`, unsettledWords; L11), and the days left say which deadline they
+// count to (`reviewed`: the rules review's deadline; L13).
+export function ThreeResults({ status, lastVerifiedAt, timeZone, closed, closedOn, decision, reasons, unsettled = [], checked, ready, prepDays, reviewed = false }: {
   status: GrantStatus; lastVerifiedAt: string | null; timeZone: string;
   closed: boolean; closedOn: string | null; // closedOn: the day its deadline passed, when it closed that way
-  decision: Decision | null; reasons: readonly NvReason[];
+  decision: Decision | null; reasons: readonly NvReason[]; unsettled?: readonly string[];
   checked: ReturnType<typeof checkedWords>;
-  ready: ReturnType<typeof readiness>; prepDays: number;
+  ready: ReturnType<typeof readiness>; prepDays: number; reviewed?: boolean;
 }) {
   const d = DECISION[decision ?? "none"];
   // no time is counted for a grant that is closed, historical or a program (review 1, Minor 3), whatever its close date says
@@ -52,6 +53,10 @@ export function ThreeResults({ status, lastVerifiedAt, timeZone, closed, closedO
           <ul aria-label="Why it needs verification" className="flex list-disc flex-col gap-0.5 pl-5 text-sm text-muted-foreground">
             {reasons.map((r) => <li key={r}>{REASON_WORDS[r]}</li>)}
           </ul>
+        ) : decision === "needs_verification" && unsettled.length > 0 ? (
+          <ul aria-label="What is still to settle" className="flex list-disc flex-col gap-0.5 pl-5 text-sm text-muted-foreground">
+            {unsettled.map((u) => <li key={u} className="[overflow-wrap:anywhere]">{u}</li>)}
+          </ul>
         ) : (
           <p className="text-sm text-muted-foreground">
             {decision === "eligible"
@@ -68,7 +73,7 @@ export function ThreeResults({ status, lastVerifiedAt, timeZone, closed, closedO
         <Chip tone={level?.tone ?? "neutral"} className="w-fit"><Clock aria-hidden="true" />{level?.words ?? (!counted ? "Not counted" : ready.daysLeft === null ? "No deadline to count from" : "Closes today")}</Chip>
         <p className="text-sm text-muted-foreground">
           {level && ready.daysLeft !== null
-            ? `${plural(ready.daysLeft, "day")} left; this application usually needs ${prepDays}`
+            ? preparationWords(ready.daysLeft, prepDays, reviewed)
             : !counted
               ? status.underlying === "program_only" ? "A program has no deadline of its own." : "The grant is closed, so no preparation time is counted."
               : ready.daysLeft === null ? "The grant states no close date." : "The closing time is not stated, so no full day is left."}

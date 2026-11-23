@@ -64,14 +64,43 @@ describe("banned words", () => {
 describe("clientQuestions", () => {
   it("builds each question from the plain label, never the key or an underscore", () => {
     for (const key of Object.keys(FACT_CATALOGUE)) {
-      const q = words.clientQuestions([key], []);
+      const q = words.clientQuestions([key], [], { openGapIds: new Set(), objectivesConfirmed: false, budgetConfirmed: false });
       expect(q, key).toHaveLength(1);
       expect(q[0], key).toContain(FACT_CATALOGUE[key as FactKey].label);
       expect(q[0], key).not.toContain(key);
       expect(q[0], key).not.toContain("_");
     }
   });
+  const claim = (id: number, text: string, section: string, claimType: string, needs = "ask_client") => ({ id, text, section, claimType, needs });
+  const none = { openGapIds: new Set<number>(), objectivesConfirmed: false, budgetConfirmed: false };
   it("adds the ask_client claims as written and drops repeats", () => {
-    expect(words.clientQuestions([], ["Confirm the budget.", "Confirm the budget.", "Send the lease."])).toEqual(["Confirm the budget.", "Send the lease."]);
+    const asked = [claim(1, "Confirm the budget.", "budget", "reasonable_analysis"), claim(2, "Confirm the budget.", "budget", "reasonable_analysis"), claim(3, "Send the lease.", "risks", "reasonable_analysis")];
+    expect(words.clientQuestions([], asked, none)).toEqual(["Confirm the budget.", "Send the lease."]);
+  });
+  // FR-3 (L47): only what is still open: a missing item still open (openGapIds, the guide's own count), objectives and budget claims until
+  // the client confirms them; a confirmed or accepted one is never asked again
+  it("lists only the items still open", () => {
+    const claims = [
+      claim(1, "Aim to serve forty rural shops in the first year.", "objectives", "reasonable_analysis"),
+      claim(2, "Confirm the number of employees on the latest payroll.", "missing_evidence", "missing_evidence", "none"),
+      claim(3, "Ask for a letter of support from a rural partner.", "missing_evidence", "missing_evidence", "none"),
+      claim(4, "Keep the request near $40,000.", "budget", "reasonable_analysis"),
+    ];
+    expect(words.clientQuestions([], claims, { openGapIds: new Set([2]), objectivesConfirmed: true, budgetConfirmed: true }))
+      .toEqual(["Confirm the number of employees on the latest payroll."]);
+    expect(words.clientQuestions(["employees"], claims, { openGapIds: new Set([2, 3]), objectivesConfirmed: false, budgetConfirmed: false })).toEqual([
+      `Please tell us: ${FACT_CATALOGUE.employees.label}.`, "Aim to serve forty rural shops in the first year.", "Confirm the number of employees on the latest payroll.",
+      "Ask for a letter of support from a rural partner.", "Keep the request near $40,000.",
+    ]);
+  });
+});
+
+// FR-3 (L12): the guide's count and Application Readiness count different things, so each names its own
+describe("openItemsWords", () => {
+  it("names the strategy brief's missing items, apart from Application Readiness", () => {
+    expect(words.openItemsWords(2)).toBe("2 missing items in the strategy brief still open.");
+    expect(words.openItemsWords(1)).toBe("1 missing item in the strategy brief still open.");
+    expect(words.openItemsWords(0)).toBe("No missing item in the strategy brief is still open.");
+    expect(words.openItemsWords(1)).not.toContain("not in hand");
   });
 });

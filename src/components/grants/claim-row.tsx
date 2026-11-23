@@ -7,7 +7,7 @@ import { CFR_200_318, CFR_200_319, namesFederalBuyingRules } from "@/lib/grants/
 import { datesIn } from "@/lib/grants/extract/quote-check";
 import { FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
 import { TERM_TOOLTIPS } from "@/lib/grants/guide/words";
-import { CLAIM_LABELS, type ClaimType } from "@/lib/grants/research/claims";
+import { CLAIM_LABELS, type ClaimType, claimLabel, dollarsWithCommas } from "@/lib/grants/research/claims";
 import { agencyFixOf } from "@/lib/grants/strategy-state";
 import { daysBetween } from "@/lib/time";
 import { RemoveClaimForm } from "./claim-form";
@@ -116,15 +116,16 @@ export function ClaimRow({ claim, today, timeZone, researchHref, applicationHref
   const short = claim.text.slice(0, 80);
   const awardsHref = `${researchHref}#award-records`;
   const fix = agencyFixOf(claim, { applicationHref, researchHref, evidenceHref, programHref });
+  const label = claimLabel(claim.claimType, claim.sources.map((s) => s.kind));
   const missing = claim.neededOther ?? (fix && claim.neededFactKey && Object.hasOwn(FACT_CATALOGUE, claim.neededFactKey) ? FACT_CATALOGUE[claim.neededFactKey as FactKey].label : null);
   return (
     <li className={`flex min-w-0 flex-col gap-1.5 border-b py-3 first:pt-0 last:border-b-0 last:pb-0 ${claim.removed ? "text-muted-foreground" : ""}`}>
       <div className="flex flex-wrap items-center gap-2">
-        <TermTip term={CLAIM_LABELS[claim.claimType]} tip={CLAIM_TIPS[claim.claimType]} tone={claim.claimType === "missing_evidence" ? "warning" : "neutral"} />
+        <TermTip term={label.term} tip={label.tip ?? CLAIM_TIPS[claim.claimType]} tone={claim.claimType === "missing_evidence" ? "warning" : "neutral"} />
         {NEEDS[claim.needs] && <span className="text-xs font-medium text-muted-foreground">{NEEDS[claim.needs]}</span>}
         {claim.origin === "staff" && <span className="text-xs font-medium text-muted-foreground">Added by your agency</span>}
       </div>
-      <p className={`max-w-[75ch] [overflow-wrap:anywhere] ${claim.removed ? "line-through" : ""}`}><Termed text={claim.text} terms={TERM_TOOLTIPS} /></p>
+      <p className={`max-w-[75ch] [overflow-wrap:anywhere] ${claim.removed ? "line-through" : ""}`}><Termed text={dollarsWithCommas(claim.text)} terms={TERM_TOOLTIPS} /></p>
       {left && <p className="text-sm font-medium text-warning">{left}</p>}
       {missing && (
         <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">

@@ -96,6 +96,17 @@ function opening(v: PatternValue): string {
   return `In ${set}${parts.length > 0 ? ` (${parts.join(", ")})` : ""}`;
 }
 
+/**
+ * FR-3 (L32): patterns over one set of records say that set once. When every sentence opens with the same "In the N award records retrieved
+ * (...)," the opening is returned once, as a lead-in, and each sentence without it; otherwise every sentence stays whole.
+ */
+export function patternScope(texts: readonly string[]): { scope: string | null; items: string[] } {
+  const parts = texts.map((t) => /^(In the (?:\d[\d,]* most recent|[\d,]+) award records retrieved(?: \([^)]*\))?), ([\s\S]+)$/.exec(t));
+  const scope = parts[0]?.[1];
+  if (!scope || parts.some((p) => p?.[1] !== scope)) return { scope: null, items: [...texts] };
+  return { scope: `${scope}:`, items: parts.map((p) => p![2]!.charAt(0).toUpperCase() + p![2]!.slice(1)) };
+}
+
 /** The word "no X" follows a share when some records lack the field. */
 const missing = (n: number | undefined, what: string) => (n ? ` ${records(n)} had no ${what}.` : "");
 

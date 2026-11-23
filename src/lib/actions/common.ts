@@ -459,7 +459,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   // Phase 3 Task 42a (Gate 3C I-6): grant_profile_item_add, for a statement naming one of the agency's customers that its checked quote does not
   GR053: "Write only what the funder's document says. This statement names one of your customers.",
   // Phase 3 Task 43a fix round 1 (M-4): grant_program_verify, for a program's quote over 30 words (Open's own evidence keeps GR039)
-  GR054: "A quote from a program's page can be at most 30 words. Paste only the sentence that says it.",
+  GR054: "A quote from a program's page can be up to 30 words. Paste the part that says this.", // FR-3 (L51): the fields' hint says the same
   // Phase 3 Task 43a fix round 1 (M-8): the program writers, for a staff note naming one of the agency's customers
   GR055: "A note on a program is read by everyone in your agency. Leave out the customer's name.",
   // Phase 3 Task 43b fix round 1 (I-2): grant_opportunity_review, for an Upcoming staff grant without its evidence (Open keeps GR039)

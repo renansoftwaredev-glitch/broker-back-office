@@ -58,7 +58,7 @@ test("Phase 3's codes say exactly what the Phase 3 global constraints say", () =
     GR051: "This grant's funder research is test data. Build briefs from live research only.", // Task 29 fix round 1 (T29-a, M-3)
     GR052: "This permission cannot be recorded. Choose the client's signed permission form from this customer's documents, and confirm the client received this as the applicant.", // Task 39 (T39-a)
     GR053: "Write only what the funder's document says. This statement names one of your customers.", // Task 42a (Gate 3C I-6)
-    GR054: "A quote from a program's page can be at most 30 words. Paste only the sentence that says it.", // Task 43a fix round 1 (M-4)
+    GR054: "A quote from a program's page can be up to 30 words. Paste the part that says this.", // Task 43a fix round 1 (M-4); FR-3 (L51)
     GR055: "A note on a program is read by everyone in your agency. Leave out the customer's name.", // Task 43a fix round 1 (M-8)
     GR056: "A program can be marked upcoming only with its official page, the sentence that gives its dates, and the date you saw it.", // Task 43b fix round 1 (I-2)
     GR057: "A public grant is checked by its own source's sync. Watch a program staff verified, or a list of programs.", // Task 48a fix round 1 (m-3)

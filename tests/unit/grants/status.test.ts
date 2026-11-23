@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { DEADLINE_ZONES, isDeadlineZone, zonedParts } from "@/lib/grants/time";
-import { closedOn, deadlineWords, effectiveDeadline, grantStatus, readiness, STATUS_WORDS, unknownTimeWindow, zonedInstant, type StatusInput } from "@/lib/grants/status";
+import {
+  closedOn, deadlineWords, effectiveDeadline, grantStatus, NO_REASON_RECORDED, preparationWords, readiness, STATUS_WORDS, unknownTimeWindow, unsettledWords, zonedInstant,
+  type StatusInput,
+} from "@/lib/grants/status";
 
 const now = new Date("2026-11-13T12:00:00Z");
 const iso = (h: number) => new Date(now.getTime() - h * 3_600_000).toISOString();
@@ -116,6 +119,31 @@ describe("readiness", () => {
   });
   it("counts to the start of the unknown-time window", () => expect(readiness({ close_date: "2026-12-01", close_at: null, close_time_basis: "unknown" }, 21, now).daysLeft).toBe(17));
   it("a passed deadline has no level", () => expect(readiness(d("2026-11-01"), 21, now).level).toBeNull());
+});
+
+// FR-3 (L13, L41): the days left name the deadline they count to, and the days needed keep their unit; the strategy brief names its own
+// ("the earliest deadline in the funder's statement"), so two pages never show two bare counts
+describe("preparationWords", () => {
+  it("names the deadline the days count to", () => {
+    expect(preparationWords(947, 21, false)).toBe("947 days left to the close date on the grant's record; this application usually needs 21 days");
+    expect(preparationWords(20, 21, true)).toBe("20 days left to the deadline recorded in the rules review; this application usually needs 21 days");
+    expect(preparationWords(1, 1, false)).toBe("1 day left to the close date on the grant's record; this application usually needs 1 day");
+  });
+});
+
+// FR-3 (L11): a NEEDS VERIFICATION check names what is still to settle from its own data, never a guess
+describe("unsettledWords", () => {
+  const finding = (outcome: string, missing: string | null, action: string | null) => ({ outcome, requirement_text: "Small businesses may apply", missing, action });
+  it("names each finding not settled, with what is missing and its next step", () => {
+    expect(unsettledWords([finding("met", null, null), finding("unknown", "Number of employees", "Record the number of employees")]))
+      .toEqual(["Small businesses may apply: Number of employees is missing. Next: Record the number of employees."]);
+    expect(unsettledWords([finding("unknown", null, "Confirm this fact")])).toEqual(["Small businesses may apply: not settled yet. Next: Confirm this fact."]);
+  });
+  it("a check that recorded no reason and left every finding met says so, and that it runs again", () => {
+    expect(unsettledWords([finding("met", null, null)])).toEqual([NO_REASON_RECORDED]);
+    expect(unsettledWords([])).toEqual([NO_REASON_RECORDED]);
+    expect(NO_REASON_RECORDED).toBe("This check recorded no reason, and every finding below is met. Next: choose Check eligibility again.");
+  });
 });
 
 describe("fix round 1", () => {

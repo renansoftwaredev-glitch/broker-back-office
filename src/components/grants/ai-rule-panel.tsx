@@ -111,10 +111,13 @@ export function AiRulePanel({ clientId, opportunityId, rules, documents, admin, 
           The research found this in the funder&apos;s documents: “{offered.quote}” Check it against the document, then record the rule it states.
         </p>
       )}
-      <Collapsible title="Record this funder's AI rule" flat>
-        <AiRuleForm clientId={clientId} target={target} documents={documents} name="Record this funder's AI rule"
-          savedWords="Recorded. It waits for an owner's or admin's approval." suggested={offered ?? undefined} />
-      </Collapsible>
+      {/* FR-3 (L34): who may replace the grant's rule in force does it with Replace this rule; Record is for a grant with none they can replace */}
+      {!rules.inForce.some(mayReplace) && (
+        <Collapsible title="Record this funder's AI rule" flat>
+          <AiRuleForm clientId={clientId} target={target} documents={documents} name="Record this funder's AI rule"
+            savedWords="Recorded. It waits for an owner's or admin's approval." suggested={offered ?? undefined} />
+        </Collapsible>
+      )}
     </>
   );
 }

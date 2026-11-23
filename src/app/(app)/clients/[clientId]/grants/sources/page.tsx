@@ -23,7 +23,7 @@ import { EXPENSE_TYPES } from "@/lib/grants/discovery/services";
 import { STATES } from "@/lib/grants/facts";
 import { EXPENSE_WORDS, WATCH_OFF, watchCheckWords } from "@/lib/grants/program-words";
 import { nextStep, PLATFORM_TEAM_LINE, SETUP_RULE, SETUP_STEPS, type SetupOnlyKey } from "@/lib/grants/setup-steps";
-import { attentionCount, errorWords, groupFailures, type SourceKey, sourceStateView } from "@/lib/grants/sources";
+import { errorWords, failureWords, groupFailures, needsAttention, type SourceKey, sourceStateView } from "@/lib/grants/sources";
 import { DEADLINE_ZONES } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -31,16 +31,11 @@ import { createServerSupabase } from "@/lib/supabase/server";
 export const metadata = { title: "Sources" };
 
 const NO_DEFAULT = "No official default: times not stated are shown as unknown"; // ruling T15-f
-const KIND_WORDS: Readonly<Record<string, string>> = {
-  sync_grants_gov: "Grants.gov sync",
-  sync_sam: "SAM.gov sync",
-  fetch_detail: "Grants.gov record read again",
-  extract_document: "Document fact reading",
-  expire_facts: "Marking expired facts",
-  recheck: "Eligibility re-check",
-  fetch_official_document: "Official document fetch", // Phase 3: queued by Research this funder, Check again and the daily research run
-  sync_awards: "Award records sync",
-  watch_page: "Official page check", // Phase 3 Task 50: grants-watch-hourly
+// FR-3 (L39): when a source no sync has tried yet is first read, so "Not synced yet" says what happens next
+const FIRST_READ: Readonly<Record<string, string>> = {
+  grants_gov: "the daily sync reads it", sam_listings: "the daily sync reads it", ca_grants_portal: "the daily sync reads it",
+  usaspending: "funder research reads its award records when it needs them", nih_reporter: "funder research reads its award records when it needs them",
+  nsf_awards: "funder research reads its award records when it needs them", official_documents: "funder research fetches a grant's documents when it runs",
 };
 // Usable with no approval (private.grant_source_usable): Phase 2's sources keep their Phase 2 behaviour, so only the new ones get the form
 const PHASE_2_SOURCES: readonly string[] = ["grants_gov", "sam_listings", "staff"];
@@ -96,7 +91,14 @@ function SourceCard({ s, clientId, timeZone, operator }: { s: SourceView; client
         </p>
       )}
       <dl className="flex flex-col">
-        <Row term="State">{state.words}</Row>
+        <Row term="State">
+          {state.words}
+          {state.words === "Not synced yet" && (
+            <span className="block">
+              {s.terms.approvedAt || PHASE_2_SOURCES.includes(s.key) ? `Nothing to do: ${FIRST_READ[s.key] ?? "it is read when it is needed"}.` : "Nothing is read from it until its terms are approved."}
+            </span>
+          )}
+        </Row>
         {s.key === "grants_gov" && (
           <Row term="Simpler.Grants.gov key">{s.keyPresent ? "Set: the sync uses the Simpler.Grants.gov API" : "Not set: the sync uses the keyless Grants.gov API"}</Row>
         )}
@@ -126,8 +128,13 @@ function SourceCard({ s, clientId, timeZone, operator }: { s: SourceView; client
         {!staff && (
           // Phase 3 Task 3: recorded by the platform owner with the form below; everyone else reads it
           <Row term="Terms" id={`source-${s.key}-terms`}>
-            {s.terms.url ? <SourceLink href={s.terms.url}>{s.terms.url}</SourceLink> : "No terms page recorded"}
-            {s.terms.approvedAt ? `, approved ${formatDateTime(s.terms.approvedAt, timeZone)}` : ", approval not recorded"}
+            {/* FR-3 (L36): an approval with no terms page leads with the approval, so the line never reads as both */}
+            {s.terms.url ? (
+              <>
+                <SourceLink href={s.terms.url}>{s.terms.url}</SourceLink>
+                {s.terms.approvedAt ? `, approved ${formatDateTime(s.terms.approvedAt, timeZone)}` : ", approval not recorded"}
+              </>
+            ) : s.terms.approvedAt ? `Approved ${formatDateTime(s.terms.approvedAt, timeZone)} (no terms page recorded)` : "No terms page recorded, approval not recorded"}
             {s.terms.note && <span className="block">What the terms allow: {s.terms.note}</span>}
           </Row>
         )}
@@ -164,7 +171,7 @@ export default async function SourcesPage({ params }: PageProps<"/clients/[clien
   ]);
   const ruleTarget = { funders: aiRules.funders };
   const mayChange = () => operator;
-  const attention = attentionCount(sources);
+  const attention = sources.filter(needsAttention).map((s) => s.name); // FR-3 (L35): named, so the count never reads as every Unavailable card
   const total = costs.reduce((sum, c) => sum + c.microcents, 0);
   const workflowTotal = workflowCosts.reduce((sum, c) => sum + c.costMicrocents, 0);
   const failures = groupFailures(failedJobs);
@@ -174,7 +181,7 @@ export default async function SourcesPage({ params }: PageProps<"/clients/[clien
       <PageHeader
         title="Sources"
         intro={`Where the grants come from and whether each source works: its last sync, its key (set or not, never its value), its records and errors${operator ? ", the setup each one needs and whether its terms allow our use" : ""}.`}
-        meta={attention > 0 ? `${plural(attention, "source")} need${attention === 1 ? "s" : ""} attention` : undefined}
+        meta={attention.length > 0 ? `${plural(attention.length, "source")} need${attention.length === 1 ? "s" : ""} attention: ${attention.join(", ")}` : undefined}
       />
       {!operator && <p className="rounded-lg bg-info-soft px-4 py-3 text-sm text-info">{PLATFORM_TEAM_LINE}</p>}
 
@@ -265,12 +272,14 @@ export default async function SourcesPage({ params }: PageProps<"/clients/[clien
           <p className="text-sm text-muted-foreground">No grant job has failed.</p>
         ) : (
           <ul className="flex flex-col" aria-label="Failed jobs">
-            {failures.map((g) => (
+            {failures.map((g) => ({ g, w: failureWords(g.kind, g.code) })).map(({ g, w }) => (
+              // FR-3 (L37): what the job was, why it stopped and what to do, in words; the code stays for support
               <li key={`${g.kind}|${g.code}|${g.clientJob}`} className="flex min-w-0 flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
-                <span className="font-medium">{KIND_WORDS[g.kind] ?? "A grant job"}{g.clientJob ? "" : " · shared by every client"}</span>
+                <span className="font-medium">{w.job}{g.clientJob ? "" : " · shared by every client"}</span>
+                <span className="text-sm [overflow-wrap:anywhere]">{w.cause} {w.next}</span>
                 <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
-                  {g.code ? `${upper(errorWords(g.code))} (${g.code})` : "No error code"}
-                  {` · ${plural(g.count, "failure")}${g.lastAt ? `, ${g.count > 1 ? "the last " : ""}${formatDateTime(g.lastAt, client.timezone)}` : ""}, after ${plural(g.attempts, "try", "tries")}`}
+                  {`${plural(g.count, "failure")}${g.lastAt ? `, ${g.count > 1 ? "the last " : ""}${formatDateTime(g.lastAt, client.timezone)}` : ""}, after ${plural(g.attempts, "try", "tries")}`}
+                  {g.code && ` · code ${g.code}`}
                 </span>
               </li>
             ))}
@@ -341,6 +350,8 @@ export default async function SourcesPage({ params }: PageProps<"/clients/[clien
       {operator && (
         <Section id="setup" title="Setup steps">
           <p className="text-sm text-muted-foreground">Done by whoever runs this deployment. Keys are typed into Vercel or a terminal session, never into this page.</p>
+          {/* FR-3 (L40): developer steps, kept but closed; a source's "Setup step N" link opens them (the browser opens a <details> it is sent into) */}
+          <Collapsible title="For whoever runs the deployment" flat>
           <ol className="flex list-decimal flex-col gap-4 pl-5">
             {SETUP_STEPS.map((step) => (
               <li key={step.id} id={`setup-${step.id}`} className="scroll-mt-24 text-sm">
@@ -362,7 +373,8 @@ export default async function SourcesPage({ params }: PageProps<"/clients/[clien
               </li>
             ))}
           </ol>
-          <p className="text-sm font-medium">{SETUP_RULE}</p>
+          <p className="mt-4 text-sm font-medium">{SETUP_RULE}</p>
+          </Collapsible>
         </Section>
       )}
     </div>

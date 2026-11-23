@@ -31,7 +31,7 @@ const OTHER_COMPANY = "Synthetic Workshop LLC (test)"; // S2's
 const GRANT = "TEST DATA: Synthetic Science Research Grant (synthetic)";
 const ATTACHMENT = "https://www.grants.gov/test-data/grants/fixture-research-1/solicitation.pdf"; // the seed's NOFO
 const TEST_DATA = "Test data: not a real funding opportunity";
-const LABELS = /^(Verified fact|Official requirement|Historical pattern|Analysis, not a published rule|Missing evidence)$/;
+const LABELS = /^(Verified fact|Award record|Official requirement|Historical pattern|Analysis, not a published rule|Missing evidence)$/;
 const SECTIONS = [
   "Why the client is eligible", "How closely the project fits the funder's mission", "What the evaluation criteria actually require",
   "What comparable award records show", "Which verified client strengths to emphasize", "Which weaknesses need to be addressed",
@@ -398,7 +398,7 @@ test.describe.serial("grant guided journey", () => {
     }
     await expect(confirmations.getByRole("list", { name: "Missing items" })).toHaveCount(0);
     await expect(confirmations.getByText(/^Accept: /)).toHaveCount(0);
-    await expect(guide(staff)).toContainText("No missing item is still open.");
+    await expect(guide(staff)).toContainText("No missing item in the strategy brief is still open."); // FR-3 (L12)
     await expect(guide(staff).getByRole("listitem").filter({ hasText: "Ask the client" })).toContainText("Done");
     // staff may only record a grant professional's review, never waive it
     const points = await confirmations.getByRole("list", { name: "Points for a grant professional" }).getByRole("listitem").allInnerTexts();

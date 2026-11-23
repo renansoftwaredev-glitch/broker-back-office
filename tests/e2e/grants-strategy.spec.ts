@@ -352,6 +352,10 @@ test.describe.serial("grant strategy", () => {
     await row.locator("summary").first().click(); // Grant Match's
     await expect(row).toContainText("Support is judged in the strategy brief and checked by a person at approval.");
     expect(await page.getByRole("main").innerText()).not.toContain("%");
+    // FR-3: a check saved with no reason names what is left from its own findings (L11); the days left name their deadline (L13)
+    const three = page.getByRole("region", { name: "Status, decision and preparation time" });
+    await expect(three).toContainText("This check recorded no reason, and every finding below is met. Next: choose Check eligibility again.");
+    await expect(three).toContainText(/\d[\d,]* days left to the close date on the grant's record; this application usually needs 21 days/);
     // the assessments sit under the three results
     const results = await page.getByRole("region", { name: "Status, decision and preparation time" }).boundingBox();
     expect((await row.boundingBox())!.y).toBeGreaterThan(results!.y);
@@ -453,7 +457,7 @@ test.describe.serial("grant strategy", () => {
   test("staff record the client's two confirmations (a short note is refused) and accept one missing item; the guide's count drops", async ({ page }) => {
     await loginWithMfa(page, s1);
     await open(page, strategy(cedarApp));
-    await expect(guide(page)).toContainText("2 missing items still open");
+    await expect(guide(page)).toContainText("2 missing items in the strategy brief still open"); // FR-3 (L12)
     const confirm = async (name: string, note: string, summary = page.locator("summary", { hasText: name })) => {
       const form = page.getByRole("form", { name });
       if (!(await form.isVisible())) await summary.click();
@@ -471,9 +475,13 @@ test.describe.serial("grant strategy", () => {
     await expect(page.getByRole("region", { name: "Client confirmations and review" })).toContainText("Budget confirmed by Cora Synthetic");
     await confirm(`Accept: ${LETTER}`, "The partner letter is not needed for a first round.",
       page.getByRole("list", { name: "Missing items" }).getByRole("listitem").filter({ hasText: LETTER }).locator("summary"));
-    await expect(guide(page)).toContainText("1 missing item still open");
-    // the questions to copy into an email
-    await expect(guide(page)).toContainText(OBJECTIVE);
+    await expect(guide(page)).toContainText("1 missing item in the strategy brief still open");
+    // the questions to copy into an email: FR-3 (L47) only what is still open, never the confirmed objectives or the accepted letter
+    const questions = guide(page).getByRole("list", { name: "Questions for the client" }).getByRole("listitem");
+    await expect(questions).toHaveText([EMPLOYEES]);
+    // FR-3 (L48): the brief keeps its words, and says under it what the client accepted since it was built
+    await expect(page.getByRole("note").filter({ hasText: "Built before the client accepted going without this:" })).toHaveText(
+      `Built before the client accepted going without this: ${LETTER} The brief's words may still ask for it.`);
   });
 
   test("the professional step lists every point; an admin waives it point by point, and the page says it was not reviewed", async ({ browser, page }) => {

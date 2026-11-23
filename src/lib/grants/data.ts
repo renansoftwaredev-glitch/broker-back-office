@@ -461,7 +461,7 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
     allRows(
       (from, to) =>
         // Task 48a (M-3): a waiting program's flag, if its page changed, so Review says so beside the decision
-        supabase.from("grant_opportunities").select("id, title, funder_name, official_url, created_at, grant_program_details(opportunity_id, flagged_at, flags, page_status_words)").eq("owner_agency_id", agencyId)
+        supabase.from("grant_opportunities").select("id, title, funder_name, official_url, source_status, created_at, grant_program_details(opportunity_id, flagged_at, flags, page_status_words)").eq("owner_agency_id", agencyId)
           .eq("review_state", "pending").order("id").range(from, to),
       "load the grants waiting for review",
     ),

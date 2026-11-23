@@ -3,7 +3,7 @@
 // (formatMoney of microcents, a cost under a cent never shown as $0.00).
 import { describe, expect, it } from "vitest";
 import { costByWorkspace, costWords, monthStart } from "@/lib/grants/costs";
-import { attentionCount, errorWords, groupFailures, type SourceRow, sourceStateView } from "@/lib/grants/sources";
+import { errorWords, failureWords, groupFailures, needsAttention, type SourceRow, sourceStateView } from "@/lib/grants/sources";
 
 const synced = { status: "available", reason: null, errorCode: null, lastAttemptAt: "2026-11-14T07:30:00Z", retrieval: "official_api" } as const;
 
@@ -38,19 +38,19 @@ describe("sourceStateView", () => {
 
 // Phase 3 Task 3 fix round 1 (ruling T3-a): the header's "need attention" count leaves out the licensed database, a licence the owner may
 // never buy (spec §22 Q6); the Federal Audit Clearinghouse with no key still counts, as SAM.gov with no key does
-describe("attentionCount", () => {
+describe("needsAttention: the count", () => {
   const row = (key: string, o: Partial<SourceRow> & { needsKey?: boolean; keyPresent?: boolean } = {}) =>
     ({ ...synced, needsKey: false, keyPresent: false, ...o, key });
   it("warning and failing sources count; the licensed database never does", () => {
-    expect(attentionCount([
+    expect([
       row("grants_gov"),
       row("sam_listings", { needsKey: true }),
       row("fac", { status: "unavailable", reason: "Key not set", lastAttemptAt: null, needsKey: true }),
       row("licensed_database", { status: "unavailable", reason: "No licence", lastAttemptAt: null, retrieval: "licensed_feed" }),
       row("nih_reporter", { status: "failing", errorCode: "http_500" }),
       row("usaspending", { lastAttemptAt: null }),
-    ])).toBe(3);
-    expect(attentionCount([row("licensed_database", { status: "unavailable", reason: "No licence", lastAttemptAt: null, retrieval: "licensed_feed" })])).toBe(0);
+    ].filter(needsAttention)).toHaveLength(3);
+    expect(needsAttention(row("licensed_database", { status: "unavailable", reason: "No licence", lastAttemptAt: null, retrieval: "licensed_feed" }))).toBe(false);
   });
 });
 
@@ -112,5 +112,40 @@ describe("AI cost this month", () => {
     expect(costWords(1_234_000_000)).toBe("$12.34");
     expect(costWords(0)).toBe("$0.00");
     expect(costWords(400_000)).toBe("Under $0.01");
+  });
+});
+
+// FR-3 (L35): the header names the sources it counts, so the count never reads as every card that shows Unavailable
+describe("needsAttention", () => {
+  const row = (key: string, o: Partial<SourceRow> & { needsKey?: boolean; keyPresent?: boolean } = {}) => ({ ...synced, needsKey: false, keyPresent: false, ...o, key });
+  it("names the sources it counts", () => {
+    const rows = [row("sam_listings", { needsKey: true }), row("licensed_database", { status: "unavailable", reason: "No licence", retrieval: "licensed_feed" }), row("grants_gov")];
+    expect(rows.filter(needsAttention).map((r) => r.key)).toEqual(["sam_listings"]);
+  });
+});
+
+// FR-3 (L37): a failed job reads as what it was, why it failed in plain words, and what to do; never a bare code or "A grant job"
+describe("failureWords", () => {
+  it("names every job kind the queue runs", () => {
+    for (const kind of ["sync_grants_gov", "sync_sam", "fetch_detail", "extract_document", "expire_facts", "recheck", "fetch_official_document", "extract_section",
+      "infer_profile", "build_brief", "sync_awards", "sync_ca_portal", "watch_page"]) expect(failureWords(kind, null).job, kind).not.toBe("A grant job");
+  });
+  it("says each code in plain words, with the next step", () => {
+    expect(failureWords("sync_sam", "too_many_pages")).toEqual({
+      job: "SAM.gov sync", cause: "The source lists more pages than the daily sync reads.", next: "A SAM.gov role raises the number of pages read: see SAM.gov's setup above.",
+    });
+    expect(failureWords("sync_sam", "quota_exceeded").next).toBe("Nothing to do: the next daily sync tries again.");
+    expect(failureWords("sync_awards", "source_not_approved")).toMatchObject({
+      cause: "The source's terms are not approved yet.", next: "The platform owner approves its terms on its card above. Nothing is read from it until then.",
+    });
+    expect(failureWords("fetch_official_document", "http_500")).toEqual({
+      job: "Official document fetch", cause: "The source had a server error.",
+      next: "Open the grant's Funder research page to check its documents, and add what a document says by hand from the official page.",
+    });
+    expect(failureWords("extract_section", "timeout").next).toBe("Open the grant's Funder research page to try again, or add the items by hand.");
+    expect(failureWords("infer_profile", "lock_expired").next).toBe("Open the grant's Funder research page to start it again.");
+    expect(failureWords("sync_grants_gov", "network").next).toBe("Nothing to do: the next daily sync tries again.");
+    expect(failureWords("recheck", "test_set_aside")).toMatchObject({ cause: "A test run set it aside.", next: "Nothing to do: it was test data." });
+    expect(failureWords("build_brief", "something_new")).toMatchObject({ cause: "It stopped on an error with no plain words yet.", next: "Build the brief again on its Strategy page. If it keeps failing, contact support." });
   });
 });

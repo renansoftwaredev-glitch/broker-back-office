@@ -27,7 +27,7 @@ import { loadResearchProgress } from "@/lib/grants/progress";
 import { RULE_WORDS, SCOPE_WORDS, scopeOf } from "@/lib/grants/research/ai-rule";
 import { plainText, sourceName } from "@/lib/grants/search";
 import { ENDED_STAGES } from "@/lib/grants/status";
-import { forClient, strategyState } from "@/lib/grants/strategy-state";
+import { acceptedSinceBuilt, forClient, strategyState } from "@/lib/grants/strategy-state";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -102,6 +102,7 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
   // Gate 3C I-1: the client's missing items only; the agency's own work stays in the brief with its fix link
   const gaps = claims.filter((c) => c.claimType === "missing_evidence" && !c.removed && forClient(c));
   const openGaps = new Set(snapshot.openGapIds);
+  const confirmedSteps = new Set(signoffs.filter((s) => s.kind === "client_confirmed").map((s) => s.step_key));
   const state = strategyState({
     stage: app.stage, decision: snapshot.decision, ended: ended !== null, archived: workspace.archived, closed: snapshot.closed, profileState: snapshot.profileState, admin,
     brief: brief && {
@@ -110,7 +111,7 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
     },
     pending: pending ? (pending.status as "building" | "failed") : null,
     gaps: gaps.map((c) => ({ id: c.id, text: c.text })), openGapIds: snapshot.openGapIds,
-    confirmed: new Set(signoffs.filter((s) => s.kind === "client_confirmed").map((s) => s.step_key)), points: points.map((p) => p.key), professional,
+    confirmed: confirmedSteps, points: points.map((p) => p.key), professional,
   });
   const { open, primary, waived, openItems } = state;
   // Task 42c (carries T37-m6-a, T37-m6-b): the start moved the application but no research is ready (its read failed, or a version is stuck
@@ -118,7 +119,9 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
   const recover = open && primary === null && app.stage === "strategy_in_progress" && !snapshot.closed
     && (snapshot.profileState === "none" || snapshot.profileState === "building");
   const reserve = ((primary === "start" && !state.researched) || recover) && role !== "staff" ? await startReserve(client.id, r.id) : null;
-  const questions = clientQuestions(snapshot.missingFactKeys, claims.filter((c) => c.needs === "ask_client" && !c.removed).map((c) => c.text));
+  const questions = clientQuestions(snapshot.missingFactKeys, claims.filter((c) => !c.removed && (c.claimType !== "missing_evidence" || forClient(c))),
+    { openGapIds: openGaps, objectivesConfirmed: confirmedSteps.has("objectives"), budgetConfirmed: confirmedSteps.has("budget") });
+  const accepted = brief && status !== "stale" ? acceptedSinceBuilt(gaps.map((c) => ({ id: c.id, text: c.text })), confirmedSteps) : null; // FR-3 (L48)
   const signable = open && (status === "ready" || status === "approved");
   const rule = page.aiRule;
 
@@ -223,6 +226,8 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
           evidenceHref={`${base}/customers/${app.workspace_id}/evidence`} programHref={r.source_key === "staff" ? `${base}/programs/grant/${r.id}` : `${base}/${r.id}`} editable={open && status === "ready"} briefId={brief.id}
           options={page.options} />
       )}
+      {/* FR-3 (L48): spec §4.7 does not stale a brief when the client accepts a missing item, so the brief keeps its words and says so here */}
+      {accepted && <p role="note" className="max-w-[75ch] rounded-lg bg-info-soft px-4 py-3 text-sm text-info [overflow-wrap:anywhere]">{accepted}</p>}
 
       {brief && status !== "stale" && (
         <Section id="signoffs" title="Client confirmations and review">

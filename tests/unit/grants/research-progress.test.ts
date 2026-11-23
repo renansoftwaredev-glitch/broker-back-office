@@ -140,7 +140,7 @@ test("What the funder published lists the statements the support check did not c
   }));
   expect(markup).toContain("Submission rules");
   expect(markup).toContain("The narrative is at most 10 pages.");
-  expect(markup).toContain("Not confirmed by the support check");
+  expect(markup).toContain("Our check could not match this to the quote"); // FR-3 (L30)
   expect(markup).toContain("“The narrative is at most 10 pages.”");
   expect(markup).toContain("Page 2");
 });

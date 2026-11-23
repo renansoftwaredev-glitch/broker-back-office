@@ -64,7 +64,8 @@ export function AiRuleForm({ clientId, target, documents, replacing, name, saved
   const err = (field: string) => fieldErrors[field];
   if (funders && funders.length === 0) return <p className="text-sm text-muted-foreground">No funder is recorded yet.</p>;
   return (
-    <form ref={formRef} aria-label={name} onSubmit={(event) => void onSubmit(event)} onKeyDown={stopEnterSubmit} noValidate className="flex max-w-2xl flex-col gap-4">
+    // FR-3 (L38): "Recorded" goes once the form is used again, so it never stands beside a new, empty rule as if that one were saved
+    <form ref={formRef} aria-label={name} onSubmit={(event) => void onSubmit(event)} onKeyDown={stopEnterSubmit} onChange={() => setDone("")} noValidate className="flex max-w-2xl flex-col gap-4">
       {funders && replacing === undefined && (
         <SelectField label="Funder" id={id("funder")} value={funderId} onChange={(e) => { setFunderId(Number(e.target.value)); setDocumentId(0); setRule(""); }}>
           {funders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}

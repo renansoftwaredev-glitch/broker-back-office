@@ -2,7 +2,7 @@ import { matchScore, type Component, type MatchInput } from "./match";
 import { packageCount, type PackageInput } from "./package";
 import { researchConfidence, type ConfidenceInput, type ConfidenceLevel } from "./confidence";
 
-export { ENTITY_TO_CLASS, bandOf, matchScore, recipientClassOf, type Component, type MatchInput, type MatchResult } from "./match";
+export { ENTITY_TO_CLASS, bandOf, costShareRequired, matchScore, recipientClassOf, type Component, type MatchInput, type MatchResult } from "./match";
 export { packageCount, type PackageInput } from "./package";
 export { CONFIDENCE_REASONS, researchConfidence, type ConfidenceInput, type ConfidenceLevel, type ConfidenceReason } from "./confidence";
 
@@ -49,6 +49,9 @@ export function matchWords(a: Assessment): string {
 export const packageWords = (a: Assessment): string =>
   `${a.package_in_hand} of ${a.package_total} in hand` +
   (a.package_scope === "before_profile" ? ". Only customer facts and registrations count until the funder research is approved." : "");
+
+/** FR-3 (L12): what Application Readiness still lacks, apart from the guide's count of the strategy brief's missing items. */
+export const notInHandWords = (n: number): string => `${n} item${n === 1 ? "" : "s"} not in hand yet, listed in How this is calculated.`;
 
 /** Highest match first; a row with no number next; ineligible rows always last. */
 export function compareByMatch(a: Pick<Assessment, "match_points" | "match_hidden_reason">, b: Pick<Assessment, "match_points" | "match_hidden_reason">): number {

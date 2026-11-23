@@ -22,7 +22,7 @@ import { DOC_KIND_LABELS, type GrantDocKind } from "@/lib/grants/documents";
 import { NV_REASONS, type NvReason } from "@/lib/grants/eligibility";
 import { guideFor } from "@/lib/grants/guide/steps";
 import { httpsUrl, originWords, plainText } from "@/lib/grants/search";
-import { checkedWords, closedOn, ENDED_STAGES, grantStatus, neverRechecked, readiness, type StatusInput } from "@/lib/grants/status";
+import { checkedWords, closedOn, ENDED_STAGES, grantStatus, neverRechecked, readiness, type StatusInput, unsettledWords } from "@/lib/grants/status";
 import { dateWords } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -116,7 +116,9 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
   }));
   const history = [
     ...events.map((e) => ({ key: `e${e.id}`, at: e.at, text: `${e.from_stage ? `${humanize(e.from_stage)} to ` : ""}${humanize(e.to_stage)}${e.note ? `: ${e.note}` : ""}`, by: who(e.actor) })),
-    ...checks.map((c) => ({ key: `c${c.id}`, at: c.checked_at, text: `Checked: ${DECISION[c.decision] ?? c.decision} (${TRIGGER[c.trigger] ?? "re-check"})`, by: who(c.checked_by) })),
+    // FR-3 (L43): a check run by a person never says "The automatic re-check": with no one recorded, that person has left the team
+    ...checks.map((c) => ({ key: `c${c.id}`, at: c.checked_at, text: `Checked: ${DECISION[c.decision] ?? c.decision} (${TRIGGER[c.trigger] ?? "re-check"})`,
+      by: c.checked_by === null && c.trigger === "manual" ? "A former team member" : who(c.checked_by) })),
   ].sort((a, b) => b.at.localeCompare(a.at));
 
   return (
@@ -178,7 +180,8 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
       <Section id="results" title="Status, decision and preparation time">
         <ThreeResults
           status={status} lastVerifiedAt={r.last_verified_at} timeZone={client.timezone} closed={closed.closed} closedOn={closed.on}
-          decision={decision} reasons={reasons} checked={checkedWords(latest?.checked_at ?? null, now, client.timezone, neverRechecked(app.stage, closed.closed))} ready={readiness(input, app.prep_days, now)} prepDays={app.prep_days}
+          decision={decision} reasons={reasons} unsettled={decision === "needs_verification" && reasons.length === 0 ? unsettledWords(findings) : []} checked={checkedWords(latest?.checked_at ?? null, now, client.timezone, neverRechecked(app.stage, closed.closed))} ready={readiness(input, app.prep_days, now)} prepDays={app.prep_days}
+          reviewed={input.reviewed_deadline !== null}
         />
         {latest && previous && (
           <div className="flex flex-col gap-0.5 text-sm">

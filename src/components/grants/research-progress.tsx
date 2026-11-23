@@ -87,7 +87,7 @@ export function ResearchProgress({ state, approval, saved, sections, removed, do
       {sections && sections.read < sections.total && (
         <p className="text-sm">
           <span className="font-medium tabular-nums">{`${sections.read} of ${sections.total} sections read`}</span>
-          <span className="text-muted-foreground">. Nothing is called unpublished until every section is read.</span>
+          <span className="text-muted-foreground">. Missing items are listed only after every section is read.</span>
         </p>
       )}
       {removedLine && <p className="text-sm text-muted-foreground">{removedLine}</p>}
@@ -108,7 +108,8 @@ export function ResearchProgress({ state, approval, saved, sections, removed, do
               </p>
               {d.failed.map((heading, i) => (
                 <Warning key={i}>
-                  <span className="font-medium">{heading}:</span> Could not read this section. Try again, or add the items by hand.
+                  {/* FR-3 (L10): a heading stored before the title-only labels may end on a full stop; never ".:" */}
+                  <span className="font-medium">{heading.replace(/[\s.,:;]+$/, "")}:</span> Could not read this section. Try again, or add the items by hand.
                 </Warning>
               ))}
             </li>

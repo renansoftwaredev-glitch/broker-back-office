@@ -213,8 +213,9 @@ export function ManualGrantForm({ clientId }: { clientId: number }) {
 // page, then Approve (verified until its 30-day re-check) or Reject (its author is told). `again`: past its re-check, approving starts a
 // new 30 days. Task 28c fix round 1 (ruling T28c-a, 26b M-8): one of a list of equal decisions, so Approve is not the page's primary action.
 // Task 44 (carry 9): a refusal for want of staff's check links to the grant's verification screen (`checkHref`), where staff record it.
-export function GrantDecision({ clientId, grant, again = false, checkHref, onDone }: {
+export function GrantDecision({ clientId, grant, again = false, checkHref, approveOff = null, onDone }: {
   clientId: number; grant: { id: number; title: string }; again?: boolean; checkHref?: string; onDone: (notice: string) => void;
+  approveOff?: string | null; // FR-3 (L26): why Approve is off (approveOff), a refusal it could only meet
 }) {
   const uid = useId();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
@@ -233,13 +234,16 @@ export function GrantDecision({ clientId, grant, again = false, checkHref, onDon
       <FocusedError id={`${uid}error`} message={Object.keys(fieldErrors).length > 0 ? null : error} />
       {checkHref && error?.endsWith(CHECK_WHERE) && <AppLink href={checkHref} className="w-fit text-sm">Open its verification screen</AppLink>}
       <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" variant="outline" focusableWhenDisabled disabled={busy} onClick={() => void decide("approved")}>
+        {/* focusable when off, so a screen reader reaches it and hears why (aria-describedby); dimmed as a disabled one is */}
+        <Button type="button" size="sm" variant="outline" focusableWhenDisabled disabled={busy || approveOff !== null} aria-describedby={approveOff ? `${uid}off` : undefined}
+          className={approveOff ? "cursor-not-allowed opacity-50" : undefined} onClick={() => void decide("approved")}>
           {again ? "Approve again" : "Approve"}
         </Button>
         <Button type="button" size="sm" variant="outline" focusableWhenDisabled disabled={busy} onClick={() => void decide("rejected")}>
           Reject
         </Button>
       </div>
+      {approveOff && <p id={`${uid}off`} className="text-sm text-muted-foreground">{approveOff}</p>}
     </form>
   );
 }
@@ -250,7 +254,7 @@ export function GrantDecision({ clientId, grant, again = false, checkHref, onDon
 // check of the page can settle, so it says so in place of a decision that could only be refused.
 export function GrantQueue({ clientId, items, again = false, empty }: {
   clientId: number;
-  items: { id: number; title: string; funder: string | null; officialUrl: string | null; when: string; check?: ReactNode; checkHref?: string; waiting?: boolean }[];
+  items: { id: number; title: string; funder: string | null; officialUrl: string | null; when: string; check?: ReactNode; checkHref?: string; waiting?: boolean; approveOff?: string | null }[];
   again?: boolean;
   empty: string;
 }) {
@@ -281,7 +285,7 @@ export function GrantQueue({ clientId, items, again = false, empty }: {
                   {g.checkHref && <AppLink href={g.checkHref}>Open its verification screen</AppLink>}
                 </p>
               ) : (
-                <GrantDecision clientId={clientId} grant={g} again={again} checkHref={g.checkHref} onDone={setDone} />
+                <GrantDecision clientId={clientId} grant={g} again={again} checkHref={g.checkHref} approveOff={g.approveOff ?? null} onDone={setDone} />
               )}
             </li>
           ))}

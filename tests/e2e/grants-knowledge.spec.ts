@@ -215,6 +215,7 @@ test.describe.serial("grant knowledge", () => {
     await expect(mirrored.locator(`a[href="${MIRROR_URL}"]`)).toHaveCount(1); // the mirror only under "unofficial mirror"
     // link only: its title, link and our note, never fetched, so no freshness line and no Check again (ruling T8-a)
     await expect(mirrored).not.toContainText(/Not fetched yet|Retrieved/);
+    await expect(mirrored).toContainText("Not stored: its licence lets us link to it only."); // FR-3 (L22): its state, as every other row has one
     await expect(mirrored.getByRole("button", { name: /^Check again/ })).toHaveCount(0);
     await expect(page.getByRole("listitem", { name: FAILED }).getByRole("button", { name: `Check again: ${FAILED}` })).toBeVisible();
     // Task 9: a seeded CFR item waits for its licence review, its eCFR page the source and the Cornell copy only under "unofficial mirror"

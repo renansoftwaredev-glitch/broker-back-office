@@ -1,7 +1,7 @@
 // Phase 3 Task 37 fix round 1 (task-37-review.md I-2, I-3, M-6, M-7; rulings T37-b, T37-c): the Strategy page's state as one pure function, and
 // the one definition of an open missing item that the guide's count, the "Missing items" list and the "Still open" list all read.
 import { describe, expect, it } from "vitest";
-import { agencyFixOf, openGapIds, type StrategyInput, strategyState } from "@/lib/grants/strategy-state";
+import { acceptedSinceBuilt, agencyFixOf, openGapIds, type StrategyInput, strategyState } from "@/lib/grants/strategy-state";
 
 const TODAY = "2026-11-20";
 describe("openGapIds", () => {
@@ -162,5 +162,18 @@ describe("strategyState: what is still open, and the waived review", () => {
     expect(state({ professional: "waived" }).waived).toBe(true);
     expect(state({ professional: "waived", brief: brief({ professionalReview: "recorded" }) }).waived).toBe(false);
     expect(state({ professional: "reviewed" }).waived).toBe(false);
+  });
+});
+
+// FR-3 (L48): accepting a missing item is a sign-off, which spec §4.7 does not list among the changes that stale a brief, so the brief keeps
+// the words it was built with and one line under it says what changed since
+describe("acceptedSinceBuilt", () => {
+  const gaps = [{ id: 7, text: "Ask for a letter of support from a rural partner." }, { id: 8, text: "Confirm the number of employees." }];
+  it("names the one item accepted since the brief was built, or how many", () => {
+    expect(acceptedSinceBuilt(gaps, new Set(["objectives"]))).toBeNull();
+    expect(acceptedSinceBuilt(gaps, new Set(["evidence:7"])))
+      .toBe("Built before the client accepted going without this: Ask for a letter of support from a rural partner. The brief's words may still ask for it.");
+    expect(acceptedSinceBuilt(gaps, new Set(["evidence:7", "evidence:8"])))
+      .toBe("Built before the client accepted going without 2 missing items. The brief's words may still ask for them.");
   });
 });

@@ -156,10 +156,10 @@ test.describe.serial("grant applications", () => {
     const main = page.getByRole("main");
     await expect(main.getByRole("status").filter({ hasText: /eligible, \d+ to verify, \d+ ineligible/ })).toBeVisible();
 
-    const unreviewed = main.getByRole("region", { name: /^No known disqualifier; rules not reviewed yet \(\d+\)$/ });
+    const unreviewed = main.getByRole("region", { name: /^To verify: no known disqualifier; rules not reviewed yet \(\d+\)$/ }); // FR-3 (L17)
     const staffRow = unreviewed.getByRole("row").filter({ has: page.getByRole("link", { name: STAFF, exact: true }) });
     await expect(staffRow.locator("[data-slot=grant-status]")).toHaveText("Open");
-    const stale = main.getByRole("region", { name: /^Source out of date \(\d+\)$/ });
+    const stale = main.getByRole("region", { name: /^To verify: the grant's record needs a check \(\d+\)$/ });
     const fixtureRow = stale.getByRole("row").filter({ has: page.getByRole("link", { name: FIXTURE, exact: true }) });
     // F4: test data is test data in the groups too, never Open or verified
     await expect(fixtureRow.locator("[data-slot=grant-status]")).toHaveText(TEST_DATA);
@@ -210,7 +210,7 @@ test.describe.serial("grant applications", () => {
     await expect(results.getByRole("definition").nth(1)).toContainText(/Checked [A-Z][a-z]{2} \d{1,2}, \d{4}/); // F-A4: when it was checked
     await expect(results.getByRole("list", { name: "Why it needs verification" })).toHaveText("No known disqualifier; rules not reviewed yet");
     await expect(results.getByRole("definition").nth(2)).toContainText("On track");
-    await expect(results.getByRole("definition").nth(2)).toContainText(/\d+ days left; this application usually needs 21/);
+    await expect(results.getByRole("definition").nth(2)).toContainText(/\d+ days left to the close date on the grant's record; this application usually needs 21 days/); // FR-3 (L13)
     await expect(results).toContainText("A task to get the missing information is open on June Synthetic.");
     const findings = page.getByRole("table", { name: "Findings" });
     const review = findings.getByRole("row").filter({ hasText: "The full eligibility rules of this grant have not been reviewed yet" });
