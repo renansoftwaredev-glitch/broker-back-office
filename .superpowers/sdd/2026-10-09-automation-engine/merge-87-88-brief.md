@@ -1,9 +1,0 @@
-### Merge 87+88: signing hand-off, bulk send and written documents from lane 2 onto feat/automation-engine (Ruling EN221)
-
-Main checkout, branch feat/automation-engine. Source: feat/lane2d. Take ONLY these commits, in order (Task 87: 0c8412da, 68b0a17f, 43f5d482, 0e24dc2c, 8a1bf080, f2875773, 1a20101c, 71b77912; Task 88: 0cf9c6dc, 9512a49c, 6eaebdf4, 2efb622c, a0dc93cf, f79672e9, e76b4359, 8c792a39, 23132151). Lane 2 holds old-hash copies of 94a–94d below them (already on feat) and is building Task 94e on top — never take those. Approach as LEDGER\merge-94d-report.md; never `git add -A`.
-1. **Stamps:** feat's newest is 20261015033708_lead_source_presets (Task 45). Re-stamp Task 87's three with `git mv`, content unchanged, order kept: 20261015013544_signing_handoff → 20261015033710, 20261015013939_signing_bulk → 20261015033711, 20261015025327_signing_handoff_fixes → 20261015033712. Task 88's 034558, 042924, 044041 already sort after them and keep their stamps. Update references.
-2. **Newest bodies:** check no 87/88 migration re-creates a function feat changed after 11751e8a (Task 45 re-created webhook_endpoint_create and webhook_delivery; Merge 94d; Task 33 ai_*). If one does, rebuild in a NEW migration from feat's newest body plus the lane-2 change.
-3. **Conflicts:** keep both sides (schema/rls/access tests, engine tick claims, catalog, database.types.ts).
-4. **gen:types** after; commit only if it differs beyond line endings.
-5. **Gate:** db reset (lane-1 stack), seed:packs, demo:seed, test:db, unit, int, typecheck, lint, build, gen:types (no diff), e2e signing (all) + partners + connections + workflows + design + navigation (never unit and e2e together), then demo:reset.
-6. Write LEDGER\merge-87-88-report.md (commit map, stamp map, conflicts, exact counts). Do not push.
