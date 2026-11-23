@@ -53,8 +53,8 @@ export function SigningTable({ clientId, rows, timeZone, caption }: { clientId: 
   );
 }
 
-// What each event says, as the certificate words it (src/lib/signing/pdf.ts), for staff.
-const EVENT_WORDS: Record<string, string> = {
+// What each event says, as the certificate words it (src/lib/signing/pdf.ts), for staff (Task ES-2b: the Documents cards' last activity too).
+export const EVENT_WORDS: Record<string, string> = {
   sent: "Link made",
   link_sent: "Link made when their turn came",
   email_sent: "Email sent",
