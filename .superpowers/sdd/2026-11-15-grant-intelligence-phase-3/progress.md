@@ -1421,3 +1421,47 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
 - Gate 3D e2e: the lock is held by lane 1 ("release-10-17b 2026-11-23T04:00:15Z") at 04:10Z, so it was not taken.
 - Ruling G3D-h (as G3C-h): milestone 3E starts with Task 51 while Gate 3D's full e2e waits for the lock. When the lock frees, the controller takes it (noclobber) and pauses the implementer's app edits and e2e runs. It then runs the full e2e at --workers=1 on 4792/4788 and records the counts. Gate 3D closes only with them. Why: EN841, an idle build buys nothing. Cost if wrong: an e2e failure found later is traced by rerunning that file alone at the 3D head.
 - Task 51: BASE 5832d2b8 plus the ledger; brief task-51-brief.md; carries task-51-carries.md. The carries hold Phase 4's A5 to A8, built as additions with a note at docs/grants/phase-4-contract-additions.md (Phase 4 parses strictly, T2-b), and the carries from Tasks 36, 39, 42 and 47. Implementer dispatched (opus).
+- Task 51: 231adfc1 (DONE_WITH_CONCERNS). pgTAP handoff 33/33; unit 14/14; integration 11/11 after a clean reset and the three seeds; full npm test only P5 (admin-client-guard needed two allowlist rows and then passed alone); test:db 311 files, 15,828 tests, with one failure, funding_f1_hq #47 (below); typecheck and lint clean.
+- funding_f1_hq #47 fails alone at 04:55Z. The test reads "on A's calendar": Alpha's sent count is 4 against 3, and its median days 2 against 3. It is a date-boundary test in the funding module (no grant table), and the ledger has recorded it as intermittent since Task 8. It passed in both Gate 3D suite runs today. Ruling T51-a: environment (the time of day), not this branch. It is carried to the owner report for the funding lane. The next full test:db runs at another hour to confirm. Cost if wrong: a funding HQ regression hidden behind a clock.
+- Ruling T51-b (fix concern 2, a controller omission): the carries missed two binding carries addressed to Task 51, so they are built in fix round 1.
+  - T32: when two or more fresh disclosure rules apply, the packet carries every fresh rule's wording.
+  - T33: the packet check accounts for an approved-Proceed brief moved back to strategy work.
+- Ruling T51-c (concern 1): A5 is built as its shape. `value: { name } | null` stays null until extraction stores instruction names. A prompt change would move the paid eval baselines, so it is not made here. The contract note says so, and Phase 4 keeps its fallback. Carry to the final review and the owner report. Cost if wrong: Phase 4 writes instructions without a name.
+- Concerns 3 to 5 accepted.
+  - 3: the note lists every field Phase 4's strict parser refuses until S3.
+  - 4: `grant_page_read_open` also refuses a past application whose consent is not in force (42501, fail closed).
+  - 5: `private.grant_packet_may_cover` keeps the services helper closed to members.
+- Task 51 fix round 1: implementer resumed (T51-b).
+- Task 51 fix round 1: 49ccf425 (DONE). RED first (pgTAP 4/36, guide unit 1, integration 3/13); then pgTAP 36/36, unit 32/32, integration 13/13 (twice, the second on a clean stack); test:db 311 files, 15,831 tests, with funding_f1_hq #47 passing (this confirms T51-a, a time-of-day flake); npm test only P5; typecheck and lint clean. T32 changed `aiUse.disclosureLicence` to `aiUse.disclosures`, a list in id order of rule id, wording and licence, and disclosureText joins the wordings; the note gives the final shape. T33 lives in the shared packetBlock: the writing step shows brief_not_approved and the decide step still shows done (the reviewer judges this).
+- Task 51 review: dispatched (opus), package 2447e1686..49ccf425.
+- Task 51 review (opus): spec ❌; quality: changes requested; 0 Critical, 4 Important, 10 Minor (task-51-review.md). Isolation (a) and freshness (c) hold.
+  - I-1: the page read skips extraction's scan rule.
+  - I-2: knowledge text needs only quote permission, not model_processing (spec §7.2).
+  - I-3: the note misses reviewerGuidance criterion_item_id null, which Phase 4 rejects.
+  - I-4: a brief moved back still shows decide done; spec §15.4 says the guide moves back to the step to redo.
+- Ruling T51-d: fix all four Important and M-1 to M-9 in fix round 2.
+  - I-1: the page read follows extraction's scan rule (scan status and the agency's unscanned policy) in both readDocumentPages and grant_page_read_open, with a refusal code.
+  - I-2: a knowledge item without model_processing gives null text, with its link kept, everywhere in the packet and in getSection.
+  - I-3: the note lists criterion_item_id null as a needed schema change; null is a true value, a criterion with no knowledge item.
+  - I-4: the guide reopens the brief step ("Build the brief again"), not the decide step.
+  - M-1: drop the service_role grant.
+  - M-2: stored and disposed state goes through grant_packet_flags (stored_document_ids); no vault_documents embed.
+  - M-3: getSection applies retrievability and the client's date.
+  - M-4: maxQuoteWords reports the usable limit; the note says section text comes whole and maxQuoteWords bounds printing.
+  - M-5: the note tells Phase 4 to re-read aiUse and getSection before each section.
+  - M-6: the note gaps are added and the info-only rows are marked.
+  - M-7: a cut quote ends with "…" and no space.
+  - M-8: the stage check is an allow-list, strategy_approval through ready_to_submit.
+  - M-9: a missing rubric gives a typed block, or proof that it cannot happen.
+- Ruling T51-e (the deadline quote): a non-federal deadline sentence is a short quote kept on the program record (at most 30 words, spec §7.2 line 775). Its licence label is the program record's, not the source page's link_only. Cost if wrong: one sentence of a state page shown.
+- Ruling T51-f (M-10): DocumentRef, KnowledgeRef, SectionRef and AssessmentView carry no claim_type. They are references, not claims, and Phase 4's strict parser refuses an added field. Brief line 11 is read as "every claim view". Cost if wrong: an additive field at S3.
+- Task 51 fix round 2: implementer resumed.
+- Task 51 fix round 2: 8bf3bdf5 (DONE_WITH_CONCERNS). RED first (unit 10, pgTAP 4, integration 5). Unit 39/39; pgTAP 44/44; handoff integration 15/15 on a clean stack; extraction integration 16/16. test:db 311 files, 15,839 tests: the first run failed grants_documents_upload #74 on a helper-name clash; the helper was renamed before the commit, then a clean reset, and both runs after passed. npm test only P5. Typecheck and lint clean.
+- Concerns go to the re-reviewer:
+  - 1: the scan rule is one TypeScript `scanVerdict`, plus a SQL gate before the key, as grant_document_retry has.
+  - 2: citation quotes are not cut by model_processing. They come from approved research and are capped at save.
+  - 3: getSection takes applicationId as a third argument, which the note lists.
+- Task 51 re-review: dispatched (sonnet), package 49ccf4255..8bf3bdf5.
+- Task 51 re-review (sonnet): all addressed (I-1 to I-4, M-1 to M-9, T51-e). Risks clear: TypeScript scanVerdict and the SQL gate agree on all 24 combinations; no citation quote comes from the knowledge store; applicationId is required and opens no new read; the re-created functions are whole.
+- Minors (deferred, final review): a citation quote saved earlier is not re-checked when its licence later ends; getSection called from plain JS without applicationId fails with a database error (it still fails closed).
+- Task 51: complete (231adfc1, 49ccf425, 8bf3bdf5). The Phase 4 note is docs/grants/phase-4-contract-additions.md, relayed at their S3.
