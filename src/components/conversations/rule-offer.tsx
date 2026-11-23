@@ -37,7 +37,7 @@ export function RuleOffer({ clientId, draft, onClose }: { clientId: number; draf
         event.preventDefault();
         void save();
       }}
-      className="flex flex-col gap-2 rounded-md border bg-card p-3 shadow-xs"
+      className="mt-2 flex flex-col gap-2 rounded-md border bg-card p-3 shadow-xs"
     >
       <p id={`${id}-title`} className="text-sm font-semibold">Save this as a rule?</p>
       <p className="meta">You changed the suggested reply. Save the change as a rule, and the AI follows it in every reply from now on.</p>
