@@ -338,7 +338,8 @@ const ownRun = (expr: ts.Expression) => {
 };
 const callee = (call: ts.CallExpression) => chain(call.expression).at(-1);
 
-describe("the doors to the model", () => {
+// the first test parses every src file (about 2 s on a busy machine): room for a slower one
+describe("the doors to the model", { timeout: 30_000 }, () => {
   it("only the listed files create a model client or call the SDK's model APIs (messages.*, completions.*, the beta agent APIs, a destructured create)", () => {
     const made = /new Anthropic\w*\b|\{[^}]*\b(?:create|stream|parse|toolRunner)\b[^}]*\}\s*=\s*[\w.]*\b(?:messages|completions)\b/;
     const doors = SRC.filter((s) => made.test(s.text) || sdkCalls(s).length > 0).map((s) => s.file).sort();
