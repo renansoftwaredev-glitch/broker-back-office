@@ -7023,7 +7023,7 @@ isOneToOne: false
                            },
 "signing_email_states":
 { Args: { "p_client_id": number,"p_request_ids": (number)[] }; Returns: {
-              "emailed": boolean,"last_code": string,"last_decision": string,"last_kind": string,"request_id": number
+              "emailed": boolean,"held_positions": (number)[],"last_code": string,"last_decision": string,"last_kind": string,"request_id": number
             }[]
                            },
 "signing_event_note":
