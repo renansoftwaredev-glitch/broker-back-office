@@ -94,19 +94,11 @@ export function SigningFieldEditor({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   // ES-2b (item 2): saving as you go
   const revision = useRef(template?.revision ?? 1);
-  const [changes, setChanges] = useState(0);
   const [autoWords, setAutoWords] = useState("");
   const [conflict, setConflict] = useState(false);
+  const stopped = useRef(false); // the conflict, for the saves already waiting
   const chain = useRef<Promise<void>>(Promise.resolve()); // one save at a time, in the order asked
-  const touched = () => setChanges((n) => n + 1);
-  // a change to the fields, the signers or the document (not a render that changed nothing)
-  const shown = JSON.stringify([boxes, signers, documentId, way]);
-  const last = useRef(shown);
-  useEffect(() => {
-    if (shown === last.current) return;
-    last.current = shown;
-    touched();
-  }, [shown]);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const signerWords = (key: number) => {
     const at = signers.findIndex((s) => s.key === key) + 1;
@@ -249,7 +241,7 @@ export function SigningFieldEditor({
   // the order asked, each reading the form as it is when its turn comes
   const save = (form: HTMLFormElement, quiet: boolean) => (chain.current = chain.current.then(() => saveNow(form, quiet)));
   async function saveNow(form: HTMLFormElement, quiet: boolean) {
-    if (conflict) return;
+    if (stopped.current) return;
     const collected = collect(form);
     if (!collected.ok) {
       const why = collected.message ?? Object.values(collected.fields)[0] ?? "check the fields above";
@@ -267,6 +259,8 @@ export function SigningFieldEditor({
       const result = await saveSigningTemplate(collected.input);
       if (!result.ok) {
         if (result.fieldErrors?.revision) {
+          stopped.current = true;
+          clearTimeout(timer.current);
           setConflict(true);
           setAutoWords("");
           return stop(result.fieldErrors.revision);
@@ -289,13 +283,22 @@ export function SigningFieldEditor({
     }
   }
 
-  // saving as you go: a saved template, a moment after the last change, until a save made since elsewhere stops it
+  // a change: a saved template saves a moment after the last one (a timer, never a render: the writer's own editing is left alone)
+  const touched = () => {
+    if (!template || stopped.current) return;
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => formRef.current && void save(formRef.current, true), AUTOSAVE_MS);
+  };
+  useEffect(() => () => clearTimeout(timer.current), []);
+  // a change to the fields, the signers or the document (not a render that changed nothing)
+  const shown = JSON.stringify([boxes, signers, documentId, way]);
+  const last = useRef(shown);
   useEffect(() => {
-    if (!template || changes === 0 || conflict) return;
-    const timer = setTimeout(() => formRef.current && void save(formRef.current, true), AUTOSAVE_MS);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a change is what starts it; the save reads the form as it is then
-  }, [changes, conflict]);
+    if (shown === last.current) return;
+    last.current = shown;
+    touched();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a change to what is shown is what starts it
+  }, [shown]);
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
