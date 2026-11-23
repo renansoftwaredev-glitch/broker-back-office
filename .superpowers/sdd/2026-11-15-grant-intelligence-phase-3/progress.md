@@ -1465,3 +1465,27 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
 - Task 51 re-review (sonnet): all addressed (I-1 to I-4, M-1 to M-9, T51-e). Risks clear: TypeScript scanVerdict and the SQL gate agree on all 24 combinations; no citation quote comes from the knowledge store; applicationId is required and opens no new read; the re-created functions are whole.
 - Minors (deferred, final review): a citation quote saved earlier is not re-checked when its licence later ends; getSection called from plain JS without applicationId fails with a database error (it still fails closed).
 - Task 51: complete (231adfc1, 49ccf425, 8bf3bdf5). The Phase 4 note is docs/grants/phase-4-contract-additions.md, relayed at their S3.
+- Task 52: BASE d2e9d0e0; brief task-52-brief.md; carries task-52-carries.md (no paid call, CRLF-normalized hashes, async scoreSet, guardLiveRun importable by Phase 4, never .env.local, no overwrite). Implementer dispatched (sonnet: complete spec, mostly test and script files).
+- Phase 4 sync S3 (message from the Phase 4 session): they merged d2e9d0e0 (through Task 51) into claude/grant-writer-p4 as 05ab5c75, resolving 9 conflicts as unions, with database.types.ts taking this branch's side. They read docs/grants/phase-4-contract-additions.md as the S3 schema list. They add one Writing link after Strategy on the application page, on their branch only (spec §2, P4-2). No objection, so no reply (they asked for a reply only on objection).
+- Task 52: 45070c3a (DONE_WITH_CONCERNS). Unit 9/9; eval:grants 92 passed, 5 skipped; npm test 12,755 (only P5 fails); typecheck and lint clean. Phase 4 imports guardLiveRun from scripts/grants-eval-live-plan.ts. The worst-case `--plan` figures are L1 $30.25, L2 $9.32, L3 $3.01, L4 $2.28 and L5 $27.84.
+- Ruling T52-a (concerns): accepted.
+  - The script runs with a server-only preload (`tsx --require ./scripts/server-only-preload.cjs`).
+  - Only L1 has a runner. L2 to L5 get a runner in Task 54 when Renan approves that run, and each has its `--plan` figure now.
+  - Live answers go one file per call. Task 54 assembles the recorded-set files.
+  - The estimates use the hand-written fixtures as stand-in inputs.
+  - RED was shown by moving the scripts aside; this is a recorded deviation.
+  - Cost if wrong: a runner is built at the moment of the paid run.
+- Task 52 review: dispatched (sonnet), package d2e9d0e03..45070c3ab.
+- Task 52 review (sonnet): spec ✅; quality: changes requested. 0 Critical, 1 Important, 3 Minor (task-52-review.md).
+  - I-1: a paid answer is lost when its file already exists, because the write is refused after the call.
+  - Minor: NaN fails open in both guard layers; no test covers the mid-run spend stop; a malformed --budget gives an unclear message.
+  - Risks clear: the guard, side-effect-free import, the hash, the exclusive `wx` create, and no .env.local read.
+- Ruling T52-b: everything is fixed in fix round 1. The NaN fail-open is raised to Important: a money guard must fail closed on any non-finite or negative number (estimate or budget), giving "no_budget" or "over_budget", never "ok".
+  - I-1: refuse the run before any request when the live-<date> folder already holds a file for any planned call.
+  - Add a unit test for the mid-run stop.
+  - A malformed --budget prints a plain message.
+  - Cost if wrong: none; it only tightens the guard.
+- Task 52 fix round 1: implementer resumed.
+- Task 52 fix round 1: 24144bbd (DONE). Unit 13/13; eval:grants 92 passed, 5 skipped; npm test 12,759 (only P5 fails); typecheck and lint clean.
+- Controller re-review (the diff is 3 files and 52 lines, read whole). Guard: a non-finite or negative estimate gives over_budget, and a bad budget gives no_budget. --budget must match ^\d+$. The run refuses before any request when a planned file exists, keeping wx as the second line. A non-finite worst case or cost stops the run. All four findings are addressed.
+- Task 52: complete (45070c3a, 24144bbd).
