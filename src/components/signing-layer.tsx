@@ -12,10 +12,21 @@ import { finishLines, type FormState, hasSignature, type LayerField, leftToDo, l
 // fields keeps leading with Open the document); says how many things are left and takes the signer to the next with one press; places the
 // signer's one signature (their typed name or drawing) in each signature and initials box with a press of its own, never silently; lists
 // what will be signed in a Finish dialog before anything is sent; warns before leaving with entries not sent; and turns the button off while
-// it sends. Everything it adds is also in the form below in words; the server checks everything again.
+// it sends. Everything it adds is also in the form below in words; the server checks everything again. Fix round 1 (correctness 1, 2): a
+// press is asked only once the pages are drawn (while they load, or when they cannot be shown, the signature goes in each box when the
+// signer signs, as without JavaScript: signing never waits on them); the bar's Next does the press when the next thing is a box (one press
+// a box, said each time); and every Sign here box is at least 44 by 44 px to press, its words never cut off.
 
 const subscribeNothing = () => () => undefined;
 const place = (f: { x: number; y: number; w: number; h: number }) => ({ left: `${f.x * 100}%`, top: `${f.y * 100}%`, width: `${f.w * 100}%`, height: `${f.h * 100}%` });
+// a box to press: centred on its place, at least 44 by 44 px (WCAG 2.5.8), so a small initials box on a phone still takes a finger
+const target = (f: { x: number; y: number; w: number; h: number }) => ({
+  left: `${(f.x + f.w / 2) * 100}%`,
+  top: `${(f.y + f.h / 2) * 100}%`,
+  width: `max(${f.w * 100}%, 44px)`,
+  height: `max(${f.h * 100}%, 44px)`,
+  transform: "translate(-50%, -50%)",
+});
 const today = () => new Intl.DateTimeFormat("en-US", { dateStyle: "long" }).format(new Date());
 
 // the form's state as the layer reads it, from the form's own controls (so it is always what will be posted)
@@ -48,6 +59,7 @@ export function SigningLayer({ src, fields, filled }: { src: string | null; fiel
   const [said, setSaid] = useState("");
   const [sending, setSending] = useState(false);
   const [lines, setLines] = useState<string[]>([]);
+  const [drawn, setDrawn] = useState(false); // the pages are drawn: only then is a press asked on a box
   const confirmed = useRef(false);
   const own = fields.filter((f) => !f.prefill);
   const layerFields: LayerField[] = own;
@@ -114,7 +126,7 @@ export function SigningLayer({ src, fields, filled }: { src: string | null; fiel
       }
       event.preventDefault();
       const now = readForm(f, fields, placed);
-      const left = leftToDo(layerFields, now);
+      const left = leftToDo(layerFields, now, { press: drawn });
       if (left.length > 0) {
         setSaid(`${leftWords(left.length)}: ${left.map((t) => t.words).join("; ")}.`);
         go(left[0]!);
@@ -129,7 +141,7 @@ export function SigningLayer({ src, fields, filled }: { src: string | null; fiel
   });
 
   if (!ready) return <div ref={anchor} hidden />;
-  const left = state ? leftToDo(layerFields, state) : [];
+  const left = state ? leftToDo(layerFields, state, { press: drawn }) : [];
   const signature = state ? hasSignature(state) : false;
 
   // takes the signer to a thing left to do: its box on the page, or its control in the form
@@ -146,21 +158,32 @@ export function SigningLayer({ src, fields, filled }: { src: string | null; fiel
     target?.focus({ preventScroll: true });
   }
 
-  function press(f: SignerField) {
+  // a press on a box: places the signature there, or takes it out; how many things are left after it (null: nothing was placed)
+  function press(f: SignerField): number | null {
     if (placed.has(f.id)) {
       setPlaced((p) => new Set([...p].filter((id) => id !== f.id)));
       setSaid(`Took your signature out of ${fieldName(f)}.`);
-      return;
+      return null;
     }
     if (!signature) {
       setSaid(state?.method === "drawn" && state.name.trim() ? "Draw your signature first, then press Sign here." : "Type your name first: it is your signature. Then press Sign here.");
       go({ key: state?.method === "drawn" && state.name.trim() ? "drawing" : "name", words: "" });
-      return;
+      return null;
     }
-    const next = new Set([...placed, f.id]);
-    setPlaced(next);
-    const rest = state ? leftToDo(layerFields, { ...state, placed: next }).length : 0;
+    const after = new Set([...placed, f.id]);
+    setPlaced(after);
+    const rest = state ? leftToDo(layerFields, { ...state, placed: after }, { press: drawn }).length : 0;
     setSaid(`Signed here: ${fieldName(f)}. ${leftWords(rest)}.`);
+    return rest;
+  }
+
+  // the bar's Next: the next thing left; a box is pressed from here (on a phone its place may be small), one box a press, and shown; the
+  // focus stays on Next, or goes to the sign button when nothing is left
+  function next(todo: Todo) {
+    const box = todo.key.startsWith("place-") ? own.find((f) => f.id === todo.field) : undefined;
+    if (!box) return go(todo);
+    document.getElementById(`layer-${box.id}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+    if (press(box) === 0) form()?.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus();
   }
 
   // what a placed box shows: the typed name, its initials, or the drawing
@@ -176,7 +199,7 @@ export function SigningLayer({ src, fields, filled }: { src: string | null; fiel
           {sending ? "Signing… keep this page open." : leftWords(left.length)}
         </p>
         {!sending && left.length > 0 && (
-          <button type="button" className={buttonVariants({ variant: "outline", size: "sm" }) + " min-h-11 sm:min-h-8"} onClick={() => go(left[0]!)}>
+          <button type="button" className={buttonVariants({ variant: "outline", size: "sm" }) + " min-h-11 sm:min-h-8"} onClick={() => next(left[0]!)}>
             {`Next: ${left[0]!.words}`}
           </button>
         )}
@@ -189,9 +212,15 @@ export function SigningLayer({ src, fields, filled }: { src: string | null; fiel
           <h2 id="layer-pages" className="text-sm font-medium">
             Your fields on the pages
           </h2>
-          <p className="meta">Press Sign here on each signature box to place your signature there. The boxes to fill in take you to them below.</p>
+          <p className="meta">
+            {drawn
+              ? "Press Sign here on each signature box to place your signature there. The boxes to fill in take you to them below."
+              : "When you sign, your signature goes in each signature box. You can sign without the pages."}
+          </p>
           <PdfPages
             src={src}
+            onPages={() => setDrawn(true)}
+            onRefused={() => setDrawn(false)}
             overlay={(page) => (
               <>
                 {filled
@@ -241,10 +270,10 @@ export function SigningLayer({ src, fields, filled }: { src: string | null; fiel
                         aria-label={words}
                         aria-pressed={done}
                         onClick={() => press(f)}
-                        className={`absolute flex items-center justify-center overflow-hidden border-2 text-left text-[10px] leading-tight text-black focus-visible:outline-3 focus-visible:outline-offset-2 ${
+                        className={`absolute flex items-center justify-center overflow-hidden border-2 text-center text-[10px] leading-tight text-black focus-visible:outline-3 focus-visible:outline-offset-2 ${
                           done ? "border-green-700 bg-green-50" : "border-primary bg-primary/10 hover:bg-primary/20"
                         }`}
-                        style={place(f)}
+                        style={target(f)}
                       >
                         {done && shown(f) === null && drawing ? (
                           // eslint-disable-next-line @next/next/no-img-element -- the drawing is this page's own data URL, never a file to optimise
@@ -252,7 +281,7 @@ export function SigningLayer({ src, fields, filled }: { src: string | null; fiel
                         ) : done ? (
                           <span className="truncate font-serif text-xs italic">{shown(f)}</span>
                         ) : (
-                          <span aria-hidden="true" className="truncate bg-primary px-1 text-primary-foreground">
+                          <span aria-hidden="true" className="bg-primary px-1 text-primary-foreground">
                             Sign here
                           </span>
                         )}

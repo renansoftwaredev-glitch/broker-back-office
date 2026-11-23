@@ -19,14 +19,16 @@ export const hasSignature = (s: Pick<FormState, "name" | "method" | "drawn">): b
 
 /**
  * What is left before the signer can sign, in order: their fields in page order (a required one still empty; a signature or initials box
- * not yet pressed, preceded by their name when they have none yet to place), then the consent, the name and the drawing.
+ * not yet pressed, preceded by their name when they have none yet to place), then the consent, the name and the drawing. Fix round 1
+ * (correctness 1): `press` false while the pages are not drawn (slow, or they could not be shown): no box asks a press, since the signature
+ * goes in each box when they sign (the server fills every box), so signing never waits on the pages.
  */
-export function leftToDo(fields: readonly LayerField[], s: FormState): Todo[] {
+export function leftToDo(fields: readonly LayerField[], s: FormState, { press = true }: { press?: boolean } = {}): Todo[] {
   const out: Todo[] = [];
   const signature = hasSignature(s);
   for (const f of own(fields)) {
     if (FILLED_KINDS.includes(f.kind) && f.required && empty(s.values[f.id])) out.push({ key: `field-${f.id}`, words: `Fill in ${fieldName(f)}`, field: f.id });
-    if (PRESSED_KINDS.includes(f.kind) && !s.placed.has(f.id)) {
+    if (press && PRESSED_KINDS.includes(f.kind) && !s.placed.has(f.id)) {
       if (!signature && !out.some((t) => t.key === "name")) out.push({ key: "name", words: s.method === "drawn" && s.name.trim() ? "Draw your signature" : "Type your name" });
       out.push({ key: `place-${f.id}`, words: `Sign here: ${fieldName(f)}`, field: f.id });
     }

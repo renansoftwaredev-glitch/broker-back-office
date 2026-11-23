@@ -6,7 +6,7 @@ import { DocumentFrame, SignaturePad, ViewNotice } from "@/components/signature-
 import { FitCheck } from "@/components/signing-fit";
 import { type FilledField, FilledFields, InitialsPreview, type SignerField, SignerFields } from "@/components/signing-fields-form";
 import { SigningLayer } from "@/components/signing-layer";
-import { fieldName, fieldsForSigner, valueWords } from "@/lib/signing/fields";
+import { fieldName, fieldsForSigner, shownToOthers, valueWords } from "@/lib/signing/fields";
 import { buttonVariants } from "@/components/ui/button";
 import { formatDateTime } from "@/lib/format";
 import { CONSENT_LINE, disclosureText } from "@/lib/signing/disclosure";
@@ -140,7 +140,7 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
   // Task 85b: this signer's own fields, in reading order; fix round 1 (I1): every field already filled, by whom, with its value
   const [{ data: fieldRows, error: fieldsError }, { data: signerRows, error: signersError }, handOff] = await Promise.all([
     db.select("signing_fields", "id, kind, page, x, y, w, h, required, label, prefill, options, value, signer_position").eq("request_id", link.requestId),
-    db.select("signing_signers", "position, role").eq("request_id", link.requestId),
+    db.select("signing_signers", "position, role, status").eq("request_id", link.requestId),
     handOffAllowed(db, link), // Task 87
   ]);
   if (fieldsError || signersError) throw new Error("Could not read the fields");
@@ -148,11 +148,14 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
     (f) => ({ ...f, x: Number(f.x), y: Number(f.y), w: Number(f.w), h: Number(f.h) }),
   );
   const fields = fieldsForSigner(all, link.position);
-  const roles = new Map(((signerRows ?? []) as { position: number; role: string | null }[]).map((s) => [s.position, s.role ?? "Signer"]));
+  const others = (signerRows ?? []) as { position: number; role: string | null; status: string }[];
+  const roles = new Map(others.map((s) => [s.position, s.role ?? "Signer"]));
+  // ES-2b fix round 1 (M2): values from the record, and the entries of signers who signed (a group mate's only once they signed)
+  const signed = new Set(others.filter((s) => s.status === "signed").map((s) => s.position));
   const filled: FilledField[] = [...new Set(all.map((f) => f.signer_position))]
     .sort((a, b) => a - b)
     .flatMap((position) => fieldsForSigner(all, position))
-    .filter((f) => f.value !== null && (f.prefill !== null || f.signer_position !== link.position))
+    .filter((f) => shownToOthers(f, link.position, signed))
     .sort((a, b) => Number(a.prefill === null) - Number(b.prefill === null))
     .map((f) => {
       const value = valueWords(f.kind, f.value!);
