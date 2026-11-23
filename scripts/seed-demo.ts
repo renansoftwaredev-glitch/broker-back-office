@@ -18,7 +18,7 @@
 // is saved through the save definer as the demo owner, and its report shows page 2 with Show hours and money back on (docs/demo.md "Audit").
 // The funding client also gets the 10/10 walk-through's set (seedWalkThrough, Task C581: funding F-2 spec §16).
 import { execFileSync } from "node:child_process";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomInt, randomUUID, scryptSync } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
@@ -41,6 +41,7 @@ import { type RawHqRow, toHqRows } from "@/lib/hq/summary";
 import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS } from "@/lib/funding/thresholds";
 import { formatPhone } from "@/lib/contacts/phone";
 import { answersJson, applicationAnswers, applicationPdf, type ApplicationRows, applicationText } from "@/lib/funding/application-pdf";
+import { footedPlain } from "@/lib/funding/footer";
 import { FUNDING_KINDS, homeSchema, INTAKE_FORM_VERSION, intakeFormText, step2Schema, step3Schema } from "@/lib/funding/intake";
 import { type FigureKey, proposeFigures, type SavedPeriod } from "@/lib/funding/statements";
 import { portalDisclosureText } from "@/lib/signing/disclosure";
@@ -752,6 +753,36 @@ async function readStatements(db: Db, owner: DemoUser, kek: Uint8Array, clientId
   }
 }
 
+// ES-2a fix round 4 (EN1001): the portal signs only for a browser that passed the code emailed to the link's contact (fix round 1, item 1),
+// so the applicant passes it as /d/<token>/code does: link_code_message_begin and link_code_message_finish as sendLinkCode calls them, with
+// the seed in the email provider's place (the demo client is no typed demo one, so the code is emailed, not shown; the seed reads it from
+// its own mock, as the integration tests read theirs, and calls no provider), then link_identity_try as tryLinkCode calls it. The stored
+// email is sendLinkCode's, with the funding footer. Returns the pass's session hash, which the sign definers check (p_session_hash).
+async function passPortalCode(db: Db, clientId: number, on: { p_client_id: number; p_token_hash: string }) {
+  const client = must(await db.from("clients").select("name, pack_key").eq("id", clientId).single(), "read the client");
+  const code = String(randomInt(0, 1_000_000)).padStart(6, "0"); // as emailCode
+  const salt = randomBytes(16);
+  const hash = bytea(scryptSync(code, salt, 32)); // as codeHash; the typed code hashes the same with the salt link_identity_state gives
+  const text = [
+    "Hello there,", "", `Your code to sign your documents with ${client.name} is [code]`, "", "Type it on your secure page, above the Sign button. It works for 10 minutes, once.",
+    "", "If you did not ask for a code, you can ignore this email. Nobody can sign or open the document without it.", "", client.name,
+  ].join("\n");
+  const { body } = await footedPlain(scopedDb(db, clientId), client, text);
+  const begun = must(
+    await db.rpc("link_code_message_begin", { ...on, p_code_salt: bytea(salt), p_code_hash: hash, p_subject: `Your code to sign with ${client.name}`, p_body: body }),
+    "ask for the portal's code",
+  ) as { go: boolean; message_id?: number; reason?: string };
+  if (!begun.go || !begun.message_id) throw new Error(`The portal's code was not sent: ${begun.reason ?? "no reason"}`);
+  done(
+    await db.rpc("link_code_message_finish", { p_client_id: clientId, p_message_id: begun.message_id, p_provider_id: `demo-${begun.message_id}`, p_error_code: null as unknown as string }),
+    "record the code email",
+  );
+  const session = newLinkToken();
+  const tried = must(await db.rpc("link_identity_try", { ...on, p_hash: hash, p_session_hash: session.hash, p_ip: null as unknown as string, p_user_agent: CLIENT_AGENT }), "type the portal's code");
+  if (tried !== "passed") throw new Error(`The portal's code did not pass: ${tried}`);
+  return session.hash;
+}
+
 // Someone applying on the client's online application (/apply/<slug>): step 1 through the page's own definer (as the send route calls it,
 // with the service role), then steps 2 and 3 as the portal's answers route posts them, checked by the same schemas. With `sign`, the
 // portal's sign steps: the two permissions ticked (link_authorize), the application composed from the deal's answers (application-pdf.ts),
@@ -819,9 +850,10 @@ async function apply(db: Db, owner: DemoUser, kek: Uint8Array, plan: DemoClient,
     "start the application's file",
   );
   await upload(db, begun!.storage_path, await seal(dataKey, bytes, documentContext(begun!.id, "contract")));
+  const passed = { ...on, p_session_hash: await passPortalCode(db, clientId, on) }; // the code step, before Sign
   const signed = must(
     await db.rpc("link_application_sign", {
-      ...on,
+      ...passed,
       p_document_id: begun!.id,
       p_sha256: `\\x${createHash("sha256").update(bytes).digest("hex")}`,
       p_page_count: pages,
@@ -837,7 +869,7 @@ async function apply(db: Db, owner: DemoUser, kek: Uint8Array, plan: DemoClient,
     boxes.flatMap((b) => (b.authorization_texts ? [{ ...b.authorization_texts, scope: describeScope(b.scope, b.authorization_kind) }] : [])),
     disclosure,
   );
-  done(await db.rpc("link_application_text", { ...on, p_request_id: signed.request_id, p_lines: lines }), "keep the signed application's text");
+  done(await db.rpc("link_application_text", { ...passed, p_request_id: signed.request_id, p_lines: lines }), "keep the signed application's text");
   const at = new Date().toISOString();
   const copy = await storeDocument(db, owner, kek, { clientId, contactId: person.id, opportunityId: dealId, cls: "contract" });
   must(
