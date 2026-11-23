@@ -107,18 +107,24 @@ test.describe.serial("state rules, registrations and incidents", () => {
     await add.getByLabel("Kind").selectOption({ label: "Commercial financing broker" });
     await add.getByLabel("Registration number").fill("MO-12345");
     await add.getByLabel("Status").selectOption({ label: "Active" });
-    await add.getByLabel("Renews on").fill("2027-01-31");
+    // C591 fix round 1 (correctness M5): the renewal and the bond's end count from today, so the dates never pass
+    const ahead = (days: number) => new Date(Date.now() + days * 86_400_000);
+    const iso = (d: Date) => d.toISOString().slice(0, 10);
+    const words = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+    const renews = ahead(70);
+    const bond = ahead(220);
+    await add.getByLabel("Renews on").fill(iso(renews));
     await add.getByLabel("Bond amount").fill("10000");
-    await add.getByLabel("Bond expires on").fill("2027-06-30");
+    await add.getByLabel("Bond expires on").fill(iso(bond));
     await add.getByRole("button", { name: "Add registration" }).click();
     await expect(add.getByRole("status")).toHaveText("Added the Missouri registration.");
 
     const missouri = page.getByRole("region", { name: "Missouri: Commercial financing broker" });
     await expect(missouri).toContainText("MO-12345");
     await expect(missouri).toContainText("Active");
-    await expect(missouri).toContainText("Jan 31, 2027");
+    await expect(missouri).toContainText(words(renews));
     await expect(missouri).toContainText("$10,000.00");
-    await expect(missouri).toContainText("Jun 30, 2027");
+    await expect(missouri).toContainText(words(bond));
     await axe(page);
 
     // a second registration of the same kind in the same state is refused in words

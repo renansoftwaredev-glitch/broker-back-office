@@ -1,9 +1,13 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 import { fromBase64, unseal, unwrapKey } from "../../src/lib/vault/crypto";
 import { documentContext } from "../../src/lib/vault/files";
 import { ageMfa, axe, type Credentials, hydrated, localQuery, loginWithMfa, PDF } from "./helpers";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, grantAccess, seedDeal, signedUp, vaultObject } from "./users";
+
+// a statement that returns no rows (a DO block), run as the local superuser
+const superuser = (sql: string) => execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", sql], { stdio: "pipe" });
 
 // The vault in the app (Funding Task 8). This spec's own owner and staff member (each with a TOTP factor of their own) join the suite's
 // single agency; the staff member is assigned to this spec's funding client, with no vault grant. Files are sealed in the browser and
@@ -198,9 +202,14 @@ test.describe.serial("the vault", () => {
     }
   });
 
-  // C603 (EN1000 B14): a stored account number changes only after someone records a call-back to the contact's number on file
+  // C603 (EN1000 B14): a stored account number changes only after someone records a call-back to the contact's number on file. Fix round 1
+  // (security M1, correctness I1 and M4): the number must be one known for 30 days and from before the account number was saved (its
+  // change time is set back here, as superuser, so the test needs no wait), the panel names it, and the person types the confirmed account's
+  // last four, which the saved number must end in.
   test("an owner replaces a stored account number only after recording a call-back to the number on file", async ({ page }) => {
-    localQuery(`update public.contacts set phone = '+13125550147' where client_id = ${clientId} and first_name = 'Robin' and last_name = 'Vault' returning id`);
+    const robin = `client_id = ${clientId} and first_name = 'Robin' and last_name = 'Vault'`;
+    localQuery(`update public.contacts set phone = '+13125550147' where ${robin} returning id`);
+    superuser(`do $$ begin alter table public.contacts disable trigger contacts_phone_changed_at; update public.contacts set phone_changed_at = now() - interval '90 days' where ${robin}; alter table public.contacts enable trigger contacts_phone_changed_at; end $$`);
     await loginWithMfa(page, owner);
     await openDeal(page);
     await page.getByRole("link", { name: "Robin Vault" }).click();
@@ -220,11 +229,17 @@ test.describe.serial("the vault", () => {
     await expect(account).toContainText("•••• 5678");
 
     await documents.getByText("Record a call-back", { exact: true }).click();
+    await expect(documents.getByText(/^Number on file ends 0147, last changed [A-Z][a-z]{2} \d{1,2}, \d{4}\.$/)).toBeVisible();
+    await documents.getByLabel("Last 4 digits of the new account number").fill("4321");
     await documents.getByRole("button", { name: "Record the call-back" }).click();
     await expect(documents.getByRole("status").filter({ hasText: "Call-back recorded" })).toHaveText(
-      "Call-back recorded to the number on file ending 0147. Save the new account number within 24 hours.",
+      "Call-back recorded to the number on file ending 0147. Save the new account number ending 4321 within 24 hours.",
     );
     await axe(page);
+    await documents.getByLabel("Number", { exact: true }).fill("11119999");
+    await documents.getByRole("button", { name: "Save number" }).click();
+    await expect(documents.getByText(/^The new account number does not end in the 4 digits recorded with the call-back\./)).toBeVisible();
+    await documents.getByLabel("Number", { exact: true }).fill("87654321");
     await documents.getByRole("button", { name: "Save number" }).click();
     await expect(account).toContainText("•••• 4321");
   });

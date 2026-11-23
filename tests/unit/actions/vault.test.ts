@@ -192,15 +192,37 @@ test("C603: replacing a stored account number before its call-back gets plain wo
     error: "A stored account number changes only after a call-back. Call the contact on the number on file, confirm the new account with them, press Record the call-back, then save the new number.",
   });
   fake.ok("rpc.vault_callback_record", { phone_last4: "0101", called_at: "2026-11-23T15:00:00Z" });
-  expect(await recordCallBack({ client_id: 7, contact_id: 3 })).toEqual({ ok: true, data: { phoneLast4: "0101" } });
-  expect(payload("rpc.vault_callback_record")).toEqual({ p_client_id: 7, p_contact_id: 3 });
+  expect(await recordCallBack({ client_id: 7, contact_id: 3, last4: " 5678 " })).toEqual({ ok: true, data: { phoneLast4: "0101" } });
+  expect(payload("rpc.vault_callback_record")).toEqual({ p_client_id: 7, p_contact_id: 3, p_last4: "5678" });
   fake.fail("rpc.vault_callback_record", failure("VT002"));
-  expect(await recordCallBack({ client_id: 7, contact_id: 3 })).toEqual({
+  expect(await recordCallBack({ client_id: 7, contact_id: 3, last4: "5678" })).toEqual({
     ok: false,
     error: "This contact has no phone number on file, so no call-back can be recorded. Keep the stored account number until a change is confirmed by phone.",
   });
   fake.fail("rpc.vault_callback_record", failure("CR007"));
-  expect(await recordCallBack({ client_id: 7, contact_id: 3 })).toEqual({ ok: false, error: "Only owners, admins and staff with vault access can replace a stored value." });
+  expect(await recordCallBack({ client_id: 7, contact_id: 3, last4: "5678" })).toEqual({ ok: false, error: "Only owners, admins and staff with vault access can replace a stored value." });
+});
+
+// C603 fix round 1 (security M1, correctness I1): the number called is one known before the change, and the person types the confirmed
+// account's last four, which the saved number must end in
+test("C603 fix 1: a recently changed number, a wrong last four and a missing last four each get their own words", async () => {
+  fake.fail("rpc.vault_callback_record", failure("VT003"));
+  expect(await recordCallBack({ client_id: 7, contact_id: 3, last4: "5678" })).toEqual({
+    ok: false,
+    error: "The phone number on file changed recently (in the last 30 days, or since the account number was saved), so it is not a known number. Call a number you knew before the change, or wait until the number on file is 30 days old.",
+  });
+  fake.reset();
+  expect(await recordCallBack({ client_id: 7, contact_id: 3, last4: "56a8" })).toEqual({
+    ok: false,
+    error: "Check the highlighted fields.",
+    fieldErrors: { last4: "Enter the last 4 digits of the new account number" },
+  });
+  expect(fake.calls).toEqual([]);
+  fake.fail("rpc.vault_value_set", failure("VT004"));
+  expect(await saveVaultValue({ client_id: 7, contact_id: 3, kind: "account_number", value: "87654321" })).toEqual({
+    ok: false,
+    error: "The new account number does not end in the 4 digits recorded with the call-back. Check the number with the contact, or record a new call-back.",
+  });
 });
 
 // ---------------------------------------------------------------- opening

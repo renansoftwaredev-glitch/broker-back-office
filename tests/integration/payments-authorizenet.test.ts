@@ -14,7 +14,7 @@ vi.mock("@/lib/connectors/email", async (original) => ({ ...(await original<obje
 import { GET as payGet, POST as payPost } from "@/app/(public)/pay/[token]/route";
 import { POST as hook } from "@/app/api/hooks/authorizenet/[hookKey]/route";
 import { connectAuthorizeNet, disconnectProvider } from "@/lib/actions/connections";
-import { invoiceFee, renewLink, sendInvoice } from "@/lib/actions/payments";
+import { invoiceFee, renewLink, saveInvoiceDraft, sendInvoice } from "@/lib/actions/payments";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { authorizeNetCard, ANET_EVENTS } from "@/lib/connectors/authorizenet/spec";
 import { loadAllPacks } from "@/lib/packs/load";
@@ -422,6 +422,42 @@ test("C597: Make a new link re-keys the /pay/ link, the old one and one made bef
     expect(old.status).toBe(404);
     expect(old.html).toContain("This payment link is no longer active.");
     expect((await pageOf(after.slice(`${APP}/pay/`.length))).html).toContain("Amount due: <strong>$30.00</strong>");
+  }
+});
+
+// C597 fix round 1 (correctness M1): an invoice paid in parts has a /pay/ link per part; Make a new link re-keys each sent part's link too
+test("C597 fix 1: Make a new link re-keys every part of an invoice paid in two parts", async () => {
+  const s = await shop("Anet renew parts");
+  const ana = await contact(s.c, `ana.${randomUUID().slice(0, 6)}@example.test`);
+  session.client = owner.client;
+  const saved = await saveInvoiceDraft({
+    client_id: s.c,
+    contact_id: ana,
+    lines: [{ description: "Furnace replacement", quantity: "1", price: "2,000", taxable: false }],
+    discount_kind: "none",
+    discount_value: "",
+    coupon_code: "",
+    tax_labels: [],
+    tax_inclusive: false,
+    due_on: "",
+    title: "Invoice",
+    plan: { kind: "split", deposit: "", count: "2", first_due: today(), every_days: "30" },
+  });
+  if (!saved.ok) throw new Error(saved.error);
+  const email = fakeEmail();
+  fakes.email = email.sender;
+  expect(await sendInvoice({ invoice_id: saved.data.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: true });
+  const partsOf = async () =>
+    ok(await admin.from("invoices").select("id, hosted_url").eq("installment_of", saved.data.id).order("installment_seq"), "read the parts").map((p) => p.hosted_url!);
+  const before = await partsOf();
+  expect(before).toHaveLength(2);
+  for (const url of before) expect((await pageOf(url.slice(`${APP}/pay/`.length))).status, url).toBe(200);
+  expect(await renewLink({ invoice_id: saved.data.id })).toMatchObject({ ok: true });
+  const after = await partsOf();
+  for (const [i, url] of after.entries()) {
+    expect(url, `part ${i + 1}`).not.toBe(before[i]);
+    expect((await pageOf(before[i]!.slice(`${APP}/pay/`.length))).html, `part ${i + 1}'s old link`).toContain("This payment link is no longer active.");
+    expect((await pageOf(url.slice(`${APP}/pay/`.length))).html, `part ${i + 1}'s new link`).toContain("Amount due: <strong>$1,000.00</strong>");
   }
 });
 
