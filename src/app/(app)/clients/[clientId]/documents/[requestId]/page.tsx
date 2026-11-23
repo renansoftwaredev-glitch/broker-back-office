@@ -11,6 +11,7 @@ import { getClientTeam } from "@/lib/data/team";
 import { formatDateTime } from "@/lib/format";
 import { fieldName, fieldsForSigner } from "@/lib/signing/fields";
 import { remindersWords, SIGNER_WORDS, signingState } from "@/lib/signing/state";
+import { orderWords } from "@/lib/signing/signers";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { DAY_MS, localDate } from "@/lib/time";
 
@@ -39,15 +40,19 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
     supabase
       .from("signing_requests")
       .select(
-        "id, title, status, purpose, page_count, original_sha256, signed_sha256, sent_at, signed_at, remind_every_days, voided_reason, sent_by, contact_id, opportunity_id, contacts(first_name, last_name, email, phone), opportunities(name), signing_signers(id, position, role, name, email, status, expires_at, signed_name, method, signed_at, user_id, declined_reason), signing_templates(name), signing_fields(id, signer_position, kind, page, x, y, label, value, filled_at), signing_copies(id, position, email, name, sent_at)",
+        "id, title, status, purpose, page_count, original_sha256, signed_sha256, sent_at, signed_at, remind_every_days, voided_reason, sent_by, contact_id, opportunity_id, contacts(first_name, last_name, email, phone), opportunities(name), signing_signers(id, position, signing_group, role, name, email, status, expires_at, signed_name, method, signed_at, user_id, declined_reason), signing_templates(name), signing_fields(id, signer_position, kind, page, x, y, label, value, filled_at), signing_copies(id, position, email, name, sent_at)",
       )
       .match({ client_id: clientId, id })
       .maybeSingle(),
   ]);
   const request = row(requestResult, "load the document") ?? notFound();
   const signers = [...request.signing_signers].sort((a, b) => a.position - b.position);
-  // the signer whose turn it is (or whose link expired)
-  const current = signers.find((s) => [...OPEN, "expired"].includes(s.status));
+  // the signer whose turn it is (or whose link expired); Task ES-2b: every signer of the group signing at the same time
+  const turn = Math.min(...signers.filter((s) => s.status !== "signed").map((s) => s.signing_group));
+  const currents = signers.filter((s) => s.signing_group === turn && [...OPEN, "expired"].includes(s.status));
+  const current = currents[0];
+  const isCurrent = (s: { id: number; status: string }) => currents.some((c) => c.id === s.id) && OPEN.includes(s.status);
+  const order = orderWords(signers.map((s) => s.signing_group));
   // the latest events of every signer, newest last; the status and the reminders that went are read in SQL, whatever the number of events
   const [latest, states, reminded, team] = await Promise.all([
     signers.length > 0
@@ -120,7 +125,11 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
             />
             {open && current && (
               <div className="flex flex-col gap-1">
-                <p className="meta">Send again emails a new link to the signer whose turn it is. The earlier link stops working.</p>
+                <p className="meta">
+                  {currents.length > 1
+                    ? "Send again emails a new link to each signer whose turn it is. Their earlier links stop working."
+                    : "Send again emails a new link to the signer whose turn it is. The earlier link stops working."}
+                </p>
                 <SendAgainButton clientId={clientId} requestId={request.id} title={request.title} />
               </div>
             )}
@@ -137,6 +146,7 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
           </Section>
 
           <Section id="signers" title="Signers">
+            {order && <p className="text-sm">{order}</p>}
             <ol className="flex flex-col gap-3">
               {signers.map((s) => (
                 <li key={s.id} className="min-w-0 rounded-md border p-3 [overflow-wrap:anywhere]">
@@ -157,7 +167,7 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
                       ))}
                     </ul>
                   )}
-                  {(s.id === current?.id && OPEN.includes(s.status) && !s.user_id) || (canReplace && [...OPEN, "waiting"].includes(s.status)) ? (
+                  {(isCurrent(s) && !s.user_id) || (canReplace && [...OPEN, "waiting"].includes(s.status)) ? (
                     <div className="mt-2 flex flex-wrap items-start gap-2">
                       {canReplace && [...OPEN, "waiting"].includes(s.status) && (
                         <ReplaceSignerButton
@@ -167,10 +177,10 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
                           role={s.role ?? "Signer"}
                           name={s.name ?? s.email ?? `signer ${s.position}`}
                           email={s.email ?? ""}
-                          current={s.id === current?.id && OPEN.includes(s.status)}
+                          current={isCurrent(s)}
                         />
                       )}
-                      {s.id === current?.id && OPEN.includes(s.status) && !s.user_id && (
+                      {isCurrent(s) && !s.user_id && (
                         <InPersonButton clientId={clientId} signerId={s.id} name={s.name ?? s.email ?? `signer ${s.position}`} />
                       )}
                     </div>
