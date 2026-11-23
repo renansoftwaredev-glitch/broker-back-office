@@ -100,9 +100,11 @@ test.describe.serial("Settings, AI", () => {
     await page.goto(`/clients/${clientId}/settings/ai`);
     await hydrated(page);
     const jobs = page.getByRole("region", { name: "AI jobs" });
-    // the jobs every client has (an hvac client: no statement reading, audit, outreach or demo line); Auto-pilot is its own switch, off until on
-    await expect(jobs.getByRole("switch")).toHaveCount(6);
+    // the jobs every client has (an hvac client: no statement reading, audit, outreach or demo line), and Settings, AI replies' two switches
+    // as they are there: Auto-pilot and the suggestion when a text comes in, each off until turned on
+    await expect(jobs.getByRole("switch")).toHaveCount(7);
     await expect(jobs.getByRole("switch", { name: "Auto-pilot" })).not.toBeChecked();
+    await expect(jobs.getByRole("switch", { name: "Suggest a reply when a text comes in" })).not.toBeChecked();
     await expect(jobs.getByText("Writes a three-line summary of each recorded call and voicemail for the team.")).toBeVisible();
     await jobs.getByRole("switch", { name: "Call summaries" }).click();
     await expect(jobs.getByRole("status")).toHaveText("Call summaries is off.");
