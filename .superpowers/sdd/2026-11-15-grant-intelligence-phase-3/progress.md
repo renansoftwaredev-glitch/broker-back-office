@@ -1389,3 +1389,31 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - Cost if wrong: noisy notices for flaky DNS.
 - Gate 3D suites at 06c56b54 (test-runner): typecheck and lint clean; npm test 12,716/12,718 (the 2 P5 demo-safety tests, ruling P5-b); test:db 309 files, 15,755 tests; integration 145 files, 1,523 tests at --maxWorkers=1; eval:grants 82 passed, 5 skipped.
 - Task 48a: BASE 06c56b54 plus the ledger; brief task-48a-brief.md; implementer dispatched (opus).
+- Task 48a: e82f02cc (DONE_WITH_CONCERNS).
+  - Tests:
+    - new pgTAP 35/35;
+    - test:db 15,790 after a clean reset and the three seeds;
+    - integration watch and brief-build 27/27;
+    - e2e sources 8/8, programs 5/5, review 6/6, strategy 13/13;
+    - unit 12,721 (P5's 2 and one load timeout fail; the timeout passed alone);
+    - typecheck and lint clean;
+    - eval:grants 82/5.
+  - SQL was applied by hand during iteration, then a clean reset; the gate rerun repeats the clean reset.
+- Ruling G3D-f (48a concerns):
+  - 1 accepted: the failed-check rule also requires automation allowed, so a manual-only source reads Manual, not Failing (spec §12.5).
+  - 2 accepted: the Sources intro words are true for Closed programs and list pages; a stopped page gives no 7-day instruction.
+  - 3 accepted: the app stops and restarts pages but has no interval editor. The writer takes interval_hours and the source sets the default. Minor (deferred, final review): `grant_watched_page_set` leaves next_check_at alone when the interval changes.
+  - Cost if wrong: an interval editor later.
+- Task 48a review: dispatched (opus), package afa66c790..e82f02ccf.
+- Task 48a review (opus): spec ✅; quality approved; 0 Critical, 0 Important, 3 Minor (task-48a-review.md). The six re-created functions differ only in the intended lines. Named risks (a) to (e) clear.
+- Ruling G3D-g: fix all three Minors now. True words and a working stop are binding, and each fix is small.
+  - m-1: the failed-job words depend on the page. A program page keeps the brief's words, and "is checked again at its next interval" becomes "is checked again within the hour", since a failed job does not move next_check_at. A list page says "Nothing about any program changed; the page is checked again within the hour."
+  - m-2: `grant_watched_page_set` refuses `active: true` and `grant_watched_page_add` refuses a retired program (22023, "This program is retired, so its page is no longer watched."). Watch again is hidden for those pages.
+  - m-3: the public-grant refusal gets its own code, GR057, with its row in CODE_MESSAGES and the plan's error table.
+  - Cost if wrong: one more small migration.
+- Task 48a fix round 1: implementer resumed.
+- Task 48a fix round 1: eb1486f3 (DONE_WITH_CONCERNS). pgTAP 40/40 (related files 368); test:db 15,795 after a clean reset and the three seeds; e2e sources 8/8; unit 12,723 (only P5 fails); typecheck and lint clean; RED first at pgTAP, unit and e2e level. Concern 1 accepted: on a 22023 from add, the action reads the program's retired_at once to choose the words. Concern 2: error-codes.test.ts's migration filter had skipped every file name with a digit after the date; it is widened to `[a-z0-9_]+`. The re-reviewer checks what that filter now counts.
+- Task 48a re-review: dispatched (sonnet), package e82f02ccf..eb1486f39.
+- Task 48a re-review (sonnet): all addressed (m-1, m-2, m-3). Risks clear: the error-codes filter counts the right migration files; grant_job_failed is whole; the extra read stays in the caller's reach. n-1 needs no action.
+- Task 48a: complete (e82f02cc, eb1486f3).
+- Gate 3D rerun: clean `npx supabase db reset` and the three seeds (controller), then the suites (test-runner), then the full e2e with the lock.
