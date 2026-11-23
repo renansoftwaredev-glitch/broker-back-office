@@ -4,7 +4,7 @@ import { finalText, reasonText } from "@/lib/automation/describe";
 // (signing_email_states, fix round 1 I2), so a request with many events still reads right.
 
 /** The signer's email outcome since its latest link: whether an email went, and the latest email event, its code and the gate's decision. */
-export type EmailState = { emailed: boolean; last_kind: string | null; last_code: string | null; last_decision: string | null };
+export type EmailState = { emailed: boolean; last_kind: string | null; last_code: string | null; last_decision: string | null; held_positions?: number[] };
 
 export type SigningRow = {
   id: number;
@@ -118,16 +118,22 @@ const who = (s: CardSigner) => s.name?.trim() || s.email || `signer ${s.position
 
 /**
  * Task ES-2b (item 4): what happens next with a request, in plain words, for its Documents card: who it waits for (every signer of the group
- * whose turn it is), or what staff can do now. `waiting`: its latest email has not gone (signingState).
+ * whose turn it is), or what staff can do now. `waiting`: its latest email has not gone (signingState). Fix round 1 (correctness 5): who signs
+ * after them by name, and the held-email line names only the signers of the turn in `held` (signing_email_states' held_positions; the whole
+ * turn when none is named).
  */
-export function nextStep(status: string, signers: readonly CardSigner[], waiting: boolean): string {
+export function nextStep(status: string, signers: readonly CardSigner[], waiting: boolean, held: readonly number[] = []): string {
   const unsigned = signers.filter((s) => s.status !== "signed");
+  const group = (n: number) => unsigned.filter((s) => s.signing_group === n).sort((a, b) => a.position - b.position);
   const turn = Math.min(...unsigned.map((s) => s.signing_group));
-  const current = unsigned.filter((s) => s.signing_group === turn).sort((a, b) => a.position - b.position);
+  const current = group(turn);
   const names = AND_LIST.format(current.map(who));
   if (["sent", "viewed", "partly_signed"].includes(status)) {
-    if (waiting) return `The email to ${names} has not gone. Send it again from here or from the document.`;
-    return `Waiting for ${names} to sign${current.length > 1 ? ", at the same time" : ""}.${signers.length > current.length + signers.filter((s) => s.status === "signed").length ? " Then the next signers get their turn." : ""}`;
+    const notGone = current.filter((s) => held.includes(s.position));
+    if (waiting) return `The email to ${AND_LIST.format((notGone.length > 0 ? notGone : current).map(who))} has not gone. Send it again from here or from the document.`;
+    const next = group(Math.min(...unsigned.filter((s) => s.signing_group > turn).map((s) => s.signing_group)));
+    const then = next.length === 0 ? "" : ` Then ${AND_LIST.format(next.map(who))} ${next.length === 1 ? "signs" : "sign"}.`;
+    return `Waiting for ${names} to sign${current.length > 1 ? ", at the same time" : ""}.${then}`;
   }
   if (status === "expired") return `The link to ${names} expired. Open the document to send it again or give it a new deadline.`;
   if (status === "signed") return "Everyone signed. The signed copy is on the document's page.";

@@ -1,11 +1,12 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useId, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { StepUp } from "@/components/funding/step-up";
 import type { PageSize } from "@/components/pdf-pages";
 import { type Box, boxFields, FieldPlacer } from "@/components/signing-field-placer";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
+import { guardLeaving } from "@/components/use-auto-save";
 import { groupsOf, MAX_COPIES, MAX_SIGNERS } from "@/lib/signing/signers";
 import { Button } from "@/components/ui/button";
 import { sendForSignature, sendFromTemplate } from "@/lib/actions/signing";
@@ -39,6 +40,7 @@ const firstSigner = (contactEmail: string | null, team: { userId: string }[], ch
     : { key: 0, role: "Signer", who: team[0] ? `user:${team[0].userId}` : "other", name: "", email: "", check, code: "", together: false };
 // as the server checks it (src/lib/signing/identity.ts): 4 to 20 letters or numbers, spaces and dashes left out
 const ACCESS_CODE = /^[A-Z0-9]{4,20}$/;
+const PLACED_QUESTION = "Leave this page? The fields you placed on the pages are not sent yet, and they would be lost.";
 const CHECKS: [Check, string][] = [
   ["none", "None: the emailed link alone"],
   ["email_code", "A code emailed to them"],
@@ -87,6 +89,9 @@ export function SendForSignatureForm({
   const [asking, setAsking] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const pdfSrc = !placing ? null : source === "upload" ? pdfBytes : source === "saved" && savedDoc ? `/clients/${clientId}/documents/templates/new/pdf?document=${savedDoc}` : null;
+  // ES-2b fix round 1 (correctness 9): fields placed on the pages live only in this form until Send, so leaving asks first while there are any
+  const placedAny = placing && source !== "text" && boxes.length > 0;
+  useEffect(() => (placedAny ? guardLeaving(() => true, PLACED_QUESTION) : undefined), [placedAny]);
 
 
   function stop(message: string | null, fields: Record<string, string> = {}) {

@@ -12,7 +12,7 @@ import { getClientTeam } from "@/lib/data/team";
 import { formatDateTime } from "@/lib/format";
 import { fieldName, fieldsForSigner } from "@/lib/signing/fields";
 import { remindersWords, SIGNER_WORDS, signingState } from "@/lib/signing/state";
-import { orderWords } from "@/lib/signing/signers";
+import { keptByName, orderWords } from "@/lib/signing/signers";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { DAY_MS, localDate } from "@/lib/time";
 
@@ -41,7 +41,7 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
     supabase
       .from("signing_requests")
       .select(
-        "id, title, status, purpose, page_count, original_sha256, signed_sha256, sent_at, signed_at, remind_every_days, voided_reason, sent_by, contact_id, opportunity_id, contacts(first_name, last_name, email, phone), opportunities(name), signing_signers(id, position, signing_group, role, name, email, status, expires_at, signed_name, method, signed_at, user_id, declined_reason), signing_templates(name), signing_fields(id, signer_position, kind, page, x, y, label, value, filled_at), signing_copies(id, position, email, name, sent_at)",
+        "id, title, status, purpose, page_count, original_sha256, signed_sha256, sent_at, signed_at, remind_every_days, voided_reason, sent_by, contact_id, opportunity_id, contacts(first_name, last_name, email, phone), opportunities(name), signing_signers(id, position, signing_group, role, name, email, status, expires_at, signed_name, method, signed_at, user_id, contact_id, declined_reason), signing_templates(name), signing_fields(id, signer_position, kind, page, x, y, label, value, filled_at), signing_copies(id, position, email, name, sent_at)",
       )
       .match({ client_id: clientId, id })
       .maybeSingle(),
@@ -141,12 +141,19 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
                 min={firstDay}
                 max={lastDay}
                 current={deadlineDay < firstDay ? firstDay : deadlineDay > lastDay ? lastDay : deadlineDay}
+                group={currents.length > 1}
               />
             )}
             {open && (powers.admin || request.sent_by === userId) && <VoidButton clientId={clientId} requestId={request.id} />}
             {/* Task ES-2b (item 5): owners and admins save a sent document with its fields as a template (never a funding document) */}
             {powers.admin && !request.purpose && request.signing_fields.length > 0 && (
-              <SaveAsTemplateButton clientId={clientId} requestId={request.id} title={request.title} excluded={EXCLUDED_KINDS} />
+              <SaveAsTemplateButton
+                clientId={clientId}
+                requestId={request.id}
+                title={request.title}
+                excluded={EXCLUDED_KINDS}
+                fixed={signers.filter((s) => keptByName(s, request.contact_id)).map((s) => ({ name: s.name?.trim() || "", email: s.email ?? "" }))}
+              />
             )}
           </Section>
 

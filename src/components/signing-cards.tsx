@@ -60,7 +60,7 @@ export function SigningCards({ clientId, cards, timeZone }: { clientId: number; 
               <dt className="font-medium">Last activity</dt>
               <dd>{card.last ? `${EVENT_WORDS[card.last.kind] ?? card.last.kind}, ${when(card.last.at)}` : "None yet"}</dd>
               <dt className="font-medium">Next step</dt>
-              <dd>{nextStep(card.status, card.signers, state.waiting)}</dd>
+              <dd>{nextStep(card.status, card.signers, state.waiting, card.email?.held_positions)}</dd>
             </dl>
             <SendAgainButton clientId={clientId} requestId={card.id} title={card.title} waiting={state.waiting} />
           </li>

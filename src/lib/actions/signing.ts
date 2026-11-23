@@ -11,7 +11,7 @@ import { type Field, type FieldKind, fieldsSchema, missingPrefill, type PREFILL_
 import { boxProblem, type CheckedBox, resaveWords } from "@/lib/signing/boxes";
 import { checkPdf, checkPng, composePdf, type StampField, stampSigned, textToPdf } from "@/lib/signing/pdf";
 import { MAX_LOGO_BYTES, type WrittenDocument, writtenSchema } from "@/lib/signing/document";
-import { type Copies, copiesSchema, MAX_SIGNERS, type Roles, rolesSchema } from "@/lib/signing/signers";
+import { type Copies, copiesSchema, FIXED_SIGNERS, keptByName, MAX_SIGNERS, type Roles, rolesSchema } from "@/lib/signing/signers";
 import { bytea, putSealed, readSealed, removeStored, sha256Hex } from "@/lib/signing/store";
 import { DOCUMENT_KINDS, type DocumentKind, neededTemplate, STARTER_KINDS, type StarterKind, starterDocument } from "@/lib/partners/documents";
 import type { Json } from "@/lib/database.types";
@@ -656,6 +656,8 @@ const fromRequestSchema = z.object({
   request_id: recordId(),
   name: z.string().trim().min(1, "Give the template a name").max(120, "Use 120 characters or fewer").refine((t) => !CONTROL.test(t), NO_CONTROL),
   not_excluded: z.boolean(),
+  // fix round 1 (M1): the email of each signer kept by name and email that the person ticked
+  fixed_signers: z.array(z.string().max(320)).max(MAX_SIGNERS).default([]),
 });
 const FUNDING_TEMPLATE = "The funding application and the fee agreement are made from their own forms each time, so they are not saved as templates.";
 const NO_FIELDS = "This document has no fields placed on its pages, so it cannot be a template as it is. Make a new template from it in Templates and place the fields there.";
@@ -665,9 +667,10 @@ const NO_FIELDS = "This document has no fields placed on its pages, so it cannot
  * template's own, so the request's file and its retention stay the request's), its fields, its signers' roles and who each is (the contact
  * it is sent to, a team member, or a name and email), their signing groups, its link days and reminders. The save is a template save like
  * any other (saveSigningTemplate): the PDF is checked again and every box against the same floors and options; if it is refused, the copy
- * is removed. The template's id.
+ * is removed. The template's id. Fix round 1 (M1): each signer kept by name and email (neither the contact nor a team member) is asked to
+ * sign every document sent from it, so each must be ticked in the form (`fixed_signers`, their emails), else nothing is saved.
  */
-export async function saveRequestAsTemplate(input: { client_id: number; request_id: number; name: string; not_excluded: boolean }): Promise<ActionResult<{ template_id: number }>> {
+export async function saveRequestAsTemplate(input: z.input<typeof fromRequestSchema>): Promise<ActionResult<{ template_id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(fromRequestSchema, input);
     await requireClientAdmin(supabase, userId, data.client_id);
@@ -685,6 +688,8 @@ export async function saveRequestAsTemplate(input: { client_id: number; request_
     if (request.purpose) throw fail(FUNDING_TEMPLATE);
     if (request.signing_fields.length === 0) throw fail(NO_FIELDS);
     const signers = [...request.signing_signers].sort((a, b) => a.position - b.position);
+    const ticked = new Set(data.fixed_signers.map((e) => e.trim().toLowerCase()));
+    if (signers.some((s) => keptByName(s, request.contact_id) && !ticked.has((s.email ?? "").trim().toLowerCase()))) throw fail(FIXED_SIGNERS);
     const grouped = new Set(signers.map((s) => s.signing_group)).size < signers.length;
     const roles = signers.map((s) => ({
       position: s.position,

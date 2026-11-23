@@ -86,6 +86,15 @@ export const rolesSchema = z
 export type Roles = z.infer<typeof rolesSchema>;
 
 /** Task ES-2a (item 10): people who get the signed copy by email and never sign, at most MAX_COPIES, each once (signing_copies_add checks again). */
+/**
+ * ES-2b fix round 1 (security M1): a request's signer that a template made from it keeps by name and email, so asks to sign every document
+ * sent from it: neither the contact it went to nor a team member (saveRequestAsTemplate's roles; its form names each and asks a tick).
+ */
+export const keptByName = (s: { contact_id: number | null; user_id: string | null }, contactId: number | null): boolean =>
+  !(s.contact_id !== null && s.contact_id === contactId) && !s.user_id;
+/** Each such signer needs a tick: the form names each one, saying they will be asked to sign every document sent from the template. */
+export const FIXED_SIGNERS = "Tick each signer named here: each one will be asked to sign every document sent from this template.";
+
 export const MAX_COPIES = 5; // [A]
 export const copiesSchema = z
   .array(

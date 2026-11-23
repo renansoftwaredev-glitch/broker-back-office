@@ -1,13 +1,14 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { DocumentWriter, type WriterApi } from "@/components/document-writer";
 import { StepUp } from "@/components/funding/step-up";
 import type { PageSize } from "@/components/pdf-pages";
 import { type Box, boxFields, COLOURS, FieldPlacer } from "@/components/signing-field-placer";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
+import { guardLeaving, LEAVE_QUESTION } from "@/components/use-auto-save";
 import { saveSigningTemplate } from "@/lib/actions/signing";
 import { type FieldKind, MIN_TEXT_BOX, minTextWidth, tooNarrowToPrint, tooNarrowWords, tooSmallToPrint, tooSmallWords } from "@/lib/signing/fields";
 import type { WrittenBlock } from "@/lib/signing/document";
@@ -20,7 +21,9 @@ import { uploadContract } from "@/lib/signing/upload";
 // of its pages (made into one PDF in this browser, then uploaded as any PDF), or written here (DocumentWriter: its signing boxes are the
 // fields, and the server renders the PDF when it is saved). Task ES-2b: signers can sign at the same time as the one before them (item 3),
 // and a saved template saves as you go (item 2): a moment after each change, once the exclusions box is ticked in this visit, with the
-// revision it started from; a save made since in another tab or by someone else is never overwritten: this one stops and says so.
+// revision it started from; a save made since in another tab or by someone else is never overwritten: this one stops and says so. Fix round
+// 1 (correctness 3): the writer says its button edits (onEdit), so they save as you go too; the line says "Not saved yet" from the change
+// until its save lands; and while a change waits, leaving the page asks first.
 
 type Signer = { key: number; role: string; who: string; name: string; email: string; together: boolean };
 export type EditorTemplate = {
@@ -40,6 +43,33 @@ export type EditorTemplate = {
 
 const UNREACHABLE = "Could not reach the server. Check your connection and try again.";
 const AUTOSAVE_MS = 2500; // [A] how long after the last change the editor saves
+const WAITING = "Not saved yet: it saves a moment after your last change.";
+
+// The words of the line saying how saving as you go stands, kept apart from the editor's state: a change of words re-renders the line only,
+// never the editor and the writer in the middle of an edit.
+function wordsStore() {
+  let words = "";
+  const listeners = new Set<() => void>();
+  return {
+    get: () => words,
+    set: (next: string) => {
+      words = next;
+      listeners.forEach((listener) => listener());
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
+}
+function SaveLine({ line, idle }: { line: ReturnType<typeof wordsStore>; idle: string }) {
+  const words = useSyncExternalStore(line.subscribe, line.get, () => "");
+  return (
+    <p role="status" aria-live="polite" className="meta">
+      {words || idle}
+    </p>
+  );
+}
 
 const toSigners = (roles: Roles): Signer[] => {
   const together = togetherOf(roles);
@@ -94,7 +124,10 @@ export function SigningFieldEditor({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   // ES-2b (item 2): saving as you go
   const revision = useRef(template?.revision ?? 1);
-  const [autoWords, setAutoWords] = useState("");
+  const [line] = useState(wordsStore);
+  const setAutoWords = line.set;
+  const edits = useRef(0); // the changes made in this visit
+  const savedEdit = useRef(0); // the newest of them saved
   const [conflict, setConflict] = useState(false);
   const stopped = useRef(false); // the conflict, for the saves already waiting
   const chain = useRef<Promise<void>>(Promise.resolve()); // one save at a time, in the order asked
@@ -242,6 +275,7 @@ export function SigningFieldEditor({
   const save = (form: HTMLFormElement, quiet: boolean) => (chain.current = chain.current.then(() => saveNow(form, quiet)));
   async function saveNow(form: HTMLFormElement, quiet: boolean) {
     if (stopped.current) return;
+    const edit = edits.current; // the change this save carries (a newer one waits for its own)
     const collected = collect(form);
     if (!collected.ok) {
       const why = collected.message ?? Object.values(collected.fields)[0] ?? "check the fields above";
@@ -271,7 +305,8 @@ export function SigningFieldEditor({
       }
       if (result.data.revision !== null) revision.current = result.data.revision;
       if (!template) return router.push(`/clients/${clientId}/documents/templates/${result.data.template_id}?saved=1`);
-      setAutoWords(`All changes saved at ${savedAt()}.`);
+      savedEdit.current = Math.max(savedEdit.current, edit);
+      setAutoWords(edit === edits.current ? `All changes saved at ${savedAt()}.` : WAITING);
       if (!quiet) {
         setBusy(false);
         setError(null);
@@ -286,10 +321,14 @@ export function SigningFieldEditor({
   // a change: a saved template saves a moment after the last one (a timer, never a render: the writer's own editing is left alone)
   const touched = () => {
     if (!template || stopped.current) return;
+    edits.current += 1;
+    setAutoWords(WAITING);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => formRef.current && void save(formRef.current, true), AUTOSAVE_MS);
   };
   useEffect(() => () => clearTimeout(timer.current), []);
+  // a change not saved yet: leaving asks first (after a conflict nothing more saves, and the page says so)
+  useEffect(() => guardLeaving(() => !stopped.current && savedEdit.current !== edits.current, LEAVE_QUESTION), []);
   // a change to the fields, the signers or the document (not a render that changed nothing)
   const shown = JSON.stringify([boxes, signers, documentId, way]);
   const last = useRef(shown);
@@ -330,11 +369,7 @@ export function SigningFieldEditor({
       <p role="status" className="meta min-h-5">
         {status}
       </p>
-      {template && (
-        <p role="status" aria-live="polite" className="meta">
-          {conflict ? "Saving as you go stopped." : autoWords || "Changes save as you go once the box about the kinds of documents is ticked."}
-        </p>
-      )}
+      {template && <SaveLine line={line} idle={conflict ? "Saving as you go stopped." : "Changes save as you go once the box about the kinds of documents is ticked."} />}
       <div>
         <Button type="submit" form={formId} disabled={busy || conflict}>
           Save template
@@ -498,6 +533,7 @@ export function SigningFieldEditor({
           signers={signers.map((s) => ({ key: s.key, role: s.role }))}
           title={() => (formRef.current?.elements.namedItem("template_title") as HTMLInputElement | null)?.value ?? ""}
           api={writer}
+          onEdit={touched}
         />
       </div>
       {/* Task 88: a written document's Save comes after it, where the writing ends (the button submits the form above) */}

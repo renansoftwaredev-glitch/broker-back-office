@@ -137,6 +137,23 @@ export function guardLinks(
   return () => doc.removeEventListener("click", onClick, true);
 }
 
+/**
+ * ES-2b fix round 1: while `pending()` says something is not saved (or not sent), leaving the page asks first: the browser's own question
+ * before a reload, a closed tab or a typed address, and `question` before a link to another page of the app (guardLinks). Returns the
+ * cleanup.
+ */
+export function guardLeaving(pending: () => boolean, question: string): () => void {
+  const ask = (event: BeforeUnloadEvent) => {
+    if (pending()) event.preventDefault();
+  };
+  window.addEventListener("beforeunload", ask);
+  const unguard = guardLinks(document, window.location, () => !pending() || window.confirm(question));
+  return () => {
+    window.removeEventListener("beforeunload", ask);
+    unguard();
+  };
+}
+
 // The status for `value`, saved with `save` `delayMs` after the last change. The first value is the one loaded, so it is not saved.
 // While something is not saved, leaving the page asks first, and moving to another page of the app saves what is waiting. `retry` sends
 // a failed save again ("Try again"); `enqueue` runs other work in line with the saves.
