@@ -67,8 +67,8 @@ select is(private.mask_amounts('Your invoice for $1,200.00 is due. Pay $400.00 n
 select is(array[private.mask_amounts('$ 50 now'), private.mask_amounts('50 dollars'), private.mask_amounts('1,200.00 USD'), private.mask_amounts('usd 75.10'),
                 private.mask_amounts('€20 and £5'), private.mask_amounts('$50k'), private.mask_amounts('$1.5M back'), private.mask_amounts('$2 million total'),
                 private.mask_amounts('two bucks, 3 bucks')],
-  array['[amount] now', '[amount]', '[amount]', '[amount]', '[amount] and [amount]', '[amount]', '[amount] back', '[amount] total', 'two bucks, [amount]'],
-  '... and each shape of AMOUNT in step.ts, taken whole');
+  array['[amount] now', '[amount]', '[amount]', '[amount]', '[amount] and [amount]', '[amount]', '[amount] back', '[amount] total', '[amount], [amount]'],
+  '... and each shape of AMOUNT in step.ts, taken whole (fix round 1: a figure in words too)');
 select is(private.mask_amounts('Room 101 at 3:30, call 555-1234 on 5/1/2026'), 'Room 101 at 3:30, call 555-1234 on 5/1/2026', 'a bare number (a room, a time, a phone, a date) stays');
 select is(private.mask_amounts(null), null, 'nothing stays nothing');
 
@@ -78,7 +78,7 @@ select is(array[has_column_privilege('authenticated', 'public.messages', 'subjec
                 has_table_privilege('authenticated', 'public.conversations', 'select')],
   array[false, false, false, false, false], 'members read no message subject or body and no conversation preview from the tables');
 select is((select count(*)::int from information_schema.columns c
-           where c.table_schema = 'public' and c.table_name in ('messages', 'conversations') and c.column_name not in ('subject', 'body', 'preview')
+           where c.table_schema = 'public' and c.table_name in ('messages', 'conversations') and c.column_name not in ('subject', 'body', 'preview', 'amounts_kept')
              and not has_column_privilege('authenticated', format('public.%I', c.table_name), c.column_name, 'select')),
   0, '... and every other column as before');
 select is(array[has_table_privilege('service_role', 'public.messages', 'select'), has_table_privilege('service_role', 'public.conversations', 'select')],
@@ -88,8 +88,8 @@ select is(array[has_function_privilege('authenticated', 'public.message_texts(bi
                 has_function_privilege('anon', 'public.message_texts(bigint, bigint[])', 'execute'),
                 has_function_privilege('anon', 'public.conversation_previews(bigint, bigint[])', 'execute'),
                 has_function_privilege('authenticated', 'private.mask_amounts(text)', 'execute'),
-                has_function_privilege('authenticated', 'private.amounts_hidden(bigint)', 'execute'),
-                has_function_privilege('service_role', 'private.amounts_hidden(bigint)', 'execute')],
+                has_function_privilege('authenticated', 'private.money_reader(bigint)', 'execute'),
+                has_function_privilege('service_role', 'private.money_reader(bigint)', 'execute')],
   array[true, true, false, false, false, false, false], 'members call the two readers; anon neither; the mask and its rule are no API role''s');
 select is((select count(*)::int from pg_proc p where p.oid in ('public.message_texts(bigint, bigint[])'::regprocedure, 'public.conversation_previews(bigint, bigint[])'::regprocedure,
                                                               'public.conversation_search_hits(bigint, text)'::regprocedure)

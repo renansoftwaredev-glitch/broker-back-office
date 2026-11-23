@@ -23,7 +23,7 @@ function columns(list: string): string[] {
     } else word += ch;
   }
   out.push(word);
-  return out.map((c) => c.trim().replace(/^[^:(]*:(?!:)/, "").replace(/::.*$/, "").replace(/\(.*$/s, "").trim()).filter(Boolean);
+  return out.map((c) => c.trim().replace(/^[^:(]*:(?!:)/, "").replace(/::.*$/, "").replace(/\([\s\S]*$/, "").trim()).filter(Boolean);
 }
 
 // What a select list reads of the hidden columns, at its top level for `table` and in any nested messages(...) or conversations(...)
@@ -48,7 +48,7 @@ function hiddenSelects(file: string, text: string): string[] {
           ? target.arguments[0].text
           : null;
       const arg = node.arguments[0];
-      const line = source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+      const line = source.getLineAndCharacterOfPosition(node.expression.name.getStart()).line + 1; // the .select
       if (arg && ts.isStringLiteralLike(arg)) {
         for (const column of hiddenIn(from, arg.text)) found.push(`${file}:${line}: ${column}`);
       } else if (from && HIDDEN[from]) found.push(`${file}:${line}: ${from} select without a literal list`);
@@ -69,7 +69,7 @@ test("the guard catches what it must", () => {
   const caught = (code: string) => hiddenSelects("x.ts", code);
   expect(caught(`supabase.from("messages").select("id, body")`)).toEqual(["x.ts:1: messages.body"]);
   expect(caught(`supabase.from("messages").select("id, words:subject")`)).toEqual(["x.ts:1: messages.subject"]);
-  expect(caught(`supabase\n  .from("messages")\n  .select("*")\n  .eq("id", 1)`)).toEqual(["x.ts:2: messages.*"]);
+  expect(caught(`supabase\n  .from("messages")\n  .select("*")\n  .eq("id", 1)`)).toEqual(["x.ts:3: messages.*"]);
   expect(caught("supabase.from('conversations').select(`id, preview`)")).toEqual(["x.ts:1: conversations.preview"]);
   expect(caught(`supabase.from("contacts").select("id, messages(id, body), conversations!inner(preview)")`)).toEqual(["x.ts:1: messages.body", "x.ts:1: conversations.preview"]);
   expect(caught(`const cols = "body"; supabase.from("messages").select(cols)`)).toEqual(["x.ts:1: messages select without a literal list"]);

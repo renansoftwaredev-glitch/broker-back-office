@@ -263,6 +263,9 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
   }
   await spent(out);
   if (claims(out.output)) return "skipped"; // review I1: such a suggestion is never offered
-  must(await db.rpc("ai_suggestion_store", { p_conversation_id: row.conversation_id, p_body: out.output, p_nonce: randomUUID() }), "store the suggestion");
+  const stored = await db.rpc("ai_suggestion_store", { p_conversation_id: row.conversation_id, p_body: out.output, p_nonce: randomUUID() });
+  // C600 fix round 1 (L4): on our own funding client a suggestion with an amount is refused (AR005, as AI_AMOUNT) and none is offered
+  if (stored.error?.code === "AR005") return "skipped";
+  must(stored, "store the suggestion");
   return "suggested";
 }

@@ -20,7 +20,7 @@ import { contactName, formatPhone } from "@/lib/contacts/phone";
 import { COMPOSE_WORDS } from "@/lib/conversations/compose";
 import { readComposer, readCounts, readInbox, readThread, type Thread } from "@/lib/conversations/inbox";
 import { replyBlocked, suggestionProof } from "@/lib/conversations/suggest";
-import { EMPTY_WORDS, inboxHref, INTRO, readFilters } from "@/lib/conversations/words";
+import { EMPTY_WORDS, inboxHref, INTRO, readFilters, replySubject } from "@/lib/conversations/words";
 import { canManageBilling, getClient, getDemoClient, getMemberRoles, getUserId, one, param, parseId, row } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { getBookingCalendars } from "@/lib/data/calendar-board";
@@ -224,7 +224,7 @@ function composerProps(
     // F2-O (EN963): the person's own number first, then the conversation's, then the default
     defaultNumber: data.ownNumber ?? messages.find((m) => m.channel === "sms" && m.client_number)?.client_number ?? data.defaultNumber,
     emailFrom: data.emailFrom,
-    replySubject: (subject && !/^re:/i.test(subject) ? `Re: ${subject}` : subject).slice(0, 200),
+    replySubject: replySubject(subject),
     snippets: data.snippets,
     statusOnly,
     funding,

@@ -124,8 +124,12 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
   const newest = new Map<number, ReplyRead>();
   // C600: members read the words of messages through message_texts (withTexts)
   type Unworded<T> = Omit<T, "subject" | "body">;
-  for (const r of await withTexts(supabase, clientId, rows(replyRead, "load the replies") as Unworded<ReplyRead>[])) if (!newest.has(r.contact_id)) newest.set(r.contact_id, r);
-  const bounces = (await withTexts(supabase, clientId, rows(bounceRead, "load the bounces") as Unworded<SendRead>[])).filter((b) => !newest.has(b.contact_id));
+  const [replies, bounced] = await Promise.all([
+    withTexts(supabase, clientId, rows(replyRead, "load the replies") as Unworded<ReplyRead>[]),
+    withTexts(supabase, clientId, rows(bounceRead, "load the bounces") as Unworded<SendRead>[]),
+  ]);
+  for (const r of replies) if (!newest.has(r.contact_id)) newest.set(r.contact_id, r);
+  const bounces = bounced.filter((b) => !newest.has(b.contact_id));
   const ids = [...new Set([...newest.keys(), ...bounces.map((b) => b.contact_id)])];
 
   const [contactRead, sendRead, outRead, apptRead] = ids.length === 0 ? [null, null, null, null] : await Promise.all([
