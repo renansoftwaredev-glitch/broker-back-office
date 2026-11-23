@@ -7,7 +7,7 @@ import { issueInPersonLink } from "@/lib/signing/link";
 import { ACCESS_CODE_WORDS, codeHash, IDENTITY_CHECKS, type IdentityCheck, isAccessCode } from "@/lib/signing/identity";
 import { randomBytes } from "node:crypto";
 import { PLACEHOLDERS, type PlaceholderContext } from "@/lib/automation/placeholders";
-import { type Field, fieldsSchema, missingPrefill, prefillValues, signersWithoutSignature } from "@/lib/signing/fields";
+import { type Field, type FieldKind, fieldsSchema, missingPrefill, type PREFILL_KEYS, prefillValues, signersWithoutSignature } from "@/lib/signing/fields";
 import { boxProblem, type CheckedBox, resaveWords } from "@/lib/signing/boxes";
 import { checkPdf, checkPng, composePdf, type StampField, stampSigned, textToPdf } from "@/lib/signing/pdf";
 import { MAX_LOGO_BYTES, type WrittenDocument, writtenSchema } from "@/lib/signing/document";
@@ -28,7 +28,7 @@ import { seal } from "@/lib/vault/crypto";
 import { documentContext } from "@/lib/vault/files";
 import { newWrappedKey } from "@/lib/vault/server";
 import { attempt, begin, CODE_MESSAGES, dbFailure, fail, recordId, refuseDemo, requireClientAdmin, type Supabase } from "./common";
-import type { ActionResult } from "./result";
+import { ActionError, type ActionResult } from "./result";
 
 // Sending a document for signature (Task 84a; the send form is Task 84b). The member's own session checks access (row-level security, then
 // signing_create); the service role, through scopedDb, reads the member's own fresh upload (signing_document_key checks it is theirs and
@@ -547,6 +547,8 @@ const templateSchema = z
     remind_every_days: z.int("Use 0 to 14 days").min(0, "Use 0 to 14 days").max(14, "Use 0 to 14 days"),
     fields: fieldsSchema.min(1, "Place a signature field for each signer").optional(),
     not_excluded: z.boolean(),
+    // Task ES-2b (item 2): the revision the editor started from (it saves as you go); a save since in another tab or by someone else refuses
+    revision: z.int().min(1).optional(),
   })
   .refine((v) => (v.content === undefined) === (v.document_id !== undefined && v.fields !== undefined), { path: ["document_id"], message: message("SG002") });
 
@@ -583,7 +585,7 @@ async function compose(content: WrittenDocument, title: string, business: string
  * then signing_template_save writes the template and its fields in one transaction (audited, M18). A funding client's template names pass
  * clientCopyProblem (EF7).
  */
-export async function saveSigningTemplate(input: z.input<typeof templateSchema>): Promise<ActionResult<{ template_id: number }>> {
+export async function saveSigningTemplate(input: z.input<typeof templateSchema>): Promise<ActionResult<{ template_id: number; revision: number | null }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(templateSchema, input);
     await requireClientAdmin(supabase, userId, data.client_id);
@@ -637,11 +639,90 @@ export async function saveSigningTemplate(input: z.input<typeof templateSchema>)
       p_not_excluded: data.not_excluded,
       // Task 88: the written content and its logo, or none (an uploaded PDF: any written content is removed)
       ...(data.content && { p_content: data.content as Json, ...(logo && { p_logo: bytea(logo) }) }),
+      ...(data.template_id !== null && data.revision !== undefined && { p_revision: data.revision }),
     });
     if ((error || id === null) && stored !== null) await removeStored(scopedDb(admin, data.client_id), admin, stored);
     if (error?.code === "42501") throw fail(data.template_id ? TEMPLATE_GONE : "Only owners and admins can save templates.");
+    // ES-2b: saved since in another tab or by someone else: nothing here was written, and the editor stops saving as you go
+    if (error?.code === "SG022") throw new ActionError({ ok: false, error: message("SG022"), fieldErrors: { revision: message("SG022") } });
     if (error || id === null) throw dbFailure(error ?? {}, "save the template");
-    return { ok: true, data: { template_id: id } };
+    // the revision now: a new template is 1; a save from a named revision made the next one (the row's lock held it); else not known here
+    return { ok: true, data: { template_id: id, revision: data.template_id === null ? 1 : data.revision !== undefined ? data.revision + 1 : null } };
+  });
+}
+
+const fromRequestSchema = z.object({
+  client_id: recordId(),
+  request_id: recordId(),
+  name: z.string().trim().min(1, "Give the template a name").max(120, "Use 120 characters or fewer").refine((t) => !CONTROL.test(t), NO_CONTROL),
+  not_excluded: z.boolean(),
+});
+const FUNDING_TEMPLATE = "The funding application and the fee agreement are made from their own forms each time, so they are not saved as templates.";
+const NO_FIELDS = "This document has no fields placed on its pages, so it cannot be a template as it is. Make a new template from it in Templates and place the fields there.";
+
+/**
+ * Task ES-2b (item 5): Save as template from a sent request (owners and admins): its document (copied into a new contract file of the
+ * template's own, so the request's file and its retention stay the request's), its fields, its signers' roles and who each is (the contact
+ * it is sent to, a team member, or a name and email), their signing groups, its link days and reminders. The save is a template save like
+ * any other (saveSigningTemplate): the PDF is checked again and every box against the same floors and options; if it is refused, the copy
+ * is removed. The template's id.
+ */
+export async function saveRequestAsTemplate(input: { client_id: number; request_id: number; name: string; not_excluded: boolean }): Promise<ActionResult<{ template_id: number }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(fromRequestSchema, input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    if (!data.not_excluded) throw fail(message("SG006"));
+    const { data: request, error } = await supabase
+      .from("signing_requests")
+      .select(
+        "title, purpose, contact_id, original_document_id, expires_in_days, remind_every_days, signing_signers(position, signing_group, role, contact_id, user_id, name, email), signing_fields(signer_position, kind, page, x, y, w, h, required, label, prefill, options)",
+      )
+      .eq("id", data.request_id)
+      .eq("client_id", data.client_id)
+      .maybeSingle();
+    if (error) throw dbFailure(error, "read the document");
+    if (!request) throw fail("This document was not found.");
+    if (request.purpose) throw fail(FUNDING_TEMPLATE);
+    if (request.signing_fields.length === 0) throw fail(NO_FIELDS);
+    const signers = [...request.signing_signers].sort((a, b) => a.position - b.position);
+    const grouped = new Set(signers.map((s) => s.signing_group)).size < signers.length;
+    const roles = signers.map((s) => ({
+      position: s.position,
+      role: s.role?.trim() || `Signer ${s.position}`,
+      signer:
+        s.contact_id !== null && s.contact_id === request.contact_id ? ("contact" as const)
+        : s.user_id ? { user_id: s.user_id }
+        : { name: s.name?.trim() || s.email || "", email: s.email ?? "" },
+      ...(grouped && { group: s.signing_group }),
+    }));
+    const admin = createAdminSupabase();
+    const db = scopedDb(admin, data.client_id);
+    let bytes: Uint8Array;
+    try {
+      bytes = await readSealed(db, admin, request.original_document_id, userId);
+    } catch (caught) {
+      if ((caught as { code?: unknown }).code === "SG002") throw fail(message("SG002"));
+      throw caught;
+    }
+    // the template's own copy of the file: no contact or deal (the generated type cannot say a bigint argument may be null)
+    const copy = await storeText(supabase, admin, { client_id: data.client_id, contact_id: null as unknown as number, opportunity_id: null }, bytes);
+    const saved = await saveSigningTemplate({
+      client_id: data.client_id,
+      template_id: null,
+      name: data.name,
+      title: request.title,
+      document_id: copy,
+      roles,
+      expires_in_days: request.expires_in_days,
+      remind_every_days: request.remind_every_days,
+      fields: request.signing_fields.map((f) => ({ ...f, x: Number(f.x), y: Number(f.y), w: Number(f.w), h: Number(f.h), options: f.options as string[] | null, prefill: f.prefill as (typeof PREFILL_KEYS)[number] | null, kind: f.kind as FieldKind })),
+      not_excluded: true,
+    });
+    if (!saved.ok) {
+      await removeStored(db, admin, copy);
+      return saved;
+    }
+    return { ok: true, data: { template_id: saved.data.template_id } };
   });
 }
 

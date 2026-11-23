@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { StepUp } from "@/components/funding/step-up";
 import { FormError, TextAreaField, TextField } from "@/components/text-field";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { archiveSigningTemplate, changeSigningDeadline, pauseBulkSend, replaceSigner, sendCopiesAgain, sendSigningAgain, startInPerson, voidSigning } from "@/lib/actions/signing";
+import { archiveSigningTemplate, changeSigningDeadline, pauseBulkSend, replaceSigner, saveRequestAsTemplate, sendCopiesAgain, sendSigningAgain, startInPerson, voidSigning } from "@/lib/actions/signing";
 
 // Documents & Contracts for staff (engine Task 84b): Send again, and the signed copy's download; Task 85a: Void and Sign in person; Task
 // 85b: Archive a template; Task 87: Replace signer. Each says what happened in a live region.
@@ -497,5 +497,82 @@ export function BulkSendControls({ clientId, bulkId, paused, canManage, active }
       </span>
       <FormError id={`bulk-${bulkId}-error`} message={error} />
     </span>
+  );
+}
+
+/**
+ * Task ES-2b (item 5): Save as template from a sent document (owners and admins; the page shows it only to them and the action checks
+ * again): its name (the title to start with) and the exclusions box, ticked by the person saving. The new template opens in the editor.
+ */
+export function SaveAsTemplateButton({ clientId, requestId, title, excluded }: { clientId: number; requestId: number; title: string; excluded: string[] }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const id = `save-template-${requestId}`;
+
+  async function save(form: HTMLFormElement) {
+    const data = new FormData(form);
+    setBusy(true);
+    setError(null);
+    setStatus("Saving the template…");
+    const result = await saveRequestAsTemplate({
+      client_id: clientId,
+      request_id: requestId,
+      name: String(data.get("name") ?? ""),
+      not_excluded: data.get("not_excluded") === "on",
+    }).catch(() => ({ ok: false as const, error: UNREACHABLE }));
+    if (!result.ok) {
+      setBusy(false);
+      setStatus("");
+      return setError(result.error);
+    }
+    setStatus("Saved. Opening the template…");
+    router.push(`/clients/${clientId}/documents/templates/${result.data.template_id}?saved=1`);
+  }
+
+  if (!open) {
+    return (
+      <div className="flex flex-col items-start gap-1">
+        <p className="meta">Save this document, its fields, its signers and its deadline as a template to send again.</p>
+        <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
+          Save as a template
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <form
+      method="post"
+      className="flex flex-col items-start gap-3 rounded-md border p-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save(event.currentTarget);
+      }}
+    >
+      <TextField label="Template name" id={`${id}-name`} name="name" required maxLength={120} autoComplete="off" defaultValue={title} hint="Only your team sees it." />
+      <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" name="not_excluded" className="mt-1 size-5 shrink-0" aria-describedby={`${id}-kinds`} />
+        <span>This document is none of the kinds listed below, which cannot be signed this way.</span>
+      </label>
+      <ul id={`${id}-kinds`} className="meta ml-6 list-disc">
+        {excluded.map((kind) => (
+          <li key={kind}>{kind}</li>
+        ))}
+      </ul>
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" size="sm" disabled={busy}>
+          Save as a template
+        </Button>
+        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setOpen(false)}>
+          Cancel
+        </Button>
+      </div>
+      <p role="status" className="meta min-h-5">
+        {status}
+      </p>
+      <FormError id={`${id}-error`} message={error} />
+    </form>
   );
 }

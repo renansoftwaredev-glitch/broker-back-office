@@ -2,7 +2,8 @@ import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { PageHeader } from "@/components/page-header";
 import { Details, Section } from "@/components/contact-sections";
-import { DeadlineButton, InPersonButton, ReplaceSignerButton, SendAgainButton, SendCopiesAgainButton, SignedCopyButton, VoidButton } from "@/components/signing-buttons";
+import { DeadlineButton, InPersonButton, ReplaceSignerButton, SaveAsTemplateButton, SendAgainButton, SendCopiesAgainButton, SignedCopyButton, VoidButton } from "@/components/signing-buttons";
+import { EXCLUDED_KINDS } from "@/lib/signing/disclosure";
 import { SigningEvents } from "@/components/signing-events";
 import { StatusBadge } from "@/components/status-badge";
 import { contactName } from "@/lib/contacts/phone";
@@ -143,6 +144,10 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
               />
             )}
             {open && (powers.admin || request.sent_by === userId) && <VoidButton clientId={clientId} requestId={request.id} />}
+            {/* Task ES-2b (item 5): owners and admins save a sent document with its fields as a template (never a funding document) */}
+            {powers.admin && !request.purpose && request.signing_fields.length > 0 && (
+              <SaveAsTemplateButton clientId={clientId} requestId={request.id} title={request.title} excluded={EXCLUDED_KINDS} />
+            )}
           </Section>
 
           <Section id="signers" title="Signers">

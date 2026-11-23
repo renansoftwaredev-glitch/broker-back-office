@@ -28,7 +28,7 @@ export default async function TemplatePage({ params, searchParams }: PageProps<"
       ? null
       : supabase
           .from("signing_templates")
-          .select("id, name, title, document_id, roles, expires_in_days, remind_every_days, version, signing_fields(signer_position, kind, page, x, y, w, h, required, label, prefill, options)")
+          .select("id, name, title, document_id, roles, expires_in_days, remind_every_days, version, revision, signing_fields(signer_position, kind, page, x, y, w, h, required, label, prefill, options)")
           .eq("client_id", clientId)
           .eq("id", id)
           .is("archived_at", null)
@@ -54,6 +54,7 @@ export default async function TemplatePage({ params, searchParams }: PageProps<"
           fields: [...template.signing_fields].map((f) => ({ ...f, kind: f.kind as EditorTemplate["fields"][number]["kind"], options: f.options as string[] | null, x: Number(f.x), y: Number(f.y), w: Number(f.w), h: Number(f.h) })),
           content: content?.success ? content.data : null,
           logo: stored?.logo ? Buffer.from(stored.logo.replace(/^\\x/, ""), "hex").toString("base64") : null,
+          revision: template.revision, // Task ES-2b: the editor saves as you go from this one
         }
       : null;
 
