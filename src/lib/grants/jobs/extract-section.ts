@@ -29,7 +29,7 @@ import { extractAnswerSchema, GATING_PARTS, itemValue, numbersOf, type ProfilePa
 import * as EXTRACT from "../research/prompts/extract";
 import * as SUPPORT from "../research/prompts/support";
 import { batchReserve, type CallSize, capAllows, worstCaseMicrocents } from "../research/reserve";
-import { readingOrder, SECTION_MAX_CHARS, type SectionKind } from "../research/split";
+import { readingOrder, type SectionKind, WINDOW_CHARS, WINDOW_OVERLAP } from "../research/split";
 import { verifyQuotes } from "../research/verify-quotes";
 import { JOB_MAX_ATTEMPTS } from "./backoff";
 import { CALL_ROOM_MS, outcomeOf } from "./extract-document";
@@ -316,14 +316,15 @@ export const versionCalls = (admin: Admin, ctx: VersionContext, reads: readonly 
   sectionsCalls(admin, ctx, ctx.sections, true, reads);
 
 /**
- * Every call a document not read yet can need: a document at the official limit (OFFICIAL_LIMITS.maxChars) in sections of SECTION_MAX_CHARS,
- * each with its support check, under the longest title the knowledge table takes.
+ * Every call a document not read yet can need: a document at the official limit (OFFICIAL_LIMITS.maxChars) read as one section in windows of
+ * WINDOW_CHARS (FR-4: the overlaps make more calls than whole sections would), each with its support check, under the longest title the
+ * knowledge table takes.
  */
 // shortcut: a document of many short sections makes more calls than this (each costs its output tokens); count its sections once it is fetched
 export function unreadDocumentCalls(): { extract: CallSize[]; support: CallSize[] } {
-  const section = { id: 0, section_no: 0, heading: "", section_kind: "other" as SectionKind, char_start: 0, char_end: 0, page_from: 1, page_to: 1, section_hash: "", text: "x".repeat(SECTION_MAX_CHARS) };
+  const section = { id: 0, section_no: 0, heading: "", section_kind: "other" as SectionKind, char_start: 0, char_end: 0, page_from: 1, page_to: 1, section_hash: "", text: "x".repeat(WINDOW_CHARS) };
   const doc = { title: "x".repeat(1_000), doc_type: "other" };
-  const n = Math.ceil(OFFICIAL_LIMITS.maxChars / SECTION_MAX_CHARS);
+  const n = 1 + Math.ceil((OFFICIAL_LIMITS.maxChars - WINDOW_CHARS) / (WINDOW_CHARS - WINDOW_OVERLAP));
   return { extract: Array.from({ length: n }, () => extractCall(doc, section)), support: Array.from({ length: n }, () => supportCall(section, null)) };
 }
 

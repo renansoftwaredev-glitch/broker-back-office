@@ -53,7 +53,7 @@
         "requirements": 215,
         "nofos": 6,
         "agencies": 6,
-        "sections_read": 18,
+        "sections_read": 26,
         "pairs": 260,
         "kept": 209,
         "value_cleared": 31,
@@ -73,7 +73,7 @@
       }
     },
     "modelBar": "not measured",
-    "goldHash": "07698b2eb51d25ea1c5390babde5734716cff62ca6fa1ed00bd52b91441615bd"
+    "goldHash": "07a78cb45893eeba6025e142fcf3258c020179025957eb704699cf1ec051ac07"
   },
   "e4": {
     "version": "v1",
@@ -82,7 +82,7 @@
       "detail": {
         "criteria": 75,
         "nofos": 5,
-        "sections_read": 7,
+        "sections_read": 8,
         "pairs": 88,
         "kept": 75,
         "value_cleared": 13,
@@ -99,7 +99,7 @@
       }
     },
     "modelBar": "not measured",
-    "goldHash": "7b80d586ddd924ab12d13f832931d004b238668f057ced743a9367bdd2478fa6"
+    "goldHash": "1714a9eca2aba6967d8c1d794af831b5cdd78d07750a4361baff9d354e05519d"
   },
   "e5": {
     "version": "v1",

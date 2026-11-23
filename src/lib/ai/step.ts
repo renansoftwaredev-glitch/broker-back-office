@@ -260,6 +260,7 @@ const STRUCTURED_MAX_TOKENS = 8_192;
 // non-streaming guard (an expected time over 10 minutes at 128,000 tokens an hour) never refuses the call, whatever timeout the client has.
 export const GRANT_FACTS_MAX_TOKENS = 20_000;
 /** Phase 3 (ruling P3-12): one call per job, each kind's own output and time limits. Every Phase 3 caller passes GRANT_RESEARCH_TIMEOUT_MS[kind] as timeoutMs (the SDK default is 20 s). */
+// FR-4 (L1, LIVE CHECK 15): extract's 8,000 and 150 s hold for split.ts's 20,000-character sections: about 4,600 tokens and 33 s on the measured line
 export const GRANT_RESEARCH_MAX_TOKENS = { grant_extract: 8_000, grant_support: 1_500, grant_infer: 12_000, grant_brief: 12_000 } as const;
 export const GRANT_RESEARCH_TIMEOUT_MS = { grant_extract: 150_000, grant_support: 60_000, grant_infer: 240_000, grant_brief: 240_000 } as const;
 type Effort = "low" | "medium" | "high" | "xhigh" | "max";

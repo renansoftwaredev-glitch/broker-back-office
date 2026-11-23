@@ -69,16 +69,23 @@ describe("split", () => {
     expect([one!.page_from, one!.page_to]).toEqual([1, 3]);
   });
   it("windows a 130,000-character section, losing nothing", () => {
-    expect([SECTION_MAX_CHARS, WINDOW_CHARS, WINDOW_OVERLAP]).toEqual([60_000, 30_000, 1_500]);
+    expect([SECTION_MAX_CHARS, WINDOW_CHARS, WINDOW_OVERLAP]).toEqual([20_000, 20_000, 1_500]);
     const text = `Section A. Program Description ${"word ".repeat(26_000)}`;
     const sections = split(text, [0]);
-    expect(sections.map((s) => s.char_start)).toEqual([0, 28_500, 57_000, 85_500, 114_000]);
+    expect(sections.map((s) => s.char_start)).toEqual([0, 18_500, 37_000, 55_500, 74_000, 92_500, 111_000]);
     expect(new Set(sections.map((s) => s.heading)).size).toBe(1);
     const covered = new Set<number>();
     for (const s of sections) for (let i = s.char_start; i < s.char_end; i++) covered.add(i);
     expect(covered.size).toBe(text.length);
     expect(sections.at(-1)!.char_end).toBe(text.length);
     expect(sections.every((s) => s.char_end - s.char_start <= WINDOW_CHARS)).toBe(true);
+  });
+  // FR-4 (L1, LIVE CHECK 15): the 43,534-character section whose extract ran out of output tokens is now read in windows that each fit the call
+  it("reads a section over the limit in windows of at most 20,000 characters", () => {
+    const heading = "Section A. Program Description ";
+    const big = split(`${heading}${"x".repeat(43_534 - heading.length)}`, [0]);
+    expect(big.map((s) => [s.char_start, s.char_end])).toEqual([[0, 20_000], [18_500, 38_500], [37_000, 43_534]]);
+    expect(big.every((s) => s.char_end - s.char_start <= SECTION_MAX_CHARS)).toBe(true);
   });
 });
 
@@ -129,11 +136,11 @@ describe("split on messy documents", () => {
     const text = "Section A. Rural Description and Requirements for Applicants and Their Partners Statewide Section B. Awards Section C. Eligibility";
     expect(split(text, [0])[0]!.heading).toBe("Section A. Rural Description and Requirements for Applicants");
   });
-  it("splits a 60,000-character section whole and a 60,001 one into windows, with a short last window", () => {
+  it("splits a 20,000-character section whole and a 20,001 one into windows, with a short last window", () => {
     const head = "Section A. Program Description ";
-    expect(split(head + "a".repeat(60_000 - head.length), [0])).toHaveLength(1);
-    const over = split(head + "a".repeat(60_001 - head.length), [0]);
-    expect(over.map((s) => [s.char_start, s.char_end])).toEqual([[0, 30_000], [28_500, 58_500], [57_000, 60_001]]);
+    expect(split(head + "a".repeat(20_000 - head.length), [0])).toHaveLength(1);
+    const over = split(head + "a".repeat(20_001 - head.length), [0]);
+    expect(over.map((s) => [s.char_start, s.char_end])).toEqual([[0, 20_000], [18_500, 20_001]]);
   });
   it("reports pages by the last start at or before an offset when a page is empty", () => {
     expect(normalizeText(["a", "", "b"]).pageStarts).toEqual([0, 1, 2]);

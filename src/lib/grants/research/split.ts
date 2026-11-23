@@ -3,8 +3,10 @@
 import { createHash } from "node:crypto";
 
 export const FOLD_VERSION = 1;
-export const SECTION_MAX_CHARS = 60_000; // [A] spec §6.3
-export const WINDOW_CHARS = 30_000;
+// FR-4 (L1, LIVE CHECK 15, measured 2026-11-23, spec §6.7): one extract call writes about 800 + 0.19 output tokens a character, so a
+// 43,534-character section passed its 8,000 max tokens; at 20,000 characters it writes about 4,600 (42% to spare) in about 33 s of 150
+export const SECTION_MAX_CHARS = 20_000;
+export const WINDOW_CHARS = SECTION_MAX_CHARS; // a window is never larger than the largest whole section, so every call fits the same limits
 export const WINDOW_OVERLAP = 1_500;
 
 export type SectionKind =

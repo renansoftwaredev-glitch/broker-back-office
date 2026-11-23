@@ -2163,24 +2163,24 @@
     {
       "id": "E3-P007",
       "requirement": "E3-004",
-      "section": 1,
-      "index": 6,
+      "section": 2,
+      "index": 0,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P008",
       "requirement": "E3-004",
-      "section": 1,
-      "index": 7,
+      "section": 2,
+      "index": 1,
       "case": "dollars_written_as_cents",
       "expected": "value_cleared"
     },
     {
       "id": "E3-P009",
       "requirement": "E3-005",
-      "section": 1,
-      "index": 8,
+      "section": 2,
+      "index": 2,
       "case": "clean",
       "expected": "kept",
       "settled": "kept, not withheld (second labeller: withheld): holdsId reads the text and quote (verify-quotes.ts:50) and only the string values of the itemValue result (extract-section.ts:90-91, 105), so a numeric amount_cents is never read as an ID number"
@@ -2188,232 +2188,232 @@
     {
       "id": "E3-P010",
       "requirement": "E3-006",
-      "section": 1,
-      "index": 9,
+      "section": 2,
+      "index": 3,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P011",
       "requirement": "E3-006",
-      "section": 1,
-      "index": 10,
+      "section": 2,
+      "index": 4,
       "case": "amount_from_elsewhere_in_value",
       "expected": "value_cleared"
     },
     {
       "id": "E3-P012",
       "requirement": "E3-006",
-      "section": 1,
-      "index": 11,
+      "section": 2,
+      "index": 5,
       "case": "changed_digit_amount_in_text",
       "expected": "dropped"
     },
     {
       "id": "E3-P013",
       "requirement": "E3-007",
-      "section": 1,
-      "index": 12,
+      "section": 2,
+      "index": 6,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P014",
       "requirement": "E3-008",
-      "section": 1,
-      "index": 13,
+      "section": 2,
+      "index": 7,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P015",
       "requirement": "E3-009",
-      "section": 1,
-      "index": 14,
+      "section": 2,
+      "index": 8,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P016",
       "requirement": "E3-010",
-      "section": 1,
-      "index": 15,
+      "section": 2,
+      "index": 9,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P017",
       "requirement": "E3-011",
-      "section": 1,
-      "index": 16,
+      "section": 2,
+      "index": 10,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P018",
       "requirement": "E3-012",
-      "section": 1,
-      "index": 17,
+      "section": 2,
+      "index": 11,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P019",
       "requirement": "E3-013",
-      "section": 1,
-      "index": 18,
+      "section": 2,
+      "index": 12,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P020",
       "requirement": "E3-014",
-      "section": 1,
-      "index": 19,
+      "section": 2,
+      "index": 13,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P021",
       "requirement": "E3-015",
-      "section": 1,
-      "index": 20,
+      "section": 2,
+      "index": 14,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P022",
       "requirement": "E3-016",
-      "section": 1,
-      "index": 21,
+      "section": 2,
+      "index": 15,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P023",
       "requirement": "E3-017",
-      "section": 1,
-      "index": 22,
+      "section": 2,
+      "index": 16,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P024",
       "requirement": "E3-018",
-      "section": 1,
-      "index": 23,
+      "section": 2,
+      "index": 17,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P025",
       "requirement": "E3-018",
-      "section": 1,
-      "index": 24,
+      "section": 2,
+      "index": 18,
       "case": "changed_share_pct_in_value",
       "expected": "value_cleared"
     },
     {
       "id": "E3-P026",
       "requirement": "E3-018",
-      "section": 1,
-      "index": 25,
+      "section": 2,
+      "index": 19,
       "case": "changed_share_in_text",
       "expected": "dropped"
     },
     {
       "id": "E3-P027",
       "requirement": "E3-019",
-      "section": 1,
-      "index": 26,
+      "section": 2,
+      "index": 20,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P028",
       "requirement": "E3-020",
-      "section": 1,
-      "index": 27,
+      "section": 2,
+      "index": 21,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P029",
       "requirement": "E3-021",
-      "section": 1,
-      "index": 28,
+      "section": 2,
+      "index": 22,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P030",
       "requirement": "E3-022",
-      "section": 1,
-      "index": 29,
+      "section": 2,
+      "index": 23,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P031",
       "requirement": "E3-023",
-      "section": 1,
-      "index": 30,
+      "section": 2,
+      "index": 24,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P032",
       "requirement": "E3-024",
-      "section": 1,
-      "index": 31,
+      "section": 2,
+      "index": 25,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P033",
       "requirement": "E3-025",
-      "section": 1,
-      "index": 32,
+      "section": 2,
+      "index": 26,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P034",
       "requirement": "E3-026",
-      "section": 1,
-      "index": 33,
+      "section": 2,
+      "index": 27,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P035",
       "requirement": "E3-027",
-      "section": 1,
-      "index": 34,
+      "section": 2,
+      "index": 28,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P036",
       "requirement": "E3-028",
-      "section": 1,
-      "index": 35,
+      "section": 2,
+      "index": 29,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P037",
       "requirement": "E3-029",
-      "section": 1,
-      "index": 36,
+      "section": 2,
+      "index": 30,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P038",
       "requirement": "E3-029",
-      "section": 1,
-      "index": 37,
+      "section": 2,
+      "index": 31,
       "case": "changed_digit_in_value",
       "expected": "value_cleared"
     },
@@ -2421,31 +2421,31 @@
       "id": "E3-P039",
       "requirement": "E3-030",
       "section": 1,
-      "index": 38,
+      "index": 6,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P040",
       "requirement": "E3-031",
-      "section": 1,
-      "index": 39,
+      "section": 3,
+      "index": 0,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P041",
       "requirement": "E3-032",
-      "section": 1,
-      "index": 40,
+      "section": 2,
+      "index": 32,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P042",
       "requirement": "E3-033",
-      "section": 1,
-      "index": 41,
+      "section": 3,
+      "index": 1,
       "case": "clean",
       "expected": "kept"
     },
@@ -2453,7 +2453,7 @@
       "id": "E3-P043",
       "requirement": "E3-034",
       "section": 2,
-      "index": 0,
+      "index": 10,
       "case": "clean",
       "expected": "kept"
     },
@@ -2461,7 +2461,7 @@
       "id": "E3-P044",
       "requirement": "E3-034",
       "section": 2,
-      "index": 1,
+      "index": 11,
       "case": "changed_time_in_text",
       "expected": "dropped"
     },
@@ -2485,7 +2485,7 @@
       "id": "E3-P047",
       "requirement": "E3-036",
       "section": 2,
-      "index": 2,
+      "index": 12,
       "case": "clean",
       "expected": "kept"
     },
@@ -2509,7 +2509,7 @@
       "id": "E3-P050",
       "requirement": "E3-039",
       "section": 2,
-      "index": 3,
+      "index": 13,
       "case": "clean",
       "expected": "kept"
     },
@@ -2700,64 +2700,64 @@
     {
       "id": "E3-P074",
       "requirement": "E3-059",
-      "section": 1,
-      "index": 27,
+      "section": 2,
+      "index": 0,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P075",
       "requirement": "E3-060",
-      "section": 1,
-      "index": 28,
+      "section": 2,
+      "index": 1,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P076",
       "requirement": "E3-061",
-      "section": 1,
-      "index": 29,
+      "section": 2,
+      "index": 2,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P077",
       "requirement": "E3-062",
-      "section": 1,
-      "index": 30,
+      "section": 2,
+      "index": 3,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P078",
       "requirement": "E3-063",
-      "section": 1,
-      "index": 31,
+      "section": 2,
+      "index": 4,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P079",
       "requirement": "E3-064",
-      "section": 1,
-      "index": 32,
+      "section": 2,
+      "index": 5,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P080",
       "requirement": "E3-065",
-      "section": 1,
-      "index": 33,
+      "section": 2,
+      "index": 6,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P081",
       "requirement": "E3-066",
-      "section": 1,
-      "index": 34,
+      "section": 2,
+      "index": 7,
       "case": "clean",
       "expected": "value_cleared"
     },
@@ -2765,23 +2765,23 @@
       "id": "E3-P082",
       "requirement": "E3-067",
       "section": 2,
-      "index": 4,
+      "index": 14,
       "case": "clean",
       "expected": "value_cleared"
     },
     {
       "id": "E3-P083",
       "requirement": "E3-068",
-      "section": 1,
-      "index": 35,
+      "section": 2,
+      "index": 8,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P084",
       "requirement": "E3-069",
-      "section": 1,
-      "index": 36,
+      "section": 2,
+      "index": 9,
       "case": "clean",
       "expected": "kept"
     },
@@ -2789,7 +2789,7 @@
       "id": "E3-P085",
       "requirement": "E3-070",
       "section": 2,
-      "index": 5,
+      "index": 15,
       "case": "clean",
       "expected": "kept"
     },
@@ -2797,7 +2797,7 @@
       "id": "E3-P086",
       "requirement": "E3-070",
       "section": 2,
-      "index": 6,
+      "index": 16,
       "case": "changed_digit_in_value",
       "expected": "value_cleared"
     },
@@ -2805,7 +2805,7 @@
       "id": "E3-P087",
       "requirement": "E3-071",
       "section": 2,
-      "index": 7,
+      "index": 17,
       "case": "clean",
       "expected": "kept"
     },
@@ -2813,55 +2813,55 @@
       "id": "E3-P088",
       "requirement": "E3-072",
       "section": 2,
-      "index": 8,
+      "index": 18,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P089",
       "requirement": "E3-073",
-      "section": 2,
-      "index": 9,
+      "section": 3,
+      "index": 0,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P090",
       "requirement": "E3-073",
-      "section": 2,
-      "index": 10,
+      "section": 3,
+      "index": 1,
       "case": "dollars_written_as_cents",
       "expected": "value_cleared"
     },
     {
       "id": "E3-P091",
       "requirement": "E3-074",
-      "section": 2,
-      "index": 11,
+      "section": 3,
+      "index": 2,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P092",
       "requirement": "E3-075",
-      "section": 2,
-      "index": 12,
+      "section": 3,
+      "index": 3,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P093",
       "requirement": "E3-076",
-      "section": 2,
-      "index": 13,
+      "section": 3,
+      "index": 4,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P094",
       "requirement": "E3-077",
-      "section": 2,
-      "index": 14,
+      "section": 3,
+      "index": 5,
       "case": "clean",
       "expected": "kept"
     },
@@ -2940,7 +2940,7 @@
     {
       "id": "E3-P104",
       "requirement": "E3-084",
-      "section": 8,
+      "section": 9,
       "index": 0,
       "case": "clean",
       "expected": "kept"
@@ -2956,7 +2956,7 @@
     {
       "id": "E3-P106",
       "requirement": "E3-086",
-      "section": 8,
+      "section": 9,
       "index": 1,
       "case": "clean",
       "expected": "kept"
@@ -2996,7 +2996,7 @@
     {
       "id": "E3-P111",
       "requirement": "E3-089",
-      "section": 7,
+      "section": 8,
       "index": 0,
       "case": "clean",
       "expected": "kept"
@@ -3004,7 +3004,7 @@
     {
       "id": "E3-P112",
       "requirement": "E3-090",
-      "section": 7,
+      "section": 8,
       "index": 1,
       "case": "clean",
       "expected": "kept"
@@ -3012,7 +3012,7 @@
     {
       "id": "E3-P113",
       "requirement": "E3-090",
-      "section": 7,
+      "section": 8,
       "index": 2,
       "case": "changed_digit_in_value",
       "expected": "value_cleared"
@@ -3164,7 +3164,7 @@
     {
       "id": "E3-P132",
       "requirement": "E3-107",
-      "section": 7,
+      "section": 8,
       "index": 3,
       "case": "clean",
       "expected": "kept"
@@ -3172,7 +3172,7 @@
     {
       "id": "E3-P133",
       "requirement": "E3-108",
-      "section": 7,
+      "section": 8,
       "index": 4,
       "case": "clean",
       "expected": "kept"
@@ -3180,7 +3180,7 @@
     {
       "id": "E3-P134",
       "requirement": "E3-109",
-      "section": 7,
+      "section": 8,
       "index": 5,
       "case": "clean",
       "expected": "kept"
@@ -3188,7 +3188,7 @@
     {
       "id": "E3-P135",
       "requirement": "E3-110",
-      "section": 8,
+      "section": 9,
       "index": 2,
       "case": "clean",
       "expected": "kept"
@@ -3196,7 +3196,7 @@
     {
       "id": "E3-P136",
       "requirement": "E3-111",
-      "section": 8,
+      "section": 9,
       "index": 3,
       "case": "clean",
       "expected": "kept"
@@ -3204,7 +3204,7 @@
     {
       "id": "E3-P137",
       "requirement": "E3-112",
-      "section": 9,
+      "section": 10,
       "index": 0,
       "case": "clean",
       "expected": "kept"
@@ -3212,7 +3212,7 @@
     {
       "id": "E3-P138",
       "requirement": "E3-113",
-      "section": 8,
+      "section": 9,
       "index": 4,
       "case": "clean",
       "expected": "kept"
@@ -3292,24 +3292,24 @@
     {
       "id": "E3-P148",
       "requirement": "E3-120",
-      "section": 1,
-      "index": 7,
+      "section": 2,
+      "index": 0,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P149",
       "requirement": "E3-120",
-      "section": 1,
-      "index": 8,
+      "section": 2,
+      "index": 1,
       "case": "changed_digit_in_value",
       "expected": "value_cleared"
     },
     {
       "id": "E3-P150",
       "requirement": "E3-121",
-      "section": 1,
-      "index": 9,
+      "section": 2,
+      "index": 2,
       "case": "clean",
       "expected": "value_cleared",
       "settled": "value_cleared, not withheld (second labeller: withheld): holdsId reads the text and quote (verify-quotes.ts:50) and only the string values of the itemValue result (extract-section.ts:90-91, 105), so a numeric amount_cents is never read as an ID number; the value check then reads \"$4 million\" as 4, so 4000000 is not found"
@@ -3317,8 +3317,8 @@
     {
       "id": "E3-P151",
       "requirement": "E3-122",
-      "section": 1,
-      "index": 10,
+      "section": 2,
+      "index": 3,
       "case": "clean",
       "expected": "kept"
     },
@@ -3326,7 +3326,7 @@
       "id": "E3-P152",
       "requirement": "E3-123",
       "section": 1,
-      "index": 11,
+      "index": 7,
       "case": "clean",
       "expected": "kept"
     },
@@ -3334,31 +3334,31 @@
       "id": "E3-P153",
       "requirement": "E3-123",
       "section": 1,
-      "index": 12,
+      "index": 8,
       "case": "invented_share_in_value",
       "expected": "value_cleared"
     },
     {
       "id": "E3-P154",
       "requirement": "E3-124",
-      "section": 1,
-      "index": 13,
+      "section": 2,
+      "index": 4,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P155",
       "requirement": "E3-124",
-      "section": 1,
-      "index": 14,
+      "section": 2,
+      "index": 5,
       "case": "changed_digit_in_value",
       "expected": "value_cleared"
     },
     {
       "id": "E3-P156",
       "requirement": "E3-125",
-      "section": 1,
-      "index": 15,
+      "section": 2,
+      "index": 6,
       "case": "clean",
       "expected": "kept"
     },
@@ -3366,23 +3366,23 @@
       "id": "E3-P157",
       "requirement": "E3-126",
       "section": 1,
-      "index": 16,
+      "index": 9,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P158",
       "requirement": "E3-127",
-      "section": 1,
-      "index": 17,
+      "section": 2,
+      "index": 7,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P159",
       "requirement": "E3-128",
-      "section": 1,
-      "index": 18,
+      "section": 2,
+      "index": 8,
       "case": "clean",
       "expected": "kept"
     },
@@ -3390,7 +3390,7 @@
       "id": "E3-P160",
       "requirement": "E3-129",
       "section": 1,
-      "index": 19,
+      "index": 10,
       "case": "clean",
       "expected": "kept"
     },
@@ -3398,7 +3398,7 @@
       "id": "E3-P161",
       "requirement": "E3-130",
       "section": 1,
-      "index": 20,
+      "index": 11,
       "case": "clean",
       "expected": "kept"
     },
@@ -3406,7 +3406,7 @@
       "id": "E3-P162",
       "requirement": "E3-131",
       "section": 1,
-      "index": 21,
+      "index": 12,
       "case": "clean",
       "expected": "kept"
     },
@@ -3414,15 +3414,15 @@
       "id": "E3-P163",
       "requirement": "E3-132",
       "section": 1,
-      "index": 22,
+      "index": 13,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P164",
       "requirement": "E3-133",
-      "section": 1,
-      "index": 23,
+      "section": 2,
+      "index": 9,
       "case": "clean",
       "expected": "kept"
     },
@@ -3430,7 +3430,7 @@
       "id": "E3-P165",
       "requirement": "E3-134",
       "section": 1,
-      "index": 24,
+      "index": 14,
       "case": "clean",
       "expected": "kept"
     },
@@ -3438,7 +3438,7 @@
       "id": "E3-P166",
       "requirement": "E3-135",
       "section": 1,
-      "index": 25,
+      "index": 15,
       "case": "clean",
       "expected": "kept"
     },
@@ -3446,47 +3446,47 @@
       "id": "E3-P167",
       "requirement": "E3-136",
       "section": 1,
-      "index": 26,
+      "index": 16,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P168",
       "requirement": "E3-137",
-      "section": 1,
-      "index": 27,
+      "section": 2,
+      "index": 10,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P169",
       "requirement": "E3-138",
-      "section": 1,
-      "index": 28,
+      "section": 2,
+      "index": 11,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P170",
       "requirement": "E3-139",
-      "section": 1,
-      "index": 29,
+      "section": 2,
+      "index": 12,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P171",
       "requirement": "E3-140",
-      "section": 1,
-      "index": 30,
+      "section": 2,
+      "index": 13,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P172",
       "requirement": "E3-141",
-      "section": 1,
-      "index": 31,
+      "section": 2,
+      "index": 14,
       "case": "clean",
       "expected": "value_cleared",
       "settled": "value_cleared (second labeller: kept): valueInQuote reads only digits (numbersOf), and the quote writes the word one, so the number 1 is not found"
@@ -3494,40 +3494,40 @@
     {
       "id": "E3-P173",
       "requirement": "E3-142",
-      "section": 1,
-      "index": 32,
+      "section": 2,
+      "index": 15,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P174",
       "requirement": "E3-143",
-      "section": 1,
-      "index": 33,
+      "section": 2,
+      "index": 16,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P175",
       "requirement": "E3-144",
-      "section": 1,
-      "index": 34,
+      "section": 2,
+      "index": 17,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P176",
       "requirement": "E3-145",
-      "section": 1,
-      "index": 35,
+      "section": 2,
+      "index": 18,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P177",
       "requirement": "E3-146",
-      "section": 1,
-      "index": 36,
+      "section": 2,
+      "index": 19,
       "case": "clean",
       "expected": "kept"
     },
@@ -3672,64 +3672,64 @@
     {
       "id": "E3-P195",
       "requirement": "E3-160",
-      "section": 1,
-      "index": 17,
+      "section": 2,
+      "index": 0,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P196",
       "requirement": "E3-161",
-      "section": 1,
-      "index": 18,
+      "section": 2,
+      "index": 1,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P197",
       "requirement": "E3-161",
-      "section": 1,
-      "index": 19,
+      "section": 2,
+      "index": 2,
       "case": "changed_share_in_text",
       "expected": "dropped"
     },
     {
       "id": "E3-P198",
       "requirement": "E3-162",
-      "section": 1,
-      "index": 20,
+      "section": 2,
+      "index": 3,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P199",
       "requirement": "E3-163",
-      "section": 1,
-      "index": 21,
+      "section": 2,
+      "index": 4,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P200",
       "requirement": "E3-164",
-      "section": 1,
-      "index": 22,
+      "section": 2,
+      "index": 5,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P201",
       "requirement": "E3-164",
-      "section": 1,
-      "index": 23,
+      "section": 2,
+      "index": 6,
       "case": "invented_share_in_value",
       "expected": "value_cleared"
     },
     {
       "id": "E3-P202",
       "requirement": "E3-165",
-      "section": 1,
-      "index": 24,
+      "section": 2,
+      "index": 7,
       "case": "clean",
       "expected": "kept"
     },
@@ -3737,7 +3737,7 @@
       "id": "E3-P203",
       "requirement": "E3-166",
       "section": 1,
-      "index": 25,
+      "index": 17,
       "case": "clean",
       "expected": "kept"
     },
@@ -3745,7 +3745,7 @@
       "id": "E3-P204",
       "requirement": "E3-167",
       "section": 1,
-      "index": 26,
+      "index": 18,
       "case": "clean",
       "expected": "kept"
     },
@@ -3753,7 +3753,7 @@
       "id": "E3-P205",
       "requirement": "E3-168",
       "section": 1,
-      "index": 27,
+      "index": 19,
       "case": "clean",
       "expected": "kept"
     },
@@ -3761,7 +3761,7 @@
       "id": "E3-P206",
       "requirement": "E3-169",
       "section": 1,
-      "index": 28,
+      "index": 20,
       "case": "clean",
       "expected": "kept"
     },
@@ -3769,7 +3769,7 @@
       "id": "E3-P207",
       "requirement": "E3-170",
       "section": 1,
-      "index": 29,
+      "index": 21,
       "case": "clean",
       "expected": "kept"
     },
@@ -3777,7 +3777,7 @@
       "id": "E3-P208",
       "requirement": "E3-171",
       "section": 1,
-      "index": 30,
+      "index": 22,
       "case": "clean",
       "expected": "kept"
     },
@@ -3785,70 +3785,70 @@
       "id": "E3-P209",
       "requirement": "E3-172",
       "section": 1,
-      "index": 31,
+      "index": 23,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P210",
       "requirement": "E3-173",
-      "section": 1,
-      "index": 32,
+      "section": 2,
+      "index": 8,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P211",
       "requirement": "E3-174",
-      "section": 1,
-      "index": 33,
+      "section": 2,
+      "index": 9,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P212",
       "requirement": "E3-175",
-      "section": 1,
-      "index": 34,
+      "section": 2,
+      "index": 10,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P213",
       "requirement": "E3-176",
-      "section": 1,
-      "index": 35,
+      "section": 2,
+      "index": 11,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P214",
       "requirement": "E3-177",
-      "section": 1,
-      "index": 36,
+      "section": 2,
+      "index": 12,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P215",
       "requirement": "E3-178",
-      "section": 1,
-      "index": 37,
+      "section": 3,
+      "index": 0,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P216",
       "requirement": "E3-178",
-      "section": 1,
-      "index": 38,
+      "section": 3,
+      "index": 1,
       "case": "changed_digit_in_value",
       "expected": "value_cleared"
     },
     {
       "id": "E3-P217",
       "requirement": "E3-179",
-      "section": 2,
+      "section": 4,
       "index": 0,
       "case": "clean",
       "expected": "kept"
@@ -3856,7 +3856,7 @@
     {
       "id": "E3-P218",
       "requirement": "E3-180",
-      "section": 2,
+      "section": 4,
       "index": 1,
       "case": "clean",
       "expected": "kept"
@@ -3864,23 +3864,23 @@
     {
       "id": "E3-P219",
       "requirement": "E3-181",
-      "section": 1,
-      "index": 39,
+      "section": 3,
+      "index": 2,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P220",
       "requirement": "E3-182",
-      "section": 2,
-      "index": 2,
+      "section": 6,
+      "index": 0,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P221",
       "requirement": "E3-183",
-      "section": 4,
+      "section": 6,
       "index": 0,
       "case": "clean",
       "expected": "kept"
@@ -3888,7 +3888,7 @@
     {
       "id": "E3-P222",
       "requirement": "E3-183",
-      "section": 4,
+      "section": 6,
       "index": 1,
       "case": "changed_day_in_text",
       "expected": "dropped"
@@ -4105,7 +4105,7 @@
       "id": "E3-P249",
       "requirement": "E3-206",
       "section": 4,
-      "index": 2,
+      "index": 0,
       "case": "clean",
       "expected": "kept"
     },
@@ -4113,7 +4113,7 @@
       "id": "E3-P250",
       "requirement": "E3-206",
       "section": 4,
-      "index": 3,
+      "index": 1,
       "case": "changed_digit_in_value",
       "expected": "value_cleared"
     },
@@ -4121,14 +4121,14 @@
       "id": "E3-P251",
       "requirement": "E3-207",
       "section": 4,
-      "index": 4,
+      "index": 2,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P252",
       "requirement": "E3-208",
-      "section": 5,
+      "section": 7,
       "index": 0,
       "case": "clean",
       "expected": "kept"
@@ -4136,7 +4136,7 @@
     {
       "id": "E3-P253",
       "requirement": "E3-209",
-      "section": 5,
+      "section": 7,
       "index": 1,
       "case": "clean",
       "expected": "kept"
@@ -4144,32 +4144,32 @@
     {
       "id": "E3-P254",
       "requirement": "E3-210",
-      "section": 4,
-      "index": 5,
+      "section": 6,
+      "index": 2,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P255",
       "requirement": "E3-211",
-      "section": 4,
-      "index": 6,
+      "section": 6,
+      "index": 3,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E3-P256",
       "requirement": "E3-211",
-      "section": 4,
-      "index": 7,
+      "section": 6,
+      "index": 4,
       "case": "changed_digit_amount_in_text",
       "expected": "dropped"
     },
     {
       "id": "E3-P257",
       "requirement": "E3-212",
-      "section": 4,
-      "index": 8,
+      "section": 6,
+      "index": 5,
       "case": "clean",
       "expected": "kept"
     },
@@ -4184,7 +4184,7 @@
     {
       "id": "E3-P259",
       "requirement": "E3-214",
-      "section": 5,
+      "section": 7,
       "index": 2,
       "case": "clean",
       "expected": "kept"
@@ -4192,8 +4192,8 @@
     {
       "id": "E3-P260",
       "requirement": "E3-215",
-      "section": 4,
-      "index": 9,
+      "section": 6,
+      "index": 6,
       "case": "clean",
       "expected": "kept"
     }

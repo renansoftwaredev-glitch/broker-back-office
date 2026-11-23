@@ -88,7 +88,7 @@ Every task's requirements include this section. An implementer sees only this se
 | Customer document limits (unchanged) | 150 pages, 400,000 characters |
 | `OFFICIAL_MAX_PAGES`; `OFFICIAL_MAX_CHARS` | 400; 1_500_000 |
 | `FETCH_MAX_BYTES`; `FETCH_TIMEOUT_MS`; `FETCH_MAX_REDIRECTS`; `HOST_GAP_MS` | 25 MB; 30_000; 3; 10_000 |
-| `SECTION_MAX_CHARS`; `WINDOW_CHARS`; `WINDOW_OVERLAP` | 60_000; 30_000; 1_500 |
+| `SECTION_MAX_CHARS`; `WINDOW_CHARS`; `WINDOW_OVERLAP` | 20_000; 20_000; 1_500 (FR-4, measured in L1; were 60_000; 30_000) |
 | `QUOTE_MIN_CHARS`; `QUOTE_MIN_WORDS`; `STATE_LOCAL_QUOTE_WORDS` | 30; 4; 30 |
 | `GRANT_RESEARCH_TIMEOUT_MS` | `grant_extract` 150_000, `grant_support` 60_000, `grant_infer` 240_000, `grant_brief` 240_000 |
 | `FEDERAL_DOMAINS` | A closed list in `knowledge/licence.ts` of the registrable domains of federal bodies (grants.gov, nsf.gov, nih.gov, hhs.gov, energy.gov, usda.gov, sba.gov, ed.gov, commerce.gov, eda.gov, osti.gov, ftc.gov, ecfr.gov, govinfo.gov, federalregister.gov, sam.gov, usaspending.gov). Only these, `.mil` and `.fed.us` are `public_domain_us_gov`; any other `.gov` host is `link_only` with 30 words (ruling P3-12). |

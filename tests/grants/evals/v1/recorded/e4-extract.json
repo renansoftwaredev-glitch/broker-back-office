@@ -1,5 +1,5 @@
 {
-  "recorded": "hand-written 2026-11-19 to extractAnswerSchema (src/lib/grants/research/claims.ts), not recorded from a real model call: no eval calls the real model or a paid API. Each gold item has one clean recorded item (its statement and quote, with value_json in the extract prompt's form), and some have planted wrong values beside it; a one-off script grouped the hand-written items by the section split() puts each quote in, as \"<nofo>#<section_no>\".",
+  "recorded": "hand-written 2026-11-19 to extractAnswerSchema (src/lib/grants/research/claims.ts), not recorded from a real model call: no eval calls the real model or a paid API. Each gold item has one clean recorded item (its statement and quote, with value_json in the extract prompt's form), and some have planted wrong values beside it; a one-off script grouped the hand-written items by the section split() puts each quote in, as \"<nofo>#<section_no>\"; regrouped 2026-11-23 (FR-4) for sections of at most 20,000 characters, each item in the first section that holds its gold quote.",
   "answers": {
     "ed-eir-expansion-2025#1": {
       "items": [
@@ -14,7 +14,185 @@
           "text": "Competitive Preference Priority 2, Expanding Education Choice (High-Impact Tutoring), can earn up to 5 additional points.",
           "quote": "Competitive Preference Priority 2: Expanding Education Choice (High-Impact Tutoring) (up to 5 points).",
           "value_json": "{\"points\":5,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        }
+      ]
+    },
+    "sba-sbdc-kansas-2027#4": {
+      "items": [
+        {
+          "part": "criterion",
+          "text": "The History of Service narrative is worth 10 points.",
+          "quote": "History of Service: Narrative describing the applicant's history of managing successful entrepreneurial development programs; experience providing management, technical and economic development assistance; compliance with staffing and access requirements; organizational structure; alignment with Host's strategic plan/mission. (10 points)",
+          "value_json": "{\"points\":10,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
         },
+        {
+          "part": "criterion",
+          "text": "The History of Service narrative is worth 10 points.",
+          "quote": "History of Service: Narrative describing the applicant's history of managing successful entrepreneurial development programs; experience providing management, technical and economic development assistance; compliance with staffing and access requirements; organizational structure; alignment with Host's strategic plan/mission. (10 points)",
+          "value_json": "{\"points\":15,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "The Statement of Work is worth 15 points.",
+          "quote": "Statement of Work: Description of the strategic plan and the approach for implementation; ability to provide statutorily required SBDC services and services that meet SBA priorities; ability to modify services to meet the needs of small business concerns in applicant's designated area of service; details of project objectives and milestones with a tactic for attainment; list of core services and activities to be offered on a quarterly basis; and additional special services and/or initiatives. (15 points)",
+          "value_json": "{\"points\":15,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "The narrative on a plan for delivering consulting, advising, counseling, and training in Kansas, the Host's service center locations, and key personnel is worth 30 points.",
+          "quote": "Narrative describing a plan for delivery of consulting, advising, counseling, and training needed by both nascent and existing businesses within the state of Kansas; how the Host will set up Lead and service center locations and the planned locations of service delivery; and qualifications of key personnel and proposed organizational chart. (30 points)",
+          "value_json": "{\"points\":30,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "The Collaboration narrative is worth 15 points.",
+          "quote": "Collaboration: Narrative describing plans for collaboration with SBA Resource Partners (including Women's Business Centers, SCORE, 7j technical assistance providers, Veterans Business Outreach Centers. Federal Agencies, state, and local small business and economic development entities, and other community and small business organizations to deliver core services; and use of academic and other resources to leverage federal funding. Narrative describing plans to establish a territory wide SBDC Advisory Board; and to cooperate with SBA and ASBDC reviews. (15 points)",
+          "value_json": "{\"points\":15,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "The Collaboration narrative is worth 15 points.",
+          "quote": "Collaboration: Narrative describing plans for collaboration with SBA Resource Partners (including Women's Business Centers, SCORE, 7j technical assistance providers, Veterans Business Outreach Centers. Federal Agencies, state, and local small business and economic development entities, and other community and small business organizations to deliver core services; and use of academic and other resources to leverage federal funding. Narrative describing plans to establish a territory wide SBDC Advisory Board; and to cooperate with SBA and ASBDC reviews. (15 points)",
+          "value_json": "{\"points\":100,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "The Financial and Administrative Capacity narrative is worth 30 points.",
+          "quote": "Financial and Administrative Capacity: Narrative describing the Host's planned match contribution for the program year and ability to obtain required match; letters of commitment of match for CY 2027 or in the future; Narrative demonstrating in detail the Host's long-term strategy for securing future match requirements, including letters of support and a plan for future budget periods. Narrative describing the Host's ability to administer the SBDC in accordance with the Notice of Funding Opportunity, OMB circulars and other federal policies and guidance; ability to control program resources; ability to interface with complex reporting systems; and experience in administering other federal grants; details of a sound financial management system. (30 points)",
+          "value_json": "{\"points\":30,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        }
+      ]
+    },
+    "doe-de-foa-0003647-aspect#6": {
+      "items": [
+        {
+          "part": "criterion",
+          "text": "Concept papers are evaluated on Overall NOFO Responsiveness and Viability of the Project, weighted 100%.",
+          "quote": "Concept Paper Criterion: Overall NOFO Responsiveness and Viability of the Project (weight: 100%)",
+          "value_json": "{\"points\":null,\"weight_pct\":100,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "Concept papers are evaluated on Overall NOFO Responsiveness and Viability of the Project, weighted 100%.",
+          "quote": "Concept Paper Criterion: Overall NOFO Responsiveness and Viability of the Project (weight: 100%)",
+          "value_json": "{\"points\":10,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        }
+      ]
+    },
+    "doe-de-foa-0003647-aspect#7": {
+      "items": [
+        {
+          "part": "criterion",
+          "text": "Topic Area 1 Criterion 1, Technical Merit, Innovation, and Impact, is weighted 40%.",
+          "quote": "Topic Area 1 - Criterion 1: Technical Merit, Innovation, and Impact (40%)",
+          "value_json": "{\"points\":null,\"weight_pct\":40,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "Topic Area 1 Criterion 2, Project Demonstration and Market Transformation Plan, is weighted 40%.",
+          "quote": "Topic Area 1 - Criterion 2: Project Demonstration and Market Transformation Plan (40%)",
+          "value_json": "{\"points\":null,\"weight_pct\":40,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "Topic Area 1 Criterion 3, Team and Resources, is weighted 20%.",
+          "quote": "Topic Area 1 - Criterion 3: Team and Resources (20%)",
+          "value_json": "{\"points\":null,\"weight_pct\":20,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "Topic Area 1 Criterion 3, Team and Resources, is weighted 20%.",
+          "quote": "Topic Area 1 - Criterion 3: Team and Resources (20%)",
+          "value_json": "{\"points\":null,\"weight_pct\":40,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "Topic Area 2 Criterion 1, Technical Approach and Impact, is weighted 30%.",
+          "quote": "Topic Area 2 - Criterion 1: Technical Approach and Impact (30%)",
+          "value_json": "{\"points\":null,\"weight_pct\":30,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "Topic Area 2 Criterion 2, Financial and Market Viability, is weighted 25%.",
+          "quote": "Topic Area 2 - Criterion 2: Financial and Market Viability (25%)",
+          "value_json": "{\"points\":null,\"weight_pct\":25,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "Topic Area 2 Criterion 2, Financial and Market Viability, is weighted 25%.",
+          "quote": "Topic Area 2 - Criterion 2: Financial and Market Viability (25%)",
+          "value_json": "{\"points\":null,\"weight_pct\":35,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "Topic Area 2 Criterion 3, Management and Organization, is weighted 25%.",
+          "quote": "Topic Area 2 - Criterion 3: Management and Organization (25%)",
+          "value_json": "{\"points\":null,\"weight_pct\":25,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "Topic Area 2 Criterion 4, Workplan, is weighted 20%.",
+          "quote": "Topic Area 2 - Criterion 4: Workplan (20%)",
+          "value_json": "{\"points\":null,\"weight_pct\":20,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "The Selection Official may consider the degree to which the project exhibits technological diversity compared with the existing DOE project portfolio.",
+          "quote": "The degree to which the proposed project exhibits technological diversity when compared with the existing DOE project portfolio and other projects selected as part of the subject NOFO",
+          "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "The Selection Official may consider the degree to which the project, including proposed cost share, optimizes the use of available DOE funding.",
+          "quote": "The degree to which the proposed project, including proposed cost share, optimizes the use of available DOE funding to achieve programmatic objectives",
+          "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "The Selection Official may consider the level of industry involvement and demonstrated ability to accelerate demonstration and commercialization.",
+          "quote": "The level of industry involvement and demonstrated ability to accelerate demonstration and commercialization and overcome key market barriers",
+          "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "The Selection Official may consider the degree to which the project is likely to lead to increased high-quality employment and manufacturing in the United States.",
+          "quote": "The degree to which the proposed project is likely to lead to increased high-quality employment and manufacturing in the United States",
+          "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "The Selection Official may consider the degree to which the project will accelerate transformational technological advances industry is not likely to undertake by itself.",
+          "quote": "The degree to which the proposed project will accelerate transformational technological advances in areas that industry by itself is not likely to undertake because of technical and financial uncertainty",
+          "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "The Selection Official may consider the degree to which the project contributes to a desired geographic distribution of projects.",
+          "quote": "The degree to which the proposed project contributes to a desired geographic distribution of projects (considering past awards and current applications)",
+          "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "The Selection Official may consider the degree to which the project will procure U.S. iron, steel, manufactured products, and construction materials.",
+          "quote": "The degree to which the proposed project will procure U.S. iron, steel, manufactured products, and construction materials",
+          "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "The Selection Official may consider the degree to which the project enables new and expanding market segments.",
+          "quote": "The degree to which the proposed project enables new and expanding market segments",
+          "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "The Selection Official may consider the degree to which the project's solution or strategy will maximize deployment or replication.",
+          "quote": "The degree to which the project's solution or strategy will maximize deployment or replication",
+          "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        }
+      ]
+    },
+    "ed-eir-expansion-2025#2": {
+      "items": [
         {
           "part": "criterion",
           "text": "Significance is worth up to 15 points: the Secretary considers the significance of the proposed project.",
@@ -131,125 +309,7 @@
         }
       ]
     },
-    "usda-rcdi-2025#2": {
-      "items": [
-        {
-          "part": "criterion",
-          "text": "Building Capacity and Expertise is worth a maximum of 40 points.",
-          "quote": "(a) Building Capacity and Expertise —Maximum 40 Points",
-          "value_json": "{\"points\":40,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "Describing the nature of the financial and Technical assistance and the activities to deliver it is worth 10 points.",
-          "quote": "(1) Describe the nature of financial and Technical assistance to be provided to the Recipient(s) and the activities that will be conducted to deliver Technical assistance (10 Points).",
-          "value_json": "{\"points\":10,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "Explaining how the assistance will develop or increase the Recipient's Capacity is worth 7 points.",
-          "quote": "(2) Explain how financial and Technical assistance will develop or increase the Recipient's Capacity. Indicate whether a new function is being developed or if existing functions are being expanded or performed more effectively (7 Points).",
-          "value_json": "{\"points\":7,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "Explaining how the assistance will develop or increase the Recipient's Capacity is worth 7 points.",
-          "quote": "(2) Explain how financial and Technical assistance will develop or increase the Recipient's Capacity. Indicate whether a new function is being developed or if existing functions are being expanded or performed more effectively (7 Points).",
-          "value_json": "{\"points\":70,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "Identifying which RCDI purpose areas the assistance will address is worth 3 points.",
-          "quote": "(3) Identify which RCDI purpose areas will be addressed with this assistance: Housing, community facilities, or community and economic development (3 Points).",
-          "value_json": "{\"points\":3,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "Describing how results will be measured and the benchmarks to be used is worth 5 points.",
-          "quote": "(4) Describe how the results of the Technical assistance will be measured and describe the benchmarks to be used to measure effectiveness. Benchmarks should be specific and quantifiable (5 Points).",
-          "value_json": "{\"points\":5,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "Demonstrating that the Intermediary has conducted programs of financial and Technical assistance with measurable results in rural areas is worth 10 points.",
-          "quote": "(5) Demonstrate that the Intermediary has conducted programs of financial and Technical assistance and achieved measurable results in the areas of housing, community facilities, or community and economic development in rural areas (10 Points).",
-          "value_json": "{\"points\":10,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "A chart of the financial and Technical assistance the Intermediary has provided for the last 3 years is worth 5 points.",
-          "quote": "(6) Provide in a chart or excel spreadsheet, the organization name, point of contact, address, phone number, email address, and the type and amount of the financial and Technical assistance the Intermediary has provided to the following for the last 3 years (5 Points).",
-          "value_json": "{\"points\":5,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "Soundness of Approach is worth a maximum of 15 points.",
-          "quote": "(b) Soundness of Approach—Maximum 15 Points The applicant can receive up to 15 points for soundness of approach.",
-          "value_json": "{\"points\":15,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "Soundness of Approach is worth a maximum of 15 points.",
-          "quote": "(b) Soundness of Approach—Maximum 15 Points The applicant can receive up to 15 points for soundness of approach.",
-          "value_json": "{\"points\":100,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "A proposal that fits the objectives, is clearly stated and defines how it will be implemented is worth 7 points.",
-          "quote": "(1) The proposal fits the objectives for which applications were invited, is clearly stated, and the applicant has defined how this proposal will be implemented (7 Points).",
-          "value_json": "{\"points\":7,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "The ability to provide the proposed assistance based on prior accomplishments is worth 6 points.",
-          "quote": "(2) The ability to provide the proposed financial and Technical assistance based on prior accomplishments (6 Points).",
-          "value_json": "{\"points\":6,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "Cost effectiveness, evaluated on the budget, is worth 2 points.",
-          "quote": "(3) Cost effectiveness will be evaluated based on the budget in the application. The proposed grant amount and Matching funds should be utilized to maximize Capacity building at the Recipient level (2 Points).",
-          "value_json": "{\"points\":2,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "Population and Income is worth a maximum of 15 points.",
-          "quote": "(c) Population and Income—Maximum 15 Points Population is based on the average population from the 2020 census data for the communities in which the Recipient is located.",
-          "value_json": "{\"points\":15,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "The average population of the Recipient locations scores from 5 points for 10,000 or less down to 1 point for 40,001 to 50,000.",
-          "quote": "Population Scoring (points) 10,000 or less 5 10,001 to 20,000 4 20,001 to 30,000 3 30,001 to 40,000 2 40,001 to 50,000 1",
-          "value_json": "{\"points\":5,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "The average Recipient median household income scores 10 points at or below 70 percent of the state or national median, 5 points above 70 and up to 80 percent, and 0 points above 80 percent.",
-          "quote": "Less than or equal to 70 percent of state or national median household income 10 Greater than 70, but less than or equal to 80 percent of state or national median household income 5 In excess of 80 percent of state or national median household income 0",
-          "value_json": "{\"points\":10,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "State Director's points based on project merit are worth a maximum of 10 points and are addressed by the Agency, not the applicant.",
-          "quote": "(d) State Director's Points Based on Project Merit—Maximum 10 Points (1) This criterion will be addressed by the Agency, not the applicant.",
-          "value_json": "{\"points\":10,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "Administrator discretionary points are worth a maximum of 20 points.",
-          "quote": "(e) Administrator Discretionary Points—Maximum 20 Points The Administrator may award up to 20 discretionary points",
-          "value_json": "{\"points\":20,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "Administrator discretionary points are worth a maximum of 20 points.",
-          "quote": "(e) Administrator Discretionary Points—Maximum 20 Points The Administrator may award up to 20 discretionary points",
-          "value_json": "{\"points\":25,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        }
-      ]
-    },
-    "nih-par-25-439#9": {
+    "nih-par-25-439#10": {
       "items": [
         {
           "part": "criterion",
@@ -367,181 +427,7 @@
         }
       ]
     },
-    "doe-de-foa-0003647-aspect#2": {
-      "items": [
-        {
-          "part": "criterion",
-          "text": "Concept papers are evaluated on Overall NOFO Responsiveness and Viability of the Project, weighted 100%.",
-          "quote": "Concept Paper Criterion: Overall NOFO Responsiveness and Viability of the Project (weight: 100%)",
-          "value_json": "{\"points\":null,\"weight_pct\":100,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "Concept papers are evaluated on Overall NOFO Responsiveness and Viability of the Project, weighted 100%.",
-          "quote": "Concept Paper Criterion: Overall NOFO Responsiveness and Viability of the Project (weight: 100%)",
-          "value_json": "{\"points\":10,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        }
-      ]
-    },
-    "doe-de-foa-0003647-aspect#3": {
-      "items": [
-        {
-          "part": "criterion",
-          "text": "Topic Area 1 Criterion 1, Technical Merit, Innovation, and Impact, is weighted 40%.",
-          "quote": "Topic Area 1 - Criterion 1: Technical Merit, Innovation, and Impact (40%)",
-          "value_json": "{\"points\":null,\"weight_pct\":40,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "Topic Area 1 Criterion 2, Project Demonstration and Market Transformation Plan, is weighted 40%.",
-          "quote": "Topic Area 1 - Criterion 2: Project Demonstration and Market Transformation Plan (40%)",
-          "value_json": "{\"points\":null,\"weight_pct\":40,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "Topic Area 1 Criterion 3, Team and Resources, is weighted 20%.",
-          "quote": "Topic Area 1 - Criterion 3: Team and Resources (20%)",
-          "value_json": "{\"points\":null,\"weight_pct\":20,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "Topic Area 1 Criterion 3, Team and Resources, is weighted 20%.",
-          "quote": "Topic Area 1 - Criterion 3: Team and Resources (20%)",
-          "value_json": "{\"points\":null,\"weight_pct\":40,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "Topic Area 2 Criterion 1, Technical Approach and Impact, is weighted 30%.",
-          "quote": "Topic Area 2 - Criterion 1: Technical Approach and Impact (30%)",
-          "value_json": "{\"points\":null,\"weight_pct\":30,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "Topic Area 2 Criterion 2, Financial and Market Viability, is weighted 25%.",
-          "quote": "Topic Area 2 - Criterion 2: Financial and Market Viability (25%)",
-          "value_json": "{\"points\":null,\"weight_pct\":25,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "Topic Area 2 Criterion 2, Financial and Market Viability, is weighted 25%.",
-          "quote": "Topic Area 2 - Criterion 2: Financial and Market Viability (25%)",
-          "value_json": "{\"points\":null,\"weight_pct\":35,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "Topic Area 2 Criterion 3, Management and Organization, is weighted 25%.",
-          "quote": "Topic Area 2 - Criterion 3: Management and Organization (25%)",
-          "value_json": "{\"points\":null,\"weight_pct\":25,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "Topic Area 2 Criterion 4, Workplan, is weighted 20%.",
-          "quote": "Topic Area 2 - Criterion 4: Workplan (20%)",
-          "value_json": "{\"points\":null,\"weight_pct\":20,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "The Selection Official may consider the degree to which the project exhibits technological diversity compared with the existing DOE project portfolio.",
-          "quote": "The degree to which the proposed project exhibits technological diversity when compared with the existing DOE project portfolio and other projects selected as part of the subject NOFO",
-          "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "The Selection Official may consider the degree to which the project, including proposed cost share, optimizes the use of available DOE funding.",
-          "quote": "The degree to which the proposed project, including proposed cost share, optimizes the use of available DOE funding to achieve programmatic objectives",
-          "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "The Selection Official may consider the level of industry involvement and demonstrated ability to accelerate demonstration and commercialization.",
-          "quote": "The level of industry involvement and demonstrated ability to accelerate demonstration and commercialization and overcome key market barriers",
-          "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "The Selection Official may consider the degree to which the project is likely to lead to increased high-quality employment and manufacturing in the United States.",
-          "quote": "The degree to which the proposed project is likely to lead to increased high-quality employment and manufacturing in the United States",
-          "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "The Selection Official may consider the degree to which the project will accelerate transformational technological advances industry is not likely to undertake by itself.",
-          "quote": "The degree to which the proposed project will accelerate transformational technological advances in areas that industry by itself is not likely to undertake because of technical and financial uncertainty",
-          "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "The Selection Official may consider the degree to which the project contributes to a desired geographic distribution of projects.",
-          "quote": "The degree to which the proposed project contributes to a desired geographic distribution of projects (considering past awards and current applications)",
-          "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "The Selection Official may consider the degree to which the project will procure U.S. iron, steel, manufactured products, and construction materials.",
-          "quote": "The degree to which the proposed project will procure U.S. iron, steel, manufactured products, and construction materials",
-          "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "The Selection Official may consider the degree to which the project enables new and expanding market segments.",
-          "quote": "The degree to which the proposed project enables new and expanding market segments",
-          "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "The Selection Official may consider the degree to which the project's solution or strategy will maximize deployment or replication.",
-          "quote": "The degree to which the project's solution or strategy will maximize deployment or replication",
-          "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        }
-      ]
-    },
-    "sba-sbdc-kansas-2027#4": {
-      "items": [
-        {
-          "part": "criterion",
-          "text": "The History of Service narrative is worth 10 points.",
-          "quote": "History of Service: Narrative describing the applicant's history of managing successful entrepreneurial development programs; experience providing management, technical and economic development assistance; compliance with staffing and access requirements; organizational structure; alignment with Host's strategic plan/mission. (10 points)",
-          "value_json": "{\"points\":10,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "The History of Service narrative is worth 10 points.",
-          "quote": "History of Service: Narrative describing the applicant's history of managing successful entrepreneurial development programs; experience providing management, technical and economic development assistance; compliance with staffing and access requirements; organizational structure; alignment with Host's strategic plan/mission. (10 points)",
-          "value_json": "{\"points\":15,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "The Statement of Work is worth 15 points.",
-          "quote": "Statement of Work: Description of the strategic plan and the approach for implementation; ability to provide statutorily required SBDC services and services that meet SBA priorities; ability to modify services to meet the needs of small business concerns in applicant's designated area of service; details of project objectives and milestones with a tactic for attainment; list of core services and activities to be offered on a quarterly basis; and additional special services and/or initiatives. (15 points)",
-          "value_json": "{\"points\":15,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "The narrative on a plan for delivering consulting, advising, counseling, and training in Kansas, the Host's service center locations, and key personnel is worth 30 points.",
-          "quote": "Narrative describing a plan for delivery of consulting, advising, counseling, and training needed by both nascent and existing businesses within the state of Kansas; how the Host will set up Lead and service center locations and the planned locations of service delivery; and qualifications of key personnel and proposed organizational chart. (30 points)",
-          "value_json": "{\"points\":30,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "The Collaboration narrative is worth 15 points.",
-          "quote": "Collaboration: Narrative describing plans for collaboration with SBA Resource Partners (including Women's Business Centers, SCORE, 7j technical assistance providers, Veterans Business Outreach Centers. Federal Agencies, state, and local small business and economic development entities, and other community and small business organizations to deliver core services; and use of academic and other resources to leverage federal funding. Narrative describing plans to establish a territory wide SBDC Advisory Board; and to cooperate with SBA and ASBDC reviews. (15 points)",
-          "value_json": "{\"points\":15,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "The Collaboration narrative is worth 15 points.",
-          "quote": "Collaboration: Narrative describing plans for collaboration with SBA Resource Partners (including Women's Business Centers, SCORE, 7j technical assistance providers, Veterans Business Outreach Centers. Federal Agencies, state, and local small business and economic development entities, and other community and small business organizations to deliver core services; and use of academic and other resources to leverage federal funding. Narrative describing plans to establish a territory wide SBDC Advisory Board; and to cooperate with SBA and ASBDC reviews. (15 points)",
-          "value_json": "{\"points\":100,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        },
-        {
-          "part": "criterion",
-          "text": "The Financial and Administrative Capacity narrative is worth 30 points.",
-          "quote": "Financial and Administrative Capacity: Narrative describing the Host's planned match contribution for the program year and ability to obtain required match; letters of commitment of match for CY 2027 or in the future; Narrative demonstrating in detail the Host's long-term strategy for securing future match requirements, including letters of support and a plan for future budget periods. Narrative describing the Host's ability to administer the SBDC in accordance with the Notice of Funding Opportunity, OMB circulars and other federal policies and guidance; ability to control program resources; ability to interface with complex reporting systems; and experience in administering other federal grants; details of a sound financial management system. (30 points)",
-          "value_json": "{\"points\":30,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
-        }
-      ]
-    },
-    "sba-sbdc-kansas-2027#5": {
+    "sba-sbdc-kansas-2027#8": {
       "items": [
         {
           "part": "criterion",
@@ -554,6 +440,124 @@
           "text": "Applicants are further evaluated by SBDCO to assess the possible risks they may pose to accomplishing the objectives of the award.",
           "quote": "5.2.3. Risk Assessment As required by 2 CFR § 200.205(b), Applicants will be further evaluated by SBDCO to assess the possible risks they may pose to accomplishing the objectives of the award",
           "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        }
+      ]
+    },
+    "usda-rcdi-2025#3": {
+      "items": [
+        {
+          "part": "criterion",
+          "text": "Building Capacity and Expertise is worth a maximum of 40 points.",
+          "quote": "(a) Building Capacity and Expertise —Maximum 40 Points",
+          "value_json": "{\"points\":40,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "Describing the nature of the financial and Technical assistance and the activities to deliver it is worth 10 points.",
+          "quote": "(1) Describe the nature of financial and Technical assistance to be provided to the Recipient(s) and the activities that will be conducted to deliver Technical assistance (10 Points).",
+          "value_json": "{\"points\":10,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "Explaining how the assistance will develop or increase the Recipient's Capacity is worth 7 points.",
+          "quote": "(2) Explain how financial and Technical assistance will develop or increase the Recipient's Capacity. Indicate whether a new function is being developed or if existing functions are being expanded or performed more effectively (7 Points).",
+          "value_json": "{\"points\":7,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "Explaining how the assistance will develop or increase the Recipient's Capacity is worth 7 points.",
+          "quote": "(2) Explain how financial and Technical assistance will develop or increase the Recipient's Capacity. Indicate whether a new function is being developed or if existing functions are being expanded or performed more effectively (7 Points).",
+          "value_json": "{\"points\":70,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "Identifying which RCDI purpose areas the assistance will address is worth 3 points.",
+          "quote": "(3) Identify which RCDI purpose areas will be addressed with this assistance: Housing, community facilities, or community and economic development (3 Points).",
+          "value_json": "{\"points\":3,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "Describing how results will be measured and the benchmarks to be used is worth 5 points.",
+          "quote": "(4) Describe how the results of the Technical assistance will be measured and describe the benchmarks to be used to measure effectiveness. Benchmarks should be specific and quantifiable (5 Points).",
+          "value_json": "{\"points\":5,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "Demonstrating that the Intermediary has conducted programs of financial and Technical assistance with measurable results in rural areas is worth 10 points.",
+          "quote": "(5) Demonstrate that the Intermediary has conducted programs of financial and Technical assistance and achieved measurable results in the areas of housing, community facilities, or community and economic development in rural areas (10 Points).",
+          "value_json": "{\"points\":10,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "A chart of the financial and Technical assistance the Intermediary has provided for the last 3 years is worth 5 points.",
+          "quote": "(6) Provide in a chart or excel spreadsheet, the organization name, point of contact, address, phone number, email address, and the type and amount of the financial and Technical assistance the Intermediary has provided to the following for the last 3 years (5 Points).",
+          "value_json": "{\"points\":5,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "Soundness of Approach is worth a maximum of 15 points.",
+          "quote": "(b) Soundness of Approach—Maximum 15 Points The applicant can receive up to 15 points for soundness of approach.",
+          "value_json": "{\"points\":15,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "Soundness of Approach is worth a maximum of 15 points.",
+          "quote": "(b) Soundness of Approach—Maximum 15 Points The applicant can receive up to 15 points for soundness of approach.",
+          "value_json": "{\"points\":100,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "A proposal that fits the objectives, is clearly stated and defines how it will be implemented is worth 7 points.",
+          "quote": "(1) The proposal fits the objectives for which applications were invited, is clearly stated, and the applicant has defined how this proposal will be implemented (7 Points).",
+          "value_json": "{\"points\":7,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "The ability to provide the proposed assistance based on prior accomplishments is worth 6 points.",
+          "quote": "(2) The ability to provide the proposed financial and Technical assistance based on prior accomplishments (6 Points).",
+          "value_json": "{\"points\":6,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "Cost effectiveness, evaluated on the budget, is worth 2 points.",
+          "quote": "(3) Cost effectiveness will be evaluated based on the budget in the application. The proposed grant amount and Matching funds should be utilized to maximize Capacity building at the Recipient level (2 Points).",
+          "value_json": "{\"points\":2,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "Population and Income is worth a maximum of 15 points.",
+          "quote": "(c) Population and Income—Maximum 15 Points Population is based on the average population from the 2020 census data for the communities in which the Recipient is located.",
+          "value_json": "{\"points\":15,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "The average population of the Recipient locations scores from 5 points for 10,000 or less down to 1 point for 40,001 to 50,000.",
+          "quote": "Population Scoring (points) 10,000 or less 5 10,001 to 20,000 4 20,001 to 30,000 3 30,001 to 40,000 2 40,001 to 50,000 1",
+          "value_json": "{\"points\":5,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "The average Recipient median household income scores 10 points at or below 70 percent of the state or national median, 5 points above 70 and up to 80 percent, and 0 points above 80 percent.",
+          "quote": "Less than or equal to 70 percent of state or national median household income 10 Greater than 70, but less than or equal to 80 percent of state or national median household income 5 In excess of 80 percent of state or national median household income 0",
+          "value_json": "{\"points\":10,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "State Director's points based on project merit are worth a maximum of 10 points and are addressed by the Agency, not the applicant.",
+          "quote": "(d) State Director's Points Based on Project Merit—Maximum 10 Points (1) This criterion will be addressed by the Agency, not the applicant.",
+          "value_json": "{\"points\":10,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "Administrator discretionary points are worth a maximum of 20 points.",
+          "quote": "(e) Administrator Discretionary Points—Maximum 20 Points The Administrator may award up to 20 discretionary points",
+          "value_json": "{\"points\":20,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+        },
+        {
+          "part": "criterion",
+          "text": "Administrator discretionary points are worth a maximum of 20 points.",
+          "quote": "(e) Administrator Discretionary Points—Maximum 20 Points The Administrator may award up to 20 discretionary points",
+          "value_json": "{\"points\":25,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
         }
       ]
     }
