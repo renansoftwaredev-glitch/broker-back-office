@@ -141,6 +141,8 @@ test.describe.serial("Settings, AI", () => {
   // Settings, AI replies' own words and values (its unlock count, and why AI replies are not used for this business)
   test("Auto-pilot and the suggestion switch are disabled where they cannot turn on, with Settings, AI replies' words", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
+    // the hvac client with the AI add-on (whatever the agency, as setAiAddon writes it), so only the unlock count holds Auto-pilot back
+    superuser(`insert into public.client_billing (client_id, ai_addon) values (${clientId}, 'growth') on conflict (client_id) do update set ai_addon = 'growth'`);
     await loginWithMfa(page, owner);
     await page.goto(`/clients/${clientId}/settings/ai`);
     await hydrated(page);
