@@ -255,8 +255,8 @@ test("proposals (Audit Task 14): the send reads the draft's audit with the membe
 // has a demo prospect, a read through scopedDb
 test("Settings, AI: after the owners-and-admins check, the service role only reads whether the client has a demo line, through scopedDb", () => {
   const page = readFileSync("src/app/(app)/clients/[clientId]/settings/ai/page.tsx", "utf8");
-  expect(page.match(/createAdminSupabase()/g)).toHaveLength(1);
-  expect(page).toMatch(/scopedDb(createAdminSupabase(), client.id).select("demo_prospects", "id").limit(1)/);
+  expect(page.match(/createAdminSupabase\(\)/g)).toHaveLength(1);
+  expect(page).toContain(`scopedDb(createAdminSupabase(), client.id).select("demo_prospects", "id").limit(1)`);
   expect(page.indexOf("if (!canManageBilling(await getMemberRoles(), client.agency_id)) notFound();")).toBeGreaterThan(-1);
   expect(page.indexOf("notFound();")).toBeLessThan(page.indexOf("scopedDb(createAdminSupabase()"));
 });
