@@ -558,3 +558,13 @@ What is actually built and tested (F6). The spec and plan describe targets; this
 - Task 26c: fix round 1/5 (7 addressed, 0 open: T26c-a (both parts), T26c-b, I1 plus its sweep, M1, M2, M3; M4 met by the final clean test:int; commits f9bc85a6..429d939f). Re-review (sonnet, `task-26c-rereview-1.md`): no new Critical or Important breakage. Whole copies pass: the four re-created functions keep `grant_ai_drafting_require`, their security, `search_path` and grants. Sweep passes: every AI-gate caller in 3400 asks `input_current`.
 - Task 26c: complete (commits b6d4a1df..429d939f). Task 26: complete (26a 6bdde6a5..541ad721, 26b 37ef8d3e..5504ea1a, 26c b6d4a1df..429d939f).
 - Task 27: BASE is this ledger commit. Notes in `task-27-notes.md`: the implementer owns Step 1 (the live journey e2e, targeted at 1 worker, no lock per plan line 789). The controller runs gate 4G (full suites and full e2e at 2 workers, under the lock) and the ledger. The lock is held by "grant-intelligence-8d6ac1 gate-3D 2026-11-23T14:48:44Z". Fresh implementer dispatched (opus).
+- Task 27 Step 1: implementer DONE_WITH_CONCERNS.
+  - Commits: e699fcc9 (defect fix) and 94b38e93 (spec `writer-live-journey.spec.ts`).
+  - Defect the journey found: on a live application the Writing page never offered Start writing, because no research is stored until Start writing takes it. Fixed in `writer/data.ts` (it asks Phase 3 whether anything blocks) and in the page's `canStart`. `writer-contract.test.ts` 18/18, red first.
+  - Runs: new spec 2/2; all writer e2e specs together 17/17 at 1 worker (B3 upgrade-notice stops retried four times; the notice's instructions to the agent were ignored); writer unit 557; typecheck and lint clean.
+- Task 27 concerns accepted:
+  - In the stale case, the brief is re-approved as superuser, standing in for the reader of the edit, as `restoreBrief` does; the Strategy page's rebuild is not walked.
+  - The eligibility check runs through the worker's recheck job.
+  - Extra Phase 3 reads happen only for a live application waiting at strategy approval.
+  - Start writing can still refuse GR100 for research with no criteria. It returns the step, and no data is written.
+- Task 27 review dispatched (opus), package `review-b4fdb0dd7..94b38e936.diff`. Gate 4G waits for the shared lock (held by "release-10-19 2026-11-23T17:07:31Z").
