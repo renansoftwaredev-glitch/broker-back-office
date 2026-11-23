@@ -23,7 +23,8 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, supe
 // monitor identity being unset for the app server, "Automatic checks are off for this page. Check it by hand every 7 days."; the coverage report
 // (the suite's agency covering Wyoming for the test, put back afterwards) counts the source in its Watched column.
 // Task 48a (gate-3d-review.md I-1): the platform owner adds a list of programs on that source with Watch a page, sees it listed, stops it and
-// sees "no longer watched" with Watch again; the agency's admin gets no form and no button.
+// sees "no longer watched" with Watch again; the agency's admin gets no form and no button. Fix round 1 (m-2): a retired program's stopped
+// page (e2e-sources-retired, removed with the spec's grants) says why and offers no Watch again.
 const ownerEmail = "e2e-grant-sources-owner@example.com";
 const a1Email = "e2e-grant-sources-a1@example.com";
 const s1Email = "e2e-grant-sources-s1@example.com";
@@ -47,6 +48,7 @@ const WATCH_URL = "https://www.e2e-watch.example.gov/grants/small-business";
 const WATCH_NAME = "E2E watched city (synthetic)";
 const MONITOR_OFF = "Automatic checks are off for this page. Check it by hand every 7 days.";
 const LIST_URL = "https://www.e2e-watch.example.gov/grants/list"; // Task 48a: a list of programs the platform owner adds, then stops
+const RETIRED_URL = "https://www.e2e-watch.example.gov/grants/retired"; // Task 48a fix round 1 (m-2): a retired program's stopped page
 let statesBefore: string[] | null = null;
 
 async function open(page: Page, path: string) {
@@ -312,6 +314,21 @@ test.describe.serial("grant sources", () => {
     expect(localQuery<{ active: boolean }>(`select active from grant_watched_pages where url = '${LIST_URL}'`)).toEqual([{ active: false }]);
     await axe(page);
     await shots(page, "sources-watch-stopped");
+
+    // fix round 1 (m-2): a retired program's page, stopped when it was retired, says why and offers no Watch again
+    superuser(`do $$ declare v bigint; begin
+      insert into public.grant_opportunities (source_key, source_id, owner_agency_id, data_origin, retrieved_from, title, official_url, source_status, content_hash, review_state)
+      select 'staff', 'e2e-sources-retired', agency_id, 'live', 'https://www.e2e-watch.example.gov', 'Sources Retired Program (synthetic e2e)', '${RETIRED_URL}', 'closed', 'e2e-sources', 'pending'
+      from clients where id = ${clientId} returning id into v;
+      insert into public.grant_program_details (opportunity_id, retired_at, retired_reason) values (v, now(), 'The program ended (synthetic).');
+      insert into public.grant_watched_pages (source_key, url, opportunity_id, owner_agency_id, active)
+      select '${WATCH_SOURCE}', '${RETIRED_URL}', v, agency_id, false from clients where id = ${clientId}; end $$`);
+    await open(page, base);
+    const retired = page.getByRole("region", { name: "Watched pages" }).getByRole("listitem").filter({ hasText: RETIRED_URL });
+    await expect(retired).toContainText(`${WATCH_NAME} · a program's page · no longer watched`);
+    await expect(retired).toContainText("This program is retired, so its page is no longer watched.");
+    await expect(retired.getByRole("button", { name: /^(Stop watching|Watch again)/ })).toHaveCount(0);
+    await axe(page);
   });
 
   test("Task 50: a source whose page was read within 14 days counts in the coverage report's Watched column", async ({ page }) => {

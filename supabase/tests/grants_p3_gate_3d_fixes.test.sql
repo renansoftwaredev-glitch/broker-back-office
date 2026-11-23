@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(35);
+select plan(40);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -74,13 +74,14 @@ create function pg_temp.read(p_url text, p_hash text) returns bigint language sq
 create function pg_temp.list_told() returns text[] language sql security definer as $$
   select coalesce(array_agg(n.user_id::text || ' ' || n.text || ' | ' || regexp_replace(n.link, '^/clients/[0-9]+/grants/', '') order by n.id), '{}')
   from public.notifications n where n.engine_key like 'grant_watch_list:%' and n.read_at is null $$;
--- a job of p_kind that failed with p_code, reported as the worker's finish reports it; the people told, as "<user> <text> | <link>"
-create function pg_temp.fail(p_kind text, p_code text) returns text[] language plpgsql security definer as $$
+-- a job of p_kind that failed with p_code for page p_page, reported as the worker's finish reports it; the people told, as "<user> <text> | <link>"
+create function pg_temp.fail(p_kind text, p_code text, p_page bigint default 999999999) returns text[] language plpgsql security definer as $$
 declare
   v public.grant_jobs;
 begin
   delete from public.notifications n where n.engine_key like 'grant_job_failed:%';
-  insert into public.grant_jobs (kind, status, attempts, last_error_code, finished_at, payload) values (p_kind, 'failed', 1, p_code, now(), '{"watched_page_id": 1}')
+  insert into public.grant_jobs (kind, status, attempts, last_error_code, finished_at, payload)
+  values (p_kind, 'failed', 1, p_code, now(), jsonb_build_object('watched_page_id', p_page))
   returning * into v;
   perform private.grant_job_failed(v);
   return (select coalesce(array_agg(n.user_id::text || ' ' || n.text || ' | ' || regexp_replace(n.link, '^/clients/[0-9]+/grants/', '') order by n.user_id), '{}')
@@ -148,13 +149,22 @@ select public.grant_program_retire(pg_temp.opp('gr'), 'The program ended.');
 reset role;
 select results_eq($$select o.source_id, w.active from grant_watched_pages w join grant_opportunities o on o.id = w.opportunity_id order by o.source_id$$,
   $$values ('ga'::text, true), ('gr', false)$$, 'retiring a program stops its pages; another program''s page is still watched');
+-- fix round 1 (m-2, ruling G3D-g): a retired program's page stays stopped, and no new page is added for it
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select throws_ok($$select pg_temp.set('https://www.city.example.gov/grants/gr', '{"active": true}')$$, '22023',
+  'This program is retired, so its page is no longer watched.', 'Watch again is refused for a retired program''s page');
+select throws_ok($$select pg_temp.add('https://www.city.example.gov/grants/gr-again', 'gr')$$, '22023',
+  'This program is retired, so its page is no longer watched.', 'a page of a retired program is not added');
+reset role;
 
 -- ---------------------------------------------------------------- M-2: no page nobody can see
 
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
-select throws_ok($$select pg_temp.add('https://www.city.example.gov/grants/gpub', 'gpub')$$, '22023',
-  'A public grant is checked by its own source''s sync. Watch a program staff verified, or a list of programs.', 'a public grant''s page is refused');
+select throws_ok($$select pg_temp.add('https://www.city.example.gov/grants/gpub', 'gpub')$$, 'GR057',
+  'A public grant is checked by its own source''s sync. Watch a program staff verified, or a list of programs.',
+  'a public grant''s page is refused, with a code of its own (fix round 1, m-3: GR057)');
 reset role;
 
 -- a list of programs: the first read is no change; a new hash is one, told to the platform agency's owners once per change. The job runs as
@@ -182,9 +192,16 @@ update private.platform_settings set own_agency_id = (select id from agencies wh
 
 -- ---------------------------------------------------------------- M-4: a failed watch_page job
 
-select is(pg_temp.fail('watch_page', 'lock_expired'),
-  array['11111111-1111-1111-1111-111111111111 An official page could not be checked (error lock_expired). Its program keeps its status; the page is checked again at its next interval. See Sources, Watched pages. | sources'],
-  'a failed check tells only the platform agency''s owner, never its admin or another agency, with the next step');
+-- fix round 1 (m-1, ruling G3D-g): the words depend on the page: a program's, or a list of programs (or a page no longer there)
+select is(pg_temp.fail('watch_page', 'lock_expired', pg_temp.page('https://www.city.example.gov/grants/ga')),
+  array['11111111-1111-1111-1111-111111111111 An official page could not be checked (error lock_expired). Its program keeps its status; the page is checked again within the hour. See Sources, Watched pages. | sources'],
+  'a failed check of a program''s page tells only the platform agency''s owner, never its admin or another agency, with the next step');
+select is(pg_temp.fail('watch_page', 'lock_expired', pg_temp.page('https://city.example.gov/list')),
+  array['11111111-1111-1111-1111-111111111111 An official page could not be checked (error lock_expired). Nothing about any program changed; the page is checked again within the hour. See Sources, Watched pages. | sources'],
+  'a failed check of a list of programs names no program');
+select is(pg_temp.fail('watch_page', 'bad_payload'),
+  array['11111111-1111-1111-1111-111111111111 An official page could not be checked (error bad_payload). Nothing about any program changed; the page is checked again within the hour. See Sources, Watched pages. | sources'],
+  'a failed check of a page that cannot be found names no program either');
 update private.platform_settings set own_agency_id = null;
 select is(pg_temp.fail('watch_page', 'lock_expired'), '{}'::text[], 'with no platform agency, nobody is told');
 update private.platform_settings set own_agency_id = (select id from agencies where name = 'agency-p');
@@ -247,6 +264,13 @@ select pg_temp.save('https://grants.city.example.gov/list', jsonb_build_object('
 select pg_temp.save('https://grants.city.example.gov/list', '{"http_status": 503, "error_code": "http_503", "robots_hold_until": null}');
 select is((select robots_hold_until from grant_watched_pages where url = 'https://grants.city.example.gov/list'), now() + interval '36 hours',
   'a check whose hold is null leaves the page''s hold as it was, as one without a hold');
+
+-- fix round 1 (m-2): the Sources page's reader marks a retired program's page
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select is((select array_agg(w.program_retired order by w.url) from public.grant_watch_pages() w where w.opportunity_id is not null), array[false, true],
+  'the Sources reader says which pages belong to a retired program (ga, gr), so the page offers no Watch again for it');
+reset role;
 
 -- ---------------------------------------------------------------- the functions this file's migration writes
 

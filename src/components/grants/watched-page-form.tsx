@@ -91,10 +91,12 @@ export function WatchedPageForm({ clientId, sources, programs }: {
 }
 
 // "Stop watching" on a watched page, or "Watch again" on one no longer watched: the platform owner's only (grant_watched_page_set, GR030).
-// The refreshed page shows the page's new state; a refusal shows here in its words.
-export function WatchedPageToggle({ clientId, pageId, active, url }: { clientId: number; pageId: number; active: boolean; url: string }) {
+// The refreshed page shows the page's new state; a refusal shows here in its words. Fix round 1 (m-2): a retired program's stopped page says
+// why in place of Watch again, which grant_watched_page_set refuses for it (22023).
+export function WatchedPageToggle({ clientId, pageId, active, url, retired }: { clientId: number; pageId: number; active: boolean; url: string; retired: boolean }) {
   const uid = useId();
   const { busy, error, submit } = useSubmit();
+  if (retired && !active) return <p className="text-sm">This program is retired, so its page is no longer watched.</p>;
   return (
     <div className="flex flex-col gap-1">
       <div>

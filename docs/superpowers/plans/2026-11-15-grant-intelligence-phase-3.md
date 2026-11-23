@@ -76,6 +76,7 @@ Every task's requirements include this section. An implementer sees only this se
 | GR054 | "A quote from a program's page can be at most 30 words. Paste only the sentence that says it." (Task 43a fix round 1, M-4: a program verification quote over 30 words outside Open's own evidence, which keeps GR039) |
 | GR055 | "A note on a program is read by everyone in your agency. Leave out the customer's name." (Task 43a fix round 1, M-8: a program note, contact note or retire reason that names one of the agency's customers) |
 | GR056 | "A program can be marked upcoming only with its official page, the sentence that gives its dates, and the date you saw it." (Task 43b fix round 1, I-2: `grant_opportunity_review`, approving an Upcoming staff grant without its check of the official page; Open keeps GR039) |
+| GR057 | "A public grant is checked by its own source's sync. Watch a program staff verified, or a list of programs." (Task 48a fix round 1, m-3, ruling G3D-g: `grant_watched_page_add`, for a grant that is not a staff program) |
 
 **Values, used exactly (spec §25 and Phases 1–2)**
 

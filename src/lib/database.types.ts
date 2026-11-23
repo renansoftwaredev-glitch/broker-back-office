@@ -7448,7 +7448,7 @@ isOneToOne: false
                            },
 "grant_watch_pages":
 { Args: Record<PropertyKey, never>; Returns: {
-              "active": boolean,"check_error_code": string,"check_fetched_at": string,"check_flags": (string)[],"check_http_status": number,"check_read": boolean,"id": number,"interval_hours": number,"last_checked_at": string,"next_check_at": string,"opportunity_id": number,"robots_status": string,"source_key": string,"url": string
+              "active": boolean,"check_error_code": string,"check_fetched_at": string,"check_flags": (string)[],"check_http_status": number,"check_read": boolean,"id": number,"interval_hours": number,"last_checked_at": string,"next_check_at": string,"opportunity_id": number,"program_retired": boolean,"robots_status": string,"source_key": string,"url": string
             }[]
                            },
 "grant_watched_page_add":

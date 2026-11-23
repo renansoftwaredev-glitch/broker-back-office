@@ -201,7 +201,7 @@ export default async function SourcesPage({ params }: PageProps<"/clients/[clien
                   {w.automatic && w.active && <Row term="Next check">{formatDateTime(w.nextCheckAt, client.timezone)}</Row>}
                 </dl>
                 {!w.automatic && w.active && <p className="text-sm font-medium">{WATCH_OFF}</p>}
-                {operator && <WatchedPageToggle clientId={client.id} pageId={w.id} active={w.active} url={w.url} />}
+                {operator && <WatchedPageToggle clientId={client.id} pageId={w.id} active={w.active} url={w.url} retired={w.programRetired} />}
               </li>
             ))}
           </ul>

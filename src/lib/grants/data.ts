@@ -943,6 +943,7 @@ export async function loadSourcesView(supabase: Supabase, clientId: number, agen
       const source = sources.find((s) => s.key === p.source_key);
       return {
         id: p.id, url: p.url, source: source?.name ?? p.source_key, forProgram: p.opportunity_id !== null, active: p.active, nextCheckAt: p.next_check_at,
+        programRetired: p.program_retired, // Task 48a fix round 1 (m-2): its page stays stopped, so no Watch again
         automatic: monitorOn && p.robots_status !== "disallowed" && p.check_error_code !== "blocked_terms" && source?.approved_at != null && source.automation === "allowed",
         // the last check, or null before the first (the generated types say these columns are never null; a page with no check has nulls)
         check: p.check_fetched_at ? { at: p.check_fetched_at, read: p.check_read, httpStatus: p.check_http_status as number | null, flags: p.check_flags ?? [], errorCode: p.check_error_code as string | null } : null,

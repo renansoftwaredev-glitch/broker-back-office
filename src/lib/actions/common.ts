@@ -464,6 +464,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   GR055: "A note on a program is read by everyone in your agency. Leave out the customer's name.",
   // Phase 3 Task 43b fix round 1 (I-2): grant_opportunity_review, for an Upcoming staff grant without its evidence (Open keeps GR039)
   GR056: "A program can be marked upcoming only with its official page, the sentence that gives its dates, and the date you saw it.",
+  // Phase 3 Task 48a fix round 1 (m-3): grant_watched_page_add, for a grant that is not a staff program (its own source's sync checks it)
+  GR057: "A public grant is checked by its own source's sync. Watch a program staff verified, or a list of programs.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.
