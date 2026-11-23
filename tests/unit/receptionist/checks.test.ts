@@ -23,6 +23,16 @@ import {
 // Task RXa-2 (spec rx-receptionist-spec.md §8.3, §8.5, §9.4, §10.1, §10.8; NI7, NI8, M1, M12; EN514 Q2, Q4): the receptionist's checks.
 
 describe("wordProblem: what the receptionist may never say", () => {
+  // C600 fix 2b: the funding flag (the fourth argument, fail closed when a caller leaves it out): a bare figure counts only on funding
+  it("a 50k BTU unit is hvac talk, an amount only on funding; $5k and 5 grand are amounts for every client (C600 fix 2b)", () => {
+    expect(wordProblem("We install a 50k BTU unit", "", false, false)).toBeNull();
+    expect(wordProblem("We install a 50k BTU unit", "", false, true)).toBe("amount");
+    expect(wordProblem("We install a 50k BTU unit")).toBe("amount"); // a caller that does not say: funding
+    for (const text of ["About $5k for the job", "It ran 5 grand"]) {
+      expect(wordProblem(text, "", false, false), text).toBe("amount");
+      expect(wordProblem(text, "", false, true), text).toBe("amount");
+    }
+  });
   it("a promise or a tool word (claimProblems, TOOL_WORDS)", () => {
     for (const text of ["I'm an AI assistant.", "Our chatbot can help.", "We guarantee it.", "I use Claude.", "Ask ChatGPT."]) expect(wordProblem(text), text).toBe("claims");
   });

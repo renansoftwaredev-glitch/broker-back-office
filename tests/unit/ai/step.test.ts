@@ -223,6 +223,19 @@ describe("fix round 1", () => {
       expect((await runAiStep({ funding: false, kind: "draft", input: {}, guardrails: [], client: fake({ text: JSON.stringify({ text }) }).client })).output, text).toBe(text);
   });
 
+  // C600 fix 2b: a bare figure ("a 50k BTU unit") is ordinary words for a client not on funding; with a money mark it is an amount for every
+  // client, and on funding the bare one is too
+  it("a bare 50k passes for a client not on funding and fails on funding; $5k and 5 grand fail for both (C600 fix 2b)", async () => {
+    const ran = (funding: boolean, text: string) => runAiStep({ funding, kind: "draft", input: {}, guardrails: [], client: fake({ text: JSON.stringify({ text }) }).client });
+    const bare = "We put in a 50k BTU unit last spring.";
+    expect((await ran(false, bare)).output).toBe(bare);
+    expect(await code(ran(true, bare))).toBe("AI_AMOUNT");
+    for (const text of ["About $5k for the job.", "It ran 5 grand."]) {
+      expect(await code(ran(false, text)), text).toBe("AI_AMOUNT");
+      expect(await code(ran(true, text)), text).toBe("AI_AMOUNT");
+    }
+  });
+
   it("the model returned and logged is the one that served the turn (M7)", async () => {
     const usage = { input_tokens: 10, output_tokens: 1, iterations: [{ type: "fallback_message", model: "claude-opus-5-5", input_tokens: 10, output_tokens: 1 }] };
     const out = await runAiStep({ funding: false, kind: "draft", input: {}, guardrails: [], client: fake({ text: JSON.stringify({ text: "Thanks" }), model: "claude-opus-5-5", usage }).client });
