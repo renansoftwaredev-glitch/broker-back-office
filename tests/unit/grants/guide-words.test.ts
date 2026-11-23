@@ -45,8 +45,8 @@ describe("client lines and tooltips", () => {
       DENIAL,
     ]);
   });
-  it("explains the three terms of art", () => {
-    expect(Object.keys(words.TERM_TOOLTIPS).sort()).toEqual(["Assistance Listing", "NOFO", "cost share"]);
+  it("explains the terms of art (Task 44: aggregator and SBDC, on the verification screen's first step)", () => {
+    expect(Object.keys(words.TERM_TOOLTIPS).sort()).toEqual(["Assistance Listing", "NOFO", "SBDC", "aggregator", "cost share"]);
   });
 });
 

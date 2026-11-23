@@ -10,6 +10,7 @@ import { inferProfile } from "./infer-profile";
 import type { GrantJobHandler, GrantJobKind } from "./queue";
 import { recheck } from "./recheck";
 import { syncAwards } from "./sync-awards";
+import { syncCaPortal } from "./sync-ca-portal";
 import { syncGrantsGov } from "./sync-grants-gov";
 import { syncSam } from "./sync-sam";
 // Phase 4: the writer's handlers
@@ -17,6 +18,7 @@ import { buildBudget } from "./build-budget";
 import { reviewProposal } from "./review-proposal";
 import { writeOutline } from "./write-outline";
 import { writeSection } from "./write-section";
+import { watchPage } from "./watch-page";
 
 // Task 18 (spec §9.6): the daily fact expiry. grant_facts_expire tells each affected workspace's people how many expired; Task 20's
 // trigger on grant_facts queues the re-checks.
@@ -42,4 +44,6 @@ export const grantJobHandlers: Partial<Record<GrantJobKind, GrantJobHandler>> = 
   write_section: writeSection, // Task 10: one section's draft or new draft (Task 11: its edits)
   build_budget: buildBudget, // Task 15: one budget's proposed structure
   review_proposal: reviewProposal, // Task 17: one criterion's (or, with no rubric, one section's) review
+  sync_ca_portal: syncCaPortal, // Phase 3 Task 45: one page of the California Grants Portal
+  watch_page: watchPage, // Phase 3 Task 50: one check of a watched official page (grants-watch-hourly)
 };

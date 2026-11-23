@@ -11,7 +11,8 @@ import { datesIn, holdsId, MONTH, MONTHS as MONTH_KEYS, withoutDates } from "@/l
 import { FACT_CATALOGUE } from "@/lib/grants/facts";
 import { SHOWN_BY_FACT } from "@/lib/grants/strategy-state";
 import {
-  bannedWords, hasNumberOrNumberWord, numbersOf, numberWordsOf, PREFERENCE_WORDS, REF_KINDS, type BriefSectionKey, type ClaimType, type RefKind,
+  bannedWords, hasNumberOrNumberWord, numbersOf, numberWordsOf, PREFERENCE_WORDS, REF_KINDS, type BriefSectionKey, type ClaimType, type CodeRefKind,
+  type RefKind,
 } from "./claims";
 import { canonicalJson } from "./cache-key";
 import { cleanQuote } from "./quote-rule";
@@ -19,8 +20,9 @@ import { verifyQuotes } from "./verify-quotes";
 
 export type ProposedClaim = {
   key: string; section: BriefSectionKey; claim_type: ClaimType; origin: "code" | "model"; text: string; confidence: "low" | "medium" | "high" | null;
-  /** a claim reference's id is the key of another claim (of this answer or an earlier call); every other id is a row id */
-  refs: { kind: RefKind; id: number | string; quote: string | null }[];
+  /** a claim reference's id is the key of another claim (of this answer or an earlier call); every other id is a row id. Only code cites a
+   *  program (CodeRefKind, Task 43a): the model's answer schema and checkBrief take REF_KINDS alone. */
+  refs: { kind: CodeRefKind; id: number | string; quote: string | null }[];
   computed: unknown | null; needed_fact_key: string | null; needed_doc_kind: string | null; needed_other: string | null;
 };
 
@@ -137,11 +139,12 @@ const namesOf = (text: string) => [...text.replace(NOT_NAMES, (m) => " ".repeat(
   .filter((m) => !SENTENCE_START.test(text.slice(0, m.index))).map((m) => m[0].toLowerCase());
 
 function cite(ref: ProposedClaim["refs"][number], self: string, ctx: BriefContext, claims: ReadonlyMap<string, { claim_type: ClaimType; text: string }>): Cited | string {
-  if (!KINDS.has(ref.kind)) return "ref_kind";
-  if (typeof ref.id !== (ref.kind === "claim" ? "string" : "number")) return "ref_id";
-  if (ref.quote !== null && ref.kind !== "section") return "ref_quote"; // the refs table stores a quote on a section reference only
+  if (ref.kind === "program" || !KINDS.has(ref.kind)) return "ref_kind"; // a program is code's own source (Task 43a), never the model's
+  const kind = ref.kind;
+  if (typeof ref.id !== (kind === "claim" ? "string" : "number")) return "ref_id";
+  if (ref.quote !== null && kind !== "section") return "ref_quote"; // the refs table stores a quote on a section reference only
   const row = (claim_type: ClaimType | null, texts: string[], outcome: string | null = null, need: StoredNeed | null = null): Cited =>
-    ({ kind: ref.kind, claim_type, texts, quoted: false, outcome, need });
+    ({ kind, claim_type, texts, quoted: false, outcome, need });
   const id = ref.id as number;
   switch (ref.kind) {
     case "fact": { const f = ctx.facts.get(id); return f ? row(null, [f.text]) : "fact_not_usable"; }

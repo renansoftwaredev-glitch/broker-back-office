@@ -48,7 +48,7 @@ const CONFIDENT = {
 function inputs(over: Partial<BriefInputs> = {}): BriefInputs {
   return {
     applicationId: 5, workspaceId: 6, agencyId: 7, opportunityId: 8, profileId: 9, profileInputsHash: "a".repeat(64), opportunityHash: "h-grant", checkId: 10,
-    decision: "needs_verification",
+    funderId: null, decision: "needs_verification",
     findings: [
       { id: 11, requirementId: 21, kind: "applicant_type", outcome: "met", text: "Small businesses may apply; the customer is An LLC", factId: 1, claim_type: "verified_fact", missing: null },
       // its rule (22) is pending, so it is cited by the finding alone (ruling T29-a (c))
@@ -281,6 +281,19 @@ describe("codeClaims: the agency's own work is no client missing item (Gate 3C I
     }
   });
 
+  // Task 43a (ruling G3C-c, eval gap 8's funds-limited part): the risk rests on the program's own words that funds are limited, which its
+  // details hold (grant_program_details.funds_quote, from the verification's evidence), never on the research's first section or statement
+  it("cites the program's details as the funds-limited risk's cause, as the agency's own work, with or without research", () => {
+    const funds = (over: Partial<BriefInputs>) => codeClaims(inputs(over)).filter((c) => c.key === "code.risks.funds");
+    const limited = { ...risks, fundsLimited: true };
+    expect(funds({ risks: limited })).toEqual([expect.objectContaining({
+      section: "risks", claim_type: "missing_evidence", origin: "code", needs: "agency", refs: [{ kind: "program", id: 8, quote: null }],
+      needed_other: "Confirmation from the program office that funds remain",
+    })]);
+    expect(funds({ risks: limited, sections: [], items: [] }).map(refsOf)).toEqual([["program:8"]]);
+    expect(funds({ risks })).toEqual([]);
+  });
+
   // Task 42d (ruling T42b-a): the engine's cause of an unknown finding (its NvReason, stored on grant_eligibility_findings) says who can act on
   // it: a rule or a record missing or unclear is the agency's research work; a customer's fact missing or not confirmed is the client's. A
   // finding of a kind 42b does not mark, with words for the client, so only its cause can tell
@@ -462,6 +475,17 @@ describe("briefInputsHash", () => {
     expect(briefInputsHash(inputs({ facts: [fact({ id: 1 }), fact({ id: 9, supersedes_id: 2, field_key: "desired_amount", value: 5_000_000, claim: "The customer asks for $50,000." })] }))).not.toBe(before);
     expect(briefInputsHash(inputs({ unconfirmed: [], facts: [...inputs().facts, { ...inputs().unconfirmed[0]!, state: "confirmed", confirmed_at: NOW }] }))).not.toBe(before);
     expect(briefInputsHash(inputs({ facts: [fact({ id: 1 })], evidenceGone: [...inputs().evidenceGone, fact({ id: 2, document_id: 71, quote: DISPOSED_QUOTE })] }))).not.toBe(before);
+  });
+
+  // Task 43b (ruling T43a-e): the grant's funder (grant_funder_of) is read by the build (its AI-use rule and research come through it), so
+  // another funder is another key, and the save carries the one the build read so grant_brief_save can mark the brief stale when it changed
+  it("changes with the grant's funder, which the save carries", () => {
+    const before = briefInputsHash(inputs());
+    expect(briefKeyOf(inputs({ funderId: 77 })).funder_id).toBe(77);
+    expect(briefInputsHash(inputs({ funderId: 77 }))).not.toBe(before);
+    expect(briefInputsHash(inputs({ funderId: 78 }))).not.toBe(briefInputsHash(inputs({ funderId: 77 })));
+    expect(assembleBrief(inputs({ funderId: 77 }), []).funder_id).toBe(77);
+    expect(assembleBrief(inputs(), []).funder_id).toBeNull();
   });
 
   it("does not change with the same inputs in another order", () => {
@@ -787,6 +811,51 @@ describe("assembleBrief", () => {
   it("stores the point keys only (carry 3), from the AI rule the inputs carry", () => {
     const p = assembleBrief(inputs({ needs: { ...inputs().needs, aiRule: "not_stated", costShareRequired: true } }), drafts());
     expect(p.professional_points).toEqual(["cost_share", "budget_rule", "federal_award", "ai_rule_not_allowed"]);
+  });
+});
+
+// ---------------------------------------------------------------- Task 47: a grant that may cover our services (spec §12.6)
+
+describe("the services risk (Task 47)", () => {
+  const services = (federal: boolean) => inputs({ services: { federal, quotesRequired: 3, approvedProvider: "yes" }, servicesFederal: federal,
+    needs: { ...inputs().needs, servicesFederal: federal } });
+
+  it("is one of code's risks only when the grant may cover our services, citing the research's first section", () => {
+    expect(codeClaims(inputs()).some((c) => c.key === "code.risks.services")).toBe(false);
+    const claim = codeClaims(services(false)).filter((c) => c.key === "code.risks.services");
+    expect(claim.map((c) => [c.section, c.claim_type, refsOf(c)])).toEqual([["risks", "missing_evidence", ["section:41"]]]);
+    expect(codeClaimFault(codeClaims(services(true)))).toBeNull();
+  });
+
+  // fix round 1 (M-1): the anchor of the risks, preferring the section that made the grant federal by citing 2 CFR 200
+  it("cites the section that cites 2 CFR 200 when one does, else the first section, else the first statement, else nothing", () => {
+    const cited = (over: Partial<BriefInputs>) => codeClaims({ ...services(true), ...over }).filter((c) => c.key === "code.risks.services").map(refsOf);
+    const cfr = { ...inputs().sections[0]!, id: 42, text: "Recipients follow 2 CFR 200 when they buy goods and services." };
+    expect(cited({ sections: [inputs().sections[0]!, cfr] })).toEqual([["section:42"]]);
+    expect(cited({})).toEqual([["section:41"]]);
+    expect(cited({ sections: [] })).toEqual([["profile_item:31"]]);
+    expect(cited({ sections: [], items: [] })).toEqual([]);
+  });
+
+  it("servicesFederal adds the services_federal professional point, and the federal claim is saved for a grant professional, a client item", () => {
+    const p = assembleBrief(services(true), []);
+    expect(p.professional_points).toContain("services_federal");
+    expect(p.claims.find((c) => c.key === "code.risks.services")!.needs).toBe("grant_professional");
+    expect(assembleBrief(services(false), []).professional_points).not.toContain("services_federal");
+    expect(assembleBrief(services(false), []).claims.find((c) => c.key === "code.risks.services")!.needs).toBe("none");
+  });
+
+  it("is in the brief's key only when the grant may cover our services, so an earlier brief without it is never reused", () => {
+    expect(briefKeyOf(inputs())).not.toHaveProperty("services");
+    expect(briefKeyOf(inputs({ services: null }))).not.toHaveProperty("services");
+    expect(briefInputsHash(services(false))).not.toBe(briefInputsHash(inputs()));
+    expect(briefInputsHash(services(true))).not.toBe(briefInputsHash(services(false)));
+  });
+
+  it("Task 48a (M-1): the save carries the services risk the build read, or null, so grant_brief_save catches a change made while it was built", () => {
+    expect(assembleBrief(services(true), []).services).toEqual({ federal: true, quotesRequired: 3, approvedProvider: "yes" });
+    expect(assembleBrief(inputs(), []).services).toBeNull();
+    expect(assembleBrief(inputs({ services: null }), [])).toHaveProperty("services", null);
   });
 });
 

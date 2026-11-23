@@ -49,6 +49,10 @@ export type BriefSectionKey = (typeof BRIEF_SECTIONS)[number];
 /** What a brief claim may cite (spec §4.7): grant_brief_claim_refs.kind holds the same list (brief-sql-lists.test.ts). */
 export const REF_KINDS = ["fact", "finding", "requirement", "profile_item", "award", "section", "claim"] as const;
 export type RefKind = (typeof REF_KINDS)[number];
+/** Task 43a (ruling G3C-c): what code's own claims may cite besides: a program's details (grant_program_details, by its grant's id), never a
+ *  model's or a person's claim. grant_brief_claim_refs.kind holds this list since 20261115004300 (brief-sql-lists.test.ts). */
+export const CODE_REF_KINDS = [...REF_KINDS, "program"] as const;
+export type CodeRefKind = (typeof CODE_REF_KINDS)[number];
 
 const confidence = z.enum(["low", "medium", "high"]);
 const part = z.enum(PROFILE_PARTS);

@@ -61,8 +61,15 @@ describe("openGapIds", () => {
 // Gate 3C I-1, ruling G3C-g: the agency's own work links to where it is done: a fact staff look up (the SBA size standard) on the customer's
 // Evidence page, where facts are entered and confirmed; a rule's check on the application; a risk of the research on Funder research
 describe("agencyFixOf", () => {
-  const hrefs = { applicationHref: "/a", researchHref: "/r", evidenceHref: "/e" };
-  const claim = (over: Partial<{ needs: string; section: string; neededFactKey: string | null }>) => ({ needs: "agency", section: "missing_evidence", neededFactKey: null, ...over });
+  const hrefs = { applicationHref: "/a", researchHref: "/r", evidenceHref: "/e", programHref: "/p" };
+  const claim = (over: Partial<{ needs: string; section: string; neededFactKey: string | null; sources: { kind: string }[] }>) =>
+    ({ needs: "agency", section: "missing_evidence", neededFactKey: null, sources: [], ...over });
+  // Task 43a (ruling G3C-c): a risk resting on the program's details (funds limited) is checked again on the program's page
+  it("opens the program's page for a risk that cites the program's details", () => {
+    expect(agencyFixOf(claim({ section: "risks", sources: [{ kind: "program" }] }), hrefs)).toEqual({ href: "/p", label: "Open the program's page" });
+    expect(agencyFixOf(claim({ section: "risks", sources: [{ kind: "section" }] }), hrefs)).toEqual({ href: "/r", label: "Open Funder research" });
+    expect(agencyFixOf(claim({ needs: "ask_client", section: "risks", sources: [{ kind: "program" }] }), hrefs)).toBeNull();
+  });
   it("opens Evidence for a staff-looked-up fact, the application for a rule's check, Funder research for a risk, and nothing for the client's", () => {
     expect(agencyFixOf(claim({ section: "risks", neededFactKey: "size_standard" }), hrefs)).toEqual({ href: "/e", label: "Open Evidence" });
     expect(agencyFixOf(claim({ neededFactKey: "size_standard" }), hrefs)).toEqual({ href: "/e", label: "Open Evidence" });

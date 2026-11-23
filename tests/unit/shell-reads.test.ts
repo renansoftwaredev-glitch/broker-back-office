@@ -35,3 +35,11 @@ test("the Review count sums what waits on the Review page, in one read", async (
   expect(fake.one("rpc.grant_review_counts").payload).toEqual({ p_client_id: 7 });
   expect(fake.calls.map((c) => c.key)).toEqual(["rpc.grant_review_counts"]);
 });
+
+// Phase 3 Task 44 (spec §16.1): the Programs to verify count, for any staff member, in one read (grant_program_queue_count answers 0 to anyone else)
+test("the Programs to verify count is the database's one number, in one read", async () => {
+  fake.ok("rpc.grant_program_queue_count", 3);
+  expect(await readShell({ what: "grantPrograms", clientId: 7 })).toEqual({ count: 3 });
+  expect(fake.one("rpc.grant_program_queue_count").payload).toEqual({ p_client_id: 7 });
+  expect(fake.calls.map((c) => c.key)).toEqual(["rpc.grant_program_queue_count"]);
+});

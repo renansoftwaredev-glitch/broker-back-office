@@ -346,8 +346,10 @@ reset role;
 select is(pg_temp.stage('g-nv'), 'strategy_approval', 'and the application stays where it was');
 select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname in ('public', 'private') and p.prosrc ~ 'update public\.grant_applications'
-             and p.prosrc ~ '''(drafting|internal_review|client_review|ready_to_submit|submitted|awarded|declined)'''), 0,
-  'no function that updates an application names a stage past strategy_approval (Phase 5 owns them)');
+             and p.prosrc ~ '''(drafting|internal_review|client_review|ready_to_submit|submitted|awarded|declined)'''
+             -- Phase 4's contract §7 gives the writer these two moves; they exist only once Phase 4 is merged
+             and p.proname not in ('grant_writing_start', 'grant_writing_stage_move')), 0,
+  'no function that updates an application names a stage past strategy_approval (Phase 5 owns them; Phase 4 owns its two writing moves)');
 
 -- ---------------------------------------------------------------- who reads sign-offs (the five-role read test)
 

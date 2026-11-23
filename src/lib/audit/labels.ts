@@ -298,6 +298,19 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_writing.release": "Released a grant application to the client",
   // Phase 4 fix wave FW-d2: private.grant_section_version_write (a save that renumbers a section's sentences clears its budget links)
   "grant_budget.links_clear": "Cleared grant budget links to a rewritten section",
+  // grants Phase 3 Task 43a: grant_settings_services_save and the program writers (grant_program_candidate_add, _set, _verify, _retire)
+  "grant_settings.services_save": "Changed the services we sell and the states we cover",
+  "grant_program.candidate_add": "Added a program lead",
+  "grant_program.candidate_set": "Changed a program lead",
+  "grant_program.verify": "Checked a program against its official page",
+  "grant_program.retire": "Retired a program",
+  // grants Phase 3 Task 47: grant_disclosure_record and grant_disclosure_review
+  "grant_disclosure.record": "Recorded that the client was told a grant may pay for our services",
+  "grant_disclosure.review": "Reviewed a disclosure to the client",
+  // grants Phase 3 Task 49: grant_watched_page_add (the platform owner)
+  "grant_watched_page.add": "Started checking an official page automatically",
+  // grants Phase 3 Task 48a: grant_watched_page_set (the platform owner's Stop watching and Watch again)
+  "grant_watched_page.set": "Changed the automatic checks of an official page",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

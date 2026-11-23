@@ -220,7 +220,7 @@ export default async function StrategyPage({ params }: PageProps<"/clients/[clie
           comparables={Array.isArray(brief.awards_used) ? brief.awards_used.length : 0} retrieved={page.awardsRetrieved}
           proposed={brief.recommendation_proposed as Recommendation | null} cap={brief.recommendation_cap as Recommendation | null}
           today={page.today} timeZone={client.timezone} researchHref={`${base}/${r.id}/research`} applicationHref={appHref}
-          evidenceHref={`${base}/customers/${app.workspace_id}/evidence`} editable={open && status === "ready"} briefId={brief.id}
+          evidenceHref={`${base}/customers/${app.workspace_id}/evidence`} programHref={r.source_key === "staff" ? `${base}/programs/grant/${r.id}` : `${base}/${r.id}`} editable={open && status === "ready"} briefId={brief.id}
           options={page.options} />
       )}
 

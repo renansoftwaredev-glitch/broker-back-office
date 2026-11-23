@@ -330,7 +330,7 @@ revoke execute on function private.grant_claim_valid(jsonb, jsonb, bigint) from 
 -- ---------------------------------------------------------------- I-4: exact links
 
 -- As opportunityNumberPrefix: the leading run of letters private.grant_normalize_opportunity_number drops (upper case), or null when it drops
--- none. 'NSF 24-580' gives 'NSF'; '24-580' and 'PA-24-245' give null.
+-- none. For the number NSF 24-580 the prefix is NSF; the numbers 24-580 and PA-24-245 give null.
 create function private.grant_opportunity_number_prefix(p text) returns text
 language sql immutable set search_path = ''
 as $$

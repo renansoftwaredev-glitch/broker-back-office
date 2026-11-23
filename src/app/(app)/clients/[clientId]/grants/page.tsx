@@ -13,9 +13,11 @@ import { RowLink } from "@/components/row-link";
 import { buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { DataList } from "@/components/ui/data-list";
-import { canManageBilling, getClient, getMemberRoles, parseId, rows } from "@/lib/data/load";
+import { canManageBilling, getClient, getMemberRoles, param, parseId, rows } from "@/lib/data/load";
 import { formatCount, plural } from "@/lib/format";
 import { APPLICANT_CODES } from "@/lib/grants/codes";
+import { loadServiceMatches } from "@/lib/grants/data";
+import { paymentWords } from "@/lib/grants/discovery/services";
 import { TERM_TOOLTIPS } from "@/lib/grants/guide/words";
 import { detailFiltered, FINDER_PAGE, FINDER_STATUSES, INSTRUMENT_WORDS, INSTRUMENTS, parseFinderQuery, searchOpportunities, SOURCE_NAMES, sourceName } from "@/lib/grants/search";
 import { STATUS_WORDS } from "@/lib/grants/status";
@@ -44,12 +46,16 @@ export default async function GrantFinderPage({ params, searchParams }: PageProp
   const { query, problems } = parseFinderQuery(raw);
   const supabase = await createServerSupabase();
   const unreadAsked = detailFiltered(query) && !query.unread;
+  // Task 47 (spec §12.6): "May cover our services" lists only the programs that pay for what we sell, ranked as without it
+  const services = param(raw.services) === "1";
+  const matches = await loadServiceMatches(supabase, client.agency_id);
+  const only = services ? [...matches.programs.keys()] : undefined;
   const [{ rows: found, total }, failing, wider] = await Promise.all([
-    searchOpportunities(supabase, query, { agencyId: client.agency_id }),
+    searchOpportunities(supabase, query, { agencyId: client.agency_id, only }),
     // only the sources the Finder lists (Phase 3 Task 3 fix round 1, I1): a source with no records here never puts a line on it
     supabase.from("grant_sources").select("key, status, status_reason").in("key", Object.keys(SOURCE_NAMES)).neq("status", "available").order("key")
       .then((r) => rows(r, "load the grant sources")),
-    unreadAsked ? searchOpportunities(supabase, { ...query, unread: true, page: 1 }, { agencyId: client.agency_id }) : null,
+    unreadAsked ? searchOpportunities(supabase, { ...query, unread: true, page: 1 }, { agencyId: client.agency_id, only }) : null,
   ]);
   const leftOut = wider ? wider.total - total : 0;
   const base = `/clients/${client.id}/grants`;
@@ -62,7 +68,7 @@ export default async function GrantFinderPage({ params, searchParams }: PageProp
     return next.size > 0 ? `${base}?${next}` : base;
   };
   const filtered = Boolean(query.q || query.status.length || query.applicant.length || query.instrument || query.funder || query.closes_within_days
-    || query.amount_min !== undefined || query.amount_max !== undefined || query.cost_sharing || query.aln || query.source || query.other_types);
+    || query.amount_min !== undefined || query.amount_max !== undefined || query.cost_sharing || query.aln || query.source || query.other_types || services);
 
   return (
     <div className="flex min-w-0 flex-col gap-5">
@@ -72,10 +78,16 @@ export default async function GrantFinderPage({ params, searchParams }: PageProp
         intro={<Termed text="Find grants for your customers by keyword, funder, Assistance Listing or cost share, then open one to check a customer against its rules." terms={TERM_TOOLTIPS} />}
         meta={total > 0 ? plural(total, query.other_types ? "record" : "grant") : undefined}
         actions={
-          // Task 22 (spec §9.7): a grant the federal sources do not carry, entered by any member and reviewed by an owner or admin
-          <Link href={`${base}/new`} className={buttonVariants({ variant: "outline" })}>
-            Add a grant manually
-          </Link>
+          <>
+            {/* Task 22 (spec §9.7): a grant the federal sources do not carry, entered by any member and reviewed by an owner or admin */}
+            <Link href={`${base}/new`} className={buttonVariants({ variant: "outline" })}>
+              Add a grant manually
+            </Link>
+            {/* Task 44 (ruling T44-b): a program someone found, checked on Programs to verify before it can show here; the lead form opens there */}
+            <Link href={`${base}/programs#add-lead`} className={buttonVariants({ variant: "outline" })}>
+              Add a program lead
+            </Link>
+          </>
         }
       />
       {failing.map((s) => (
@@ -93,7 +105,7 @@ export default async function GrantFinderPage({ params, searchParams }: PageProp
           q: query.q, status: query.status, applicant: query.applicant[0] ?? "", instrument: query.instrument ?? "", funder: query.funder,
           closes_within_days: query.closes_within_days ? String(query.closes_within_days) : "", amount_min: query.amount_min === undefined ? "" : String(query.amount_min),
           amount_max: query.amount_max === undefined ? "" : String(query.amount_max), cost_sharing: query.cost_sharing ?? "", aln: query.aln ?? "",
-          source: query.source ?? "", other_types: query.other_types,
+          source: query.source ?? "", other_types: query.other_types, services,
         }}
         statuses={FILTER_WORDS}
         applicants={Object.entries(APPLICANT_CODES)}
@@ -136,6 +148,13 @@ export default async function GrantFinderPage({ params, searchParams }: PageProp
                     {r.funder && <span className="text-sm font-normal text-muted-foreground [overflow-wrap:anywhere]">{r.funder}</span>}
                     {r.funding && <Chip className="w-fit">{r.funding}</Chip>}
                     {!r.detailRead && <Chip className="w-fit">Details not read yet</Chip>}
+                    {/* spec §12.6: each program that may cover our services says how it pays, in plain words */}
+                    {matches.programs.has(r.id) && (
+                      <span className="flex flex-col gap-0.5 text-sm font-normal">
+                        <Chip className="w-fit">May cover our services</Chip>
+                        <span className="text-muted-foreground">{paymentWords(matches.programs.get(r.id)!)}</span>
+                      </span>
+                    )}
                   </span>
                 ),
               },
@@ -177,6 +196,11 @@ export default async function GrantFinderPage({ params, searchParams }: PageProp
         // fix round 1 (Minor 1): an address past the last page (a bookmark, or records that left) offers the last one
         <EmptyState icon={Search} title="This page is past the last one">
           {plural(total, "result")} fit on {plural(pages, "page")}. <AppLink href={pageHref(pages)}>Go to page {formatCount(pages)}</AppLink>
+        </EmptyState>
+      ) : services && matches.services.length === 0 ? (
+        // spec §16.3: nothing may cover our services until the list names what we sell
+        <EmptyState icon={Search} title="Tell us what you sell first (Sources, Services we sell).">
+          {admin ? <AppLink href={`${base}/sources#services`}>Open Services we sell</AppLink> : "An owner or admin names what we sell on Sources."}
         </EmptyState>
       ) : filtered || query.page > 1 ? (
         <EmptyState icon={Search} title={query.q ? `No grant matches “${query.q}”` : "No grant matches these filters"}>

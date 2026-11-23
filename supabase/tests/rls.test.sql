@@ -410,6 +410,10 @@ insert into grant_document_consents (client_id, workspace_id, document_id, purpo
                                      evidence_document_id)
   select r.client_id, r.workspace_id, r.id, 'reviewer_feedback_use', 'future_applications', 'Ines Rivera', 'Owner', current_date, true, e.id
   from grant_documents r join grant_documents e on e.workspace_id = r.workspace_id and e.kind = 'other' where r.kind = 'reviewer_feedback';
+-- grants Phase 3 Task 47: on each application's grant, the client told it may pay for our services (written by grant_disclosure_record and
+-- grant_disclosure_review only)
+insert into grant_service_disclosures (client_id, workspace_id, opportunity_id, disclosure_version, client_person_name, told_how, told_at)
+  select client_id, workspace_id, opportunity_id, 1, 'Ines Rivera', 'phone', now() from grant_applications;
 -- grants P3 Task 5: a shared knowledge item with a version and a section (written by the grant_knowledge_* functions only)
 insert into grant_knowledge_items (scope, doc_type, title, source_url, licence_status, evidence_label, data_origin, retrieved_from)
   values ('global', 'regulation', 'A regulation', 'https://www.ecfr.gov/rls-1', 'link_only', 'verified', 'live', 'https://www.ecfr.gov');
@@ -479,6 +483,16 @@ insert into grant_exports (client_id, workspace_id, proposal_id, purpose, format
 -- Phase 4 Task 23: a sign-off per proposal (written by grant_writer_signoff_add and grant_writing_stage_move only)
 insert into grant_writer_signoffs (client_id, workspace_id, proposal_id, kind, person_name, person_role, covers, versions_hash, note)
   select client_id, workspace_id, id, 'hand_checks_done', 'Pat Reviewer', 'Staff', '[]', repeat('a', 64), 'Checked by hand.' from grant_proposals;
+-- grants P3 Task 43a: the public record's program details, and agency 1's program lead and its unverifiable try (written by the grant_program_*
+-- functions only)
+insert into grant_program_details (opportunity_id) select id from grant_opportunities where source_id = 'rls-1';
+insert into grant_program_candidates (owner_agency_id, title, lead_url, lead_source)
+  select id, 'A lead', 'https://news.example.com/rls-1', 'news' from agencies where name = 'agency-1';
+insert into grant_program_verifications (owner_agency_id, candidate_id, status_set, contact_note, verified_by)
+  select owner_agency_id, id, 'unverifiable', 'No answer yet.', '11111111-1111-1111-1111-111111111111' from grant_program_candidates;
+-- grants P3 Task 49: the public record's watched page and one check (written by grant_watched_page_add and grant_source_check_save only)
+insert into grant_watched_pages (source_key, url, opportunity_id) select 'grants_gov', official_url, id from grant_opportunities where source_id = 'rls-1';
+insert into grant_source_checks (watched_page_id, http_status) select id, 200 from grant_watched_pages;
 
 create temp table fx as
 select
@@ -579,6 +593,8 @@ select is(
                                                      'grant_awards', 'grant_award_links', 'grant_award_listings', -- grants P3 Task 10: public awards (a link by its grant's rule), no client_id
                                                      'grant_ai_use_rules', -- grants P3 Task 15: a funder's (shared) or an agency's, no client_id
                                                      'grant_funder_profiles', 'grant_profile_items', 'grant_profile_reviews', -- grants P3 Task 22: research shared or an agency's, no client_id
+                                                     'grant_program_details', 'grant_program_candidates', 'grant_program_verifications', -- grants P3 Task 43a: a grant's or an agency's, no client_id
+                                                     'grant_watched_pages', 'grant_source_checks', -- grants P3 Task 49: a public page's or an agency's, no client_id
                                                      'grant_eligibility_findings', -- grants Task 20: a check's, by its workspace (no client_id)
                                                      'grant_jobs', 'grant_research_cache')), -- grants Task 5: the service role's queue (members read codes through grant_job_status); grants P3 Task 21: the research cache, no client_id
   'the same check finds the member''s own client in every client table');
@@ -831,6 +847,9 @@ select is(
                                  'grant_assessments', -- grants P3 Task 31: written by grant_assessment_save only
                                  'grant_step_signoffs', -- grants P3 Task 33: written by grant_signoff_add only
                                  'grant_document_consents', -- grants P3 Task 39: written by grant_consent_record and grant_consent_revoke only
+                                 'grant_service_disclosures', -- grants P3 Task 47: written by grant_disclosure_record and grant_disclosure_review only
+                                 'grant_program_details', 'grant_program_candidates', 'grant_program_verifications', -- grants P3 Task 43a: written by the grant_program_* functions only
+                                 'grant_watched_pages', 'grant_source_checks', -- grants P3 Task 49: written by grant_watched_page_add and grant_source_check_save only
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks',
                                  'grant_eligibility_findings', -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only
                                  'grant_writing_runs', -- Phase 4 Task 1: written by grant_writing_run_add only

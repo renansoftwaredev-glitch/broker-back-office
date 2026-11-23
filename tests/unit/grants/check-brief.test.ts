@@ -381,6 +381,7 @@ describe("checkBrief: rules for every claim", () => {
   });
   it("holds each reference to the closed kind list and the shape the save stores (carry 7)", () => {
     expect(verdict(claim({ refs: [ref("fact", 1), ref("vault" as RefKind, 1)] }))).toBe("ref_kind");
+    expect(verdict(claim({ refs: [ref("fact", 1), ref("program" as RefKind, 8)] }))).toBe("ref_kind"); // Task 43a: code's own source only
     expect(verdict(claim({ refs: [ref("fact", 1), ref("claim", 5)] }))).toBe("ref_id");
     expect(verdict(claim({ refs: [ref("fact", "1")] }))).toBe("ref_id");
     expect(verdict(claim({ refs: [ref("fact", 1, "Desired amount: $205,000")] }))).toBe("ref_quote");

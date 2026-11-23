@@ -1,4 +1,4 @@
-// Usage: npx tsx --conditions=react-server scripts/grants-smoke.ts --target local [--keep]
+// Usage: npx tsx --conditions=react-server scripts/grants-smoke.ts --target local [--keep] [--only ca_grants_portal]
 // LOCAL ONLY. Grant intelligence Task 26 (spec §13.1; R5, F4): the live smoke run, run by hand. It checks the real Grants.gov legacy API
 // against the mappers and one real sync page against this worktree's local database, then writes docs/grants/smoke/<UTC date>.md.
 // (--conditions=react-server: the sync job imports "server-only", which throws outside a server build.)
@@ -21,6 +21,9 @@
 //    3 SAM.gov API calls (10 a day without a SAM.gov role). No model is called.
 //  * Phase 3 Task 17: one small keyless query each to USAspending, NIH RePORTER and NSF Award Search through the real clients (default base
 //    URLs, one client per source), mapped and field-checked. NSF is not called while nsfDown (Friday 22:00 to Sunday 12:00, New York).
+//  * Phase 3 Task 45 (carry 4): the California Grants Portal check runs the real client and mapper on the page recorded live (LIVE CHECK 6),
+//    served from its file: no request reaches data.ca.gov and nothing is written. --only ca_grants_portal runs that check alone (no other
+//    source is called) and writes docs/grants/smoke/<UTC date>-phase-3-ca_grants_portal.md.
 //  * No env value is printed or written: the report is refused if it would hold a key-like value from the environment.
 // Exit: 0 when no check failed, 1 when one did (the report is written either way), 2 on a bad argument or a refusal (nothing was called).
 import { execFileSync } from "node:child_process";
@@ -32,6 +35,7 @@ import { mapDetail, mapSearchHit } from "@/lib/grants/connectors/grants-gov-lega
 import { mapDetail as mapSimplerDetail, simplerBackend } from "@/lib/grants/connectors/grants-gov-simpler";
 import type { NormalizedOpportunity, SearchOpportunity } from "@/lib/grants/connectors/normalized";
 import { mapListing } from "@/lib/grants/connectors/sam-listings";
+import { caPortal } from "@/lib/grants/discovery/ca-portal";
 import { nihReporter } from "@/lib/grants/awards/nih-reporter";
 import { nsfAwards, nsfDown } from "@/lib/grants/awards/nsf-awards";
 import { usaspending } from "@/lib/grants/awards/usaspending";
@@ -76,7 +80,7 @@ export type SourceRow = {
 };
 export type Run = {
   date: string; startedAt: string; finishedAt: string; checks: Check[]; calls: Call[]; coverage: Coverage[]; notes: string[]; keep: boolean; cleanup: Cleanup[];
-  sources: SourceRow[];
+  sources: SourceRow[]; only?: string;
 };
 export type SyncRow = { source_id: string; data_origin: string; retrieved_from: string | null; retrieved_at: string };
 export type RowState = { data_origin: string; retrieved_at: string };
@@ -259,7 +263,7 @@ export function renderReport(run: Run): string {
   return [
     `# Grants smoke run, ${run.date}`,
     "",
-    `- Command: \`${COMMAND}${run.keep ? " --keep" : ""}\``,
+    `- Command: \`${COMMAND}${run.keep ? " --keep" : ""}${run.only ? ` --only ${run.only}` : ""}\``,
     `- Started ${run.startedAt}, finished ${run.finishedAt} (UTC).`,
     "- Database: this worktree's local Supabase stack (the local-only guard passed first).",
     `- Result: ${count("pass")} pass, ${count("fail")} fail, ${count("not run")} not run, ${count("owed")} owed.`,
@@ -648,11 +652,55 @@ async function smoke(ctx: Ctx, admin: Admin, keys: { simpler: string | null; sam
 
   // 7b. The keyless award sources (Phase 3 Task 17): one small query each, through the real clients, one client per source
   await awardSources(ctx);
+  await caPortalSource(ctx); // 7c. Phase 3 Task 45: the recorded California page, never data.ca.gov
   run.sources.push(...keyedSourceRows({ ...keys, fac: keyOf(process.env, "FAC_API_KEY") }, run.checks));
 
   // 8. The guard's own record: nothing outside the list was asked for, and so no attachment file
   check("no attachment and no address outside the list was requested", ctx.refused.length === 0 && !run.calls.some((c) => c.endpoint.includes("/att/download/")),
     ctx.refused.length > 0 ? `refused: ${ctx.refused.join(", ")}` : `${run.calls.length} calls, all on the list`);
+}
+
+const CA_FIXTURE = "tests/fixtures/grants/ca-portal/page-1.json";
+
+/**
+ * Phase 3 Task 45 (carry 4): the California Grants Portal through the real client and mapper, on the page recorded live (LIVE CHECK 6) and
+ * served from its file to the client's own request, so nothing reaches data.ca.gov and nothing is written. Its row says where the page came from.
+ */
+async function caPortalSource(ctx: Ctx): Promise<void> {
+  const { run } = ctx;
+  const name = "ca_grants_portal: the recorded page through the client and mapper";
+  ctx.step = name;
+  const file = JSON.parse(readFileSync(CA_FIXTURE, "utf8")) as { recorded: string; response: unknown };
+  const asked: string[] = [];
+  const served = (async (input: string | URL | Request) => {
+    asked.push(endpointOf(String(input)));
+    return new Response(JSON.stringify(file.response), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  const keys = ["source_id", "title", "funder_name", "official_url", "instruments", "source_status", "open_date", "close_date", "close_date_text", "rolling",
+    "award_floor_cents", "award_ceiling_cents", "total_funding_cents", "cost_sharing", "applicant_codes", "eligibility_text", "locations", "description"];
+  let problem: string | null = null;
+  let detail = "";
+  let first: Record<string, unknown> = {};
+  try {
+    const page = await caPortal({ fetchImpl: served }).page(0);
+    const rows = page.rows.map((r) => r.opportunity);
+    first = (rows[0] ?? {}) as Record<string, unknown>;
+    const statuses = [...new Set(rows.map((r) => r.source_status))].sort();
+    const loi = page.rows.filter((r) => r.details.deadline_kind === "loi").length;
+    detail = `${rows.length} rows mapped of ${rows.length + page.skipped} (${page.skipped} skipped), total ${page.total}; statuses ${statuses.join(", ")}; ${loi} may be a letter-of-intent deadline`;
+    const wrong = rows.filter((r) => !r.official_url?.startsWith("https://") || r.locations?.join() !== "CA" || r.close_time_basis !== "unknown" || r.close_at !== null);
+    if (rows.length === 0) problem = "no row mapped";
+    else if (!statuses.every((s) => ["active", "closed", "forecasted"].includes(s))) problem = `a status outside active, closed and forecasted: ${statuses.join(", ")}`;
+    else if (wrong.length > 0) problem = `${wrong.length} rows without an https official page, California, or with a deadline instant`;
+    else if (asked.length !== 1 || asked[0] !== "https://data.ca.gov/api/3/action/datastore_search") problem = `the client asked for ${asked.join(", ") || "nothing"}`;
+  } catch (error) {
+    problem = error instanceof Error && "code" in error ? String((error as { code: unknown }).code) : messageOf(error);
+  }
+  const cov = fieldCoverage(first, keys);
+  run.checks.push({ name, result: problem === null ? "pass" : "fail", detail: problem ?? detail });
+  run.sources.push({ source: "ca_grants_portal", endpoint: `${CA_FIXTURE} (recorded ${file.recorded.slice(0, 20)}, served to the client: data.ca.gov not called)`, at: "none",
+    status: "none", present: cov.present, missing: cov.missing, result: problem === null ? "pass" : "fail", detail: problem ?? "" });
+  if (first.source_id) run.coverage.push({ id: String(first.source_id), from: "ca_grants_portal (recorded page)", ...cov });
 }
 
 // The federal fiscal year before this one: a closed year, so the list is stable
@@ -805,14 +853,24 @@ export async function cleanup(ctx: Ctx, admin: Admin): Promise<void> {
     detail: `${run.cleanup.length - failed.length - held} deleted, ${held} kept because another record refers to it, ${failed.length} failed${failed.length > 0 ? `: ${failed.map((c) => c.source_id).join(", ")}` : ""}` });
 }
 
-async function main(): Promise<number> {
-  let args: { target?: string; keep?: boolean } = {};
+/** The run's arguments, or null for anything but --target local with optional --keep and --only ca_grants_portal (the usage is shown). */
+export function smokeArgs(argv: string[]): { keep: boolean; only: "ca_grants_portal" | undefined } | null {
+  let v: { target?: string; keep?: boolean; only?: string };
   try {
-    args = parseArgs({ options: { target: { type: "string" }, keep: { type: "boolean" } }, strict: true }).values;
+    v = parseArgs({ args: argv, options: { target: { type: "string" }, keep: { type: "boolean" }, only: { type: "string" } }, strict: true }).values;
   } catch {
-    args = {};
+    return null;
   }
-  if (args.target !== "local") throw new Refusal(`Usage: ${COMMAND} [--keep]`);
+  if (v.target !== "local" || (v.only !== undefined && v.only !== "ca_grants_portal")) return null;
+  return { keep: v.keep === true, only: v.only };
+}
+
+/** The report's file: a run with --only writes its own, beside the full run's of the day and never over it. */
+export const reportPath = (date: string, only: string | undefined): string => `docs/grants/smoke/${date}-phase-3${only ? `-${only}` : ""}.md`;
+
+async function main(): Promise<number> {
+  const args = smokeArgs(process.argv.slice(2));
+  if (!args) throw new Refusal(`Usage: ${COMMAND} [--keep] [--only ca_grants_portal]`);
   try {
     process.loadEnvFile(".env.local");
   } catch {
@@ -834,7 +892,7 @@ async function main(): Promise<number> {
   const secrets = secretValues(env);
   const startedAt = new Date().toISOString();
   const ctx: Ctx = {
-    run: { date: startedAt.slice(0, 10), startedAt, finishedAt: startedAt, checks: [], calls: [], coverage: [], notes: [], keep: args.keep === true, cleanup: [], sources: [] },
+    run: { date: startedAt.slice(0, 10), startedAt, finishedAt: startedAt, checks: [], calls: [], coverage: [], notes: [], keep: args.keep, cleanup: [], sources: [], only: args.only },
     step: "start", tap: null, refused: [], onTap: null, touched: new Map(), jobsBefore: 0, nextKey: "", codes: new Map(), fundersBefore: 0,
   };
   guardFetch(ctx, new URL(env.NEXT_PUBLIC_SUPABASE_URL!).origin);
@@ -845,7 +903,11 @@ async function main(): Promise<number> {
     throw new Refusal(messageOf(error));
   }
   try {
-    await smoke(ctx, admin, keys);
+    if (args.only) {
+      ctx.run.notes.push(`--only ${args.only}: only the California Grants Portal check ran; no other source was called.`);
+      await caPortalSource(ctx); // the one source asked for: nothing else is called
+    }
+    else await smoke(ctx, admin, keys);
   } catch (error) {
     ctx.run.checks.push({ name: "the run finished", result: "fail", detail: `stopped at "${ctx.step}": ${messageOf(error)}` });
   }
@@ -857,7 +919,7 @@ async function main(): Promise<number> {
   ctx.run.finishedAt = new Date().toISOString();
   const report = renderReport(ctx.run);
   assertNoSecrets(report, secrets);
-  const file = `docs/grants/smoke/${ctx.run.date}-phase-3.md`;
+  const file = reportPath(ctx.run.date, args.only);
   mkdirSync("docs/grants/smoke", { recursive: true });
   writeFileSync(file, report);
   const failed = ctx.run.checks.filter((c) => c.result === "fail").length;

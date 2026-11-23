@@ -1,6 +1,7 @@
 // Grant knowledge: what each licence status allows (spec §7.2), the licence a grant's own document enters with (ruling P3-12: only federal
 // bodies' hosts are public domain; state and city .gov sites are not federal works), quote limits and re-check intervals (spec §7.3). Pure.
-// The migrations 20261115000500_grants_knowledge.sql and its fix 20261115000510 hold the same licence and host rules in SQL.
+// The migrations 20261115000500_grants_knowledge.sql and its fix 20261115000510 hold the same licence and host rules in SQL, and
+// 20261115004300_grants_programs.sql the state-or-local host rule.
 
 export const LICENCE_USES = ["store", "quote", "summarize", "model_processing"] as const;
 export type LicenceUse = (typeof LICENCE_USES)[number];
@@ -13,10 +14,14 @@ export type LicenceFields = {
   revoked_at: string | null;
 };
 
-// The registrable domains of federal bodies (plan values table). Only these, .mil and .fed.us are public_domain_us_gov.
+// The registrable domains of federal bodies (plan values table). Only these, .mil and .fed.us are public_domain_us_gov. Task 43a fix round 1
+// (M-1, ruling T43a-d): doe.gov, neh.gov and sbir.gov, the federal grant-making bodies the repo itself names (doe.gov as the contact domain
+// id.doe.gov in a recorded Grants.gov notice; neh.gov and sbir.gov as the knowledge seed's NEH and SBA sources); a host is added only when
+// the repo shows it, never guessed. private.grant_knowledge_federal_host
+// (20261115004310) is the same list.
 export const FEDERAL_DOMAINS: readonly string[] = [
   "grants.gov", "nsf.gov", "nih.gov", "hhs.gov", "energy.gov", "usda.gov", "sba.gov", "ed.gov", "commerce.gov", "eda.gov", "osti.gov", "ftc.gov",
-  "ecfr.gov", "govinfo.gov", "federalregister.gov", "sam.gov", "usaspending.gov",
+  "ecfr.gov", "govinfo.gov", "federalregister.gov", "sam.gov", "usaspending.gov", "doe.gov", "neh.gov", "sbir.gov",
 ];
 
 export const STATE_LOCAL_QUOTE_WORDS = 30;
@@ -46,6 +51,17 @@ const PLAIN_HOST = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/;
 export function federalHost(host: string): boolean {
   const h = host.toLowerCase();
   return PLAIN_HOST.test(h) && (h.endsWith(".mil") || h.endsWith(".fed.us") || FEDERAL_DOMAINS.some((d) => h === d || h.endsWith(`.${d}`)));
+}
+
+/**
+ * Task 43a (Gate 3A M-3, ruling G3A-d): a state, county or city host, which is never public_domain_us_gov (17 U.S.C. 105 covers federal works
+ * only): a .gov host federalHost does not name (ruling P3-12 counts only FEDERAL_DOMAINS, .mil and .fed.us as federal, so ca.gov, boston.gov
+ * and a federal body outside the list, such as epa.gov, all count here), or one in the .us locality namespace (state.nj.us, ci.berkeley.ca.us;
+ * never .fed.us). private.grant_knowledge_state_local_host is this rule in SQL; both answer the same cases.
+ */
+export function stateLocalHost(host: string): boolean {
+  const h = host.toLowerCase();
+  return PLAIN_HOST.test(h) && !federalHost(h) && (h.endsWith(".gov") || /(^|\.)[a-z]{2}\.us$/.test(h));
 }
 
 // Throws a RangeError for a host that is not a plain host name: the migration refuses its address the same way.
@@ -107,11 +123,13 @@ export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
 /**
  * The licence check's choices and where it starts (the review form). A sample application is its applicant's copyrighted work: Link only or
  * Exclude, starting on Link only (ruling T9-e, spec §5.8). Otherwise licensed and permission_on_file are one agency's (refused on a shared
- * item), and a federal body's page starts on Public domain with its 17 U.S.C. 105 basis, any other on Link only.
+ * item), a state, county or city page is never offered Public domain (stateLocalHost; Task 43a), and a federal body's page starts on Public
+ * domain with its 17 U.S.C. 105 basis, any other on Link only.
  */
 export function reviewChoices(item: { host: string | null; docType: string; shared: boolean }): { statuses: ReviewStatus[]; status: ReviewStatus; basis: string } {
   if (item.docType === "sample_application") return { statuses: ["link_only", "excluded"], status: "link_only", basis: "" };
-  const statuses = REVIEW_STATUSES.filter((s) => !(item.shared && (s === "licensed" || s === "permission_on_file")));
+  const stateLocal = item.host !== null && stateLocalHost(item.host);
+  const statuses = REVIEW_STATUSES.filter((s) => !(item.shared && (s === "licensed" || s === "permission_on_file")) && !(stateLocal && s === "public_domain_us_gov"));
   try {
     const auto = item.host ? autoLicence(item.host) : null;
     if (auto?.licence_status === "public_domain_us_gov") return { statuses, status: "public_domain_us_gov", basis: auto.licence_basis };

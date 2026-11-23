@@ -73,6 +73,9 @@ export const TERM_TOOLTIPS = {
   NOFO: "Notice of Funding Opportunity: the funder's own document that says who can apply, what it pays for and how applications are scored.",
   "cost share": "Money or work the applicant must put in too, beside the grant.",
   "Assistance Listing": "The federal catalogue number for a grant program. One program can have many notices.",
+  // Task 44: the verification screen's first step
+  aggregator: "A website that lists grants from many funders. It can be out of date, so it never counts as the program's own page.",
+  SBDC: "Small Business Development Center: a free advising office. Its pages describe programs it does not run.",
 } as const;
 
 const QUESTION_FOR = (key: string) => `Please tell us: ${(FACT_CATALOGUE as Record<string, { label: string }>)[key]?.label ?? "more about the business"}.`;

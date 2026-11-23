@@ -72,7 +72,14 @@ beforeAll(async () => {
       p: { agency_id: fx.agencyId, title: `Bulk property ${STAMP} staff ${approve}`, funder_name: "Synthetic Foundation", official_url: `https://example.org/${STAMP}/${approve}`,
            instruments: ["grant"], source_status: "open", close_date: addDays(today, 20), applicant_codes: ["12"] } as Json,
     }), "add a staff grant");
-    if (approve) expect((await owner.client.rpc("grant_opportunity_review", { p_id: id, p_state: "approved", p_note: "Checked the official page" })).error).toBeNull();
+    if (approve) {
+      // Task 43b (ruling T43b-c): an Open staff grant is approved only after staff check it against its official page
+      ok(await owner.client.rpc("grant_program_verify", {
+        p: { opportunity_id: id, status_set: "open", for_profit_quote: "Nonprofits may apply (synthetic).",
+             evidence: [{ url: `https://example.org/${STAMP}/${approve}`, quote: "Applications are open (synthetic).", seen_at: new Date().toISOString() }] } as Json,
+      }), "check the staff grant against its official page");
+      expect((await owner.client.rpc("grant_opportunity_review", { p_id: id, p_state: "approved", p_note: "Checked the official page" })).error).toBeNull();
+    }
     ids.push(id);
   }
 

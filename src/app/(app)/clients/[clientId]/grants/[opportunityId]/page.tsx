@@ -21,7 +21,7 @@ import { loadGrant, loadGrantAiRule, loadResearchApproval, loadWorkspaceNames } 
 import { queueDetailFetch } from "@/lib/grants/detail-fetch";
 import { TERM_TOOLTIPS } from "@/lib/grants/guide/words";
 import { awardWords, deadlineSourceWords, detailDue, httpsUrl, INSTRUMENT_WORDS, type Instrument, originWords, plainText, requirementState, sourceName, sourceText } from "@/lib/grants/search";
-import { effectiveDeadline, grantStatus, type StatusInput } from "@/lib/grants/status";
+import { effectiveDeadline, grantStatus, readsAsPosted, type StatusInput } from "@/lib/grants/status";
 import { RULE_WORDS } from "@/lib/grants/research/ai-rule";
 import { dateWords } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -57,7 +57,7 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
   if (!(await moduleOn(client.id, "grant_desk"))) return <NotInPlan clientId={client.id} canChange={admin} />;
   const grant = await getGrant(parseId(opportunityId), client.agency_id, client.id);
   if (!grant) notFound();
-  const { record: r, requirements, changes, review, applications, related } = grant;
+  const { record: r, requirements, changes, review, applications, related, deadlineKind } = grant;
   const now = new Date();
   if (detailDue(r, now)) after(() => queueDetailFetch(r.id, now));
   const supabase = await createServerSupabase();
@@ -71,7 +71,7 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
   const status = grantStatus(input, now);
   const program = r.record_type === "program";
   // as grant_application_start refuses it (private.grant_opportunity_closed): archived or past its archive date, closed, or posted past its deadline
-  const closed = !program && (status.underlying === "historical" || (status.underlying === "closed" && ["closed", "posted", "open"].includes(r.source_status)));
+  const closed = !program && (status.underlying === "historical" || (status.underlying === "closed" && (r.source_status === "closed" || readsAsPosted(r))));
   const due = effectiveDeadline(input);
   const closedOn = due ? dateWords(localDate(due.at, due.tz ?? "America/New_York")) : r.close_date ? dateWords(r.close_date) : null;
   const source = sourceName(r.source_key);
@@ -111,6 +111,8 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
         <Section id="status" title="Status and deadline">
           <StatusBadge status={status} lastVerifiedAt={r.last_verified_at} timeZone={client.timezone} />
           <p className="text-sm">{program ? "A program, not an opportunity: it has no deadline of its own." : deadlineSourceWords(input, r)}</p>
+          {/* Task 45 (ruling T45-b): the source does not say which deadline its date is */}
+          {!program && deadlineKind === "loi" && (due || r.close_date) && <p className="text-sm">This date may be the letter-of-intent deadline. Check the official page.</p>}
           {!program && citation && typeof citation.quote === "string" && <DeadlineCitation quote={citation.quote} url={citation.url} />}
           {r.close_date_text && <p className="text-sm text-muted-foreground">The source&apos;s own words: “{plainText(r.close_date_text)}”</p>}
           {r.source_key === "staff" && (
@@ -119,10 +121,12 @@ export default async function GrantPage({ params }: PageProps<"/clients/[clientI
               {r.review_state === "approved"
                 ? `Approved by an owner or admin${r.reviewed_at ? ` on ${dayIn(r.reviewed_at, client.timezone)}` : ""}${r.review_note ? `: ${r.review_note}` : "."}${r.recheck_due ? ` Its re-check is due ${dayIn(r.recheck_due, client.timezone)}.` : ""}`
                 : r.review_state === "rejected"
-                  ? `Rejected in review${r.reviewed_at ? ` on ${dayIn(r.reviewed_at, client.timezone)}` : ""}${r.review_note ? `: ${r.review_note.replace(/[.!?]?$/, (end) => end || ".")}` : "."} To correct it, add it again with Add a grant manually in the Grant Finder.`
+                  ? `Rejected in review${r.reviewed_at ? ` on ${dayIn(r.reviewed_at, client.timezone)}` : ""}${r.review_note ? `: ${r.review_note.replace(/[.!?]?$/, (end) => end || ".")}` : "."} To correct it, check its official page again and save the check; an owner or admin then reviews it again.`
                   : "Entered by staff and waiting for an owner's or admin's review against its official page."}
             </p>
           )}
+          {/* Task 44: where staff record a check of a staff grant's official page (its re-check reminder and its rejection notice open this page) */}
+          {r.source_key === "staff" && <AppLink href={`${base}/programs/grant/${r.id}`} className="w-fit text-sm">Check its official page</AppLink>}
           <div className="border-t pt-4">
             {closed ? (
               <div className="flex flex-col gap-1">

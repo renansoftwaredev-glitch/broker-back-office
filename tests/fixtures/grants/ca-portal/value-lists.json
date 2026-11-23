@@ -1,0 +1,112 @@
+{"recorded": "2026-11-22T14:55:23Z GET https://data.ca.gov/api/3/action/datastore_search?resource_id=111c8c88-21f6-453c-ae2c-b4785a0624f5&fields=Type,ApplicantType,MatchingFunds,Status,LOI&distinct=true&limit=32000 (live, keyless, User-Agent grants-fixture-recorder/1.0; grant-intelligence Phase 3 Task 45, LIVE CHECK 6). One request covers the whole dataset: datastore_search with its documented distinct parameter over these five fields returned 266 distinct rows (of 2035 records), limit echoed 32000, so none was cut; datastore_search_sql was not needed. Below, each field's distinct values as received (null only in ApplicantType, in 2 of the distinct rows, both of closed grants), and for Type and ApplicantType, which hold a list separated by \"; \", the distinct items of those lists. No contact field was requested.",
+ "fields": {
+  "Type": {
+   "values": [
+    "Grant",
+    "Grant; Loan",
+    "Loan"
+   ],
+   "items": [
+    "Grant",
+    "Loan"
+   ]
+  },
+  "ApplicantType": {
+   "values": [
+    null,
+    "Business",
+    "Business; Individual",
+    "Business; Individual; Nonprofit",
+    "Business; Individual; Nonprofit; Other Legal Entity",
+    "Business; Individual; Nonprofit; Other Legal Entity; Public Agency",
+    "Business; Individual; Nonprofit; Other Legal Entity; Public Agency; Tribal Government",
+    "Business; Individual; Nonprofit; Public Agency; Tribal Government",
+    "Business; Individual; Nonprofit; Tribal Government",
+    "Business; Individual; Other Legal Entity; Public Agency",
+    "Business; Individual; Public Agency",
+    "Business; Individual; Public Agency; Tribal Government",
+    "Business; Individual; Tribal Government",
+    "Business; Nonprofit",
+    "Business; Nonprofit; Other Legal Entity",
+    "Business; Nonprofit; Other Legal Entity; Public Agency",
+    "Business; Nonprofit; Other Legal Entity; Public Agency; Tribal Government",
+    "Business; Nonprofit; Other Legal Entity; Tribal Government",
+    "Business; Nonprofit; Public Agency",
+    "Business; Nonprofit; Public Agency; Tribal Government",
+    "Business; Nonprofit; Tribal Government",
+    "Business; Public Agency",
+    "Business; Public Agency; Tribal Government",
+    "Business; Tribal Government",
+    "Individual",
+    "Individual; Nonprofit",
+    "Individual; Nonprofit; Other Legal Entity; Public Agency",
+    "Individual; Nonprofit; Other Legal Entity; Public Agency; Tribal Government",
+    "Individual; Nonprofit; Public Agency",
+    "Individual; Nonprofit; Public Agency; Tribal Government",
+    "Individual; Nonprofit; Tribal Government",
+    "Individual; Public Agency",
+    "Individual; Tribal Government",
+    "Nonprofit",
+    "Nonprofit; Other Legal Entity",
+    "Nonprofit; Other Legal Entity; Public Agency",
+    "Nonprofit; Other Legal Entity; Public Agency; Tribal Government",
+    "Nonprofit; Other Legal Entity; Tribal Government",
+    "Nonprofit; Public Agency",
+    "Nonprofit; Public Agency; Tribal Government",
+    "Nonprofit; Tribal Government",
+    "Other Legal Entity",
+    "Other Legal Entity; Public Agency",
+    "Other Legal Entity; Public Agency; Tribal Government",
+    "Other Legal Entity; Tribal Government",
+    "Public Agency",
+    "Public Agency; Tribal Government",
+    "Tribal Government"
+   ],
+   "items": [
+    "Business",
+    "Individual",
+    "Nonprofit",
+    "Other Legal Entity",
+    "Public Agency",
+    "Tribal Government"
+   ]
+  },
+  "MatchingFunds": {
+   "values": [
+    "0%",
+    "1%",
+    "10%",
+    "100%",
+    "11%",
+    "12%",
+    "15%",
+    "20%",
+    "24%",
+    "25%",
+    "30%",
+    "33%",
+    "35%",
+    "40%",
+    "47%",
+    "5%",
+    "50%",
+    "8%",
+    "90%",
+    "Not Required"
+   ]
+  },
+  "Status": {
+   "values": [
+    "active",
+    "closed",
+    "forecasted"
+   ]
+  },
+  "LOI": {
+   "values": [
+    "No",
+    "Yes"
+   ]
+  }
+ }
+}

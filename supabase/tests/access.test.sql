@@ -426,6 +426,10 @@ insert into grant_exports (client_id, workspace_id, proposal_id, purpose, format
 -- Phase 4 Task 23: a sign-off per proposal (written by grant_writer_signoff_add and grant_writing_stage_move only)
 insert into grant_writer_signoffs (client_id, workspace_id, proposal_id, kind, person_name, person_role, covers, versions_hash, note)
   select client_id, workspace_id, id, 'hand_checks_done', 'Pat Reviewer', 'Staff', '[]', repeat('a', 64), 'Checked by hand.' from grant_proposals;
+-- grants Phase 3 Task 47: on each application's grant, the client told it may pay for our services (written by grant_disclosure_record and
+-- grant_disclosure_review only)
+insert into grant_service_disclosures (client_id, workspace_id, opportunity_id, disclosure_version, client_person_name, told_how, told_at)
+  select client_id, workspace_id, opportunity_id, 1, 'Ines Rivera', 'phone', now() from grant_applications;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',

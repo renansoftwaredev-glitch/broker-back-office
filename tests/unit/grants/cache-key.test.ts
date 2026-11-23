@@ -6,7 +6,7 @@ const extract: ExtractKey = { step: "extract", prompt_version: "p1", schema_vers
 const brief: BriefKey = {
   step: "brief", prompt_version: "p1", schema_version: "s1", model: "m", effort: "high", profile_id: 1, profile_inputs_hash: "ph", opportunity_hash: "oh",
   eligibility_check_id: 5, awards: [3, 1, 2], facts: [{ fact_id: 9, state: "confirmed", confirmed_at: "2026-11-01", evidence_gone: false }],
-  documents: ["support_letter", "business_plan"],
+  documents: ["support_letter", "business_plan"], funder_id: 7,
 };
 
 describe("canonicalJson", () => {
@@ -38,6 +38,10 @@ describe("cacheKey", () => {
   it("holds the document kinds in hand, sorted (Task 42c)", () => {
     expect(cacheKey({ ...brief, documents: ["business_plan", "support_letter"] })).toBe(cacheKey(brief));
     expect(cacheKey({ ...brief, documents: ["business_plan"] })).not.toBe(cacheKey(brief));
+  });
+  it("holds the grant's funder (Task 43b, ruling T43a-e)", () => {
+    expect(cacheKey({ ...brief, funder_id: 8 })).not.toBe(cacheKey(brief));
+    expect(cacheKey({ ...brief, funder_id: null })).not.toBe(cacheKey(brief));
   });
   it("sorts support items and infer hashes", () => {
     const support = { step: "support", prompt_version: "p", schema_version: "s", model: "m", effort: "low", section_hash: "h", origin: "live", items: [{ text: "a", quote: "b" }, { text: "c", quote: "d" }] } as const;

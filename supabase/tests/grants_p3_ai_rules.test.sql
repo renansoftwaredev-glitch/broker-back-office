@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(83);
+select plan(84);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -538,7 +538,7 @@ reset role;
 
 -- ---------------------------------------------------------------- Gate 3A I-2: today's gate when the grant's funder is not resolved
 
--- Pinned as it is; Task 43a gives the gate the funder of the grant's program details and flips this case (ruling G3A-c).
+-- Task 43a (ruling G3A-c) flips the case pinned here: the gate reads the funder of the grant's program details when its code maps to none.
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select public.grant_ai_rule_approve(public.grant_ai_rule_record(jsonb_build_object('funder_id', pg_temp.funder('us:hhs-nih'), 'rule', 'no_substantial_ai',
@@ -549,9 +549,16 @@ select public.grant_ai_rule_approve(public.grant_ai_rule_record(jsonb_build_obje
   'opportunity_id', pg_temp.grant_id('air-staff'), 'rule', 'allowed', 'section_id', pg_temp.section('AIR staff grant NOFO'),
   'quote', 'Applicants may use AI tools to prepare any part of this staff-entered application.')));
 select is(public.grant_funder_of(pg_temp.grant_id('air-staff')), null::bigint,
-  'the staff grant''s agency code maps to no funder (its codes are looked up under its own source, staff)');
-select is(pg_temp.scope(pg_temp.app('FA', 'air-staff')), 'full_drafting allowed ' || pg_temp.rule_id('allowed', 'air-staff'),
-  'known gap until Task 43a: a staff-entered grant whose agency code maps to no funder gets full_drafting from its approved grant-level allowed, though NIH''s no_substantial_ai is in force');
+  'the staff grant''s agency code maps to no funder (its codes are looked up under its own source, staff), and it has no program details yet');
+reset role;
+insert into grant_program_details (opportunity_id, owner_agency_id, funder_id)
+  select id, owner_agency_id, pg_temp.funder('us:hhs-nih') from grant_opportunities where source_id = 'air-staff';
+set local role authenticated;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select is(public.grant_funder_of(pg_temp.grant_id('air-staff')), pg_temp.funder('us:hhs-nih'),
+  'Task 43a: its program details name its funder (NIH), and grant_funder_of falls back to it');
+select is(pg_temp.scope(pg_temp.app('FA', 'air-staff')), 'strategy_outline_review_only no_substantial_ai ' || pg_temp.rule_id('no_substantial_ai', 'us:hhs-nih'),
+  'Task 43a (G3A-c): NIH''s no_substantial_ai, read through the program details'' funder, beats the grant''s approved grant-level allowed');
 reset role;
 
 -- ---------------------------------------------------------------- reads, and every row kept

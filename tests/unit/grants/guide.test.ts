@@ -2,10 +2,11 @@
 import { describe, expect, it } from "vitest";
 import { APP_ROUTES } from "@/lib/monitoring/app-routes";
 import { guideFor, nextStep, packetBlock, type GuideSnapshot } from "@/lib/grants/guide/steps";
+import { BRIEF_AGAIN_LABEL } from "@/lib/grants/guide/words";
 
 const BASE = "/clients/7/grants/applications/42";
 const ready: GuideSnapshot = {
-  base: BASE, clientId: 7, applicationId: 42, opportunityId: 9, workspaceId: 3, stage: "strategy_in_progress", decision: "eligible", closed: false, missingFactKeys: [],
+  base: BASE, clientId: 7, applicationId: 42, opportunityId: 9, workspaceId: 3, stage: "strategy_approval", decision: "eligible", closed: false, missingFactKeys: [],
   unconfirmedRuleFacts: 0, reviewApproved: true, mayCoverServices: true, disclosureReviewed: true, profileState: "approved",
   brief: { state: "approved", recommendation: "proceed" }, signoffs: { objectives: true, budget: true, professional: "reviewed" }, openEvidence: 0,
   professionalPoints: [{ key: "cost_share", text: "The grant requires cost share." }], testData: false,
@@ -110,6 +111,19 @@ describe("guideFor", () => {
   });
 });
 
+// T51-d I-4 (spec §15.4: the guide moves back to the step to redo): an approved brief moved back to strategy work reopens the brief step
+describe("an approved brief moved back to strategy work", () => {
+  it("makes the brief step current with Build the brief again; the decide step is not reopened", () => {
+    const back = snap({ stage: "strategy_in_progress" });
+    expect(nextStep(back)).toMatchObject({ key: "brief", state: "current", action: { label: BRIEF_AGAIN_LABEL } });
+    expect(step(back, "decide").state).toBe("upcoming");
+    expect(cur(back).map((x) => x.key)).toEqual(["brief"]);
+  });
+  it("leaves an approved brief at strategy_approval or after it done", () => {
+    for (const stage of ["strategy_approval", "drafting"]) expect(step(snap({ stage }), "brief").state, stage).toBe("done");
+  });
+});
+
 describe("packetBlock", () => {
   it("returns each of the nine values for the state that causes it", () => {
     const b = (o: Partial<GuideSnapshot>) => packetBlock(snap(o));
@@ -125,6 +139,15 @@ describe("packetBlock", () => {
     expect(b({ brief: { state: "approved", recommendation: "investigate" } })).toBe("recommendation_not_proceed");
     expect(b({ disclosureReviewed: false })).toBe("disclosure_missing");
     expect(b({ testData: true })).toBe("test_data");
+  });
+  // ruling T51-b (the T33 carry), T51-d M-8: an approved brief is in force only from strategy_approval to ready_to_submit (an allow-list, so a
+  // withdrawn, declined, awarded or submitted application fails closed)
+  it("reads an approved Proceed brief outside strategy_approval to ready_to_submit as not approved", () => {
+    for (const stage of ["discovered", "eligibility_review", "client_information_needed", "strategy_in_progress", "submitted", "awarded", "declined", "withdrawn"]) {
+      expect(packetBlock(snap({ stage })), stage).toBe("brief_not_approved");
+    }
+    for (const stage of ["strategy_approval", "drafting", "internal_review", "client_review", "ready_to_submit"]) expect(packetBlock(snap({ stage })), stage).toBeNull();
+    expect(packetBlock(snap({ stage: "strategy_in_progress", brief: { state: "stale", recommendation: "proceed" } }))).toBe("brief_stale");
   });
   it("needs no disclosure when the grant may not cover our services", () => {
     expect(packetBlock(snap({ mayCoverServices: false, disclosureReviewed: false }))).toBeNull();

@@ -109,6 +109,11 @@ test.describe.serial("grant applications", () => {
         perform private.grant_opportunity_insert(v);
       end $$`);
     }
+    // Task 43b (ruling T43b-c): an approved Open staff grant has staff's check of its official page behind it
+    superuser(`insert into public.grant_program_verifications (owner_agency_id, opportunity_id, status_set, evidence, for_profit_quote, verified_by)
+      select o.owner_agency_id, o.id, 'open', jsonb_build_array(jsonb_build_object('url', o.official_url, 'quote', 'Applications are open until the close date (synthetic).',
+        'seen_at', now())), 'For-profit businesses may apply (synthetic).', u.id
+      from public.grant_opportunities o, auth.users u where o.source_id in ('e2e-apps-staff', 'e2e-apps-ca', 'e2e-apps-rural') and u.email = '${ownerEmail}'`);
     // the California grant's rule, approved for its current version: Juniper (Texas, confirmed) fails it, so the grant is Ineligible
     superuser(`insert into grant_requirements (opportunity_id, owner_agency_id, kind, rule, requirement_text, citation_url, citation_section, severity, origin,
         review_state, approved_hash, reviewed_at)

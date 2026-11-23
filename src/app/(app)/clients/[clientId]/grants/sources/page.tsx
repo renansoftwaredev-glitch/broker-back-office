@@ -5,17 +5,23 @@ import { Collapsible } from "@/components/collapsible";
 import { Section } from "@/components/contact-sections";
 import { AiRuleForm } from "@/components/grants/ai-rule-form";
 import { AiRuleList } from "@/components/grants/ai-rule-panel";
+import { ServicesForm } from "@/components/grants/services-form";
 import { SourceApproveForm } from "@/components/grants/source-approve-form";
 import { SourceLink } from "@/components/grants/source-line";
 import { UnscannedPolicyForm } from "@/components/grants/unscanned-policy-form";
+import { WatchedPageForm, WatchedPageToggle } from "@/components/grants/watched-page-form";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
 import { Chip } from "@/components/ui/chip";
 import { DataList } from "@/components/ui/data-list";
 import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
 import { formatCount, formatDateTime, plural } from "@/lib/format";
+import { stateName } from "@/lib/funding/rules";
 import { costWords, workflowWords } from "@/lib/grants/costs";
 import { loadFunderAiRules, loadSourcesView, type SourceView } from "@/lib/grants/data";
+import { EXPENSE_TYPES } from "@/lib/grants/discovery/services";
+import { STATES } from "@/lib/grants/facts";
+import { EXPENSE_WORDS, WATCH_OFF, watchCheckWords } from "@/lib/grants/program-words";
 import { nextStep, PLATFORM_TEAM_LINE, SETUP_RULE, SETUP_STEPS, type SetupOnlyKey } from "@/lib/grants/setup-steps";
 import { attentionCount, errorWords, groupFailures, type SourceKey, sourceStateView } from "@/lib/grants/sources";
 import { DEADLINE_ZONES } from "@/lib/grants/time";
@@ -34,6 +40,7 @@ const KIND_WORDS: Readonly<Record<string, string>> = {
   recheck: "Eligibility re-check",
   fetch_official_document: "Official document fetch", // Phase 3: queued by Research this funder, Check again and the daily research run
   sync_awards: "Award records sync",
+  watch_page: "Official page check", // Phase 3 Task 50: grants-watch-hourly
 };
 // Usable with no approval (private.grant_source_usable): Phase 2's sources keep their Phase 2 behaviour, so only the new ones get the form
 const PHASE_2_SOURCES: readonly string[] = ["grants_gov", "sam_listings", "staff"];
@@ -139,7 +146,11 @@ function SourceCard({ s, clientId, timeZone, operator }: { s: SourceView; client
 // steps, their links, the deployment words and the advice to remove test data are the platform operator's only (an owner of the platform's
 // own agency, public.is_platform_owner()); every other owner or admin sees the platform-team line instead. Phase 3 Task 3 (spec §20 item 7):
 // the platform owner alone also gets "Terms allow this use" on each source whose terms are not yet approved. Phase 3 Task 16: the funders'
-// AI rules, which the platform owner records, approves and replaces.
+// AI rules, which the platform owner records, approves and replaces. Phase 3 Task 47 (spec §12.5, §12.6, §20 item 6): the agency's two lists,
+// Services we sell (the filter "May cover our services" and the client disclosure read it) and States to cover (the coverage report's states).
+// Phase 3 Task 50 (spec §5.7, §16.1, §16.2): each watched official page with its last check and next one, or, while checks of it are not
+// automatic (the monitor's identity unset, its robots file or its source's terms forbid them), the words to check it by hand. Task 48a
+// (gate-3d-review.md I-1): the platform owner alone also gets Watch a page, and Stop watching or Watch again on each page.
 export default async function SourcesPage({ params }: PageProps<"/clients/[clientId]/grants/sources">) {
   const client = await getClient(parseId((await params).clientId));
   if (client.pack_key !== "funding") notFound();
@@ -147,7 +158,7 @@ export default async function SourcesPage({ params }: PageProps<"/clients/[clien
   if (!admin) notFound();
   if (!(await moduleOn(client.id, "grant_desk"))) return <NotInPlan clientId={client.id} canChange={admin} />;
   const supabase = await createServerSupabase();
-  const [{ sources, failedJobs, costs, workflowCosts, policy, operator }, aiRules] = await Promise.all([
+  const [{ sources, failedJobs, costs, workflowCosts, policy, operator, services, states, watched, watchSources, watchPrograms }, aiRules] = await Promise.all([
     loadSourcesView(supabase, client.id, client.agency_id, admin),
     loadFunderAiRules(supabase),
   ]);
@@ -171,6 +182,38 @@ export default async function SourcesPage({ params }: PageProps<"/clients/[clien
         <SourceCard key={s.key} s={s} clientId={client.id} timeZone={client.timezone} operator={operator} />
       ))}
 
+      <Section id="watched-pages" title="Watched pages">
+        <p className="max-w-[70ch] text-sm text-muted-foreground">
+          Official pages checked for changes: a program&apos;s own page, or a list of programs. A change never edits a program. When a program&apos;s
+          page changes, staff are asked to check it again, and an Open or Upcoming program shows as Unverified in the Grant Finder until it is
+          checked again and approved. When a list of programs changes, the platform owner is asked to look for new programs.
+        </p>
+        {watched.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No official page is watched yet.</p>
+        ) : (
+          <ul className="flex flex-col" aria-label="Watched pages">
+            {watched.map((w) => (
+              <li key={w.id} className="flex min-w-0 flex-col gap-1 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
+                <span className="min-w-0 font-medium [overflow-wrap:anywhere]"><SourceLink href={w.url}>{w.url}</SourceLink></span>
+                <span className="text-sm text-muted-foreground">{w.source} · {w.forProgram ? "a program's page" : "a list of programs"}{w.active ? "" : " · no longer watched"}</span>
+                <dl className="flex flex-col">
+                  <Row term="Last check">{w.check ? `${formatDateTime(w.check.at, client.timezone)}: ${watchCheckWords(w.check)}` : watchCheckWords(null)}</Row>
+                  {w.automatic && w.active && <Row term="Next check">{formatDateTime(w.nextCheckAt, client.timezone)}</Row>}
+                </dl>
+                {!w.automatic && w.active && <p className="text-sm font-medium">{WATCH_OFF}</p>}
+                {operator && <WatchedPageToggle clientId={client.id} pageId={w.id} active={w.active} url={w.url} retired={w.programRetired} />}
+              </li>
+            ))}
+          </ul>
+        )}
+        {/* Task 48a (I-1): the platform owner adds a page here; grant_watched_page_add refuses anyone else (GR030) */}
+        {operator && (
+          <Collapsible title="Watch a page" flat>
+            <WatchedPageForm clientId={client.id} sources={watchSources} programs={watchPrograms} />
+          </Collapsible>
+        )}
+      </Section>
+
       {/* Phase 3 Task 16 (spec §4.4.1, §8.4, §16.1): funder-level AI rules bind every grant of the funder and the bodies under it; the
           platform owner records, approves and replaces them, everyone else reads them */}
       <Section id="funder-ai-rules" title="Funders' AI rules">
@@ -189,6 +232,29 @@ export default async function SourcesPage({ params }: PageProps<"/clients/[clien
           </Collapsible>
         )}
       </Section>
+
+      {/* each list's own anchor (Section names its heading only): the Finder's empty list and the coverage report link here */}
+      <div id="services" className="scroll-mt-24">
+        <Section id="services" title="Services we sell">
+          <p className="max-w-[70ch] text-sm text-muted-foreground">
+            A grant whose program pays for something we sell may cover our services. The Grant Finder can list only those, and staff tell the client
+            before strategy work starts on one. Nothing may cover our services until you tick what we sell.
+          </p>
+          <ServicesForm clientId={client.id} field="service_expense_types" legend="Services we sell" hint="Your agency's list, for every client."
+            options={EXPENSE_TYPES.map((t) => [t, EXPENSE_WORDS[t]] as const)} selected={services} columns="grid-cols-2 sm:grid-cols-3" />
+        </Section>
+      </div>
+
+      <div id="states-to-cover" className="scroll-mt-24">
+        <Section id="states-to-cover" title="States to cover">
+          <p className="max-w-[70ch] text-sm text-muted-foreground">
+            The states the coverage report shows, each with how well we cover its kinds of programs. With none ticked it shows the confirmed states of
+            your grant customers.
+          </p>
+          <ServicesForm clientId={client.id} field="coverage_states" legend="States to cover" hint="Your agency's list, for every client."
+            options={STATES.map((s) => [s, stateName(s)] as const)} selected={states} columns="grid-cols-2 sm:grid-cols-3 lg:grid-cols-4" />
+        </Section>
+      </div>
 
       <Section id="failed-jobs" title="Failed jobs">
         <p className="text-sm text-muted-foreground">

@@ -128,6 +128,15 @@ it("a new grant is the agency's own, pending, with the funder's stated time; the
   expect(await told(staff.id, `A grant is waiting for review: ${TITLE}.`)).toBe(0);
   expect(await reviewManualGrant({ client_id: clientId, opportunity_id: grantId, state: "approved", note: "Checked" })).toEqual({ ok: false, error: "Only owners and admins can do this." });
   as(owner);
+  // Task 43b (spec §4.6, I4): an Open grant entered by hand is approved only after staff check it against its official page (GR039's words);
+  // Task 44 (carry 9): the words say where staff record that check
+  expect(await reviewManualGrant({ client_id: clientId, opportunity_id: grantId, state: "approved", note: "Checked the official page" })).toEqual({
+    ok: false, error: "A program can be marked open only with its official page, the sentence that says it is open, and the date you saw it. Staff record that check on its verification screen.",
+  });
+  ok(await staff.client.rpc("grant_program_verify", {
+    p: { opportunity_id: grantId, status_set: "open", for_profit_quote: "Arts businesses of any size may apply (synthetic).",
+         evidence: [{ url: OFFICIAL, quote: "Applications are open until the close date (synthetic).", seen_at: new Date().toISOString() }] } as Json,
+  }), "check the grant against its official page");
   expect(await reviewManualGrant({ client_id: clientId, opportunity_id: grantId, state: "approved", note: "Checked the official page" })).toEqual({ ok: true, data: { opportunity_id: grantId } });
 });
 
@@ -316,7 +325,8 @@ it("a grant rejected in review can be entered again, corrected (review 1, I-2); 
   const firstId = (first as { data: { opportunity_id: number } }).data.opportunity_id;
   as(owner);
   expect(await reviewManualGrant({ client_id: clientId, opportunity_id: firstId, state: "rejected", note: "The close date is wrong" })).toEqual({ ok: true, data: { opportunity_id: firstId } });
-  expect(await told(staff.id, `${TITLE} (first try) was rejected in review. Open it to read the reviewer's note, then add it again with the correction.`)).toBe(1);
+  // Task 43b (ruling T43b-d; fix round 1, M-2): an Open grant with no check of its official page: its author is told what was missing, and (Task 44 fix round 2, T44-d) to check its official page again
+  expect(await told(staff.id, `${TITLE} (first try) was rejected in review. To show as Open it needs a check of its official page: the sentence saying it is open, the date you saw the page and the sentence on who may apply. Open it to read the reviewer's note, then check its official page again.`)).toBe(1);
   as(staff);
   const again = await addManualGrant(manual({ official_url: url, title: `${TITLE} (corrected)`, eligibility_text: "A 25% cost share is required." }));
   expect(again).toMatchObject({ ok: true, data: { opportunity_id: expect.any(Number) } });

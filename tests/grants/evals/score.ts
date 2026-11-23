@@ -545,7 +545,7 @@ const e2Recorded = z.strictObject({ ...recordedHeader, answer: z.record(z.string
 const answerDb = (answer: unknown) => ({ rpc: async () => ({ data: answer, error: null }) }) as unknown as SupabaseClient<Database>;
 /** Brief inputs that hold only the patterns, so codeClaims writes code's pattern claims alone. */
 const patternsOnly = (patterns: ComputedPattern[]): BriefInputs => ({
-  applicationId: 0, workspaceId: 0, agencyId: 0, opportunityId: 0, profileId: 0, profileInputsHash: "", opportunityHash: "", checkId: 0, decision: "eligible",
+  applicationId: 0, workspaceId: 0, agencyId: 0, opportunityId: 0, profileId: 0, profileInputsHash: "", opportunityHash: "", checkId: 0, funderId: null, decision: "eligible",
   findings: [], requirements: [], items: [], facts: [], unconfirmed: [], evidenceGone: [], comparables: [], patterns, awardNumbers: null, heldDocKinds: [],
   servicesFederal: false, testData: true, awards: [], sections: [],
   needs: { unclearGating: false, costShareRequired: false, budgetRuleApplies: false, federalAward: true, funderKeys: [], aiRule: "allowed", hasOtherRule: false, servicesFederal: false },
@@ -713,7 +713,7 @@ const OUTPUT_SCHEMAS = { extract: extractAnswerSchema, support: supportAnswerSch
 function briefInputsOf(customer: E7Gold["customers"][number], context: E7Gold["contexts"][number], grant: E7Gold["grants"][number], adds: Rows): BriefInputs {
   return {
     applicationId: customer.application_id, workspaceId: customer.workspace_id, agencyId: customer.agency_id, opportunityId: grant.opportunity_id,
-    profileId: grant.profile_id, profileInputsHash: `profile-${grant.id}`, opportunityHash: `grant-${grant.id}`, checkId: context.check_id, decision: context.decision,
+    profileId: grant.profile_id, profileInputsHash: `profile-${grant.id}`, opportunityHash: `grant-${grant.id}`, checkId: context.check_id, funderId: null, decision: context.decision,
     findings: join<FindingView & { missing: string | null }>(context, adds, "findings"), requirements: grant.requirements as unknown as RequirementView[],
     items: grant.items as unknown as ProfileItemView[], facts: join<FactRecord>(context, adds, "facts"), unconfirmed: join<FactRecord>(context, adds, "unconfirmed"),
     evidenceGone: join<FactRecord>(context, adds, "evidence_gone"), comparables: context.comparables,
@@ -881,7 +881,7 @@ type FixtureApp = z.infer<typeof fixtureApp>;
 export function fixtureInputs(grant: FixtureGrant, app: FixtureApp): BriefInputs {
   return {
     applicationId: app.application_id, workspaceId: app.workspace_id, agencyId: app.agency_id, opportunityId: grant.opportunity_id, profileId: grant.profile_id,
-    profileInputsHash: `profile-${grant.id}`, opportunityHash: `grant-${grant.id}`, checkId: app.check_id, decision: app.decision,
+    profileInputsHash: `profile-${grant.id}`, opportunityHash: `grant-${grant.id}`, checkId: app.check_id, funderId: null, decision: app.decision,
     findings: app.findings as unknown as BriefInputs["findings"], requirements: grant.requirements as unknown as RequirementView[],
     items: grant.items as unknown as ProfileItemView[], facts: app.facts as unknown as FactRecord[], unconfirmed: app.unconfirmed as unknown as FactRecord[],
     evidenceGone: app.evidence_gone as unknown as FactRecord[], comparables: app.comparables,

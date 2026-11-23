@@ -585,6 +585,10 @@ const GRANT_WORKER_DIRECT_CALLS = [
   // Task 21: a grant page's detail fetch, once per record per DETAIL_MAX_AGE_HOURS (public records only: the job's key and the record id)
   "src/lib/grants/detail-fetch.ts: from grant_jobs",
   "src/lib/grants/detail-fetch.ts: handed to enqueueGrantJob",
+  // Phase 3 Task 51: the writer's page read (readDocumentPages, worker only): grant_page_read_open logs the read and refuses reviewer comments,
+  // a disposed document and a past application without permission; then the file from the vault bucket, after checkPath, read in memory
+  "src/lib/grants/handoff/packet.ts: rpc grant_page_read_open",
+  "src/lib/grants/handoff/packet.ts: storage (not a literal name)",
   // Phase 3 Task 35: one call of a workspace's strategy brief (workflow strategy_brief). It reads its brief and the queue's own rows by dedupe
   // key (the brief's next job, once), writes through the service role's brief writers (reuse, draft, save, fail: P7), records each call's
   // run, and reads the brief's inputs and computes the assessments through the job's own helpers. The spend goes through scopedDb.
@@ -763,6 +767,17 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/sync-awards.ts: rpc grant_funder_code_set",
   "src/lib/grants/jobs/sync-awards.ts: rpc grant_funder_upsert",
   "src/lib/grants/jobs/sync-awards.ts: rpc grant_source_usable", // GR029's gate (usable)
+  // Phase 3 Task 45: one California Grants Portal page; the public records it writes go through saveRecord, their details through the
+  // service-role grant_program_details_set (ruling T45-a)
+  "src/lib/grants/jobs/sync-ca-portal.ts: handed to enqueueGrantJob", // the next page, a second later
+  "src/lib/grants/jobs/sync-ca-portal.ts: handed to saveRecord",
+  "src/lib/grants/jobs/sync-ca-portal.ts: handed to setSourceState", // the last page: available
+  "src/lib/grants/jobs/sync-ca-portal.ts: handed to sourceFailed", // a failed page
+  "src/lib/grants/jobs/sync-ca-portal.ts: handed to sourceFailed", // a page whose every row was refused
+  "src/lib/grants/jobs/sync-ca-portal.ts: handed to sourceFailed", // fix round 1 (M-7): too_many_pages
+  "src/lib/grants/jobs/sync-ca-portal.ts: handed to sourceRecords",
+  "src/lib/grants/jobs/sync-ca-portal.ts: rpc grant_program_details_set", // a stored row's program details
+  "src/lib/grants/jobs/sync-ca-portal.ts: rpc grant_source_usable", // GR029's gate, before any request
   "src/lib/grants/jobs/sync-grants-gov.ts: from grant_funder_codes", // Task 4 (P3): seedFunders reads the codes it already has
   "src/lib/grants/jobs/sync-grants-gov.ts: from grant_opportunities", // the last page: public Grants.gov records this run did not see
   "src/lib/grants/jobs/sync-grants-gov.ts: handed to enqueueGrantJob", // a changed record's re-check (saveRecord)
@@ -789,6 +804,11 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/sync-sam.ts: handed to sourceFailed", // a failed page
   "src/lib/grants/jobs/sync-sam.ts: handed to sourceFailed", // a page whose every listing was refused (fix round 1)
   "src/lib/grants/jobs/sync-sam.ts: handed to sourceRecords",
+  // Phase 3 Task 50: the page, its last read's address and the sources' hosts read, then the check written (its writer flags the program)
+  "src/lib/grants/jobs/watch-page.ts: from grant_source_checks",
+  "src/lib/grants/jobs/watch-page.ts: from grant_sources",
+  "src/lib/grants/jobs/watch-page.ts: from grant_watched_pages",
+  "src/lib/grants/jobs/watch-page.ts: rpc grant_source_check_save",
   "src/lib/grants/jobs/worker.ts: ShorthandPropertyAssignment", // the handler's context ({ admin, deadline }) for the job it claimed
   "src/lib/grants/jobs/worker.ts: handed to runOne", // the one claimed job, below
   "src/lib/grants/jobs/worker.ts: rpc grant_job_finish", // the claimed job's end only (a job not running is left as it is)
@@ -827,7 +847,9 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/research/brief.ts: from grant_knowledge_sections", // the sections the statements cite, for their citations
   "src/lib/grants/research/brief.ts: from grant_knowledge_versions",
   "src/lib/grants/research/brief.ts: from grant_opportunities",
+  "src/lib/grants/research/brief.ts: from grant_program_details", // Task 43a (G3C-c): whether the program says funds are limited, for the funds risk
   "src/lib/grants/research/brief.ts: from grant_requirements",
+  "src/lib/grants/research/brief.ts: from grant_settings", // Task 47 (spec §12.6): what the application's agency sells, for the services risk
   "src/lib/grants/research/brief.ts: handed to patternNumbers", // grant_award_pattern_numbers over the grant's links (public numbers)
   "src/lib/grants/research/brief.ts: rpc grant_ai_drafting_scope",
   "src/lib/grants/research/brief.ts: rpc grant_funder_chain",

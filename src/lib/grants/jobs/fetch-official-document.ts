@@ -129,7 +129,8 @@ async function pagesOf(bytes: Uint8Array, mime: string, charset: string | null):
   return text ? { status: "read", pages: [{ page: 1, text }] } : { status: "no_text", code: "no_text" }; // a page that needs JavaScript shows nothing
 }
 
-const decoder = (charset: string | null): TextDecoder => {
+// the HTML reader of this job and of watch_page (Task 50)
+export const decoder = (charset: string | null): TextDecoder => {
   try {
     return new TextDecoder(charset ?? "utf-8");
   } catch {

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(7);
+select plan(8);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -16,7 +16,9 @@ select lives_ok($$insert into public.grant_jobs (kind) values ('infer_profile')$
 select lives_ok($$insert into public.grant_jobs (kind) values ('build_brief')$$, 'build_brief');
 select lives_ok($$insert into public.grant_jobs (kind) values ('sync_awards')$$, 'sync_awards');
 select lives_ok($$insert into public.grant_jobs (kind) values ('sync_ca_portal')$$, 'sync_ca_portal');
-select throws_ok($$insert into public.grant_jobs (kind) values ('watch_page')$$, '23514', null, 'watch_page is refused');
+-- Phase 3 Task 49: and watch_page
+select lives_ok($$insert into public.grant_jobs (kind) values ('watch_page')$$, 'watch_page');
+select throws_ok($$insert into public.grant_jobs (kind) values ('no_such_kind')$$, '23514', null, 'an unknown kind is refused');
 
 select * from finish();
 rollback;

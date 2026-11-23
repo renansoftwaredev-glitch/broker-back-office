@@ -87,7 +87,7 @@ select throws_ok('select pg_temp.counts()', 'GR004', 'Only owners and admins can
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select throws_ok('select pg_temp.counts()', '42501', 'client not found', 'another agency''s owner does not reach the client');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
-select is(pg_temp.counts(), '{"grants": 2, "rules": 0, "reviews": 0, "rechecks": 0, "disposals": 0, "judgements": 0, "research_waiting": 0, "briefs_waiting": 0, "knowledge_waiting": 0}'::jsonb, 'two staff grants wait');
+select is(pg_temp.counts(), '{"grants": 2, "rules": 0, "reviews": 0, "rechecks": 0, "disposals": 0, "judgements": 0, "research_waiting": 0, "briefs_waiting": 0, "knowledge_waiting": 0, "programs_waiting": 0, "programs_flagged": 0, "candidates_waiting": 0}'::jsonb, 'two staff grants wait');
 
 -- ---------------------------------------------------------------- staff rules: the decision note is saved, a rejection tells the author
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
@@ -147,15 +147,24 @@ select results_eq($$ select count(*)::int, min(repeats), bool_and(read_at is nul
 
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
-select is(pg_temp.counts(), '{"grants": 2, "rules": 1, "reviews": 1, "rechecks": 0, "disposals": 0, "judgements": 0, "research_waiting": 0, "briefs_waiting": 0, "knowledge_waiting": 0}'::jsonb, 'one rule and one review wait');
+select is(pg_temp.counts(), '{"grants": 2, "rules": 1, "reviews": 1, "rechecks": 0, "disposals": 0, "judgements": 0, "research_waiting": 0, "briefs_waiting": 0, "knowledge_waiting": 0, "programs_waiting": 0, "programs_flagged": 0, "candidates_waiting": 0}'::jsonb, 'one rule and one review wait');
 
 -- ---------------------------------------------------------------- the grant's review: a rejection tells its author
+-- Task 43b (ruling T43b-c): g1, Open, is approved only with staff's check of its official page (a verification row, as a fixture: no program
+-- details, so it stays a grant entered by hand); g2 has none, so its rejection names what was missing (ruling T43b-d)
+reset role;
+insert into grant_program_verifications (owner_agency_id, opportunity_id, status_set, evidence, for_profit_quote, verified_by)
+  select owner_agency_id, id, 'open', jsonb_build_array(jsonb_build_object('url', official_url, 'quote', 'Applications are open until March 1, 2027.',
+    'seen_at', now() - interval '1 hour')), 'Arts businesses may apply.', '44444444-4444-4444-4444-444444444444'
+  from grant_opportunities where id = pg_temp.id('g1');
+set local role authenticated;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select lives_ok(format('select grant_opportunity_review(%s, %L, %L)', pg_temp.id('g2'), 'rejected', 'Not a real program'), 'the owner rejects g2');
 select lives_ok(format('select grant_opportunity_review(%s, %L, %L)', pg_temp.id('g1'), 'approved', 'Checked the official page'), 'and approves g1');
 reset role;
 select is(pg_temp.told('grant_review:grant_rejected:' || pg_temp.id('g2')),
-  '4 | F | Harbor music grant was rejected in review. Open it to read the reviewer''s note, then add it again with the correction. | /clients/#/grants/' || pg_temp.id('g2'),
-  'the rejected grant''s author is told');
+  '4 | F | Harbor music grant was rejected in review. To show as Open it needs a check of its official page: the sentence saying it is open, the date you saw the page and the sentence on who may apply. Open it to read the reviewer''s note, then check its official page again. | /clients/#/grants/' || pg_temp.id('g2'),
+  'the rejected grant''s author is told, and (Task 43b, ruling T43b-d) what its evidence lacked');
 select is((select count(*)::int from notifications where engine_key like 'grant_review:grant_rejected:%'), 1, 'an approval tells nobody');
 
 -- an approved review of the version saved stops counting; a review of an older version never counts (it is void)
@@ -163,7 +172,7 @@ set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select lives_ok(format('select grant_requirement_decide(%s, true, null)', pg_temp.id('r4')), 'the last rule is approved');
 select lives_ok(format('select grant_requirement_review_approve(%s)', pg_temp.id('v1')), 'the review is approved');
-select is(pg_temp.counts(), '{"grants": 0, "rules": 0, "reviews": 0, "rechecks": 0, "disposals": 0, "judgements": 0, "research_waiting": 0, "briefs_waiting": 0, "knowledge_waiting": 0}'::jsonb, 'nothing waits');
+select is(pg_temp.counts(), '{"grants": 0, "rules": 0, "reviews": 0, "rechecks": 0, "disposals": 0, "judgements": 0, "research_waiting": 0, "briefs_waiting": 0, "knowledge_waiting": 0, "programs_waiting": 0, "programs_flagged": 0, "candidates_waiting": 0}'::jsonb, 'nothing waits');
 reset role;
 update grant_opportunities set content_hash = 'changed' where id = pg_temp.id('g1');
 set local role authenticated;
@@ -184,8 +193,8 @@ select is(pg_temp.counts() ->> 'rechecks', '1', 'a staff grant past its re-check
 reset role;
 select is(private.grant_staff_recheck_notices(), 1, 'the daily run tells one author');
 select is(pg_temp.told('grant_review:recheck:' || pg_temp.id('g1')),
-  '4 | F | Harbor arts grant is due for its 30-day re-check. Check its official page; an owner or admin approves it again on Review. | /clients/#/grants/'
-  || pg_temp.id('g1'), 'the author is told, linking to the grant');
+  '4 | F | Harbor arts grant is due for its re-check. Staff check its official page again and record what it says; an owner or admin then approves it on Review. | /clients/#/grants/'
+  || pg_temp.id('g1'), 'the author is told, linking to the grant (Task 43b fix round 1, M-5: g1 is Open, so a new check of its page comes first)');
 select is(private.grant_staff_recheck_notices(), 0, 'the next run tells nobody again for the same due date');
 select is((select count(*)::int from cron.job where jobname = 'grants-staff-recheck-due' and command = 'select private.grant_staff_recheck_notices()'), 1,
   'the daily cron runs it');

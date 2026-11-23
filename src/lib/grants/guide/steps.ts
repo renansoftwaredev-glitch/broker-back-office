@@ -23,17 +23,23 @@ export type GuideSnapshot = {
   openEvidence: number; professionalPoints: { key: string; text: string }[]; testData: boolean;
 };
 
-type PacketInput = Pick<GuideSnapshot, "decision" | "closed" | "profileState" | "brief" | "mayCoverServices" | "disclosureReviewed" | "testData">;
+type PacketInput = Pick<GuideSnapshot, "stage" | "decision" | "closed" | "profileState" | "brief" | "mayCoverServices" | "disclosureReviewed" | "testData">;
+// Task 51 fix rounds 1 and 2 (rulings T51-b, the T33 carry, and T51-d M-8): an approved brief is the one in force only from strategy_approval to
+// ready_to_submit (an allow-list, so a submitted, awarded, declined or withdrawn application fails closed). An application moved back to
+// strategy work (grant_application_stage_move) leaves the brief approved but not in force, and the guide reopens the brief step (T51-d I-4).
+const BRIEF_IN_FORCE = ["strategy_approval", "drafting", "internal_review", "client_review", "ready_to_submit"];
+const STRATEGY_WORK = ["discovered", "eligibility_review", "client_information_needed", "strategy_in_progress"];
+const movedBack = (s: Pick<GuideSnapshot, "stage" | "brief">) => s.brief.state === "approved" && STRATEGY_WORK.includes(s.stage);
 
 /** test_data first (ruling T41-a: test data is never decided Eligible, GR047), then the first failing condition in the order of the
- * PacketBlock type. Task 51's packet uses the same function. */
+ * PacketBlock type. Task 51's packet uses the same function. An approved brief whose application moved back to strategy work is not approved. */
 export function packetBlock(s: PacketInput): PacketBlock | null {
   if (s.testData) return "test_data";
   if (s.decision !== "eligible") return "not_eligible";
   if (s.closed) return "grant_closed";
   if (s.profileState !== "approved") return "profile_not_approved";
   if (s.brief.state === "none" || s.brief.state === "building") return "brief_missing";
-  if (s.brief.state === "ready") return "brief_not_approved";
+  if (s.brief.state === "ready" || (s.brief.state === "approved" && !BRIEF_IN_FORCE.includes(s.stage))) return "brief_not_approved";
   if (s.brief.state === "stale") return "brief_stale";
   if (s.brief.recommendation !== "proceed") return "recommendation_not_proceed";
   if (s.mayCoverServices && !s.disclosureReviewed) return "disclosure_missing";
@@ -65,7 +71,7 @@ export function guideFor(s: GuideSnapshot): GuideStep[] {
     eligibility: s.decision !== null,
     disclosure: s.disclosureReviewed,
     research: s.profileState === "approved",
-    brief: s.brief.state === "ready" || s.brief.state === "approved",
+    brief: (s.brief.state === "ready" || s.brief.state === "approved") && !movedBack(s), // spec §15.4: the step to redo
     ask_client: s.signoffs.objectives && s.signoffs.budget && s.openEvidence === 0,
     professional: s.professionalPoints.length === 0 || s.signoffs.professional !== "none",
     decide: s.brief.state === "approved",
@@ -79,7 +85,7 @@ export function guideFor(s: GuideSnapshot): GuideStep[] {
     let state: GuideStep["state"] = i < currentAt || currentAt === -1 ? "done" : i === currentAt ? "current" : "upcoming";
     let blockedBy: string | null = null;
     if (key === "professional") why = [why, ...s.professionalPoints.map((p) => p.text)].join(" ");
-    if (key === "brief") label = s.brief.state === "stale" ? BRIEF_AGAIN_LABEL : s.brief.state === "building" ? BRIEF_BUILDING_LABEL : label;
+    if (key === "brief") label = s.brief.state === "stale" || movedBack(s) ? BRIEF_AGAIN_LABEL : s.brief.state === "building" ? BRIEF_BUILDING_LABEL : label;
     if (s.closed && i > keys.indexOf("eligibility") && key !== "writing") why = `${why} ${CLOSED_DECIDE_NOTE}`;
     if (key === "decide" && s.closed) label = DECLINE_LABEL;
     if (state === "upcoming" && s.decision === null && (key === "research" || key === "brief")) { state = "blocked"; blockedBy = BLOCKED_BY_ELIGIBILITY; }

@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { cache } from "react";
 import type { Supabase } from "@/lib/actions/common";
 import { contactName } from "@/lib/contacts/phone";
-import { allRows, one, row, rows } from "@/lib/data/load";
+import { allRows, getClient, one, row, rows } from "@/lib/data/load";
 import { AI_MODELS, GRANT_RESEARCH_MAX_TOKENS } from "@/lib/ai/step";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
@@ -15,6 +15,9 @@ import { chunked } from "./bulk";
 import { loadMonthCosts, loadResearchCosts, monthKey } from "./costs";
 import type { FailedJobRow } from "./sources";
 import { type DocumentRecord, type LinkCandidate, offerable, type UnscannedPolicy } from "./documents";
+import { coverageRows } from "./discovery/coverage";
+import { monitorAgent } from "./discovery/watch";
+import { DISCLOSURE_VERSION, mayCoverServices, type PaymentBasis } from "./discovery/services";
 import { citableFacts, knownFacts } from "./evidence";
 import { FACT_CATALOGUE, type FactKey, type FactRow } from "./facts";
 import { type GuideSnapshot, type GuideStep, guideFor } from "./guide/steps";
@@ -28,7 +31,7 @@ import { worstCaseMicrocents } from "./research/reserve";
 import { citableAs } from "./research/rule-quote";
 import { citationHolds } from "./research/verify-quotes";
 import type { RetentionRow } from "./retention";
-import { httpsUrl, plainText } from "./search";
+import { httpsUrl, plainText, reviewedDeadlines, statusInput } from "./search";
 import { closedOn, ENDED_STAGES, grantStatus, type StatusInput } from "./status";
 import { BUILT, currentBriefs, openGapIds } from "./strategy-state";
 
@@ -357,7 +360,7 @@ export async function loadGrant(supabase: Supabase, opportunityId: number, { age
   const mine = `owner_agency_id.is.null,owner_agency_id.eq.${agencyId}`;
   const record = row(await supabase.from("grant_opportunities").select(GRANT_COLUMNS).eq("id", opportunityId).or(mine).maybeSingle(), "load the grant");
   if (!record) return null;
-  const [requirements, changes, review, applications, related] = await Promise.all([
+  const [requirements, changes, review, applications, related, details] = await Promise.all([
     allRows(
       (from, to) =>
         supabase.from("grant_requirements").select("id, kind, requirement_text, citation_url, citation_section, severity, origin, review_state, approved_hash")
@@ -379,8 +382,10 @@ export async function loadGrant(supabase: Supabase, opportunityId: number, { age
       ? supabase.from("grant_opportunities").select("id, title").eq("record_type", "opportunity").overlaps("assistance_listings", record.assistance_listings).or(mine)
           .order("id", { ascending: false }).limit(20).then((r) => rows(r, "load the listing's opportunities"))
       : [],
+    // Task 45 (ruling T45-b): whether the date may be a letter-of-intent deadline
+    supabase.from("grant_program_details").select("deadline_kind").eq("opportunity_id", record.id).maybeSingle().then((r) => row(r, "load the grant's program details")),
   ]);
-  return { record, requirements, changes, review, applications, related };
+  return { record, requirements, changes, review, applications, related, deadlineKind: details?.deadline_kind ?? null };
 }
 
 // The client's workspaces the caller reaches (row-level security, as loadWorkspaces), each with its company, active first, then by name:
@@ -448,19 +453,22 @@ export async function loadRequirementReview(supabase: Supabase, opportunityId: n
 // entered grants waiting for review, staff and drafted rules waiting for a decision (pending, or approved for an older version of their grant), the
 // requirement reviews of a grant's current version waiting for approval (neither of a rejected staff grant), staff-entered grants past their re-check, and the client's
 // documents due for disposal (loadDueForDisposal exactly), and the staff judgements waiting for confirmation (fix round 1, M-1); Task 38:
-// the strategy briefs waiting for approval and the documents waiting for their licence check.
+// the strategy briefs waiting for approval and the documents waiting for their licence check. Task 43b (ruling T43b-b): the programs waiting
+// for review (a staff grant with program details, apart from the grants entered by hand), the approved programs whose page was flagged (apart
+// from the re-checks) and the program leads new or in review, so each item is listed once, as counted.
 export async function loadReviewQueue(supabase: Supabase, agencyId: number, clientId: number, now = new Date()) {
-  const [grants, rechecks, rules, reviews, disposals, judgements, research, briefs, knowledge] = await Promise.all([
+  const [pending, due, rules, reviews, disposals, judgements, research, briefs, knowledge, flagged, leads] = await Promise.all([
     allRows(
       (from, to) =>
-        supabase.from("grant_opportunities").select("id, title, funder_name, official_url, created_at").eq("owner_agency_id", agencyId).eq("review_state", "pending")
-          .order("id").range(from, to),
+        // Task 48a (M-3): a waiting program's flag, if its page changed, so Review says so beside the decision
+        supabase.from("grant_opportunities").select("id, title, funder_name, official_url, created_at, grant_program_details(opportunity_id, flagged_at, flags, page_status_words)").eq("owner_agency_id", agencyId)
+          .eq("review_state", "pending").order("id").range(from, to),
       "load the grants waiting for review",
     ),
     allRows(
       (from, to) =>
-        supabase.from("grant_opportunities").select("id, title, funder_name, official_url, recheck_due").eq("owner_agency_id", agencyId).eq("review_state", "approved")
-          .lte("recheck_due", now.toISOString()).order("recheck_due").order("id").range(from, to),
+        supabase.from("grant_opportunities").select("id, title, funder_name, official_url, source_status, recheck_due, grant_program_details(flagged_at, retired_at)").eq("owner_agency_id", agencyId)
+          .eq("review_state", "approved").lte("recheck_due", now.toISOString()).order("recheck_due").order("id").range(from, to),
       "load the grants due for a re-check",
     ),
     // shortcut: approved rules are read to find those approved for an older version; past a few thousand, compare the versions in SQL
@@ -482,16 +490,36 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
     loadResearchWaiting(supabase, agencyId),
     loadBriefsWaiting(supabase, agencyId),
     loadKnowledgeWaiting(supabase, agencyId),
+    loadFlaggedPrograms(supabase, agencyId),
+    allRows(
+      (from, to) =>
+        supabase.from("grant_program_candidates").select("id, title, funder_name, lead_url, official_url, created_at").eq("owner_agency_id", agencyId)
+          .in("status", ["new", "in_review"]).order("id").range(from, to),
+      "load the program leads",
+    ),
   ]);
+  const isProgram = (g: (typeof pending)[number]) => one(g.grant_program_details) !== null;
+  const openFlag = (g: (typeof due)[number]) => {
+    const d = one(g.grant_program_details);
+    return d !== null && d.flagged_at !== null && d.retired_at === null;
+  };
   // Task 25 fix round 1 (I-6, F4): whether each waiting judgement's grant is test data, read through its application (row-level security)
   // the waiting judgements' applications, 200 ids a request (fix wave C)
   const ids = [...new Set(judgements.map((j) => j.application_id))];
   const origins = (await Promise.all(chunked(ids).map((part) =>
     supabase.from("grant_applications").select("id, grant_opportunities(data_origin)").in("id", part).then((r) => rows(r, "load the judgements' grants"))))).flat();
   const origin = new Map(origins.map((a) => [a.id, one(a.grant_opportunities)?.data_origin]));
+  // Task 44 (task-44-carries.md carry 10): each program's latest check, so the approver sees what staff recorded beside Approve
+  const checks = await latestChecks(supabase, pending.filter(isProgram).map((g) => g.id));
   return {
-    grants,
-    rechecks,
+    grants: pending.filter((g) => !isProgram(g)),
+    programs: pending.filter(isProgram).map((g) => {
+      const d = one(g.grant_program_details);
+      return { ...g, check: checks.get(g.id) ?? null, flag: d?.flagged_at ? { at: d.flagged_at, flags: d.flags, pageSays: d.page_status_words } : null };
+    }),
+    rechecks: due.filter((g) => !openFlag(g)),
+    flagged,
+    leads,
     judgements: judgements.map((j) => ({ ...j, testData: origin.get(j.application_id) !== "live" })), // an origin not read is test data (Minor 1, F4)
     rules: rules.flatMap((q) => {
       const grant = one(q.grant_opportunities);
@@ -507,6 +535,195 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
     briefs,
     knowledge,
   };
+}
+
+// ---------------------------------------------------------------- Task 44: Programs to verify (spec §12.2 to §12.4, §15.7)
+
+// The agency's approved programs whose official page was flagged as changed and that are not retired, oldest flag first, each with its grant:
+// programs_flagged's set (grant_review_counts) and the flagged part of grant_program_queue_count, so the Review page and the queue list the same.
+async function loadFlaggedPrograms(supabase: Supabase, agencyId: number) {
+  const found = await allRows(
+    (from, to) =>
+      supabase.from("grant_program_details").select("opportunity_id, flagged_at, flags, page_status_words, grant_opportunities!inner(title, data_origin, review_state)")
+        .eq("owner_agency_id", agencyId).not("flagged_at", "is", null).is("retired_at", null).eq("grant_opportunities.review_state", "approved")
+        .order("flagged_at").order("opportunity_id").range(from, to),
+    "load the flagged programs",
+  );
+  return found.map((d) => ({ ...d, grant: one(d.grant_opportunities)! }));
+}
+
+export type ProgramCheck = {
+  opportunity_id: number | null; status_set: string; evidence: unknown; for_profit_quote: string | null; contact_note: string | null; verified_by: string; verified_at: string;
+};
+const PROGRAM_CHECK_COLUMNS = "id, opportunity_id, status_set, evidence, for_profit_quote, contact_note, verified_by, verified_at";
+
+// The latest check of each program (newest verified_at, then id, as private.grant_program_evidence reads it), 200 ids a request
+async function latestChecks(supabase: Supabase, ids: number[]): Promise<Map<number, ProgramCheck>> {
+  const found = (await Promise.all(chunked(ids).map((part) =>
+    supabase.from("grant_program_verifications").select(PROGRAM_CHECK_COLUMNS).in("opportunity_id", part)
+      .order("verified_at", { ascending: false }).order("id", { ascending: false }).then((r) => rows(r, "load the programs' checks"))))).flat();
+  const latest = new Map<number, ProgramCheck>();
+  for (const c of found) if (c.opportunity_id !== null && !latest.has(c.opportunity_id)) latest.set(c.opportunity_id, c);
+  return latest;
+}
+
+/** A check's evidence as stored ({ url, quote, seen_at }): each page with an https address. */
+export function evidencePages(evidence: unknown): { url: string; quote: string | null; seenAt: string | null }[] {
+  return (Array.isArray(evidence) ? evidence : []).flatMap((e) => {
+    const page = (e !== null && typeof e === "object" ? e : {}) as Record<string, unknown>;
+    const url = httpsUrl(page.url);
+    return url ? [{ url, quote: typeof page.quote === "string" ? page.quote : null, seenAt: typeof page.seen_at === "string" ? page.seen_at : null }] : [];
+  });
+}
+
+const LEAD_COLUMNS = "id, title, funder_name, jurisdiction, coverage, lead_url, lead_source, official_url, status, opportunity_id, tries, last_tried_at, note, created_at";
+
+// The queue (spec §16.1 Programs to verify): the agency's leads new or in review and its flagged programs, as grant_program_queue_count counts
+// them, oldest first; and the leads tried without an answer (unverifiable, under three tries), which wait for their next try and are not counted.
+export async function loadProgramQueue(supabase: Supabase, clientId: number) {
+  const { agency_id } = await getClient(clientId);
+  const [leads, flagged] = await Promise.all([
+    allRows(
+      (from, to) => supabase.from("grant_program_candidates").select(LEAD_COLUMNS).eq("owner_agency_id", agency_id).in("status", ["new", "in_review", "unverifiable"])
+        .order("created_at").order("id").range(from, to),
+      "load the program leads",
+    ),
+    loadFlaggedPrograms(supabase, agency_id),
+  ]);
+  return { leads: leads.filter((l) => l.status !== "unverifiable"), tried: leads.filter((l) => l.status === "unverifiable"), flagged };
+}
+
+/** One lead of the client's agency, or null (another agency's, or none). */
+export async function loadCandidate(supabase: Supabase, clientId: number, candidateId: number) {
+  const { agency_id } = await getClient(clientId);
+  return row(await supabase.from("grant_program_candidates").select(LEAD_COLUMNS).eq("id", candidateId).eq("owner_agency_id", agency_id).maybeSingle(), "load the program lead");
+}
+
+const PROGRAM_COLUMNS =
+  "id, source_key, record_type, data_origin, title, funder_name, official_url, source_status, open_date, close_date, close_at, close_tz, close_time_basis, rolling, archive_date, award_floor_cents, award_ceiling_cents, last_verified_at, review_state, review_note, reviewed_at, recheck_due, retrieved_at";
+const DETAIL_COLUMNS =
+  "coverage, eligible_expense_types, excluded_expense_types, expense_quote, excluded_quote, payment_basis, funds_limited, funds_quote, window_type, deadline_kind, reapply_limit, approved_provider_required, provider_list_url, quotes_required, retired_at, retired_reason, flagged_at, flags";
+
+/** A staff grant of the client's agency as its verification screen shows it: the grant, its details, its latest check and its lead; or null. */
+export async function loadProgram(supabase: Supabase, clientId: number, opportunityId: number) {
+  const { agency_id } = await getClient(clientId);
+  const grant = row(
+    await supabase.from("grant_opportunities").select(PROGRAM_COLUMNS).eq("id", opportunityId).eq("owner_agency_id", agency_id).eq("source_key", "staff").maybeSingle(),
+    "load the program",
+  );
+  if (!grant) return null;
+  const [details, checks, lead] = await Promise.all([
+    supabase.from("grant_program_details").select(DETAIL_COLUMNS).eq("opportunity_id", grant.id).maybeSingle().then((r) => row(r, "load the program's details")),
+    latestChecks(supabase, [grant.id]),
+    supabase.from("grant_program_candidates").select(LEAD_COLUMNS).eq("opportunity_id", grant.id).order("id").limit(1).maybeSingle().then((r) => row(r, "load the program's lead")),
+  ]);
+  return { grant, details, check: checks.get(grant.id) ?? null, lead };
+}
+
+type Program = NonNullable<Awaited<ReturnType<typeof loadProgram>>>;
+const dollars = (cents: number | null) => (cents === null ? "" : String(cents / 100));
+/** What the verification screen's fields start with: the program's stored grant and details, or for a lead its official page and kind only. */
+export function programValues(grant: Program["grant"] | null, d: Program["details"] | null, lead: { official_url: string | null; coverage: string | null } | null) {
+  return {
+    official_url: grant?.official_url ?? lead?.official_url ?? "", open_date: grant?.open_date ?? "", close_date: grant?.close_date ?? "", rolling: grant?.rolling ?? false,
+    award_floor: dollars(grant?.award_floor_cents ?? null), award_ceiling: dollars(grant?.award_ceiling_cents ?? null), payment_basis: d?.payment_basis ?? "not_stated",
+    window_type: d?.window_type ?? "not_stated", deadline_kind: d?.deadline_kind ?? "not_stated", reapply_limit: d?.reapply_limit?.toString() ?? "",
+    approved_provider_required: d?.approved_provider_required ?? "not_stated", provider_list_url: d?.provider_list_url ?? "", quotes_required: d?.quotes_required?.toString() ?? "",
+    funds_limited: d?.funds_limited ?? false, funds_quote: d?.funds_quote ?? "", eligible_expense_types: d?.eligible_expense_types ?? [], expense_quote: d?.expense_quote ?? "",
+    excluded_expense_types: d?.excluded_expense_types ?? [], excluded_quote: d?.excluded_quote ?? "", coverage: d?.coverage ?? lead?.coverage ?? "",
+  };
+}
+
+// ---------------------------------------------------------------- Task 46: coverage (spec §12.5; task-46-carries.md)
+
+// The day a staff program's official page was last seen (carry 2: the check's seen_at, not the approval day): its latest check's pages with a
+// sentence, the earliest of them, as private.grant_program_evidence reads it.
+function seenOf(check: ProgramCheck | undefined): string | null {
+  const days = check ? evidencePages(check.evidence).flatMap((p) => (p.quote?.trim() && p.seenAt ? [p.seenAt] : [])) : [];
+  return days.length === 0 ? null : days.reduce((a, b) => (Date.parse(a) <= Date.parse(b) ? a : b));
+}
+
+// Whether a program's listed applicant codes admit a type (coverage.ts's forProfit and nonprofit): null when none are listed or the eligibility
+// text decides (25, 99). Fix round 1 (M-1): a program open only to governments admits neither.
+function admits(codes: readonly string[] | null, type: readonly string[]): boolean | null {
+  return !codes || codes.length === 0 || codes.some((c) => c === "25" || c === "99") ? null : codes.some((c) => type.includes(c));
+}
+
+const COVERAGE_GRANT_COLUMNS =
+  "id, content_hash, source_key, record_type, data_origin, source_status, close_date, close_at, close_tz, close_time_basis, rolling, archive_date, last_verified_at, review_state, recheck_due, locations, applicant_codes";
+const COVERAGE_DETAIL_COLUMNS = `opportunity_id, coverage, eligible_expense_types, grant_opportunities!inner(${COVERAGE_GRANT_COLUMNS})` as const;
+
+/**
+ * The coverage report (spec §12.5), computed on each view (carry 6). States: `only` (the Find page's customer's state), else the agency's
+ * coverage_states, else (ruling T46-b, spec §22 Q4) the confirmed states of the grant customers the viewer reads (`fromCustomers`; T46-c). Sources: grant_coverage_sources,
+ * counts only (carry 4). Programs: the grants with program details the agency reads (public records and its own; a private program of another
+ * agency never, T43a-b) in those states, by their record's locations or their lead's state (fix round 1, M-6: nothing else is loaded), apart from
+ * rejected staff records; each with grantStatus's status as the Finder reads it, with the agency's approved deadline (M-5), the underlying one for
+ * test data (which has its own row), and the day it was last seen at its official source (a staff program's check, another source's last sync).
+ * Leads: the agency's own in those states that are still worked (new, in review, or tried without an answer).
+ */
+export async function loadCoverage(
+  supabase: Supabase, agencyId: number, timeZone: string, opts: { only?: string; applicantType?: "for_profit" | "nonprofit" } = {}, now = new Date(),
+) {
+  const settings = row(await supabase.from("grant_settings").select("coverage_states, service_expense_types").eq("agency_id", agencyId).maybeSingle(), "load the states to cover");
+  const named = settings?.coverage_states ?? [];
+  const fromCustomers = !opts.only && named.length === 0;
+  const states = opts.only ? [opts.only] : named.length > 0 ? named : row(await supabase.rpc("grant_coverage_default_states", { p_agency_id: agencyId }), "load the customers' states") ?? [];
+  const services = settings?.service_expense_types ?? [];
+  if (states.length === 0) return { states, fromCustomers, services, rows: [] };
+  const [sources, leads, reviewed] = await Promise.all([
+    Promise.all(states.map((state) =>
+      supabase.rpc("grant_coverage_sources", { p_state: state }).then((r) => rows(r, "count the coverage sources").map((s) => ({ ...s, state }))))),
+    allRows((from, to) => supabase.from("grant_program_candidates").select("id, jurisdiction, coverage, status, opportunity_id").eq("owner_agency_id", agencyId)
+      .in("jurisdiction", states).order("id").range(from, to), "load the program leads"),
+    reviewedDeadlines(supabase, agencyId),
+  ]);
+  const leadState = new Map(leads.flatMap((l) => (l.opportunity_id !== null && l.jurisdiction ? [[l.opportunity_id, l.jurisdiction] as const] : [])));
+  const programsOf = () => supabase.from("grant_program_details").select(COVERAGE_DETAIL_COLUMNS).or(`owner_agency_id.is.null,owner_agency_id.eq.${agencyId}`);
+  const [placed, ...led] = await Promise.all([
+    allRows((from, to) => programsOf().overlaps("grant_opportunities.locations", states).order("opportunity_id").range(from, to), "load the programs"),
+    ...chunked([...leadState.keys()]).map((part) => programsOf().in("opportunity_id", part).then((r) => rows(r, "load the programs of the leads"))),
+  ]);
+  const wanted = new Set(states);
+  const seenIds = new Set<number>();
+  const grants = [...placed, ...led.flat()].flatMap((d) => {
+    const g = one(d.grant_opportunities);
+    return g && !seenIds.has(g.id) && seenIds.add(g.id) && g.record_type === "opportunity" && g.review_state !== "rejected" ? [{ d, g }] : [];
+  });
+  const checks = await latestChecks(supabase, grants.filter(({ g }) => g.source_key === "staff").map(({ g }) => g.id));
+  const programs = grants.flatMap(({ d, g }) => {
+    const status = grantStatus(statusInput(g, reviewed), now);
+    const testData = g.data_origin !== "live";
+    const seen = g.source_key === "staff" ? seenOf(checks.get(g.id)) : g.last_verified_at;
+    const where = new Set([leadState.get(g.id), ...(g.locations ?? [])].filter((s): s is string => s !== undefined && wanted.has(s)));
+    return [...where].map((state) => ({
+      state, coverage: d.coverage ?? "", status: testData ? status.underlying : status.shown, seenAt: seen ? localDate(new Date(seen), timeZone) : null,
+      forProfit: admits(g.applicant_codes, ["22", "23"]), nonprofit: admits(g.applicant_codes, ["12", "13"]),
+      mayCoverServices: d.eligible_expense_types.some((t) => services.includes(t)), testData,
+    }));
+  });
+  const candidates = leads.flatMap((l) =>
+    ["new", "in_review", "unverifiable"].includes(l.status) && l.jurisdiction && l.coverage ? [{ state: l.jurisdiction, coverage: l.coverage }] : []);
+  return {
+    states, fromCustomers, services,
+    rows: coverageRows({ states, sources: sources.flat(), programs, candidates, today: localDate(now, timeZone), applicantType: opts.applicantType }),
+  };
+}
+
+/** The customer's Find page (spec §12.5): the day each listed program was last seen at its official source (carry 2): a staff program's official
+ *  page by its latest check, another source's program by its last sync. Never a test record's (F4), and none for a grant with no program details. */
+export async function loadLastSeen(supabase: Supabase, listed: readonly { id: number; sourceKey: string; dataOrigin: string; lastVerifiedAt: string | null }[], timeZone: string) {
+  const live = listed.filter((r) => r.dataOrigin === "live");
+  const found = (await Promise.all(chunked(live.map((r) => r.id)).map((part) =>
+    supabase.from("grant_program_details").select("opportunity_id").in("opportunity_id", part).then((r) => rows(r, "load the programs' details"))))).flat();
+  const programs = new Set(found.map((d) => d.opportunity_id));
+  const checks = await latestChecks(supabase, live.filter((r) => r.sourceKey === "staff" && programs.has(r.id)).map((r) => r.id));
+  const seen = new Map<number, { day: string; page: boolean }>();
+  for (const r of live) {
+    const at = !programs.has(r.id) ? null : r.sourceKey === "staff" ? seenOf(checks.get(r.id)) : r.lastVerifiedAt;
+    if (at) seen.set(r.id, { day: localDate(new Date(at), timeZone), page: r.sourceKey === "staff" });
+  }
+  return seen;
 }
 
 // Phase 3 Task 38 (spec §14, §16.1; ruling T38-f): the strategy briefs waiting for approval, as grant_review_counts counts briefs_waiting:
@@ -665,6 +882,9 @@ const keySet = (value: string | undefined) => (value?.trim() ?? "") !== "";
 // caller owns the platform's own agency (public.is_platform_owner(), as Agency HQ's System health), the one person who can take the setup
 // steps (ruling T24-d); every other owner or admin sees no setup.
 // `isAdmin`: whether the caller is an owner or admin of the client's agency; with false no cost row is read or returned (Phase 3 Task 21, spec §14).
+// Phase 3 Task 50 (spec §16.1, §16.2): the watched pages the caller may see (grant_watch_pages: the platform owner every one), each with its
+// source, its last check and whether checks of it are automatic: off while the monitor's identity is unset, its robots file forbids it, or its
+// source's terms are not approved for automation.
 export async function loadSourcesView(supabase: Supabase, clientId: number, agencyId: number, isAdmin: boolean) {
   const keys: Readonly<Record<string, boolean>> = {
     grants_gov: keySet(process.env.SIMPLER_GRANTS_API_KEY),
@@ -672,10 +892,10 @@ export async function loadSourcesView(supabase: Supabase, clientId: number, agen
     // shortcut: FAC_API_KEY is not read (always "Not set") while no connector uses it (spec §20 item 4); read it here with its connector
   };
   const onlyAdmin = <T,>(load: () => Promise<T[]>): Promise<T[]> => (isAdmin ? load() : Promise.resolve([]));
-  const [sources, counts, failedJobs, costs, workflowCosts, workspaces, policy, operator] = await Promise.all([
+  const [sources, counts, failedJobs, costs, workflowCosts, workspaces, policy, operator, lists, pages] = await Promise.all([
     supabase
       .from("grant_sources")
-      .select("key, name, needs_key, retrieval, status, status_reason, last_error_code, last_attempt_at, last_success_at, records, default_close_time, default_close_tz, default_close_citation_url, terms_url, approved_at, license_note")
+      .select("key, name, needs_key, retrieval, status, status_reason, last_error_code, last_attempt_at, last_success_at, records, default_close_time, default_close_tz, default_close_citation_url, terms_url, approved_at, license_note, automation")
       .order("key")
       .then((r) => rows(r, "load the grant sources")),
     supabase.rpc("grant_source_rows").then((r) => rows(r, "count the grant records by source")),
@@ -688,7 +908,19 @@ export async function loadSourcesView(supabase: Supabase, clientId: number, agen
       if (error) throw new Error(`Could not read whether you run the platform (database error ${error.code ?? "unknown"})`);
       return data === true;
     }),
+    // Task 47 (spec §12.5, §12.6): the agency's two lists, Services we sell and States to cover
+    supabase.from("grant_settings").select("service_expense_types, coverage_states").eq("agency_id", agencyId).maybeSingle().then((r) => row(r, "load the services we sell")),
+    supabase.rpc("grant_watch_pages").then((r) => rows(r, "load the watched pages")),
   ]);
+  // Task 48a (I-1): the platform owner's Watched pages form offers the staff programs they read (retired and rejected ones aside)
+  const programs = operator
+    ? (await allRows(
+        (from, to) => supabase.from("grant_opportunities").select("id, title, review_state, grant_program_details(retired_at)").eq("source_key", "staff")
+          .order("title").order("id").range(from, to),
+        "load the programs to watch",
+      )).filter((g) => g.review_state !== "rejected" && !one(g.grant_program_details)?.retired_at)
+    : [];
+  const monitorOn = monitorAgent({ GRANT_MONITOR_AGENT_NAME: process.env.GRANT_MONITOR_AGENT_NAME, GRANT_MONITOR_CONTACT_URL: process.env.GRANT_MONITOR_CONTACT_URL }) !== null;
   const count = (key: string, origin: string) => Number(counts.find((c) => c.source_key === key && c.data_origin === origin)?.n ?? 0);
   const company = new Map(workspaces.map((w) => [w.id, w.company]));
   return {
@@ -705,6 +937,21 @@ export async function loadSourcesView(supabase: Supabase, clientId: number, agen
     workflowCosts,
     policy,
     operator,
+    services: lists?.service_expense_types ?? [],
+    states: lists?.coverage_states ?? [],
+    watched: pages.map((p) => {
+      const source = sources.find((s) => s.key === p.source_key);
+      return {
+        id: p.id, url: p.url, source: source?.name ?? p.source_key, forProgram: p.opportunity_id !== null, active: p.active, nextCheckAt: p.next_check_at,
+        programRetired: p.program_retired, // Task 48a fix round 1 (m-2): its page stays stopped, so no Watch again
+        automatic: monitorOn && p.robots_status !== "disallowed" && p.check_error_code !== "blocked_terms" && source?.approved_at != null && source.automation === "allowed",
+        // the last check, or null before the first (the generated types say these columns are never null; a page with no check has nulls)
+        check: p.check_fetched_at ? { at: p.check_fetched_at, read: p.check_read, httpStatus: p.check_http_status as number | null, flags: p.check_flags ?? [], errorCode: p.check_error_code as string | null } : null,
+      };
+    }),
+    // Task 48a (I-1): what the form may watch: sources whose terms are approved for automatic checks (grant_watched_page_add's GR042), and programs
+    watchSources: sources.filter((s) => s.approved_at !== null && s.automation === "allowed").map((s) => ({ key: s.key, name: s.name })),
+    watchPrograms: programs.map((g) => ({ id: g.id, title: g.title })),
   };
 }
 
@@ -1200,6 +1447,8 @@ export type GuideRows = {
   gaps: readonly { id: number; brief_id: number; needed_fact_key: string | null; needed_doc_kind: string | null; needs: string }[];
   facts: readonly (FactRow & { document_id: number | null; quote: string | null })[];
   documents: readonly { kind: string; text_status: string; valid_until: string | null; vault_documents: { status: string } | { status: string }[] | null }[];
+  /** Task 47 (spec §12.6): whether the grant may cover what the agency sells, and whether the client's disclosure of it is reviewed */
+  services: { mayCover: boolean; reviewed: boolean };
 };
 
 /**
@@ -1207,8 +1456,8 @@ export type GuideRows = {
  * file, a fact still to confirm), the agency's complete review of the grant's current version, the research (building, ready, or its newest
  * ready version approved by the agency as it stands: grant_profile_current's order), the newest built brief with the sign-offs recorded since
  * it was built, and each of its missing items still open (openGapIds, the one definition: neither accepted with a note nor fixed). Fix round 1
- * (ruling T37-b): `openGapIds` lists them, so the Strategy page's lists read the same items as the guide's count. No grant may cover our
- * services until Task 47. Pure: rows read for more than this application are narrowed here.
+ * (ruling T37-b): `openGapIds` lists them, so the Strategy page's lists read the same items as the guide's count. Task 47: whether the grant
+ * may cover our services, and the disclosure's review (disclosureStates). Pure: rows read for more than this application are narrowed here.
  */
 export function guideSnapshotOf(clientId: number, r: GuideRows, now: Date): GuideSnapshot & { openGapIds: number[] } {
   const { app, record } = r;
@@ -1233,8 +1482,8 @@ export function guideSnapshotOf(clientId: number, r: GuideRows, now: Date): Guid
     missingFactKeys: [...new Set(r.findings.flatMap((f) => (f.outcome === "unknown" && f.fact_id === null ? [keyOfLabel(f.missing)] : [])).filter((k): k is FactKey => k !== null))],
     unconfirmedRuleFacts: new Set(r.findings.flatMap((f) => (f.fact_id !== null && state.get(f.fact_id) === "unconfirmed" ? [f.fact_id] : []))).size,
     reviewApproved: reviews.some((v) => v.outcome === "complete"),
-    mayCoverServices: false, // shortcut: Task 47 sets it from private.grant_may_cover_services, as brief.ts's servicesFederal
-    disclosureReviewed: false,
+    mayCoverServices: r.services.mayCover,
+    disclosureReviewed: r.services.reviewed,
     profileState: approved ? "approved" : current ? "ready" : r.profiles.some((p) => p.status === "building") ? "building" : "none",
     brief: {
       state: pending?.status === "building" ? "building" : ((built?.status ?? "none") as GuideSnapshot["brief"]["state"]),
@@ -1267,7 +1516,7 @@ export async function loadGuideSnapshot(supabase: Supabase, clientId: number, ap
   if (!record) notFound();
   const { built } = currentBriefs(briefs);
   const ready = profiles.filter((p) => p.status === "ready").map((p) => p.id);
-  const [reviews, profileReviews, signoffs, gaps] = await Promise.all([
+  const [reviews, profileReviews, signoffs, gaps, services] = await Promise.all([
     supabase.from("grant_requirement_reviews").select(GUIDE_REVIEWS).eq("opportunity_id", record.id).eq("owner_agency_id", client.agency_id)
       .eq("content_hash", record.content_hash).not("approved_at", "is", null).then((r) => rows(r, "load the grant's requirement review")),
     ready.length === 0 ? [] : supabase.from("grant_profile_reviews").select(GUIDE_PROFILE_REVIEWS).in("profile_id", ready).eq("owner_agency_id", client.agency_id)
@@ -1275,9 +1524,10 @@ export async function loadGuideSnapshot(supabase: Supabase, clientId: number, ap
     built ? supabase.from("grant_step_signoffs").select(GUIDE_SIGNOFFS).eq("application_id", app.id).gte("recorded_at", built.built_at!).then((r) => rows(r, "load the sign-offs")) : [],
     built ? supabase.from("grant_brief_claims").select(GUIDE_GAPS).eq("brief_id", built.id).eq("claim_type", "missing_evidence").is("removed_at", null)
       .then((r) => rows(r, "load the brief's missing items")) : [],
+    disclosureStates(supabase, client.agency_id, [app]),
   ]);
-  return guideSnapshotOf(clientId, { app, record, timeZone: client.timezone, findings, briefs, profiles, profileReviews, reviews, signoffs, gaps, facts: facts as GuideRows["facts"], documents },
-    new Date());
+  return guideSnapshotOf(clientId, { app, record, timeZone: client.timezone, findings, briefs, profiles, profileReviews, reviews, signoffs, gaps, facts: facts as GuideRows["facts"], documents,
+    services: services(app) }, new Date());
 }
 
 export type NextStep = GuideStep & { applicationId: number; grantTitle: string };
@@ -1318,11 +1568,12 @@ export async function loadNextSteps(supabase: Supabase, clientId: number, worksp
     byIds(spaces, (part) => allRows((from, to) => supabase.from("grant_documents").select(`id, ${GUIDE_DOCUMENTS}`).in("workspace_id", part)
       .order("id").range(from, to), "load the grant documents")),
   ]);
-  const [profileReviews, gaps] = await Promise.all([
+  const [profileReviews, gaps, servicesOf] = await Promise.all([
     byIds(profiles.filter((p) => p.status === "ready").map((p) => p.id), (part) => supabase.from("grant_profile_reviews").select(GUIDE_PROFILE_REVIEWS)
       .in("profile_id", part).eq("owner_agency_id", client.agency_id).then((r) => rows(r, "load the research's reviews"))),
     byIds(briefs.filter((b) => BUILT.has(b.status)).map((b) => b.id), (part) => allRows((from, to) => supabase.from("grant_brief_claims").select(GUIDE_GAPS)
       .in("brief_id", part).eq("claim_type", "missing_evidence").is("removed_at", null).order("id").range(from, to), "load the briefs' missing items")),
+    disclosureStates(supabase, client.agency_id, open),
   ]);
   // fix round 1 (M-4): each kind of row grouped once by its key, not filtered again for every application
   const recordBy = new Map(records.map((r) => [r.id, r]));
@@ -1347,6 +1598,7 @@ export async function loadNextSteps(supabase: Supabase, clientId: number, worksp
       signoffs: signoffsBy.get(app.id) ?? [],
       facts: (factsBy.get(app.workspace_id) ?? []) as GuideRows["facts"],
       documents: documentsBy.get(app.workspace_id) ?? [],
+      services: servicesOf(app),
     }, now));
     // ruling T38-h: the current step (nextStep's), else the guide's last, Ready for writing, done
     const step = guide.find((s) => s.state === "current") ?? guide.at(-1)!;
@@ -1422,7 +1674,9 @@ export type ClaimSource =
   | { kind: "statement"; text: string; analysis: boolean; quote: string | null; page: number | null; title: string | null; url: string | null; retrievedAt: string | null }
   | { kind: "section"; quote: string | null; page: number | null; title: string | null; url: string | null; retrievedAt: string | null }
   | { kind: "award"; award: AwardRow }
-  | { kind: "claim"; text: string; claimType: ClaimType };
+  | { kind: "claim"; text: string; claimType: ClaimType }
+  /** Task 43a (ruling G3C-c): the program's own words that funds are limited (its details' funds quote), on its official page */
+  | { kind: "program"; quote: string | null; url: string | null };
 export type ClaimView = {
   id: number; section: BriefSectionKey; claimType: ClaimType; text: string; origin: string; needs: string;
   neededFactKey: string | null; neededDocKind: string | null; neededOther: string | null;
@@ -1432,9 +1686,55 @@ export type ClaimView = {
   sources: ClaimSource[];
 };
 const CLAIM_COLUMNS = "id, section, position, claim_type, text, origin, needs, needed_fact_key, needed_doc_kind, needed_other, removed_at, remove_note";
-const REF_COLUMNS = "claim_id, kind, fact_id, finding_id, requirement_id, profile_item_id, award_id, section_id, ref_claim_id, quote";
+const REF_COLUMNS = "claim_id, kind, fact_id, finding_id, requirement_id, profile_item_id, award_id, section_id, ref_claim_id, program_id, quote";
 const SECTION_COLUMNS =
   "id, page_from, version:grant_knowledge_versions!grant_knowledge_sections_version_id_fkey(retrieved_at), item:grant_knowledge_items!grant_knowledge_sections_item_id_fkey(title, source_url)";
+// Task 47 (spec §12.6): for each application, whether its grant may cover what the agency sells (mayCoverServices, the strategy guard's twin)
+// and whether the client's disclosure of the current version (DISCLOSURE_VERSION) for its workspace is reviewed, through row-level security.
+// Nothing more is read when the agency sells nothing.
+async function disclosureStates(supabase: Supabase, agencyId: number, apps: readonly { workspace_id: number; opportunity_id: number }[]) {
+  const settings = row(await supabase.from("grant_settings").select("service_expense_types").eq("agency_id", agencyId).maybeSingle(), "load the services we sell");
+  const sold = settings?.service_expense_types ?? [];
+  const grantIds = [...new Set(apps.map((a) => a.opportunity_id))];
+  const details = sold.length === 0 ? [] : await byIds(grantIds, (part) => supabase.from("grant_program_details").select("opportunity_id, eligible_expense_types")
+    .in("opportunity_id", part).then((r) => rows(r, "load the programs' expense types")));
+  const covers = new Set(details.filter((d) => mayCoverServices(d.eligible_expense_types, sold)).map((d) => d.opportunity_id));
+  // fix round 1 (M-5): only the workspaces of the applications shown, chunked as the grant ids are
+  const spaces = [...new Set(apps.map((a) => a.workspace_id))];
+  const told = await byIds([...covers], (part) => byIds(spaces, (ws) => allRows((from, to) => supabase.from("grant_service_disclosures")
+    .select("id, workspace_id, opportunity_id, second_reviewed_at").in("opportunity_id", part).in("workspace_id", ws).eq("disclosure_version", DISCLOSURE_VERSION)
+    .order("id").range(from, to), "load the disclosures")));
+  return (a: { workspace_id: number; opportunity_id: number }) => ({
+    mayCover: covers.has(a.opportunity_id),
+    reviewed: told.some((d) => d.workspace_id === a.workspace_id && d.opportunity_id === a.opportunity_id && d.second_reviewed_at !== null),
+  });
+}
+
+const DISCLOSURE_COLUMNS = "id, disclosure_version, client_person_name, told_how, told_at, recorded_by, second_reviewer, second_reviewed_at, review_note, evidence_document_id";
+export type Disclosure = {
+  id: number; disclosure_version: number; client_person_name: string; told_how: string; told_at: string; recorded_by: string | null; second_reviewer: string | null;
+  second_reviewed_at: string | null; review_note: string | null; evidence_document_id: number | null;
+};
+/** Task 47 (spec §12.6): the client's disclosure of the current version for one customer and grant, through row-level security; null when none. */
+export async function loadDisclosure(supabase: Supabase, workspaceId: number, opportunityId: number): Promise<Disclosure | null> {
+  return row(await supabase.from("grant_service_disclosures").select(DISCLOSURE_COLUMNS).eq("workspace_id", workspaceId).eq("opportunity_id", opportunityId)
+    .eq("disclosure_version", DISCLOSURE_VERSION).maybeSingle(), "load the disclosure");
+}
+
+/**
+ * Task 47 (spec §12.6): what the agency sells (empty: the owner has not said yet) and the programs that may cover it, each with how it pays,
+ * as the viewer reads them (public records and the agency's own). The Finder's and Find's filter "May cover our services" and their payment
+ * words read it.
+ */
+export async function loadServiceMatches(supabase: Supabase, agencyId: number): Promise<{ services: string[]; programs: Map<number, PaymentBasis> }> {
+  const settings = row(await supabase.from("grant_settings").select("service_expense_types").eq("agency_id", agencyId).maybeSingle(), "load the services we sell");
+  const services = settings?.service_expense_types ?? [];
+  const found = services.length === 0 ? [] : await allRows((from, to) => supabase.from("grant_program_details").select("opportunity_id, payment_basis")
+    .overlaps("eligible_expense_types", services).or(`owner_agency_id.is.null,owner_agency_id.eq.${agencyId}`).order("opportunity_id").range(from, to),
+    "load the programs that may cover our services");
+  return { services, programs: new Map(found.map((d) => [d.opportunity_id, d.payment_basis as PaymentBasis])) };
+}
+
 const byIds = async <T>(ids: number[], load: (part: number[]) => PromiseLike<T[]>): Promise<T[]> =>
   ids.length === 0 ? [] : (await Promise.all(chunked([...new Set(ids)]).map(load))).flat();
 
@@ -1480,9 +1780,9 @@ export async function loadStrategyPage(supabase: Supabase, clientId: number, app
 
   // what the claims cite, one read per kind (a pattern's award records are counted, never read)
   const patterns = new Set(claims.filter((c) => c.claim_type === "historical_pattern").map((c) => c.id));
-  const ids = (key: "fact_id" | "finding_id" | "requirement_id" | "profile_item_id" | "section_id" | "award_id") =>
+  const ids = (key: "fact_id" | "finding_id" | "requirement_id" | "profile_item_id" | "section_id" | "award_id" | "program_id") =>
     refs.flatMap((r) => (r[key] === null || (key === "award_id" && patterns.has(r.claim_id)) ? [] : [r[key] as number]));
-  const [citedFacts, findings, requirements, items, awards] = await Promise.all([
+  const [citedFacts, findings, requirements, items, awards, programs] = await Promise.all([
     byIds(ids("fact_id"), (part) => supabase.from("grant_facts").select("id, claim, source, quote, location, document_id, confirmed_at").eq("workspace_id", app.workspace_id)
       .in("id", part).then((r) => rows(r, "load the facts the brief cites"))),
     byIds(ids("finding_id"), (part) => supabase.from("grant_eligibility_findings").select("id, requirement_text, explanation, citation_url").eq("workspace_id", app.workspace_id)
@@ -1492,6 +1792,8 @@ export async function loadStrategyPage(supabase: Supabase, clientId: number, app
     byIds(ids("profile_item_id"), (part) => supabase.from("grant_profile_items").select("id, text, quote, page, claim_type, section_id").in("id", part)
       .then((r) => rows(r, "load the statements the brief cites"))),
     byIds(ids("award_id"), (part) => supabase.from("grant_awards").select(AWARD_COLUMNS).in("id", part).then((r) => rows(r, "load the award records the brief cites"))),
+    byIds(ids("program_id"), (part) => supabase.from("grant_program_details").select("opportunity_id, funds_quote").in("opportunity_id", part)
+      .then((r) => rows(r, "load the program details the brief cites"))),
   ]);
   const [sections, files] = await Promise.all([
     byIds([...ids("section_id"), ...items.flatMap((i) => (i.section_id === null ? [] : [i.section_id]))], (part) =>
@@ -1532,6 +1834,11 @@ export async function loadStrategyPage(supabase: Supabase, clientId: number, app
         id: a.id, recipient: a.recipient_name, title: a.title, amountCents: a.amount_obligated_cents, fiscalYear: a.fiscal_year, state: a.recipient_state,
         classes: a.recipient_classes, officialUrl: a.official_url, retrievedAt: a.retrieved_at, dataOrigin: a.data_origin, enrichedFrom: a.enriched_from,
       } }] : [];
+    }
+    // Task 43a: a program reference is the brief's own grant (grant_claim_valid), so its page is the record's official page
+    if (r.program_id !== null) {
+      const d = programs.find((x) => x.opportunity_id === r.program_id);
+      return d ? [{ kind: "program", quote: d.funds_quote, url: httpsUrl(record.official_url) }] : [];
     }
     const c = r.ref_claim_id === null ? undefined : claimBy.get(r.ref_claim_id);
     return c ? [{ kind: "claim", text: c.text, claimType: c.claim_type as ClaimType }] : [];
