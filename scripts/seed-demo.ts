@@ -41,7 +41,6 @@ import { type RawHqRow, toHqRows } from "@/lib/hq/summary";
 import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS } from "@/lib/funding/thresholds";
 import { formatPhone } from "@/lib/contacts/phone";
 import { answersJson, applicationAnswers, applicationPdf, type ApplicationRows, applicationText } from "@/lib/funding/application-pdf";
-import { footedPlain } from "@/lib/funding/footer";
 import { FUNDING_KINDS, homeSchema, INTAKE_FORM_VERSION, intakeFormText, step2Schema, step3Schema } from "@/lib/funding/intake";
 import { type FigureKey, proposeFigures, type SavedPeriod } from "@/lib/funding/statements";
 import { portalDisclosureText } from "@/lib/signing/disclosure";
@@ -753,30 +752,19 @@ async function readStatements(db: Db, owner: DemoUser, kek: Uint8Array, clientId
   }
 }
 
-// ES-2a fix round 4 (EN1001): the portal signs only for a browser that passed the code emailed to the link's contact (fix round 1, item 1),
-// so the applicant passes it as /d/<token>/code does: link_code_message_begin and link_code_message_finish as sendLinkCode calls them, with
-// the seed in the email provider's place (the demo client is no typed demo one, so the code is emailed, not shown; the seed reads it from
-// its own mock, as the integration tests read theirs, and calls no provider), then link_identity_try as tryLinkCode calls it. The stored
-// email is sendLinkCode's, with the funding footer. Returns the pass's session hash, which the sign definers check (p_session_hash).
-async function passPortalCode(db: Db, clientId: number, on: { p_client_id: number; p_token_hash: string }) {
-  const client = must(await db.from("clients").select("name, pack_key").eq("id", clientId).single(), "read the client");
+// ES-2a fix rounds 4 and 4b (EN1001, EN1003): the portal signs only for a browser that passed its code (fix round 1, item 1), so the
+// applicant passes it as /d/<token>/code does for a client of the demo agency: link_code_message_begin answers demo (no email; the code is
+// live and the page would show it), then link_identity_try as tryLinkCode calls it, with the code the seed made. Returns the pass's session
+// hash, which the sign definers check (p_session_hash).
+async function passPortalCode(db: Db, on: { p_client_id: number; p_token_hash: string }) {
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0"); // as emailCode
   const salt = randomBytes(16);
   const hash = bytea(scryptSync(code, salt, 32)); // as codeHash; the typed code hashes the same with the salt link_identity_state gives
-  const text = [
-    "Hello there,", "", `Your code to sign your documents with ${client.name} is [code]`, "", "Type it on your secure page, above the Sign button. It works for 10 minutes, once.",
-    "", "If you did not ask for a code, you can ignore this email. Nobody can sign or open the document without it.", "", client.name,
-  ].join("\n");
-  const { body } = await footedPlain(scopedDb(db, clientId), client, text);
   const begun = must(
-    await db.rpc("link_code_message_begin", { ...on, p_code_salt: bytea(salt), p_code_hash: hash, p_subject: `Your code to sign with ${client.name}`, p_body: body }),
+    await db.rpc("link_code_message_begin", { ...on, p_code_salt: bytea(salt), p_code_hash: hash, p_subject: "Your code", p_body: "Your code is [code]" }),
     "ask for the portal's code",
-  ) as { go: boolean; message_id?: number; reason?: string };
-  if (!begun.go || !begun.message_id) throw new Error(`The portal's code was not sent: ${begun.reason ?? "no reason"}`);
-  done(
-    await db.rpc("link_code_message_finish", { p_client_id: clientId, p_message_id: begun.message_id, p_provider_id: `demo-${begun.message_id}`, p_error_code: null as unknown as string }),
-    "record the code email",
-  );
+  ) as { demo?: boolean; reason?: string };
+  if (!begun.demo) throw new Error(`The portal's code was not a demo one: ${begun.reason ?? "no reason"}`);
   const session = newLinkToken();
   const tried = must(await db.rpc("link_identity_try", { ...on, p_hash: hash, p_session_hash: session.hash, p_ip: null as unknown as string, p_user_agent: CLIENT_AGENT }), "type the portal's code");
   if (tried !== "passed") throw new Error(`The portal's code did not pass: ${tried}`);
@@ -850,7 +838,7 @@ async function apply(db: Db, owner: DemoUser, kek: Uint8Array, plan: DemoClient,
     "start the application's file",
   );
   await upload(db, begun!.storage_path, await seal(dataKey, bytes, documentContext(begun!.id, "contract")));
-  const passed = { ...on, p_session_hash: await passPortalCode(db, clientId, on) }; // the code step, before Sign
+  const passed = { ...on, p_session_hash: await passPortalCode(db, on) }; // the code step, before Sign
   const signed = must(
     await db.rpc("link_application_sign", {
       ...passed,
