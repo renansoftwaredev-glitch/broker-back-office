@@ -90,7 +90,7 @@ A LIVE CHECK is one fact confirmed on an official page or one real response, wit
 | 11 | EDA, USDA RD and NIFA criteria | Open | 2026-11-16 | The EDA and USDA RD pages returned 403 and were not read. A notice and the eCFR text were read instead. |
 | 12 | The grant professionals' code of ethics text | Open | 2026-11-16 | The page returned 403. No seed item depends on it. |
 | 13 | The SF-424 certification wording | Open | 2026-11-16 | The sample form is a fill-in PDF whose text could not be extracted. The SF-424 item stays "reported". |
-| 14 | Non-federal programs named in research | Open | none | A unit test shows no seed item names them. The check itself is done at the screenshot stage (ruling G3D-c, below). |
+| 14 | Non-federal programs named in research | Settled | 2026-11-23 | TechCred (State of Ohio) went through every step in a signed-in browser, using the real sentences on its official page: lead, official page, pasted sentences, admin approval, the Finder (shown as Closed, since its round ended 2026-10-30) and the coverage report. The form takes quotes of up to 30 words, so the long who-may-apply sentence went in as its first clause. |
 | 15 | Token count of the largest section, and real cost per section | Pending with L1 | none | It cannot be measured without a paid call. |
 | 16 | 2 CFR 200.318(c)(1) and 200.319(b), official text | Settled | 2026-11-22 | Read through the official eCFR API. The conflict-of-interest and contractor-drafting rules read as the §12.6 wording assumes. |
 | 17 | NIH RePORTER field that searches by project number | Settled | 2026-11-16 | `criteria.project_nums` finds a project by its bare core number. |
@@ -98,7 +98,7 @@ A LIVE CHECK is one fact confirmed on an official page or one real response, wit
 
 [Ledger, "LIVE CHECK" lines for each item; spec §5.9]
 
-LIVE CHECK 14 is open on purpose. Ruling G3D-c puts it at the screenshot stage, because it needs a signed-in browser. The steps are: add one non-federal program from research as a candidate, open its official page, paste its sentences, approve it, and see it in the Finder and in the coverage report. Phase 3 is not shown to you without it. [Ledger, G3D-c]
+LIVE CHECK 14 ran at the screenshot stage (ruling G3D-c), with a screenshot of each step at desktop and phone size. The check used a script that drives the same screens a person uses (ruling FR-z). [Ledger, G3D-c, FR-z, LIVE CHECK 14]
 
 LIVE CHECK 15 is part of L1. It stays pending until L1 runs. [Task 54 brief, Step 4]
 
