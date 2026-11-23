@@ -7,6 +7,7 @@ import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { deleteStip, saveStip } from "@/lib/actions/offers";
+import { staffTitle } from "@/lib/funding/items";
 import { OFFER_WORDS as W, STIP_SET_STATUSES, STIP_STATUS_WORDS, stipWords } from "@/lib/funding/offers";
 import { dayWords } from "@/lib/format";
 
@@ -50,30 +51,31 @@ export function StipsList({ submissionId, stips, names, open, press = [] }: { su
 function StipItem({ submissionId, stip, open, onDeleted }: { submissionId: number; stip: StipRow; open: boolean; onDeleted: (status: string) => void }) {
   const router = useRouter();
   const { busy, error, submit } = useSubmit();
+  const title = staffTitle(stip.title); // F2-K (C586): a condition in staff words; its form edits the title as stored
 
   async function onDelete(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!(await submit(() => deleteStip({ id: stip.id })))) return;
-    onDeleted(`Deleted ${stip.title}.`); // this item leaves the page, so the list says it
+    onDeleted(`Deleted ${title}.`); // this item leaves the page, so the list says it
     router.refresh();
   }
 
   return (
     <li className="flex flex-col gap-2 border-t pt-2 first:border-t-0 first:pt-0">
       <div className="flex flex-wrap justify-between gap-x-3">
-        <span className="min-w-0 font-medium break-words">{stip.title}</span>
+        <span className="min-w-0 font-medium break-words">{title}</span>
         <span>{stipWords(stip.status)}</span>
       </div>
       <p className="meta">{[`${W.requestedOn} ${dayWords(stip.requested_on)}`, ...(stip.due_on ? [`${W.dueOn} ${dayWords(stip.due_on)}`] : [])].join(", ")}</p>
       {open && stip.deletable && (
         <form method="post" onSubmit={onDelete}>
-          <Button type="submit" variant="outline" size="sm" disabled={busy} aria-label={`${W.deleteStip}: ${stip.title}`}>
+          <Button type="submit" variant="outline" size="sm" disabled={busy} aria-label={`${W.deleteStip}: ${title}`}>
             {W.deleteStip}
           </Button>
         </form>
       )}
       {open && (
-        <Collapsible flat title={`${W.changeStip}: ${stip.title}`}>
+        <Collapsible flat title={`${W.changeStip}: ${title}`}>
           <StipForm submissionId={submissionId} stip={stip} />
         </Collapsible>
       )}

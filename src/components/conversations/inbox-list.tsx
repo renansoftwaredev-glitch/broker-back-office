@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type KeyboardEvent, type MouseEvent, type ReactElement, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "cn";
-import { changedSince, liveClient, type LiveRow, useLiveConversations } from "@/components/conversations/live";
+import { changedSince, liveClient, type LiveRow, liveRowShown, useLiveConversations } from "@/components/conversations/live";
 import { takeCameFrom, THREAD_CLOSED } from "@/components/conversations/thread-focus";
 import { EmptyState } from "@/components/empty-state";
 import { RowLink } from "@/components/row-link";
@@ -104,11 +104,7 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
   useEffect(() => {
     pageRows.current = fresh;
   });
-  const shows = (r: LiveRow) => {
-    const row = pageRows.current.get(r.id);
-    if ((r.archived_at !== null) !== (filters.tab === "archived")) return !row; // it belongs out of this view
-    return !!row && row.unread === r.unread && Date.parse(row.lastAt) === Date.parse(r.last_at) && row.inboundSeq === r.inbound_seq && row.preview === r.preview;
-  };
+  const shows = (r: LiveRow) => liveRowShown(pageRows.current.get(r.id), r, filters.tab === "archived");
   // "all": the subscription (re)started (fix round 1, I-3), so read the page again if any conversation changed after it was drawn
   const drawn = useRef(drawnAt);
   useEffect(() => {

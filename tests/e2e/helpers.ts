@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto";
 // Shared by the e2e specs: the e2e owner's credentials (written by global setup), the real login and MFA steps, and the admin scripts.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -12,8 +13,9 @@ export const owner = () => JSON.parse(readFileSync("tests/e2e/.auth/totp.json", 
 
 // Task 92-12: the time a wait for a page to arrive gets, where a timeout is the cause. `next dev` renders a page unoptimized, and under a
 // full run's load (CPU at 100%) a page's data after a click, a sign-in, or a page made by a heavy server step went past the 5 s an
-// assertion gets. Only for a wait on a page load, never on a UI change.
-export const PAGE_LOAD_MS = 20_000;
+// assertion gets. Only for a wait on a page load, never on a UI change. 45 s, the navigation budget of the editors and writer configs (EN844:
+// a game keeps the CPU at 100% during gates); 20 s ran out there. In the main config the test's timeout (30 s by default) can end it first.
+export const PAGE_LOAD_MS = 45_000;
 
 // Runs one of the real admin scripts against the local database.
 export const script = (name: string, ...args: string[]) =>
@@ -115,6 +117,27 @@ export function localQuery<T>(sql: string): T[] {
     stdio: "pipe",
   });
   return JSON.parse(out) as T[];
+}
+
+// ES-2a fix round 1 (item 1): the portal signs only for a browser that passed the code emailed to the link's contact. For a spec with no
+// email sender, this marks the link token passed for a new browser session (as link_identity_try leaves it) and gives the page's browser
+// that session's cookie on the link's path, then opens the page as the code step's post leaves it (on the Sign stop).
+export async function passPortalCode(page: Page, token: string) {
+  const session = randomBytes(32).toString("base64url");
+  const hex = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
+  localQuery(
+    `with l as (select coalesce((select x.id from public.document_links x where x.token_hash = decode('${hex(token)}', 'hex')),
+                                (select t.link_id from private.document_link_tokens t where t.token_hash = decode('${hex(token)}', 'hex'))) as id)
+     insert into private.link_identities (link_id, client_id, link_hash, session_hash, session_expires_at, passed_at)
+     select d.id, d.client_id, decode('${hex(token)}', 'hex'), decode('${hex(session)}', 'hex'), now() + interval '1 hour', now()
+     from public.document_links d join l on l.id = d.id
+     on conflict (link_id) do update set link_hash = excluded.link_hash, session_hash = excluded.session_hash, session_expires_at = excluded.session_expires_at,
+       passed_at = excluded.passed_at
+     returning link_id`,
+  );
+  await page.context().addCookies([{ name: "signer_check", value: session, url: new URL(`/d/${token}`, page.url()).href }]);
+  await page.goto(`/d/${token}?code=passed`);
+  await hydrated(page);
 }
 
 // FR26: an authorization is kept 5 years, so a client or agency holding one cannot be deleted (CR032), and no API role may delete one.

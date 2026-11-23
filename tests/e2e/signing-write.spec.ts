@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
-import { axe, type Credentials, expand, hydrated, loginWithMfa } from "./helpers";
+import { axe, type Credentials, expand, hydrated, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
 import { createMember, createPackClient, dealContact, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDeal, seedSigningSender } from "./users";
 
 // Write your own document, and photos of the pages (engine Task 88, EN176): an owner writes a document in the template page (a heading, bold
@@ -65,7 +65,7 @@ test.describe.serial("write your own document", () => {
     await resend.close();
   });
 
-  test("an owner writes a document with a value from the record and a signing box, previews it and saves it", async ({ page }) => {
+  test("an owner writes a document with a value from the record and a signing box, previews it and saves it", async ({ page, browserName }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginWithMfa(page, owner);
     await page.goto(`/clients/${clientId}/documents/templates/new`);
@@ -85,36 +85,42 @@ test.describe.serial("write your own document", () => {
     await page.getByRole("button", { name: "Insert a value" }).click();
     await page.getByRole("group", { name: "Insert a value" }).getByRole("button", { name: "First name" }).click();
     await expect(page.getByRole("status").filter({ hasText: "Inserted Contact first name." })).toBeAttached();
-    // Task 92-11 (C75): a chip copied gives its label only, never its hidden words; the caret goes back after it
-    const copied = await page.evaluate(() => {
-      const chip = document.querySelector<HTMLElement>("[data-merge='contact.first_name']")!;
-      const selection = document.getSelection()!;
-      const range = document.createRange();
-      range.selectNode(chip);
-      selection.removeAllRanges();
-      selection.addRange(range);
-      const data = new DataTransfer();
-      chip.parentElement!.dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }));
-      range.setStartAfter(chip);
-      range.collapse(true);
-      selection.removeAllRanges();
-      selection.addRange(range);
-      return data.getData("text/plain");
+    // Task 92-11 (C75): a chip copied gives its label only, never its hidden words; the caret goes back after it. C504: a real copy with the
+    // keys (Firefox takes no data from a synthetic ClipboardEvent), read where the writer's copy handler leaves it, after it has run
+    await page.evaluate(() => {
+      const copied = window as unknown as { copied?: string };
+      window.addEventListener("copy", (event) => void (copied.copied = event.clipboardData?.getData("text/plain")), { once: true });
     });
-    expect(copied).toBe("Contact first name");
+    await page.keyboard.press("Shift+ArrowLeft"); // the chip just inserted, as one
+    await page.keyboard.press("ControlOrMeta+c");
+    expect(await page.evaluate(() => (window as unknown as { copied?: string }).copied)).toBe("Contact first name");
+    await page.keyboard.press("ArrowRight"); // the caret back after it
     await page.keyboard.type(". ");
-    await page.keyboard.press("Control+b");
+    // C504: Playwright's Firefox applies no Ctrl+B in an editable box (a plain contenteditable does the same), so there the toolbar's Bold
+    const bold = () => (browserName === "firefox" ? page.getByRole("button", { name: "Bold" }).click() : page.keyboard.press("Control+b"));
+    await bold();
     await page.keyboard.type("Payment is due on signing.");
-    await page.keyboard.press("Control+b");
+    await bold();
     await expect(text.locator("strong, b").first()).toHaveText("Payment is due on signing.");
     // pasted HTML keeps its words only
-    await page.evaluate(() => {
-      const data = new DataTransfer();
-      data.setData("text/html", '<img src=x onerror="window.pwned=1"><b>Pasted</b>');
-      data.setData("text/plain", " Pasted");
-      document.activeElement!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
-    });
-    await expect(text).toContainText("Pasted");
+    if (browserName === "firefox") {
+      // C504: Firefox takes no data from a synthetic ClipboardEvent, so there the bold words are copied for real (the clipboard holds them as
+      // HTML too) and pasted at the start of the line: they come in plain
+      for (let i = 0; i < "Payment is due on signing.".length; i += 1) await page.keyboard.press("Shift+ArrowLeft");
+      await page.keyboard.press("ControlOrMeta+c");
+      await page.keyboard.press("Home");
+      await page.keyboard.press("ControlOrMeta+v");
+      await expect(text).toContainText("Payment is due on signing.This agreement is with");
+      await expect(text.locator("strong, b")).toHaveText(["Payment is due on signing."]);
+    } else {
+      await page.evaluate(() => {
+        const data = new DataTransfer();
+        data.setData("text/html", '<img src=x onerror="window.pwned=1"><b>Pasted</b>');
+        data.setData("text/plain", " Pasted");
+        document.activeElement!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      });
+      await expect(text).toContainText("Pasted");
+    }
     expect(await text.locator("img").count()).toBe(0);
 
     await page.getByRole("button", { name: "Add a signing box" }).click();
@@ -157,7 +163,7 @@ test.describe.serial("write your own document", () => {
 
     await page.getByLabel("This document is none of the kinds listed below, which cannot be signed this way.").check();
     await page.getByRole("button", { name: "Save template" }).click();
-    await expect(page).toHaveURL(/\/documents\/templates\/\d+\?saved=1$/, { timeout: 20_000 });
+    await expect(page).toHaveURL(/\/documents\/templates\/\d+\?saved=1$/, { timeout: PAGE_LOAD_MS });
     templatePath = new URL(page.url()).pathname;
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(TEMPLATE);
     await expect(page.getByText("Version 1. Documents already sent keep the version they were sent with.")).toBeVisible();
@@ -194,16 +200,15 @@ test.describe.serial("write your own document", () => {
     await expect(page.getByRole("status").filter({ hasText: "These print as ? in the PDF: Ł ź" })).toBeVisible(); // short: it is read whole (C142 m)
     // C142 (m): the chip's hidden words typed by hand are copied as typed
     await page.keyboard.type(" Rate (filled in from the record).");
-    const copied = await page.evaluate(() => {
-      const box = document.activeElement!;
-      const selection = document.getSelection()!;
-      selection.selectAllChildren(box);
-      const data = new DataTransfer();
-      box.dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }));
-      selection.collapseToEnd();
-      return data.getData("text/plain");
+    // C504: a real copy with the keys, read after the writer's copy handler has run (Firefox takes no data from a synthetic ClipboardEvent)
+    await page.evaluate(() => {
+      const copied = window as unknown as { copied?: string };
+      window.addEventListener("copy", (event) => void (copied.copied = event.clipboardData?.getData("text/plain")), { once: true });
     });
-    expect(copied).toContain("Rate (filled in from the record).");
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("ControlOrMeta+c");
+    await page.keyboard.press("ControlOrMeta+End");
+    expect(await page.evaluate(() => (window as unknown as { copied?: string }).copied)).toContain("Rate (filled in from the record).");
     await page.getByLabel("Upload a PDF or photos").check();
     await expect(text).toBeHidden();
     await expect(page.getByLabel("Or photos or scans of the pages")).toBeVisible();
@@ -223,6 +228,7 @@ test.describe.serial("write your own document", () => {
     const context = await browser.newContext();
     const sign = await context.newPage();
     await sign.goto(`/s/${tokenTo(SIGNER)}`);
+    await hydrated(sign); // C504: a click while the page is still loading can miss the box (seen in WebKit, and in Chromium too)
     await expect(sign.getByText("Filled in from the record: Contact first name, page 1: Casey")).toBeVisible();
     await sign.getByLabel(/I agree to use electronic records/).check();
     await sign.getByLabel("Type your name").fill("Casey Write");
@@ -242,7 +248,7 @@ test.describe.serial("write your own document", () => {
       { name: "IMG_0001.jpg", mimeType: "image/jpeg", buffer: turned(PAGE_JPEG) },
       { name: "IMG_0002.jpg", mimeType: "image/jpeg", buffer: PAGE_JPEG },
     ]);
-    await expect(page.getByText("Made a 2-page PDF from your photos. Place the fields on its pages below.")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText("Made a 2-page PDF from your photos. Place the fields on its pages below.")).toBeVisible({ timeout: PAGE_LOAD_MS });
     await expect(page.getByText("Page 2 of 2")).toBeVisible();
     // the camera's turn is applied: page 1 is portrait, page 2 (a wide photo) landscape
     const pages = page.getByRole("list", { name: "Pages of the document" }).locator("li > div");
@@ -256,14 +262,14 @@ test.describe.serial("write your own document", () => {
     await page.getByRole("button", { name: "Add field" }).click();
     await page.getByLabel("This document is none of the kinds listed below, which cannot be signed this way.").check();
     await page.getByRole("button", { name: "Save template" }).click();
-    await expect(page).toHaveURL(/\/documents\/templates\/\d+\?saved=1$/, { timeout: 20_000 });
+    await expect(page).toHaveURL(/\/documents\/templates\/\d+\?saved=1$/, { timeout: PAGE_LOAD_MS });
     await expect(page.getByText("Fields placed: 1 of at most 100")).toBeVisible();
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`/clients/${clientId}/documents/templates/new`);
     await hydrated(page);
     await page.getByLabel("Or photos or scans of the pages").setInputFiles([{ name: "IMG_0003.jpg", mimeType: "image/jpeg", buffer: turned(PAGE_JPEG) }]);
-    await expect(page.getByText("Page 1 of 1")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText("Page 1 of 1")).toBeVisible({ timeout: PAGE_LOAD_MS });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await shot(page, "photo-upload-390");
   });

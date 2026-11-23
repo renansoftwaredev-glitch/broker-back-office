@@ -37,8 +37,10 @@ export async function GET(request: NextRequest) {
   const query = request.nextUrl.searchParams;
   const { clientHint, state } = parseStateParam(query.get("state"));
   const supabase = await createServerSupabase();
-  const { data: auth } = await supabase.auth.getUser();
-  if (!auth.user) {
+  // SEC-1: a full MFA session (aal2), from the session's verified claims, as every action asks; anything else signs in again
+  const { data: claims } = await supabase.auth.getClaims();
+  const userId = claims?.claims.aal === "aal2" ? claims.claims.sub : null;
+  if (!userId) {
     const response = NextResponse.redirect(new URL("/login", request.url), 303);
     response.headers.set("Cache-Control", "no-store");
     return response;
@@ -72,7 +74,7 @@ export async function GET(request: NextRequest) {
   }
 
   // 5. the row, for this client only (shared with the invite's callback, Task 69)
-  const outcome = await storeStripeConnection(scopedDb(createAdminSupabase(), clientId), clientId, account, auth.user.id, "stripe callback");
+  const outcome = await storeStripeConnection(scopedDb(createAdminSupabase(), clientId), clientId, account, userId, "stripe callback");
   if (outcome === "not_allowed") return back(request, clientId, "error=stripe_not_allowed");
   if (outcome === "in_use") return back(request, clientId, "error=stripe_in_use");
   if (outcome !== "saved") return back(request, clientId, "error=stripe_failed");

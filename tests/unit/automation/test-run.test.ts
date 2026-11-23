@@ -445,7 +445,7 @@ test("a send outside the workflow's sending hours waits for them; a task before 
   ]);
   expect(steps[1]!.text).toBe("Would wait for this workflow's sending hours (Mon–Fri 9:00 AM–5:00 PM, contact's time zone).");
   expect(steps[1]!.detail).toEqual({ until: "2026-10-12T14:00:00.000Z" }); // Monday 9:00 AM in Chicago
-  expect(gate).toHaveBeenCalledWith("email", "transactional", false, null, new Date("2026-10-12T14:00:00.000Z"));
+  expect(gate).toHaveBeenCalledWith("email", "transactional", false, null, new Date("2026-10-12T14:00:00.000Z"), "Hello"); // the body: Ruling EN970
   // the business's zone; inside the window nothing waits
   const business = await simulateRun(def([email("n_mail0001", "Hi", "Hello")], { send_window: window, timezone: "business" }), lookups({ zone: "America/Los_Angeles" }));
   expect(business[0]!.text).toBe("Would wait for this workflow's sending hours (Mon–Fri 9:00 AM–5:00 PM, business's time zone).");
@@ -467,7 +467,7 @@ test("quiet hours that end outside the sending hours wait for the next opening",
     ["step_done", null, null],
     ["completed", null, null],
   ]);
-  expect(gate).toHaveBeenLastCalledWith("email", "transactional", false, null, new Date("2026-10-13T14:00:00.000Z"));
+  expect(gate).toHaveBeenLastCalledWith("email", "transactional", false, null, new Date("2026-10-13T14:00:00.000Z"), "Hello");
 });
 
 // Task 81 review M1: the from-name shows in the inbox, so a status-only client's from-name passes the same copy rules as the subject

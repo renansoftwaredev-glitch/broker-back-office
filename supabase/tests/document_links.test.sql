@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(230);
+select plan(231);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -183,8 +183,13 @@ select lives_ok($$select pg_temp.link_create(a, ca, null, sha256('tok50'::bytea)
 
 -- refusals
 select throws_ok($$select pg_temp.link_create(a, ca, deal, sha256('x1'::bytea), now() + interval '14 days',
-  '[{"kind":"authorization","authorization_kind":"fee_terms"}]', now()) from fx$$,
+  '[{"kind":"authorization","authorization_kind":"privacy_notice"}]', now()) from fx$$,
   '22023', null, 'an authorization with no published text cannot be requested');
+-- F2-B fix round 1 (EN901, M8): a fee box's text is the database's to choose (the fee agreement's own, else another fee's): with no other fee
+-- text, its own words
+select throws_ok($$select pg_temp.link_create(a, ca, deal, sha256('x1'::bytea), now() + interval '14 days',
+  '[{"kind":"authorization","authorization_kind":"fee_terms"}]', now()) from fx$$,
+  'FN011', 'No other fee text is published. Ask an owner to publish one in Settings › Authorizations.', '... a fee box with no other fee text says so');
 select throws_ok($$select pg_temp.link_create(a, ca, null, sha256('x2'::bytea), now() + interval '14 days',
   (select jsonb_agg(jsonb_build_object('kind', 'document', 'title', 'Page ' || n, 'class', 'business_document')) from generate_series(1, 51) n), null) from fx$$,
   '22023', null, 'a link asks for at most 50 items');

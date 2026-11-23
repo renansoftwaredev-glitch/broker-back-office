@@ -10,12 +10,12 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }))
 
 import { MarkFundedForm } from "@/components/funding/mark-funded-form";
 import { VaultUpload } from "@/components/funding/vault-upload";
-import { type CommissionEvent, type CommissionLine, type FeeLine, MoneySection } from "@/components/funding/money-section";
+import { type CommissionEvent, type CommissionLine, MoneySection } from "@/components/funding/money-section";
 import { MoveStageForm } from "@/components/move-stage-form";
 import { CODE_MESSAGES, dbFailure } from "@/lib/actions/common";
-import { markFunded, recordClawback, recordCommission, recordReturned, updateFee } from "@/lib/actions/money";
+import { addLateFee, correctFeePayment, markFeePaid, markFunded, recordClawback, recordCommission, recordFeeBill, recordReturned, voidFee } from "@/lib/actions/money";
 import { claimProblems } from "@/lib/funding/claims";
-import { FEE_STATUS_WORDS, feePercent, feeTermsWords, markFundedState, markFundedWords, MONEY_WORDS, NO_FEE_TEXT, type NoFeeReason, payoutWords, varianceWords } from "@/lib/funding/money";
+import { FEE_WORDS, type FeeFigures, feePercent, markFundedState, markFundedWords, MONEY_WORDS, NO_FEE_TEXT, type NoFeeReason, payoutWords, shortWords, varianceWords } from "@/lib/funding/money";
 import { addDays, localDate } from "@/lib/time";
 import { fake, textOf } from "./fake-supabase";
 
@@ -56,7 +56,7 @@ describe("markFunded", () => {
       expect(await markFunded({ ...mark, net_disbursed: typed }), typed).toMatchObject({ ok: false, fieldErrors: { net_disbursed: expect.any(String) } });
     }
     expect(await markFunded({ ...mark, funded: "100", net_disbursed: "100.01" })).toMatchObject({
-      ok: false, fieldErrors: { net_disbursed: "The net disbursed cannot be more than the funded amount" },
+      ok: false, fieldErrors: { net_disbursed: "Cash received (net) cannot be more than the funded amount" }, // F2-1 fix round 2: one name
     });
     expect(fake.calls.filter((c) => c.key.startsWith("rpc."))).toEqual([]);
   });
@@ -79,7 +79,7 @@ describe("markFunded", () => {
 
   test("the database's 22023 sentences are shown exactly as they come back", async () => {
     for (const message of [
-      "Record the lender's acceptance first: the client chose the offer, and the submission is marked accepted.",
+      "Record the client's choice first: Mark funded opens once the client has chosen this lender's offer.",
       "This deal is already marked funded with other figures.",
       "Mark funded is for deals in a funding pipeline.",
     ]) {
@@ -121,40 +121,83 @@ describe("markFunded", () => {
 // ---------------------------------------------------------------- the four money definers
 
 describe("the fee line and the commission", () => {
-  test("FX-0: the fee line saves its status, invoice and payment; its fee is the agreed one, so no rate is sent", async () => {
+  // F2-A (spec §5.2 (e), (f)): one path for a funding fee line, each step its own money definer, amounts in cents, days typed (today or
+  // earlier on the client's calendar)
+  test("Record the bill you sent: the line Billed with its day and FastAppPros reference, nothing paid", async () => {
+    fake.ok("deal_fees.select", { client_id: 4, clients: { timezone: TZ } });
     fake.ok("rpc.fee_update", null);
-    const fee = { fee_id: 3, status: "invoiced", invoice_ref: " INV-1042 ", invoiced_on: "2026-10-09", paid_on: "", paid: "" };
-    expect(await updateFee(fee)).toEqual({ ok: true, data: { id: 3 } });
+    expect(await recordFeeBill({ fee_id: 3, invoiced_on: "2026-11-02", invoice_ref: " FA-1042 " })).toEqual({ ok: true, data: { id: 3 } });
     expect(fake.one("rpc.fee_update").payload).toEqual({
-      p_fee_id: 3, p_rate_bp: null, p_status: "invoiced", p_invoice_ref: "INV-1042", p_invoiced_on: "2026-10-09", p_paid_on: null, p_paid_cents: null,
+      p_fee_id: 3, p_rate_bp: null, p_status: "invoiced", p_invoice_ref: "FA-1042", p_invoiced_on: "2026-11-02", p_paid_on: null, p_paid_cents: null,
     });
     fake.reset();
-    fake.ok("rpc.fee_update", null);
-    await updateFee({ ...fee, status: "paid", paid_on: "2026-10-10", paid: "5,000" });
-    expect(fake.one("rpc.fee_update").payload).toMatchObject({ p_rate_bp: null, p_paid_on: "2026-10-10", p_paid_cents: 500_000 });
-    fake.reset();
-    expect(await updateFee({ ...fee, status: "refunded" })).toMatchObject({ ok: false, fieldErrors: { status: expect.any(String) } });
-    expect(await updateFee({ ...fee, paid: "0" })).toMatchObject({ ok: false, fieldErrors: { paid: expect.any(String) } });
-    expect(fake.calls).toEqual([]);
+    fake.ok("deal_fees.select", { client_id: 4, clients: { timezone: TZ } });
+    expect(await recordFeeBill({ fee_id: 3, invoiced_on: "", invoice_ref: "" })).toMatchObject({ ok: false, fieldErrors: { invoiced_on: expect.any(String) } });
+    expect(await recordFeeBill({ fee_id: 3, invoiced_on: addDays(today, 2), invoice_ref: "" })).toMatchObject({ ok: false, fieldErrors: { invoiced_on: "Use today or an earlier date" } });
+    expect(fake.all("rpc.fee_update")).toEqual([]);
   });
 
-  test("the fee rule's own sentences come back as written; another refusal is plain", async () => {
-    const fee = { fee_id: 3, status: "paid", invoice_ref: "", invoiced_on: "", paid_on: "", paid: "" };
-    fake.fail("rpc.fee_update", { code: "22023", message: "A fee cannot go from to invoice to paid." });
-    expect(await updateFee(fee)).toEqual({ ok: false, error: "A fee cannot go from to invoice to paid." });
-    fake.fail("rpc.fee_update", { code: "CR020", message: "raw" });
-    expect(await updateFee(fee)).toEqual({ ok: false, error: "Sensitive number: store it in the vault" });
-    fake.fail("rpc.fee_update", { code: "42501", message: "client not found" });
-    expect(await updateFee(fee)).toEqual({ ok: false, error: "You do not have access to this client. Sign in again with MFA and retry." });
-    fake.fail("rpc.fee_update", { code: "CR039", message: "raw" });
-    expect(await updateFee(fee)).toEqual({ ok: false, error: CODE_MESSAGES.CR039 });
+  test("Mark paid: the amount paid now and the day, added in the database; the late-fee warning comes back unsaved", async () => {
+    fake.ok("deal_fees.select", { client_id: 4, clients: { timezone: TZ } });
+    fake.ok("rpc.fee_payment_add", { saved: false, late_cents: 7500 });
+    expect(await markFeePaid({ fee_id: 3, amount: "6,000", paid_on: "2026-11-05", without_late: false })).toEqual({ ok: true, data: { saved: false, late_cents: 7500 } });
+    expect(fake.one("rpc.fee_payment_add").payload).toEqual({ p_fee_id: 3, p_cents: 600_000, p_on: "2026-11-05", p_without_late: false });
+    fake.reset();
+    fake.ok("deal_fees.select", { client_id: 4, clients: { timezone: TZ } });
+    fake.ok("rpc.fee_payment_add", { saved: true, status: "invoiced", owed_cents: 2500 });
+    expect(await markFeePaid({ fee_id: 3, amount: "6000", paid_on: "2026-11-05", without_late: true })).toEqual({ ok: true, data: { saved: true, status: "invoiced", owed_cents: 2500 } });
+    expect(fake.one("rpc.fee_payment_add").payload).toMatchObject({ p_without_late: true });
+    fake.reset();
+    fake.ok("deal_fees.select", { client_id: 4, clients: { timezone: TZ } });
+    expect(await markFeePaid({ fee_id: 3, amount: "0", paid_on: "2026-11-05", without_late: false })).toMatchObject({ ok: false, fieldErrors: { amount: expect.any(String) } });
+    expect(await markFeePaid({ fee_id: 3, amount: "10", paid_on: "", without_late: false })).toMatchObject({ ok: false, fieldErrors: { paid_on: expect.any(String) } });
+    expect(await markFeePaid({ fee_id: 3, amount: "10", paid_on: addDays(today, 2), without_late: false })).toMatchObject({ ok: false, fieldErrors: { paid_on: "Use today or an earlier date" } });
+    // EN895: no day of allowance: tomorrow has not come yet either, on any fee form
+    expect(await markFeePaid({ fee_id: 3, amount: "10", paid_on: addDays(today, 1), without_late: false })).toMatchObject({ ok: false, fieldErrors: { paid_on: "Use today or an earlier date" } });
+    expect(await recordFeeBill({ fee_id: 3, invoiced_on: addDays(today, 1), invoice_ref: "" })).toMatchObject({ ok: false, fieldErrors: { invoiced_on: "Use today or an earlier date" } });
+    expect(fake.all("rpc.fee_payment_add")).toEqual([]);
+  });
+
+  test("Add the late fee: as of the typed paid-on day, else the client's today; its refusals as written", async () => {
+    fake.ok("deal_fees.select", { client_id: 4, clients: { timezone: TZ } });
+    fake.ok("rpc.fee_late_add", 2500);
+    expect(await addLateFee({ fee_id: 3, on: "2026-11-05" })).toEqual({ ok: true, data: { late_fee_cents: 2500 } });
+    expect(fake.one("rpc.fee_late_add").payload).toEqual({ p_fee_id: 3, p_on: "2026-11-05" });
+    fake.reset();
+    fake.ok("deal_fees.select", { client_id: 4, clients: { timezone: TZ } });
+    fake.ok("rpc.fee_late_add", 7500);
+    await addLateFee({ fee_id: 3, on: "" });
+    expect(fake.one("rpc.fee_late_add").payload).toEqual({ p_fee_id: 3, p_on: null });
+    fake.fail("rpc.fee_late_add", { code: "22023", message: "No new late fee is due." });
+    expect(await addLateFee({ fee_id: 3, on: "" })).toEqual({ ok: false, error: "No new late fee is due." });
+  });
+
+  test("Correct the payment and Void this fee: the total and day with a reason; refusals in words", async () => {
+    fake.ok("deal_fees.select", { client_id: 4, clients: { timezone: TZ } });
+    fake.ok("rpc.fee_payment_correct", null);
+    fake.ok("rpc.fee_void", null);
+    expect(await correctFeePayment({ fee_id: 3, total: "4,000", paid_on: "2026-11-04", reason: " Only $4,000 arrived " })).toEqual({ ok: true, data: { id: 3 } });
+    expect(fake.one("rpc.fee_payment_correct").payload).toEqual({ p_fee_id: 3, p_cents: 400_000, p_on: "2026-11-04", p_reason: "Only $4,000 arrived" });
+    expect(await correctFeePayment({ fee_id: 3, total: "0", paid_on: "2026-11-04", reason: "Nothing arrived" })).toEqual({ ok: true, data: { id: 3 } }); // a total of $0 is a total
+    expect(await voidFee({ fee_id: 3, reason: " Funded elsewhere " })).toEqual({ ok: true, data: { id: 3 } });
+    expect(fake.one("rpc.fee_void").payload).toEqual({ p_fee_id: 3, p_reason: "Funded elsewhere" });
+    fake.reset();
+    fake.ok("deal_fees.select", { client_id: 4, clients: { timezone: TZ } });
+    expect(await correctFeePayment({ fee_id: 3, total: "4000", paid_on: "2026-11-04", reason: " " })).toMatchObject({ ok: false, fieldErrors: { reason: "Say why the payment is corrected" } });
+    expect(await voidFee({ fee_id: 3, reason: "" })).toMatchObject({ ok: false, fieldErrors: { reason: "Say why the fee is void" } });
+    expect(fake.all("rpc.fee_payment_correct")).toEqual([]);
+    fake.fail("rpc.fee_void", { code: "CR007", message: "Ask an owner or admin to void a fee." });
+    expect(await voidFee({ fee_id: 3, reason: "Funded elsewhere" })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+    fake.fail("rpc.fee_payment_correct", { code: "42501", message: "client not found" });
+    expect(await correctFeePayment({ fee_id: 3, total: "4000", paid_on: "2026-11-04", reason: "x" })).toEqual({ ok: false, error: "You do not have access to this client. Sign in again with MFA and retry." });
   });
 
   test("a payout, a clawback and a return go to their definers in cents", async () => {
     fake.ok("rpc.commission_record", null);
     fake.ok("rpc.commission_clawback", null);
     fake.ok("rpc.commission_returned", null);
-    expect(await recordCommission({ commission_id: 8, received: "1,450.00", received_on: "2026-10-10" })).toEqual({ ok: true, data: { id: 8 } });
+    // F2-3: the cents saved come back, so the form can say how short a payout is
+    expect(await recordCommission({ commission_id: 8, received: "1,450.00", received_on: "2026-10-10" })).toEqual({ ok: true, data: { id: 8, received_cents: 145_000 } });
     expect(fake.one("rpc.commission_record").payload).toEqual({ p_commission_id: 8, p_received_cents: 145_000, p_received_on: "2026-10-10" });
     expect(await recordClawback({ commission_id: 8, amount: "100", on: "2026-10-11", reason: " The client defaulted " })).toEqual({ ok: true, data: { id: 8 } });
     expect(fake.one("rpc.commission_clawback").payload).toEqual({ p_commission_id: 8, p_cents: 10_000, p_on: "2026-10-11", p_reason: "The client defaulted" });
@@ -194,6 +237,16 @@ describe("words", () => {
     expect(varianceWords(null, 150_000)).toBe("not stated");
   });
 
+  // F2-3 (spec §13): a short payout keeps the late task open, and the save says by how much; the field is the running total
+  test("a short payout says by how much; a full one, or one with nothing expected, says nothing more", () => {
+    expect(shortWords(240_000, 180_000)).toBe("Short by $600: $1,800 of $2,400 received.");
+    expect(shortWords(150_000, 145_050)).toBe("Short by $49.50: $1,450.50 of $1,500 received.");
+    expect(shortWords(240_000, 240_000)).toBeNull();
+    expect(shortWords(240_000, 250_000)).toBeNull();
+    expect(shortWords(null, 180_000)).toBeNull();
+    expect(MONEY_WORDS.amountReceived).toBe("Total received so far");
+  });
+
   test("Mark funded's result in words, never a code", () => {
     expect(markFundedWords({ fee: "created", commission: "created" })).toBe(`${MONEY_WORDS.marked} ${MONEY_WORDS.feeMade} ${MONEY_WORDS.commissionMade}`);
     expect(markFundedWords({ fee: "sba", commission: "not_stated" })).toBe(`${MONEY_WORDS.marked} ${NO_FEE_TEXT.sba} ${MONEY_WORDS.commissionNotStated}`);
@@ -201,6 +254,9 @@ describe("words", () => {
     expect(markFundedWords({ fee: "lender_bars_fee", commission: "exists" })).toBe(MONEY_WORDS.already);
     // PL16: without the lender hub no commission is kept, so nothing is said of one
     expect(markFundedWords({ fee: "created", commission: "off" })).toBe(`${MONEY_WORDS.marked} ${MONEY_WORDS.feeMade}`);
+    // F2-A fix round 1 (EN894, minor 1): the next step after a fee line is made, and a deal whose fee line is void gets no new one
+    expect(MONEY_WORDS.feeMade).toBe("A fee line was made. Bill it in FastAppPros, then Record the bill you sent.");
+    expect(markFundedWords({ fee: "fee_void", commission: "off" })).toBe(`${MONEY_WORDS.marked} No new fee line: this deal's fee line is void.`);
     expect(markFundedWords({ fee: "card_product", commission: "off" })).toBe(`${MONEY_WORDS.marked} ${NO_FEE_TEXT.card_product}`);
     expect(markFundedWords({ fee: "exists", commission: "off" })).toBe(MONEY_WORDS.already);
     expect(markFundedWords({ fee: "no_fee_agreed", commission: "off" })).toBe(`${MONEY_WORDS.marked} ${NO_FEE_TEXT.no_fee_agreed}`);
@@ -216,10 +272,14 @@ describe("words", () => {
 
 // ---------------------------------------------------------------- the forms and the section
 
-const fee: FeeLine = {
-  id: 3, base_cents: 5_000_000, rate_bp: 1000, basis: "net_disbursed", fixed_cents: null, amount_cents: 500_000, status: "to_invoice", invoice_ref: null, invoiced_on: null, paid_on: null,
-  paid_cents: null,
+// F2-A: a $6,000 fee (10% of $60,000 funded) under the fee agreement's terms, due Nov 25, 2026, not billed yet
+const fee: FeeFigures = {
+  id: 3, status: "to_invoice", rate_bp: 1000, basis: "funded_amount", base_cents: 6_000_000, fixed_cents: null, amount_cents: 600_000, late_fee_cents: 0, paid_cents: null,
+  due_on: "2026-11-25", invoiced_on: null, paid_on: null, invoice_ref: null, late_stops_on: null, late: { days: 0, so_far_cents: 0 },
+  terms: { due_business_days: 2, late_cents_per_business_day: 2500, late_max_business_days: 100, agreement_version: 1 },
 };
+const billed: FeeFigures = { ...fee, status: "invoiced", invoiced_on: "2026-11-23", invoice_ref: "FA-1042" };
+const fieldRe = (field: string) => new RegExp(`<label for="[^"]+"[^>]*>${field.replace(/[()]/g, "\\$&")}</label>`);
 const commission: CommissionLine = {
   id: 8, lender: "Example Capital (Demo)", expected_cents: 150_000, due_on: "2026-11-09", late_on: "2026-11-17", received_cents: 145_000, received_on: "2026-11-10",
   clawback_ends_on: null, clawed_back_cents: 30_000, clawed_back_on: "2026-11-20", clawback_reason: "The rest, in one go", returned_cents: null, returned_on: null, fee_reason: null,
@@ -228,33 +288,57 @@ const events: CommissionEvent[] = [
   { id: 1, kind: "clawback", cents: 10_000, on_date: "2026-11-12", reason: "The client defaulted" },
   { id: 2, kind: "clawback", cents: 20_000, on_date: "2026-11-20", reason: "The rest, in one go" },
 ];
-const html = (props: Partial<{ fee: FeeLine | null; commission: CommissionLine; events: CommissionEvent[] }> = {}) =>
-  renderToStaticMarkup(createElement(MoneySection, { fee, commission, events, today: "2026-11-11", ...props }));
+const html = (props: Partial<{ fee: FeeFigures | null; commission: CommissionLine; events: CommissionEvent[]; admin: boolean }> = {}) =>
+  renderToStaticMarkup(createElement(MoneySection, { fee, commission, events, today: "2026-11-11", business: "Brightline", admin: false, ...props }));
 const section = (props: Parameters<typeof html>[0] = {}) => textOf(html(props));
 
 describe("MoneySection", () => {
-  test("the fee line: the agreed fee in words, its base, amount, status in words, invoice reference and paid, with the invoice line", () => {
+  test("F2-A: Our fee, its one-line meaning, the state's chip and words, and the one path (no Invoice this fee, no generic form)", () => {
     const text = section();
-    for (const words of ["Agreed fee 10% of the net disbursed", "Base (net disbursed) $50,000", "Fee $5,000", "Status To invoice", "Invoice reference not stated", "Paid not stated", MONEY_WORDS.invoiceTool]) {
+    for (const words of [FEE_WORDS.heading, "$6,000", "10% of the $60,000 funded, as the fee agreement says. Due 2 business days after the money arrived.", "Not billed yet", "Due Nov 25, 2026", FEE_WORDS.recordBill]) {
       expect(text).toContain(words);
     }
-    const funded = section({ fee: { ...fee, rate_bp: 250, basis: "funded_amount", amount_cents: 125_000 } });
-    for (const words of ["Agreed fee 2.5% of the amount funded", "Base (amount funded) $50,000", "Fee $1,250"]) expect(funded).toContain(words);
-    const fixed = section({ fee: { ...fee, rate_bp: null, fixed_cents: 150_000, amount_cents: 150_000 } });
-    expect(fixed).toContain("Agreed fee $1,500, an amount");
-    expect(fixed).not.toContain("Base");
+    for (const words of ["Invoice this fee", "Change the fee line", "Go to Invoices", FEE_WORDS.markPaid]) expect(text).not.toContain(words);
+    const late = section({ fee: { ...billed, late: { days: 3, so_far_cents: 7500 } } });
+    for (const words of [
+      "Late · 3 business days", "Late fee so far: $75 · $25 for each business day late, up to 100 days ($2,500). Not added yet.", "Owed $6,000", "Add the $75 late fee",
+      FEE_WORDS.markPaid, "FastAppPros reference: FA-1042", FEE_WORDS.addLateQuestion(7500, "Brightline"),
+    ]) {
+      expect(late).toContain(words);
+    }
+    expect(late).not.toContain(FEE_WORDS.recordBill);
   });
 
-  test("EN664: the invoice line links to Invoices on the page, a 24 px target; no fee line, no link", () => {
-    expect(html().match(/<a [^>]*>Go to Invoices<\/a>/g)).toEqual([expect.stringMatching(/href="#invoices".*min-h-6/)]);
-    expect(html({ fee: null })).not.toContain("Go to Invoices");
+  test("F2-A: Correct the payment and Void this fee for owners and admins; everyone else is told whom to ask", () => {
+    const paid = { ...billed, status: "paid", paid_cents: 600_000, paid_on: "2026-12-01", late: null };
+    expect(section({ fee: paid, admin: true })).toContain(FEE_WORDS.correct);
+    expect(section({ fee: paid, admin: true })).not.toContain(FEE_WORDS.voidFee); // fix round 1 (EN894, minor 8): a paid fee is corrected, not voided
+    expect(section({ fee: paid })).toContain(FEE_WORDS.askAdmin);
+    expect(section({ fee: paid })).not.toContain(FEE_WORDS.correct);
+    expect(section({ fee: paid })).not.toContain(FEE_WORDS.voidFee);
+    const part = { ...billed, paid_cents: 300_000, paid_on: "2026-12-01" };
+    expect(section({ fee: part, admin: true })).toContain(FEE_WORDS.correct);
+    expect(section({ fee: part })).toContain(FEE_WORDS.askAdmin);
+    // nothing paid yet: nothing to correct; a void line offers nothing
+    expect(section({ fee: billed, admin: true })).not.toContain(FEE_WORDS.correct);
+    expect(section({ fee: billed, admin: true })).toContain(FEE_WORDS.voidFee);
+    const voided = section({ fee: { ...fee, status: "void", late: null }, admin: true });
+    for (const words of [FEE_WORDS.voidFee, FEE_WORDS.correct, FEE_WORDS.recordBill, FEE_WORDS.markPaid]) expect(voided).not.toContain(words);
+    expect(voided).toContain("Void: this fee is not owed.");
+    // fix round 1 (EN894, minor 5): the reason fields say who reads them
+    const reasons = html({ fee: { ...billed, paid_cents: 100_000, paid_on: "2026-11-05" }, admin: true });
+    expect(reasons.match(/Everyone on your team can read this\. Leave amounts out\./g)).toHaveLength(2); // Correct the payment and Void this fee
   });
 
-  test("FX-0: the agreed fee reads in words, an amount or a percent of its base", () => {
-    expect(feeTermsWords({ rate_bp: 1000, basis: "net_disbursed", fixed_cents: null })).toBe("10% of the net disbursed");
-    expect(feeTermsWords({ rate_bp: 999, basis: "funded_amount", fixed_cents: null })).toBe("9.99% of the amount funded");
-    expect(feeTermsWords({ rate_bp: null, basis: "net_disbursed", fixed_cents: 99_950 })).toBe("$999.50, an amount");
-    expect(feeTermsWords({ rate_bp: null, basis: "net_disbursed", fixed_cents: 0 })).toBe("$0, an amount");
+  test("F2-A: the forms' fields, each with its label, and Mark paid prefilled with what is owed", () => {
+    const markup = html({ fee: { ...billed, late_fee_cents: 2500, paid_cents: 100_000, paid_on: "2026-11-27" }, admin: true });
+    for (const field of [FEE_WORDS.amountNow, FEE_WORDS.paidOn, FEE_WORDS.totalPaid, FEE_WORDS.why]) expect(markup).toMatch(fieldRe(field));
+    expect(markup).toMatch(/<input[^>]*value="5025.00"[^>]*>/); // $6,000 + $25 late, less $1,000 paid
+    expect(textOf(markup)).toContain(FEE_WORDS.paidHint);
+    const bill = html();
+    for (const field of [FEE_WORDS.billedOn, FEE_WORDS.reference]) expect(bill).toMatch(fieldRe(field));
+    expect(textOf(bill)).toContain(FEE_WORDS.billHint);
+    expect(bill).toMatch(/<input[^>]*type="date"[^>]*value="2026-11-11"/); // Billed on: today by default
   });
 
   test("the commission: expected, due, payout in words, received, variance, clawback window, clawback and return", () => {
@@ -275,24 +359,18 @@ describe("MoneySection", () => {
     for (const reason of ["never_submitted", "sba", "card_product", "lender_bars_fee", "no_fee_agreed"] as NoFeeReason[]) {
       const text = section({ fee: null, commission: { ...commission, fee_reason: reason } });
       expect(text).toContain(NO_FEE_TEXT[reason]);
-      expect(text).not.toContain("Agreed fee");
+      expect(text).not.toContain(FEE_WORDS.recordBill);
     }
   });
 
   test("every label is a word, no code, and all copy passes the claims check", () => {
-    const markup = html();
-    expect(markup).not.toContain("Fee rate"); // FX-0: the fee is the agreed one; nothing here changes it
-    for (const field of ["Status", "Invoice reference", "Invoiced on", "Paid on", "Amount paid", "Amount received", "Received on"]) {
-      expect(markup).toMatch(new RegExp(`<label for="[^"]+"[^>]*>${field.replace(/[()]/g, "\\$&")}</label>`));
+    for (const markup of [html({ admin: true }), html({ fee: { ...billed, late: { days: 3, so_far_cents: 7500 }, paid_cents: 100 }, admin: true })]) {
+      for (const field of ["Total received so far", "Received on"]) expect(markup).toMatch(fieldRe(field));
+      const text = textOf(markup);
+      for (const code of ["to_invoice", "_cents", "not_stated", "fee_reason", "CR0", "invoiced"]) expect(text).not.toContain(code);
+      expect(claimProblems(text)).toEqual([]);
     }
-    const text = textOf(markup);
-    for (const code of ["to_invoice", "_cents", "not_stated", "fee_reason", "CR0"]) expect(text).not.toContain(code);
-    expect(claimProblems(text)).toEqual([]);
     expect(Object.values(MONEY_WORDS).flatMap((w) => claimProblems(w))).toEqual([]);
-    expect(Object.values(FEE_STATUS_WORDS).flatMap((w) => claimProblems(w))).toEqual([]);
-    expect(claimProblems(MONEY_WORDS.invoiceTool, {})).toEqual([]);
-    expect(MONEY_WORDS.invoiceTool).toBe("Invoice this fee makes a draft invoice for the deal's contact. Send it from Invoices on this page; its payment marks the fee paid.");
-    expect(claimProblems(MONEY_WORDS.feeInvoiced, {})).toEqual([]);
   });
 });
 
@@ -313,10 +391,14 @@ describe("MoneySection's forms (fix round 1: FR53, M7)", () => {
     expect(section({ commission: { ...commission, returned_cents: 30_000, returned_on: "2026-12-01" } })).not.toContain(MONEY_WORDS.recordReturned);
   });
 
-  test("a void fee line offers no change", () => {
-    expect(section()).toContain(MONEY_WORDS.editFee);
-    expect(section({ fee: { ...fee, status: "paid" } })).toContain(MONEY_WORDS.editFee);
-    expect(section({ fee: { ...fee, status: "void" } })).not.toContain(MONEY_WORDS.editFee);
+  // F2-3 fix round 1 (EN877): the payout field is the running total, and its hint, tied to the field, says so
+  test("the payout field says it takes the whole amount paid so far", () => {
+    const markup = html();
+    const id = /<label for="([^"]+)"[^>]*>Total received so far<\/label>/.exec(markup)?.[1];
+    expect(id).toBeDefined();
+    const hint = "The whole amount the lender has paid on this commission, not only this payment.";
+    expect(markup).toMatch(new RegExp(`<input[^>]*aria-describedby="${id}-hint"[^>]*>`));
+    expect(markup).toContain(`<p id="${id}-hint" class="text-sm text-muted-foreground">${hint}</p>`);
   });
 });
 
@@ -351,6 +433,17 @@ describe("markFundedState (fix round 1, M2, M3)", () => {
 
   test("submissions with none accepted wait for the client's choice", () => {
     expect(markFundedState({ ...at, submissions: [{ lender_id: 5, status: "offer" }] })).toMatchObject({ state: "waiting" });
+  });
+
+  // F2-H (Must fix 3): the client's choice is the one record; nobody has to mark the submission accepted too
+  test("the client's choice opens Mark funded, with the chosen lender preselected and its amounts", () => {
+    const chosen = { amount_cents: 5_000_000, net_disbursed_cents: 4_850_000, client_choice: "accepted" };
+    const state = markFundedState({ ...at, submissions: [{ lender_id: 6, status: "offer", offers: [chosen] }, { lender_id: 5, status: "offer", offers: [{ ...chosen, client_choice: null }] }] });
+    expect(state).toEqual({ state: "form", lenders: [{ id: 6, name: "Sample Funding (Demo)" }], preselected: 6, prefill: { funded: "50000.00", net: "48500.00" } });
+    // fix round 1 (EN933, 3): a choice the lender declined since (or a submission withdrawn) does not open it
+    for (const status of ["declined", "withdrawn"]) expect(markFundedState({ ...at, submissions: [{ lender_id: 6, status, offers: [chosen] }] }).state, status).toBe("waiting");
+    // undone, the choice is gone and Mark funded waits again: nothing else to undo
+    expect(markFundedState({ ...at, submissions: [{ lender_id: 6, status: "offer", offers: [{ ...chosen, client_choice: null }] }] }).state).toBe("waiting");
   });
 
   test("a deal never submitted picks from every lender that is not offboarded", () => {
@@ -416,7 +509,9 @@ describe("MarkFundedForm", () => {
     const html = form({ lenders: [lenders[0]!], preselected: 5 });
     expect(html).toContain('<option value="5" selected="">Example Capital (Demo)</option>');
     expect(html).not.toContain(MONEY_WORDS.chooseLender);
-    for (const label of [MONEY_WORDS.lender, MONEY_WORDS.fundedOn, MONEY_WORDS.funded, MONEY_WORDS.net]) expect(html).toMatch(new RegExp(`<label for="[^"]+"[^>]*>${label}</label>`));
+    for (const label of [MONEY_WORDS.lender, MONEY_WORDS.fundedOn, MONEY_WORDS.funded, MONEY_WORDS.net]) {
+      expect(html).toMatch(new RegExp(`<label for="[^"]+"[^>]*>${label.replace(/[()]/g, "\\$&")}</label>`));
+    }
     expect(html).toContain('value="2026-10-10"');
     expect(html).toContain('method="post"');
     expect(html).toContain('role="status"');
@@ -441,7 +536,7 @@ describe("MarkFundedForm", () => {
   // Task 98-3e: the form is the deal header's Mark funded panel; while it waits, the deal's Details say why (the page renders the sentence)
   test("submissions with none accepted: the form is not offered, and the sentence the page shows says why", () => {
     const text = textOf(form({ state: "waiting" }));
-    expect(MONEY_WORDS.waitAccepted).toBe("Mark funded opens once the client has chosen an offer and the submission is marked accepted.");
+    expect(MONEY_WORDS.waitAccepted).toBe("Mark funded opens once the client has chosen an offer.");
     expect(claimProblems(MONEY_WORDS.waitAccepted)).toEqual([]);
     expect(text).not.toContain(MONEY_WORDS.fundedOn);
     expect(claimProblems(textOf(form({})))).toEqual([]);
@@ -490,8 +585,15 @@ describe("the client fee (FX-0: C397, C398)", () => {
     const html = renderToStaticMarkup(
       createElement(MarkFundedForm, { clientId: 4, contactId: 3, opportunityId: 21, state: "form", lenders, preselected: 5, today: "2026-10-10", confirmation: "funding-confirmation-1.pdf", prefill: null }),
     );
-    expect(textOf(html)).not.toMatch(/fee|%/i);
-    expect(MONEY_WORDS.netHint).toBe("What the lender paid out to the client.");
+    expect(textOf(html).replace(MONEY_WORDS.netHint, "")).not.toMatch(/fee|%/i); // the net's hint names the lender's fees, not ours
+  });
+
+  // F2-1 fix round 1 (EN873, concern 5): one name for the net everywhere, as the offer form says it (EN868); fix round 2 (EN876): neutral
+  // words, as personal funding uses the same forms
+  test("Mark funded names the net as the offer form does, with the same hint", () => {
+    expect(MONEY_WORDS.net).toBe("Cash received (net)");
+    expect(MONEY_WORDS.netHint).toBe("What lands in the bank account, after the lender's fees and any payoff.");
+    expect(claimProblems(`${MONEY_WORDS.net} ${MONEY_WORDS.netHint}`)).toEqual([]);
   });
 
   test("CR035 says a funding or credit repair client's pack is fixed, in plain words", () => {

@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { buildProposal, type ProposalContent } from "../../src/lib/proposals/build";
 import { CATALOG } from "../../src/lib/proposals/catalog";
-import { MONEY_WORDS } from "../../src/lib/funding/money";
+import { FEE_WORDS, feeMeaning, MONEY_WORDS } from "../../src/lib/funding/money";
 import { OFFER_HELP } from "../../src/lib/proposals/offer";
 import { addDays, localDate } from "../../src/lib/time";
 import { draft, live, offer, roiPack } from "../fixtures/proposal";
@@ -733,7 +733,7 @@ test.describe.serial("plans and entitlements", () => {
       noHub: phase(page, "Lenders").getByText("The lender hub is not on this client’s plan", { exact: false }),
       markFunded: page.getByRole("link", { name: "Mark funded", exact: true }).first(),
       money: page.getByRole("region", { name: "Money", exact: true }),
-      fee: page.getByRole("heading", { name: "Client fee", exact: true }),
+      fee: page.getByRole("heading", { name: FEE_WORDS.heading, exact: true }), // F2-A: "Our fee"
       commission: page.getByRole("heading", { name: "Lender commission", exact: true }),
       // Task 98-3a: upkeep is a line of Needs you (Example Capital has no contact on record), which stays on the pack
       upkeep: page.getByRole("region", { name: /^Needs you/ }).getByText("Upkeep", { exact: true }).first(),
@@ -790,7 +790,9 @@ test.describe.serial("plans and entitlements", () => {
     await openMore(page);
     await expect(page.getByRole("region", { name: "Details" })).toContainText("Funded");
     const money = page.getByRole("region", { name: MONEY_WORDS.section });
-    for (const words of ["Agreed fee10% of the net disbursed", "Base (net disbursed)$40,000", "Fee$4,000", "StatusTo invoice"]) await expect(money).toContainText(words);
+    // F2-A: the fee row is the heading, the amount, its state and its one-line meaning (feeMeaning), as the deal page draws them
+    const meaning = feeMeaning({ rate_bp: 1000, basis: "net_disbursed", base_cents: 4_000_000, fixed_cents: null, terms: null, due_on: null });
+    await expect(money).toContainText(`${FEE_WORDS.heading}$4,000${FEE_WORDS.notBilled}${meaning}`);
     await expect(page.getByRole("heading", { name: "Lender commission", exact: true })).toHaveCount(0);
     await page.goto(`/clients/${lenderClient}/funding`);
     await expect(tile(page, "Fees outstanding")).toHaveAccessibleName(/^Fees outstanding \$8,850\./); // this fee line and the earlier deal's $4,850

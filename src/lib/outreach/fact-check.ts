@@ -11,7 +11,7 @@
 // check is never passed, outreach_checks.passed). Logs keep codes and token counts, never a prompt, a draft or a reason.
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
-import { AI_TIMEOUT_MS, AiError, type AiUsage, aiConfigured, runAiStructured } from "@/lib/ai/step";
+import { AI_TIMEOUT_MS, AiError, type AiRun, type AiUsage, aiConfigured, runAiStructured } from "@/lib/ai/step";
 import { factInputs } from "./fact-input";
 import type { FactSheet } from "./fact-sheet";
 import type { RenderedDraft } from "./structure";
@@ -59,9 +59,10 @@ const sentenceAnswer = z.strictObject({ verdicts: z.array(z.strictObject({ item:
 const emailAnswer = z.strictObject({ verdict, reason });
 
 type Passed<T> = { output: T; usage: AiUsage } | { code: string; usage: AiUsage | null };
-async function ask<T>(system: string, input: unknown, schema: z.ZodType<T>, client: Anthropic | undefined, timeoutMs: number): Promise<Passed<T>> {
+async function ask<T>(system: string, input: unknown, schema: z.ZodType<T>, client: Anthropic | undefined, timeoutMs: number, run: AiRun): Promise<Passed<T>> {
   try {
-    const out = await runAiStructured({ kind: "fact_check", system, input: JSON.stringify(input), schema, client, timeoutMs });
+    // funding: false: a prospecting email of Trifecta's own ai-agency account (OB001)
+    const out = await runAiStructured({ kind: "fact_check", system, input: JSON.stringify(input), schema, funding: false, client, timeoutMs, run });
     return { output: out.output, usage: out };
   } catch (failure) {
     // any failure is a check that did not run (fail closed); a billed one keeps its cost
@@ -79,7 +80,8 @@ const logged = (p: Passed<unknown> | null) => (p === null ? "none" : "code" in p
 export async function factCheck(
   sheet: FactSheet,
   r: RenderedDraft,
-  opts: { client?: Anthropic; spend?: (usage: AiUsage) => Promise<void>; deadline?: number; log?: Pick<Console, "info"> } = {},
+  // AIO-1: `run`, the account's ledger and AI switch (AI off: each pass is refused, so the check is unavailable: fail closed)
+  opts: { run: AiRun; client?: Anthropic; spend?: (usage: AiUsage) => Promise<void>; deadline?: number; log?: Pick<Console, "info"> },
 ): Promise<FactOutcome> {
   const log = opts.log ?? console;
   const timeoutMs = Math.min(AI_TIMEOUT_MS, (opts.deadline ?? Number.POSITIVE_INFINITY) - Date.now());
@@ -92,8 +94,8 @@ export async function factCheck(
   const { lines, sentenceInput, emailInput } = factInputs(sheet, r);
   const items = sentenceInput.items;
   const [sentences, email] = await Promise.all([
-    sentenceInput.items.length ? ask(SENTENCE_SYSTEM, sentenceInput, sentenceAnswer, opts.client, timeoutMs) : Promise.resolve(null),
-    ask(EMAIL_SYSTEM, emailInput, emailAnswer, opts.client, timeoutMs),
+    sentenceInput.items.length ? ask(SENTENCE_SYSTEM, sentenceInput, sentenceAnswer, opts.client, timeoutMs, opts.run) : Promise.resolve(null),
+    ask(EMAIL_SYSTEM, emailInput, emailAnswer, opts.client, timeoutMs, opts.run),
   ]);
   for (const p of [sentences, email]) if (p?.usage) await opts.spend?.(p.usage);
 

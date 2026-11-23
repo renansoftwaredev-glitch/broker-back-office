@@ -4,7 +4,9 @@
 // Pure; every string passes claimProblems (tests). Dates are calendar days ("YYYY-MM-DD", the client's own), money is integer cents.
 import { dayWords } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
+import { type FeeFigures, owedCents } from "./money";
 import type { ClientStatus, Phase } from "./phases";
+import { checkDue, fundedWith, type WatchRow, WATCH_WORDS, watchCheck, watchLine } from "./watch";
 
 export type HeadlineOffer = {
   lender: string;
@@ -34,7 +36,8 @@ export type HeadlineFacts = {
   hasEmail: boolean;
   signedOn: string | null; // the application authorization in force
   grants: { label: string; on: string }[]; // the authorizations in force, newest first
-  documents: { received: number; items: { title: string; accepted: boolean }[] }; // asked on the links still on, offers left out
+  // asked on the links still on, offers left out; `by` (F2-J fix round 1, EN944): the other owners who give the item now (their own photo IDs)
+  documents: { received: number; items: { title: string; accepted: boolean; by?: string }[] };
   numbers: { typed: number; total: number } | null; // the statement numbers typed in; null on personal funding (its checklist)
   hub: boolean; // the lender hub is on the client's plan
   fits: string[]; // the joined lenders this file fits with no decline and no open submission here, best first
@@ -46,16 +49,30 @@ export type HeadlineFacts = {
   chosen: string | null; // the lender of the accepted offer or submission
   mark: "form" | "waiting" | "hidden"; // markFundedState
   fundedOn: string | null;
-  feeToInvoice: boolean | null; // null: the person has no money access
+  fee: FeeFigures | null; // F2-A: the deal's fee line; null: none, or the person has no money access (G8)
   textsSince: string | null; // the day the contact's text consent in force was given; null: no texts
   statements: ReaderFacts | null; // null: the person cannot read them, or no statement is on the deal
   conditions: number; // the conditions to fund still open on the client's pick (§14.2)
+  // F2-E (§8.4), C570: a lost file's extras: closed by the client (Close my file), its 120-day watch (the open one, else the newest), and the
+  // growth card's next step ("email": steps to email the contact; "see": the card only; null: no card). Absent: none of them.
+  // F2-J (ruling EN941, 7): `today`, the client's day, so an open watch names its next check and its day
+  lost?: { byClient: boolean; watch: WatchRow | null; growth: "email" | "see" | null; today?: string };
+  // F2-F (§10.3): a funded file's renewal step (renewals.ts renewalStep), said once no fee step waits; a renewal deal's funding it renews
+  renewal?: { next: string; action: HeadlineAction | null } | null; // fix round 1 (M8): no action outside HQ's 30 days
+  renewalOf?: { fundedOn: string | null; lender: string | null } | null;
+  // F2-H fix round 1 (EN933, 2): the client's day a person approved the application's email (application_ready), not signed yet
+  emailedOn?: string | null;
+  // F2-J (ruling EN941, 7): no client email can go here (copy-link.ts), so the Apply phase shows the link to copy, and the headline says so
+  copyLink?: boolean;
 };
 
 // Where an action goes: a phase of the page, a panel of its header, a call or the contact's messages.
-export type ActionKey = "documents" | "review" | "lenders" | "offers" | "edit" | "move" | "mark_funded" | "invoice_fee" | "call" | "email" | "programs" | "missing" | "application";
+export type ActionKey =
+  | "documents" | "review" | "lenders" | "offers" | "edit" | "move" | "mark_funded" | "record_bill" | "add_late_fee" | "mark_paid" | "call" | "email" | "programs" | "missing"
+  | "application" | "watch" | "growth" | "renewal" | "renewal_deal";
 export type HeadlineAction = { key: ActionKey; label: string };
-export type Part = { text: string; strong?: true };
+// `href`: the part is a link there (Funding HQ's open files, UI-1)
+export type Part = { text: string; strong?: true; href?: string };
 
 const COUNT_WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
 const counted = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -101,11 +118,16 @@ export function headline(f: HeadlineFacts): { sentence: string[]; facts: Part[][
 function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
   const who = f.first || "the client";
   const Who = cap(who);
-  if (f.phase === null) return [[`Closed: ${f.stageName}.`], []];
-  if (f.status === "funded")
-    return f.feeToInvoice
-      ? [[funded(f.fundedOn), "Invoice the fee next."], [{ key: "invoice_fee", label: "Invoice this fee" }]]
-      : [[funded(f.fundedOn)], []];
+  if (f.phase === null) return lostRow(f);
+  if (f.status === "funded") {
+    const fee = feeRow(f);
+    // F2-F: the renewal's next step once the fee asks for nothing more
+    const renewal = fee.actions.length === 0 && f.renewal ? f.renewal : null;
+    return [
+      [...(fee.funded ? [funded(f.fundedOn)] : []), ...fee.lines, ...(renewal ? [renewal.next] : [])],
+      renewal ? (renewal.action ? [renewal.action] : []) : fee.actions,
+    ];
+  }
 
   const mark: HeadlineAction[] = [{ key: "mark_funded", label: "Mark funded" }];
   if (f.chosen !== null && f.conditions > 0) return [[`${Who} chose ${f.chosen}.`, `Clear ${counted(f.conditions, "closing condition")} next.`], [{ key: "missing", label: `Ask ${who}` }]];
@@ -140,8 +162,7 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
     if (f.open.length > 0) return [[`With ${counted(f.open.length, "lender")}.`, "Record an answer next."], [{ key: "lenders", label: "Record an answer" }]];
     if (f.packaged.length > 0) return [[`Packaged for ${f.packaged[0]}.`, "Mark it submitted next."], [{ key: "lenders", label: "Open the package" }]];
     if (!f.hub) return [["Ready for lenders.", "The lender hub is not on this plan."], []];
-    if (f.fits.length > 0)
-      return [[`${counted(f.fits.length, "lender")} ${f.fits.length === 1 ? "fits" : "fit"}.`, "Send the file next."], [{ key: "lenders", label: `Package for ${f.fits[0]}` }]];
+    if (f.fits.length > 0) return fitRow(f);
     if (f.declined.length > 0)
       return [[`${counted(f.declined.length, "lender")} declined.`, "Find more lenders next."], [{ key: "programs", label: "See the programs to join" }]];
     return [["No lender fits yet.", "Check the file's fields next."], [{ key: "edit", label: "Edit deal" }]];
@@ -150,6 +171,15 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
   // statements are in and nobody read them yet: reading proposes the numbers the review needs (a person with the vault grant only)
   if ((f.phase === "documents" || f.phase === "review") && f.statements && f.statements.unread > 0) return [["Statements are in.", "Read them next."], [{ key: "review", label: "Read statements" }]];
 
+  // F2-J (ruling EN941, 5), the rule "numbers in, lenders lead": once the statement numbers are confirmed (or all typed) and a lender fits,
+  // the headline leads with the lenders ("3 lenders fit. Send the file next."), in Documents as in Review. A document only some lenders ask
+  // for is that lender's package check, not the file's next step.
+  const reviewed: [string[], HeadlineAction[]] =
+    f.hub && f.fits.length > 0 ? fitRow(f) : [["The statement numbers are in.", "Find the lenders next."], [{ key: "lenders", label: "See who fits" }]];
+  const numbersIn = f.statements?.proposed ? f.statements.toCheck === 0 : f.numbers !== null && f.numbers.total > 0 && f.numbers.typed >= f.numbers.total;
+  // EN944 (4): files in to accept stay first: a person accepts them before the lenders lead
+  if (f.phase === "documents" && numbersIn && f.hub && f.fits.length > 0) return f.documents.received > 0 ? acceptRow(f.documents.received) : fitRow(f);
+
   if (f.phase === "review") {
     if (f.statements?.proposed)
       return f.statements.toCheck > 0
@@ -157,26 +187,104 @@ function row(f: HeadlineFacts): [string[], HeadlineAction[]] {
             ["Statements read.", `${f.statements.toCheck === f.statements.toType ? "Type" : "Confirm"} ${counted(f.statements.toCheck, "number")} next.`],
             [{ key: "review", label: "Review the numbers" }],
           ]
-        : [["The statement numbers are in.", "Find the lenders next."], [{ key: "lenders", label: "See who fits" }]];
+        : reviewed;
     if (f.numbers === null) return [["Readiness review.", "Work through the checklist next."], [{ key: "review", label: "Open the checklist" }]];
     const left = f.numbers.total - f.numbers.typed;
     if (left > 0) return [[`${counted(left, "number")} to type.`, "Type them from the statements next."], [{ key: "edit", label: "Type the numbers" }]];
-    return [["The statement numbers are in.", "Find the lenders next."], [{ key: "lenders", label: "See who fits" }]];
+    return reviewed;
   }
 
   if (f.phase === "documents") {
     const d = counts(f.documents);
     const missing = d.asked - d.accepted - d.received;
     if (d.asked === 0) return [["No documents asked yet.", "Request them next."], [{ key: "documents", label: "Request documents" }]];
-    if (missing > 0) return [[`${counted(missing, "document")} to go.`, `${Who} uploads next.`], [{ key: "missing", label: `Ask ${who}` }]];
-    if (d.received > 0) return [[`${counted(d.received, "document")} in.`, "Accept them next."], [{ key: "documents", label: "Check the documents" }]];
+    // EN944 (1): when every item still to go is another owner's own photo ID, that owner uploads next, never the applicant
+    const others = f.documents.items.filter((x) => !x.accepted && x.by);
+    const by = missing > 0 && others.length >= missing ? [...new Set(others.map((x) => x.by!))].join(" and ") : null;
+    if (missing > 0) return [[`${counted(missing, "document")} to go.`, `${by ?? Who} ${by?.includes(" and ") ? "upload" : "uploads"} next.`], [{ key: "missing", label: `Ask ${by ?? who}` }]];
+    if (d.received > 0) return acceptRow(d.received);
     return [["The documents are in.", "Review the file next."], [{ key: "review", label: "Open the review" }]];
   }
 
-  return [["Application started.", `${Who} signs next.`], [{ key: "application", label: "Send the application" }]];
+  // F2-H fix round 1 (EN933, 2): once the application's email went, Send again, and the sentence says so
+  const send: HeadlineAction[] = [{ key: "application", label: f.copyLink ? "Get the link" : f.emailedOn ? "Send again" : "Send the application" }];
+  // F2-F (§10.3): a renewal deal says which funding it renews
+  if (f.renewalOf) {
+    const { fundedOn, lender } = f.renewalOf;
+    return [[`Renewal of ${fundedOn ? `the ${dayWords(fundedOn)} funding` : "an earlier funding"}${lender ? ` with ${lender}` : ""}.`, f.emailedOn ? `${Who} signs next.` : "Send the application next."], send];
+  }
+  return [[f.emailedOn ? `Application emailed ${dayWords(f.emailedOn)}.` : "Application started.", `${Who} signs next.`], send];
+}
+
+const acceptRow = (received: number): [string[], HeadlineAction[]] => [[`${counted(received, "document")} in.`, "Accept them next."], [{ key: "documents", label: "Check the documents" }]];
+const fitRow = (f: HeadlineFacts): [string[], HeadlineAction[]] => [
+  [`${counted(f.fits.length, "lender")} ${f.fits.length === 1 ? "fits" : "fit"}.`, "Send the file next."],
+  [{ key: "lenders", label: `Package for ${f.fits[0]}` }],
+];
+
+// F2-E (§8.4) and C570: the stage it closed at; the watch's line and, while it is open, Record what you found first; the fee line's next step
+// once the watch made one (money-grant holders only: nobody else's page carries a fee, G8); the growth card's next step, said in the sentence
+// while no watch is open and no fee waits on a step, and its action last.
+function lostRow(f: HeadlineFacts): [string[], HeadlineAction[]] {
+  const l = f.lost;
+  const w = l?.watch ?? null;
+  const open = w !== null && w.outcome === null;
+  // F2-J (ruling EN941, 7): an open watch names its next check and its day; once the midway check is saved, Record what you found waits for
+  // the last check's day (pressed before it, it only says the midway check is saved)
+  const next = open && l?.today ? `${watchCheck(w, l.today)}.` : null;
+  const record = open && (w.mid_done_on === null || !l?.today || checkDue(w, l.today));
+  const growth = l?.growth ?? null;
+  const growthLine = growth === "email" ? `Email ${f.first || "the client"} the growth steps next.` : `See what would get ${f.business} funded next.`;
+  // EN921 (I1): the fee's state and next step follow the watch's line (a fee reaches only money-grant holders' pages, G8)
+  const fee = f.fee ? feeRow(f) : { funded: false, lines: [], actions: [] };
+  return [
+    [
+      `Closed: ${f.stageName}${l?.byClient ? " (closed by the client)" : ""}.`,
+      ...(w ? [watchLine(w)] : []),
+      ...(next ? [next] : []),
+      ...fee.lines,
+      ...(growth && !open && fee.actions.length === 0 ? [growthLine] : []),
+    ],
+    [
+      ...(record ? [{ key: "watch" as const, label: WATCH_WORDS.record }] : []),
+      ...fee.actions,
+      ...(growth ? [{ key: "growth" as const, label: growth === "email" ? "See the growth steps" : "See what lenders ask for" }] : []),
+    ],
+  ];
 }
 
 const funded = (on: string | null) => (on ? `Funded ${dayWords(on)}.` : "Funded.");
+
+// F2-A (spec §5.3): a funded file's fee, its state and next step, for a money-grant holder (the page passes no fee to anyone else, G8). Late
+// is counted in business days in SQL (funding_fees_owed); once the fee itself is paid the file is no longer late, only owed. EN921 (I1): the
+// lines come apart from the "Funded ..." line (`funded`: the funded row leads with it), so a lost file's watch fee says them too.
+type FeeLines = { funded: boolean; lines: string[]; actions: HeadlineAction[] };
+function feeRow(f: HeadlineFacts): FeeLines {
+  const fee = f.fee;
+  if (!fee || fee.status === "void") return { funded: true, lines: [], actions: [] };
+  if (fee.status === "paid") return { funded: true, lines: [fee.paid_on ? `Fee paid ${dayWords(fee.paid_on)}.` : "Fee paid."], actions: [] };
+  const who = f.first || "the client";
+  const amount = money(fee.amount_cents);
+  const late = fee.late && fee.late_stops_on === null ? fee.late.days : 0;
+  const lateWords = `The ${amount} fee is ${counted(late, "business day")} late.`;
+  const bill: HeadlineAction[] = [{ key: "record_bill", label: "Record the bill you sent" }];
+  const paid: HeadlineAction[] = [{ key: "mark_paid", label: "Mark paid" }];
+  if (fee.status === "to_invoice")
+    return late > 0
+      ? { funded: false, lines: [lateWords, "Bill it in FastAppPros next."], actions: bill }
+      : { funded: true, lines: [`Bill the ${amount} fee in FastAppPros next${fee.due_on ? `: due ${dayWords(fee.due_on)}` : ""}.`], actions: bill };
+  if ((fee.paid_cents ?? 0) > 0)
+    return { funded: false, lines: [`Part paid: ${money(owedCents(fee))} of ${money(fee.amount_cents + fee.late_fee_cents)} still owed.`, "Mark paid when the rest arrives."], actions: paid };
+  if (late > 0) {
+    const add = (fee.late?.so_far_cents ?? 0) > fee.late_fee_cents;
+    const call: HeadlineAction[] = f.phone ? [{ key: "call", label: `Call ${who} · ${f.phone}` }] : [];
+    const next = add ? (f.phone ? `Add the late fee or call ${who}.` : "Add the late fee next.") : f.phone ? `Call ${who} to collect it.` : "Mark paid when it arrives.";
+    const actions: HeadlineAction[] = [...(add ? [{ key: "add_late_fee" as const, label: "Add the late fee" }] : []), ...call];
+    return { funded: false, lines: [lateWords, next], actions: actions.length > 0 ? actions : paid };
+  }
+  const billed = fee.invoiced_on ? `Fee billed ${dayWords(fee.invoiced_on)}` : "Fee billed";
+  return { funded: false, lines: [`${billed}: ${amount} ${fee.due_on ? `due ${dayWords(fee.due_on)}` : "owed"}.`], actions: paid };
+}
 
 // "Brightline asked for $60,000. The most cash so far is $58,800 from Harbor. Bayview's offer waits on 3 items from Dana." Records only;
 // a part with no data is dropped, and an ask of $0 is no data.
@@ -210,6 +318,7 @@ export function phaseLines(f: HeadlineFacts): Record<Phase, { stop: string; fold
   const done = f.documents.items.filter((i) => i.accepted).map((i) => i.title);
   const toCome = f.documents.items.filter((i) => !i.accepted).map((i) => i.title);
   const lost = f.phase === null;
+  const elsewhere = f.lost?.watch ? fundedWith(f.lost.watch) : null; // EN921 (M2): the watch made the fee line
   const shown = f.offers.filter((o) => o.published && !o.offLink).length;
   const waiting = unpublished(f).length;
   const signed = f.grants.map((g, i) => (i === 0 ? g.label.charAt(0).toLowerCase() + g.label.slice(1) : g.label.toLowerCase()));
@@ -274,12 +383,14 @@ export function phaseLines(f: HeadlineFacts): Record<Phase, { stop: string; fold
       passed: "Passed with no offer on the link",
     },
     funded: {
-      stop: f.fundedOn ? `Funded ${dayWords(f.fundedOn)}` : lost ? "Closed before funding" : `After ${who}'s pick and closing`,
+      stop: f.fundedOn ? `Funded ${dayWords(f.fundedOn)}` : (elsewhere ?? (lost ? "Closed before funding" : `After ${who}'s pick and closing`)),
       folded: f.fundedOn
         ? `Funded ${dayWords(f.fundedOn)}.`
-        : lost
-          ? "Closed before funding."
-          : `Opens when ${who} picks an offer: the lender's funding confirmation, then Mark funded.`,
+        : elsewhere
+          ? `${elsewhere}.`
+          : lost
+            ? "Closed before funding."
+            : `Opens when ${who} picks an offer: the lender's funding confirmation, then Mark funded.`,
       opens: lost ? null : `Opens when ${who} picks an offer: the lender's funding confirmation, then Mark funded.`,
       passed: null, // the last phase: never behind another
     },

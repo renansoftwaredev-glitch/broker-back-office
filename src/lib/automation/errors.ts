@@ -26,6 +26,16 @@ export class DbError extends Error {
   }
 }
 
+// Task SEC-1: what a log line may say about a failure: its code (a SQLSTATE, PostgREST's, a provider's, or our own code-shaped message
+// such as LINK_SECRET_MISSING), never a message, which can quote a row, an address or a provider's reply.
+const CODE = /^[A-Z0-9][A-Z0-9_]{0,63}$/;
+export function logCode(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === "string" && /^[A-Za-z0-9_]{1,64}$/.test(code)) return code;
+  if (error instanceof Error && code === undefined && CODE.test(error.message)) return error.message;
+  return "UNEXPECTED";
+}
+
 export type FailureClass = "permanent" | "auth" | "rate_limit" | "transient" | "unknown";
 
 // Codes that never succeed on a retry, whatever the status. Tasks add theirs. A webhook's 401 or 403 is the receiver refusing it: there is

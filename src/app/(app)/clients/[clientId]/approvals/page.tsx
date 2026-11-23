@@ -2,7 +2,9 @@ import { type Approval, ApprovalList } from "@/components/approval-card";
 import { PageHeader } from "@/components/page-header";
 import { ratingWords } from "@/lib/connectors/google/spec";
 import { contactName } from "@/lib/contacts/phone";
+import { finalText } from "@/lib/automation/describe";
 import { getClient, parseId, rows } from "@/lib/data/load";
+import { getClientTeam } from "@/lib/data/team";
 import { formatDateTime, plural } from "@/lib/format";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -11,10 +13,12 @@ export const metadata = { title: "Approvals" };
 // Approvals (engine Task 32): the messages workflows of this client wait on that the viewer can decide (approvals_waiting: owners and
 // admins for an owner-or-admin step, the named person for one that names them), oldest first, each with its drafts to edit, "Approve and
 // send" and "Reject". A client in Deleted is out of reach, so its approvals never show.
+// AIO-1 Part B (B1): also "Needs changes" and "Escalate"; an escalated message shows who sent it to the owners (or why its new draft could
+// not be written), and a draft that is missing or blank is named so it is never approved.
 export default async function ApprovalsPage({ params }: PageProps<"/clients/[clientId]/approvals">) {
   const clientId = parseId((await params).clientId);
   const supabase = await createServerSupabase();
-  const [client, waiting] = await Promise.all([getClient(clientId), supabase.rpc("approvals_waiting", { p_client_id: clientId })]);
+  const [client, waiting, team] = await Promise.all([getClient(clientId), supabase.rpc("approvals_waiting", { p_client_id: clientId }), getClientTeam(clientId)]);
   const list = rows(waiting, "load the approvals");
   const ids = (pick: (a: (typeof list)[number]) => number | null) => [...new Set(list.flatMap((a) => (pick(a) === null ? [] : [pick(a)!])))];
   const contactIds = ids((a) => a.contact_id);
@@ -29,8 +33,16 @@ export default async function ApprovalsPage({ params }: PageProps<"/clients/[cli
   const kept = new Map(rows(reviews, "load the reviews").map((r) => [r.id, r]));
   const when = (iso: string) => formatDateTime(iso, client.timezone);
 
+  const escalatedWords = (mark: unknown): string | null => {
+    if (!mark || typeof mark !== "object" || Array.isArray(mark)) return null;
+    const m = mark as { by?: unknown; note?: unknown; code?: unknown };
+    if (typeof m.code === "string") return `Escalated to an owner: the new draft could not be written (${finalText(m.code)}).`;
+    const by = typeof m.by === "string" ? (team.find((t) => t.userId === m.by)?.email ?? "a former team member") : "a team member";
+    return `Escalated to an owner by ${by}${typeof m.note === "string" && m.note ? `: "${m.note}"` : "."}`;
+  };
   const approvals: Approval[] = list.map((a) => {
     const drafts = a.drafts && typeof a.drafts === "object" && !Array.isArray(a.drafts) ? a.drafts : {};
+    const reviewed = Array.isArray(a.reviews) ? a.reviews.filter((r): r is string => typeof r === "string") : [];
     const review = a.subject_type === "review" ? kept.get(a.subject_id) : undefined;
     return {
       key: `${a.enrollment_id}:${a.node_id}`,
@@ -49,6 +61,8 @@ export default async function ApprovalsPage({ params }: PageProps<"/clients/[cli
       waitingSince: a.since ? when(a.since) : null,
       decideBy: when(a.timeout_at),
       drafts: Object.entries(drafts).flatMap(([name, text]) => (typeof text === "string" ? [{ name, text }] : [])),
+      missing: reviewed.filter((name) => typeof (drafts as Record<string, unknown>)[name] !== "string" || !String((drafts as Record<string, unknown>)[name]).trim()),
+      escalated: escalatedWords(a.escalated),
     };
   });
 

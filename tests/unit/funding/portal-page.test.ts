@@ -33,6 +33,20 @@ const reads = vi.hoisted(() => ({
   applications: [] as unknown[],
   statements: null as unknown,
   offerFees: [] as unknown[],
+  offers: [] as unknown[],
+  offerTerms: [] as unknown[],
+  owner: null as { open: boolean; signs: boolean; applicant: string | null; business: string | null } | null,
+}));
+// ES-2a fix round 1 (item 1): every sign stop shows the emailed code step first, with this browser's pass (its cookie); the page reads it only
+const cookie = vi.hoisted(() => ({ value: undefined as string | undefined }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => (cookie.value ? { value: cookie.value } : undefined) }) }));
+const identity = vi.hoisted(() => ({ calls: [] as unknown[][], state: null as Record<string, unknown> | null }));
+vi.mock("@/lib/signing/identity", async (actual) => ({
+  ...(await actual<typeof import("@/lib/signing/identity")>()),
+  linkIdentityState: async (...args: unknown[]) => {
+    identity.calls.push(args);
+    return identity.state ?? { passed: false, locked: false, codeLive: false, demo: false, salt: null, triesLeft: 5, email: "dana@example.com" };
+  },
 }));
 vi.mock("@/lib/supabase/admin", () => {
   const chain = { select: () => chain, eq: () => chain, maybeSingle: async () => ({ data: { booking_slug: "example-plumbing" }, error: null }) };
@@ -56,7 +70,7 @@ vi.mock("@/lib/sync/scoped-db", () => {
 });
 vi.mock("@/lib/vault/link", () => ({
   resolveDocumentLink: async () => ({ linkId: 1, clientId: 7, contactId: 3, opportunityId: 5, business: "Example Plumbing", timeZone: "America/Chicago" }),
-  linkView: async () => ({ business: "Example Plumbing", documents: reads.documents, authorizations: reads.authorizations, offers: [] }),
+  linkView: async () => ({ business: "Example Plumbing", documents: reads.documents, authorizations: reads.authorizations, offers: reads.offers }),
   portalView: async () => ({
     source: "online_application",
     application: { asked: reads.application, signed: reads.signed, answers: { legal_name: "Brightline Plumbing LLC" } },
@@ -74,22 +88,28 @@ vi.mock("@/lib/vault/link", () => ({
     applications: reads.applications,
     statements: reads.statements,
     offerFees: reads.offerFees,
+    offerTerms: reads.offerTerms,
+    owner: reads.owner,
   }),
 }));
 // Task F1-10, C460: step 5 shows the application's own words, which the sign route composes the same way (lane 1's composeApplication)
 const DOCUMENT = vi.hoisted(() => ["Business funding application", "Legal name: Brightline Plumbing LLC", "Sam Partner: 30%", "SSN: on file, ending 4321"]);
+const OWNER_DOCUMENT = vi.hoisted(() => ["Business funding application", "Sam Partner: 30%", "SSN: on file, ending 8765", "Signature of Sam Partner"]);
 // Task F1-8 (C472): shownHash stood in for by its inputs, so the test sees exactly which lines the page hashed
 vi.mock("@/lib/funding/application-server", () => ({
-  composeApplication: async (_db: unknown, opportunityId: number) => ({ text: opportunityId === 5 ? DOCUMENT : [] }),
+  // F2-C2: an owner's link composes that owner's own copy (the signer, its contact)
+  composeApplication: async (_db: unknown, opportunityId: number, _business: string, signer?: number) => ({ text: opportunityId === 5 ? (signer === 3 ? OWNER_DOCUMENT : DOCUMENT) : [] }),
   shownHash: (document: string[], disclosure: string[]) => `hash of ${JSON.stringify([document, disclosure])}`,
 }));
 
 import DocumentLinkPage from "@/app/(public)/d/[token]/page";
 import { BusinessBar } from "@/components/booking/business-bar";
 import { ApplicationSteps } from "@/components/funding/apply/application-steps";
+import { OwnerDone, OwnerSteps } from "@/components/funding/apply/owner-steps";
 import { heldGroups } from "@/components/funding/apply/steps";
-import { LinkPage } from "@/components/funding/link-page";
+import { DocumentItem, LinkPage } from "@/components/funding/link-page";
 import { WhatYouSigned } from "@/components/funding/portal-file";
+import { PortalCodeStep } from "@/components/funding/portal-code-step";
 import { CERTIFICATION } from "@/lib/funding/application-pdf";
 import { portalDisclosureText } from "@/lib/signing/disclosure";
 
@@ -98,7 +118,8 @@ function find(node: ReactNode, type: unknown): ReactElement<Record<string, unkno
   if (!isValidElement<Record<string, unknown>>(node)) return undefined;
   return node.type === type ? node : find(node.props.children as ReactNode, type);
 }
-const render = async () => (await DocumentLinkPage({ params: Promise.resolve({ token: "t".repeat(43) }) } as never)) as ReactNode;
+const render = async (query: Record<string, string> = {}) =>
+  (await DocumentLinkPage({ params: Promise.resolve({ token: "t".repeat(43) }), searchParams: Promise.resolve(query) } as never)) as ReactNode;
 const linkPage = async () => find(await render(), LinkPage)?.props;
 const empty = async () => (await linkPage())?.empty;
 const NEEDED = { requestId: 1, title: "Bank statements", status: "needed", reason: null, plainText: false };
@@ -117,6 +138,9 @@ beforeEach(() => {
   reads.applications = [];
   reads.statements = null;
   reads.offerFees = [];
+  reads.offers = [];
+  reads.offerTerms = [];
+  reads.owner = null;
 });
 
 test("a link with no request, no offer, no application step and no identity numbers asks nothing", async () => expect(await empty()).toBe(true));
@@ -302,4 +326,145 @@ test("a funded file asks no lender's item: Still needed and the closing count ke
   expect((funded?.file as { groups: unknown[] }).groups).toEqual([{ title: "We still need", requestIds: [1] }]);
   reads.file = { ...FILE, status: "open", stage: { key: "closing", kind: "open" } }; // still open: the lender's item is asked
   expect(((await linkPage())?.documents as { requestId: number }[]).map((d) => d.requestId)).toEqual([1, 2]);
+});
+
+// F2-2a (funding F-2 spec §9.2): the page joins the portal view's offer terms to the link's offers by id, in the client's zone: How often in
+// words, about a month, and a choice recorded on a call
+test("F2-2a: each offer's How often, monthly figure and call reach the cards by offer id", async () => {
+  const { offerView } = await import("@/lib/funding/offers");
+  const figures = {
+    amount_cents: 6_000_000, net_disbursed_cents: 5_880_000, total_repayment_cents: 7_920_000, term_months: null, payment_cents: 38_900, payment_frequency: null, fees_text: null,
+    prepayment_text: null, personal_guarantee: null, collateral_text: null, holdback_text: null, rate_text: null, expires_on: null, payoff_cents: null, lender_fees_cents: null,
+    payment_every: null,
+  };
+  reads.pack = "funding";
+  reads.offers = [
+    offerView({ ...figures, id: 4, lender: "Harbor", disclosure_document_id: null, client_choice: "accepted", expired: false }),
+    offerView({ ...figures, id: 9, lender: null, disclosure_document_id: null, client_choice: null, expired: false }),
+  ];
+  reads.offerTerms = [
+    { offerId: 4, every: "daily", chosenOnCall: true, chosenAt: "2026-11-07T03:30:00Z" },
+    { offerId: 9, every: "weekly", chosenOnCall: false, chosenAt: null },
+  ];
+  for (const file of [FILE, null]) {
+    reads.file = file;
+    reads.documents = [NEEDED];
+    const offers = (await linkPage())?.offers as { id: number; monthly: string | null; onCall: string | null }[];
+    expect(offers.map((o) => [o.id, o.monthly, o.onCall])).toEqual([
+      [4, "About $8,169 a month · payment × payments in an average month, an estimate", "You chose Harbor's offer on a call on Nov 6."], // Chicago's day
+      [9, "About $1,685.67 a month · payment × payments in an average month, an estimate", null],
+    ]);
+  }
+});
+
+// Task F2-C2 (funding F-2 spec §6.3, §6.4, §6.6): an owner's link, while its application is unsigned on an open file, is that owner's three
+// stops: their details, their identity numbers, and their own copy to sign with the two permissions (never a fee, never the file view)
+test("F2-C2: an owner's link gets the owner's steps with the owner's own copy, never the applicant's steps or the file view", async () => {
+  reads.pack = "funding";
+  reads.owner = OWNER;
+  reads.application = true;
+  reads.details = true;
+  reads.authorizations = [BOX(4, "data_sharing"), BOX(5, "credit_pull"), BOX(6, "fee_terms")];
+  const tree = await render();
+  expect(find(tree, ApplicationSteps)).toBeUndefined();
+  expect(find(tree, LinkPage)).toBeUndefined();
+  const steps = find(tree, OwnerSteps)?.props;
+  expect(steps).toMatchObject({ business: "Example Plumbing", details: { asked: true, done: false }, document: OWNER_DOCUMENT, certification: CERTIFICATION });
+  expect((steps?.boxes as { requestId: number }[]).map((b) => b.requestId)).toEqual([4, 5]);
+  expect(steps?.shown).toBe(`hash of ${JSON.stringify([OWNER_DOCUMENT, steps?.disclosure])}`);
+  expect(find(steps?.identity as ReactNode, PortalCodeStep)?.props).toMatchObject({ base: `/d/${"t".repeat(43)}/code` }); // ES-2a fix 1
+  // EN908 (M5): the page leads with who listed them, on which business's application
+  expect(steps?.intro).toBe("Dana Whitfield listed you as an owner on Brightline Plumbing LLC's application. Add your details and a photo of your ID, then read it and sign.");
+  // EN913: a deal with no company of its own names its contact's (the application's legal name), as the application does
+  reads.owner = { ...OWNER, business: null };
+  expect(find(await render(), OwnerSteps)?.props.intro).toBe("Dana Whitfield listed you as an owner on Brightline Plumbing LLC's application. Add your details and a photo of your ID, then read it and sign.");
+  reads.owner = { ...OWNER, applicant: null };
+  expect(find(await render(), OwnerSteps)?.props.intro).toBe("You are listed as an owner on this application. Add your details and a photo of your ID, then read it and sign.");
+});
+
+// EN908 (I2): an owner's end states. Signed: the day they signed and what they signed. Closed, or no longer a 20%+ owner: one plain line
+// and no boxes, so nothing can be agreed on a file they can no longer sign. Never the applicant's steps, file view or link page.
+const OWNER = { open: true, signs: true, applicant: "Dana Whitfield", business: "Brightline Plumbing LLC" };
+test("EN908 I2: an owner who signed sees the day and what they signed; a closed file or a lost share is one plain line", async () => {
+  reads.pack = "funding";
+  reads.application = true;
+  reads.signed = true;
+  reads.owner = OWNER;
+  reads.authorizations = [{ ...BOX(4, "data_sharing"), title: "Share my application", done: true }, { ...BOX(5, "credit_pull"), title: "A soft check", done: true }];
+  reads.applications = [{ requestId: 9, signedAt: "2026-10-31T16:00:00Z", text: ["Business funding application"] }];
+  reads.signedRows = [{ requestId: 4, agreedAt: "2026-10-31T16:00:00Z", version: 1, stoppedAt: null }, { requestId: 5, agreedAt: "2026-10-31T16:00:00Z", version: 1, stoppedAt: null }];
+  let tree = await render();
+  for (const page of [OwnerSteps, ApplicationSteps, LinkPage]) expect(find(tree, page)).toBeUndefined();
+  let done = find(tree, OwnerDone)?.props;
+  expect(done?.line).toBe("You signed your copy on Oct 31, 2026. Nothing more is needed from you.");
+  const signed = find(done?.children as ReactNode, WhatYouSigned)?.props as { cards: { title: string }[] };
+  expect(signed.cards.map((c) => c.title)).toEqual(["Application", "Share my application", "A soft check"]);
+  // F2-J (ruling EN941, 7): their own photo ID, asked on their own link, is what is left once they signed: the item to upload, with no
+  // function crossing to the client (the page is the server's)
+  reads.documents = [{ requestId: 12, title: "Your photo ID", status: "needed", reason: null, plainText: false }];
+  done = find(await render(), OwnerDone)?.props;
+  expect(done?.line).toBe("You signed your copy on Oct 31, 2026. One thing is left: a photo of your ID.");
+  const photo = find(done?.children as ReactNode, DocumentItem)?.props;
+  expect(photo).toEqual({ item: reads.documents[0] });
+  reads.documents = [];
+
+  reads.signed = false;
+  reads.authorizations = [BOX(4, "data_sharing"), BOX(5, "credit_pull")];
+  for (const [owner, line] of [
+    [{ ...OWNER, open: false }, "This file is closed. Nothing more is needed from you."],
+    [{ ...OWNER, signs: false }, "You are not listed as an owner who signs this application. Nothing more is needed from you."],
+  ] as const) {
+    reads.owner = owner;
+    tree = await render();
+    for (const page of [OwnerSteps, ApplicationSteps, LinkPage]) expect(find(tree, page)).toBeUndefined();
+    done = find(tree, OwnerDone)?.props;
+    expect(done?.line).toBe(line);
+    expect(find(done?.children as ReactNode, WhatYouSigned)).toBeUndefined(); // nothing to tick, nothing listed
+  }
+});
+
+// ES-2a fix round 1 (item 1, security review I1): step 5 shows the emailed code step before Sign and send: this browser's cookie is handed to
+// the state read (which writes nothing), the code route's outcome is said in plain words, and no code is sent by the page itself
+test("ES-2a fix 1: step 5 carries the code step, with this browser's cookie and the code route's outcome", async () => {
+  reads.pack = "funding";
+  reads.file = FILE;
+  reads.application = true;
+  reads.authorizations = [BOX(4, "data_sharing")];
+  identity.calls = [];
+  cookie.value = "c".repeat(43);
+  const steps = find(await render({ code_error: "CODE_WRONG" }), ApplicationSteps)?.props;
+  const step = find(steps?.identity as ReactNode, PortalCodeStep)?.props;
+  expect(step).toMatchObject({ base: `/d/${"t".repeat(43)}/code`, notice: { error: "That code is not right. Check it and try again.", sent: false } });
+  expect(identity.calls.map((c) => c.slice(1))).toEqual([["t".repeat(43), "c".repeat(43)]]);
+  // a cookie that is not a token's shape is never looked up; an unknown outcome says nothing
+  cookie.value = "not a token";
+  identity.calls = [];
+  const plain = find(find(await render({ code_error: "ANYTHING", code: "sent" }), ApplicationSteps)?.props.identity as ReactNode, PortalCodeStep)?.props;
+  expect(plain?.notice).toEqual({ error: null, sent: true });
+  expect(identity.calls.map((c) => c[2])).toEqual([null]);
+  cookie.value = undefined;
+});
+
+// ES-2a fix round 3 (D1): a typed demo client's live code is on the page (the code route's cookie, while the database says demo); a real
+// client's page never shows one, whatever cookie the browser holds
+test("fix 3 (D1): step 5's code step shows a demo client's code, never a real client's", async () => {
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  reads.pack = "funding";
+  reads.file = FILE;
+  reads.application = true;
+  reads.authorizations = [BOX(4, "data_sharing")];
+  cookie.value = "123456";
+  const stepOf = async () => find(find(await render({ code: "demo" }), ApplicationSteps)?.props.identity as ReactNode, PortalCodeStep);
+  identity.state = { passed: false, locked: false, codeLive: true, demo: true, salt: "00112233445566778899aabbccddeeff", triesLeft: 5, email: "dana@example.com" };
+  const demo = await stepOf();
+  expect(demo?.props.demo).toBe("123456");
+  const shown = renderToStaticMarkup(demo!);
+  expect(shown).toContain("This is a demo client, so no email goes out. Your code is 123456. A real client gets it by email.");
+  expect(shown).toContain("The 6-digit code shown above");
+  identity.state = { ...identity.state, demo: false };
+  const real = await stepOf();
+  expect(real?.props.demo).toBeNull();
+  expect(renderToStaticMarkup(real!)).not.toMatch(/\d{6}/);
+  identity.state = null;
+  cookie.value = undefined;
 });

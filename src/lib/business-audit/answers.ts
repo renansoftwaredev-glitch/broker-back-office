@@ -12,11 +12,12 @@
 // Fix round 1: only a finished answer counts (M1: a refusal, a cut-off or paused turn or an empty answer is no answer, never "not named");
 // each request's timeout fits in the worker's time left (M2); what a failed sample spent is kept with the model that answered (M3).
 import "server-only";
-import Anthropic, { APIError, BadRequestError } from "@anthropic-ai/sdk";
-import { AI_MODELS } from "@/lib/ai/step";
+import Anthropic, { APIConnectionTimeoutError, APIError, BadRequestError } from "@anthropic-ai/sdk";
+import { AI_MODELS, AiError, type AiRun } from "@/lib/ai/step";
 import { aiCostMicrocents, WEB_SEARCH_MICROCENTS } from "@/lib/ai/prices";
 import { testBase } from "@/lib/connectors/test-override";
 import { ANSWER_EXCERPT_MAX, type AnswerFacts, type AnswerItem, CITED_MAX } from "./answer-rules";
+import { quoteFound } from "@/lib/ai/quotes";
 import { namedIn } from "./match";
 
 export const ANSWER_MODEL = AI_MODELS.reply; // Claude Haiku 5.5
@@ -50,21 +51,52 @@ export function answerClient(): Anthropic | null {
 type Message = Anthropic.Beta.Messages.BetaMessage;
 const count = (n: unknown) => (typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0);
 
-async function ask(client: Anthropic, model: string, question: string, where: AnswerInput, timeout: number): Promise<Message> {
-  const message = await client.beta.messages.create({
-    model,
-    max_tokens: MAX_TOKENS,
-    system: SYSTEM,
-    messages: [{ role: "user", content: question }],
-    tools: [{
-      type: "web_search_20250305", name: "web_search", max_uses: ANSWER_MAX_USES,
-      user_location: { type: "approximate", city: where.city, region: where.region, country: "US", timezone: where.timezone },
-    }],
-    output_config: { effort: "low" },
-    ...(model !== ANSWER_MODEL && { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
-    stream: false,
-  }, { timeout });
-  if (!("content" in message)) throw new AnswerError("AI_NO_ANSWER");
+// AIO-1 (B3, B4): each question asks the run first (AI or its job off: nothing is asked) and gets its own ledger row, with what it cost.
+// Fix round 1 (security M2): the run is asked here, beside the call (the one function that calls the model)
+/** AIO-1 B16: the evidence table's quote of an answer: its first words up to ANSWER_EXCERPT_MAX, cut at a word, kept only when the answer
+ *  holds it word for word (quoteFound), else none. */
+export function answerExcerpt(text: string): string {
+  const cut = text.length <= ANSWER_EXCERPT_MAX ? text : text.slice(0, ANSWER_EXCERPT_MAX).replace(/\s+\S*$/, "");
+  const excerpt = cut.trim();
+  return excerpt && quoteFound(excerpt, text) ? excerpt : "";
+}
+
+async function ask(client: Anthropic, model: string, question: string, where: AnswerInput, timeout: number, run: AiRun): Promise<Message> {
+  const finish = await run.begin(model);
+  const none = { input: 0, output: 0 };
+  let message: Awaited<ReturnType<Anthropic["beta"]["messages"]["create"]>>;
+  try {
+    message = await client.beta.messages.create({
+      model,
+      max_tokens: MAX_TOKENS,
+      system: SYSTEM,
+      messages: [{ role: "user", content: question }],
+      tools: [{
+        type: "web_search_20250305", name: "web_search", max_uses: ANSWER_MAX_USES,
+        user_location: { type: "approximate", city: where.city, region: where.region, country: "US", timezone: where.timezone },
+      }],
+      output_config: { effort: "low" },
+      ...(model !== ANSWER_MODEL && { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
+      stream: false,
+    }, { timeout });
+  } catch (error) {
+    await finish({ status: error instanceof APIConnectionTimeoutError ? "timeout" : "error", model, tokens: none, costMicrocents: 0, code: failure(error).code });
+    throw error;
+  }
+  if (!("content" in message)) {
+    await finish({ status: "error", model, tokens: none, costMicrocents: 0, code: "AI_NO_ANSWER" });
+    throw new AnswerError("AI_NO_ANSWER");
+  }
+  const read = readAnswer(message, model);
+  const used = (message.usage ?? {}) as { input_tokens?: number; output_tokens?: number };
+  const refused = message.stop_reason === "refusal";
+  await finish({
+    status: read.finished ? "ok" : refused ? "refused" : "error",
+    model: read.served,
+    tokens: { input: count(used.input_tokens), output: count(used.output_tokens) },
+    costMicrocents: read.cost,
+    code: read.finished ? null : refused ? "AI_REFUSED" : "AI_NO_ANSWER",
+  });
   return message;
 }
 
@@ -82,14 +114,16 @@ function readAnswer(message: Message, model: string): { text: string; cited: str
 }
 
 const failure = (error: unknown) =>
-  error instanceof AnswerError ? error : error instanceof APIError ? new AnswerError(error.status ? `AI_HTTP_${error.status}` : "AI_NO_ANSWER") : new AnswerError("AI_NO_ANSWER");
+  error instanceof AnswerError ? error
+    : error instanceof AiError ? new AnswerError(error.code) // AIO-1: AI_OFF (the client's AI switched off) keeps its code
+      : error instanceof APIError ? new AnswerError(error.status ? `AI_HTTP_${error.status}` : "AI_NO_ANSWER") : new AnswerError("AI_NO_ANSWER");
 
 /**
  * Asks the first question, then the others at once, and says for each whether the business was named, with the cost of the whole sample.
  * `notAfter` is the worker's deadline: the first request may take half the time left (at most 60 s; fix round 2, R-M4), the others what is
  * left then (M2).
  */
-export async function runAnswerCheck(input: AnswerInput, client: Anthropic, notAfter: number): Promise<AnswerFacts> {
+export async function runAnswerCheck(input: AnswerInput, client: Anthropic, notAfter: number, run: AiRun): Promise<AnswerFacts> {
   const runAt = new Date().toISOString();
   let model: string = ANSWER_MODEL;
   const left = () => Math.min(ANSWER_TIMEOUT_MS, notAfter - Date.now());
@@ -100,20 +134,20 @@ export async function runAnswerCheck(input: AnswerInput, client: Anthropic, notA
   if (!first) return { run_at: runAt, model, items: [], searches: 0, cost_microcents: 0 };
   let firstMessage: Message;
   try {
-    firstMessage = await ask(client, model, first, input, half());
+    firstMessage = await ask(client, model, first, input, half(), run);
   } catch (error) {
     if (!(error instanceof BadRequestError)) throw failure(error);
     model = ANSWER_FALLBACK_MODEL;
     if (left() < ANSWER_MIN_MS) throw new AnswerError("AI_NO_TIME", 0, model);
     try {
-      firstMessage = await ask(client, model, first, input, half());
+      firstMessage = await ask(client, model, first, input, half(), run);
     } catch (again) {
       throw failure(again);
     }
   }
   const settled = left() < ANSWER_MIN_MS
     ? rest.map(() => ({ status: "rejected" as const, reason: new AnswerError("AI_NO_TIME") }))
-    : await Promise.allSettled(rest.map((q) => ask(client, model, q, input, left())));
+    : await Promise.allSettled(rest.map((q) => ask(client, model, q, input, left(), run)));
   const messages = [firstMessage, ...settled.map((s) => (s.status === "fulfilled" ? s.value : null))];
   const read = messages.map((m) => (m ? readAnswer(m, model) : null));
   const cost = read.reduce((sum, r) => sum + (r?.cost ?? 0), 0);
@@ -124,7 +158,7 @@ export async function runAnswerCheck(input: AnswerInput, client: Anthropic, notA
   if (read.some((r) => !r?.finished)) throw new AnswerError("AI_NO_ANSWER", cost, served);
   const items: AnswerItem[] = input.questions.map((question, i) => {
     const r = read[i]!;
-    return { question, named: namedIn(r.text, r.cited, { name: input.name, domain: input.domain, city: input.city }), cited: r.cited, excerpt: r.text.slice(0, ANSWER_EXCERPT_MAX) };
+    return { question, named: namedIn(r.text, r.cited, { name: input.name, domain: input.domain, city: input.city }), cited: r.cited, excerpt: answerExcerpt(r.text) };
   });
   return { run_at: runAt, model: served, items, searches: read.reduce((sum, r) => sum + (r?.searches ?? 0), 0), cost_microcents: cost };
 }

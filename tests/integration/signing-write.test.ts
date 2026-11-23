@@ -3,9 +3,10 @@
 // server renders the PDF, stores it in the vault and keeps the content); it is sent, the template is changed (version 2), and the request
 // sent earlier still signs on the file it was sent with. Email goes to a fake sender.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { decodePDFRawStream, PDFArray, PDFDocument, type PDFRawStream } from "@pdfme/pdf-lib";
+import { PDFDocument } from "@pdfme/pdf-lib";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
+import { pdfText } from "./pdf-text";
 
 process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // FC7: this run's own KEK unless the environment has one
 
@@ -71,19 +72,7 @@ const sign = async (token: string, name: string) => {
   await consentRoute(form(`/s/${token}/consent`, { consent: "on" }), ctx(token));
   return signRoute(form(`/s/${token}/sign`, { consent: "on", method: "typed", name }), ctx(token));
 };
-async function drawnText(bytes: Uint8Array): Promise<string> {
-  const doc = await PDFDocument.load(bytes);
-  const parts: string[] = [];
-  for (const page of doc.getPages()) {
-    const contents = page.node.Contents();
-    const streams = contents instanceof PDFArray ? Array.from({ length: contents.size() }, (_, i) => contents.lookup(i)) : [contents];
-    for (const stream of streams) {
-      const text = new TextDecoder("latin1").decode(decodePDFRawStream(stream as PDFRawStream).decode());
-      for (const match of text.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)) parts.push(Buffer.from(match[1]!, "hex").toString("latin1"));
-    }
-  }
-  return parts.join("\n");
-}
+const drawnText = pdfText;
 const template = async (id: number) => ok(await admin.from("signing_templates").select("document_id, original_sha256, version, page_count").eq("id", id).single(), "read the template");
 
 beforeAll(async () => {

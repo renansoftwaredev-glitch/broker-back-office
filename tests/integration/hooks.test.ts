@@ -390,6 +390,25 @@ test("a custom value the field refuses is left out and the lead is still created
   expect(await contactsOf(h.clientId)).toMatchObject([{ email: "ana.lima@example.com", custom: {} }]);
 });
 
+// C576 fix round 1 (EN900 item 3): a long note is cut as a CSV row's is; a ZIP that is not one is left out, logged by field and reason only
+test("a long custom note is cut to 5000 characters and a bad ZIP is left out with a logged reason; the lead is created", async () => {
+  const h = await hook("Bounds", { mapping: { ...LEAD_MAPPING, fields: { ...LEAD_MAPPING.fields, custom: { notes: "notes", home_zip: "zip" } } } as unknown as NonNullable<Json> });
+  ok(
+    await admin.from("field_definitions").insert([
+      { client_id: h.clientId, object: "contact", key: "notes", label: "Notes", type: "text" },
+      { client_id: h.clientId, object: "contact", key: "home_zip", label: "Home ZIP code", type: "text" },
+    ]).select("id"),
+    "add custom fields",
+  );
+  const body = lead({ notes: "n".repeat(6000), zip: "ABCDE" });
+  expect((await deliver(h.publicId, body, signed(h.secret, "msg_bounds", body))).status).toBe(200);
+  expect(await contactsOf(h.clientId)).toMatchObject([{ email: "ana.lima@example.com", custom: { notes: "n".repeat(5000) } }]);
+  const lines = JSON.stringify(logged);
+  expect(lines).toContain("custom.home_zip: not a 5-digit ZIP code, left out");
+  expect(lines).toContain("custom.notes: cut to 5000 characters");
+  expect(lines).not.toContain("ABCDE");
+});
+
 test("a body that is not JSON answers 400 and writes nothing", async () => {
   const h = await hook("Not JSON");
   const body = "first_name=Ana&email=ana%40example.com";

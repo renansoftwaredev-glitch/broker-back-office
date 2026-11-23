@@ -15,7 +15,8 @@ vi.mock("@/lib/supabase/admin", async () => {
 });
 
 import { type LinkRow, LinkPanel } from "@/components/funding/link-panel";
-import { createDocumentLink, reviewDocumentRequest, revokeAuthorization, turnOffDocumentLink } from "@/lib/actions/links";
+import { startRenewal } from "@/lib/actions/renewals";
+import { askApplication, askFeeAgreement, askLenderConsent, createDocumentLink, reviewDocumentRequest, revokeAuthorization, turnOffDocumentLink } from "@/lib/actions/links";
 import {
   AUTH_KINDS,
   AUTH_SCOPE_KEYS,
@@ -27,6 +28,7 @@ import {
   LENDER_CLASS_WORDS,
 } from "@/lib/funding/authorizations";
 import { claimProblems } from "@/lib/funding/claims";
+import { FEE_AGREEMENT_TERMS } from "@/lib/funding/fee-agreement";
 import { LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
 import { isLinkToken, tokenHash } from "@/lib/proposals/token";
 import { checklistRequests, classForTitle } from "@/lib/vault/files";
@@ -35,6 +37,7 @@ import { fake, textOf } from "./fake-supabase";
 // The staff side of the document link (Funding Task 13): make a link with its requested documents and authorizations, review what the
 // client uploads, turn a link off, and record a client's revocation.
 const M = "11111111-1111-1111-1111-111111111111";
+const COPY_REFUSED = "Copy link is for demo clients and clients without the lender hub. Send the email instead.";
 const NOW = new Date("2026-10-09T15:00:00Z");
 const base = { client_id: 7, contact_id: 5, opportunity_id: 21 };
 const documents = [
@@ -214,6 +217,38 @@ test("FX-0 (C397): the fee consent goes as typed, an amount or a percent of what
   });
 });
 
+// F2-B (funding F-2 spec §5.2 (b)): the fee agreement is its exact terms, needing no published fee text (the database makes the agreement's
+// own on first use); "Another fee" takes none of the 4 agreement keys, and with no other fee text the database's words are said
+test("F2-B: the fee agreement goes as its exact terms with no fee text published; another fee refuses the agreement's keys", async () => {
+  const agreement = { kind: "fee_terms" as const, scope: { ...FEE_AGREEMENT_TERMS } };
+  fake.user = { id: M };
+  fake.ok("rpc.document_link_create", 41);
+  fake.ok("authorization_texts.select", []); // no fee text at all
+  expect(await link({ authorizations: [agreement] })).toMatchObject({ ok: true });
+  expect(fake.one("rpc.document_link_create").payload).toMatchObject({ p_items: expect.arrayContaining([{ kind: "authorization", authorization_kind: "fee_terms", scope: FEE_AGREEMENT_TERMS }]) });
+  for (const scope of [
+    { fee_bp: 300, fee_basis: "funded_amount", due_business_days: 2 },
+    { fee_bp: 300, fee_basis: "funded_amount", late_cents_per_business_day: 2500, late_max_business_days: 100 },
+    { ...FEE_AGREEMENT_TERMS, fee_bp: 300 },
+    { ...FEE_AGREEMENT_TERMS, agreement_version: 2 },
+    { ...FEE_AGREEMENT_TERMS, due_business_days: 31 },
+    { ...FEE_AGREEMENT_TERMS, late_max_business_days: 0 },
+  ]) {
+    fake.reset();
+    const result = await link({ authorizations: [{ kind: "fee_terms", scope }] });
+    expect(result, JSON.stringify(scope)).toMatchObject({ ok: false, fieldErrors: expect.any(Object) });
+    expect(fake.calls).toEqual([]);
+  }
+  fake.reset();
+  fake.user = { id: M };
+  fake.ok("authorization_texts.select", [{ kind: "fee_terms" }]);
+  fake.fail("rpc.document_link_create", { code: "FN011", message: "No other fee text is published. Ask an owner to publish one in Settings › Authorizations." });
+  expect(await link({ authorizations: [{ kind: "fee_terms", scope: { fee_bp: 300, fee_basis: "funded_amount" } }] })).toEqual({
+    ok: false,
+    error: "No other fee text is published. Ask an owner to publish one in Settings › Authorizations.",
+  });
+});
+
 test("FX-0 (FR59): only someone who may set the client's fee is offered the Fee terms box; anyone else is told who sets it", () => {
   const panel = (canSetFee: boolean) =>
     textOf(
@@ -362,6 +397,23 @@ test("inForce reads FR25 as the database does", () => {
   expect(inForce(grant, [{ ...revocation("2026-10-02T10:00:00+00:00", 29), kind: "texts" }])).toBe(true);
   expect(inForce({ ...grant, contact_id: null }, [])).toBe(false); // a deleted contact's grant is never in force
   expect(inForce({ ...grant, status: "revoked" }, [])).toBe(false);
+});
+
+// EN901 (I1): a fee consent's revocation withdraws only fee consents of its own sort: revoking an older 3% fee after the fee agreement was
+// signed leaves the agreement in force, as private.authorization_in_force reads it now
+test("EN901 I1: revoking another fee leaves the fee agreement in force, and the reverse", () => {
+  const terms = { fee_bp: 1000, fee_basis: "funded_amount", due_business_days: 2, late_cents_per_business_day: 2500, late_max_business_days: 100, agreement_version: 1 };
+  const fee = (id: number, at: string, scope: Record<string, unknown>, over: Record<string, unknown> = {}) =>
+    ({ id, contact_id: 7, kind: "fee_terms", status: "granted", revokes_id: null as number | null, captured_at: at, scope, ...over });
+  const other = fee(1, "2026-10-01T09:00:00+00:00", { fee_bp: 300, fee_basis: "funded_amount" });
+  const agreement = fee(2, "2026-10-02T09:00:00+00:00", terms);
+  const otherRevoked = fee(3, "2026-10-03T09:00:00+00:00", other.scope, { status: "revoked", revokes_id: 1 });
+  expect(inForce(agreement, [other, agreement, otherRevoked])).toBe(true);
+  expect(inForce(other, [other, agreement, otherRevoked])).toBe(false);
+  const agreementRevoked = fee(4, "2026-10-04T09:00:00+00:00", terms, { status: "revoked", revokes_id: 2 });
+  const laterOther = fee(5, "2026-10-01T10:00:00+00:00", { fee_cents: 150000 });
+  expect(inForce(laterOther, [laterOther, agreementRevoked])).toBe(true); // the agreement's revocation leaves another fee alone
+  expect(inForce(agreement, [agreement, agreementRevoked])).toBe(false);
 });
 
 // ---------------------------------------------------------------- the words the client reads, and the checklist prefill
@@ -546,4 +598,156 @@ test("an item key outside the catalogue, or the identity numbers (never an uploa
     expect(await link({ documents: [{ ...documents[0]!, item_key }] }), item_key).toMatchObject({ ok: false, fieldErrors: { "documents.0.item_key": "Choose an item from the list, or none" } });
     expect(fake.calls, item_key).toEqual([]);
   }
+});
+
+// F2-B (§5.2 (b), §16): Ask Dana asks the fee agreement through fee_agreement_ask (its refusals are its own plain words); on a demo client
+// only, the link's path comes back once, a token row of its own (link_token_add), so a link sent before keeps working
+test("F2-B: askFeeAgreement asks through fee_agreement_ask; a link to copy only on a demo client", async () => {
+  fake.user = { id: M };
+  fake.ok("rpc.fee_agreement_ask", 41);
+  expect(await askFeeAgreement({ opportunity_id: 21 })).toEqual({ ok: true, data: { link: null } });
+  expect(fake.one("rpc.fee_agreement_ask").payload).toEqual({ p_opportunity_id: 21 });
+  expect(fake.all("rpc.link_token_add")).toEqual([]);
+  fake.ok("opportunities.select", { client_id: 7, contact_id: 5 });
+  fake.ok("rpc.client_is_demo", false);
+  fake.allModulesOn(7); // EN904: the lender hub on, so the email is the way
+  expect(await askFeeAgreement({ opportunity_id: 21, copy: true })).toEqual({ ok: false, error: COPY_REFUSED });
+  expect(fake.all("rpc.link_token_add")).toEqual([]);
+  fake.ok("rpc.client_is_demo", true);
+  fake.ok("rpc.link_token_add", null);
+  const made = await askFeeAgreement({ opportunity_id: 21, copy: true });
+  expect(made).toMatchObject({ ok: true, data: { link: expect.stringMatching(/^\/d\/[A-Za-z0-9_-]{43}$/) } });
+  const token = (made as { data: { link: string } }).data.link.slice(3);
+  expect(fake.one("rpc.link_token_add").payload).toEqual({ p_client_id: 7, p_link_id: 41, p_token_hash: tokenHash(token), p_reason: "staff" });
+  fake.fail("rpc.fee_agreement_ask", { code: "22023", message: "Dana already signed the fee agreement." });
+  expect(await askFeeAgreement({ opportunity_id: 21 })).toEqual({ ok: false, error: "Dana already signed the fee agreement." });
+});
+
+// F2-H (Must fix 1): Send the application and the staff form ask through application_ask (the applicant's open link, or one made now); a link
+// not issued yet is issued at once by the server (a token nobody holds), one already issued is left as it is; on a demo client (or no lender
+// hub) the link's path comes back once instead, as Copy link
+test("F2-H: askApplication asks through application_ask and issues a link this press made", async () => {
+  fake.user = { id: M };
+  fake.ok("opportunities.select", { client_id: 7 });
+  fake.ok("rpc.application_ask", 33);
+  fake.ok("document_links.select", { issued_at: null, expires_at: "2026-10-23T15:00:00.000Z" });
+  fake.ok("rpc.document_link_issue_token", null);
+  expect(await askApplication({ opportunity_id: 21 })).toEqual({ ok: true, data: { link: null } });
+  expect(fake.one("rpc.application_ask").payload).toEqual({ p_opportunity_id: 21 });
+  expect(fake.one("rpc.document_link_issue_token").payload).toMatchObject({ p_link_id: 33, p_expires_at: "2026-10-23T15:00:00.000Z" });
+  expect(fake.all("rpc.link_token_add")).toEqual([]);
+  fake.calls.length = 0;
+  fake.ok("document_links.select", { issued_at: "2026-10-09T14:00:00.000Z", expires_at: "2026-10-23T15:00:00.000Z" });
+  expect(await askApplication({ opportunity_id: 21 })).toEqual({ ok: true, data: { link: null } });
+  expect(fake.all("rpc.document_link_issue_token")).toEqual([]); // a link already issued keeps its token
+  fake.fail("rpc.application_ask", { code: "22023", message: "The application is sent on an open business funding file." });
+  expect(await askApplication({ opportunity_id: 21 })).toEqual({ ok: false, error: "The application is sent on an open business funding file." });
+});
+
+test("F2-H: askApplication's Copy link, only where no client email can go, checked before anything is asked", async () => {
+  fake.user = { id: M };
+  fake.ok("opportunities.select", { client_id: 7 });
+  fake.ok("rpc.client_is_demo", false);
+  fake.allModulesOn(7);
+  expect(await askApplication({ opportunity_id: 21, copy: true })).toEqual({ ok: false, error: COPY_REFUSED });
+  expect(fake.all("rpc.application_ask")).toEqual([]);
+  fake.ok("rpc.client_is_demo", true);
+  fake.ok("rpc.application_ask", 33);
+  fake.ok("rpc.link_token_add", null);
+  expect(await askApplication({ opportunity_id: 21, copy: true })).toMatchObject({ ok: true, data: { link: expect.stringMatching(/^\/d\//) } });
+  expect(fake.one("rpc.link_token_add").payload).toMatchObject({ p_link_id: 33, p_reason: "staff" });
+  expect(fake.all("rpc.document_link_issue_token")).toEqual([]);
+});
+
+// Ruling EN938: Copy link wherever a client email can never really go: a typed demo client, a client without the lender hub, and a demo
+// agency's client (agencies.is_demo: its sends are recorded "Demo: not sent", EN283), read as EN283 reads it
+test("EN938: a demo agency's client gets the applicant's link to copy, with the lender hub on and no demo prospect", async () => {
+  fake.user = { id: M };
+  fake.ok("opportunities.select", { client_id: 7 });
+  fake.ok("rpc.client_is_demo", false);
+  fake.allModulesOn(7);
+  fake.ok("clients.select", { agencies: { is_demo: true } });
+  fake.ok("rpc.application_ask", 33);
+  fake.ok("rpc.link_token_add", null);
+  expect(await askApplication({ opportunity_id: 21, copy: true })).toMatchObject({ ok: true, data: { link: expect.stringMatching(/^\/d\/[A-Za-z0-9_-]{43}$/) } });
+  expect(fake.one("rpc.link_token_add").payload).toMatchObject({ p_link_id: 33, p_reason: "staff" });
+  // the agency is not the demo workspace: the email is the way, and nothing is asked
+  fake.calls.length = 0;
+  fake.ok("clients.select", { agencies: { is_demo: false } });
+  expect(await askApplication({ opportunity_id: 21, copy: true })).toEqual({ ok: false, error: COPY_REFUSED });
+  expect(fake.all("rpc.application_ask")).toEqual([]);
+});
+
+// F2-H (Must fix 2): Ask Dana to allow these lenders: one lenders_consent_ask for every lender named (a card's, one per issuer); its refusals
+// are its own plain words; Copy link as the other asks
+test("F2-H: askLenderConsent asks once for every lender, a card once per issuer", async () => {
+  fake.user = { id: M };
+  fake.ok("opportunities.select", { client_id: 7 });
+  fake.ok("rpc.lenders_consent_ask", 41);
+  const lenders = [{ lender_id: 3, issuer: null }, { lender_id: 4, issuer: null }];
+  expect(await askLenderConsent({ opportunity_id: 21, product: "Merchant cash advance", lenders })).toEqual({ ok: true, data: { link: null } });
+  expect(fake.all("rpc.lenders_consent_ask").map((c) => c.payload)).toEqual([{ p_opportunity_id: 21, p_product: "Merchant cash advance", p_lender_ids: [3, 4], p_issuer: null }]);
+  fake.calls.length = 0;
+  const cards = [{ lender_id: 3, issuer: "Pier Bank" }, { lender_id: 4, issuer: "Cove Bank" }, { lender_id: 5, issuer: "Pier Bank" }];
+  await askLenderConsent({ opportunity_id: 21, product: "Business credit card", lenders: cards });
+  expect(fake.all("rpc.lenders_consent_ask").map((c) => { const p = c.payload as Record<string, unknown>; return [p.p_lender_ids, p.p_issuer]; })).toEqual([[[3, 5], "Pier Bank"], [[4], "Cove Bank"]]);
+  fake.fail("rpc.lenders_consent_ask", { code: "22023", message: "Publish the application authorization text first, under Settings, Authorizations." });
+  expect(await askLenderConsent({ opportunity_id: 21, product: "Merchant cash advance", lenders })).toEqual({
+    ok: false,
+    error: "Publish the application authorization text first, under Settings, Authorizations.",
+  });
+  // the client reads the issuer as typed (FR29): a promise is refused before anything is asked
+  fake.calls.length = 0;
+  expect(await askLenderConsent({ opportunity_id: 21, product: "Business credit card", lenders: [{ lender_id: 3, issuer: "Guaranteed approval bank" }] })).toMatchObject({ ok: false });
+  expect(fake.all("rpc.lenders_consent_ask")).toEqual([]);
+  fake.ok("rpc.lenders_consent_ask", 41);
+  fake.ok("rpc.client_is_demo", true);
+  fake.ok("rpc.link_token_add", null);
+  expect(await askLenderConsent({ opportunity_id: 21, product: "Merchant cash advance", lenders, copy: true })).toMatchObject({ ok: true, data: { link: expect.stringMatching(/^\/d\//) } });
+  expect(fake.one("rpc.link_token_add").payload).toMatchObject({ p_link_id: 41, p_reason: "staff" });
+});
+
+// EN901 (M11): Copy link is a demo client's only, checked before anything is asked; (M12) the agreement's key is never a document's
+test("EN901 M11: a link to copy on a client that is not a demo asks nothing", async () => {
+  fake.user = { id: M };
+  fake.ok("opportunities.select", { client_id: 7, contact_id: 5 });
+  fake.ok("rpc.client_is_demo", false);
+  fake.allModulesOn(7);
+  expect(await askFeeAgreement({ opportunity_id: 21, copy: true })).toEqual({ ok: false, error: COPY_REFUSED });
+  expect(fake.all("rpc.fee_agreement_ask")).toEqual([]);
+});
+
+// EN904: a client without the lender hub sends no client email (client_message_approve needs it), so the agreement's link is copied there too
+test("EN904: on a client without the lender hub, Ask Dana gives the agreement's link to copy", async () => {
+  fake.user = { id: M };
+  fake.ok("opportunities.select", { client_id: 7, contact_id: 5 });
+  fake.ok("rpc.client_is_demo", false);
+  fake.ok("rpc.client_entitlements", [{ client_id: 7, all_modules: false, modules: [], usage: {} }]);
+  fake.ok("rpc.fee_agreement_ask", 41);
+  fake.ok("rpc.link_token_add", null);
+  const made = await askFeeAgreement({ opportunity_id: 21, copy: true });
+  expect(made).toMatchObject({ ok: true, data: { link: expect.stringMatching(/^\/d\/[A-Za-z0-9_-]{43}$/) } });
+  expect(fake.one("rpc.link_token_add").payload).toMatchObject({ p_link_id: 41, p_reason: "staff" });
+});
+
+test("EN901 M12: a document never asks for the fee agreement (it is signed, on its own request)", async () => {
+  const result = await link({ documents: [{ title: "Fee agreement", class: "business_document", item_key: "fee_agreement" }] });
+  expect(result).toMatchObject({ ok: false, fieldErrors: { "documents.0.item_key": expect.any(String) } });
+  expect(fake.calls).toEqual([]);
+});
+
+// F2-H (Must fix 1): Start the renewal's new deal has its applicant link (renewal_start makes it); the server issues it at once, and the
+// renewal is made whatever the link's answer (no contact, no link: its Send the application makes one later)
+test("F2-H: startRenewal issues the renewal's applicant link", async () => {
+  fake.user = { id: M };
+  fake.ok("rpc.renewal_start", 88);
+  fake.ok("opportunities.select", { client_id: 7 });
+  fake.ok("rpc.application_ask", 34);
+  fake.ok("document_links.select", { issued_at: null, expires_at: "2026-10-23T15:00:00.000Z" });
+  fake.ok("rpc.document_link_issue_token", null);
+  expect(await startRenewal({ opportunity_id: 21 })).toEqual({ ok: true, data: { id: 88 } });
+  expect(fake.one("rpc.application_ask").payload).toEqual({ p_opportunity_id: 88 });
+  expect(fake.one("rpc.document_link_issue_token").payload).toMatchObject({ p_link_id: 34 });
+  fake.fail("rpc.application_ask", { code: "22023", message: "Add a contact to this deal first." });
+  expect(await startRenewal({ opportunity_id: 21 })).toEqual({ ok: true, data: { id: 88 } });
 });

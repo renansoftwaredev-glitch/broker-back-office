@@ -3,10 +3,12 @@
 // name; the request is signing's own, made with no invite email, and its done email sends the signed copy; staff send the application to
 // sign by email (sendApplicationToSign) and a later portal sign of the same answers reuses that request and ends its emailed link; the deal
 // page's read (getApplicationState). Emails go to a fake sender (the client's settings point at a connected Gmail account never called).
+import { execFile } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { decodePDFRawStream, PDFArray, PDFDocument, type PDFRawStream } from "@pdfme/pdf-lib";
+import { promisify } from "node:util";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
+import { asOwnAgency, Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
+import { pdfText } from "./pdf-text";
 
 process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // FC7: this run's own KEK unless the environment has one
 
@@ -42,20 +44,25 @@ vi.mock("@/lib/proposals/token", async (actual) => {
 });
 
 import { POST as answersRoute } from "@/app/(public)/d/[token]/answers/route";
+import { POST as portalCode } from "@/app/(public)/d/[token]/code/route";
 import { POST as portalSign } from "@/app/(public)/d/[token]/sign/route";
+import { POST as codeRoute } from "@/app/(public)/s/[token]/code/route";
 import { GET as documentRoute } from "@/app/(public)/s/[token]/document/route";
 import { POST as consentRoute } from "@/app/(public)/s/[token]/consent/route";
 import { POST as signRoute } from "@/app/(public)/s/[token]/sign/route";
 import { getApplicationState, sendApplicationToSign } from "@/lib/actions/applications";
 import { CERTIFICATION } from "@/lib/funding/application-pdf";
 import { composeApplication, shownHash } from "@/lib/funding/application-server";
+import { CLAUSES, FEE_AGREEMENT_SHA256, FEE_AGREEMENT_TERMS } from "@/lib/funding/fee-agreement";
+import { packageDocuments, signedCopies } from "@/lib/funding/submissions";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { newLinkToken, tokenHash } from "@/lib/proposals/token";
 import { disclosureSha256, PORTAL_DISCLOSURE_VERSION, portalDisclosureText } from "@/lib/signing/disclosure";
 import { resolveSigningLink } from "@/lib/signing/link";
 import { portalDisclosure } from "@/lib/signing/steps";
+import { readSealed } from "@/lib/signing/store";
 import { scopedDb } from "@/lib/sync/scoped-db";
-import { portalView, resolveDocumentLink } from "@/lib/vault/link";
+import { issueDocumentLink, portalView, resolveDocumentLink } from "@/lib/vault/link";
 
 const APP = "http://localhost:3100";
 const admin = localAdmin();
@@ -72,40 +79,55 @@ const TOKEN = /\/s\/([A-Za-z0-9_-]{43})/;
 // a link token: exactly 43 base64url characters (a SHA-256 in hex is a longer run, so it is not one)
 const ANY_TOKEN = /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/;
 const ctx = (token: string) => ({ params: Promise.resolve({ token }) });
-const json = (path: string, body: unknown) => {
+let presses = 0;
+const json = (path: string, body: unknown, cookie?: string) => {
   const text = JSON.stringify(body);
   return new Request(`${APP}${path}`, {
     method: "POST",
     body: text,
-    headers: { origin: "null", "content-type": "application/json", "content-length": String(Buffer.byteLength(text)), "user-agent": "Portal browser", "x-forwarded-for": "203.0.113.9" },
+    // each press from its own address (fix round 3, P1: the sign route counts 60 posts a minute per address; this file presses more)
+    headers: { origin: "null", "content-type": "application/json", "content-length": String(Buffer.byteLength(text)), "user-agent": "Portal browser", "x-forwarded-for": `203.0.113.${(++presses % 250) + 1}`, ...(cookie && { cookie }) },
   });
 };
-const form = (path: string, fields: Record<string, string>) => {
+// each form post from its own address (ES-2a fix round 2, N1: the code step counts 60 posts a minute per address; this file posts more)
+let posts = 0;
+const form = (path: string, fields: Record<string, string>, cookie?: string) => {
   const body = new URLSearchParams(fields).toString();
+  posts += 1;
   return new Request(`${APP}${path}`, {
     method: "POST",
     body,
-    headers: { "content-type": "application/x-www-form-urlencoded", "content-length": String(Buffer.byteLength(body)), "user-agent": "Integration", accept: "application/json" },
+    headers: {
+      "content-type": "application/x-www-form-urlencoded", "content-length": String(Buffer.byteLength(body)), "user-agent": "Integration", accept: "application/json",
+      "x-forwarded-for": `198.51.100.${(posts % 250) + 1}`, ...(cookie && { cookie }),
+    },
   });
 };
-
-// the text drawn on every page of a PDF (hex strings, as pdf-lib writes them), decoded
-async function drawnText(bytes: Uint8Array): Promise<string> {
-  const doc = await PDFDocument.load(bytes);
-  return doc
-    .getPages()
-    .map((page) => {
-      const contents = page.node.Contents();
-      const streams = contents instanceof PDFArray ? Array.from({ length: contents.size() }, (_, i) => contents.lookup(i)) : [contents];
-      return streams
-        .map((s) => [...new TextDecoder("latin1").decode(decodePDFRawStream(s as PDFRawStream).decode()).matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)].map((m) => Buffer.from(m[1]!, "hex").toString("latin1")).join(" "))
-        .join(" ");
-    })
-    .join("\n");
+// Task ES-2a (item 8): a funding document's /s/ link asks for an emailed code first; this asks for one, types it and returns the cookie
+async function passCode(token: string): Promise<string> {
+  expect(await (await codeRoute(form(`/s/${token}/code`, { action: "send" }), ctx(token))).json()).toEqual({ done: "code_sent" });
+  const code = /\b(\d{6})\b/.exec(mail.sent.at(-1)!.body)![1]!;
+  const passed = await codeRoute(form(`/s/${token}/code`, { action: "check", code }), ctx(token));
+  expect(await passed.clone().json()).toEqual({ done: "identity" });
+  return passed.headers.get("set-cookie")!.split(";")[0]!;
 }
 
-// A funding file with its portal link: the deal's answers, the two boxes and the application asked; the token as the emailed link holds it.
-async function file(first: string) {
+// ES-2a fix round 1 (item 1): the portal asks the emailed code before it signs; this asks for one on the portal link, types it and returns
+// the browser's cookie (name=value, as a browser sends it back)
+async function portalPass(token: string): Promise<string> {
+  expect(await (await portalCode(form(`/d/${token}/code`, { action: "send" }), ctx(token))).json()).toEqual({ done: "sent" });
+  const code = /\b(\d{6})\b/.exec(mail.sent.at(-1)!.body)![1]!;
+  const passed = await portalCode(form(`/d/${token}/code`, { action: "check", code }), ctx(token));
+  expect(await passed.clone().json()).toEqual({ done: "passed" });
+  return passed.headers.get("set-cookie")!.split(";")[0]!;
+}
+
+// the text drawn on every page of a PDF, as a reader extracts it (Task ES-2a: the signed copy draws with Unicode fonts)
+const drawnText = pdfText;
+
+// A funding file with its portal link: the deal's answers, the two boxes and the application asked; the token as the emailed link holds it,
+// and (ES-2a fix round 1, item 1) the cookie of a browser that passed the emailed code on it, unless `pass` is false.
+async function file(first: string, pass = true) {
   const company = ok(await admin.from("companies").insert({ client_id: clientId, name: `${first} Bakery LLC` }).select("id").single(), "make a company").id;
   const contact = ok(
     await admin.from("contacts").insert({ client_id: clientId, first_name: first, last_name: "Reyes", email: `${first.toLowerCase()}.${stamp}@example.test`, company_id: company, custom: { ownership_percent: 60 } }).select("id").single(),
@@ -133,7 +155,8 @@ async function file(first: string) {
   const { token } = newLinkToken();
   const issued = await admin.rpc("link_token_add", { p_client_id: clientId, p_link_id: linkId, p_token_hash: tokenHash(token), p_reason: "staff" });
   if (issued.error) throw new Error(`fixture: could not issue the link's token: ${issued.error.code}`);
-  return { contact, deal, linkId, token, boxes: requests.filter((r) => r.kind === "authorization").map((r) => r.id), email: `${first.toLowerCase()}.${stamp}@example.test` };
+  const cookie = pass ? await portalPass(token) : undefined;
+  return { contact, deal, linkId, token, cookie, boxes: requests.filter((r) => r.kind === "authorization").map((r) => r.id), email: `${first.toLowerCase()}.${stamp}@example.test` };
 }
 // C478 (Task F1-2j): the page posts the hash of the lines it shows (required now), built here as the page builds it; a body that names
 // `shown` (undefined included) posts its own
@@ -144,7 +167,7 @@ const shownNow = async (deal: number) => {
 };
 const sign = async (f: Awaited<ReturnType<typeof file>>, body: Record<string, unknown> = {}) =>
   portalSign(
-    json(`/d/${f.token}/sign`, { requestIds: f.boxes, eRecords: true, name: "Dee Reyes", ...(Object.hasOwn(body, "shown") ? {} : { shown: await shownNow(f.deal) }), ...body }),
+    json(`/d/${f.token}/sign`, { requestIds: f.boxes, eRecords: true, name: "Dee Reyes", ...(Object.hasOwn(body, "shown") ? {} : { shown: await shownNow(f.deal) }), ...body }, f.cookie),
     ctx(f.token),
   );
 const requestsOf = async (deal: number) =>
@@ -153,6 +176,7 @@ const eventsOf = async (requestId: number) =>
   ok(await admin.from("signing_events").select("kind, email, detail, signing_signers!inner(request_id)").eq("signing_signers.request_id", requestId).order("id"), "read the events");
 const contracts = async (deal: number) => ok(await admin.from("vault_documents").select("id, status, source").eq("opportunity_id", deal).eq("class", "contract").order("id"), "read the contracts");
 const granted = async (contact: number) => ok(await admin.from("authorizations").select("kind").eq("contact_id", contact).eq("status", "granted").order("kind"), "read the permissions").map((a) => a.kind);
+const digestOf = async (requestId: number) => ok(await admin.from("signing_requests").select("answers_sha256").eq("id", requestId).single(), "read the digest").answers_sha256;
 const application = async (linkId: number) => ok(await admin.from("document_requests").select("status").eq("link_id", linkId).eq("kind", "application").single(), "read the application").status;
 
 beforeAll(async () => {
@@ -199,6 +223,69 @@ test("a refused sign leaves nothing behind: no request, no document, no permissi
   expect(await application(f.linkId)).toBe("needed");
 });
 
+// ES-2a fix round 1 (as /s/ since item 14, review m8): a name the copy cannot print is refused before anything is written, on both branches
+// of link_application_sign (a new request, the reuse of one staff emailed): no request, no portal or code event, no consent, no permission,
+// no signature; then a name that prints signs (the fee agreement alone: the F2-B test below)
+test("ES-2a fix 1: a portal sign refused for its name (GLYPH) records nothing on either branch; a name that prints then signs", async () => {
+  const glyph = async (response: Response) => expect([response.status, ((await response.json()) as { error: string }).error]).toEqual([400, "GLYPH"]);
+  const f = await file("Gil");
+  await glyph(await sign(f, { name: "Gil 😀 Reyes" }));
+  expect([await requestsOf(f.deal), await contracts(f.deal), await granted(f.contact)]).toEqual([[], [], []]);
+  expect(await (await sign(f)).json()).toEqual({ done: "signed" });
+  const [made] = await requestsOf(f.deal);
+  expect(made).toMatchObject({ purpose: "funding_application", status: "signed" });
+  expect((await eventsOf(made!.id)).map((e) => e.kind)).toEqual(expect.arrayContaining(["consented", "signed"]));
+
+  const g = await file("Hal");
+  session.client = owner.client;
+  const sent = await sendApplicationToSign({ opportunity_id: g.deal });
+  if (!sent.ok) throw new Error(sent.error);
+  const before = (await eventsOf(sent.data.request_id)).map((e) => e.kind);
+  await glyph(await sign(g, { name: "Hal כהן" }));
+  expect((await eventsOf(sent.data.request_id)).map((e) => e.kind)).toEqual(before);
+  expect(await granted(g.contact)).toEqual([]);
+  expect(await (await sign(g)).json()).toEqual({ done: "signed" });
+  expect((await requestsOf(g.deal)).map((r) => [r.id, r.status])).toEqual([[sent.data.request_id, "signed"]]); // the emailed one, reused
+});
+
+// ES-2a fix round 1 (item 1, security review I1): the portal asks the emailed code before it signs, with the signer link's rules, by plain
+// form posts (no JavaScript); without a browser that passed, Sign and send is IDENTITY and nothing is written
+test("ES-2a fix 1: the portal signs nothing until this browser typed the code emailed to the link's contact", async () => {
+  const f = await file("Ivy", false);
+  const refused = await sign(f);
+  expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([403, "IDENTITY"]);
+  expect([await requestsOf(f.deal), await contracts(f.deal), await granted(f.contact)]).toEqual([[], [], []]);
+  // a form post (no script): 303 back to the page, saying what happened
+  const plain = (fields: Record<string, string>) => {
+    const request = form(`/d/${f.token}/code`, fields);
+    request.headers.delete("accept");
+    return portalCode(request, ctx(f.token));
+  };
+  const sent = await plain({ action: "send" });
+  expect([sent.status, sent.headers.get("location")]).toEqual([303, `/d/${f.token}?code=sent`]);
+  const email = mail.sent.at(-1)!;
+  expect([email.to, email.subject]).toEqual([f.email, `Your code to sign with Trifecta Funding ${stamp}`]);
+  const code = /\b(\d{6})\b/.exec(email.body)![1]!;
+  const stored = ok(await admin.from("messages").select("kind, body").eq("contact_id", f.contact).eq("kind", "signing_code"), "read the code email");
+  expect(stored.map((m) => m.body!.includes(code))).toEqual([false]); // the stored copy never holds the code
+  const soon = await plain({ action: "send" });
+  expect(soon.headers.get("location")).toBe(`/d/${f.token}?code_error=CODE_SOON`); // one a minute
+  const wrong = await plain({ action: "check", code: code === "000000" ? "111111" : "000000" });
+  expect([wrong.headers.get("location"), wrong.headers.get("set-cookie")]).toEqual([`/d/${f.token}?code_error=CODE_WRONG`, null]);
+  // a cookie from another browser, or none, still signs nothing
+  expect((await portalSign(json(`/d/${f.token}/sign`, { requestIds: f.boxes, eRecords: true, name: "Ivy Reyes", shown: await shownNow(f.deal) }, `signer_check=${newLinkToken().token}`), ctx(f.token))).status).toBe(403);
+  const passed = await plain({ action: "check", code });
+  expect(passed.headers.get("location")).toBe(`/d/${f.token}?code=passed`);
+  const cookie = passed.headers.get("set-cookie")!;
+  expect(cookie).toContain(`Path=/d/${f.token}`);
+  expect(cookie).toContain("HttpOnly");
+  const response = await sign({ ...f, cookie: cookie.split(";")[0]! });
+  expect(await response.json()).toEqual({ done: "signed" });
+  const [request] = await requestsOf(f.deal);
+  const pass = (await eventsOf(request!.id)).find((e) => e.kind === "identity_passed");
+  expect(pass?.detail).toMatchObject({ check: "email_code", portal: true });
+});
+
 test("link to signed: signing's request with no invite email, consent to the portal's own disclosure (C448), the signed copy by its done email", async () => {
   const f = await file("Dee");
   const sent = mail.sent.length;
@@ -214,11 +301,14 @@ test("link to signed: signing's request with no invite email, consent to the por
   expect(await response.json()).toEqual({ done: "signed" });
   const [request] = await requestsOf(f.deal);
   expect(request).toMatchObject({ status: "signed", purpose: "funding_application", remind_every_days: 0 });
+  // EN908 (M8): the applicant's portal sign keeps the answers' digest (C575), the applicant's own
+  expect(await digestOf(request!.id)).toBe(`\\x${(await composeApplication(scopedDb(admin, clientId), f.deal, `Trifecta Funding ${stamp}`)).answersSha256}`);
   const events = await eventsOf(request!.id);
-  expect(events.map((e) => e.kind)).toEqual(["portal", "viewed", "consented", "signed", "email_sent"]);
+  expect(events.map((e) => e.kind)).toEqual(["portal", "identity_passed", "viewed", "consented", "signed", "email_sent"]);
   expect(events[0]!.email).toBeNull(); // m8: the first event names no address
+  expect(events[1]!.detail).toMatchObject({ check: "email_code", portal: true }); // ES-2a fix round 1 (item 1): the code it passed
   // C448: the portal's own disclosure, its version and the SHA-256 of its lines, which name the business's email and phone
-  expect(events[2]!.detail).toMatchObject({ disclosure_version: PORTAL_DISCLOSURE_VERSION, disclosure_sha256: disclosureSha256(PORTAL_LINES()) });
+  expect(events[3]!.detail).toMatchObject({ disclosure_version: PORTAL_DISCLOSURE_VERSION, disclosure_sha256: disclosureSha256(PORTAL_LINES()) });
   // the permissions as the authorizations route records them, and the application ends done
   expect(await granted(f.contact)).toEqual(["credit_pull", "data_sharing"]);
   expect(await application(f.linkId)).toBe("done");
@@ -227,22 +317,24 @@ test("link to signed: signing's request with no invite email, consent to the por
   expect(emails.map((m) => [m.to, m.subject])).toEqual([[f.email, "Signed: Business funding application"]]);
   expect(emails[0]!.body).not.toContain("replaces the one we sent before"); // the applicant was sent no link before
   const kinds = ok(await admin.from("messages").select("kind, body").eq("contact_id", f.contact), "read the stored emails");
-  expect(kinds.map((m) => m.kind)).toEqual(["signing_done"]);
+  expect(kinds.map((m) => m.kind).sort()).toEqual(["signing_code", "signing_done"]); // the portal's code email (ES-2a fix round 1), then the copy
   // the signed copy, by the done email's own link: the original's pages, the signature page and the certificate with the portal's words
   const copyToken = TOKEN.exec(emails[0]!.body)![1]!;
   expect((await resolveSigningLink(admin, copyToken))?.mode).toBe("copy");
-  const copy = await documentRoute(new Request(`${APP}/s/${copyToken}/document`, { headers: { "user-agent": "Integration" } }), ctx(copyToken));
+  const cookie = await passCode(copyToken); // ES-2a (item 8): a funding document's copy link is checked too
+  const copy = await documentRoute(new Request(`${APP}/s/${copyToken}/document`, { headers: { "user-agent": "Integration", cookie } }), ctx(copyToken));
   const bytes = new Uint8Array(await copy.arrayBuffer());
   expect(sha256(bytes)).toBe((request!.signed_sha256 as string).replace(/^\\x/, ""));
   const text = await drawnText(bytes);
   expect(text).toContain("Business funding application");
-  expect(text).toContain("Signed in the portal, no email sent");
+  expect(text).toContain("Signed through the applicant's own portal");
+  expect(text).toMatch(new RegExp(`Identity check: a code emailed to ${f.email}, passed [0-9: -]{19} UTC, signed in the applicant's\\s+own portal`)); // the line wraps
   // the signer token was never sent, logged or kept: no stored body, event or log line holds a token
   expect(kinds.every((m) => !ANY_TOKEN.test(m.body ?? ""))).toBe(true);
   expect(events.every((e) => !ANY_TOKEN.test(JSON.stringify(e.detail)))).toBe(true);
   expect(JSON.stringify(logged)).not.toMatch(ANY_TOKEN);
   // the route minted the signer's token first, then signing's done email a fresh one: the signer token went nowhere
-  expect(minted.tokens).toHaveLength(2);
+  expect(minted.tokens).toHaveLength(3); // and the third, the code step's cookie (ES-2a, item 8)
   expect(copyToken).toBe(minted.tokens[1]);
   expect(mail.sent.some((m) => m.body.includes(minted.tokens[0]!))).toBe(false);
   expect(await resolveSigningLink(admin, minted.tokens[0]!)).toBeNull(); // and it no longer opens anything
@@ -319,6 +411,8 @@ test("staff send the application to sign by email; a portal sign of the same ans
   const sent = await sendApplicationToSign({ opportunity_id: f.deal });
   if (!sent.ok) throw new Error(sent.error);
   expect(sent.data.emailed).toBe(true);
+  // EN908 (M8): the staff send keeps the answers' digest too (C575)
+  expect(await digestOf(sent.data.request_id)).toBe(`\\x${(await composeApplication(scopedDb(admin, clientId), f.deal, `Trifecta Funding ${stamp}`)).answersSha256}`);
   const invite = mail.sent.at(-1)!;
   expect([invite.to, invite.subject]).toEqual([f.email, "Please sign: Business funding application"]);
   const emailed = TOKEN.exec(invite.body)![1]!;
@@ -330,6 +424,10 @@ test("staff send the application to sign by email; a portal sign of the same ans
 
   expect(await (await sign(f)).json()).toEqual({ done: "signed" });
   expect((await requestsOf(f.deal)).map((r) => [r.id, r.status])).toEqual([[request!.id, "signed"]]); // reused, not a second request
+  // ES-2a fix round 1 (item 1): the reuse records that it was signed in the portal, after the emailed code the browser passed there
+  const kinds = (await eventsOf(request!.id)).map((e) => e.kind);
+  expect(kinds.slice(0, 4)).toEqual(["sent", "email_sent", "portal", "identity_passed"]);
+  expect(kinds).toContain("signed");
   expect(await resolveSigningLink(admin, emailed)).toBeNull(); // the emailed link stopped working
   expect((await contracts(f.deal)).map((d) => d.status)).toEqual(["stored", "stored"]); // no orphan: the one original and the signed copy
   expect(await getApplicationState({ opportunity_id: f.deal })).toEqual({ ok: true, data: { state: "signed", request_id: request!.id } });
@@ -345,8 +443,11 @@ test("an application staff emailed and the signer signed on /s/ ends the link's 
   const sent = await sendApplicationToSign({ opportunity_id: f.deal });
   if (!sent.ok) throw new Error(sent.error);
   const token = TOKEN.exec(mail.sent.at(-1)!.body)![1]!;
-  expect(await (await consentRoute(form(`/s/${token}/consent`, { consent: "on" }), ctx(token))).json()).toEqual({ done: "consented" });
-  expect(await (await signRoute(form(`/s/${token}/sign`, { name: "Lee Reyes", method: "typed" }), ctx(token))).json()).toEqual({ done: "signed" });
+  // ES-2a (item 8): a funding application asks for an emailed code by default; until it passes, the /s/ routes refuse
+  expect(await (await consentRoute(form(`/s/${token}/consent`, { consent: "on" }), ctx(token))).json()).toEqual({ error: "IDENTITY" });
+  const cookie = await passCode(token);
+  expect(await (await consentRoute(form(`/s/${token}/consent`, { consent: "on" }, cookie), ctx(token))).json()).toEqual({ done: "consented" });
+  expect(await (await signRoute(form(`/s/${token}/sign`, { name: "Lee Reyes", method: "typed" }, cookie), ctx(token))).json()).toEqual({ done: "signed" });
   expect(mail.sent.at(-1)!.subject).toBe("Signed: Business funding application");
   expect(await application(f.linkId)).toBe("done");
 });
@@ -428,4 +529,442 @@ test("C472: a sign whose shown application or disclosure changed since the page 
   const ok200 = await sign(f, { shown: await page() });
   expect([ok200.status, await ok200.json()]).toEqual([200, { done: "signed" }]);
   ok(await admin.from("broker_profiles").update({ phone: "+14075550100" }).eq("client_id", clientId).select("id"), "the phone back for the other tests");
+});
+
+// ---------------------------------------------------------------- F2-B (funding F-2 spec §5.2 (c), §5.6): the fee agreement
+
+// The agreement request on the link (its scope the agreement's terms: the database gives it the agreement's own text, made on first use)
+const askAgreement = async (linkId: number) =>
+  ok(
+    await admin
+      .from("document_requests")
+      .insert({ client_id: clientId, link_id: linkId, kind: "authorization", position: 4, title: "x", authorization_kind: "fee_terms", text_id: boxTexts.data_sharing, scope: { ...FEE_AGREEMENT_TERMS } })
+      .select("id, title, item_key")
+      .single(),
+    "ask the fee agreement",
+  );
+// the client's own, a different one at each point (EN901 M13), never the "DR" signing derives from "Dee Reyes"
+const TYPED = ["D.R.", "DR1", "D.Re", "dr", "D-R", "DeeR", "D. R."];
+const agreementRequests = async (deal: number) => (await requestsOf(deal)).filter((r) => r.purpose === "fee_agreement");
+const originalText = async (documentId: number) => drawnText(await readSealed(scopedDb(admin, clientId), admin, documentId, null));
+const agreementGrant = async (contact: number) =>
+  ok(await admin.from("authorizations").select("scope, text_sha256").eq("contact_id", contact).eq("kind", "fee_terms").eq("status", "granted"), "read the fee grant");
+
+test("F2-B: one Sign and send signs the application and the fee agreement, the client's typed initials printed, and writes the fee grant", async () => {
+  const f = await file("Dee");
+  const asked = await askAgreement(f.linkId);
+  expect(asked).toMatchObject({ title: "Fee agreement", item_key: "fee_agreement" });
+  // INITIALS before anything is written
+  const short = await sign(f, { requestIds: [...f.boxes, asked.id], initials: TYPED.slice(0, 6) });
+  expect([short.status, ((await short.json()) as { error: string }).error]).toEqual([400, "INITIALS"]);
+  expect([await requestsOf(f.deal), await contracts(f.deal)]).toEqual([[], []]);
+  const started = performance.now();
+  const response = await sign(f, { requestIds: [...f.boxes, asked.id], initials: TYPED });
+  const took = performance.now() - started;
+  console.info(`F2-B sign press (application and fee agreement): ${Math.round(took)} ms`);
+  expect(await response.json()).toEqual({ done: "signed" });
+  expect(took).toBeLessThan(30_000); // §5.2 (c) [A]: under maxDuration's 60 s with room
+  const requests = await requestsOf(f.deal);
+  expect(requests.map((r) => `${r.purpose} ${r.status}`).sort()).toEqual(["fee_agreement signed", "funding_application signed"]);
+  const [agreement] = await agreementRequests(f.deal);
+  expect(agreement).toMatchObject({ status: "signed", remind_every_days: 0 });
+  const text = await originalText(agreement!.original_document_id);
+  for (let n = 1; n <= 7; n += 1) expect(text).toContain(`${n}. Initials: ${TYPED[n - 1]}`); // each point its own, in order
+  expect(text).toContain("Full name: Dee Reyes");
+  expect(text).toContain("FastAppPros LLC");
+  // the grant: the agreement's terms on its text, and the request done
+  expect(await agreementGrant(f.contact)).toEqual([{ scope: expect.objectContaining(FEE_AGREEMENT_TERMS), text_sha256: `\\x${FEE_AGREEMENT_SHA256}` }]);
+  expect(ok(await admin.from("document_requests").select("status").eq("id", asked.id).single(), "read the request").status).toBe("done");
+  // never in a lender package: the deal's contracts list only the application's signed copy (F2-2b)
+  const stored = ok(await admin.from("vault_documents").select("id, class, file_name, status").eq("opportunity_id", f.deal), "read the files");
+  const signed = ok(await admin.from("signing_requests").select("status, signed_document_id, signing_signers(name)").eq("opportunity_id", f.deal).eq("purpose", "funding_application"), "read the application");
+  const listed = packageDocuments(stored, ["contract"], signedCopies(signed)).documents.map((d) => d.id);
+  expect(listed).toEqual([signed[0]!.signed_document_id]);
+  expect(listed).not.toContain(agreement!.signed_document_id);
+  expect(listed).not.toContain(agreement!.original_document_id);
+});
+
+test("F2-B: on a link holding only the agreement, the press signs it alone; INITIALS, CHANGED and GLYPH write nothing", async () => {
+  const f = await file("Ann");
+  const linkId = ok(
+    await admin.from("document_links").insert({ client_id: clientId, contact_id: f.contact, opportunity_id: f.deal, token_hash: newLinkToken().hash, expires_at: new Date(Date.now() + 14 * 86_400_000).toISOString() }).select("id").single(),
+    "make the agreement's link",
+  ).id;
+  const asked = await askAgreement(linkId);
+  const { token } = newLinkToken();
+  const issued = await admin.rpc("link_token_add", { p_client_id: clientId, p_link_id: linkId, p_token_hash: tokenHash(token), p_reason: "staff" });
+  if (issued.error) throw new Error(`fixture: could not issue the agreement link's token: ${issued.error.code}`);
+  const business = `Trifecta Funding ${stamp}`;
+  const shown = shownHash([...CLAUSES], (await portalDisclosure(scopedDb(admin, clientId), business)).lines);
+  const cookie = await portalPass(token); // ES-2a fix round 1 (item 1)
+  const press = (body: Record<string, unknown>) => portalSign(json(`/d/${token}/sign`, { requestIds: [asked.id], eRecords: true, name: "Ann Reyes", initials: TYPED, shown, ...body }, cookie), ctx(token));
+  // ES-2a fix round 1 (m8 on the portal): a name the copy cannot print, before the agreement's request, consent or signature
+  for (const [body, status, error] of [[{ initials: [...TYPED.slice(0, 6), ""] }, 400, "INITIALS"], [{ shown: await shownNow(f.deal) }, 409, "CHANGED"], [{ name: "Ann 😀 Reyes" }, 400, "GLYPH"]] as const) {
+    const refused = await press(body);
+    expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([status, error]);
+  }
+  expect([await requestsOf(f.deal), await contracts(f.deal), await agreementGrant(f.contact)]).toEqual([[], [], []]);
+  const started = performance.now();
+  expect(await (await press({})).json()).toEqual({ done: "signed" });
+  console.info(`F2-B sign press (the fee agreement alone): ${Math.round(performance.now() - started)} ms`);
+  expect((await requestsOf(f.deal)).map((r) => [r.purpose, r.status])).toEqual([["fee_agreement", "signed"]]);
+  expect(await agreementGrant(f.contact)).toHaveLength(1);
+  expect(await application(f.linkId)).toBe("needed"); // the application on the other link is untouched
+  const again = await press({});
+  expect([again.status, ((await again.json()) as { error: string }).error]).toEqual([409, "SIGNED"]);
+
+  // EN901 (M1): signed, but the grant was never written (its write failed after the signature): the next press writes the grant only,
+  // with no second signed copy
+  superuserQuery(`update public.document_requests set status = 'needed', authorization_id = null where id = ${asked.id} returning id`);
+  superuserQuery(`delete from public.authorizations where contact_id = ${f.contact} and kind = 'fee_terms' returning id`);
+  const contractsBefore = (await contracts(f.deal)).length;
+  expect(await (await press({})).json()).toEqual({ done: "signed" });
+  expect((await requestsOf(f.deal)).map((r) => [r.purpose, r.status])).toEqual([["fee_agreement", "signed"]]);
+  expect((await contracts(f.deal)).length).toBe(contractsBefore);
+  expect(await agreementGrant(f.contact)).toHaveLength(1);
+});
+
+// Task F2-C2 (funding F-2 spec §6.3, §6.4, §6.7): owner 2 on their own link: Ask makes it (owner_link_ask, any member), they give their home
+// address (written to their own contact only) and sign their own copy as its one signer, with the two permissions and never the fee; the
+// request keeps the answers' digest (C575), and the applicant's own application still waits for the applicant.
+test("F2-C2: the sign route signs as owner 2 on their own link, and never writes fee_terms there", async () => {
+  const f = await file("Lia");
+  const company = ok(await admin.from("contacts").select("company_id").eq("id", f.contact).single(), "read the company").company_id;
+  const luis = ok(
+    await admin.from("contacts").insert({ client_id: clientId, first_name: "Luis", last_name: "Ortiz", email: `luis.${stamp}@example.test`, company_id: company, custom: { ownership_percent: 40 } }).select("id").single(),
+    "add owner 2",
+  ).id;
+  const linkId = ok(await owner.client.rpc("owner_link_ask", { p_opportunity_id: f.deal, p_contact_id: luis }), "ask owner 2") as number;
+  const { token } = newLinkToken();
+  if ((await admin.rpc("link_token_add", { p_client_id: clientId, p_link_id: linkId, p_token_hash: tokenHash(token), p_reason: "staff" })).error) throw new Error("issue owner 2's token");
+
+  const home = { home_street: "2 Oak Lane", home_city: "Queens", home_state: "NY", home_zip: "11375", home_phone: "" };
+  expect((await answersRoute(json(`/d/${token}/answers`, { step: 4, answers: home }), ctx(token))).status).toBe(200);
+  expect(ok(await admin.from("contacts").select("custom").eq("id", luis).single(), "read owner 2").custom).toMatchObject({ home_street: "2 Oak Lane", home_zip: "11375" });
+  expect(ok(await admin.from("contacts").select("custom").eq("id", f.contact).single(), "read the applicant").custom).toEqual({ ownership_percent: 60 });
+
+  const db = scopedDb(admin, clientId);
+  const business = `Trifecta Funding ${stamp}`;
+  const copy = await composeApplication(db, f.deal, business, luis);
+  expect(copy.text).toContain("Signature of Luis Ortiz");
+  const boxes = ok(await admin.from("document_requests").select("id, authorization_kind").eq("link_id", linkId).eq("kind", "authorization").order("position"), "read owner 2's boxes");
+  expect(boxes.map((b) => b.authorization_kind)).toEqual(["data_sharing", "credit_pull"]);
+  const shown = shownHash(copy.text, (await portalDisclosure(db, business)).lines);
+  const response = await portalSign(json(`/d/${token}/sign`, { requestIds: boxes.map((b) => b.id), eRecords: true, name: "Luis Ortiz", shown }, await portalPass(token)), ctx(token));
+  expect(await response.json()).toEqual({ done: "signed" });
+
+  const requests = ok(await admin.from("signing_requests").select("id, contact_id, status, answers_sha256, signing_signers(contact_id, status)").eq("opportunity_id", f.deal), "read the requests");
+  expect(requests).toEqual([{ id: expect.any(Number), contact_id: luis, status: "signed", answers_sha256: `\\x${copy.answersSha256}`, signing_signers: [{ contact_id: luis, status: "signed" }] }]);
+  expect(await granted(luis)).toEqual(["credit_pull", "data_sharing"]); // never fee_terms on an owner link
+  expect(await granted(f.contact)).toEqual([]);
+  expect(await application(linkId)).toBe("done");
+  expect(await application(f.linkId)).toBe("needed"); // the applicant's own signature still waits
+  expect(await getApplicationState({ opportunity_id: f.deal })).toEqual({ ok: true, data: { state: "none", request_id: null } }); // the applicant's, not owner 2's
+  // owner 2's signed copy is on the deal and every package lists it (F2-2b)
+  const signedRows = ok(await admin.from("signing_requests").select("status, signed_document_id, signing_signers(name)").eq("opportunity_id", f.deal), "read the copies");
+  expect(signedCopies(signedRows).map((c) => c.name)).toEqual(["Luis Ortiz"]);
+  // EN908 (M8): the file's history has his signature, on the deal and his contact
+  const history = ok(await admin.from("activities").select("contact_id, body").eq("opportunity_id", f.deal).eq("type", "system"), "read the history");
+  expect(history.filter((a) => (a.body as { event?: string }).event === "signed").map((a) => a.contact_id)).toEqual([luis]);
+});
+
+// EN908 (I1): one company source, the deal's (as deal_owner, the deal page and client_message_approve read it): an owner of the deal's
+// company who is not in the applicant's own company signs a copy naming him, with only his own last 4
+test("EN908 I1: an owner of the deal's company, not the applicant's, signs a copy naming him with only his own last 4", async () => {
+  const f = await file("Mae");
+  const dealCompany = ok(await admin.from("companies").insert({ client_id: clientId, name: `Mae Holdings ${stamp}` }).select("id").single(), "make the deal's company").id;
+  ok(await admin.from("opportunities").update({ company_id: dealCompany }).eq("id", f.deal).select("id"), "the deal's own company");
+  const ray = ok(
+    await admin.from("contacts").insert({ client_id: clientId, first_name: "Ray", last_name: "Stone", email: `ray.${stamp}@example.test`, company_id: dealCompany, custom: { ownership_percent: 30 } }).select("id").single(),
+    "add an owner of the deal's company",
+  ).id;
+  const values = [{ contact_id: f.contact, kind: "ssn", last4: "1234" }, { contact_id: ray, kind: "ssn", last4: "5678" }];
+  ok(await admin.from("vault_values").insert(values.map((v) => ({ client_id: clientId, ...v, received_on: "2026-11-01" }))).select("id"), "their numbers on file");
+  const db = scopedDb(admin, clientId);
+  const copy = await composeApplication(db, f.deal, `Trifecta Funding ${stamp}`, ray);
+  expect(copy.text).toContain("Signature of Ray Stone");
+  expect(copy.text).toContain(`Legal name: Mae Holdings ${stamp}`);
+  expect(copy.text).toContain("SSN: on file, ending 5678");
+  expect(copy.text.join("\n")).not.toContain("1234");
+  // the applicant's copy lists him as an owner, his number on file; a contact who is not on the application has no copy at all
+  expect((await composeApplication(db, f.deal, `Trifecta Funding ${stamp}`)).text).toContain("Ray Stone: 30%");
+  await expect(composeApplication(db, f.deal, `Trifecta Funding ${stamp}`, 999_999_999)).rejects.toMatchObject({ code: "NOT_FOUND" });
+});
+
+// EN912: a deal whose company is not set yet (the New deal form has no company field) reads its contact's business and owners
+test("EN912: a deal with no company yet prints its contact's business and owners", async () => {
+  const f = await file("Zoe");
+  const company = ok(await admin.from("contacts").select("company_id").eq("id", f.contact).single(), "read the company").company_id;
+  ok(await admin.from("opportunities").update({ company_id: null }).eq("id", f.deal).select("id"), "a deal with no company");
+  const kit = ok(
+    await admin.from("contacts").insert({ client_id: clientId, first_name: "Kit", last_name: "Lane", email: `kit.${stamp}@example.test`, company_id: company, custom: { ownership_percent: 40 } }).select("id").single(),
+    "add an owner of the contact's company",
+  ).id;
+  const db = scopedDb(admin, clientId);
+  const applicant = await composeApplication(db, f.deal, `Trifecta Funding ${stamp}`);
+  expect(applicant.text).toContain("Legal name: Zoe Bakery LLC");
+  expect(applicant.text).toContain("Kit Lane: 40%");
+  expect((await composeApplication(db, f.deal, `Trifecta Funding ${stamp}`, kit)).text).toContain("Signature of Kit Lane");
+});
+
+// ---------------------------------------------------------------- ES-2a fix round 2 (EN996)
+
+const plainCode = (f: { token: string }, fields: Record<string, string>) => {
+  const request = form(`/d/${f.token}/code`, fields);
+  request.headers.delete("accept");
+  return portalCode(request, ctx(f.token));
+};
+const words = (text: string) => text.replace(/\s+/g, " ");
+const copyText = async (deal: number) => {
+  const [request] = (await requestsOf(deal)).filter((r) => r.purpose === "funding_application" && r.status === "signed");
+  return drawnText(await readSealed(scopedDb(admin, clientId), admin, request!.signed_document_id!, null));
+};
+
+// I1 (re-review): the code the client asked for goes on a closed day (send anyway: only CLOSED_DAY is skipped)
+test("fix 2 (I1): on a closed day the portal's code still goes, and the client signs", async () => {
+  const closed = ok(await admin.from("client_closed_days").insert({ client_id: clientId, label: "Holiday", starts_on: "2000-01-01", ends_on: "2099-12-31" }).select("id").single(), "close the business").id;
+  try {
+    const f = await file("Cal"); // file() asks for the code and types it: it would fail with CODE_NOT_SENT
+    expect(await (await sign(f)).json()).toEqual({ done: "signed" });
+  } finally {
+    ok(await admin.from("client_closed_days").delete().eq("id", closed).select("id"), "open the business again");
+  }
+});
+
+// I1: a typed demo client (the send gate's own test, public.demo_prospects) gets no email: the page shows the code with plain demo words, and
+// the certificate says a demo code was shown on screen; a real client never sees the code (no code in the answer, no demo cookie)
+test("fix 2 (I1): a demo client's code is shown on the page, never emailed; a real client's never is", async () => {
+  const real = await file("Ren", false);
+  const sentReal = await plainCode(real, { action: "send" });
+  expect([sentReal.headers.get("location"), sentReal.headers.get("set-cookie")]).toEqual([`/d/${real.token}?code=sent`, null]);
+
+  // the service role cannot write demo_prospects: the superuser makes the client a demo for this test
+  const demo = (superuserQuery(`insert into public.demo_prospects (agency_id, client_id, business_name, trade) select agency_id, id, 'Demo Bakery', 'other' from public.clients where id = ${clientId} returning id`) as { id: number }[])[0]!.id;
+  // C608: the typed demo path is our own agency's only; this file's agency is an outside one until asOwnAgency names it
+  const restore = asOwnAgency(fx.agencyId);
+  try {
+    const f = await file("Dot", false);
+    const before = mail.sent.length;
+    const shown = await plainCode(f, { action: "send" });
+    expect([shown.status, shown.headers.get("location")]).toEqual([303, `/d/${f.token}?code=demo`]);
+    const cookie = shown.headers.get("set-cookie")!;
+    expect(cookie).toMatch(/^signer_demo_code=\d{6}; Path=\/d\/[A-Za-z0-9_-]{43}; Max-Age=600; HttpOnly; SameSite=Lax/);
+    expect(cookie).toContain(`Path=/d/${f.token};`);
+    const code = /^signer_demo_code=(\d{6})/.exec(cookie)![1]!;
+    expect(mail.sent.length).toBe(before); // no email
+    expect(ok(await admin.from("messages").select("id").eq("contact_id", f.contact), "read the messages")).toEqual([]);
+    const passed = await plainCode(f, { action: "check", code });
+    expect(passed.headers.get("location")).toBe(`/d/${f.token}?code=passed`);
+    expect(await (await sign({ ...f, cookie: passed.headers.get("set-cookie")!.split(";")[0]! })).json()).toEqual({ done: "signed" });
+    expect(words(await copyText(f.deal))).toMatch(/Identity check: a demo code shown on screen \(a demo client: no email goes out\), passed/);
+  } finally {
+    restore();
+    superuserQuery(`delete from public.demo_prospects where id = ${Number(demo)} returning id`);
+  }
+});
+
+// C608 (EN1006; security check F1): an outside agency's demo_prospects row (an owner could once save one on a client they marked internal)
+// never shows the code: no code in the answer, no demo cookie.
+test("C608: an outside agency's typed demo client is never shown its code", async () => {
+  const demo = (superuserQuery(`insert into public.demo_prospects (agency_id, client_id, business_name, trade) select agency_id, id, 'Demo Bakery', 'other' from public.clients where id = ${clientId} returning id`) as { id: number }[])[0]!.id;
+  try {
+    const f = await file("Dut", false);
+    const sent = await plainCode(f, { action: "send" });
+    expect(sent.headers.get("set-cookie")).toBeNull();
+    expect(sent.headers.get("location")).not.toBe(`/d/${f.token}?code=demo`);
+    superuserQuery(`update private.link_identities set code_sent_at = now() - interval '2 minutes' where link_hash = decode('${sha256(Buffer.from(f.token))}', 'hex') returning link_id`);
+    expect(await (await portalCode(form(`/d/${f.token}/code`, { action: "send" }), ctx(f.token))).json()).not.toHaveProperty("code");
+  } finally {
+    superuserQuery(`delete from public.demo_prospects where id = ${Number(demo)} returning id`);
+  }
+});
+
+// Fix 4b (EN1003): a client of the demo agency (agencies.is_demo) takes the typed demo client's path: no email, the code in the page's
+// cookie and the script's answer, the certificate's demo line. Our own agency's client and this file's (an outside agency's) never see it.
+test("fix 4b: a demo agency's client is shown its code; our own agency's and an outside client never are", async () => {
+  const noCode = async (f: { token: string; contact: number }) => {
+    const before = mail.sent.length;
+    const sent = await plainCode(f, { action: "send" });
+    expect([sent.headers.get("location"), sent.headers.get("set-cookie")]).toEqual([`/d/${f.token}?code=sent`, null]);
+    expect(mail.sent.length).toBe(before + 1); // emailed
+    superuserQuery(`update private.link_identities set code_sent_at = now() - interval '2 minutes' where link_hash = decode('${sha256(Buffer.from(f.token))}', 'hex') returning link_id`);
+    expect(await (await portalCode(form(`/d/${f.token}/code`, { action: "send" }), ctx(f.token))).json()).toEqual({ done: "sent" }); // the script's answer: no code
+  };
+  await noCode(await file("Out", false));
+  const restore = asOwnAgency(fx.agencyId);
+  try {
+    await noCode(await file("Own", false));
+  } finally {
+    restore();
+  }
+
+  // the service role cannot write agencies (rls_hardening revoked it from members; the platform sets the flag): the superuser makes this
+  // file's agency the demo workspace for this test
+  superuserQuery(`update public.agencies set is_demo = true where id = ${Number(fx.agencyId)} returning id`);
+  try {
+    const f = await file("Dag", false);
+    const before = mail.sent.length;
+    const asked = await portalCode(form(`/d/${f.token}/code`, { action: "send" }), ctx(f.token));
+    const { code } = (await asked.json()) as { done: string; code: string };
+    expect(code).toMatch(/^\d{6}$/); // the script's answer holds the code
+    expect(mail.sent.length).toBe(before); // no email
+    expect(ok(await admin.from("messages").select("id").eq("contact_id", f.contact), "read the messages")).toEqual([]);
+    superuserQuery(`update private.link_identities set code_sent_at = now() - interval '2 minutes' where link_hash = decode('${sha256(Buffer.from(f.token))}', 'hex') returning link_id`);
+    const shown = await plainCode(f, { action: "send" }); // the form's answer: the code in the 10-minute HttpOnly cookie
+    expect([shown.status, shown.headers.get("location")]).toEqual([303, `/d/${f.token}?code=demo`]);
+    const cookie = shown.headers.get("set-cookie")!;
+    expect(cookie).toMatch(/^signer_demo_code=\d{6}; Path=\/d\/[A-Za-z0-9_-]{43}; Max-Age=600; HttpOnly; SameSite=Lax/);
+    const passed = await plainCode(f, { action: "check", code: /^signer_demo_code=(\d{6})/.exec(cookie)![1]! });
+    expect(passed.headers.get("location")).toBe(`/d/${f.token}?code=passed`);
+    expect(await (await sign({ ...f, cookie: passed.headers.get("set-cookie")!.split(";")[0]! })).json()).toEqual({ done: "signed" });
+    expect(words(await copyText(f.deal))).toMatch(/Identity check: a demo code shown on screen \(a demo client: no email goes out\), passed/);
+  } finally {
+    superuserQuery(`update public.agencies set is_demo = false where id = ${Number(fx.agencyId)} returning id`);
+  }
+});
+
+// N2 (security re-review): the certificate names the address the code went to, not the one staff's send used
+test("fix 2 (N2): the certificate names the address the code went to", async () => {
+  const f = await file("Nia", false);
+  session.client = owner.client;
+  const sent = await sendApplicationToSign({ opportunity_id: f.deal });
+  if (!sent.ok) throw new Error(sent.error);
+  const moved = `nia.new.${stamp}@example.test`;
+  ok(await admin.from("contacts").update({ email: moved }).eq("id", f.contact).select("id"), "the contact's address changes");
+  const cookie = await portalPass(f.token);
+  expect(mail.sent.at(-1)!.to).toBe(moved);
+  expect(await (await sign({ ...f, cookie })).json()).toEqual({ done: "signed" });
+  expect(words(await copyText(f.deal))).toContain(`Identity check: a code emailed to ${moved}, passed`);
+});
+
+// N1 (security re-review): /d/<token>/code has the signer link's post limits: 30 a minute per link [A]
+test("fix 2 (N1): the portal's code step takes at most 30 posts a minute per link", async () => {
+  const f = await file("Lim", false);
+  for (let n = 0; n < 30; n += 1) expect((await portalCode(form(`/d/${f.token}/code`, { action: "check", code: "" }), ctx(f.token))).status).toBe(400);
+  const slow = await portalCode(form(`/d/${f.token}/code`, { action: "check", code: "" }), ctx(f.token));
+  expect([slow.status, slow.headers.get("retry-after"), ((await slow.json()) as { error: string }).error]).toEqual([429, "60", "SLOW"]);
+});
+
+// The portal's late lock (re-review): two presses on one link at once queue on the link's own lock: one signs, the other stops with a
+// refusal in words when the first got there (never a 500: before, the second's text, permission or link step threw), one signed request and
+// no orphan file
+test("fix 2: two Sign and send presses on one link at once: one signs, never a deadlock", { timeout: 120_000 }, async () => {
+  for (let round = 0; round < 3; round += 1) {
+    const f = await file(`Two${round}`);
+    const answers = await Promise.all([sign(f), sign(f)]);
+    const bodies = (await Promise.all(answers.map((a) => a.json()))) as { done?: string; error?: string; message?: string }[];
+    expect(answers.map((a) => a.status).filter((s) => s >= 500)).toEqual([]);
+    expect(bodies.filter((b) => b.error).every((b) => typeof b.message === "string" && b.message.length > 0)).toBe(true);
+    expect(bodies.filter((b) => b.done === "signed").length).toBeGreaterThanOrEqual(1);
+    const requests = await requestsOf(f.deal);
+    expect(requests.map((r) => [r.purpose, r.status])).toEqual([["funding_application", "signed"]]);
+    expect((await contracts(f.deal)).map((d) => d.status)).toEqual(["stored", "stored"]); // the original and the signed copy, no orphan
+  }
+});
+
+test("fix 2 (N5): the portal refuses a name with a hidden format character, before anything is written", async () => {
+  const f = await file("Hid");
+  const refused = await sign(f, { name: "Hid\u200bReyes" });
+  expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([400, "NAME_HIDDEN"]);
+  expect([await requestsOf(f.deal), await contracts(f.deal), await granted(f.contact)]).toEqual([[], [], []]);
+});
+
+// ---------------------------------------------------------------- ES-2a fix round 3 (EN997)
+
+const codeSend = async (token: string) => (await portalCode(form(`/d/${token}/code`, { action: "send" }), ctx(token))).json();
+// five wrong codes on this token: the code just emailed tells which one is never right
+async function lockOn(token: string) {
+  const sent = await codeSend(token);
+  expect(sent).toEqual({ done: "sent" });
+  const right = /\b(\d{6})\b/.exec(mail.sent.at(-1)!.body)![1]!;
+  const wrong = right === "000000" ? "111111" : "000000";
+  for (let n = 0; n < 5; n += 1) await portalCode(form(`/d/${token}/code`, { action: "check", code: wrong }), ctx(token));
+}
+
+// G1 (security review): the lock is never cleared. Its time is the link's floor, raised to the latest lock; a token issued after it starts
+// fresh, every token issued at or before it answers locked (the link's own token too), and a routine client message's token unlocks nothing
+test("fix 3 (G1): a lock stays: a token issued after it starts fresh, every older one stays locked, a client message's token changes nothing", async () => {
+  const f = await file("Gus", false);
+  const db = scopedDb(admin, clientId);
+  const expires = new Date(Date.now() + 14 * 86_400_000).toISOString();
+  const own0 = (await issueDocumentLink(db, f.linkId, expires))!.slice(3); // the link's own token, issued before the lock
+  await lockOn(f.token);
+  for (const token of [f.token, own0]) expect(await codeSend(token)).toMatchObject({ error: "LOCKED" });
+  // a routine client message mints its token as client-messages.ts does (link_token_add, reason email): the old tokens stay locked
+  const message = newLinkToken();
+  expect((await db.rpc("link_token_add", { p_link_id: f.linkId, p_token_hash: message.hash, p_reason: "email" })).error).toBeNull();
+  for (const token of [f.token, own0]) expect(await codeSend(token)).toMatchObject({ error: "LOCKED" });
+  // staff send a new link: token 3 starts fresh, token 1 stays locked
+  const three = newLinkToken().token;
+  expect((await admin.rpc("link_token_add", { p_client_id: clientId, p_link_id: f.linkId, p_token_hash: tokenHash(three), p_reason: "staff" })).error).toBeNull();
+  await lockOn(three); // its code goes (fresh), then 5 wrong codes lock it too
+  for (const token of [f.token, three, own0, message.token]) expect(await codeSend(token)).toMatchObject({ error: "LOCKED" });
+  // the link's own token issued again after the latest lock starts fresh
+  const own1 = (await issueDocumentLink(db, f.linkId, expires))!.slice(3);
+  expect(await codeSend(own1)).toEqual({ done: "sent" });
+  expect(await codeSend(three)).toMatchObject({ error: "LOCKED" });
+});
+
+const run = promisify(execFile);
+const CLI = ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json"];
+const sql = async <T>(text: string) => JSON.parse((await run(process.execPath, [...CLI, text])).stdout) as T[];
+
+// P1 (security review): a press from a browser that never passed the code reads the pass first, with no lock, so it queues on nothing (here:
+// a third session holds the link's own lock, which a press takes first) and writes nothing
+test("fix 3 (P1): a press that never passed the code takes no lock and writes nothing", { timeout: 120_000 }, async () => {
+  const f = await file("Pia", false);
+  const marker = `60.${String(Math.floor(Math.random() * 1e6)).padStart(6, "0")}`;
+  const holding = run(process.execPath, [...CLI, `do $hold$ begin perform pg_advisory_xact_lock(hashtextextended('document_link:' || ${f.linkId}, 0)); perform pg_sleep(${marker}); end $hold$`]).catch(() => undefined);
+  const holder = `select pid from pg_stat_activity where query like '%pg_sleep(${marker})%' and pid <> pg_backend_pid()`;
+  try {
+    for (const end = Date.now() + 60_000; (await sql<{ n: number }>(`select count(*)::int as n from (${holder}) h`))[0]!.n === 0; ) {
+      if (Date.now() > end) throw new Error("the holding session never started");
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    const pressed = await Promise.race([
+      sign(f).then(async (r) => [r.status, ((await r.json()) as { error: string }).error]),
+      new Promise((done) => setTimeout(() => done("waited on a lock"), 15_000)),
+    ]);
+    expect(pressed).toEqual([403, "IDENTITY"]);
+    expect([await requestsOf(f.deal), await contracts(f.deal), await granted(f.contact)]).toEqual([[], [], []]);
+  } finally {
+    await sql(`select pg_cancel_backend(pid) from (${holder}) h`);
+    await holding;
+  }
+});
+
+// The old lock inversion (correctness review): staff ask for an owner's link (owner_link_ask locked the deal, then the link) while that owner
+// presses Sign on it (the link, then the deal). Both take the link's own lock first now: one clear outcome, never a deadlock
+test("fix 3: staff asking for an owner's link while that owner presses Sign: one clear outcome, never a deadlock", { timeout: 180_000 }, async () => {
+  const db = scopedDb(admin, clientId);
+  const business = `Trifecta Funding ${stamp}`;
+  for (let round = 0; round < 4; round += 1) {
+    const f = await file(`Own${round}`);
+    const company = ok(await admin.from("contacts").select("company_id").eq("id", f.contact).single(), "read the company").company_id;
+    const luis = ok(
+      await admin.from("contacts").insert({ client_id: clientId, first_name: "Luis", last_name: `Ortiz ${round}`, email: `luis.${round}.${stamp}@example.test`, company_id: company, custom: { ownership_percent: 40 } }).select("id").single(),
+      "add owner 2",
+    ).id;
+    const linkId = ok(await owner.client.rpc("owner_link_ask", { p_opportunity_id: f.deal, p_contact_id: luis }), "ask owner 2") as number;
+    const { token } = newLinkToken();
+    if ((await admin.rpc("link_token_add", { p_client_id: clientId, p_link_id: linkId, p_token_hash: tokenHash(token), p_reason: "staff" })).error) throw new Error("issue owner 2's token");
+    const cookie = await portalPass(token);
+    const copy = await composeApplication(db, f.deal, business, luis);
+    const boxes = ok(await admin.from("document_requests").select("id").eq("link_id", linkId).eq("kind", "authorization").order("position"), "read owner 2's boxes");
+    const shown = shownHash(copy.text, (await portalDisclosure(db, business)).lines);
+    const press = () => portalSign(json(`/d/${token}/sign`, { requestIds: boxes.map((b) => b.id), eRecords: true, name: `Luis Ortiz ${round}`, shown }, cookie), ctx(token));
+    const [signed, asked] = await Promise.all([new Promise((done) => setTimeout(done, round * 30)).then(press), owner.client.rpc("owner_link_ask", { p_opportunity_id: f.deal, p_contact_id: luis })]);
+    expect(await signed.json()).toEqual({ done: "signed" });
+    // the ask found his open link (before the signature) or was told he signed (after it); never a deadlock
+    expect(asked.error?.code).not.toBe("40P01");
+    expect(asked.error === null ? asked.data : asked.error.message).toSatisfy((v: unknown) => v === linkId || /already signed the application/.test(String(v)));
+  }
+});
+
+// P1: Sign and send has the signer link's post limits, shared with the code step: 30 a minute per link [A]
+test("fix 3 (P1): Sign and send takes at most 30 posts a minute per link", async () => {
+  const f = await file("Lim2", false);
+  for (let n = 0; n < 30; n += 1) expect((await sign(f, { eRecords: false })).status).toBe(400);
+  const slow = await sign(f, { eRecords: false });
+  expect([slow.status, slow.headers.get("retry-after"), ((await slow.json()) as { error: string }).error]).toEqual([429, "60", "SLOW"]);
 });

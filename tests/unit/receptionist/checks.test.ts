@@ -5,11 +5,15 @@ import {
   correctsAddress,
   DANGER_PHRASES,
   END_CALL_PHRASES,
+  asksForVisit,
   identityQuestion,
   lifeSafety,
+  lineAddress,
   moneyQuestion,
   notMe,
+  pickedSlot,
   RECEPTIONIST_VENDORS,
+  visitDay,
   saidYes,
   sentenceProblem,
   voiceTopic,
@@ -19,6 +23,16 @@ import {
 // Task RXa-2 (spec rx-receptionist-spec.md §8.3, §8.5, §9.4, §10.1, §10.8; NI7, NI8, M1, M12; EN514 Q2, Q4): the receptionist's checks.
 
 describe("wordProblem: what the receptionist may never say", () => {
+  // C600 fix 2b: the funding flag (the fourth argument, fail closed when a caller leaves it out): a bare figure counts only on funding
+  it("a 50k BTU unit is hvac talk, an amount only on funding; $5k and 5 grand are amounts for every client (C600 fix 2b)", () => {
+    expect(wordProblem("We install a 50k BTU unit", "", false, false)).toBeNull();
+    expect(wordProblem("We install a 50k BTU unit", "", false, true)).toBe("amount");
+    expect(wordProblem("We install a 50k BTU unit")).toBe("amount"); // a caller that does not say: funding
+    for (const text of ["About $5k for the job", "It ran 5 grand"]) {
+      expect(wordProblem(text, "", false, false), text).toBe("amount");
+      expect(wordProblem(text, "", false, true), text).toBe("amount");
+    }
+  });
   it("a promise or a tool word (claimProblems, TOOL_WORDS)", () => {
     for (const text of ["I'm an AI assistant.", "Our chatbot can help.", "We guarantee it.", "I use Claude.", "Ask ChatGPT."]) expect(wordProblem(text), text).toBe("claims");
   });
@@ -246,5 +260,121 @@ describe("§10.10: \"That's not me\" (RXb-3)", () => {
       "I'm calling about my mom's furnace.", "Hi, yes, I need a tune-up.", "Yeah, Tuesday works.", "Hi, this is Ana, I need a tune-up.", "the wrong man came last time",
       "Yes, this is her.", "This is him."]) // "this is her": the phone idiom for "speaking"
       expect(notMe(text, "Ana"), text).toBe(false);
+  });
+});
+
+// DS-8 round 2 (EN829): the one offered time a caller's line names, read by code; never a guess
+describe("pickedSlot and lineAddress (DS-8 round 2)", () => {
+  // staging's offer, New York: Friday at 4 PM, Monday at 9 AM, Monday at 12 PM
+  const OFFER = ["2026-11-13T21:00:00Z", "2026-11-16T14:00:00Z", "2026-11-16T17:00:00Z"];
+  const ZONE = "America/New_York";
+  const SERVICES = ["Diagnostic visit"];
+  const NOW = new Date("2026-11-13T19:00:00Z"); // Friday 2 PM in New York, as on staging
+  const pick = (text: string) => pickedSlot(text, OFFER, ZONE, SERVICES, NOW);
+
+  it("a weekday with its hour, in any order and in words, or its place in the order read, names that one time", () => {
+    for (const text of ["Monday at 9", "9 AM Monday", "monday 9am", "Monday at nine", "Monday at 9 works. I'm at 12 Orchard Lane in Alburtis.",
+      "Yes, a diagnostic visit Monday at 9 AM please", "second", "The second one, please", "I'll take Monday at 9"]) expect(pick(text), text).toBe(2);
+    for (const text of ["the first one", "Friday at 4 works", "Ok, the first one"]) expect(pick(text), text).toBe(1);
+    for (const text of ["the last one", "Monday at noon", "Monday at 12 PM is good"]) expect(pick(text), text).toBe(3);
+  });
+
+  it("none, more than one, another day or time, a no or a change is no pick", () => {
+    for (const text of [
+      "Monday works", "Friday", "Monday at 10", "Tuesday at 9", "tomorrow at 9", "Monday at 9 PM", // none, or no weekday and hour
+      "Monday at 9 or Tuesday?", "Monday at 9 or 12?", "the first one or the second", "Monday at 9, Friday at 4", "the first one, Monday at 9", // more
+      "Not Monday at 9", "Monday at 9 doesn't work", "No, Monday at 9 is too early", "Monday at 9 can't work", // a no
+      "Can we move it to Monday at 9 instead?", "Something later than Monday at 9", "Monday at 9 next week", "the weekend", // a change
+      "Give me a second", "First, how much is it?", "This is my first time calling", "Hi, my water heater is banging",
+      // EN832 I1: a question is never a pick
+      "Is Monday at 9 still open?", "Monday at 9?", "the first one?",
+      // EN832 C1: the review's table; every word but the time, the place and the address must be a yes or filler word or a service's
+      "Monday at 9 is bad", "Monday at 9 is too early", "Monday at 9 is impossible", "Monday at 9 is a problem", "Monday at 9 sucks", "Monday at 9 sounds terrible",
+      "I cant do Monday at 9", "I cannot do Monday at 9", "Monday at 9 wont work", "Monday at 9 doesnt work", "I'm busy Monday at 9", "I work Monday at 9",
+      "Skip Monday at 9", "Forget Monday at 9", "Hold off on Monday at 9", "Anything before Monday at 9?", "Anything after Monday at 12", "Call me back Monday at 9",
+      "I'll call you back Monday at 9", "Remind me Monday at 9", "Probably Monday at 9 but let me check with my wife", "Monday at 9 maybe",
+      "Hmm, Monday at 9? Let me think about it", "the first one sounds terrible", "the first one is too soon", "Scratch the first one", "I said the first one is bad",
+      "the last one is too late", "Monday at 9 Pacific", "Last Monday at 9 it started banging", "next Monday at 9", "after 9 works", "Monday at 9, he's still bleeding",
+    ]) expect(pick(text), text).toBeNull();
+    expect(pickedSlot("Monday at 9", [], ZONE, SERVICES, NOW)).toBeNull();
+    // two offered times alike (two calendars): "Monday at 9" names both, so neither
+    expect(pickedSlot("Monday at 9", [OFFER[1]!, OFFER[1]!], ZONE, SERVICES, NOW)).toBeNull();
+  });
+
+  it("round 3 (EN831), typed demo only (round 4, EN835 M1): an hour alone, or tomorrow, names the one offered time that has it; 'the first time works' is the first", () => {
+    const loose = (text: string) => pickedSlot(text, OFFER, ZONE, SERVICES, NOW, true);
+    for (const text of ["9 works", "the 9 o'clock", "9 AM is fine", "at 9.", "The 9 AM one works. I'm at 12 Orchard Lane in Alburtis."]) expect(loose(text), text).toBe(2);
+    expect(loose("4 works for me")).toBe(1);
+    expect(loose("The first time works for me")).toBe(1);
+    // two offered times at 9: an hour alone names neither
+    expect(pickedSlot("9 works", [OFFER[1]!, "2026-11-17T14:00:00Z"], ZONE, SERVICES, NOW, true)).toBeNull();
+    // tomorrow is Saturday the 14th by date: a Saturday a week on is not tomorrow
+    const SAT = ["2026-11-14T14:00:00Z", "2026-11-16T14:00:00Z", "2026-11-21T19:00:00Z"]; // Sat 14th 9 AM, Mon 9 AM, Sat 21st 2 PM
+    expect(pickedSlot("tomorrow works", SAT, ZONE, SERVICES, NOW, true)).toBe(1);
+    expect(pickedSlot("tomorrow at 9", SAT, ZONE, SERVICES, NOW, true)).toBe(1);
+    expect(pickedSlot("tomorrow at 2", SAT, ZONE, SERVICES, NOW, true)).toBeNull();
+    expect(pickedSlot("tomorrow", [SAT[0]!, "2026-11-14T19:00:00Z"], ZONE, SERVICES, NOW, true)).toBeNull(); // two tomorrow
+    for (const text of ["tomorrow", "the last time you came out it broke", "my first time calling", "9 or 12", "the day after tomorrow", "9 is bad"])
+      expect(loose(text), text).toBeNull();
+    // voice (no codeTimes) keeps round 2's forms: a weekday and an hour, or a place with "one" or alone
+    for (const text of ["9 works", "the 9 o'clock", "at 9.", "The first time works for me", "4 works for me"]) expect(pick(text), text).toBeNull();
+    expect(pickedSlot("tomorrow works", SAT, ZONE, SERVICES, NOW)).toBeNull();
+    expect(pickedSlot("tomorrow at 9", SAT, ZONE, SERVICES, NOW)).toBeNull();
+    for (const text of ["Monday at 9", "the first one", "second"]) expect([pick(text), loose(text)], text).toEqual([pick(text), pick(text)]);
+    expect(pick("the second one, 9 works")).toBe(2); // a place with its hour, as round 2 read it
+  });
+
+  it("lineAddress: a street address said in the pick line, its times set aside; none without a house number in digits and a road", () => {
+    expect(lineAddress("Monday at 9 works. I'm at 12 Orchard Lane in Alburtis.")).toBe("12 Orchard Lane in Alburtis");
+    expect(lineAddress("Monday at 9, 12 Oak Drive, Alburtis")).toBe("12 Oak Drive, Alburtis");
+    expect(lineAddress("Yes, the first one, at 405 Elm St apt 2")).toBe("405 Elm St apt 2");
+    for (const text of ["Monday at 9 works", "Monday at 9, call me at 610 555 0100", "Monday at 9, I'm on Orchard Lane", "the second one, twelve Oak Drive", "Monday at 9 please"])
+      expect(lineAddress(text), text).toBeNull();
+     // EN832 I2: never the tail of a card, phone or SSN number (no digits right before the house number), and nothing from a line holding a
+    // card, an SSN or a card word (addressProblem on the whole line)
+    for (const text of ["Monday at 9, 4242 4242 Main Street", "Monday at 9, my number is 610 555 0100 and I'm on Elm Street", "Monday at 9. My SSN is 123 45 6789 Main Street",
+      "4242 4242 Main Street", "610 555 0100 and I'm on Elm Street", "Monday at 9, my visa ends 4242, 12 Oak Lane"]) expect(lineAddress(text), text).toBeNull();
+    expect(lineAddress("1600 Pennsylvania Avenue")).toBe("1600 Pennsylvania Avenue");
+    // EN832 M3: no split after a road or unit short form, or inside an email (whose link then refuses the address)
+    expect(lineAddress("12 Main St. Apt 4")).toBe("12 Main St. Apt 4");
+    expect(lineAddress("Monday at 9 works. I'm at 12 Main St. Apt 4.")).toBe("12 Main St. Apt 4");
+    expect(lineAddress("Monday at 9, 12 Oak Ln, email me at a@b.com")).toBeNull();
+  });
+});
+
+// DS-8 round 3 (EN831): a line asking for a visit, which the typed demo's code answers with find_times itself
+describe("asksForVisit and visitDay (DS-8 round 3)", () => {
+  it("a visit asked for: book, schedule, an appointment, someone to come, a visit, next week or a day", () => {
+    for (const text of ["Hi, can someone come look at my water heater next week? It's making a banging noise.", "My furnace is making a loud noise, can someone come out?",
+      "I'd like to book a visit", "Can I schedule a tune-up?", "I need an appointment", "Can you send someone Tuesday?", "No, just book a visit", "Is Monday possible?",
+      "Can a tech come by tomorrow?", "How much is it? Can someone come out Monday?",
+      // round 4 (EN835 I2): a day name with possible, available or work(s)
+      "Does Monday work?", "Is Tuesday available?", "Do you have anything available tomorrow?", "My furnace is still making noise, can someone come out?",
+    ]) expect(asksForVisit(text), text).toBe(true);
+  });
+
+  it("never a question about hours or prices alone, a no, or an appointment the caller already has", () => {
+    for (const text of ["What are your hours on Monday?", "Are you open next week?", "Are you closed Friday?", "What's your schedule like?", "How much is a visit?",
+      "What does a visit cost on Saturday?", "I don't need an appointment", "I need to cancel my appointment", "Can I reschedule?", "When is my appointment?",
+      "I need a tune-up", "My furnace is making a noise", "Do you fix boilers?",
+      // round 4 (EN835 I2): a no without its apostrophe, an appointment the caller has, a cancel, a working-hours question, a day in passing
+      "I dont want an appointment", "Nah I dont need anyone today", "I have a visit booked for Monday", "I have an appointment Monday", "Is my tech still coming Monday?",
+      "Can you confirm my Monday visit?", "I'd like a cancellation for Monday", "Please call off Monday", "Are you guys working Saturday?", "Is anyone working Saturday, is a visit possible?",
+      "My tech came Monday and it's still broken", "Monday it started banging", "I'm busy Monday", "Tomorrow I have a meeting", "Thanks, have a good Friday",
+    ]) expect(asksForVisit(text), text).toBe(false);
+  });
+
+  it("visitDay: the day asked for, from today (Friday 2026-11-13); next week is the coming Monday; none without a day", () => {
+    const day = (text: string) => visitDay(text, "2026-11-13");
+    expect(day("next week")).toBe("2026-11-16");
+    expect(day("Can someone come Tuesday?")).toBe("2026-11-17");
+    expect(day("Friday")).toBe("2026-11-13"); // today is the soonest Friday
+    expect(day("tomorrow")).toBe("2026-11-14");
+    expect(day("Tuesday next week")).toBe("2026-11-17");
+    expect(day("next Friday")).toBe("2026-11-20");
+    expect(day("Wednesday or Thursday")).toBe("2026-11-18");
+    expect(visitDay("next week", "2026-11-15")).toBe("2026-11-16"); // a Sunday: tomorrow
+    expect(visitDay("next week", "2026-11-16")).toBe("2026-11-23"); // a Monday: a week on
+    for (const text of ["Can someone come out?", "today please"]) expect(day(text), text).toBeNull();
   });
 });

@@ -1,6 +1,5 @@
-import { ChartNoAxesColumn, Search } from "lucide-react";
+import { ChartNoAxesColumn } from "lucide-react";
 import Link from "next/link";
-import { OpenPaletteButton } from "@/components/command-palette";
 import { DuePanel, KeyNumbers, StagePanel } from "@/components/dashboard-panels";
 import { GettingStarted, ShowGettingStarted } from "@/components/getting-started";
 import { TodayCard, WhereThingsAre } from "@/components/home-panels";
@@ -27,7 +26,7 @@ export default async function ClientHomePage({ params }: PageProps<"/clients/[cl
   const now = new Date(); // read when the page is rendered, which is on every request
   const timeZone = client.timezone;
   const [{ tasks, collectedCents, reviews, ...summary }, powers, home, { usage }] = await Promise.all([
-    loadDashboard(client.id, timeZone, now),
+    loadDashboard(client.id, timeZone, now, client.pack_key),
     getClientPowers(client.id),
     loadHome(client.id, client.pack_key),
     getEntitlements(client.id),
@@ -53,10 +52,7 @@ export default async function ClientHomePage({ params }: PageProps<"/clients/[cl
               <ChartNoAxesColumn aria-hidden="true" />
               Last month&apos;s results
             </Link>
-            <OpenPaletteButton kbd className={`${buttonVariants({ variant: "outline" })} max-md:hidden`}>
-              <Search aria-hidden="true" />
-              Find anything
-            </OpenPaletteButton>
+            {/* UI-1: no Find anything here; the top bar's search is on every page */}
           </>
         }
       />

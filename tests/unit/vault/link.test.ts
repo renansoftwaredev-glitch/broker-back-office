@@ -152,6 +152,24 @@ test("the fee consent's fee is said in words: an amount, or a percent of the amo
   expect(`${LINK_COPY.scopeFee} ${LINK_COPY.feeAfterFunding}`).not.toMatch(/loan/i);
 });
 
+// F2-B (funding F-2 spec §5.2 (b), G2): the fee agreement's terms in words, the due day and the late fee with its cap; only the exact terms
+test("F2-B: the fee agreement's scope is said in full: the fee, when it is due, the late fee and its cap", () => {
+  const said = describeScope({ fee_bp: 1000, fee_basis: "funded_amount", due_business_days: 2, late_cents_per_business_day: 2500, late_max_business_days: 100, agreement_version: 1 }, "fee_terms");
+  expect(said).toEqual({
+    details: [
+      { label: LINK_COPY.scopeFee, value: "10% of the amount funded, billed only after that deal is funded" },
+      { label: LINK_COPY.scopeDue, value: "2 business days after the money reaches you" },
+      { label: LINK_COPY.scopeLate, value: "$25.00 for each business day late, up to 100 business days ($2,500.00)" },
+    ],
+    figures: [],
+  });
+  for (const line of said!.details) expect(claimProblems(`${line.label} ${line.value}`)).toEqual([]);
+  for (const scope of [{ fee_bp: 1000, fee_basis: "funded_amount", due_business_days: 2 }, { fee_bp: 1000, fee_basis: "funded_amount", agreement_version: 1 },
+                       { fee_bp: 1000, fee_basis: "funded_amount", due_business_days: 2, late_cents_per_business_day: 2500, late_max_business_days: 100, agreement_version: 2 }]) {
+    expect(describeScope(scope, "fee_terms"), JSON.stringify(scope)).toBeNull();
+  }
+});
+
 test("describeScope fails closed: a key it cannot say in words, or a value of the wrong shape, gives null (the box cannot be ticked)", () => {
   const closed: unknown[] = [
     { lender_ids: [4] }, // no names to say them by: the page reads no lender (ruling 54)
@@ -326,6 +344,26 @@ test("portalView gives empty lists and nulls when the reads find nothing (a link
   });
 });
 
+// Task F2-D (funding F-2 spec §7.2): step 2 shows again the rows the client posted, read from the deal's advances (the answers route's own,
+// the client's and never a person's), oldest first; a key step 2 wrote before the table is never read
+test("F2-D: portalView's advances are the deal's rows step 2 posted", async () => {
+  fake.ok("rpc.link_held_boxes", []);
+  fake.ok("rpc.link_portal_view", null);
+  fake.ok("opportunities.select", { name: "Dee Bakery LLC", custom: { advances_stated: [{ lender: "Old Lender", balance_cents: 1 }] }, contacts: null });
+  fake.ok("funding_advances.select", [
+    { lender_name: "Summit Ridge Capital", balance_cents: 1_420_000, payment_cents: 38_900, payment_every: "daily" },
+    { lender_name: "Cedar Funding", balance_cents: 500_000, payment_cents: null, payment_every: null },
+  ]);
+  const view = await portalView(scopedDb(client(), 7), LINK, TOKEN);
+  expect(view.application.answers.advances).toEqual([
+    { lender: "Summit Ridge Capital", balance_cents: 1_420_000, payment_cents: 38_900, payment_every: "daily" },
+    { lender: "Cedar Funding", balance_cents: 500_000, payment_cents: null, payment_every: null },
+  ]);
+  expect(fake.one("funding_advances.select").filters).toEqual(
+    expect.arrayContaining([["eq", "client_id", 7], ["eq", "opportunity_id", LINK.opportunityId], ["eq", "source", "client"], ["is", "created_by", null], ["order", "id"]]),
+  );
+});
+
 // Task F1-2h, C470 (funding spec §13.2's closing line, §13.5): the statements line's facts, months and a date, never a number; absent or null
 // (an older answer, no read statement, a deal no longer the contact's) reads as null.
 test("C470: portalView maps the statements' first and last month and their confirmation date", async () => {
@@ -350,6 +388,27 @@ test("C470: portalView maps the statements' first and last month and their confi
 // by deal_mark_funded's order (noFeeReason on the offer's facts, then a fee consent in force naming a fee: no_fee_agreed), and when it is,
 // the agreed terms as numbers with the date agreed. Only those fields: nothing else the read might carry reaches the page. Fix round 1
 // (EN761, §13.2's "about $1,800 if $60,000 is funded", M6): each offer also gives its amount in cents, the worked example's base, or null.
+// F2-2a (funding F-2 spec §9.5): link_portal_view's offer_terms, per published offer the client sees: how often it is paid, whether its
+// choice was recorded on a call and when; only those fields, and none from an older answer
+test("F2-2a: portalView maps each offer's How often and a choice recorded on a call", async () => {
+  fake.ok("rpc.link_held_boxes", []);
+  fake.ok("rpc.link_portal_view", {
+    ...FILE_VIEW,
+    offer_terms: [
+      { offer_id: 41, payment_every: "daily", chosen_on_call: true, chosen_at: "2026-11-06T20:00:00+00:00", chosen_by: "11111111-1111-1111-1111-111111111111" },
+      { offer_id: 42, payment_every: null, chosen_on_call: false, chosen_at: null },
+    ],
+  });
+  expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).offerTerms).toEqual([
+    { offerId: 41, every: "daily", chosenOnCall: true, chosenAt: "2026-11-06T20:00:00+00:00" },
+    { offerId: 42, every: null, chosenOnCall: false, chosenAt: null },
+  ]);
+  for (const raw of [FILE_VIEW, null]) {
+    fake.ok("rpc.link_portal_view", raw);
+    expect((await portalView(scopedDb(client(), 7), LINK, TOKEN)).offerTerms).toEqual([]);
+  }
+});
+
 test("C477: portalView gives each offer's fee: billed with the agreed terms, or the reason there is none", async () => {
   fake.ok("rpc.link_held_boxes", []);
   const offer = (id: number, facts: Record<string, boolean> = {}, amount: number | null = 6_000_000) => ({ offer_id: id, submitted: true, sba: false, card: false, lender_bars_fee: false, amount_cents: amount, ...facts });
@@ -619,7 +678,7 @@ test("the steps line: Agree counts only the boxes the client can agree to; Choos
   expect(stepsOf({ documents: [], authorizations: [{ ...given, done: false }, blocked], offers: [] })).toEqual([agree(false)]);
 
   const none = { lenderFeesCents: null, payoffCents: null, termText: null, factorRate: null, aprBp: null, aprBasis: null, holdbackBp: null };
-  const offer = (id: number, choice: OfferView["choice"], expired = false): OfferView => ({ id, lender: `Lender ${id} (Demo)`, hasDisclosure: false, figures: [], stated: none, choice, expired });
+  const offer = (id: number, choice: OfferView["choice"], expired = false): OfferView => ({ id, lender: `Lender ${id} (Demo)`, hasDisclosure: false, figures: [], stated: none, choice, expired, paymentCents: null, monthly: null, onCall: null });
   const offers = (list: OfferView[]) => stepsOf({ documents: [], authorizations: [], offers: list });
   expect(offers([offer(1, null)])).toEqual([choose(false)]);
   expect(offers([offer(1, "accepted"), offer(2, null)])).toEqual([choose(true)]); // chosen
@@ -701,6 +760,14 @@ test("the route refuses, as Not found and without recording anything, a box the 
   expect((await tick({ requestIds: [24, 26], accepted: true })).status).toBe(404);
   fake.ok("rpc.document_link_resolve", []);
   expect((await tick({ requestIds: [24], accepted: true })).status).toBe(404);
+  expect(fake.all("rpc.link_authorize")).toEqual([]);
+});
+
+// F2-B (§5.2 (c)): the fee agreement is initialled and signed (the sign route), never agreed with a tick
+test("F2-B: a tick for the fee agreement is Not found, and nothing is recorded", async () => {
+  fake.ok("rpc.document_link_resolve", [LIVE]);
+  fake.ok("document_requests.select", [BOXES[0], { id: 27, authorization_kind: "fee_terms", scope: { fee_bp: 1000, fee_basis: "funded_amount", due_business_days: 2, late_cents_per_business_day: 2500, late_max_business_days: 100, agreement_version: 1 } }]);
+  expect((await tick({ requestIds: [24, 27], accepted: true })).status).toBe(404);
   expect(fake.all("rpc.link_authorize")).toEqual([]);
 });
 

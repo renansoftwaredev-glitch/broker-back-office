@@ -12,7 +12,7 @@ import { recordEstimateView } from "@/app/(public)/e/[token]/actions";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import type { Json, TablesInsert } from "@/lib/database.types";
 import { loadAllPacks } from "@/lib/packs/load";
-import { estimateToken, issueEstimateLink } from "@/lib/payments/estimates";
+import { issueEstimateLink } from "@/lib/payments/estimates";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
 import { Fixture, localAdmin, ok, superuserQuery } from "./db";
@@ -136,8 +136,7 @@ test("an estimate opened gives the team a call task a day later", async () => {
     await admin.from("invoices").insert({ client_id: c, contact_id: ana, provider: "manual", kind: "estimate", status: "open", total_cents: 9_000, description: "New furnace", expires_on: addDays(localDate(new Date(), ZONE), 20) }).select("id, number").single(),
     "an open estimate",
   );
-  await issueEstimateLink(scopedDb(admin, c), c, est.id);
-  const token = estimateToken(c, est.id);
+  const token = (await issueEstimateLink(scopedDb(admin, c), c, est.id)).split("/e/")[1]!; // SEC-1: the estimate's own key's link
   await recordEstimateView(token);
   await recordEstimateView(token); // a second open records nothing more
   await drain();

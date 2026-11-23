@@ -5,7 +5,8 @@ import { EmptyState } from "@/components/empty-state";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
 import { WinbackStart } from "@/components/winback-start";
-import { canManageBilling, getClient, getClientPowers, getMemberRoles, param, parseId } from "@/lib/data/load";
+import { canManageBilling, getClient, getClientPowers, getDemoClient, getMemberRoles, param, parseId } from "@/lib/data/load";
+import { DEMO_WORDS } from "@/lib/demo/words";
 import { formatCount } from "@/lib/format";
 import { runningWords, winbackStart } from "@/lib/outreach/review-rules";
 import { previewSentence, WINBACK_PRESETS, type WinbackSplit, winbackPreview, winbackRunning } from "@/lib/outreach/winback";
@@ -24,7 +25,7 @@ export default async function WinbackPage({ params, searchParams }: PageProps<"/
   const client = await getClient(parseId((await params).clientId));
   if (!(await moduleOn(client.id, "campaigns"))) return <NotInPlan clientId={client.id} canChange={canManageBilling(await getMemberRoles(), client.agency_id)} />;
   const audience = param((await searchParams).audience);
-  const powers = await getClientPowers(client.id);
+  const [powers, demo] = await Promise.all([getClientPowers(client.id), getDemoClient(client.id)]);
   const chosen = WINBACK_PRESETS.find((preset) => preset.key === audience);
   // fix round 1 (EN467, B2): a win-back still running is said, and Start stays off, from the page's first draw
   // merge gate (EN469, N1): its words here, the day in the client's zone
@@ -84,7 +85,10 @@ export default async function WinbackPage({ params, searchParams }: PageProps<"/
               </div>
             ))}
           </dl>
-          {powers.admin ? (
+          {/* DS-10 (C551): a typed demo client emails no one: no Start, for every role, and the reason in its place */}
+          {demo ? (
+            <p className="meta">{DEMO_WORDS.noLive}</p>
+          ) : powers.admin ? (
             <WinbackStart clientId={client.id} audience={chosen!.name} filter={chosen!.filter} emailable={split.emailable} why={winbackStart(split.emailable).why} running={running} />
           ) : (
             <p className="meta">Owners and admins start a win-back.</p>

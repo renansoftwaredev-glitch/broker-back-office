@@ -57,3 +57,4 @@ next-env.d.ts
 
 # agent worktrees made by the coding tool
 .claude/worktrees/
+docs/walkthrough/

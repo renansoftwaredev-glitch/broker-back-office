@@ -5,6 +5,8 @@ vi.mock("@/lib/supabase/server", async () => {
   const { fake } = await import("./fake-supabase");
   return { createServerSupabase: async () => fake.client() };
 });
+// Ruling EN970 (F2-P): no client here is one of Trifecta's own agency's (the read is the service role's, which these tests do not have)
+vi.mock("@/lib/clients/own-agency", () => ({ getOwnAgencyClient: async () => false, isOwnAgencyClient: async () => false }));
 
 import { CONFLICT_MESSAGE } from "@/components/use-auto-save";
 import { CODE_MESSAGES, dbFailure } from "@/lib/actions/common";

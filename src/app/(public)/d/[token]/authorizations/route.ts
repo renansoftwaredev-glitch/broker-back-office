@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isAgreementScope } from "@/lib/funding/fee-agreement";
 import { LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
 import { tokenHash } from "@/lib/proposals/token";
 import { createAdminSupabase } from "@/lib/supabase/admin";
@@ -25,7 +26,8 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
       .eq("kind", "authorization");
     if (error) throw Object.assign(new Error("Could not read an authorization"), { code: error.code });
     const boxes = (asked ?? []) as { id: number; authorization_kind: string | null; scope: unknown }[];
-    if (boxes.length !== ids.length || boxes.some((box) => !describeScope(box.scope, box.authorization_kind))) return linkNotFound();
+    // F2-B: the fee agreement is initialled and signed on the sign route, never agreed with a tick
+    if (boxes.length !== ids.length || boxes.some((box) => !describeScope(box.scope, box.authorization_kind) || isAgreementScope(box.scope))) return linkNotFound();
     const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || null;
     const agreed: number[] = [];
     const failed: number[] = [];

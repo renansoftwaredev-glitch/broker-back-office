@@ -1,6 +1,6 @@
 // GoHighLevel texting (engine Task 70): a client texts through its own connected GoHighLevel account, billed by GoHighLevel, once that
-// client's own location shows its own approved campaign (EN28 13; Trifecta's approval never covers a client). Funding and credit-repair
-// clients text only this way (gate 2a). No server imports: the Connections card reads this file.
+// client's own location shows its own approved campaign (EN28 13; Trifecta's approval never covers a client). Credit-repair clients text
+// only this way (gate 2a); funding accounts this way or through Twilio (Ruling EN962). No server imports: the Connections card reads this file.
 import type { ConnectorCard } from "@/lib/automation/catalog";
 
 // The card (CONNECTOR_CARDS). Its key is the connection row's provider ('ghl'): a texting switch on top of the core GHL connection, whose
@@ -33,8 +33,12 @@ export const CONNECT_GHL_FIRST = "Connect GoHighLevel first, in Settings → GoH
 export const A2P_CONFIRM_WORDS =
   "Confirm this location shows its own approved texting campaign in GoHighLevel (Settings → Phone System → Trust Center) and that the sending number shows A2P Verified.";
 
-/** Status-only clients (funding, credit repair): the only provider, and what for (F rule 14). */
-export const STATUS_ONLY_TEXT_WORDS = "Funding and credit texts go through GoHighLevel only, and only for status, document, stip and appointment messages.";
+/** Credit repair (Ruling EN962: the status-only pack that texts through GoHighLevel only): the only provider, and what for (F rule 14). */
+export const STATUS_ONLY_TEXT_WORDS = "Credit repair texts go through GoHighLevel only, and only for status, document, stip and appointment messages.";
+/** Funding (Ruling EN962: Twilio or GoHighLevel): what its texts are (F rule 14, Task F1-1; EN968: the team's own texts too). Funding is
+ *  never offered by text. */
+export const FUNDING_TEXT_WORDS =
+  "Funding texts are your team's own texts to people who agreed to texts, status updates and appointment reminders. Offers and amounts go by email.";
 
 export type GhlTextingFacts = {
   /** The core GHL connection (ghl_connections.status), "none" when the client has none. */

@@ -10,9 +10,10 @@
 // Task F1-2g (C463): `held`, the items the deal's vault holds (deal_items_held for the deal page, link_items_held for the portal; the send
 // reads the same rule in SQL), each accepted whatever its links say: staff never ask a client for what they already hold. Optional, so a
 // caller without it reads only the links, as before.
-// Task F1-2i (C476): with `held`, a photo ID is counted against the owners the application names (held's rule): one owner's accepted ID
-// on the link does not make the item accepted while held lacks it; the next owner's request decides ("Photo ID, owner 2 of 2", which the
-// link gains on that acceptance), so the deal page, the portal and the email agree. A lender's own condition keeps its state.
+// Task F1-2i (C476): with `held`, a photo ID is counted against the owners who need one (held's rule: F2-J fix round 1, EN944, the
+// applicant and each other owner who signs): one owner's accepted ID does not make the item accepted while held lacks it; the next owner's
+// own request decides (F2-J: "Your photo ID" on that owner's own link, which the deal page passes in with the file's), so the deal page and
+// the portal agree. A lender's own condition keeps its state.
 import { ITEMS, type ItemKey, type ItemPhase, itemOf, itemsFor } from "./items";
 
 export type MissingState = "not_asked" | "asked" | "received" | "accepted" | "replace";
@@ -32,6 +33,9 @@ export type DealItems = {
   stips: readonly { id: number; submissionId: number; itemKey: string | null; title: string; phase: "underwriting" | "funding"; dueOn: string | null; status: string }[];
   requests: readonly { itemKey: string | null; stipId: number | null; status: string }[];
   held?: readonly string[];
+  business?: boolean; // F2-B: a business funding file, the only one the fee agreement is wanted on
+  // F2-C2: the owners with 20% or more other than the applicant who have not signed, each asked on their own link or not
+  owners?: readonly { asked: boolean }[];
 };
 
 /** A submission no lender waits on: declined, withdrawn, or another submission of the same file funded. */
@@ -42,6 +46,9 @@ export const submissionEnded = (s: Pick<Submission, "id" | "status">, all: reado
 const RANK: Record<MissingState, number> = { not_asked: 0, asked: 1, replace: 2, received: 3, accepted: 4 };
 const stateOf = (status: string): MissingState =>
   status === "accepted" || status === "done" ? "accepted" : status === "received" ? "received" : status === "replace" ? "replace" : "asked";
+
+const AGREEMENT = "fee_agreement";
+const OWNERS = "owner_sign"; // F2-C2: Trifecta's own too, read from the owners, never a lender's
 
 export function missingItems(deal: DealItems): { items: WantedItem[]; missing: WantedItem[] } {
   const live = new Map(deal.submissions.filter((s) => !submissionEnded(s, deal.submissions)).map((s) => [s.id, s]));
@@ -54,8 +61,15 @@ export function missingItems(deal: DealItems): { items: WantedItem[]; missing: W
   };
   const keyed = (key: ItemKey, by: string | null) => want(key, { key, stipId: null, title: itemOf(key).title, phase: itemOf(key).phase }, by);
 
-  for (const item of itemsFor(deal.product)) if (item.phase === "application") keyed(item.key as ItemKey, null);
-  for (const s of live.values()) for (const key of s.requiredItems) if (key !== "other" && ITEMS.some((i) => i.key === key)) keyed(key as ItemKey, s.lender);
+  // F2-B: the fee agreement is Trifecta's own, on business funding only: never a personal file's, never a lender's
+  for (const item of itemsFor(deal.product)) {
+    if (item.phase !== "application" || (item.key === AGREEMENT && !deal.business) || (item.key === OWNERS && !deal.owners?.length)) continue;
+    const wanted = keyed(item.key as ItemKey, null);
+    if (item.key === OWNERS && deal.owners!.every((o) => o.asked)) wanted.state = "asked";
+  }
+  for (const s of live.values()) {
+    for (const key of s.requiredItems) if (key !== "other" && key !== AGREEMENT && key !== OWNERS && ITEMS.some((i) => i.key === key)) keyed(key as ItemKey, s.lender);
+  }
   for (const stip of deal.stips) {
     const s = live.get(stip.submissionId);
     if (!s || stip.status === "cleared") continue;

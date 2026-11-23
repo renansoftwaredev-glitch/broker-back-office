@@ -72,6 +72,8 @@ export type LenderStat = {
 // funding_money_stats books each fee's amount paid on its last payment date: deal_fees keeps one cumulative paid_cents and one paid_on,
 // not each payment, so the tile says so (review m7).
 export const FEES_COLLECTED_LABEL = "Fees collected (by last payment date)";
+// F2-A (spec §5.2 (g)): paid_cents now holds the late fees paid too
+export const FEES_COLLECTED_MEANING = "Our fees and late fees paid, each counted on the day of its last payment.";
 
 export type StuckReason = "stage" | "no_decision" | "documents" | "stip" | "offer_expiring";
 
@@ -281,7 +283,9 @@ export type HqRoute = {
     new_applications: number;
     message_fallbacks: number;
     broker_address_missing: boolean;
-    renewals: { opportunity_id: number; name: string; check_on: string; lender: string | null }[]; // from 90 days back to 30 days ahead [A]
+    // from 90 days back to 30 days ahead [A]; F2-F: none a renewal deal names or whose own funding is paid off, each with how far it is paid
+    // down (renewals.ts hqPaidDown words it)
+    renewals: { opportunity_id: number; name: string; check_on: string; lender: string | null; paid_bp: number | null; paid_pct: number | null; basis: "estimate" | "confirmed" | null; confirmed_on: string | null }[];
     renewals_older: number; // checks more than 90 days back
   };
 };

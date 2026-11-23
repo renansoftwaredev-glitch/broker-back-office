@@ -34,6 +34,7 @@ import {
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import { twilioSignature } from "@/lib/connectors/twilio/signature";
 import type { TablesInsert } from "@/lib/database.types";
+import { queueClientMessage } from "@/lib/funding/templates";
 import { clearWebhookFailures, dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, trackTestTrigger, webhookFailures } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type MockAccount, startTwilioMock, type TwilioMock } from "./mocks/twilio";
@@ -79,8 +80,8 @@ const numbersOf = async (clientId: number) => ok(await admin.from("phone_numbers
 const sends = (account: MockAccount) => twilio.requests.filter((r) => r.method === "POST" && r.account === account.sid && /\/Messages\.json$/.test(r.path));
 
 // A client texting through its own connected Twilio account with one number on its service, A2P approved through Twilio.
-async function textingClient(name: string): Promise<{ clientId: number; account: MockAccount }> {
-  const clientId = await client(name);
+async function textingClient(name: string, values: Partial<TablesInsert<"clients">> = {}): Promise<{ clientId: number; account: MockAccount }> {
+  const clientId = await client(name, values);
   const account = twilio.addAccount();
   const number = twilio.addNumber(account, `+1312555${String(Math.floor(1000 + Math.random() * 9000))}`);
   expect(await connect(clientId, account)).toEqual({ ok: true, data: { client_id: clientId } });
@@ -252,13 +253,17 @@ test("attaching ticked numbers adds only those numbers to the client's service",
   account.services.push({ sid: `MG${"e".repeat(32)}`, friendly_name: "Old app", inbound_request_url: "https://old.example.test", use_inbound_webhook_on_number: true, numbers: [other.sid] });
   expect((await connect(c, account)).ok).toBe(true);
   const listed = await as(owner, () => listTwilioNumbers({ client_id: c }));
+  // F2-O (EN963): each with where it is used and what one press does, and the service texts go through
+  const own = account.services.find((s) => s.friendly_name === `Trifecta ${c}`)!;
   expect(listed).toEqual({
     ok: true,
     data: {
+      service: { sid: own.sid, name: `Trifecta ${c}`, shared: false, oneAddress: null },
+      gone: [],
       numbers: [
-        { provider_ref: one.sid, e164: "+13125550201", name: "+13125550201", state: "free" },
-        { provider_ref: two.sid, e164: "+13125550202", name: "+13125550202", state: "elsewhere" }, // its own SMS address
-        { provider_ref: other.sid, e164: "+13125550203", name: "+13125550203", state: "elsewhere" }, // on another Messaging Service
+        { provider_ref: one.sid, e164: "+13125550201", name: "+13125550201", state: "free", where: null, action: "use" },
+        { provider_ref: two.sid, e164: "+13125550202", name: "+13125550202", state: "elsewhere", where: "texts go to old.example.test", action: "use" }, // its own SMS address
+        { provider_ref: other.sid, e164: "+13125550203", name: "+13125550203", state: "elsewhere", where: "on the Messaging Service Old app", action: null }, // on another Messaging Service
       ],
     },
   });
@@ -341,6 +346,28 @@ test("a text goes out through the client's messaging service with only our messa
   const request = sends(account)[0]!;
   expect(request.account).toBe(account.sid);
   expect(Object.keys(request.form).sort()).toEqual(["Body", "MessagingServiceSid", "StatusCallback", "To"]);
+});
+
+// Ruling EN962 (F2-N): a funding account connects its own Twilio, and a status update about the client's file goes out through its
+// Messaging Service (the client's own sender, as production); gate 2a's content rules stay (funding_f2_n.test.sql holds them)
+test("a funding account connects Twilio and its status update goes out through it (EN962)", async () => {
+  const { clientId, account } = await textingClient("Funding Twilio", { pack_key: "funding" });
+  const contactId = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ana", phone: "+12125550166", timezone: openZone() }).select("id").single(), "make a contact").id;
+  ok(
+    await admin
+      .from("consents")
+      .insert({ client_id: clientId, contact_id: contactId, channel: "sms", purpose: "transactional", status: "granted", source: "form", captured_at: new Date(Date.now() - 60_000).toISOString() })
+      .select("id"),
+    "record consent",
+  );
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: clientId, key: "files", name: "Files" }).select("id").single(), "make a pipeline").id;
+  const stage = ok(await admin.from("pipeline_stages").insert({ client_id: clientId, pipeline_id: pipeline, key: "new", name: "New" }).select("id").single(), "make a stage").id;
+  const dealId = ok(await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline, stage_id: stage, contact_id: contactId, name: "File" }).select("id").single(), "make a deal").id;
+  await queueClientMessage(owner.client as never, { client_id: clientId, contact_id: contactId, opportunity_id: dealId, template: "status_update", values: {}, due_at: new Date().toISOString(), assignee_user_id: owner.id });
+  await tick();
+  expect(account.messages).toHaveLength(1);
+  expect(account.messages[0]!.body).toContain("has an update on your file.");
+  expect(await messageOf(clientId)).toMatchObject({ status: "sent", provider: "twilio", provider_id: account.messages[0]!.sid });
 });
 
 test("a status callback with a bad signature is refused", async () => {

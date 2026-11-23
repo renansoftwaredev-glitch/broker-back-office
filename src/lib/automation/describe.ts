@@ -1,6 +1,7 @@
 // The run log in plain words (spec 9, like src/lib/sync/describe.ts): a sentence for every reason code the engine writes, one for every
 // history line, why a run started, and the names of steps and triggers. Names are joined in when a page renders, never stored.
 // No server imports: the run log (server), the builder's test panel (client) and the executor's task titles (step.ts) read it.
+import { AI_JOBS, type AiJob, jobOffCode } from "@/lib/ai/activity-words";
 import { formatCount } from "@/lib/format";
 import { actionSpec, triggerSpec } from "./catalog";
 import type { WorkflowDefinition, WorkflowNode, WorkflowTrigger } from "./definition";
@@ -40,16 +41,23 @@ export const REASON_TEXT: Record<string, string> = {
   TAGS_FULL: "the contact has 50 tags, the most a contact can hold", // Task 92-8 fix round 1 (I-1): "tag when it goes" has no room
   COUNSEL_HOLD: "messages for this client are paused",
   TEXT_BACK_BLOCKED: "after a call, only the missed-call reply can text",
-  SMS_PROVIDER_NOT_ALLOWED: "this client's texts go only through its GoHighLevel account",
+  // F2-N fix round 1 (review I2): credit repair, and a client with no provider it may use (no sending row, or one set to Telnyx)
+  SMS_PROVIDER_NOT_ALLOWED: "texting is not set up with a provider this client may use (credit repair texts go only through GoHighLevel)",
   SMS_CONTENT_CLASS: "only status texts can go to this client's customers",
   SMS_NOT_A_CLIENT: "they have no deal, so they get no status texts",
   // Task F1-1 (funding spec §9, §10): FN002's words for the gate's refusal, and FN001 (a funding marketing email with no footer)
-  FUNDING_TEXT_NOT_ALLOWED: "funding texts are status updates and appointment reminders only, to people who agreed to texts",
+  // Ruling EN968 (F2-N fix round 1): a person's own text goes (FUNDING_TEXT_OFFER when it reads as an offer); the rest (a workflow's, the
+  // system's, a single invoice a person texts) is refused. Fix round 2 (re-review M1): words that name no workflow
+  FUNDING_TEXT_NOT_ALLOWED: "on funding, only your team's own texts, status updates and appointment reminders go by text",
+  FUNDING_TEXT_OFFER: "offers and amounts go to funding customers by email, not text",
   FN001: "the business address is missing from Broker profile, and funding marketing emails must show it",
+  DEMO_CLIENT: "this is a typed demo client, so no calls or messages go out", // Task DS-9 (C541): the gate's block for a demo prospect's client
   GATE_ERROR: "the sending rules could not be checked",
   NO_CONTACT: "the run has no contact to send it to",
   SCHEDULED_BY_GONE: "the person who scheduled it no longer works on this client", // Send later (Task R4a-2)
   TOO_LATE: "it was due over a day ago", // Send later, EN280: a row claimed more than 24 hours late is never sent
+  // Send later, AIO-1 fix round 2 (security F2): words with a figure go only to the address they were scheduled for
+  RECIPIENT_CHANGED: "the contact's address changed since this was scheduled; schedule it again",
   COPY_OPTED_OUT: "a copy goes to a contact who opted out of email", // EN279: a CC or BCC address
   COPY_DND: "a copy goes to a contact with Do not disturb on for email", // EN279
   NO_PHONE: "they have no phone number",
@@ -89,6 +97,7 @@ export const REASON_TEXT: Record<string, string> = {
   TWILIO_30002: "the texting account was suspended",
   TWILIO_NOT_CONNECTED: "texting is not connected for this client",
   TWILIO_ANSWER_INVALID: "the texting service's answer could not be read",
+  TWILIO_21704: "no number texts from here yet: move or add one on the Phone numbers page", // F2-O: a shared service with none moved
   // texting through the client's own GoHighLevel account (Task 70)
   GHL_DND: "they are on do-not-disturb in GoHighLevel",
   GHL_TEXTING_OFF: "GoHighLevel texting is off for this client",
@@ -104,6 +113,7 @@ export const REASON_TEXT: Record<string, string> = {
   FIELD_INVALID: "the value does not fit the field",
   TIER2_LOCKED: "the Tier 2 checklist opens after enough verified tradelines",
   TIMEZONE_INVALID: "the client's time zone is not valid",
+  CF001: "the custom field value was longer than 5000 characters", // C576: private.reject_long_custom
   CR020: "the text held a sensitive number",
   CR021: "these funding figures are locked",
   CR024: "funding deals are closed with Mark funded",
@@ -124,6 +134,8 @@ export const REASON_TEXT: Record<string, string> = {
   // Task 85b: "Send a document to sign"
   SIGNER_NOT_MEMBER: "a team member who signs the template no longer works on this client",
   TEMPLATE_GONE: "the template was archived or no longer exists",
+  // ES-2a fix round 2 (N3): a template saved before today's box floors or option checks makes no new request
+  TEMPLATE_RESAVE: "a box or an option of the template would not print: open the template and save it again",
   // fix round 1 (M3)
   SIGNING_ALREADY_SENT: "this step had already sent the document, so it was not sent again",
   SIGNER_TWICE: "the same person is a signer of the template twice",
@@ -281,6 +293,8 @@ export const REASON_TEXT: Record<string, string> = {
   NO_PAYMENT: "the invoice has no payment to refund",
   REFUND_NOT_SUPPORTED: "the payment's provider does not refund from a workflow",
   REFUND_IN_STRIPE: "the payment was recorded while Stripe could not be reached, so it has no Stripe payment to refund here; refund it in Stripe",
+  // AIO-1 fix round 1 (security L2): Stripe answers the same refund the same way for 24 hours
+  REFUND_REFUSED: "Stripe refused this refund, and trying again within a day gets the same answer; check the payment in Stripe and refund it there by hand if it is still owed",
   // subscriptions (Task 37)
   NO_SUBSCRIPTION: "there is no subscription to work from",
   NO_OTHER_SUBSCRIPTION: "the contact has no other running subscription at that provider",
@@ -326,6 +340,11 @@ export const REASON_TEXT: Record<string, string> = {
   NO_REVIEW: "there is no review to reply to: the run did not start from one, or it is no longer kept",
   // the approval step (Task 32)
   APPROVAL_WAIT: "waiting for an approval",
+  // AIO-1 Part B (B1): Needs changes and Escalate
+  APPROVAL_SENT_BACK: "a person sent the draft back for changes",
+  APPROVAL_REDRAFTED: "the draft was written again with the note, and waits for an approval",
+  APPROVAL_ESCALATED: "the approval was escalated to an owner",
+  NO_DRAFT_STEP: "no draft step in this workflow writes this draft",
   REJECTED: "the message was rejected, so nothing was sent",
   APPROVAL_TIMEOUT: "nobody approved the message in time, so nothing was sent",
   DRAFT_NOT_APPROVED: "the draft was not approved, so it was not sent",
@@ -334,6 +353,10 @@ export const REASON_TEXT: Record<string, string> = {
   AP002: "only the person the step names can decide it",
   AP003: "only the drafts the step reviews can be edited",
   AP004: "an edit must be 1 to 1,600 characters",
+  AP005: "a note must be 1 to 500 characters",
+  AP006: "the step reviews no draft to write again",
+  AP007: "the message is already with an owner",
+  AP008: "a draft the step reviews is missing or blank",
   REVIEW_GONE: "the review is no longer kept (reviews are kept 30 days), so nothing was posted", // Task 31b: a run for a purged review
   ALREADY_REPLIED: "the review already has a reply",
   REPLY_INVALID: "the reply is empty or longer than Google takes",
@@ -350,6 +373,7 @@ export const REASON_TEXT: Record<string, string> = {
   GBP_UNREACHABLE: "Google could not be reached",
   LINK_SECRET_MISSING: "the app's key for signing links is not set up yet",
   APP_URL_MISSING: "the app's web address is not set up yet",
+  LINK_EXPIRED: "the customer's link has expired (30 days after it was paid or closed); an owner or admin can make a new link", // SEC-1 fix round 1 (I1)
   APP_URL_NOT_HTTPS: "the app's web address does not start with https, so a payment link cannot be made",
   BAD_SIGNATURE: "the webhook's signature did not match",
   MISSING_HEADERS: "the webhook came without its signature",
@@ -368,7 +392,7 @@ export const REASON_TEXT: Record<string, string> = {
   STRIPE_DISCONNECTING: "Stripe is being disconnected for this client",
   STRIPE_ANSWER_INVALID: "Stripe's answer could not be read",
   // Task 41: the client's own Authorize.net account
-  ANET_OUTCOME_UNKNOWN: "it is not known whether Authorize.net made this refund, so it is not sent again; check the payment in Authorize.net",
+  ANET_OUTCOME_UNKNOWN: "it is not known whether Authorize.net made this refund, so it is not sent again; check the payment in Authorize.net and refund it there by hand if it is still owed",
   ANET_PARTIAL_BEFORE_SETTLEMENT: "Authorize.net can only cancel the whole payment before it settles; refund part of it after it settles (usually the next day)",
   ANET_NOT_REFUNDABLE: "Authorize.net cannot refund this payment as it is now",
   ANET_E00007: "Authorize.net no longer accepts the saved keys; it waits for Authorize.net to be connected again",
@@ -392,6 +416,16 @@ export const REASON_TEXT: Record<string, string> = {
   AI_NEEDS_APPROVAL: "a draft must be approved before it is sent",
   // the AI steps (Task 33)
   AI_PACK_EXCLUDED: "AI steps are off for funding and credit clients",
+  AI_OFF: "AI is off for this client (an owner or admin turned it off in Settings, AI)", // AIO-1 B3
+  // AIO-1 fix round 1, item 12: one job off, by its name (jobOffCode: a door's refusal and aiBlocked's early answer)
+  ...Object.fromEntries((Object.keys(AI_JOBS) as AiJob[]).map((job) => [jobOffCode(job), `the AI job "${AI_JOBS[job].name}" is off for this client (an owner or admin can turn it back on in Settings, AI)`])),
+  AI001: "the assistant is switched off for this client (an owner or admin turned it off in Settings)", // AIO-1 B3: ai_run_begin's code (a run keeps AI_OFF)
+  AI002: "the assistant's job this step needs is switched off for this client (an owner or admin can turn it back on in Settings)", // item 12: a run keeps its job's own code
+  // AIO-1 Part B (B2, C610): the standing rules' and Send later's refusals (a person's, never a run's)
+  AI003: "the client keeps at most 30 standing rules",
+  AI004: "the standing rule was not found",
+  AI005: "a standing rule must be one line of 1 to 200 characters",
+  CV010: "the message holds an amount the person cannot see",
   AI_ADDON_NEEDED: "this client has no AI on its plan and no AI add-on",
   AI_HEALTHCARE_EXCLUDED: "AI steps are off for healthcare clients",
   AI_CAP_REACHED: "this month's AI spending cap is reached (Sending rules)",
@@ -468,6 +502,7 @@ export const REASON_TEXT: Record<string, string> = {
   OB048: "only a domain gate 1 stopped, and not retired, is kept or retired",
   APPROVAL_TIMEOUT_SENDS: "a timed-out approval never sends",
   APPROVAL_TIMEOUT_JOINS: "a timed-out approval's steps go back to earlier steps",
+  APPROVAL_DRAFT_MISSING: "an approval step can be reached without a draft it reviews", // AIO-1 Part B fix round 1 (publish check)
   UNKNOWN_FIELD: "a condition uses a field that does not exist",
   UNKNOWN_TRIGGER: "a condition names a trigger the workflow no longer has",
   CONDITION_EMPTY: "a condition has no value",
@@ -844,6 +879,10 @@ export function describeEvent(e: LogEvent, ctx: LogContext): string {
       // a condition wait's line keeps the time it gives up
       if (e.reason_code === "CONDITION_WAIT") return when ? `Waiting until its conditions are met, at most until ${when}` : "Waiting until its conditions are met";
       if (e.reason_code === "APPROVAL_WAIT") return when ? `Waiting for an approval, at most until ${when}` : "Waiting for an approval";
+      // AIO-1 Part B (B1)
+      if (e.reason_code === "APPROVAL_SENT_BACK") return "Sent back for changes";
+      if (e.reason_code === "APPROVAL_REDRAFTED") return when ? `Wrote the draft again with the note; waiting for an approval, at most until ${when}` : "Wrote the draft again with the note";
+      if (e.reason_code === "APPROVAL_ESCALATED") return "Escalated to an owner";
       return when ? `Waiting until ${when}` : "Waiting";
     }
     case "resumed":

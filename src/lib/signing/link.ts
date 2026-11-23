@@ -3,7 +3,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
 import { isLinkToken, newLinkToken, tokenHash } from "@/lib/proposals/token";
 import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
+import { perMinute } from "@/lib/rate-limit";
 import { linkReply } from "@/lib/vault/link";
+import { identityOpen, identityState, sessionFrom } from "./identity";
 
 // The signer link, /s/<token> (Task 84a), copied from the document link (src/lib/vault/link.ts): a random 256-bit token of which only the
 // SHA-256 is stored (Ruling EN148, an exception to Global Constraint §11, as /d/ and /p/), so expiry, a paper request, Send again and
@@ -178,12 +180,66 @@ export function caller(request: Request): { ip: string | null; userAgent: string
   return { ip: ip ? ip.slice(0, 100) : null, userAgent: request.headers.get("user-agent")?.slice(0, 400) || null };
 }
 
-// Runs one of the link's routes: the token first (a dead or malformed one is Not found, the same for every case), then `run` with the
-// link and the client's scopedDb. A failure `run` does not answer itself gets a retry message; the log gets the error's code only.
-export async function signingRoute(admin: SupabaseClient<Database>, token: string, what: string, run: (link: SigningLink, db: ScopedDb) => Promise<Response>) {
+// Task ES-2a (item 5): the link's posts, at most POSTS_PER_MINUTE a minute per link and IP_POSTS_PER_MINUTE per address [A], counted once
+// the token is accepted (rate-limit.ts: made-up tokens never enter the map); the fit check, which runs while the signer types, has its own.
+export const POSTS_PER_MINUTE = 30;
+export const IP_POSTS_PER_MINUTE = 60;
+const LIMITS = {
+  post: { link: perMinute(POSTS_PER_MINUTE), address: perMinute(IP_POSTS_PER_MINUTE) },
+  fit: { link: perMinute(POSTS_PER_MINUTE * 2), address: perMinute(IP_POSTS_PER_MINUTE * 2) },
+};
+
+// ES-2a fix round 2 (N1) and 3 (P1): the portal link's posts (/d/<token>/code and /d/<token>/sign) get the same limits, per token and per
+// address, counted once the token is accepted. Per token, not per link (F1): the holder of an old, locked token must not use up the
+// applicant's fresh token; guesses are capped per link in the database. True when this post is one too many (and then it is not counted).
+const PORTAL_POSTS = { link: perMinute(POSTS_PER_MINUTE), address: perMinute(IP_POSTS_PER_MINUTE) };
+export function portalPostTooMany(token: string, request: Request): boolean {
+  const key = tokenHash(token);
+  const address = `ip:${caller(request).ip ?? "unknown"}`;
+  if (PORTAL_POSTS.link.full(key) || PORTAL_POSTS.address.full(address)) return true;
+  PORTAL_POSTS.link.add(key);
+  PORTAL_POSTS.address.add(address);
+  return false;
+}
+
+// The answer to a post past its limit: JSON 429 to a script, the page with the words to a form.
+function tooMany(request: Request, token: string): Response {
+  const answer = signerAnswer(request, token, { error: "SLOW" }, 429);
+  answer.headers.set("Retry-After", "60");
+  return answer;
+}
+
+// Runs one of the link's routes: the token first (a dead or malformed one is Not found, the same for every case), then, for a post, the
+// limits, then (Task ES-2a, item 8) the signer's identity check: until this browser passed it (its cookie), every route answers IDENTITY
+// (LOCKED once 5 wrong codes locked the link), a 403 to a script and the page's code step to a form or a plain GET; the code route itself
+// passes `identity: false`. Then `run` with the link and the client's scopedDb. A failure `run` does not answer itself gets a retry
+// message; the log gets the error's code only.
+export async function signingRoute(
+  admin: SupabaseClient<Database>,
+  token: string,
+  what: string,
+  run: (link: SigningLink, db: ScopedDb) => Promise<Response>,
+  options?: { request: Request; bucket?: keyof typeof LIMITS; identity?: false },
+) {
   try {
     const link = await resolveSigningLink(admin, token);
-    return link ? await run(link, scopedDb(admin, link.clientId)) : linkReply({ error: "Not found" }, 404);
+    if (!link) return linkReply({ error: "Not found" }, 404);
+    if (options?.request.method === "POST") {
+      const limits = LIMITS[options.bucket ?? "post"];
+      const address = `ip:${caller(options.request).ip ?? "unknown"}`;
+      if (limits.link.full(link.hash) || limits.address.full(address)) return tooMany(options.request, token);
+      limits.link.add(link.hash);
+      limits.address.add(address);
+    }
+    const db = scopedDb(admin, link.clientId);
+    if (options?.identity !== false && !link.inPerson) {
+      const state = await identityState(db, link, sessionFrom(options?.request.headers.get("cookie") ?? null));
+      if (!identityOpen(state, link)) {
+        const refusal = { error: state.locked ? "LOCKED" : "IDENTITY" };
+        return options ? signerAnswer(options.request, token, refusal, 403) : linkReply(refusal, 403);
+      }
+    }
+    return await run(link, db);
   } catch (error) {
     console.error(`signing link: could not ${what}`, { code: (error as { code?: unknown })?.code ?? "UNEXPECTED" });
     return linkReply({ error: "Try again" }, 500);
@@ -209,6 +265,25 @@ export const SIGNER_ERRORS: Record<string, string> = {
   REASON: "Use 500 characters or fewer for the reason, with no special characters.",
   DRAWING: "Draw your signature again, or type your name instead.",
   RETRY: "Something went wrong. Please try again.",
+  // Task ES-2a
+  SLOW: "Too many tries in a minute. Wait a minute, then try again.",
+  FIT: "An entry is too long to print in its box on the document. Shorten it, then sign again.",
+  // fix round 2 (N5): a direction mark, a zero-width space or another invisible format character in the typed name
+  NAME_HIDDEN: "Your name has a hidden character in it, such as a direction mark or a zero-width space. Type your name again, then sign.",
+  // ES-2a fix round 1 (item 11)
+  GLYPH: "Your name or an entry has a character the document cannot print, such as an emoji or Hebrew or Arabic letters. Type it without that character, for example in Latin letters, then sign again.",
+  DEMO: "This is a typed demo client, so no calls or messages go out.", // SEC-1: DEMO_WORDS.refused, the hand-off of a demo client's signer
+  // Task ES-2a (item 10)
+  NUMBER: "Type a number in each number field, such as 1250 or 12.5, with no commas or spaces.",
+  CHOICE: "Choose one of the options in each list.",
+  // Task ES-2a (item 8): the identity check
+  IDENTITY: "Confirm it is you first. Type your code, then you can open the document.",
+  CODE_WRONG: "That code is not right. Check it and try again.",
+  CODE_EXPIRED: "That code has expired or was already used. Ask for a new code.",
+  LOCKED: "Too many wrong codes, so this link is locked. Ask the sender for a new link.",
+  CODE_SOON: "We just emailed you a code. Wait a minute before you ask for another.",
+  CODE_MANY: "We emailed the most codes this link allows. Ask the sender for a new link.",
+  CODE_NOT_SENT: "We could not email you a code just now. Try again later, or contact the sender.",
 };
 
 /**

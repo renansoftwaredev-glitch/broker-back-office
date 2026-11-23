@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { type Browser, expect, type Page, test } from "@playwright/test";
+import { type Browser, expect, type Locator, type Page, test } from "@playwright/test";
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { claimProblems } from "../../src/lib/funding/claims";
 import { INTAKE_WORDS } from "../../src/lib/funding/intake";
+import { FEE_AGREEMENT_SHA256 } from "../../src/lib/funding/fee-agreement";
 import { LINK_COPY } from "../../src/lib/funding/link-copy";
 import { RESEND_MOCK_PORT } from "./app-url";
 import { axe, type Credentials, deleteE2eAuthorizations, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS, PDF } from "./helpers";
@@ -77,6 +78,17 @@ async function checked(page: Page, width: number, name: string) {
   await shot(page, `${name}-${width}`);
 }
 const card = (page: Page) => page.locator("main form").first();
+
+// Task F2-C1: step 2's new required questions, answered the short way (rent, payments up to date, not seasonal, no advances)
+async function fillStepTwoMore(step: Locator) {
+  await step.getByLabel("Business street address").fill("40 Lake Street");
+  await step.getByLabel("City", { exact: true }).fill("Chicago");
+  await step.getByLabel("ZIP code").fill("60601");
+  await step.getByLabel("Sales in the last 12 months").fill("360,000");
+  await step.getByRole("radio", { name: "Neither" }).check();
+  await step.getByRole("radiogroup", { name: "Are your sales seasonal?" }).getByRole("radio", { name: "No" }).check();
+  await step.getByRole("radiogroup", { name: "Do you have loans or advances now?" }).getByRole("radio", { name: "No" }).check();
+}
 
 async function fillStepOne(page: Page, who: { first: string; email: string }) {
   await page.getByLabel("First name", { exact: true }).fill(who.first);
@@ -266,8 +278,31 @@ test.describe.serial("the online application", () => {
     await expect(step.getByLabel("Year", { exact: true })).toHaveAttribute("aria-describedby", new RegExp(`\\b${await months.getAttribute("id")}\\b`));
     await step.getByLabel("Average monthly sales").fill("$9,000");
     await expect(page.getByText("The lenders we work with ask for at least $20,000 a month in sales. You can still apply, and we will tell you what you can do next.")).toBeVisible();
-    await step.getByRole("radio", { name: "Yes, 1" }).check();
     await step.getByLabel("Personal credit score, roughly").selectOption("700-749");
+    // Task F2-C1 (funding F-2 spec §6.2, §6.5): Where the business is, then Money and place of business, the optional ones folded
+    const where = step.getByRole("group", { name: "Where the business is" });
+    await expect(where.getByText("Lenders ask these first.")).toBeVisible();
+    await where.getByLabel("Business street address").fill("12 Harbor Way");
+    await where.getByLabel("City", { exact: true }).fill("Tampa");
+    await where.getByLabel("ZIP code").fill("33602");
+    await expect(where.getByLabel("State where the business was formed")).toHaveValue("FL"); // it starts as the state above
+    await expect(where.getByLabel("Website (optional)")).toBeHidden(); // folded until opened
+    await where.getByText("Add a business phone or website (optional)").click();
+    await where.getByLabel("Website (optional)").fill("https://www.brightlineplumbing.com/");
+    const money = step.getByRole("group", { name: "Money and place of business" });
+    await money.getByLabel("Sales in the last 12 months").fill("108,000");
+    await money.getByRole("radio", { name: "We rent it" }).check();
+    await money.getByRole("radiogroup", { name: "Are the payments up to date?" }).getByRole("radio", { name: "Yes" }).check();
+    await money.getByLabel("Landlord or mortgage company (optional)").fill("Bay Realty");
+    await money.getByRole("radiogroup", { name: "Are your sales seasonal?" }).getByRole("radio", { name: "No" }).check();
+    await money.getByRole("radiogroup", { name: "Do you have loans or advances now?" }).getByRole("radio", { name: "Yes" }).check();
+    await money.getByLabel("Lender", { exact: true }).fill("Summit Ridge Capital");
+    await money.getByLabel("Balance now").fill("14,200");
+    // EN897 M5: a new row takes focus on its Lender; removing it hands focus back to the row before
+    await money.getByRole("button", { name: "Add another loan or advance" }).click();
+    await expect(money.getByLabel("Lender", { exact: true }).nth(1)).toBeFocused();
+    await money.getByRole("button", { name: "Remove loan or advance 2" }).click();
+    await expect(money.getByLabel("Lender", { exact: true })).toBeFocused();
     await checked(page, 390, "step-2");
 
     // Save and finish later: the link goes to the email on file (link_new), the same answer either way
@@ -310,7 +345,7 @@ test.describe.serial("the online application", () => {
     await need.getByRole("button", { name: "Continue" }).click();
 
     // step 4: the statements' card and the secure details (§13.4): what was typed comes back only as its last 4
-    await expect(page.getByRole("heading", { level: 2, name: "Bank statements" })).toBeVisible({ timeout: PAGE_LOAD_MS });
+    await expect(page.getByRole("heading", { level: 2, name: "Statements and your details" })).toBeVisible({ timeout: PAGE_LOAD_MS });
     const statements = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Business bank statements, last 3 months, all pages" }) });
     await statements.getByLabel("Choose a file").setInputFiles({ name: "statement.pdf", mimeType: "application/pdf", buffer: PDF });
     await statements.getByRole("button", { name: /^Upload/ }).click();
@@ -324,7 +359,15 @@ test.describe.serial("the online application", () => {
     await expect(details.getByLabel("Social Security number", { exact: true })).toHaveValue("");
     expect(await page.content()).not.toContain("123-45-6789");
     expect(page.url()).toBe(`${new URL(page.url()).origin}/d/${token}`); // nothing typed in the address
+    // Task F2-C1: Your home address, above the secure details; Continue refuses it empty, then saves it
+    const home = page.getByRole("group", { name: "Your home address" });
     await checked(page, 390, "step-4");
+    await page.getByRole("button", { name: "Continue" }).last().click();
+    await expect(home.getByText("Enter the street address")).toBeVisible();
+    await home.getByLabel("Street address").fill("8 Palm Court");
+    await home.getByLabel("City", { exact: true }).fill("Tampa");
+    await home.getByLabel("State", { exact: true }).selectOption("FL");
+    await home.getByLabel("ZIP code").fill("33606");
     await page.getByRole("button", { name: "Continue" }).last().click();
 
     // step 5: a page to sign
@@ -338,6 +381,18 @@ test.describe.serial("the online application", () => {
     // certification, which also stands by the signature
     const sign = page.locator('form[aria-labelledby="apply-step-title"]');
     for (const line of ["Dana Applyfield (applicant): 80%", "SSN: on file, ending 6789", "EIN: on file, ending 6789", "Use of the money: A second van"]) await expect(sign).toContainText(line);
+    // Task F2-C1: the new answers, as the PDF prints them
+    for (const line of [
+      "Business address: 12 Harbor Way, Tampa, FL 33602", "Website: brightlineplumbing.com", "State where the business was formed: FL", "Home address: 8 Palm Court, Tampa, FL 33606",
+      "Sales in the last 12 months, as you told us: $108,000.00", "Loan or advance: Summit Ridge Capital, $14,200.00 still owed", "Place of business: Rented",
+      "Landlord or mortgage company: Bay Realty",
+    ]) {
+      await expect(sign).toContainText(line);
+    }
+    // Task F2-D (EN918, M8): the advance step 2 posted is a row of the deal's current advances, the client's, made by no person
+    expect(localQuery<{ lender_name: string; balance_cents: number; source: string; created_by: string | null }>(
+      `select a.lender_name, a.balance_cents, a.source, a.created_by from public.funding_advances a where a.client_id = ${clientId} order by a.id`,
+    )).toEqual([{ lender_name: "Summit Ridge Capital", balance_cents: 1_420_000, source: "client", created_by: null }]);
     await expect(sign.locator("details").filter({ hasText: CERTIFICATION })).toHaveCount(1);
     await expect(sign.locator(":scope > p", { hasText: CERTIFICATION })).toBeVisible();
     expect(await sign.innerHTML()).not.toContain("123-45-6789");
@@ -346,7 +401,7 @@ test.describe.serial("the online application", () => {
 
     // the same file at 1440: it opens on the step still to do (an ID to upload), then Continue and Back walk the steps
     const later = await open(browser, `/d/${token}`, 1440);
-    await expect(later.getByRole("heading", { level: 2, name: "Bank statements" })).toBeVisible();
+    await expect(later.getByRole("heading", { level: 2, name: "Statements and your details" })).toBeVisible();
     await checked(later, 1440, "step-4");
     await later.getByRole("button", { name: "Continue" }).last().click();
     await expect(later.getByRole("heading", { level: 2, name: "Application for business funding" })).toBeVisible();
@@ -364,7 +419,29 @@ test.describe.serial("the online application", () => {
     await shot(later, "step-3-200-percent");
     await later.context().close();
 
+    // ES-2a fix round 1 (item 1): before signing, the code emailed to the applicant, by plain form posts; the page comes back on step 5
+    const confirm = page.getByRole("region", { name: "Confirm it is you" });
+    await confirm.getByRole("button", { name: "Email me a code" }).click();
+    await expect(confirm.getByRole("status")).toHaveText("We emailed you a code. It works for 10 minutes.", { timeout: PAGE_LOAD_MS });
+    const codeEmail = account.emails.findLast((e) => e.to.includes(APPLICANT) && e.subject.startsWith("Your code to sign with"))!;
+    await confirm.getByLabel(/^The 6-digit code we emailed to /).fill(/\b(\d{6})\b/.exec(codeEmail.text)![1]!);
+    await confirm.getByRole("button", { name: "Confirm the code" }).click();
+    await expect(page.getByText(/^Done: you typed the code we emailed to /)).toBeVisible({ timeout: PAGE_LOAD_MS });
+    await expect(page.getByRole("heading", { level: 2, name: "Application for business funding" })).toBeVisible();
+    expect(await fits(page)).toBe(true);
+    await phoneButtons(page);
+    await axe(page);
+
     // sign and send: the e-records box first, then the typed name; the page becomes the file
+    // F2-B (§5.2 (c)): the fee agreement is signed with it: the client's own initials next to each of its 7 points, by keyboard only
+    await expect(sign.getByRole("heading", { level: 3, name: LINK_COPY.agreementTitle })).toBeVisible();
+    await page.locator("#sign-initials-1").focus();
+    for (let n = 1; n <= 7; n += 1) {
+      await page.keyboard.type("D.A.");
+      if (n < 7) await page.keyboard.press("Tab");
+    }
+    await expect(page.locator("#sign-initials-7")).toBeFocused();
+    await expect(page.locator("#sign-initials-7")).toHaveValue("D.A.");
     for (const name of [SHARING.title, SOFT_PULL.title]) await page.getByRole("checkbox", { name: new RegExp(name) }).check();
     await page.getByLabel("Signature: type your full name").fill("Dana Applyfield");
     await page.getByRole("button", { name: "Sign and send" }).click();
@@ -387,12 +464,14 @@ test.describe.serial("the online application", () => {
     expect(localQuery(written)).toEqual([{ n: 0 }]); // nothing written
     // Task F1-11 (C478): staff add a permission box (the fee terms) after the page loaded. Sign and send is refused with BOXES before anything
     // is written, and the page loads its lines again as it does on CHANGED, so the new box shows, unticked, before the page can sign
-    const feeText = () => localQuery<{ title: string }>(`select title from public.authorization_texts where client_id = ${clientId} and kind = 'fee_terms' order by version desc limit 1`);
+    // F2-B: another fee's text, never the fee agreement's (which the applicant's link already asks)
+    const other = `kind = 'fee_terms' and body_sha256 <> decode('${FEE_AGREEMENT_SHA256}', 'hex')`;
+    const feeText = () => localQuery<{ title: string }>(`select title from public.authorization_texts where client_id = ${clientId} and ${other} order by version desc limit 1`);
     if (feeText().length === 0) await publishAuthorizationTexts(clientId, { fee_terms: SUBMISSION_TEXTS.fee_terms });
     localQuery(
       `with l as (select l.id, l.client_id from public.document_links l join public.contacts c on c.id = l.contact_id
                   where c.client_id = ${clientId} and c.email = '${APPLICANT}' and l.revoked_at is null order by l.id desc limit 1),
-            t as (select t.id from public.authorization_texts t where t.client_id = ${clientId} and t.kind = 'fee_terms' order by t.version desc limit 1)
+            t as (select t.id from public.authorization_texts t where t.client_id = ${clientId} and t.${other} order by t.version desc limit 1)
        insert into public.document_requests (client_id, link_id, kind, position, authorization_kind, text_id, scope)
        select l.client_id, l.id, 'authorization', (select max(r.position) + 1 from public.document_requests r where r.link_id = l.id), 'fee_terms', t.id,
               '{"fee_bp": 300, "fee_basis": "funded_amount"}'::jsonb
@@ -418,7 +497,8 @@ test.describe.serial("the online application", () => {
     // ticked, focus goes to Sign and send. Nothing is written, and the name stays
     localQuery(
       `delete from public.document_requests r using public.document_links l, public.contacts c
-       where l.id = r.link_id and c.id = l.contact_id and c.client_id = ${clientId} and c.email = '${APPLICANT}' and r.kind = 'authorization' and r.authorization_kind = 'fee_terms' returning r.id`,
+       where l.id = r.link_id and c.id = l.contact_id and c.client_id = ${clientId} and c.email = '${APPLICANT}' and r.kind = 'authorization' and r.authorization_kind = 'fee_terms'
+         and not r.scope ? 'agreement_version' returning r.id`,
     );
     await page.getByRole("button", { name: "Sign and send" }).click();
     await expect(fee).toHaveCount(0, { timeout: PAGE_LOAD_MS });
@@ -453,9 +533,14 @@ test.describe.serial("the online application", () => {
     await shot10(page, "signed-application-390");
     // C425, C448 (EN724): the lines the page showed are the ones signing recorded the consent to (their SHA-256), the email to ask included
     expect(shown.join(" ")).toContain(`email office@${DOMAIN}`);
-    expect(localQuery(`select detail ->> 'disclosure_sha256' as sha from public.signing_events where client_id = ${clientId} and kind = 'consented'`)).toEqual([
-      { sha: createHash("sha256").update(shown.join("\n"), "utf8").digest("hex") },
-    ]);
+    // F2-B: the application's and the fee agreement's, one consent each to the same lines
+    const consented = { sha: createHash("sha256").update(shown.join("\n"), "utf8").digest("hex") };
+    expect(localQuery(`select detail ->> 'disclosure_sha256' as sha from public.signing_events where client_id = ${clientId} and kind = 'consented'`)).toEqual([consented, consented]);
+    // F2-B: the fee agreement signed with it: its grant, and What you signed's card
+    expect(
+      localQuery(`select a.scope ->> 'fee_bp' as bp from public.authorizations a join public.contacts c on c.id = a.contact_id where c.client_id = ${clientId} and c.email = '${APPLICANT}' and a.kind = 'fee_terms'`),
+    ).toEqual([{ bp: "1000" }]);
+    await expect(page.getByRole("region", { name: "What you signed" }).getByText(LINK_COPY.agreementTitle, { exact: true })).toBeVisible();
     expect(
       localQuery(
         `select r.status from public.document_requests r join public.document_links l on l.id = r.link_id join public.contacts c on c.id = l.contact_id
@@ -497,8 +582,8 @@ test.describe.serial("the online application", () => {
     await step.getByLabel("Month", { exact: true }).selectOption("01");
     await step.getByLabel("Year", { exact: true }).fill("2020");
     await step.getByLabel("Average monthly sales").fill("$30,000");
-    await step.getByRole("radio", { name: "No" }).check();
     await step.getByLabel("Personal credit score, roughly").selectOption("700-749");
+    await fillStepTwoMore(step);
     await step.getByRole("button", { name: "Continue" }).click();
     await expect(page.getByRole("heading", { level: 2, name: "What you need" })).toBeVisible({ timeout: PAGE_LOAD_MS });
     expect(posts).toEqual(["/d/<token>/answers"]); // no preferences save: nothing was unticked
@@ -551,8 +636,8 @@ test.describe.serial("the online application", () => {
     await step.getByLabel("Month", { exact: true }).selectOption("01");
     await step.getByLabel("Year", { exact: true }).fill("2020");
     await step.getByLabel("Average monthly sales").fill("$30,000");
-    await step.getByRole("radio", { name: "No" }).check();
     await step.getByLabel("Personal credit score, roughly").selectOption("700-749");
+    await fillStepTwoMore(step);
     await step.getByRole("button", { name: "Continue" }).click();
     await expect(page.getByRole("heading", { level: 2, name: "What you need" })).toBeVisible({ timeout: PAGE_LOAD_MS });
     expect(sent).toEqual([{ emailMarketing: null, texts: false }]);
@@ -587,12 +672,17 @@ test.describe.serial("the online application", () => {
       await page.getByLabel("Legal business name").fill("Phonecall Bakery LLC");
       await page.getByLabel("Kind of business").selectOption("LLC");
       await page.getByLabel("Industry", { exact: true }).fill("Bakery");
-      await page.getByLabel("State", { exact: true }).selectOption("IL");
+      await page.getByRole("group", { name: "Where the business is" }).getByLabel("State", { exact: true }).selectOption("IL");
       await page.getByLabel("Month", { exact: true }).selectOption("01");
       await page.getByLabel("Year", { exact: true }).fill("2020");
       await page.getByLabel("Average monthly sales").fill("15,000");
-      await page.getByRole("radio", { name: "No" }).check();
+      // F2-H (Nice to have 2): no count of advances is asked; the deal's advances card holds the rows
+      await expect(page.getByRole("radiogroup", { name: "An open advance or business loan right now?" })).toHaveCount(0);
       await page.getByLabel("Personal credit score, roughly").selectOption("650-699");
+      // Task F2-C1: the new questions, all optional for staff; three typed here
+      await page.getByLabel("Business street address").fill("9 Lake Street");
+      await page.getByLabel("Sales in the last 12 months").fill("180,000");
+      await page.getByRole("group", { name: "Home address (optional)" }).getByLabel("ZIP code").fill("60614");
       await page.getByLabel("Amount", { exact: true }).fill("40,000");
       await page.getByLabel("What the money is for").fill("A new oven");
       await page.getByLabel("Kind of funding").selectOption("Term loan");
@@ -612,6 +702,19 @@ test.describe.serial("the online application", () => {
            where o.id = ${dealId}`,
         ),
       ).toEqual([{ name: "Phonecall Bakery LLC", pipeline: "business_funding", stage: "new_application", sales: "1500000", amount: "4000000", email: "robin.phonecall@example.com" }]);
+      expect(
+        localQuery(
+          `select o.custom ->> 'annual_revenue_stated' as annual, x.custom ->> 'business_street' as street, c.custom ->> 'home_zip' as zip
+           from public.opportunities o join public.contacts c on c.id = o.contact_id join public.companies x on x.id = o.company_id where o.id = ${dealId}`,
+        ),
+      ).toEqual([{ annual: "18000000", street: "9 Lake Street", zip: "60614" }]);
+      // F2-H (Must fix 1): the phone file has the applicant's link, issued, and the Apply phase offers it (Send the application, or Get the link)
+      expect(
+        localQuery(
+          `select l.source, l.issued_at is not null as issued, exists (select 1 from public.document_requests r where r.link_id = l.id and r.kind = 'application') as asks
+           from public.document_links l where l.opportunity_id = ${dealId}`,
+        ),
+      ).toEqual([{ source: "staff", issued: true, asks: true }]);
       await page.context().close();
     }
   });

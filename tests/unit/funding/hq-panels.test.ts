@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { FundedFiles, FundingNumbers, type MoneyFigures, numberCells, vaultBursts } from "@/components/funding/hq-panels";
 import { claimProblems } from "@/lib/funding/claims";
-import { FEES_COLLECTED_LABEL, fundingNeeds } from "@/lib/funding/hq";
+import { FEES_COLLECTED_LABEL, FEES_COLLECTED_MEANING, fundingNeeds } from "@/lib/funding/hq";
 
 // The Funding HQ panels (Funding Task 29, carries 3-6; Task 98-3a): at most four tiles named by their figure, an empty one in a small
 // "Nothing yet" line (never a $0 tile), and nothing that names a tool. (F1-9: the lender scorecard is the route's, src/components/funding/hq/.)
@@ -63,6 +63,7 @@ describe("numberCells", () => {
     const text = textOf(html).replace(/ \./g, "."); // a tag before the full stop is no space on screen
     expect(text).toContain(`Also: Median days from application to funded, this year: Same day · ${FEES_COLLECTED_LABEL}, this month: $1,200.50 · Commissions expected, due this month: $1,500.`);
     expect(text).toContain("Nothing yet: Commissions late · Fees invoiced, this month · Commissions received, this month.");
+    expect(text).toContain(`${FEES_COLLECTED_LABEL}: ${FEES_COLLECTED_MEANING}`); // F2-A: late fees paid count too
     expect(text).not.toMatch(/\$0(?![\d,.])/); // never a $0
     expect(html.match(/<a /g)).toHaveLength(7); // the four tiles and the three figures on the Also line
     expect(claimProblems(text)).toEqual([]);

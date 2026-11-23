@@ -50,6 +50,13 @@ test.each([
   "/api/shell", // the app shell's reads: a member's session (Task 96)
   "/api/oauth/google/callback", // the OAuth callback needs the member's session: the state is bound to it (Task 20)
   "/api/oauth/stripe/callback",
+  // SEC-1: an app address that ends in an image file's name is still an app address (it used to skip the session check)
+  "/clients/1/contacts/5.png",
+  "/clients/1/invoices/2.jpg",
+  "/clients/1/x.svg",
+  "/images/hero.webp",
+  "/hq/a.gif",
+  "/clients/1/documents/3/signed.jpeg",
 ])("%s goes through the proxy", (path) => {
   expect(gated(path)).toBe(true);
 });
@@ -130,10 +137,10 @@ test.each([
   // QF-4 fix round 1 (Minor 1): what the matcher used to skip keeps skipping the session check, and its 404 page gets the policy
   "/pay/tok", // the customer's pay page: the signed token is the only check (Task 41); its route keeps its own policy
   "/pay",
+  // SEC-1: only a file at the root of public/ (brand/ skips the proxy): an app page never ends in an image name there
   "/logo.png",
-  "/images/hero.webp",
-  "/clients/1/x.svg",
   "/file.svg",
+  "/globe.svg",
 ])("%s gets the nonce with no session check", (path) => {
   expect(proxied(path)).toBe(true);
   expect(gated(path)).toBe(false);

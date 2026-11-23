@@ -6,12 +6,11 @@ import { A2pSection } from "@/components/a2p-form";
 import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
-import { attachTwilioNumbers, checkTwilio, connectTwilio, disconnectProvider, listTwilioNumbers } from "@/lib/actions/connections";
-import { NUMBER_STATE_WORDS, NUMBER_WARNING, type TwilioNumber } from "@/lib/connectors/twilio/spec";
+import { checkTwilio, connectTwilio, disconnectProvider } from "@/lib/actions/connections";
 
 // The Twilio card's controls (engine Task 27), for owners and admins: paste the Account SID and the Auth Token and press Connect (two
-// steps); Check again; Disconnect with a confirm; and the account's numbers with a tick each and "Use these numbers". Buying a new number
-// moved to Settings, Phone numbers (Task R4b-4). Staff see the card in words only (connections-panel.tsx).
+// steps); Check again; Disconnect with a confirm. The account's numbers and buying a new one are on Settings, Phone numbers (Task R4b-4;
+// F2-O, EN963: one list, which the card links to). Staff see the card in words only (connections-panel.tsx).
 // The Auth Token field is a password field that is cleared after each try and never filled back in.
 
 export function TwilioControls({ clientId, connection }: { clientId: number; connection: "connected" | "invalid" | "pending" | null }) {
@@ -27,7 +26,6 @@ export function TwilioControls({ clientId, connection }: { clientId: number; con
       <p role="status" className="text-sm">{notice}</p>
       <ConnectForm clientId={clientId} again={connection !== null} />
       {connection !== null && <CheckAndDisconnect clientId={clientId} onDisconnected={disconnected} />}
-      {connection === "connected" && <Numbers clientId={clientId} />}
       {connection === "connected" && <A2pSection clientId={clientId} />}
     </div>
   );
@@ -124,83 +122,6 @@ function CheckAndDisconnect({ clientId, onDisconnected }: { clientId: number; on
             <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirming(false)}>Cancel</Button>
           </div>
         </div>
-      )}
-      <FormError id={errorId} message={error} />
-      <p role="status" className="min-h-5 text-sm">{status}</p>
-    </form>
-  );
-}
-
-function Numbers({ clientId }: { clientId: number }) {
-  const router = useRouter();
-  const { formRef, busy, error: submitError, fieldErrors, submit } = useSubmit();
-  const [tickError, setTickError] = useState<string | null>(null);
-  // the words for the ticks themselves, never "Check the highlighted fields." with nothing highlighted (review M6)
-  const error = tickError ?? fieldErrors.provider_refs ?? submitError;
-  const [numbers, setNumbers] = useState<TwilioNumber[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [status, setStatus] = useState("");
-  const errorId = useId();
-
-  const [version, setVersion] = useState(0); // read again after numbers are added
-  useEffect(() => {
-    let live = true;
-    listTwilioNumbers({ client_id: clientId }).then(
-      (result) => {
-        if (!live) return;
-        if (result.ok) setNumbers(result.data.numbers);
-        else setLoadError(result.error);
-      },
-      () => live && setLoadError("Could not reach the server. Check your connection and try again."),
-    );
-    return () => {
-      live = false;
-    };
-  }, [clientId, version]);
-
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setStatus("");
-    const refs = new FormData(event.currentTarget).getAll("twilio_number").map(String);
-    setTickError(refs.length === 0 ? "Tick at least one number." : null);
-    if (refs.length === 0) return;
-    const done = await submit(() => attachTwilioNumbers({ client_id: clientId, provider_refs: refs }));
-    if (!done) return;
-    const said = [
-      done.attached.length ? `Texting through Trifecta now: ${done.attached.join(", ")}.` : "",
-      done.elsewhere.length ? `Used elsewhere, so not added: ${done.elsewhere.join(", ")}.` : "",
-      // EN143: Twilio changed where the number's calls go when it joined texting
-      done.voice_changed?.length ? `Twilio changed where calls to ${done.voice_changed.join(", ")} go. Check the call settings in your Twilio Console.` : "",
-    ];
-    setStatus(said.filter(Boolean).join(" "));
-    setVersion((v) => v + 1);
-    router.refresh();
-  }
-
-  if (loadError) return <FormError id={`${errorId}-load`} message={loadError} />;
-  if (!numbers) return <p className="meta" role="status">Reading the numbers in this Twilio account…</p>;
-  const free = numbers.filter((n) => n.state !== "ours");
-  return (
-    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-2">
-      <fieldset className="flex flex-col gap-2">
-        <legend className="text-sm font-medium">Numbers in this Twilio account</legend>
-        {numbers.length === 0 && <p className="meta">This Twilio account has no numbers yet. Add one in Settings, Phone numbers.</p>}
-        {numbers.map((n) => (
-          <label key={n.provider_ref} className="flex min-h-6 items-center gap-2 text-sm">
-            <input type="checkbox" name="twilio_number" value={n.provider_ref} disabled={n.state === "ours"} defaultChecked={n.state === "ours"} className="size-4" />
-            <span>
-              {n.name === n.e164 ? n.e164 : `${n.name} (${n.e164})`}: {NUMBER_STATE_WORDS[n.state]}
-            </span>
-          </label>
-        ))}
-      </fieldset>
-      {free.length > 0 && (
-        <>
-          <p className="meta">{NUMBER_WARNING}</p>
-          <div>
-            <Button type="submit" variant="outline" disabled={busy} aria-describedby={error ? errorId : undefined}>Use these numbers</Button>
-          </div>
-        </>
       )}
       <FormError id={errorId} message={error} />
       <p role="status" className="min-h-5 text-sm">{status}</p>

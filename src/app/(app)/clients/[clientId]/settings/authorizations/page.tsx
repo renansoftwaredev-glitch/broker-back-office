@@ -6,6 +6,7 @@ import { SettingsHead } from "@/components/page-header";
 import { canManageBilling, getClient, getMemberRoles, parseId, rows } from "@/lib/data/load";
 import { dayWords, formatDateTime } from "@/lib/format";
 import { AUTH_KIND_LABELS, AUTH_KINDS, type AuthKind, isFundingPack } from "@/lib/funding/authorizations";
+import { FEE_AGREEMENT_BODY } from "@/lib/funding/fee-agreement";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Authorization settings" };
@@ -31,7 +32,11 @@ export default async function AuthorizationSettingsPage({ params }: PageProps<"/
       .order("version", { ascending: false }),
     "load the authorization texts",
   );
-  const versions = (kind: AuthKind) => texts.filter((text) => text.kind === kind);
+  // F2-B (§5.2 (a)): the fee agreement is Trifecta's own text, word for word, shown apart and never edited here; a fee text published
+  // here is another fee's
+  const isAgreement = (text: (typeof texts)[number]) => text.kind === "fee_terms" && text.body === FEE_AGREEMENT_BODY;
+  const agreement = texts.find(isAgreement) ?? null;
+  const versions = (kind: AuthKind) => texts.filter((text) => text.kind === kind && !isAgreement(text));
   const latest: Partial<Record<AuthKind, LatestText>> = {};
   for (const kind of AUTH_KINDS) {
     const top = versions(kind)[0];
@@ -52,6 +57,20 @@ export default async function AuthorizationSettingsPage({ params }: PageProps<"/
           <section key={kind} aria-labelledby={`authorization-${kind}`} className="card flex flex-col gap-3 p-5">
             <h2 id={`authorization-${kind}`} className="section-title">{AUTH_KIND_LABELS[kind]}</h2>
             <p className="meta">{list[0] ? `Version ${list[0].version} · ${published(list[0])}` : "Not published yet"}</p>
+            {kind === "fee_terms" && (
+              <p className="meta">{`A text published here is for Another fee.${agreement ? " The fee agreement has its own text, below." : ""}`}</p>
+            )}
+            {kind === "fee_terms" && agreement && (
+              <article aria-labelledby="authorization-fee-agreement" className="flex flex-col gap-1 rounded-md border bg-surface-2 px-4 py-3">
+                <h3 id="authorization-fee-agreement" className="font-medium">
+                  {agreement.title}
+                </h3>
+                <p className="meta">Trifecta&apos;s agreement, word for word. It cannot be edited here.</p>
+                <Collapsible title="Read the agreement" flat>
+                  <p className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{agreement.body}</p>
+                </Collapsible>
+              </article>
+            )}
             {list.length > 0 && (
               <Collapsible title={`Published versions (${list.length})`} flat>
                 <div className="flex flex-col gap-5">

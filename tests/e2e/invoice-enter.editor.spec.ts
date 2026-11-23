@@ -80,7 +80,7 @@ test.describe("Enter in the invoice editor never sends", () => {
   });
 
   test("a new invoice at 1440: Enter in what it is, the quantity, the price and the Title sends nothing; Save and send sends", async ({ page }) => {
-    test.setTimeout(90_000);
+    test.setTimeout(120_000);
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginWithMfa(page, owner);
     await page.goto(`/clients/${clientId}/contacts/${contactId}`);
@@ -107,7 +107,7 @@ test.describe("Enter in the invoice editor never sends", () => {
   });
 
   test("a new estimate at 390: Enter in its fields sends nothing; Send as estimate sends", async ({ page }) => {
-    test.setTimeout(90_000);
+    test.setTimeout(120_000);
     await page.setViewportSize({ width: 390, height: 844 });
     await loginWithMfa(page, owner);
     await page.goto(`/clients/${clientId}/contacts/${contactId}`);

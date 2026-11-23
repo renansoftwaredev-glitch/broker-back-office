@@ -94,6 +94,13 @@ test("a CR020 refusal is a RecordError, which fails one record; other database e
   await expect(store.insertTask({ contact_id: 5, title: "x", due_at: null, done_at: null })).rejects.not.toBeInstanceOf(RecordError);
 });
 
+// C576 fix round 1 (EN900 item 6): a custom value past the database's bound (CF001) is that one record's problem too
+test("a CF001 refusal (a custom value past the bound) is a RecordError too", async () => {
+  const { fake, store } = setup();
+  fake.fail("rpc.import_contacts", { code: "CF001", message: "A custom field value is longer than 5000 characters" });
+  await expect(store.importContacts([row])).rejects.toBeInstanceOf(RecordError);
+});
+
 test("a CR021 refusal (attested figures) is a RecordError too", async () => {
   const { fake, store } = setup();
   fake.fail("rpc.sync_import_opportunity", { code: "CR021", message: "attested" });

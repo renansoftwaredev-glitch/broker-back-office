@@ -65,10 +65,49 @@ describe("filterEntries", () => {
   it("shows the things to do with no text, and nothing else", () => {
     expect(new Set(filterEntries(entries, "").map((e) => e.group))).toEqual(new Set(["Do something"]));
   });
-  it("always offers the things to do, those that match first", () => {
-    const found = filterEntries(entries, "mar").filter((e) => e.group === "Do something").map((e) => e.label);
-    expect(found).toContain("New workflow");
-    expect(filterEntries(entries, "import").filter((e) => e.group === "Do something")[0]!.label).toBe("Import contacts");
+  // UI-1 (EN858): typed words filter the things to do too; "lender" offers no unrelated action
+  it("offers only the things to do that match the words typed", () => {
+    const actions = (text: string) => filterEntries(entries, text).filter((e) => e.group === "Do something").map((e) => e.label);
+    expect(actions("lender")).toEqual([]);
+    expect(actions("mar")).toEqual([]);
+    expect(actions("import")).toEqual(["Import contacts"]);
+    expect(actions("workflow")).toEqual(["New workflow"]);
+    expect(actions("twilio")).toEqual(["Set up texting"]); // by another word for it
+  });
+  // fix round 1 (EN860, I2): every typed word counts, and each thing to do has the words people use for it
+  it("finds a thing to do by the words people type for it, and still nothing unrelated", () => {
+    const actions = (text: string) => filterEntries(entries, text).filter((e) => e.group === "Do something").map((e) => e.label);
+    expect(actions("add contact")).toEqual(["Add a contact"]);
+    expect(actions("new contact")).toEqual(["Add a contact"]);
+    expect(actions("create contact")).toEqual(["Add a contact"]);
+    expect(actions("add workflow")).toEqual(["New workflow"]);
+    expect(actions("new workflow")).toEqual(["New workflow"]);
+    expect(actions("create")).toEqual(expect.arrayContaining(["Add a contact", "New workflow"]));
+    expect(actions("upload")).toEqual(["Import contacts"]);
+    expect(actions("upload csv")).toEqual(["Import contacts"]);
+    expect(actions("lender")).toEqual([]);
+    // a page's own sentence is prose, not words for it: "add contact" offers the action alone, never a page whose sentence says "added"
+    expect(filterEntries(entries, "add contact").map((e) => e.label)).toEqual(["Add a contact"]);
+    const funding = pageEntries({ clientId: 5, funding: true, admin: true, packKey: "funding", offer: false, owner: false, access: { all: true, modules: [] } });
+    expect(filterEntries(funding, "lender").map((e) => e.label)).toEqual(["Lenders"]);
+  });
+  // fix round 2 (EN862, N2): Enter opens the first option, so it must be the thing asked for. A page's sentence is read by whole words, and
+  // only when nothing else matches; a page's other words (its synonyms) count for every query
+  it("puts the thing asked for first, finds pages by their other words, and reads a page's sentence only as a last resort", () => {
+    const funding = pageEntries({ clientId: 5, funding: true, admin: true, packKey: "funding", offer: false, owner: false, access: { all: true, modules: [] } });
+    const first = (list: typeof entries, text: string) => groupEntries(filterEntries(list, text)).flatMap((g) => g.entries)[0]?.label;
+    const labels = (list: typeof entries, text: string) => filterEntries(list, text).map((e) => e.label);
+    for (const list of [entries, funding]) {
+      expect(first(list, "add")).toBe("Add a contact");
+      expect(first(list, "new")).toBe("New workflow");
+      expect(labels(list, "new")).not.toEqual(expect.arrayContaining(["State registrations"]));
+      expect(labels(list, "new")).not.toEqual(expect.arrayContaining(["Phone numbers"]));
+      expect(labels(list, "add")).not.toEqual(expect.arrayContaining(["Locations"]));
+      for (const text of ["connect google", "email settings", "text messages"]) expect(labels(list, text), text).toContain("Connections");
+      expect(labels(list, "sales pipeline")).toContain("Deals");
+      expect(labels(list, "holidays")).toEqual(["Closed days"]); // nothing else matches, so the page's sentence does, by its whole word
+      expect(labels(list, "holi")).toEqual([]); // never part of a sentence's word
+    }
   });
 });
 

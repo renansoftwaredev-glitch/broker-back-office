@@ -3,8 +3,11 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { claimProblems } from "@/lib/funding/claims";
-import { commissionVariance, feeCents, NO_FEE_TEXT, type NoFeeReason, noFeeReason, payoutState } from "@/lib/funding/money";
+import {
+  commissionVariance, FEE_WORDS, feeCents, type FeeFigures, feeFigures, feeMeaning, feeView, lateFeeCents, NO_FEE_TEXT, type NoFeeReason, noFeeReason, noFeeWarning, owedCents, payoutState,
+} from "@/lib/funding/money";
 import { PAYOUT_LATE_BUSINESS_DAYS } from "@/lib/funding/thresholds";
+import lateFixture from "../../fixtures/funding/late-fee.json";
 
 // Task 26 (spec §9.1, §9.2; plan Review Focus 4): the client fee and the lender's commission, in integer cents.
 
@@ -104,4 +107,119 @@ test("CODE_MESSAGES holds CR024, CR025 and CR033 with their exact text", () => {
     CR025: "Save the lender's funding confirmation in the vault first.",
     CR033: "The funding figures are locked once the deal is marked funded, so the fee and commission stay true. They cannot be edited.",
   });
+});
+
+// ---------------------------------------------------------------- F2-A (funding F-2 spec §5.2 (e) to (g), §5.4): the late fee and the fee's words
+
+// G3: lateFeeCents and its SQL twin private.funding_late_cents read one fixture; the pgTAP file holds its literal
+test("F2-A: lateFeeCents is the business days late, at most the cap, times the fee a day, as late-fee.json pins it", () => {
+  for (const c of lateFixture) expect(lateFeeCents(c.days, c), JSON.stringify(c)).toBe(c.late_cents);
+  expect(lateFeeCents(-2, AGREEMENT)).toBe(0); // never below zero
+});
+
+test("F2-A: the pgTAP file's late-fee literal is the fixture", () => {
+  const pg = readFileSync("supabase/tests/funding_f2_fees.test.sql", "utf8");
+  const block = pg.match(/-- the late fees\n([\s\S]*?)\) v \(days, per_day, max_days, cents\)/);
+  expect(block).not.toBeNull();
+  const rows = [...block![1]!.matchAll(/\((\d+), (\d+), (\d+), (\d+)\)/g)].map((m) => ({
+    days: Number(m[1]), late_cents_per_business_day: Number(m[2]), late_max_business_days: Number(m[3]), late_cents: Number(m[4]),
+  }));
+  expect(rows).toEqual(lateFixture);
+});
+
+// The fee agreement's terms as a fee consent's scope holds them, and a $6,000 fee (10% of $60,000 funded) due Nov 25, 2026
+const AGREEMENT = { due_business_days: 2, late_cents_per_business_day: 2500, late_max_business_days: 100, agreement_version: 1 };
+const line: FeeFigures = {
+  id: 3, status: "to_invoice", rate_bp: 1000, basis: "funded_amount", base_cents: 6_000_000, fixed_cents: null, amount_cents: 600_000, late_fee_cents: 0, paid_cents: null,
+  due_on: "2026-11-25", invoiced_on: null, paid_on: null, invoice_ref: null, late_stops_on: null, late: { days: 0, so_far_cents: 0 }, terms: AGREEMENT,
+};
+const view = (over: Partial<FeeFigures>) => feeView({ ...line, ...over });
+const LATE_LINE = "Late fee so far: $75 · $25 for each business day late, up to 100 days ($2,500).";
+
+test("F2-A: the Money section's words for each row of §5.4's table", () => {
+  // Not billed
+  expect(view({})).toEqual({ chip: { text: "Not billed yet", tone: "neutral" }, lines: ["Due Nov 25, 2026"], actions: ["record_bill"], addLateCents: 0 });
+  // Not billed and late: record the bill, then add the late fee
+  expect(view({ late: { days: 3, so_far_cents: 7500 } })).toEqual({
+    chip: { text: "Not billed · late 3 business days", tone: "warning" }, lines: [LATE_LINE], actions: ["record_bill", "add_late"], addLateCents: 7500,
+  });
+  const billed = { status: "invoiced", invoiced_on: "2026-11-23" };
+  // Billed
+  expect(view(billed)).toEqual({ chip: { text: "Billed Nov 23, 2026", tone: "info" }, lines: ["Owed $6,000"], actions: ["mark_paid"], addLateCents: 0 });
+  // Billed and late, the late fee not added yet
+  expect(view({ ...billed, late: { days: 3, so_far_cents: 7500 } })).toEqual({
+    chip: { text: "Late · 3 business days", tone: "warning" }, lines: [`${LATE_LINE} Not added yet.`, "Owed $6,000"], actions: ["add_late", "mark_paid"], addLateCents: 7500,
+  });
+  // ... and once added
+  expect(view({ ...billed, late_fee_cents: 7500, late: { days: 3, so_far_cents: 7500 } })).toMatchObject({ lines: [`${LATE_LINE} Added.`, "Owed $6,075"], actions: ["mark_paid"] });
+  // ... a day later, one more day to add
+  expect(view({ ...billed, late_fee_cents: 7500, late: { days: 4, so_far_cents: 10_000 } })).toMatchObject({ actions: ["add_late", "mark_paid"], addLateCents: 2500 });
+  // Part paid
+  expect(view({ ...billed, late_fee_cents: 7500, paid_cents: 300_000, paid_on: "2026-12-01", late: { days: 3, so_far_cents: 7500 } })).toEqual({
+    chip: { text: "Part paid", tone: "info" }, lines: ["Owed $3,075 of $6,075"], actions: ["mark_paid"], addLateCents: 0,
+  });
+  // Paid
+  expect(view({ ...billed, status: "paid", paid_cents: 600_000, paid_on: "2026-12-01", late: null })).toEqual({
+    chip: { text: "Paid Dec 1, 2026", tone: "success" }, lines: [], actions: [], addLateCents: 0,
+  });
+  // No due date (an older consent)
+  expect(view({ due_on: null, terms: {}, late: { days: 0, so_far_cents: 0 } })).toEqual({
+    chip: { text: "Not billed yet", tone: "neutral" }, lines: ["No due date: this fee was agreed before the fee agreement, so no late fee applies."], actions: ["record_bill"], addLateCents: 0,
+  });
+  // Void
+  // fix round 1 (EN894, minor 8): a void line says it is not owed
+  expect(view({ status: "void", late: null })).toEqual({ chip: { text: "Void", tone: "neutral" }, lines: ["Void: this fee is not owed."], actions: [], addLateCents: 0 });
+  // fix round 1 (EN894, minor 10): the late fee so far keeps its meaning in the part-paid state too
+  expect(view({ ...billed, paid_cents: 300_000, paid_on: "2026-12-01", late: { days: 3, so_far_cents: 7500 } })).toMatchObject({
+    lines: [`${LATE_LINE} Not added yet.`, "Owed $3,000 of $6,000"], actions: ["add_late", "mark_paid"], addLateCents: 7500,
+  });
+});
+
+test("F2-A: owed is the fee plus the late fee added less what was paid, never below zero", () => {
+  expect(owedCents({ amount_cents: 600_000, late_fee_cents: 7500, paid_cents: 300_000 })).toBe(307_500);
+  expect(owedCents({ amount_cents: 600_000, late_fee_cents: 0, paid_cents: null })).toBe(600_000);
+  expect(owedCents({ amount_cents: 600_000, late_fee_cents: 2500, paid_cents: 602_500 })).toBe(0);
+});
+
+test("F2-A: the fee's one-line meaning (G2)", () => {
+  expect(feeMeaning(line)).toBe("10% of the $60,000 funded, as the fee agreement says. Due 2 business days after the money arrived.");
+  expect(feeMeaning({ ...line, basis: "net_disbursed", base_cents: 5_000_000, terms: {}, due_on: null })).toBe("10% of the $50,000 net disbursed, as the client agreed.");
+  expect(feeMeaning({ ...line, rate_bp: null, fixed_cents: 250_000, terms: null, due_on: null })).toBe("A fixed amount, as the client agreed.");
+  expect(feeMeaning({ ...line, terms: { ...AGREEMENT, due_business_days: 1 } })).toContain("Due 1 business day after the money arrived.");
+});
+
+test("F2-A: the fee figures from the page's rows: the consent's terms, and the late fee so far from Fees owed (a paid line has none)", () => {
+  const row = {
+    id: 3, status: "invoiced", rate_bp: 1000, basis: "funded_amount", base_cents: 6_000_000, fixed_cents: null, amount_cents: 600_000, late_fee_cents: 0, paid_cents: null,
+    due_on: "2026-11-25", invoiced_on: "2026-11-23", paid_on: null, invoice_ref: "FA-1", late_stops_on: null, authorizations: { scope: { fee_bp: 1000, ...AGREEMENT } },
+  };
+  const owed = [{ fee_id: 9, late_days: 1, late_so_far_cents: 2500 }, { fee_id: 3, late_days: 3, late_so_far_cents: 7500 }];
+  expect(feeFigures(row, owed)).toMatchObject({ id: 3, terms: AGREEMENT, late: { days: 3, so_far_cents: 7500 } });
+  expect(feeFigures({ ...row, status: "paid" }, [])).toMatchObject({ late: null });
+  expect(feeFigures({ ...row, authorizations: null }, owed)).toMatchObject({ terms: null });
+  expect(feeFigures({ ...row, authorizations: { scope: { fee_bp: 1000, late_max_business_days: "100" } } }, owed).terms).toEqual({}); // only whole numbers
+});
+
+test("F2-A: every fee word passes the claims check", () => {
+  const all = [
+    ...Object.values(FEE_WORDS).flatMap((w) => (typeof w === "string" ? [w as string] : [])),
+    FEE_WORDS.addLate(7500), FEE_WORDS.addLateQuestion(7500, "Brightline"), FEE_WORDS.lateWarning(7500), FEE_WORDS.paidSaved(2500), FEE_WORDS.paidSaved(0),
+    ...[view({}), view({ late: { days: 3, so_far_cents: 7500 } }), view({ status: "invoiced", invoiced_on: "2026-11-23", late: { days: 3, so_far_cents: 7500 } })].flatMap((v) => [v.chip.text, ...v.lines]),
+    feeMeaning(line),
+  ];
+  for (const words of all) expect(claimProblems(words), words).toEqual([]);
+  expect(FEE_WORDS.addLateQuestion(7500, "Brightline")).toBe("Add a $75 late fee to what Brightline owes? Bill it in FastAppPros too.");
+  expect(FEE_WORDS.lateWarning(7500)).toBe("A $75 late fee is not added yet. Add it first, or it will not be charged.");
+  // fix round 1 (EN894, I2 and minor 5)
+  expect(FEE_WORDS.lateAddedOwed(602_500)).toBe("Late fee added. $6,025 is owed now. Save the payment to record it.");
+  expect(FEE_WORDS.whyHint).toBe("Everyone on your team can read this. Leave amounts out.");
+  for (const words of [FEE_WORDS.lateAddedOwed(602_500), FEE_WORDS.whyHint]) expect(claimProblems(words), words).toEqual([]);
+});
+
+// EN901 (M6): Mark funded's warning with no fee consent in force: the fee agreement on business funding, else plain words
+test("EN901 M6: the no-fee warning names the fee agreement on business funding only", () => {
+  expect(noFeeWarning(true, "Dana")).toBe("No fee agreement is signed, so no fee line will be made. Ask Dana to sign it first.");
+  expect(noFeeWarning(true, "")).toBe("No fee agreement is signed, so no fee line will be made. Ask the client to sign it first.");
+  expect(noFeeWarning(false, "Dana")).toBe("No fee consent is in force, so no fee line will be made.");
+  for (const words of [noFeeWarning(true, "Dana"), noFeeWarning(false, "Dana")]) expect(claimProblems(words)).toEqual([]);
 });

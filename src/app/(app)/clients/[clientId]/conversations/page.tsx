@@ -12,15 +12,16 @@ import { OwnerForm } from "@/components/owner-form";
 import { PageHeader } from "@/components/page-header";
 import { Chip } from "@/components/ui/chip";
 import { type AiFacts, aiConfigured } from "@/lib/ai/step";
-import { isStatusOnly } from "@/lib/automation/content";
+import { aiOff, isStatusOnly } from "@/lib/automation/content";
 import { callReadiness } from "@/lib/calls/ready";
+import { getOwnAgencyClient } from "@/lib/clients/own-agency";
 import { sendingReady } from "@/lib/automation/needs";
 import { contactName, formatPhone } from "@/lib/contacts/phone";
 import { COMPOSE_WORDS } from "@/lib/conversations/compose";
 import { readComposer, readCounts, readInbox, readThread, type Thread } from "@/lib/conversations/inbox";
 import { replyBlocked, suggestionProof } from "@/lib/conversations/suggest";
-import { EMPTY_WORDS, inboxHref, INTRO, readFilters } from "@/lib/conversations/words";
-import { canManageBilling, getClient, getMemberRoles, getUserId, one, param, parseId, row } from "@/lib/data/load";
+import { EMPTY_WORDS, inboxHref, INTRO, readFilters, replySubject } from "@/lib/conversations/words";
+import { canManageBilling, getClient, getDemoClient, getMemberRoles, getUserId, one, param, parseId, row } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { getBookingCalendars } from "@/lib/data/calendar-board";
 import { formatDateTime, humanize } from "@/lib/format";
@@ -47,7 +48,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
   const base = `/clients/${client.id}/conversations`;
   const supabase = await createServerSupabase();
   const now = new Date();
-  const [list, counts, thread, team, roles, sending, userId, callReady, aiReplies, bookingCalendars] = await Promise.all([
+  const [list, counts, thread, team, roles, sending, userId, callReady, aiReplies, bookingCalendars, typedDemo] = await Promise.all([
     readInbox(supabase, client.id, filters, { timeZone: client.timezone, now }),
     readCounts(supabase, client.id),
     selected ? readThread(supabase, client.id, selected) : null,
@@ -62,6 +63,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
     selected ? callReadiness(supabase, client.id) : null, // the Call button (Task R4b-1)
     supabase.from("client_ai_replies").select("auto_pilot").eq("client_id", client.id).maybeSingle(), // Auto-pilot's pause note and menu (Task R4c-2)
     selected ? getBookingCalendars(client.id) : [], // Book appointment in the contact pane (Task R5a-3)
+    getDemoClient(client.id), // DS-9 fix round 1 (EN846 I1): a typed demo client's thread calls and sends nothing; the reason in its place
   ]);
   // texting set up and connected, as the Workflows list reads it (sendingReady): otherwise the inbox says so, with the way to connect it
   const setup = row(sending, "load the texting setup");
@@ -74,8 +76,10 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
   const listHref = inboxHref(base, filters, {});
   // the composer's own reads (Task R4a-2), for the open conversation only; texting is on when the notice above is not shown
   // fix round 1 (review m1): the button's check beside the composer's reads, not after them
+  // Ruling EN970 (F2-P): a funding client of Trifecta's own agency has it too
+  const aiExcluded = async () => demo || aiOff(client.pack_key, client.pack_key === "funding" && (await getOwnAgencyClient(client.id)));
   const [composerData, suggest] = thread
-    ? await Promise.all([readComposer(supabase, client.id, thread.contact.id, settings?.email_provider ?? null), suggestOn(client.id, isStatusOnly(client.pack_key) || demo)])
+    ? await Promise.all([readComposer(supabase, client.id, thread.contact.id, settings?.email_provider ?? null, userId), aiExcluded().then((excluded) => suggestOn(client.id, excluded))])
     : [null, false];
   const composer = thread
     ? composerProps(thread, composerData!, {
@@ -87,6 +91,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
         emailing: ready.email || demo, // fix round 1, M5: Email is off, with why, when no email account is connected
         demo,
         statusOnly: isStatusOnly(client.pack_key),
+        funding: client.pack_key === "funding",
         business: client.name,
         team: teamOptions.filter((m) => m.userId !== userId), // a note mentions others (Task R4a-3)
         suggest,
@@ -140,6 +145,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
                 composer={composer!}
                 calling={{ ready: callReady!, admin }}
                 autoPilot={row(aiReplies, "load AI replies")?.auto_pilot === true}
+                typedDemo={typedDemo}
               />
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
@@ -165,7 +171,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
                 team={teamOptions}
                 timeZone={client.timezone}
                 now={now}
-                book={{ ctx: { clientId: client.id, timeZone: client.timezone, business: client.name, calendars: bookingCalendars, contact: { id: thread.contact.id, name: contactName(thread.contact) } }, admin }}
+                book={{ ctx: { clientId: client.id, timeZone: client.timezone, business: client.name, calendars: bookingCalendars, contact: { id: thread.contact.id, name: contactName(thread.contact) }, demo: typedDemo }, admin }}
               />
             </DetailsPane>
           )}
@@ -180,12 +186,13 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
 function composerProps(
   thread: Thread,
   data: Awaited<ReturnType<typeof readComposer>>,
-  { userId, timeZone, texting, emailing, statusOnly, business, demo, team, suggest }: {
+  { userId, timeZone, texting, emailing, statusOnly, funding, business, demo, team, suggest }: {
     userId: string;
     timeZone: string;
     texting: boolean;
     emailing: boolean;
     statusOnly: boolean;
+    funding: boolean;
     business: string;
     demo: boolean;
     team: ComposerProps["team"];
@@ -214,11 +221,13 @@ function composerProps(
     defaultChannel: conversation.last_channel === "email" ? "email" : "sms",
     off: { sms, email },
     numbers: data.numbers,
-    defaultNumber: messages.find((m) => m.channel === "sms" && m.client_number)?.client_number ?? data.defaultNumber,
+    // F2-O (EN963): the person's own number first, then the conversation's, then the default
+    defaultNumber: data.ownNumber ?? messages.find((m) => m.channel === "sms" && m.client_number)?.client_number ?? data.defaultNumber,
     emailFrom: data.emailFrom,
-    replySubject: (subject && !/^re:/i.test(subject) ? `Re: ${subject}` : subject).slice(0, 200),
+    replySubject: replySubject(subject),
     snippets: data.snippets,
     statusOnly,
+    funding,
     name: contactName(contact),
     firstFrom: first ? business : null,
     demo,
@@ -227,7 +236,7 @@ function composerProps(
     // Task R4c-2: the waiting auto-suggestion while it is newer than the newest message, with this member's proof (its own nonce)
     waiting:
       suggestion && (!messages[0] || Date.parse(suggestion.created_at) > Date.parse(messages[0].created_at))
-        ? { text: suggestion.body, proof: suggestionProof({ userId, contactId: contact.id, channel: "sms", text: suggestion.body, nonce: suggestion.nonce }) }
+        ? { text: suggestion.body, proof: suggestionProof({ userId, contactId: contact.id, channel: "sms", text: suggestion.body, nonce: suggestion.nonce }), held: suggestion.held_reason }
         : null,
   };
 }

@@ -39,7 +39,8 @@ function fakeDb(o: { begin?: Answer; gate?: Record<string, unknown>; held?: Answ
       if (name === "receptionist_text_begin") return o.begin ?? { data: BEGUN, error: null };
       if (name === "message_begin") return { data: o.gate ?? { go: true, message_id: 77, first_sms: true, to: "+13125550111" }, error: null };
       if (name === "receptionist_text_held") return o.held ?? { data: 501, error: null };
-      if (name === "message_finish" || name === "booking_change_issue") return { data: null, error: null };
+      if (name === "message_finish" || name === "booking_change_issue" || name === "booking_pay_issue") return { data: null, error: null };
+      if (name === "link_key") return { data: "ab".repeat(32), error: null }; // SEC-1: the appointment's own key
       throw new Error(`unexpected ${name}`);
     },
     select: (table: string) => {
@@ -99,7 +100,7 @@ describe("the text: code's words, the call's session, the call's number", () => 
     expect(sms.sent[0]!.body).toMatch(new RegExp(`^Harbor Air: here is the link to change your visit: ${APP}/b/reschedule/[A-Za-z0-9_-]{43} Reply STOP to opt out\\.$`));
     const pay = fakeDb({ begin: { data: { ...BEGUN, path: null, appointment_id: 9 }, error: null }, gate: { go: true, message_id: 78, first_sms: false, to: "+13125550111" } });
     await expect(runTool(ask("pay"), live(pay.db))).resolves.toEqual({ ok: true, sent: true });
-    expect(sms.sent[1]!.body).toMatch(new RegExp(`^Harbor Air: here is the secure link to pay for your visit: ${APP}/b/pay/[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{43}$`));
+    expect(sms.sent[1]!.body).toMatch(new RegExp(`^Harbor Air: here is the secure link to pay for your visit: ${APP}/b/pay/[A-Za-z0-9_-]{43}$`)); // SEC-1: the keyed pay link
   });
 
   it("a demo agency's text is recorded as sent and never reaches a phone", async () => {

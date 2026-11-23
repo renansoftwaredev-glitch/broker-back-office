@@ -157,8 +157,8 @@ select is(pg_temp.view('never-issued'), null, 'and of a hash never issued');
 -- ---------------------------------------------------------------- (j), (f): pack, consents on record, the header and the specialist card
 
 select is((select array_agg(k order by k) from jsonb_object_keys(pg_temp.view('own-Dee')) k),
-  array['applications', 'consents', 'fee_terms', 'file', 'held', 'items', 'logo_url', 'offer_fees', 'pack', 'privacy_url', 'signed', 'specialist', 'statements'],
-  'the view''s keys, and nothing else (F1-2g: held; F1-2h, C470: statements; F1-2j, C477: offer_fees, fee_terms)');
+  array['applications', 'consents', 'fee_terms', 'file', 'held', 'items', 'logo_url', 'offer_fees', 'offer_terms', 'owner', 'pack', 'privacy_url', 'signed', 'specialist', 'statements'],
+  'the view''s keys, and nothing else (F1-2g: held; F1-2h, C470: statements; F1-2j, C477: offer_fees, fee_terms; F2-2a: offer_terms; F2-C2: owner)');
 select is(pg_temp.view('own-Dee') ->> 'pack', 'funding', '(j) the client''s pack');
 select is(pg_temp.view('own-Dee') -> 'consents' -> 'texts' ->> 'status', 'revoked', '(j) texts on record: the newest row, revoked by the save above');
 select is((pg_temp.view('own-Dee') -> 'consents' -> 'email_marketing') - 'since', '{"status": "granted"}', '(j) email marketing on record, Dee''s (M1: not Ann''s newer no)');
@@ -328,7 +328,7 @@ select is(pg_temp.held('own-Pia'), 'voice:marketing', '... so her calls box is s
 select lives_ok($$select public.link_preferences_set((select f from fx), pg_temp.h('own-Pia'), false, true)$$, 'then she says no on the link that holds it');
 select is(pg_temp.held('own-Pia'), null, 'I1: her no takes the calls box off the list as well');
 select lives_ok($q$select public.link_application_answers((select f from fx), pg_temp.h('own-Pia'), 2, '{"legal_name": "Pia Shop LLC", "entity_type": "LLC",
-  "industry": "Bakery", "state": "FL", "started": "2023-09", "monthly_sales_cents": 4200000, "existing_advances": 0, "credit_range": "700-749", "owners": []}')$q$,
+  "industry": "Bakery", "state": "FL", "started": "2023-09", "monthly_sales_cents": 4200000, "has_advances": false, "business_street": "1 Main St", "business_city": "Miami", "business_zip": "33101", "incorporation_state": "FL", "annual_sales_cents": 50400000, "property_type": "Neither", "seasonal": false, "credit_range": "700-749", "owners": []}')$q$,
   'she posts step 2');
 reset role;
 select is((select string_agg(channel || ':' || status || ':' || source, ',' order by channel, id) from consents where contact_id = (select pia from fx) and purpose = 'marketing'),

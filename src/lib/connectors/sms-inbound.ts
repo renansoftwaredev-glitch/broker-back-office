@@ -176,7 +176,8 @@ export async function handleInboundSms(db: ScopedDb, input: InboundText, client:
       const age = Date.now() - Date.parse(input.receivedAt);
       if (!(age <= CONFIRM_WITHIN_MS)) console.error("opt-out confirmation not sent", { code: "CONFIRM_TOO_LATE", clientId: client.id });
       else {
-        await confirm(db, client, contactId, phone, kind).catch((error: unknown) =>
+        // fix round 1 (review I1): answered from the number the contact texted
+        await confirm(db, client, contactId, phone, kind, input.to && E164.test(input.to) ? input.to : null).catch((error: unknown) =>
           console.error("opt-out confirmation not sent", { code: codeOf(error), clientId: client.id }),
         );
       }
@@ -187,6 +188,12 @@ export async function handleInboundSms(db: ScopedDb, input: InboundText, client:
     const lifted = await db.rpc("sms_opt_in", { p_phone: phone });
     if (lifted.error) throw new DbError("record the opt-in", lifted.error.code);
     if (lifted.data === true) return "opt_in";
+  }
+  // F2-O (EN963): a text to a number given to a team member reaches them (never fails the text: logged by code)
+  if (contactId !== null && input.provider === "twilio" && input.to && E164.test(input.to)) {
+    await toMember(db, client.id, contactId, input.to, input.providerId).catch((error: unknown) =>
+      console.error("inbound text: the number's member not told", { code: codeOf(error), clientId: client.id }),
+    );
   }
   if (kind === "help" || contactId === null) return "reply";
   const added = await db.rpc("engine_event_add", {
@@ -210,6 +217,28 @@ export async function handleInboundSms(db: ScopedDb, input: InboundText, client:
     if (queued.error) console.error("inbound text: not queued for a reply", { code: `DB_${queued.error.code}`, clientId: client.id });
   }
   return "reply";
+}
+
+// F2-O (EN963): the team member the number is given to gets the conversation when nobody owns it yet, and an alert in the app with a link to
+// it, once per text (notification_add counts the same words within 10 minutes once). Fix round 1 (review m2): only a member who still
+// reaches the client (sms_number_member), so a number whose member left while its client was in Deleted tells nobody.
+async function toMember(db: ScopedDb, clientId: number, contactId: number, to: string, providerId: string) {
+  const found = await db.rpc("sms_number_member", { p_e164: to });
+  if (found.error) throw new DbError("read the number's member", found.error.code);
+  const member = found.data as string | null;
+  if (!member) return;
+  const owned = await db.update("contacts", { owner_user_id: member }).eq("id", contactId).is("owner_user_id", null);
+  if (owned.error) throw new DbError("give the conversation to the number's member", owned.error.code);
+  const conversation = await db.select("conversations", "id").eq("contact_id", contactId).maybeSingle();
+  if (conversation.error) throw new DbError("find the conversation", conversation.error.code);
+  const id = (conversation.data as { id: number } | null)?.id;
+  const told = await db.rpc("notification_add", {
+    p_user_id: member,
+    p_text: `New text to your number ${to.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3")}.`,
+    p_link: `/clients/${clientId}/conversations${id ? `?c=${id}` : ""}`,
+    p_engine_key: `sms_in:${providerId}`,
+  });
+  if (told.error) throw new DbError("tell the number's member", told.error.code);
 }
 
 // The text answers the contact's first booked or confirmed appointment that was ahead when it was received (fix round 1, M4: a late read
@@ -272,7 +301,7 @@ export async function contactFor(db: ScopedDb, phone: string, source = "Text mes
 // on (the number is suppressed now). A keyword gets one only when the client turned stop_confirmation on (EN119). Stored like any text,
 // so the status callback tracks it. Its caller logs a failure by code and goes on: the opt-out is already recorded.
 // ponytail: sent inside the request (Twilio waits up to 15 s, row 25); move it after the answer if sends get slow.
-async function confirm(db: ScopedDb, client: { id: number; name: string }, contactId: number | null, to: string, kind: "opt_out_keyword" | "opt_out_phrase") {
+async function confirm(db: ScopedDb, client: { id: number; name: string }, contactId: number | null, to: string, kind: "opt_out_keyword" | "opt_out_phrase", from: string | null) {
   const read = await db.select("messaging_settings", "sms_provider, stop_confirmation").maybeSingle();
   if (read.error) throw new DbError("read the sending rules", read.error.code);
   const settings = read.data as { sms_provider: string; stop_confirmation: boolean } | null;
@@ -281,14 +310,14 @@ async function confirm(db: ScopedDb, client: { id: number; name: string }, conta
   if (!sender) return;
   const body = optOutConfirmation(client.name);
   const row = await db
-    .insert("messages", { contact_id: contactId, channel: "sms", direction: "out", purpose: "transactional", status: "sending", provider: settings?.sms_provider ?? "twilio", body })
+    .insert("messages", { contact_id: contactId, channel: "sms", direction: "out", purpose: "transactional", status: "sending", provider: settings?.sms_provider ?? "twilio", body, client_number: from })
     .select("id")
     .single();
   if (row.error) throw new DbError("store the confirmation", row.error.code);
   const messageId = (row.data as { id: number }).id;
   let providerId: string;
   try {
-    ({ providerId } = await sender.send({ clientId: client.id, to, body, messageId }));
+    ({ providerId } = await sender.send({ clientId: client.id, to, body, messageId, ...(from && { from }) }));
   } catch (error) {
     // ponytail: any send failure is recorded as failed, a lost answer too (it may have gone); the status callback corrects a sent one
     const failed = await db.update("messages", { status: "failed", error_code: codeOf(error).slice(0, 64) }).eq("id", messageId);

@@ -1,9 +1,9 @@
 import "server-only";
 import { cookies } from "next/headers";
 import { countNeedsAttention } from "@/lib/automation/attention";
+import { twilioOff } from "@/lib/automation/content";
 import { clientFacts } from "@/lib/automation/load";
 import { getUserId, type MemberRole, row, rows } from "@/lib/data/load";
-import { isFundingPack } from "@/lib/funding/authorizations";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { agencyChecklist, type ClientFacts, clientChecklist, gettingStartedCookie, isHidden } from "./checklist";
 
@@ -35,7 +35,7 @@ export async function loadHome(clientId: number, packKey: string | null) {
     email: facts.status.email,
     workflowOn: workflows.some((w) => w.enabled),
     leadWorkflow: lead ? { id: lead.id, name: lead.name } : null,
-    ghlOnly: isFundingPack(packKey), // Twilio's card is hidden for these packs: their texts go through GoHighLevel only
+    ghlOnly: twilioOff(packKey), // credit repair: Twilio's card is hidden, its texts go through GoHighLevel only (Ruling EN962: funding may use Twilio)
   };
   return {
     checklist: clientChecklist(clientId, checklistFacts),

@@ -1,11 +1,12 @@
 // An offer card's rows on the funding deal page (F1-6b, spec §17.1 phase 5, §17.6 R5, R6, §18.2): each figure as the lender states it, a
 // number over the lender's own words ("as stated", M9), the total cost computed with its cost per $1, one line for what the lender leaves
 // out, and for money-grant holders only the fee as agreed and the commission estimate (the view leaves both out for anyone else). Pure.
+import { isRecord } from "@/lib/record";
 import { type AuthorizationRow, inForce } from "@/lib/funding/authorizations";
 import { feeCents, NO_FEE_TEXT, type NoFeeReason, noFeeReason } from "@/lib/funding/money";
 import { CARD_PRODUCTS } from "@/lib/funding/submissions";
 import { LINK_COPY } from "@/lib/funding/link-copy";
-import { commissionEstimate, computedTotalCost, costPerDollar, numberOverText, type OfferFigures } from "@/lib/funding/offers";
+import { commissionEstimate, computedTotalCost, costPerDollar, everyWords, figuresDoNotAddUp, monthlyLine, numberOverText, OFFER_WORDS, type OfferFigures } from "@/lib/funding/offers";
 import { money } from "@/lib/funding/headline";
 import type { Tables } from "@/lib/database.types";
 
@@ -27,9 +28,10 @@ export function offerCardRows(f: CardFigures): { rows: CardRow[]; notStated: str
   const stated: [label: string, gap: string | null, figure: { value: string | null; asStated: string | null }][] = [
     ["Amount", "amount", { value: cents(f.amount_cents), asStated: null }],
     ["Lender fees", "fees", numberOverText(cents(f.lender_fees_cents), f.fees_text)],
-    ["Pays off current advance", null, { value: cents(f.payoff_cents), asStated: null }],
+    [OFFER_WORDS.payoff, null, { value: cents(f.payoff_cents), asStated: null }], // C566 (1): the form's words
     ["Total payback", "total payback", { value: cents(f.total_repayment_cents), asStated: null }],
-    ["Payment", "payment", { value: [cents(f.payment_cents), words(f.payment_frequency)].filter(Boolean).join(" · ") || null, asStated: null }],
+    // F2-2a: How often, else the old free text; about a month under it (no "as stated": it is worked out here)
+    ["Payment", "payment", { value: [cents(f.payment_cents), everyWords(f.payment_every) ?? words(f.payment_frequency)].filter(Boolean).join(" · ") || null, asStated: null }],
     ["Term", "term", numberOverText(months(f.term_months), f.term_text)],
     [f.factor_rate === null ? "Rate or factor" : "Factor", "rate or factor", numberOverText(f.factor_rate === null ? null : String(f.factor_rate), f.rate_text)],
     [f.apr_basis === "estimate" ? "APR estimate, as stated" : "APR", "APR", { value: percent(f.apr_bp), asStated: null }],
@@ -42,10 +44,15 @@ export function offerCardRows(f: CardFigures): { rows: CardRow[]; notStated: str
   const each = costPerDollar(f);
   return {
     rows: [
-      ...stated.flatMap(([label, , figure]) => (figure.value === null ? [] : [{ label, value: figure.value, asStated: figure.asStated && `as stated: ${figure.asStated}` }])),
+      ...stated.flatMap(([label, , figure]) =>
+        figure.value === null
+          ? []
+          : [{ label, value: figure.value, asStated: label === "Payment" ? monthlyLine(f.payment_cents, f.payment_every) : figure.asStated && `as stated: ${figure.asStated}` }],
+      ),
       {
         label: LINK_COPY.figureTotalCost,
-        value: cost === null ? LINK_COPY.notComputed : [money(cost.value), ...(each ? [perDollar(each.value)] : [])].join(" · "),
+        value:
+          cost !== null ? [money(cost.value), ...(each ? [perDollar(each.value)] : [])].join(" · ") : figuresDoNotAddUp(f) ? OFFER_WORDS.figuresDoNotAddUp : LINK_COPY.notComputed,
         asStated: null,
       },
     ],
@@ -72,6 +79,13 @@ export function feeTerms(scope: unknown): FeeTerms | null {
 export function agreedFeeScope(rows: (AuthorizationRow & { scope: unknown })[]): unknown {
   const live = rows.filter((a) => a.kind === "fee_terms" && inForce(a, rows));
   return live.sort((a, b) => Date.parse(b.captured_at) - Date.parse(a.captured_at) || b.id - a.id)[0]?.scope ?? null;
+}
+
+// F2-B (§5.2 (b)): when the contact signed the fee agreement, as private.authorization_in_force reads it (scope has agreement_version), on any
+// deal; null while none is in force (the Missing item, the Apply phase's line). Every member reads these rows (C574: the agreement's own).
+export function agreementSignedAt(rows: (AuthorizationRow & { scope: unknown })[]): string | null {
+  const live = rows.filter((a) => a.kind === "fee_terms" && isRecord(a.scope) && Object.hasOwn(a.scope, "agreement_version") && inForce(a, rows));
+  return live.map((a) => a.captured_at).sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
 }
 
 /**

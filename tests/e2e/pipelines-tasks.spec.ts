@@ -1,12 +1,13 @@
 import { expect, type Locator, test, type Page } from "@playwright/test";
 import { createClientInUi, type Credentials, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, openMoveForm, script } from "./helpers";
-import { createMember, deleteClientsNamed, deleteOpportunitiesNamed, deleteUserByEmail, signedUp } from "./users";
+import { createMember, createPackClient, deleteClientsNamed, deleteOpportunitiesNamed, deleteUserByEmail, seedDeal, signedUp } from "./users";
 
 const memberEmail = "e2e-pipelines@example.com"; // this spec's own member, with its own TOTP factor
 const colleagueEmail = "e2e-pipelines-colleague@example.com"; // an admin of the same agency, who can own records and take tasks (Task 86)
 const stamp = Date.now();
 const clientName = `E2E Pipelines ${stamp}`;
 const otherClientName = `E2E Other ${stamp}`;
+const fundingName = `E2E Pipelines Funding ${stamp}`; // UI-1: a funding client's board under the route's phases
 const wonDeal = "Furnace replacement";
 const keyboardDeal = "Duct cleaning";
 const failingDeal = "Thermostat upgrade";
@@ -76,6 +77,7 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
   test.afterAll(async () => {
     await deleteClientsNamed(clientName);
     await deleteClientsNamed(otherClientName);
+    await deleteClientsNamed(fundingName);
     await deleteUserByEmail(memberEmail);
     await deleteUserByEmail(colleagueEmail);
   });
@@ -383,5 +385,60 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await open(page, "/tasks");
     await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
     await expect(page.getByText("Order the filter")).toHaveCount(0);
+  });
+
+  // UI-1 (EN858): a funding client opens on Business funding, Home's card agrees with it, its columns sit under the route's six phases
+  // (each stage keeping its name), an empty column is one quiet line that still takes a drop, and drag and the deal menu work as before
+  test("a funding client's board: Business funding first, the stages under their phases, drag and the menu as before", async ({ page }) => {
+    const fundingId = await createPackClient(member, fundingName, "funding");
+    const deal = "Bakery ovens";
+    const person = { company: "Bell Bakery LLC", contactFirst: "Ada", contactLast: "Bell", ownerEmail: memberEmail, custom: {} };
+    await seedDeal(fundingId, { name: deal, stageKey: "new_application", pipelineKey: "business_funding", ...person });
+    await seedDeal(fundingId, { name: "Renewal check", stageKey: "check_due", pipelineKey: "renewals", ...person });
+
+    // Home: the card under the numbers is Business funding, and it says where the other open deal is, so the two agree
+    await open(page, `/clients/${fundingId}`);
+    const panel = page.getByRole("region", { name: "Business funding" });
+    await expect(panel).toContainText("Open value by stage · 1 deal · $0.00 · 1 more open deal in 1 other pipeline");
+    await expect(page.getByRole("region", { name: "Key numbers" })).toContainText("2 open deals");
+    await expect(page.locator('[data-slot="page-header"]').getByRole("button", { name: /Find anything/ })).toHaveCount(0); // the top bar's search stays
+
+    await open(page, `/clients/${fundingId}/pipelines`);
+    await expect(page.getByRole("navigation", { name: "Pipelines" }).locator('[aria-current="page"]')).toHaveText("Business funding");
+    const group = (name: string) => page.getByRole("group", { name: new RegExp(`^${name} `) });
+    for (const [phase, stages] of [
+      ["Apply", ["New Application", "Pre-qualified"]],
+      ["Documents", ["Docs Needed", "Docs Complete"]],
+      ["Review", ["In Review"]],
+      ["Lenders", ["Matching", "Submitted"]],
+      ["Offers", ["Decisions In", "Offer Accepted"]],
+      ["Funded", ["Closing", "Funded"]],
+      ["Lost", ["Declined by All Lenders", "Changed Mind", "Not Qualified", "Did not finish"]],
+    ] as const) {
+      await expect(group(phase).getByRole("heading", { level: 3 })).toHaveText([...stages]);
+    }
+    await expect(group("Apply").getByRole("heading", { level: 2 })).toHaveText("Apply 1 deal");
+    // an empty column is one quiet line
+    await expect(column(page, "Pre-qualified")).toContainText("No deals");
+    await expect(page.getByText("Drag a deal here, or use a deal's menu.")).toHaveCount(0);
+
+    // drag to the empty column next to it, then the card's menu to a stage under the next phase
+    await dragTo(page, card(page, "New Application", deal), column(page, "Pre-qualified"));
+    await expect(card(page, "Pre-qualified", deal)).toBeVisible();
+    await expect(page.getByRole("status").last()).toHaveText(`Moved ${deal} to Pre-qualified.`);
+    await expect(column(page, "New Application")).toContainText("No deals");
+    await page.getByRole("button", { name: `Move ${deal}`, exact: true }).click();
+    await page.getByRole("menuitem", { name: "Docs Needed", exact: true }).click();
+    await expect(group("Documents").getByRole("region", { name: "Docs Needed", exact: true }).getByRole("listitem").filter({ hasText: deal })).toBeVisible();
+    await expect(page.getByRole("status").last()).toHaveText(`Moved ${deal} to Docs Needed.`); // the server answered before the reload
+    await page.reload(); // saved, not only drawn
+    await hydrated(page);
+    await expect(card(page, "Docs Needed", deal)).toBeVisible();
+    await expect(group("Documents").getByRole("heading", { level: 2 })).toHaveText("Documents 1 deal");
+
+    // every other pipeline is as before: no phase groups
+    await page.getByRole("navigation", { name: "Pipelines" }).getByRole("link", { name: "Renewals", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Check Due", exact: true })).toBeVisible();
+    await expect(page.getByRole("main").getByRole("group", { name: /^(Apply|Documents|Review|Lenders|Offers|Funded|Lost) / })).toHaveCount(0);
   });
 });

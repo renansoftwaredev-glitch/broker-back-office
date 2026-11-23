@@ -8,6 +8,8 @@
 import "server-only";
 import { z } from "zod";
 import type { Supabase } from "@/lib/actions/common";
+import { jobOffCode, jobOffWords } from "@/lib/ai/activity-words";
+import { aiRun } from "@/lib/ai/run";
 import { AiError, type AiFacts, aiBlocked, aiConfigured, FIXED_RULES, runAiStructured } from "@/lib/ai/step";
 import { stripBidi } from "@/lib/bidi";
 import { normaliseAuditUrl, parsePage, siteHost } from "@/lib/business-audit/parse";
@@ -44,7 +46,7 @@ const plain = (text: string) => stripBidi(text).replace(/\s+/g, " ").trim();
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 const clean = (text: string, max: number, business: string): string | null => {
   const value = plain(text);
-  return value && value.length <= max && !CONTROL.test(text.replace(/[\t\n\r ]/g, " ")) && wordProblem(value, business, true) === null ? value : null;
+  return value && value.length <= max && !CONTROL.test(text.replace(/[\t\n\r ]/g, " ")) && wordProblem(value, business, true, false) === null ? value : null; // C600 fix 2b: a demo prospect is never a funding client
 };
 
 /** The facts kept of the model's answer: each time, service and the area checked on its own, a bad one dropped. */
@@ -114,10 +116,10 @@ export async function prefillFromSite(p: { supabase: Supabase; clientId: number;
   const reader = siteReader({ maxCrawlDelayMs: KNOWLEDGE_MAX_CRAWL_DELAY_MS });
   const home = await reader.page(url, notAfter);
   if (home.html === null) return failed(readFailureWords(home.code ?? `READER_HTTP_${home.status}`));
-  const first = keptPage(home.html, p.business); // what readPage keeps; the home page's links are read from the same answer
+  const first = keptPage(home.html, p.business, false); // C600 fix 2b: a demo prospect is never on funding; what readPage keeps; the home page's links are read from the same answer
   const reads = [first.body ? { url: home.final_url, ...first } : null];
   for (const link of siteLinks(home.final_url, parsePage(home.final_url, home.html).links)) {
-    const read = await readPage(reader, link, p.business, notAfter);
+    const read = await readPage(reader, link, p.business, notAfter, false);
     reads.push(read.ok ? read : null);
   }
   const pages = reads.filter((r) => r !== null);
@@ -143,8 +145,12 @@ export async function prefillFromSite(p: { supabase: Supabase; clientId: number;
   const db = scopedDb(createAdminSupabase(), p.clientId);
   const ai = await db.rpc("ai_step_facts", {});
   if (ai.error) throw new Error(`could not read the AI add-on (${ai.error.code})`);
-  const blocked = aiBlocked(false, ai.data as AiFacts | null);
-  if (blocked) return failed(blocked === "AI_CAP_REACHED" ? "This demo's monthly limit is reached." : "This demo can't pick out facts.", saved);
+  const blocked = aiBlocked(false, ai.data as AiFacts | null, "demo_line");
+  if (blocked) {
+    const words = blocked === "AI_CAP_REACHED" ? "This demo's monthly limit is reached." : blocked === "AI_OFF" ? "AI is off for this demo."
+      : blocked === jobOffCode("demo_line") ? jobOffWords("demo_line") : "This demo can't pick out facts."; // item 12: the Demo line's job off
+    return failed(words, saved);
+  }
   if (!aiConfigured()) return failed("Picking out facts is not set up on this server.", saved);
   const spent = async (usage: { model: string; costMicrocents: number }) => {
     const added = await db.rpc("ai_usage_add", { p_model: usage.model, p_cost: usage.costMicrocents });
@@ -153,7 +159,8 @@ export async function prefillFromSite(p: { supabase: Supabase; clientId: number;
   let text = "";
   for (const page of pages) text += `${text ? "\n\n" : ""}Page${page.title ? ` "${page.title}"` : ""}:\n${page.body}`;
   try {
-    const out = await runAiStructured({ kind: "site_facts", system: SYSTEM, input: JSON.stringify({ business: p.business, pages: text.slice(0, DATA_MAX) }), schema: RAW_FACTS, timeoutMs: AI_TIMEOUT_MS });
+    // funding: false: a demo prospect's own website pages, before any client record exists
+    const out = await runAiStructured({ kind: "site_facts", system: SYSTEM, input: JSON.stringify({ business: p.business, pages: text.slice(0, DATA_MAX) }), schema: RAW_FACTS, funding: false, timeoutMs: AI_TIMEOUT_MS, run: aiRun(db, "site_facts") });
     await spent(out);
     const facts = keptFacts(out.output, p.business);
     const empty = facts.hours.length === 0 && facts.services.length === 0 && facts.area === null;

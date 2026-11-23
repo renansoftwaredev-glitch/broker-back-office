@@ -513,12 +513,12 @@ test("an email activity shows the message's subject and status on the timeline",
   // read as the member, with their own row-level security (EF20)
   const activities = ok(await owner.client.from("activities").select("id, type, body, created_at, opportunity_id").eq("contact_id", k), "read the timeline");
   expect(activities).toHaveLength(1);
-  const messages = await timelineMessages(owner.client, activities);
+  const messages = await timelineMessages(owner.client, c, activities);
   const html = renderToStaticMarkup(Timeline({ activities, timeZone: "America/New_York", messages }));
   expect(html).toContain("Your visit on Tuesday");
   expect(html).toContain("Sent");
   // a message removed by retention
   ok(await admin.from("messages").delete().eq("client_id", c).select("id"), "remove the message");
-  const gone = renderToStaticMarkup(Timeline({ activities, timeZone: "America/New_York", messages: await timelineMessages(owner.client, activities) }));
+  const gone = renderToStaticMarkup(Timeline({ activities, timeZone: "America/New_York", messages: await timelineMessages(owner.client, c, activities) }));
   expect(gone).toContain("Message older than 13 months");
 });

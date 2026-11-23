@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { type Browser, expect, type Locator, type Page, test } from "@playwright/test";
 import { INTAKE_WORDS } from "../../src/lib/funding/intake";
+import { APPLY_COPY } from "../../src/lib/funding/apply-copy";
 import { LINK_COPY } from "../../src/lib/funding/link-copy";
 import { type Credentials, deleteE2eAuthorizations, hydrated, localQuery, PAGE_LOAD_MS } from "./helpers";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedDocumentLink, signedUp } from "./users";
@@ -17,8 +18,12 @@ const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/qf-6";
 // step 2 as the applicant answered it, saved through the link's own route before the page opens (the page then starts on step 3)
 const STEP_2 = {
   legal_name: "Brightline Plumbing LLC", dba: "", entity_type: "LLC", industry: "Plumbing", state: "IL", started: "2019-01",
-  monthly_sales_cents: 4_500_000, existing_advances: 0, credit_range: "700-749",
+  monthly_sales_cents: 4_500_000, credit_range: "700-749",
+  // Task F2-C1: the questions step 2 now requires, answered the short way
+  business_street: "40 Lake Street", business_city: "Chicago", business_zip: "60601", incorporation_state: "IL", annual_sales_cents: 54_000_000, property_type: "Neither",
+  seasonal: false, has_advances: false,
 };
+const HOME = { home_street: "8 Elm Place", home_city: "Chicago", home_state: "IL", home_zip: "60614" }; // Task F2-C1: step 4's address, saved
 let owner: Credentials;
 let clientId = 0;
 
@@ -36,6 +41,8 @@ async function applying(browser: Browser): Promise<string> {
   const context = await browser.newContext();
   const answered = await context.request.post(`/d/${link.token}/answers`, { data: { step: 2, answers: STEP_2 } });
   expect(answered.ok(), await answered.text()).toBe(true);
+  const home = await context.request.post(`/d/${link.token}/answers`, { data: { step: 4, answers: HOME } });
+  expect(home.ok(), await home.text()).toBe(true);
   await context.close();
   return link.token;
 }
@@ -86,7 +93,7 @@ for (const [width, touch] of [[1440, false], [390, true]] as const) {
     await press(page.getByRole("button", { name: LINK_COPY.saveLater }));
     await expect(notice).toBeVisible({ timeout: PAGE_LOAD_MS });
     await press(next);
-    await expect(title).toHaveText(LINK_COPY.applyStepStatements, { timeout: PAGE_LOAD_MS });
+    await expect(title).toHaveText(APPLY_COPY.stepStatements, { timeout: PAGE_LOAD_MS });
     await expect(notice).toHaveCount(0);
     await press(page.getByRole("button", { name: LINK_COPY.saveLater }));
     await expect(notice).toBeVisible({ timeout: PAGE_LOAD_MS });
@@ -100,7 +107,7 @@ for (const [width, touch] of [[1440, false], [390, true]] as const) {
     await expect(page.getByRole("button", { name: LINK_COPY.signSend })).toBeEnabled({ timeout: PAGE_LOAD_MS });
     await page.reload();
     await hydrated(page);
-    await expect(title).toHaveText(LINK_COPY.applyStepStatements);
+    await expect(title).toHaveText(APPLY_COPY.stepStatements);
     await press(page.getByRole("button", { name: LINK_COPY.back, exact: true }));
     await expect(title).toHaveText(LINK_COPY.applyStepNeed);
     await expect(card.getByLabel(LINK_COPY.amount, { exact: true })).toHaveValue("60,000");

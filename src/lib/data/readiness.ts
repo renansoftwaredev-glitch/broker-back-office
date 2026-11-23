@@ -67,17 +67,22 @@ export async function loadReadinessInputs(supabase: Supabase, clientId: number, 
 
 // The card's data for the contact and deal pages: the stored inputs and the checklist on the client's today. Debt-to-income, minimum
 // income and documents wait for a chosen lender: a funding deal's open submission passes its lender (Task 24); the contact page has none.
+// `pipelineKey`: the deal page's pipeline (EN951: a business funding deal's card shows the business credit steps without a pass or fail).
+// `credit`, on a business funding deal only: the business lane's blockers as business credit judges them (the contact page's checklist),
+// which the growth card's business credit line reads (F2-G); the deal's own card keeps its ruled result.
 export async function loadReadiness(
   supabase: Supabase,
   clientId: number,
   contactId: number,
   timeZone: string,
   chosen: { lender: NonNullable<ReadinessFacts["lender"]> & { id: number }; documents: ChosenDocuments } | null = null,
+  pipelineKey: string | null = null,
 ) {
   const [inputs, facts] = await Promise.all([
     loadReadinessInputs(supabase, clientId, contactId),
     loadReadinessFacts(supabase, clientId, contactId, chosen?.lender ?? null, chosen?.documents),
   ]);
   const today = localDate(new Date(), timeZone);
-  return { today, inputs, result: readiness(inputs, facts, today) };
+  const result = readiness(inputs, facts, today, undefined, pipelineKey);
+  return { today, inputs, result, ...(pipelineKey === "business_funding" && { credit: readiness(inputs, facts, today).business.blockedBy }) };
 }

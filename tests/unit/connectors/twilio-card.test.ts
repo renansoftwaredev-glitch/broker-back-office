@@ -1,5 +1,6 @@
 // The Twilio card (engine Task 27): who bills the texts, the words for an account Twilio stopped, the two fields and Connect for owners and
-// admins, words only for staff, and no card at all for funding and credit-repair clients (their texts go through GoHighLevel only).
+// admins, words only for staff, and no card at all for credit-repair clients (their texts go through GoHighLevel only). Ruling EN962
+// (F2-N): funding accounts connect Twilio as every other pack does.
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test, vi } from "vitest";
 
@@ -65,10 +66,24 @@ describe("the Twilio card", () => {
     expect(card(panel([], { admin: false }))).not.toContain("Texting registration"); // nothing to say before Twilio is connected
   });
 
-  test("funding and credit-repair clients never see it", () => {
-    for (const packKey of ["funding", "credit-repair"]) expect(card(panel([], { packKey }))).toBe("");
+  // Ruling EN962 (F2-N): funding accounts are Trifecta's own and text and call through Twilio; credit repair stays without it (paused)
+  test("a funding client sees it with the two values and Connect; a credit-repair client never sees it", () => {
+    const funding = card(panel([], { packKey: "funding" }));
+    expect(funding).toContain("Not connected");
+    expect(funding).toMatch(/<label[^>]*>Account SID<\/label>/);
+    expect(funding).toMatch(/<button[^>]*>Connect<\/button>/);
+    expect(funding).not.toContain("does not use Twilio texting");
+    // gate 2a refuses a funding client's missed-call text (its texts are about the client's own file), so the card does not promise one
+    expect(funding).not.toContain("We text callers you miss");
+    // fix round 1 (review I1): nor workflow texts, which gate 2a refuses there; it names what goes, and calls (Ruling EN968: the team's own texts)
+    expect(funding).toContain("Sends your team&#x27;s own texts, status updates and appointment reminders, and makes and takes calls, from the client&#x27;s own Twilio account and numbers.");
+    expect(funding).toContain("Shows when each text is delivered.");
+    expect(funding).not.toContain("Sends workflow texts");
+    expect(card(panel([]))).toContain("Sends workflow texts");
+    expect(card(panel([]))).toContain("We text callers you miss");
+    expect(card(panel([], { packKey: "credit-repair" }))).toBe("");
     expect(CONNECTOR_CARDS.find((c) => c.key === "twilio")).toMatchObject({
-      hiddenForPacks: ["funding", "credit-repair"],
+      hiddenForPacks: ["credit-repair"],
       afterDisconnect: "Disconnected. We deleted the saved Auth Token and asked Twilio to delete the key and app we made for calls in the browser. Change the Auth Token in your Twilio Console too.",
     });
   });
@@ -180,11 +195,15 @@ describe("calls", () => {
   });
 });
 
-// Fix round 1 (I4, C01): a Twilio account still connected on a client whose pack hides Twilio (funding, credit repair) shows its status and
-// Disconnect only: every other Twilio control is refused for these packs, so none renders (and none loads its numbers or registration)
-test("a connected Twilio on a funding or credit-repair client offers Disconnect only", () => {
+// Fix round 1 (I4, C01): a Twilio account still connected on a client whose pack hides Twilio (credit repair since Ruling EN962) shows its
+// status and Disconnect only: every other Twilio control is refused for that pack, so none renders (and none loads its numbers or registration)
+test("a connected Twilio on a credit-repair client offers Disconnect only; on a funding client, the whole card (EN962)", () => {
   const connected = [{ provider: "twilio", status: "connected", last_error_code: null }];
-  for (const packKey of ["funding", "credit-repair"]) {
+  const funding = card(panel(connected, { packKey: "funding", numbers: ["+13125550188"], a2p: "approved" }));
+  for (const control of ["Check again", "Texting registration (A2P): Approved", "Numbers texting through Trifecta: +13125550188", "Manage phone numbers"])
+    expect(funding, control).toContain(control);
+  expect(funding).not.toContain("does not use Twilio texting");
+  for (const packKey of ["credit-repair"]) {
     expect(card(panel([], { packKey })), packKey).toBe(""); // nothing connected: no row
     const html = card(panel(connected, { packKey, numbers: ["+13125550188"] }));
     expect(html, packKey).toContain("Connected");

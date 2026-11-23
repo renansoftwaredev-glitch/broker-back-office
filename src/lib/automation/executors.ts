@@ -18,6 +18,7 @@ import { type PayContext, paymentProvider, paymentRegistry } from "@/lib/payment
 import { type PayAmount, percentOf } from "@/lib/payments/spec";
 import { cancelAtProvider, replacedPlan, SUBSCRIPTION_COLUMNS, type SubscriptionRow } from "@/lib/payments/subscriptions";
 import { newLinkToken } from "@/lib/proposals/token";
+import { type CheckedBox, templateBoxProblem } from "@/lib/signing/boxes";
 import { missingPrefill, prefillValues } from "@/lib/signing/fields";
 import { businessEmail, sendSigningRequest } from "@/lib/signing/mail";
 import { localDate } from "@/lib/time";
@@ -315,13 +316,24 @@ const signingSend: Executor = async (ctx, node, key, step) => {
   if (madeError) throw new DbError("read the step's request", madeError.code);
   if (made) return { status: "done", providerRef: `signing:${(made as { id: number }).id}`, code: "SIGNING_ALREADY_SENT" };
   const deal = ctx.run.subject_type === "opportunity" ? ctx.run.subject_id : null;
-  const { data: fieldData, error: fieldsError } = await ctx.db.select("signing_fields", "prefill, required").eq("template_id", params.template_id);
+  const { data: fieldData, error: fieldsError } = await ctx.db.select("signing_fields", "kind, page, w, h, label, options, prefill, required").eq("template_id", params.template_id);
   if (fieldsError) throw new DbError("read the template's fields", fieldsError.code);
-  const fields = (fieldData ?? []) as { prefill: string | null; required: boolean }[];
+  const fields = (fieldData ?? []) as (CheckedBox & { prefill: string | null; required: boolean })[];
   const placeholders = await placeholderContext(ctx, fields.flatMap((f) => (f.prefill ? [f.prefill] : [])));
   if (missingPrefill(fields, prefillValues(fields, placeholders)).length > 0) throw new ProviderError("MISSING_VALUE", 400, false, null);
   const sender = ctx.providers.email ?? (await businessEmail(ctx.db)).sender;
   if (!sender) throw new ProviderError("NO_EMAIL_SENDER", 400, false, null);
+  // ES-2a fix round 2 (N3): the template's boxes against today's floors and options, as every member's send from it (boxes.ts): one saved
+  // before them makes no new request, and the step fails saying to open the template and save it again
+  const { data: template, error: templateError } = await ctx.db.select("signing_templates", "document_id").eq("id", params.template_id).maybeSingle();
+  if (templateError) throw new DbError("read the template", templateError.code);
+  if (template) {
+    const problem = await templateBoxProblem(ctx.db, (template as { document_id: number }).document_id, fields).catch((caught: unknown) => {
+      if ((caught as { code?: unknown }).code === "SG002") throw new ProviderError("TEMPLATE_GONE", 400, false, null);
+      throw caught;
+    });
+    if (problem) throw new ProviderError("TEMPLATE_RESAVE", 400, false, null);
+  }
 
   const { token, hash } = newLinkToken();
   // a minute over the chosen days, as a member's send
@@ -485,25 +497,40 @@ const createLink: Executor = async (ctx, node, key, step) => {
 
 // "Refund the payment": the newest counted payment of the run's invoice, refunded in full for what is left, through its own provider when
 // that provider refunds (CAPABILITIES) and is the client's provider now. The provider's webhook then records the refund (payment_record).
-const refundPayment: Executor = async (ctx, _node, key, step) => {
+// AIO-1 B9: its key is the payment row's and the amount's (paymentRefundKey), not the step's, so two runs refunding the same payment's
+// remainder get one refund: Stripe answers the second with the first's result, Authorize.net's claim (provider_request_begin) says done.
+export const paymentRefundKey = (clientId: number, paymentId: number, cents: number) => `payment-refund:${clientId}:${paymentId}:${cents}`;
+const refundPayment: Executor = async (ctx, _node, _key, step) => {
   const invoice = await loadInvoice(ctx.db, ctx.run);
   if (!invoice) throw new ProviderError("NO_INVOICE", 400, false, null);
   const { data, error } = await ctx.db
-    .select("payments", "provider, provider_payment_id, amount_cents, refunded_cents")
+    .select("payments", "id, provider, provider_payment_id, amount_cents, refunded_cents")
     .eq("invoice_id", invoice.id)
     .in("status", ["succeeded", "partially_refunded"])
     .order("id", { ascending: false })
     .limit(1)
     .maybeSingle();
   if (error) throw new DbError("read the payment", error.code);
-  const payment = data as { provider: string; provider_payment_id: string; amount_cents: number; refunded_cents: number } | null;
+  const payment = data as { id: number; provider: string; provider_payment_id: string; amount_cents: number; refunded_cents: number } | null;
   if (!payment) throw new ProviderError("NO_PAYMENT", 400, false, null);
   const provider = await payProvider(ctx, step);
   if (provider.key !== payment.provider || !provider.refund || !isPaymentProvider(provider.key) || !CAPABILITIES[provider.key].refunds)
     throw new ProviderError("REFUND_NOT_SUPPORTED", 400, false, null);
-  await provider.refund(payContext(ctx), payment.provider_payment_id, payment.amount_cents - payment.refunded_cents, key);
+  const cents = payment.amount_cents - payment.refunded_cents;
+  try {
+    await provider.refund(payContext(ctx), payment.provider_payment_id, cents, paymentRefundKey(ctx.run.client_id, payment.id, cents));
+  } catch (error) {
+    throw refundFailure(error);
+  }
   return { status: "done", providerRef: payment.provider_payment_id };
 };
+// AIO-1 fix round 1 (security L2): Stripe keeps a refused refund's answer for 24 hours under its key, so trying again says the same:
+// REFUND_REFUSED tells the owner to check the payment and refund it by hand (Authorize.net's unknown outcome says so too). Busy and
+// timed-out answers (408, 409, 423, 429) and Stripe's own failures keep their codes.
+export const refundFailure = (error: unknown): unknown =>
+  error instanceof ProviderError && /^STRIPE_HTTP_4\d\d$/.test(error.code) && ![408, 409, 423, 429].includes(error.status ?? 0)
+    ? new ProviderError("REFUND_REFUSED", error.status, true, null)
+    : error;
 
 // ---------------------------------------------------------------- subscriptions (Task 37)
 

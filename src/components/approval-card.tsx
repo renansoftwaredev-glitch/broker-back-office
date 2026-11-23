@@ -8,12 +8,15 @@ import { EmptyState } from "@/components/empty-state";
 import { FormError, TextAreaField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
-import { decideApproval } from "@/lib/actions/approvals";
+import { decideApproval, escalateApproval, sendBackApproval } from "@/lib/actions/approvals";
 
 // The Approvals page's list (engine Task 32): each message a workflow waits on, with who it is for, the workflow, the review it answers
 // (a review run: its date and rating, never the reviewer's name), when it must be decided by, and its drafts in editable boxes. "Approve and
 // send" sends the text as it reads in the box (one click after an edit); "Reject" ends the run and sends nothing. The message about the
 // last decision lives in the list, so it outlives the card it was about (and the list itself, when it was the last one).
+// AIO-1 Part B (B1): "Needs changes" sends the drafts back with a note (the AI writes them again with it, and the message comes back here
+// to be decided again); "Escalate" hands it to the client's owners, with an optional note. An escalated message says so and who or what sent
+// it there; only owners see it then. A draft that is missing or blank cannot be approved: the card says so.
 
 export type Approval = {
   key: string;
@@ -26,6 +29,8 @@ export type Approval = {
   waitingSince: string | null; // in words
   decideBy: string;
   drafts: { name: string; text: string }[];
+  missing: string[]; // the drafts the step reviews that are missing or blank (AP008)
+  escalated: string | null; // "Escalated to an owner by …", in words, when it was
 };
 
 export function ApprovalList({ approvals }: { approvals: Approval[] }) {
@@ -50,6 +55,17 @@ function ApprovalCard({ approval, onDone }: { approval: Approval; onDone: (statu
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const id = `approval-${approval.enrollmentId}`;
   const who = approval.contact?.name ?? "this review";
+  const [turn, setTurn] = useState<"changes" | "escalate" | null>(null);
+  const turnIds = { enrollment_id: approval.enrollmentId, node_id: approval.nodeId, since: approval.since };
+
+  async function hand(form: HTMLFormElement) {
+    onDone("");
+    const note = String(new FormData(form).get("note") ?? "");
+    const by = turn === "changes" ? sendBackApproval : escalateApproval;
+    if (!(await submit(() => by({ ...turnIds, note })))) return;
+    onDone(turn === "changes" ? `Sent back: a new draft for ${who} comes back here within a minute or two.` : `Escalated: the message for ${who} waits for an owner.`);
+    router.refresh();
+  }
 
   async function decide(approve: boolean, form: HTMLFormElement) {
     onDone("");
@@ -64,7 +80,8 @@ function ApprovalCard({ approval, onDone }: { approval: Approval; onDone: (statu
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void decide(true, event.currentTarget);
+    if (turn) void hand(event.currentTarget);
+    else void decide(true, event.currentTarget);
   }
 
   return (
@@ -83,6 +100,7 @@ function ApprovalCard({ approval, onDone }: { approval: Approval; onDone: (statu
           Workflow: {approval.workflow}
           {approval.waitingSince ? ` · Waiting since ${approval.waitingSince}` : ""} · Decide by {approval.decideBy}, or nothing is sent
         </p>
+        {approval.escalated && <p className="text-sm font-medium">{approval.escalated}</p>}
       </div>
       {approval.review && (
         <div className="max-w-prose border-l-2 pl-3">
@@ -97,7 +115,10 @@ function ApprovalCard({ approval, onDone }: { approval: Approval; onDone: (statu
         </div>
       )}
       <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
-        {approval.drafts.length === 0 && <p className="meta">This step has no draft to edit. Approving lets the workflow go on.</p>}
+        {approval.drafts.length === 0 && approval.missing.length === 0 && <p className="meta">This step has no draft to edit. Approving lets the workflow go on.</p>}
+        {approval.missing.length > 0 && (
+          <p className="text-sm">{`The draft ${approval.missing.map((m) => `"${m.replaceAll("_", " ")}"`).join(" and ")} is missing, so this cannot be approved. Choose Needs changes for a new draft, or reject it.`}</p>
+        )}
         {approval.drafts.map((draft) => (
           <TextAreaField
             key={draft.name}
@@ -111,12 +132,42 @@ function ApprovalCard({ approval, onDone }: { approval: Approval; onDone: (statu
             hint="Edit it if you like. What the box says is what is sent."
           />
         ))}
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={busy}>{busy ? "Saving…" : "Approve and send"}</Button>
-          <Button type="button" variant="outline" disabled={busy} onClick={(event) => void decide(false, event.currentTarget.form!)}>
-            Reject
-          </Button>
-        </div>
+        {turn ? (
+          <>
+            <TextAreaField
+              id={`${id}-note`}
+              name="note"
+              label={turn === "changes" ? "What should change?" : "Note for the owner (optional)"}
+              maxLength={500}
+              rows={3}
+              error={fieldErrors.note ?? null}
+              hint={turn === "changes" ? "The AI writes the draft again with your note. It comes back here to approve." : "The owner sees your note with the message."}
+            />
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" disabled={busy}>{turn === "changes" ? "Send back" : "Escalate to an owner"}</Button>
+              <Button type="button" variant="outline" disabled={busy} onClick={() => setTurn(null)}>
+                Cancel
+              </Button>
+            </div>
+          </>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" disabled={busy || approval.missing.length > 0}>{busy ? "Saving…" : "Approve and send"}</Button>
+            <Button type="button" variant="outline" disabled={busy} onClick={(event) => void decide(false, event.currentTarget.form!)}>
+              Reject
+            </Button>
+            {(approval.drafts.length > 0 || approval.missing.length > 0) && (
+              <Button type="button" variant="outline" disabled={busy} onClick={() => setTurn("changes")}>
+                Needs changes
+              </Button>
+            )}
+            {!approval.escalated && (
+              <Button type="button" variant="outline" disabled={busy} onClick={() => setTurn("escalate")}>
+                Escalate
+              </Button>
+            )}
+          </div>
+        )}
         <FormError id={`${id}-error`} message={error} />
       </form>
     </article>

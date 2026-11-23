@@ -13,5 +13,5 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
     const { error } = await db.rpc("signing_viewed", { p_signer_id: link.signerId, p_token_hash: link.hash, p_ip: ip as string, p_user_agent: userAgent as string });
     if (error) return signerAnswer(request, token, { error: signerCode(error) ?? "RETRY" }, 409);
     return signerAnswer(request, token, { done: "viewed" });
-  });
+  }, { request });
 }

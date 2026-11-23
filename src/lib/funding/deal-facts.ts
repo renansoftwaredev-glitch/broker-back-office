@@ -57,3 +57,9 @@ export function submissionLenderIds(rows: { lender_id: number; status: string }[
   const ids = (keep: (status: string) => boolean) => [...new Set(rows.filter((r) => keep(r.status)).map((r) => r.lender_id))];
   return { open: ids((s) => !CLOSED_STATUSES.includes(s)), declined: ids((s) => s === "declined") };
 }
+
+// W-1 (b), EN942 (5): on the deal's ask and in its Edit deal form. The pack's State label speaks to both pipelines in legal words ("business:
+// principal place of business; …"); the file says the one state it means, plainly. The bracket shows on a small line under "State" (Details' wide labels). Any other label as the pack has it.
+const STATE_WORDS: Record<string, string> = { business_funding: "The state where the business mainly works.", personal_funding: "The state where the person lives." };
+export const askLabel = (key: string, label: string, pipeline: string): string =>
+  key === "state" && Object.hasOwn(STATE_WORDS, pipeline) ? `State (${STATE_WORDS[pipeline]})` : label;

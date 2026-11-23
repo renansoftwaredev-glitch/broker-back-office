@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(114);
+select plan(115);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -315,7 +315,12 @@ update messaging_settings set sms_provider = 'twilio', a2p_provider = 'twilio' w
 insert into clients (agency_id, name, timezone, pack_key) select agency_id, 'F', 'America/Chicago', 'funding' from clients where name = 'A';
 insert into messaging_settings (client_id, email_provider, sms_provider, a2p_status, a2p_provider)
   select id, 'gmail', 'twilio', 'approved', 'twilio' from clients where name = 'F';
-select is(private.staff_texts_off((select id from clients where name = 'F')), 'SMS_NOT_FOR_TEAM', 'a funding client sends no texts to the team');
+-- Ruling EN962 (F2-N): a funding account may text through its own Twilio, so it texts its team too; credit repair still cannot
+select is(private.staff_texts_off((select id from clients where name = 'F')), null, 'a funding client texting through Twilio texts the team (EN962)');
+insert into clients (agency_id, name, timezone, pack_key) select agency_id, 'R', 'America/Chicago', 'credit-repair' from clients where name = 'A';
+insert into messaging_settings (client_id, email_provider, sms_provider, a2p_status, a2p_provider)
+  select id, 'gmail', 'twilio', 'approved', 'twilio' from clients where name = 'R';
+select is(private.staff_texts_off((select id from clients where name = 'R')), 'SMS_NOT_FOR_TEAM', 'a credit-repair client sends no texts to the team');
 insert into private.email_suppressions (client_id, email_sha256, source) select a, private.email_hash('s@example.test'), 'bounce' from fx;
 select is(pg_temp.refused(pg_temp.job('44444444-4444-4444-4444-444444444444', 'email', 'booked')), 'EMAIL_BOUNCED', 'an address that bounced for good');
 delete from private.email_suppressions;

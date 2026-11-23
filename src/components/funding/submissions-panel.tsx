@@ -23,7 +23,8 @@ export type SubmissionRow = {
   status: string;
   packaged: string; // when, in the client's time zone
   sent: string | null;
-  pack: { documents: PackageDocument[]; missing: string[] } | null; // a packaged submission's package
+  // a packaged submission's package; F2-2b: `unsigned` names the 20%+ owners with no signed application copy on the deal, or null
+  pack: { documents: PackageDocument[]; missing: string[]; unsigned: string | null } | null;
   // Task 25
   decline: string | null; // the decline's reason, in words
   clocks: string[]; // submit to decision and offer to funded, in whole days
@@ -99,13 +100,14 @@ function SubmissionItem({ row, business, answers, canOpen, disclosures, names, o
       {row.decline && <p>{`${OFFER_WORDS.declined}: ${row.decline}`}</p>}
       {row.clocks.length > 0 && <p className="meta">{row.clocks.join(" · ")}</p>}
       {row.status === "packaged" && row.pack && (
-        <Collapsible flat title={PACKAGE_WORDS.open}>
+        <Collapsible flat title={PACKAGE_WORDS.open} id={`package-${row.id}`}>
           <PackageDialog
             submission={{ id: row.id, lender: row.lender, product: row.product, channel: row.channel }}
             business={business}
             answers={answers}
             documents={row.pack.documents}
             missing={row.pack.missing}
+            unsigned={row.pack.unsigned}
             canOpen={canOpen}
             onSent={done}
           />

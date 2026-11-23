@@ -9,7 +9,7 @@ import { AnswerActions, DraftAnswerButton } from "@/components/prospecting/reply
 import { ReplyLabelForm, StopLiftForm } from "@/components/prospecting/reply-label";
 import { buttonVariants } from "@/components/ui/button";
 import { Chip, type ChipTone } from "@/components/ui/chip";
-import { getClient, getClientPowers, getOwnAccount, getUserId, parseId, rows } from "@/lib/data/load";
+import { getClient, getClientPowers, getOwnAccount, getUserId, parseId, rows, withTexts } from "@/lib/data/load";
 import type { Json } from "@/lib/database.types";
 import { getClientTeam } from "@/lib/data/team";
 import { dayWords, formatCount, formatDateTime } from "@/lib/format";
@@ -104,9 +104,9 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
     getClientPowers(clientId),
     getClientTeam(clientId),
     getUserId(),
-    supabase.from("messages").select("id, contact_id, mailbox_id, reply_label, label_by, subject, body, created_at, waits_until")
+    supabase.from("messages").select("id, contact_id, mailbox_id, reply_label, label_by, created_at, waits_until")
       .eq("client_id", clientId).eq("direction", "in").not("mailbox_id", "is", null).not("contact_id", "is", null).order("created_at", { ascending: false }).limit(300),
-    supabase.from("messages").select("id, contact_id, mailbox_id, subject, body, created_at, bounce_code, bounced_at")
+    supabase.from("messages").select("id, contact_id, mailbox_id, created_at, bounce_code, bounced_at")
       .eq("client_id", clientId).eq("purpose", "outreach").in("bounce_code", ["GMAIL_BOUNCED", "GMAIL_REJECTED"]).order("bounced_at", { ascending: false }).limit(100),
     supabase.from("messages").select("id", { count: "exact", head: true }).eq("client_id", clientId).eq("purpose", "outreach").in("status", ["sent", "delivered", "undelivered", "unknown"]),
     supabase.from("sender_mailboxes").select("id, address, first_name, last_name, status, readable, paused_kind, last_poll_at").eq("client_id", clientId).order("id"),
@@ -122,13 +122,19 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
   type StopRead = { message_id: number; liftable: boolean; kept_by: string | null };
   const stopBlocks = new Map((rows(stopRead, "load the stop-word blocks") as StopRead[]).map((b) => [b.message_id, b]));
   const newest = new Map<number, ReplyRead>();
-  for (const r of rows(replyRead, "load the replies") as ReplyRead[]) if (!newest.has(r.contact_id)) newest.set(r.contact_id, r);
-  const bounces = (rows(bounceRead, "load the bounces") as SendRead[]).filter((b) => !newest.has(b.contact_id));
+  // C600: members read the words of messages through message_texts (withTexts)
+  type Unworded<T> = Omit<T, "subject" | "body">;
+  const [replies, bounced] = await Promise.all([
+    withTexts(supabase, clientId, rows(replyRead, "load the replies") as Unworded<ReplyRead>[]),
+    withTexts(supabase, clientId, rows(bounceRead, "load the bounces") as Unworded<SendRead>[]),
+  ]);
+  for (const r of replies) if (!newest.has(r.contact_id)) newest.set(r.contact_id, r);
+  const bounces = bounced.filter((b) => !newest.has(b.contact_id));
   const ids = [...new Set([...newest.keys(), ...bounces.map((b) => b.contact_id)])];
 
   const [contactRead, sendRead, outRead, apptRead] = ids.length === 0 ? [null, null, null, null] : await Promise.all([
     supabase.from("contacts").select("id, first_name, last_name, email, timezone, company_id, companies(name)").eq("client_id", clientId).in("id", ids),
-    supabase.from("messages").select("id, contact_id, mailbox_id, subject, body, created_at, bounce_code, bounced_at").eq("client_id", clientId).eq("purpose", "outreach").eq("direction", "out")
+    supabase.from("messages").select("id, contact_id, mailbox_id, created_at, bounce_code, bounced_at").eq("client_id", clientId).eq("purpose", "outreach").eq("direction", "out")
       .in("contact_id", ids).order("created_at", { ascending: false }),
     supabase.from("messages").select("contact_id, created_at, sent_by, step_run_id, status").eq("client_id", clientId).eq("direction", "out").eq("channel", "email").in("contact_id", ids)
       .in("status", ["sending", "sent", "delivered", "unknown", "demo"]).order("created_at", { ascending: true }),
@@ -136,7 +142,7 @@ export default async function RepliesPage({ params, searchParams }: PageProps<"/
   ]);
   type ContactRead = { id: number; first_name: string | null; last_name: string | null; email: string | null; timezone: string | null; companies: { name: string } | { name: string }[] | null };
   const contacts = new Map((contactRead ? rows(contactRead, "load the prospects") as ContactRead[] : []).map((c) => [c.id, c]));
-  const sends = sendRead ? (rows(sendRead, "load the emails they answered") as SendRead[]) : [];
+  const sends: SendRead[] = sendRead ? await withTexts(supabase, clientId, rows(sendRead, "load the emails they answered") as Unworded<SendRead>[]) : [];
   const outs = outRead ? (rows(outRead, "load the answers") as OutRead[]) : [];
   const appts = apptRead ? (rows(apptRead, "load the bookings") as { contact_id: number; starts_at: string; created_at: string }[]) : [];
   const hours = rows(hoursRead, "load the business hours") as { weekday: number; opens: string; closes: string }[];

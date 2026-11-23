@@ -3,11 +3,12 @@ import Link from "next/link";
 import { cn } from "cn";
 import { HQ_WORDS, olderLine, renewalWhen } from "@/components/funding/hq/words";
 import type { HqRoute } from "@/lib/funding/hq";
+import { hqPaidDown } from "@/lib/funding/renewals";
 
 // "Renewals coming due" (Task F1-9, funding spec §17.2 item 5): the route's renewal checks (from 90 days back to 30 ahead [A], F1-2c's
 // window, soonest first), each the business, when its check is or was due and the lender that funded it, and "and N older" for the checks
-// the route counts but does not list. `id="renewals"` is where the needs-you summary card links (C437). MC's paid-down bar and each lender's
-// renewal mark wait for phase 5 (§17.6 R9).
+// the route counts but does not list. `id="renewals"` is where the needs-you summary card links (C437). F2-F (F-2 spec §10.2): a file leaves
+// the list once a renewal deal names it or its own funding is paid off (the route leaves it out), and each row says how far it is paid down.
 export function Renewals({ clientId, route }: { clientId: number; route: HqRoute }) {
   const { renewals, renewals_older: older } = route.needs;
   const more = olderLine(older);
@@ -31,7 +32,7 @@ export function Renewals({ clientId, route }: { clientId: number; route: HqRoute
                   {past && <CalendarClock aria-hidden="true" className="size-3.5 shrink-0" />}
                   {renewalWhen(r.check_on, route.today)}
                 </span>
-                <span className="meta col-span-2">{r.lender ? `Funded with ${r.lender}` : "Lender not on record"}</span>
+                <span className="meta col-span-2">{[r.lender ? `Funded with ${r.lender}` : "Lender not on record", hqPaidDown(r)].filter(Boolean).join(" · ")}</span>
               </li>
             );
           })}

@@ -16,7 +16,7 @@ import { CODE_MESSAGES } from "@/lib/actions/common";
 import { TRADE_FACTS } from "@/lib/demo/trades";
 import { type AnthropicMock, startAnthropicMock } from "./mocks/anthropic";
 import { type SiteMock, startSiteMock } from "./mocks/site";
-import { Fixture, localAdmin, type Member, ok } from "./db";
+import { asOwnAgency, Fixture, localAdmin, type Member, ok } from "./db";
 
 const admin = localAdmin();
 const stamp = randomUUID().slice(0, 8);
@@ -38,6 +38,7 @@ let adminMember: Member;
 let staff: Member;
 let site: SiteMock;
 let claude: AnthropicMock;
+let restoreOwn: (() => void) | undefined;
 
 const as = <T>(member: Member, run: () => Promise<T>): Promise<T> => {
   session.client = member.client;
@@ -69,8 +70,10 @@ beforeAll(async () => {
   owner = await fx.owner();
   adminMember = await fx.member("admin");
   staff = await fx.member("staff");
+  restoreOwn = asOwnAgency(fx.agencyId); // C608: the demo line is our own agency's only
 });
 afterAll(async () => {
+  restoreOwn?.();
   await fx?.cleanup();
   await site?.close();
   await claude?.close();

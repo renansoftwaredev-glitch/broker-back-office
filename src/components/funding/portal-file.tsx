@@ -155,7 +155,7 @@ export function WhatYouSigned({ cards }: { cards: SignedCard[] }) {
   if (cards.length === 0) return null;
   return (
     <section aria-labelledby="file-signed" className="flex flex-col gap-5">
-      <h2 id="file-signed" className="font-heading text-2xl leading-8 font-medium">
+      <h2 id="file-signed" tabIndex={-1} className="font-heading text-2xl leading-8 font-medium outline-none">
         {LINK_COPY.signedTitle}
       </h2>
       <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">

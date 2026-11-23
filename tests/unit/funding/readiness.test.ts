@@ -402,7 +402,8 @@ describe("readiness on the deal page", () => {
 
   test("the deals that show it, and their lanes: business funding judges the business", () => {
     expect(readinessLanes("business_funding")).toEqual(["business"]);
-    for (const key of ["personal_funding", "business_credit", "credit_repair"]) expect(readinessLanes(key), key).toEqual(["personal", "business"]);
+    for (const key of ["personal_funding", "credit_repair"]) expect(readinessLanes(key), key).toEqual(["personal", "business"]);
+    expect(readinessLanes("business_credit")).toEqual(["business", "personal"]); // F2-J (EN941, 7): the lane that fits the product first
     for (const key of ["sales", "", "toString", "__proto__"]) expect(readinessLanes(key), key).toBeNull();
   });
 

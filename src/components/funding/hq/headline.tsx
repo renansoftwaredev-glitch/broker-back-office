@@ -1,6 +1,7 @@
 import { CircleAlert } from "lucide-react";
 import Link from "next/link";
 import { cn } from "cn";
+import { AppLink } from "@/components/app-link";
 import { HQ_WORDS, phaseLine } from "@/components/funding/hq/words";
 import { plural } from "@/lib/format";
 import type { Part } from "@/lib/funding/headline";
@@ -23,7 +24,11 @@ export function HqHeadline({ sentence, facts, route, boardHref }: { sentence: st
         {facts.map((parts, i) => (
           <span key={i}>
             {i > 0 && " "}
-            {parts.map((p, j) => (p.strong ? <b key={j} className="font-semibold text-foreground tabular-nums">{p.text}</b> : <span key={j}>{p.text}</span>))}
+            {parts.map((p, j) => {
+              const text = p.strong ? <b key={j} className="font-semibold text-foreground tabular-nums">{p.text}</b> : <span key={j}>{p.text}</span>;
+              // UI-1 (EN858): "1 file is open" opens the open files
+              return p.href ? <AppLink key={j} href={p.href} className="text-foreground">{text}</AppLink> : text;
+            })}
           </span>
         ))}
       </p>

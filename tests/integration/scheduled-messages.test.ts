@@ -12,11 +12,12 @@ vi.mock("next/cache", () => ({ refresh: () => undefined })); // the composer's p
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { attachTwilioNumbers, connectTwilio } from "@/lib/actions/connections";
+import { recordConsent } from "@/lib/actions/consents";
 import { scheduleMessage, sendContactMessage } from "@/lib/actions/messages";
 import { drainScheduled } from "@/lib/conversations/drain";
-import { deliveryWords } from "@/lib/conversations/status";
+import { deliveryWords, scheduledWords } from "@/lib/conversations/status";
 import { isoToWallClock } from "@/lib/time";
-import { Fixture, localAdmin, type Member, ok } from "./db";
+import { asOwnAgency, Fixture, localAdmin, type Member, ok } from "./db";
 import { type MockAccount, startTwilioMock, type TwilioMock } from "./mocks/twilio";
 
 const admin = localAdmin();
@@ -37,8 +38,8 @@ const openZone = () => {
 
 // A client texting through its own Twilio account with one number on its service, A2P approved; a contact who agreed to texts and has a
 // conversation (their text in).
-async function texting(name: string): Promise<{ clientId: number; contactId: number; account: MockAccount; number: string }> {
-  const clientId = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `${name} ${randomUUID().slice(0, 6)}` }).select("id").single(), "make a client").id;
+async function texting(name: string, pack: string | null = null): Promise<{ clientId: number; contactId: number; account: MockAccount; number: string }> {
+  const clientId = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `${name} ${randomUUID().slice(0, 6)}`, pack_key: pack }).select("id").single(), "make a client").id;
   const account = twilio.addAccount();
   const number = twilio.addNumber(account, `+1312555${String(Math.floor(1000 + Math.random() * 9000))}`);
   session.client = owner.client;
@@ -110,6 +111,79 @@ test("a scheduled text goes once, from the chosen number, as the member who sche
   // later drains find nothing more to send
   expect(await drain()).toBe(0);
   expect(sendsOf(account)).toHaveLength(1);
+});
+
+// AIO-1 Part B fix round 2 (EN1016, security F2), narrowed in fix 2b: on our own funding client a row the money mask protects (amounts_kept)
+// goes only to the address it was scheduled for; once the contact's phone changed it fails RECIPIENT_CHANGED and nothing goes. Any other
+// client's figures go to the contact's number now, as before Part B.
+test("Send later: on our funding client a figure never goes to a number the contact got after it was scheduled", async () => {
+  const { clientId, contactId, account, number } = await texting("Send later moved", "funding");
+  const { id: conversationId } = ok(await admin.from("conversations").select("id").eq("contact_id", contactId).single(), "find the conversation");
+  // straight in (a funding text with a figure is refused when it is scheduled now; a row made before, or an email, holds one): flagged as stored
+  const restore = asOwnAgency(fx.agencyId);
+  let figure: number;
+  try {
+    figure = ok(
+      await admin
+        .from("scheduled_messages")
+        .insert({ client_id: clientId, conversation_id: conversationId, contact_id: contactId, channel: "sms", from_number: number, body: "Your payment of $45.00 cleared.", send_at: new Date(Date.now() - 1_000).toISOString(), created_by: owner.id })
+        .select("id, amounts_kept, recipient")
+        .single(),
+      "store the scheduled text",
+    ).id;
+  } finally {
+    restore();
+  }
+  expect(ok(await admin.from("scheduled_messages").select("amounts_kept, recipient").eq("id", figure).single(), "read it")).toEqual({ amounts_kept: true, recipient: PHONE });
+  ok(await admin.from("contacts").update({ phone: "+12125550199" }).eq("id", contactId).select("id"), "change the contact's phone");
+  expect(await drain()).toBe(0);
+  expect(sendsOf(account)).toHaveLength(0);
+  const row = ok(await admin.from("scheduled_messages").select("send_at, status, error_code").eq("id", figure).single(), "read the row");
+  expect([row.status, row.error_code]).toEqual(["failed", "RECIPIENT_CHANGED"]);
+  expect(scheduledWords(row, new Date(), "America/Chicago")).toBe("Failed: the contact's address changed since this was scheduled; schedule it again");
+});
+
+test("Send later: another client's figure goes to the contact's number now, as before Part B (fix 2b)", async () => {
+  const { clientId, contactId, account, number } = await texting("Send later moved hvac", "hvac");
+  await scheduleDue(clientId, contactId, number, "Your invoice for $89.00 is due, {{contact.first_name}}.");
+  ok(await admin.from("contacts").update({ phone: "+12125550199" }).eq("id", contactId).select("id"), "change the contact's phone");
+  expect(await drain()).toBe(1);
+  expect(account.messages.map((m) => [m.to, m.body.includes("Your invoice for $89.00 is due, Ana.")])).toEqual([["+12125550199", true]]);
+});
+
+// F2-N fix round 1 (Ruling EN968; Renan: "Yes i should be able to text call anyone i want"): a person's own text on a funding account goes
+// through its Twilio, now and by Send later, to anyone who agreed to texts (Ana has no deal); one that reads as an offer is refused in words
+// and nothing goes; to a contact with no text consent the refusal says so (consent: the composer's "They agreed to texts"), and once the
+// consent is recorded through the existing path it goes
+test("a funding account's own texts go through Twilio, now and later; an offer is refused; a missing consent is recorded, then it goes", async () => {
+  const { clientId, contactId, account, number } = await texting("Funding typed", "funding");
+  const text = (contact: number, body: string) => sendContactMessage({ contact_id: contact, channel: "sms", subject: "", body, from: number, request_id: randomUUID() });
+  session.client = owner.client;
+  expect(await text(contactId, "Got your statements, thanks")).toMatchObject({ ok: true });
+  expect(account.messages.map((m) => m.body)).toEqual([expect.stringContaining("Got your statements, thanks")]);
+  // fix round 2 (re-review M3): the refusal names what tripped it, the first match in the text
+  expect(await text(contactId, "Your offer: $50,000 at a 1.35 factor")).toEqual({ ok: false, error: 'Send offers and amounts by email, not text. (It mentions "offer".)' });
+  expect(account.messages).toHaveLength(1);
+  // fix round 2 (re-review M6): Send later refuses an offer text when it is scheduled, in the same words, so it never fails later
+  const { timezone } = ok(await admin.from("clients").select("timezone").eq("id", clientId).single(), "read the zone");
+  const at = isoToWallClock(new Date(Date.now() + 120_000).toISOString(), timezone);
+  expect(await scheduleMessage({ contact_id: contactId, channel: "sms", subject: "", body: "You qualify for 50 thousand", from: number, at })).toEqual({
+    ok: false,
+    error: expect.any(String),
+    fieldErrors: { body: 'Send offers and amounts by email, not text. (It mentions "qualify".)' },
+  });
+  expect(ok(await admin.from("scheduled_messages").select("id").eq("client_id", clientId), "the scheduled rows")).toEqual([]);
+  const later = await scheduleDue(clientId, contactId, number, "Can you send the June statement?");
+  await drain();
+  expect(ok(await admin.from("scheduled_messages").select("status").eq("id", later).single(), "read the row").status).toBe("sent");
+  expect(account.messages).toHaveLength(2);
+
+  const bea = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Bea", phone: "+12125550189", timezone: openZone() }).select("id").single(), "add Bea").id;
+  session.client = owner.client;
+  expect(await text(bea, "Thanks!")).toEqual({ ok: false, error: "This contact has not agreed to texts.", consent: true });
+  expect(await recordConsent(bea, "sms", "transactional", "granted", "staff")).toMatchObject({ ok: true });
+  expect(await text(bea, "Thanks!")).toMatchObject({ ok: true });
+  expect(account.messages).toHaveLength(3);
 });
 
 test("a text the provider refuses records the provider's code, on the row and on its message", async () => {

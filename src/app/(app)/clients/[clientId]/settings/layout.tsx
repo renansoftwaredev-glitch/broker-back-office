@@ -1,5 +1,6 @@
 import { SettingsNav, StaffSettingsNote } from "@/components/client-sections";
 import { PageHeader } from "@/components/page-header";
+import { getOwnAgencyClient } from "@/lib/clients/own-agency";
 import { canManageBilling, getClient, getMemberRoles, getOwnAccount, parseId } from "@/lib/data/load";
 import { settingsFor } from "@/lib/nav";
 
@@ -11,13 +12,14 @@ export default async function SettingsLayout({ children, params }: LayoutProps<"
   const [roles, client] = await Promise.all([getMemberRoles(), getClient(clientId)]);
   const admin = canManageBilling(roles, client.agency_id);
   const own = await getOwnAccount(clientId, client.pack_key); // Task R6c-2: Trifecta's own account's pages (Sending)
+  const ownAgency = client.pack_key === "funding" && (await getOwnAgencyClient(clientId)); // Ruling EN970: the AI pages on our funding client
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title="Settings" intro="How this business is set up: details, connections, team and plan." />
       {/* Sync stays usable by staff (spec §8.1). */}
       {!admin && <StaffSettingsNote />}
       <div className="flex min-w-0 flex-col gap-6 lg:flex-row lg:gap-10">
-        <SettingsNav clientId={clientId} groups={settingsFor({ admin, packKey: client.pack_key, own })} />
+        <SettingsNav clientId={clientId} groups={settingsFor({ admin, packKey: client.pack_key, own, ownAgency })} />
         <div className="flex min-w-0 flex-1 flex-col gap-6">{children}</div>
       </div>
     </div>

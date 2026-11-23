@@ -18,6 +18,7 @@ import {
   timeoutUsage,
 } from "@/lib/ai/statement";
 import { AiError } from "@/lib/ai/step";
+import { TEST_RUN } from "./run-fixture";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -61,7 +62,7 @@ function fake(reply: Reply | { fail: unknown }) {
   return { client: { beta: { messages: { stream } } } as unknown as Anthropic, stream };
 }
 const PDF = new TextEncoder().encode("%PDF-1.7 a statement");
-const read = (client: Anthropic, pageCount = 3, model?: "claude-sonnet-5-5" | "claude-haiku-5-5", timeoutMs?: number) => readStatement({ pdf: PDF, pageCount, client, model, timeoutMs });
+const read = (client: Anthropic, pageCount = 3, model?: "claude-sonnet-5-5" | "claude-haiku-5-5", timeoutMs?: number) => readStatement({ run: TEST_RUN, pdf: PDF, pageCount, client, model, timeoutMs });
 const failure = async (work: Promise<unknown>) => work.then(() => null, (error: unknown) => error as AiError);
 const SONNET_COST = aiCostMicrocents("claude-sonnet-5-5", { input: 20_000, output: 3_000 });
 
@@ -288,7 +289,7 @@ describe("readStatement: the call (§16.3)", () => {
 
   it("with no key and no client, nothing is called", async () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "");
-    expect((await failure(readStatement({ pdf: PDF, pageCount: 1 })))!.code).toBe("AI_NOT_CONFIGURED");
+    expect((await failure(readStatement({ run: TEST_RUN, pdf: PDF, pageCount: 1 })))!.code).toBe("AI_NOT_CONFIGURED");
   });
 });
 

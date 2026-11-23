@@ -14,6 +14,7 @@ const results = (over: Partial<MonthResults> = {}): MonthResults => ({
   installments: { cents: 50_000, payments: 2 },
   done: { messages: 214, messages_one_to_one: 150, texts: 120, text_back: 6, review_replies: 9, review_replies_auto: 4, approvals: 3, appointments: 7 },
   funding: null,
+  calls: { intents: {}, urgent: 0 }, // AIO-1 B11
   ...over,
 });
 
@@ -112,6 +113,21 @@ describe("resultsEmail", () => {
     expect(body).toContain("Fees collected: $7,500.00 ($7,500.00)");
     expect(body).not.toMatch(/sources|Revenue|recovered|installments/i);
     expect(body).not.toMatch(/\bAI\b|artificial|lender/i);
+  });
+
+  // Task F2-P (Ruling EN970): our own agency's funding client gets the money lines too (results_month gives them; only owners, who hold the
+  // money power, are sent it); another agency's funding client and credit repair, ours too, do not
+  it("for our own funding client: the revenue, recovered and installment lines too", () => {
+    const ours = results({ funding: { applications: 9, funded: 3, fees_cents: 750_000 } });
+    const { body } = resultsEmail({ ...base, clientName: "Trifecta Funding", packKey: "funding", own: true, results: ours, previous: ours });
+    expect(body).toContain("Fees collected: $7,500.00 ($7,500.00)");
+    expect(body).toContain("Revenue from paid invoices: $18,430.00 ($18,430.00)");
+    expect(body).toContain("Money recovered after a reminder: $1,850.00 ($1,850.00)");
+    expect(body).toContain("Deposits and installments collected: $500.00 ($500.00)");
+    expect(body).not.toMatch(/sources/i); // a lead tool's free text stays out
+    for (const [packKey, own] of [["funding", false], ["credit-repair", true]] as const) {
+      expect(resultsEmail({ ...base, packKey, own, results: ours, previous: ours }).body).not.toMatch(/Revenue|recovered|installments/i);
+    }
   });
 
   it("leaves out a money line the reader may not see", () => {

@@ -7,6 +7,7 @@ import { Outcome, STATUS_ONLY_HINT, useOneOff } from "@/components/request-payme
 import { FormError, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { stopEnterSubmit } from "@/components/use-submit";
+import { DEMO_WORDS } from "@/lib/demo/words";
 import { checkCoupon, type CouponFacts, type EditorOptions, invoiceEditorOptions, type RepeatPlanRow, saveInvoiceDraft, sendEstimate, sendInvoice, type SplitPlanRow } from "@/lib/actions/payments";
 import { dollarsText, formatMoney, toCents } from "@/lib/money";
 import { couponDiscount, type Discount, invoiceTotals, lateFeeWords, type Line, percentWords, rateWords } from "@/lib/payments/invoice-math";
@@ -59,6 +60,7 @@ type Props = {
   statusOnly: boolean;
   invoice?: EditorInvoice; // Change; none for a new invoice
   startAs?: "invoice" | "estimate"; // Task 36: what a new draft starts as ("New estimate")
+  demo?: boolean; // DS-10 (C549): a typed demo client's draft (opened with Change): Save draft only, and the reason in place of the send
   onClose: (words?: string) => void;
 };
 
@@ -73,7 +75,7 @@ const row = (line?: Partial<Line> & { description?: string }): Row => ({
 const cents = (typed: string) => toCents(typed.trim().replace(/^\$/, "").replaceAll(",", "")) ?? 0;
 const whole = (typed: string) => (/^\d{1,4}$/.test(typed.trim()) ? Number(typed) : 0);
 
-export function InvoiceEditor({ clientId, contactId, contactName, opportunityId, hasPhone, statusOnly, invoice, startAs = "invoice", onClose }: Props) {
+export function InvoiceEditor({ clientId, contactId, contactName, opportunityId, hasPhone, statusOnly, invoice, startAs = "invoice", demo = false, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const first = useRef<HTMLInputElement>(null);
   const { formRef, busy, error, fieldErrors, offer, notice, status, send, submit } = useOneOff();
@@ -593,7 +595,9 @@ export function InvoiceEditor({ clientId, contactId, contactName, opportunityId,
                 {summary}
               </p>
             )}
-            {hasPhone && !emailOnly ? (
+            {demo ? (
+              <p className="meta">{DEMO_WORDS.noLive}</p>
+            ) : hasPhone && !emailOnly ? (
               <fieldset className="flex flex-col gap-1">
                 <legend className="mb-1 text-sm font-medium">Send by</legend>
                 {(["email", "sms"] as const).map((value) => (
@@ -606,16 +610,20 @@ export function InvoiceEditor({ clientId, contactId, contactName, opportunityId,
             ) : (
               <p className="text-sm">{emailOnly && hasPhone ? (estimate ? "Sent by email: an estimate of this client goes by email." : "Sent by email: a payment plan of this client goes by email.") : "Sent by email: this contact has no phone number."}</p>
             )}
-            {statusOnly && hasPhone && <p className="meta">{STATUS_ONLY_HINT}</p>}
-            <p className="meta">
-              {estimate
-                ? "The customer gets a link where they accept or decline it. Accepting makes the invoice, and its payments, at once."
-                : "The customer gets the invoice's link, with a Pay button when your payment provider takes cards."}
-            </p>
-            <Button type="submit" disabled={busy || !options}>
-              <Send aria-hidden="true" />
-              {estimate ? "Send as estimate" : "Save and send"}
-            </Button>
+            {!demo && statusOnly && hasPhone && <p className="meta">{STATUS_ONLY_HINT}</p>}
+            {!demo && (
+              <p className="meta">
+                {estimate
+                  ? "The customer gets a link where they accept or decline it. Accepting makes the invoice, and its payments, at once."
+                  : "The customer gets the invoice's link, with a Pay button when your payment provider takes cards."}
+              </p>
+            )}
+            {!demo && (
+              <Button type="submit" disabled={busy || !options}>
+                <Send aria-hidden="true" />
+                {estimate ? "Send as estimate" : "Save and send"}
+              </Button>
+            )}
             <Button type="button" variant="outline" disabled={busy || !options} onClick={() => void save(false)}>
               Save draft
             </Button>

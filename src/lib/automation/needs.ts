@@ -26,9 +26,15 @@ export type NeedsStatus = {
   calendar: boolean;
   connected: Set<string>;
   gaps: string[];
-  // a funding or credit-repair client (isStatusOnly): texts through GoHighLevel only, and only status, document, stip and appointment texts
-  // (gate 2a); every other text goes by email
+  // a funding or credit-repair client (isStatusOnly): only status, document, stip and appointment texts (gate 2a); every other text goes by
+  // email. ghlOnly: texts through GoHighLevel only (credit repair, twilioOff; Ruling EN962: funding may text through Twilio too)
   statusOnly?: boolean;
+  ghlOnly?: boolean;
+  // F2-N fix round 1 (review I3): a funding client, whose workflow texts never go (only queued status updates and reminders text, F1-1)
+  funding?: boolean;
+  // Ruling EN970 (F2-P): a funding client of Trifecta's own agency, whose workflow texts go under the status-only rule (`funding` is false
+  // for it), to contacts with a deal who agreed to texts and through the offer check (gate 2a)
+  ownFunding?: boolean;
 };
 
 const actions = (def: Def) => walkNodes(def).flatMap(({ node }) => (node.type === "action" ? [node] : []));
@@ -125,20 +131,22 @@ export function workflowNeeds(def: Def, status: NeedsStatus): string[] {
   if (needs.has("sms_provider")) {
     const all = actions(def).filter((node) => node.kind === "send_sms");
     // a status-only client's texts that gate 2a always refuses (Task 30 fix round 1, M1): they never go as texts, whatever is connected
-    const refused = status.statusOnly ? all.filter((node) => node.purpose !== "transactional" || !node.content_class) : [];
+    const refused = status.statusOnly ? all.filter((node) => status.funding || node.purpose !== "transactional" || !node.content_class) : [];
     const texts = all.filter((node) => !refused.includes(node));
     // every text goes by email (Task 30): until A2P is approved the gate refuses them (gate 5) and the email goes instead; after it, a
     // text with no connection fails at the sender, so no email is promised (M2)
     const byEmail = emailedTexts(def);
     const emailed = texts.length > 0 && texts.every((node) => byEmail.has(node)) && status.a2p !== "approved";
     if (texts.length) {
-      // GoHighLevel texting is a switch on the client's GHL connection (Task 70), not a connection of its own; a status-only client texts
-      // through it only. Task 92-10b (C103): the texting provider and A2P are not named (the owner's words: "texting", "texting registration")
-      const connect = status.statusOnly || status.sending?.sms_provider === "ghl" ? "Turn on GoHighLevel texting" : "Set up texting for this client";
+      // GoHighLevel texting is a switch on the client's GHL connection (Task 70), not a connection of its own; a credit-repair client texts
+      // through it only (ghlOnly, Ruling EN962). Task 92-10b (C103): the texting provider and A2P are not named (the owner's words: "texting",
+      // "texting registration")
+      const connect = status.ghlOnly || status.sending?.sms_provider === "ghl" ? "Turn on GoHighLevel texting" : "Set up texting for this client";
       if (!status.sms) out.push(emailed ? `${connect} (email goes until then)` : connect);
       if (status.a2p !== "approved") out.push(emailed ? "Texts go by email until the texting registration is approved" : "Texts wait until the texting registration is approved");
     }
     if (refused.length && refused.every((node) => byEmail.has(node))) out.push(refused.length === 1 ? "This text goes by email" : "These texts go by email");
+    else if (refused.length && status.funding) out.push("Workflow texts never go to funding customers. Give each text an email.");
     else if (refused.length) out.push("Only status, document, stip and appointment texts go to this client's customers");
   }
   if (needs.has("payment_provider") && !status.payments && !(status.paymentManual && !paymentSteps(def))) out.push("Connect a payment provider");
@@ -151,12 +159,15 @@ export function workflowNeeds(def: Def, status: NeedsStatus): string[] {
 // A step that makes or refunds a payment (payment.create_link, payment.refund): Manual cannot do it, whatever a text says.
 const paymentSteps = (def: Def) => actions(def).some((node) => actionSpec(node.kind)?.needs === "payment_provider");
 
-/** What the list says under Ready that does not stop a workflow (Task 26 review M8): under Manual a text's payment link sentence is left out. */
+/** What the list says under Ready that does not stop a workflow (Task 26 review M8): under Manual a text's payment link sentence is left out.
+ *  Ruling EN970 (F2-P): our own funding client's texts, who gets them and what they never say. */
 export function workflowHints(def: Def, status: NeedsStatus): string[] {
-  return status.paymentManual && !paymentSteps(def) && neededConnectors(def).includes("payment_provider")
-    ? ["Manual makes no payment links, so texts leave out the payment link sentence"]
-    : [];
+  return [
+    ...(status.paymentManual && !paymentSteps(def) && neededConnectors(def).includes("payment_provider") ? ["Manual makes no payment links, so texts leave out the payment link sentence"] : []),
+    ...(status.ownFunding && actions(def).some((node) => node.kind === "send_sms") ? [OWN_FUNDING_TEXTS] : []),
+  ];
 }
+export const OWN_FUNDING_TEXTS = "Funding texts go only to contacts with a deal who agreed to texts, and never with offers or amounts.";
 
 export const PROVIDER_WORDS: Record<string, string> = { google: "Google", microsoft: "Microsoft", resend: "Resend", twilio: "Twilio", telnyx: "Telnyx", ghl: "GoHighLevel" };
 

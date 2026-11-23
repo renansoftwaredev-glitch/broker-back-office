@@ -34,12 +34,14 @@ type Props = {
   tagOptions: string[];
   /** Set to edit this contact instead of creating one. */
   edit?: { contactId: number; values: ContactValues; onSaved: () => void };
+  /** Task SEC-1: a funding or credit-repair client's contact keeps its date of birth in the vault (the database refuses it here, FN013). */
+  dobInVault?: boolean;
 };
 
 // Creates a contact, or edits one. An edit sends every field: a blank clears it, and custom values merge over the
 // stored ones (a blank removes that key), so other stored keys are untouched. Task QF-2 (QA-1 C2): Add contact first checks the client's
 // contacts for the same email or phone and, when one has it, says whose it is with "Open their page" and "Add anyway" (which saves as typed).
-export function ContactForm({ clientId, fields, tagOptions, edit }: Props) {
+export function ContactForm({ clientId, fields, tagOptions, edit, dobInVault = false }: Props) {
   const router = useRouter();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [duplicate, setDuplicate] = useState<number | null>(null);
@@ -72,7 +74,7 @@ export function ContactForm({ clientId, fields, tagOptions, edit }: Props) {
         address_city: text("address_city"),
         address_state: text("address_state"),
         address_zip: text("address_zip"),
-        date_of_birth: text("date_of_birth"),
+        ...(!dobInVault && { date_of_birth: text("date_of_birth") }), // left out, an edit never clears a date saved before
         website: text("website"),
         tags: form.getAll("tags").map((tag) => String(tag).trim()).filter(Boolean),
         custom,
@@ -107,7 +109,11 @@ export function ContactForm({ clientId, fields, tagOptions, edit }: Props) {
         <TextField label="State" id="address_state" autoComplete="off" maxLength={50} defaultValue={start?.address_state} error={fieldErrors.address_state} />
         <TextField label="ZIP code" id="address_zip" autoComplete="off" maxLength={20} defaultValue={start?.address_zip} error={fieldErrors.address_zip} />
       </fieldset>
-      <TextField label="Date of birth" id="date_of_birth" type="date" defaultValue={start?.date_of_birth} error={fieldErrors.date_of_birth} />
+      {dobInVault ? (
+        <p className="text-sm text-muted-foreground">Date of birth is kept in the vault: save it under Numbers on the contact&apos;s page.</p>
+      ) : (
+        <TextField label="Date of birth" id="date_of_birth" type="date" defaultValue={start?.date_of_birth} error={fieldErrors.date_of_birth} />
+      )}
       <TextField label="Website" id="website" autoComplete="off" inputMode="url" maxLength={2048} defaultValue={start?.website} error={fieldErrors.website} />
       <TagPicker id="tags" label="Tags" options={tagOptions} defaultValue={start?.tags} error={fieldErrors.tags ?? Object.entries(fieldErrors).find(([key]) => key.startsWith("tags."))?.[1]} />
       {fields.length > 0 && (

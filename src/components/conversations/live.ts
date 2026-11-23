@@ -17,8 +17,17 @@ import { loadBrowserSupabase } from "@/lib/supabase/lazy-browser";
 // - Unsubscribed when the inbox unmounts or the client changes. `live` says whether changes are being heard (data-live="on" on the list).
 const WAIT_MS = 500;
 
-/** The columns of a changed conversation the list compares with what it shows. */
-export type LiveRow = { id: number; unread: number; last_at: string; inbound_seq: number; preview: string; archived_at: string | null };
+/** The columns of a changed conversation the list compares with what it shows. C600: Realtime sends only the columns a member may read,
+ *  never the preview (its words come through conversation_previews), so a change is known by updated_at. */
+export type LiveRow = { id: number; unread: number; last_at: string; inbound_seq: number; updated_at: string; archived_at: string | null };
+
+/** Whether the list already shows this changed row (a person's own action, which refreshed the page): the same unread count, time, inbound
+ *  count and updated_at, so a change only the preview shows (a call's line once it ends) still reads the page again (C600 fix round 1, M4).
+ *  A row that belongs out of this view (archived or not) counts as shown when the list does not hold it. */
+export function liveRowShown(row: { unread: number; lastAt: string; inboundSeq: number; updatedAt: string } | undefined, r: LiveRow, archivedTab: boolean): boolean {
+  if ((r.archived_at !== null) !== archivedTab) return !row; // it belongs out of this view
+  return !!row && row.unread === r.unread && Date.parse(row.lastAt) === Date.parse(r.last_at) && row.inboundSeq === r.inbound_seq && Date.parse(row.updatedAt) === Date.parse(r.updated_at);
+}
 /** Rows that changed, or "all": the subscription (re)started and anything may have changed meanwhile. */
 export type LiveChange = LiveRow[] | "all";
 type Listener = { changed: (change: LiveChange) => void; live: (on: boolean) => void };

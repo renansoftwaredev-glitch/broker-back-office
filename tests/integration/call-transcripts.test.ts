@@ -16,7 +16,7 @@ import { attachTwilioNumbers, connectTwilio, saveNumberCalls } from "@/lib/actio
 import { SERVICE_NAME, summarizeCall, sweepTranscripts } from "@/lib/calls/transcripts";
 import { twilioSignature } from "@/lib/connectors/twilio/signature";
 import { scopedDb } from "@/lib/sync/scoped-db";
-import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
+import { asOwnAgency, Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
 import { type MockAccount, type MockNumber, type MockSentence, startTwilioMock, type TwilioMock } from "./mocks/twilio";
 
 const admin = localAdmin();
@@ -90,7 +90,7 @@ const sentences = (): MockSentence[] => [
   { sentence_index: 1, media_channel: 2, transcript: "We can come Thursday morning." },
   { sentence_index: 2, media_channel: 1, transcript: `Great. My card is ${CARD}.` },
 ];
-function fakeAi(answer: Record<string, string> = SUMMARY) {
+function fakeAi(answer: Record<string, unknown> = SUMMARY) {
   const create = vi.fn(async (params: { model: string }) => ({ model: params.model, stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(answer) }], usage: { input_tokens: 900, output_tokens: 60, iterations: null } }));
   return { client: { beta: { messages: { create } } } as unknown as Anthropic, create };
 }
@@ -158,15 +158,27 @@ test("a recorded call is written out once by the client's own Twilio, read on it
   await admin.from("call_transcripts").update({ summary_skip: null }).eq("call_id", call.callId);
   await withAddon(c.clientId);
   const ai = fakeAi();
-  await summarizeCall(scopedDb(admin, c.clientId), call.callId, { statusOnly: false, ai: ai.client });
+  // AIO-1 B3: with AI turned off for the client nothing is called or written to the ledger, and the summary says why
+  superuserExec(`insert into public.client_ai_off (client_id) values (${c.clientId})`);
+  await summarizeCall(scopedDb(admin, c.clientId), call.callId, { statusOnly: false, funding: false, ai: ai.client });
+  expect(ai.create).not.toHaveBeenCalled();
+  expect(await rowOf(call.callId)).toMatchObject({ summary: null, summary_skip: "AI_OFF" });
+  expect(ok(await admin.from("ai_runs").select("id").eq("client_id", c.clientId), "read the AI runs")).toEqual([]);
+  superuserExec(`delete from public.client_ai_off where client_id = ${c.clientId}`);
+  await admin.from("call_transcripts").update({ summary_skip: null }).eq("call_id", call.callId);
+  await summarizeCall(scopedDb(admin, c.clientId), call.callId, { statusOnly: false, funding: false, ai: ai.client });
   expect(ai.create).toHaveBeenCalledTimes(1);
+  // AIO-1 B4: one ledger row with its result, and the month's ai_usage agrees with the ledger's sum
+  const runs = ok(await admin.from("ai_runs").select("door, model, status, input_tokens, output_tokens, cost_microcents, error_code, finished_at").eq("client_id", c.clientId), "read the AI runs");
+  expect(runs).toEqual([{ door: "call_summary", model: "claude-haiku-5-5", status: "ok", input_tokens: 900, output_tokens: 60, cost_microcents: expect.any(Number), error_code: null, finished_at: expect.any(String) }]);
+  expect(Number(ok(await admin.from("ai_usage").select("cost_microcents").eq("client_id", c.clientId).single(), "read the AI use").cost_microcents)).toBe(Number(runs[0]!.cost_microcents));
   const sent = ai.create.mock.calls[0]![0] as unknown as { model: string; messages: { content: string }[] };
   expect(sent.model).toBe("claude-haiku-5-5");
   expect(sent.messages[0]!.content).toContain(SECRET_WORDS);
   expect(sent.messages[0]!.content).not.toContain("4111");
   expect(await rowOf(call.callId)).toMatchObject({ summary: `${SUMMARY.wanted}\n${SUMMARY.agreed}\n${SUMMARY.next_step}`, summary_skip: null });
   expect(ok(await admin.from("ai_usage").select("calls").eq("client_id", c.clientId), "read the AI use")[0]?.calls).toBe(1);
-  await summarizeCall(scopedDb(admin, c.clientId), call.callId, { statusOnly: false, ai: ai.client });
+  await summarizeCall(scopedDb(admin, c.clientId), call.callId, { statusOnly: false, funding: false, ai: ai.client });
   expect(ai.create).toHaveBeenCalledTimes(1);
 });
 
@@ -221,6 +233,29 @@ test("a voicemail under two seconds is not sent to Twilio; Twilio refusing the r
   expect((await rowOf(again.callId))?.status).toBe("requested");
 });
 
+// Task F2-P (Ruling EN970): our own agency's funding client gets the call summary, with no add-on, from a transcript with the birth date
+// and the account number taken out
+test("our own funding client's call is summarized from the transcript with what funding never sends to the model taken out", async () => {
+  const restore = asOwnAgency(fx.agencyId);
+  try {
+    const c = await recordingClient("Transcripts ours");
+    const call = await recorded(c, "RecordVerb", "30");
+    const t = c.account.transcripts.find((x) => x.source_sid === call.recording)!;
+    t.status = "completed";
+    t.sentences = [{ sentence_index: 0, media_channel: 1, transcript: "My date of birth is March 3, 1975 and the account number 4421 is the business one." }];
+    expect(await hook(ready(c.account, t.sid), c.account.token)).toBe(200);
+    await admin.from("call_transcripts").update({ summary_skip: null }).eq("call_id", call.callId);
+    const ai = fakeAi();
+    await summarizeCall(scopedDb(admin, c.clientId), call.callId, { statusOnly: true, funding: true, ai: ai.client });
+    expect((await rowOf(call.callId))?.summary).not.toBeNull();
+    const sent = JSON.stringify(ai.create.mock.calls[0]![0]);
+    expect(sent).not.toMatch(/1975|4421/);
+    expect(sent).toContain("My date of birth is [removed] and the account number [removed] is the business one.");
+  } finally {
+    restore();
+  }
+});
+
 test("no summary for a funding client (nothing read, nothing called), at the plan's limit, at the dollar cap; a refused answer is counted and says why", async () => {
   const c = await recordingClient("Transcripts guards");
   await withAddon(c.clientId);
@@ -236,20 +271,25 @@ test("no summary for a funding client (nothing read, nothing called), at the pla
   const db = scopedDb(admin, c.clientId);
   const ai = fakeAi();
   const funding = await done();
-  await summarizeCall(db, funding, { statusOnly: true, ai: ai.client });
+  await summarizeCall(db, funding, { statusOnly: true, funding: true, ai: ai.client });
   expect(await rowOf(funding)).toMatchObject({ body: expect.stringContaining("Contact:"), summary: null, summary_skip: "AI_PACK_EXCLUDED" });
+  expect(ai.create).not.toHaveBeenCalled();
+  // Task F2-P (Ruling EN970): a funding client of another agency (this one is not ours here) is still refused, said to be on funding
+  const other = await done();
+  await summarizeCall(db, other, { statusOnly: true, funding: true, ai: ai.client });
+  expect((await rowOf(other))?.summary_skip).toBe("AI_PACK_EXCLUDED");
   expect(ai.create).not.toHaveBeenCalled();
 
   ok(await admin.from("messaging_settings").update({ ai_monthly_cap_cents: 0 }).eq("client_id", c.clientId).select("client_id"), "set the cap to nothing");
   const capped = await done();
-  await summarizeCall(db, capped, { statusOnly: false, ai: ai.client });
+  await summarizeCall(db, capped, { statusOnly: false, funding: false, ai: ai.client });
   expect((await rowOf(capped))?.summary_skip).toBe("AI_CAP_REACHED");
   expect(ai.create).not.toHaveBeenCalled();
   ok(await admin.from("messaging_settings").update({ ai_monthly_cap_cents: 2000 }).eq("client_id", c.clientId).select("client_id"), "put the cap back");
 
   const amount = fakeAi({ ...SUMMARY, agreed: "A visit for $89." });
   const priced = await done();
-  await summarizeCall(db, priced, { statusOnly: false, ai: amount.client });
+  await summarizeCall(db, priced, { statusOnly: false, funding: false, ai: amount.client });
   expect((await rowOf(priced))?.summary_skip).toBe("AI_AMOUNT");
   expect(ok(await admin.from("ai_usage").select("calls").eq("client_id", c.clientId), "read the AI use")[0]?.calls).toBe(1);
 
@@ -258,7 +298,7 @@ test("no summary for a funding client (nothing read, nothing called), at the pla
   const month = `${new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago", year: "numeric", month: "2-digit" }).format(new Date())}-01`;
   ok(await admin.from("usage_counters").upsert({ client_id: c.clientId, metric: "ai_messages", month, used: 1_500 }, { onConflict: "client_id,metric,month" }).select("client_id"), "use up the written replies");
   const limited = await done();
-  await summarizeCall(db, limited, { statusOnly: false, ai: ai.client });
+  await summarizeCall(db, limited, { statusOnly: false, funding: false, ai: ai.client });
   expect((await rowOf(limited))?.summary_skip).toBe("AI_REPLIES_USED_UP");
   expect(ai.create).not.toHaveBeenCalled();
 });
@@ -400,4 +440,33 @@ test("R-3: two sweeps at once on a lost summary make one AI call; a summary row 
   );
   await sweepTranscripts({ admin, ai, deadline: Date.now() + 50_000 });
   expect(create).toHaveBeenCalledTimes(1);
+});
+
+// AIO-1 Part B: B11 each summary also gives why they called, how urgent and whether to get back to them, each checked against its list (a
+// value off its list is kept as none, the summary still written); B16 a quote the transcript does not hold word for word is dropped
+test("the after-call fields are stored beside the summary, checked against their lists; a quote the transcript lacks is dropped", async () => {
+  const c = await recordingClient("Transcripts fields");
+  await withAddon(c.clientId);
+  const write = async (answer: Record<string, unknown>) => {
+    const call = await recorded(c, "RecordVerb", "30");
+    const t = c.account.transcripts.find((x) => x.source_sid === call.recording)!;
+    t.status = "completed";
+    t.sentences = [{ sentence_index: 0, media_channel: 1, transcript: "Hi, my heater stopped and the house is freezing." }];
+    expect(await hook(ready(c.account, t.sid), c.account.token)).toBe(200);
+    await admin.from("call_transcripts").update({ summary_skip: null, summary: null }).eq("call_id", call.callId);
+    await summarizeCall(scopedDb(admin, c.clientId), call.callId, { statusOnly: false, funding: false, ai: fakeAi(answer).client });
+    return ok(await admin.from("call_transcripts").select("summary, intent, urgency, follow_up").eq("call_id", call.callId).single(), "read the summary");
+  };
+  expect(await write({ wanted: 'Said "my heater stopped".', agreed: 'They said "we come in an hour".', next_step: "Book a visit today.", intent: "book", urgency: "urgent", follow_up: true })).toEqual({
+    summary: 'Said "my heater stopped".\nThey said.\nBook a visit today.',
+    intent: "book",
+    urgency: "urgent",
+    follow_up: true,
+  });
+  expect(await write({ ...SUMMARY, intent: "emergency", urgency: "high", follow_up: "yes" })).toEqual({
+    summary: `${SUMMARY.wanted}\n${SUMMARY.agreed}\n${SUMMARY.next_step}`,
+    intent: null,
+    urgency: null,
+    follow_up: null,
+  });
 });

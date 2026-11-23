@@ -10,7 +10,7 @@ import { personFailed } from "@/lib/connectors/google/person";
 import { SCOPE_FAILURES } from "@/lib/connectors/google/spec";
 import type { Database } from "@/lib/database.types";
 import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
-import { classify, ProviderError, retryDelayMs } from "./errors";
+import { classify, logCode, ProviderError, retryDelayMs } from "./errors";
 import { connectionFailed, failureCode } from "./step";
 
 /** google_events_claim's row. */
@@ -74,7 +74,7 @@ export async function writeNow(admin: SupabaseClient<Database>, clientId: number
     if (!job || job.client_id !== clientId) return null;
     return runWriteJob(scopedDb(admin, clientId), job, { now: Date.now, random: Math.random, log: console });
   })().catch((error: unknown) => {
-    console.error("booking page: not written to Google at once", { code: error instanceof Error ? error.message : "UNEXPECTED", clientId });
+    console.error("booking page: not written to Google at once", { code: logCode(error), clientId });
     return null;
   });
   let timer: ReturnType<typeof setTimeout> | undefined;

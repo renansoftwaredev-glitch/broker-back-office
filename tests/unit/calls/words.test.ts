@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { askWords, CALL_MODES, callRefusal, callStateWords, cellE164, MY_CALLS_WORDS, OUTCOMES, outcomeLocked, outcomeOffered, placedWords, takesBrowserCalls, typedDemo } from "@/lib/calls/words";
 import { maskPhone } from "@/lib/contacts/phone";
+import { DEMO_WORDS } from "@/lib/demo/words";
 import { claimProblems } from "@/lib/funding/claims";
 
 // Task R4b-1: the rules and words of calls out (ring-my-phone), their outcomes and each person's My calls settings. The outcome rules are
@@ -107,6 +108,8 @@ test("a call the voice gate does not let go says why, in words", () => {
   expect(callRefusal("COUNSEL_HOLD", undefined, "America/Chicago")).toBe("Messages and calls for this business are paused by the owner.");
   expect(callRefusal("CLOSED_DAY", "2026-10-19 05:00:00+00", "America/Chicago")).toBe("Today is a closed day for this business. Calls can start again Mon, Oct 19, 12:00 AM.");
   expect(callRefusal("GATE_ERROR", undefined, "America/Chicago")).toBe("This call cannot start right now. Try again in a few minutes.");
+  // DS-9 (C541): a demo client's call, refused by the gate, says why in the typed demo's words
+  expect(callRefusal("DEMO_CLIENT", undefined, "America/Chicago")).toBe(DEMO_WORDS.refused);
 });
 
 test("the words name no provider, promise nothing and pass the claims check", () => {

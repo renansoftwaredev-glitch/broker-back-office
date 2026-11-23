@@ -6,17 +6,14 @@ type RailStage = { id: number; name: string; kind: string };
 // own in brass, and a sentence that says it in words ("Now: New Lead. Stage 1 of 6. Next: Dispatched"). The won and lost stages come last
 // with their icon. Under 768 px the stage names under the segments go; the sentence carries them. An ordered list, the deal's stage marked
 // with aria-current="step", so a screen reader hears the same order. (The board's old summary strip of this name is gone: Task 98-2d.)
-// `slim` (the funding deal page, F1-6a fix round 1, EN654 (g)): the bar alone under the header, no card; its sentence and the stage names
-// for screen readers only (the header's line already says "Stage: Decisions In, day 2").
 // Task QF-2 (QA-1 F3): a won deal fills the open stages up to and through the one it left from (`leftFrom`, stageLeftFrom), a lost deal only
 // those before it, and none when that is not known: never every open stage, so a file closed at New Application never reads as one that
 // reached Closing.
-export function StageRail({ stages, current, next, leftFrom = null, slim = false }: {
+export function StageRail({ stages, current, next, leftFrom = null }: {
   stages: RailStage[];
   current: number;
   next: RailStage | null;
   leftFrom?: number | null;
-  slim?: boolean;
 }) {
   const open = stages.filter((s) => s.kind === "open");
   const here = stages.find((s) => s.id === current);
@@ -24,8 +21,8 @@ export function StageRail({ stages, current, next, leftFrom = null, slim = false
   const step = open.findIndex((s) => s.id === current);
   const left = stages.findIndex((s) => s.id === leftFrom && s.kind === "open");
   return (
-    <section aria-label="Where this deal is" className={slim ? "flex flex-col gap-1.5" : "card flex flex-col gap-3 px-5 py-4 max-md:px-4"}>
-      <h2 className={slim ? "sr-only" : "flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm"}>
+    <section aria-label="Where this deal is" className="card flex flex-col gap-3 px-5 py-4 max-md:px-4">
+      <h2 className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm">
         <span className="font-semibold">Now: {here?.name ?? "No stage"}</span>
         <span className="font-normal text-muted-foreground">
           {here?.kind === "won" ? "Won" : here?.kind === "lost" ? "Lost" : step >= 0 ? `Stage ${step + 1} of ${open.length}` : ""}
@@ -46,7 +43,7 @@ export function StageRail({ stages, current, next, leftFrom = null, slim = false
               />
               <span
                 title={stage.name}
-                className={`flex min-w-0 items-start gap-1 text-xs leading-4 max-md:sr-only ${slim ? "sr-only" : ""} ${now ? "font-semibold text-foreground" : "text-muted-foreground"}`}
+                className={`flex min-w-0 items-start gap-1 text-xs leading-4 max-md:sr-only ${now ? "font-semibold text-foreground" : "text-muted-foreground"}`}
               >
                 {Icon && <Icon aria-hidden="true" className={`mt-px size-3 shrink-0 ${stage.kind === "lost" ? "text-destructive" : "text-success"}`} />}
                 <span className="line-clamp-2 [overflow-wrap:anywhere]">{stage.name}</span>

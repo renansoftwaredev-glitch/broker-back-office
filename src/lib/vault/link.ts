@@ -3,9 +3,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import type { Database, Json } from "@/lib/database.types";
 import type { AuthKind } from "@/lib/funding/authorizations";
+import { FEE_AGREEMENT_BODY, isAgreementScope } from "@/lib/funding/fee-agreement";
+import { LINK_COPY } from "@/lib/funding/link-copy";
 import type { HoursRange } from "@/lib/conversations/hours";
 import { loadFundingFooter } from "@/lib/funding/footer";
-import { FUNDING_KINDS, type Step3, step2Schema, step3Schema } from "@/lib/funding/intake";
+import { FUNDING_KINDS, homeSchema, type Step3, step2Schema, step3Schema } from "@/lib/funding/intake";
 import { submissionEnded } from "@/lib/funding/missing";
 import { type NoFeeReason, noFeeReason } from "@/lib/funding/money";
 import { OFF_LINK_STATUSES, type OfferFigures, type OfferView, offerView, STATED_COLUMNS } from "@/lib/funding/offers";
@@ -76,7 +78,8 @@ export async function resolveDocumentLink(admin: SupabaseClient<Database>, token
 export type LinkDocument = { requestId: number; title: string; status: "needed" | "received" | "accepted" | "replace"; reason: string | null; plainText: boolean };
 // `scope` null: the page cannot say every key of it, so the box shows its text and no tick (FR27). The title and body are the published
 // text's (authorization_texts), never the request's.
-export type LinkAuthorization = { requestId: number; kind: AuthKind; title: string; body: string; scope: ScopeView | null; done: boolean };
+// `agreement` (F2-B): the fee agreement, initialled point by point and signed (the sign route), never ticked; its title is the client's
+export type LinkAuthorization = { requestId: number; kind: AuthKind; title: string; body: string; scope: ScopeView | null; done: boolean; agreement?: boolean };
 export type LinkView = { business: string; documents: LinkDocument[]; authorizations: LinkAuthorization[]; offers: OfferView[] };
 
 type RequestRow = {
@@ -134,14 +137,18 @@ export async function linkView(db: ScopedDb, link: Pick<DocumentLink, "linkId" |
       })),
     authorizations: rows
       .filter((r) => r.kind === "authorization" && r.authorization_texts)
-      .map((r) => ({
-        requestId: r.id,
-        kind: r.authorization_kind as AuthKind,
-        title: r.authorization_texts!.title,
-        body: r.authorization_texts!.body,
-        scope: describeScope(r.scope, r.authorization_kind),
-        done: r.status === "done",
-      })),
+      .map((r) => {
+        const agreement = r.authorization_kind === "fee_terms" && isAgreementScope(r.scope) && r.authorization_texts!.body === FEE_AGREEMENT_BODY;
+        return {
+          requestId: r.id,
+          kind: r.authorization_kind as AuthKind,
+          title: agreement ? LINK_COPY.agreementTitle : r.authorization_texts!.title,
+          body: r.authorization_texts!.body,
+          scope: describeScope(r.scope, r.authorization_kind),
+          done: r.status === "done",
+          ...(agreement && { agreement }),
+        };
+      }),
     offers: link.opportunityId === null ? [] : await linkOffers(db, link.linkId, link.opportunityId, link.contactId, link.timeZone),
   };
 }
@@ -237,8 +244,9 @@ type PortalValueKind = (typeof VALUE_KIND_SET)[number];
 /** What the portal's application steps and footer need (lane 2 draws them): never a number, a file or another contact's record. */
 export type PortalView = {
   source: "staff" | "online_application";
-  // the application while it is unfinished: the answers so far, to show again on steps 2 and 3
-  application: { asked: boolean; signed: boolean; answers: Record<string, string | number | null> };
+  // the application while it is unfinished: the answers so far, to show again on steps 2 to 4 (F2-C1: yes or no answers, and the loans or
+  // advances listed, each as step 2 posts it)
+  application: { asked: boolean; signed: boolean; answers: Record<string, string | number | boolean | null | AnswerAdvance[]> };
   // which identity numbers are on file (stored, or waiting for staff's review): the page says "We already have this on file" and never shows them
   details: { asked: boolean; done: boolean; onFile: Record<PortalValueKind, boolean> };
   footer: string | null; // the broker footer line (§9), null without an address
@@ -268,7 +276,18 @@ export type PortalView = {
   // fee line (staff's, the money grant). Fix round 1 (EN761): each with the offer's amount in cents as the lender states it (null when it
   // states none), the base §13.2's "about $1,800 if $60,000 is funded" is worked out on (M6).
   offerFees: OfferFee[];
+  // F2-2a (funding F-2 spec §9.5): for each published offer the page shows (by id), how often it is paid (one of the offer form's four, or
+  // null) and whether staff recorded the client's choice after a call, with when; never who recorded it or what they wrote
+  offerTerms: OfferTerms[];
+  // F2-C2 (funding F-2 spec §6.6): an owner's own link (another contact of the deal's company with 20% or more), with whether the file is
+  // still open; null on any other link. Optional only so a view built before it still types; portalView always sets it.
+  // EN908 (I2, M5): on every link of the deal for another contact than its own: whether they still sign (a 20%+ owner), and who listed
+  // them on which business's application (names only)
+  owner?: PortalOwner | null;
 };
+export type PortalOwner = { open: boolean; signs: boolean; applicant: string | null; business: string | null };
+export type OfferTerms = { offerId: number; every: string | null; chosenOnCall: boolean; chosenAt: string | null };
+export type AnswerAdvance = { lender: string; balance_cents: number; payment_cents: number | null; payment_every: string | null };
 // The agreed fee: an amount in cents (bp and basis null), or a rate in basis points of what basis names (cents null); agreedAt a timestamp
 export type FeeTerms = { cents: number | null; bp: number | null; basis: "funded_amount" | "net_disbursed" | null; agreedAt: string };
 export type OfferFee = { offerId: number; amountCents: number | null } & ({ billed: true; terms: FeeTerms } | { billed: false; reason: NoFeeReason });
@@ -313,14 +332,21 @@ type RawPortal = {
   // C477 (Task F1-2j, 20261110142407_funding_f1_offer_fees.sql): each offer's no-fee facts, and the fee the client agreed
   offer_fees?: { offer_id: number; amount_cents: number | null; submitted: boolean; sba: boolean; card: boolean; lender_bars_fee: boolean }[];
   fee_terms?: { cents: number | null; bp: number | null; basis: FeeTerms["basis"]; agreed_at: string } | null;
+  // F2-2a (20261116053546_funding_f2_2a_offer_choice.sql): each offer's How often and a choice recorded on a call
+  offer_terms?: { offer_id: number; payment_every: string | null; chosen_on_call: boolean; chosen_at: string | null }[];
+  owner?: { open?: boolean; signs?: boolean; applicant?: string | null; business?: string | null } | null; // F2-C2; EN908 (20261117070000)
 };
 
-type PortalDeal = { name: string; custom: Record<string, unknown> | null; contacts: { companies: { name: string; custom: Record<string, unknown> | null } | null } | null };
+type PortalDeal = {
+  name: string;
+  custom: Record<string, unknown> | null;
+  contacts: { custom: Record<string, unknown> | null; companies: { name: string; domain: string | null; custom: Record<string, unknown> | null } | null } | null;
+};
 
 // The portal's reads for one resolved link, through the client's scopedDb; the held boxes and the file view by the token's hash.
 export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId" | "contactId" | "opportunityId" | "business">, token: string): Promise<PortalView> {
   const hash = tokenHash(token);
-  const [row, requests, values, reviews, location, held, facts] = await Promise.all([
+  const [row, requests, values, reviews, location, held, facts, me, owed] = await Promise.all([
     db.select("document_links", "source").eq("id", link.linkId).maybeSingle(),
     db.select("document_requests", "kind, status").eq("link_id", link.linkId).in("kind", ["application", "details"]),
     db.select("vault_values", "kind").eq("contact_id", link.contactId).is("disposed_at", null),
@@ -328,15 +354,20 @@ export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId"
     db.select("locations", "phone").order("id").limit(1).maybeSingle(),
     db.rpc("link_held_boxes", { p_token_hash: hash }),
     db.rpc("link_portal_view", { p_token_hash: hash }),
+    db.select("contacts", "custom").eq("id", link.contactId).maybeSingle(), // F2-C2: step 4's answers are the link's own contact's
+    // F2-D (§7.2): the loans or advances step 2 posted (the client's rows no person added), oldest first, to show on step 2 again
+    link.opportunityId === null
+      ? { data: [], error: null }
+      : db.select("funding_advances", "lender_name, balance_cents, payment_cents, payment_every").eq("opportunity_id", link.opportunityId).eq("source", "client").is("created_by", null).order("id"),
   ]);
-  for (const [what, result] of [["link", row], ["requests", requests], ["numbers", values], ["reviews", reviews], ["location", location], ["held boxes", held], ["file", facts]] as const) {
+  for (const [what, result] of [["link", row], ["requests", requests], ["numbers", values], ["reviews", reviews], ["location", location], ["held boxes", held], ["file", facts], ["contact", me], ["advances", owed]] as const) {
     if (result.error) throw failure(`read a portal's ${what}`, result.error.code);
   }
   const raw = facts.data as unknown as RawPortal | null; // null: the link died after it was resolved
   const f = raw?.file ?? null;
   let deal: PortalDeal | null = null;
   if (link.opportunityId !== null) {
-    const read = await db.select("opportunities", "name, custom, contacts(companies(name, custom))").eq("id", link.opportunityId).maybeSingle();
+    const read = await db.select("opportunities", "name, custom, contacts(custom, companies(name, domain, custom))").eq("id", link.opportunityId).maybeSingle();
     if (read.error) throw failure("read a portal's deal", read.error.code);
     deal = read.data as PortalDeal | null;
   }
@@ -344,10 +375,19 @@ export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId"
   const onFile = new Set([...((values.data ?? []) as { kind: string }[]), ...((reviews.data ?? []) as { kind: string }[])].map((v) => v.kind));
   const custom = deal?.custom ?? {};
   const company = deal?.contacts?.companies ?? null;
-  const pick = (key: string) => {
-    const v = custom[key];
-    return typeof v === "string" || typeof v === "number" ? v : null;
+  const pick = (key: string, from: Record<string, unknown> | null | undefined = custom) => {
+    const v = from?.[key];
+    return typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? v : null;
   };
+  // F2-C2: the link's own contact (the applicant, or the owner an owner's link is for), whose home address step 4 saves
+  const person = (me.data as { custom: Record<string, unknown> | null } | null)?.custom ?? null;
+  // F2-C1, F2-D: step 2's rows as it posted them (each holds its balance: the client's rows always do)
+  const advances: AnswerAdvance[] = ((owed.data ?? []) as { lender_name: string; balance_cents: number; payment_cents: number | null; payment_every: string | null }[]).map((r) => ({
+    lender: r.lender_name,
+    balance_cents: r.balance_cents,
+    payment_cents: r.payment_cents,
+    payment_every: r.payment_every,
+  }));
   const started = pick("business_started_on");
   const application = asked.find((r) => r.kind === "application");
   const details = asked.find((r) => r.kind === "details");
@@ -370,6 +410,28 @@ export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId"
         use_of_funds: pick("use_of_funds"),
         needed_by: pick("needed_by"),
         product: pick("product"),
+        // F2-C1 (funding F-2 spec §6.2): step 2's new answers, from the company and the deal, and step 4's, from the link's contact
+        business_street: pick("business_street", company?.custom),
+        business_city: pick("business_city", company?.custom),
+        business_zip: pick("business_zip", company?.custom),
+        location_phone: pick("location_phone", company?.custom),
+        website: company?.domain ?? null,
+        incorporation_state: pick("incorporation_state", company?.custom),
+        annual_sales_cents: pick("annual_revenue_stated"),
+        card_sales_cents: pick("monthly_card_sales_stated"),
+        property_type: pick("property_type"),
+        property_current: pick("property_current"),
+        property_payment_cents: pick("property_payment"),
+        landlord_name: pick("landlord_name"),
+        landlord_contact: pick("landlord_contact"),
+        landlord_phone: pick("landlord_phone"),
+        seasonal: pick("seasonal_business"),
+        advances,
+        home_street: pick("home_street", person),
+        home_city: pick("home_city", person),
+        home_state: pick("home_state", person),
+        home_zip: pick("home_zip", person),
+        home_phone: pick("home_phone", person),
       },
     },
     details: {
@@ -404,6 +466,11 @@ export async function portalView(db: ScopedDb, link: Pick<DocumentLink, "linkId"
       ? { months: raw.statements.months ?? [], firstMonth: raw.statements.first_month, lastMonth: raw.statements.last_month, confirmedAt: raw.statements.confirmed_at }
       : null,
     offerFees: offerFees(raw),
+    // only the named fields reach the page
+    offerTerms: (raw?.offer_terms ?? []).map((t) => ({ offerId: t.offer_id, every: t.payment_every, chosenOnCall: t.chosen_on_call === true, chosenAt: t.chosen_at })),
+    owner: raw?.owner
+      ? { open: raw.owner.open === true, signs: raw.owner.signs === true, applicant: raw.owner.applicant ?? null, business: raw.owner.business ?? null }
+      : null,
   };
 }
 
@@ -418,7 +485,8 @@ function offerFees(raw: RawPortal | null): OfferFee[] {
   });
 }
 
-// The answers of steps 2 and 3, checked by the same schema as the page (src/lib/funding/intake.ts) and again by link_application_answers.
+// The answers of steps 2 to 4, checked by the same schema as the page (src/lib/funding/intake.ts) and again by link_application_answers
+// (F2-C1: step 4 is the applicant's home address).
 // "invalid" with each field's message; "closed" when the link asks for no application, it is signed, the file is closed or the client
 // attested figures that would change (CR021). Nothing here logs an answer. Dates are checked on the client's calendar (`timeZone`), as the
 // page checks them, never on UTC's (C469); the zone defaults to UTC for callers that pass none.
@@ -427,7 +495,7 @@ export async function saveAnswers(db: ScopedDb, token: string, input: unknown, t
   const step = isRecord(input) ? input.step : undefined;
   const raw = isRecord(input) ? input.answers : null;
   const today = new Date(`${localDate(new Date(), timeZone)}T12:00:00Z`); // the client's today, as the page takes it (application-steps.tsx)
-  const parsed = step === 2 ? step2Schema(today).safeParse(raw) : step === 3 ? step3Schema(today).safeParse(raw) : null;
+  const parsed = step === 2 ? step2Schema(today).safeParse(raw) : step === 3 ? step3Schema(today).safeParse(raw) : step === 4 ? homeSchema.safeParse(raw) : null;
   if (!parsed) return { ok: false, error: "invalid", fieldErrors: { step: "Not a step" } };
   if (!parsed.success) {
     const fieldErrors: Record<string, string> = {};

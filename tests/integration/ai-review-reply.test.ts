@@ -22,6 +22,7 @@ import { GET as googleCallback } from "@/app/api/oauth/google/callback/route";
 import { findGbpLocations, saveGbpLocations, startGoogleConnect } from "@/lib/actions/connections";
 import { setReviewAutoReply } from "@/lib/actions/reviews";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
+import { REASON_TEXT } from "@/lib/automation/describe";
 import { Fixture, localAdmin, type Member, ok } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type GbpMock, startGbpMock } from "./mocks/gbp";
@@ -242,4 +243,30 @@ test("a client without the AI add-on, and a funding client, call nothing", async
   expect(ai.create).not.toHaveBeenCalled();
   expect(await usageOf(plain)).toEqual([]);
   expect(await usageOf(funding)).toEqual([]);
+});
+
+// AIO-1 fix round 1 (review L5): the engine's AI step with AI off fails into the template's on_fail with its reason, nothing called and no
+// written reply taken; item 12: a review's AI step is the Review replies job, so that job off stops it and Workflow AI steps off does not
+test("with AI off, or Review replies off, the review's AI step fails into on_fail with its reason and calls nothing; Workflow AI steps off does not stop it", async () => {
+  const cases = [["AI off", "ai_switch_set", "AI_OFF"], ["Reviews off", "review_replies", "AI_JOB_OFF_REVIEW_REPLIES"], ["Workflows off", "workflow", null]] as const;
+  for (const [i, [name, off, reason]] of cases.entries()) {
+    const c = await reviewsClient(name);
+    await withAddon(c);
+    const { error } = off === "ai_switch_set" ? await owner.client.rpc("ai_switch_set", { p_client_id: c, p_on: false }) : await owner.client.rpc("ai_job_set", { p_client_id: c, p_job: off, p_on: false });
+    expect(error).toBeNull();
+    const { workflowId } = await publishWorkflow(fx, { id: c }, reviewReply());
+    const ai = fakeAi();
+    await newReview(c, ai.client, `r${i + 10}`);
+    if (reason === null) {
+      expect(ai.create, name).toHaveBeenCalledTimes(1);
+      expect((await runsOf(workflowId))[0], name).toMatchObject({ status: "active", node_id: "n_appr0001", vars: { draft_reply: DRAFT } });
+      continue;
+    }
+    expect(ai.create, name).not.toHaveBeenCalled();
+    expect(await failedLines(workflowId), name).toEqual([reason]);
+    expect((await tasksOf(c)).map((t) => t.title), name).toEqual(["Reply to the new review yourself: no draft could be written"]);
+    expect(await usageOf(c), name).toEqual([]);
+  }
+  expect(REASON_TEXT.AI_OFF).toBe("AI is off for this client (an owner or admin turned it off in Settings, AI)");
+  expect(REASON_TEXT.AI_JOB_OFF_REVIEW_REPLIES).toBe('the AI job "Review replies" is off for this client (an owner or admin can turn it back on in Settings, AI)');
 });

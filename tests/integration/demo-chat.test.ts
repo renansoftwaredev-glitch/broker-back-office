@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite
 const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 
-import { planSetArgs } from "@/lib/actions/common";
+import { CODE_MESSAGES, planSetArgs } from "@/lib/actions/common";
 import { endDemoChat, openDemoChat, sayDemoLine, startDemoChat } from "@/lib/actions/demo-chat";
 import { summarizeCall, sweepTranscripts } from "@/lib/calls/transcripts";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -16,7 +16,7 @@ import type { ActionResult } from "@/lib/actions/result";
 import { DEMO_WORDS } from "@/lib/demo/context";
 import { TRADE_FACTS } from "@/lib/demo/trades";
 import { LINES } from "@/lib/receptionist/lines";
-import { dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, trackTestTrigger } from "./db";
+import { asOwnAgency, dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, trackTestTrigger } from "./db";
 import { type AnthropicMock, startAnthropicMock } from "./mocks/anthropic";
 
 const admin = localAdmin();
@@ -54,6 +54,7 @@ function receptionistModel(body: Record<string, unknown>) {
 const streamedCalls = () => claude.bodies.filter((raw) => (JSON.parse(raw) as { stream?: boolean }).stream === true).length;
 
 type Demo = { prospectId: number; clientId: number; calendarId: number };
+let restoreOwnAgency: () => void;
 // A prospect as DS-4's Save leaves it, made with DS-2's own definers: a client marked as Trifecta's own with the AI tier (the owner's
 // client_internal_set and client_plan_set), the "Service visits" calendar at the customer's address hosted by the owner on weekdays, and
 // demo_prospect_save with that calendar (the receptionist settings, live). `open`: business hours on every day, else none (closed).
@@ -70,6 +71,7 @@ async function demoProspect(name: string, { open = true }: { open?: boolean } = 
     ${open ? `insert into public.client_business_hours (client_id, weekday, opens, closes) select ${clientId}, d, '00:00', '23:59' from generate_series(0, 6) d;` : ""}
   end $$`);
   const calendarId = ok(await admin.from("calendars").select("id").eq("client_id", clientId).single(), "read the calendar").id;
+  // C608: only our own agency's owner saves a demo prospect; C609: and only its prospects chat (the agency is ours for the whole file)
   const prospectId = ok(
     await owner.client.rpc("demo_prospect_save", {
       p_client_id: clientId, p_business_name: name, p_business_phone: "+16105551234", p_website: "https://comfort.example.com", p_trade: "hvac", p_area: "Allentown, PA",
@@ -90,6 +92,7 @@ beforeAll(async () => {
   claude.reply = receptionistModel;
   fx = await Fixture.create(admin);
   owner = await fx.owner();
+  restoreOwnAgency = asOwnAgency(fx.agencyId);
 });
 afterEach(async () => {
   dropTestTriggers();
@@ -99,6 +102,7 @@ afterEach(async () => {
   await fx.resetClients();
 });
 afterAll(async () => {
+  restoreOwnAgency();
   await fx.cleanup();
   await claude.close();
 });
@@ -108,6 +112,41 @@ const withModel = () => {
 };
 
 describe("the typed demo chat", () => {
+  // AIO-1 Part B (B2): the receptionist reads the client's confirmed standing rules that are on first, in its system prompt's rules
+  test("the receptionist reads the client's confirmed rules first; a proposed or off one never", async () => {
+    withModel();
+    const demo = await demoProspect("Ruled Comfort");
+    superuserExec(`insert into public.ai_rules (client_id, body, status, active, confirmed_at) values
+      (${demo.clientId}, 'Always ask for the best callback number.', 'confirmed', true, now()),
+      (${demo.clientId}, 'Turned off rule.', 'confirmed', false, now()),
+      (${demo.clientId}, 'Proposed rule.', 'proposed', true, null)`);
+    const chat = await start(demo);
+    expect(data(await say(demo, chat, "Which brands do you recommend?")).said).toEqual(["Sure, I can help with that."]);
+    const asked = JSON.parse(claude.bodies.find((raw) => (JSON.parse(raw) as { stream?: boolean }).stream === true)!) as { system: { text: string }[] };
+    const system = asked.system[0]!.text;
+    expect(system).toContain("- Always ask for the best callback number.");
+    expect(system).not.toMatch(/Turned off rule|Proposed rule/);
+    expect(system.indexOf("Always ask for the best callback number.")).toBeLessThan(system.indexOf("The business, its script and its facts"));
+  });
+  // Task AIO-1 Part A (B3, B4): one press turns the client's AI off; each model call has its ledger row
+  test("with AI turned off a line that needs the model is refused in plain words and calls nothing; back on, the call has its ledger row", async () => {
+    withModel();
+    const demo = await demoProspect("Switched Comfort");
+    const chat = await start(demo);
+    superuserExec(`insert into public.client_ai_off (client_id) values (${demo.clientId})`);
+    await expect(say(demo, chat, "Which brands do you recommend?")).resolves.toEqual({ ok: false, error: DEMO_WORDS.aiOff });
+    expect(streamedCalls()).toBe(0);
+    expect(ok(await admin.from("ai_runs").select("id").eq("client_id", demo.clientId), "read the AI runs")).toEqual([]);
+    expect(data(await say(demo, chat, "How much to fix a furnace?")).said).toEqual([LINES.feeQuote({ cents: 8_900, label: "diagnostic" })]);
+    superuserExec(`delete from public.client_ai_off where client_id = ${demo.clientId}`);
+    expect(data(await say(demo, chat, "Which brands do you recommend?")).said).toEqual(["Sure, I can help with that."]);
+    expect(streamedCalls()).toBe(1);
+    const runs = ok(await admin.from("ai_runs").select("door, status, cost_microcents").eq("client_id", demo.clientId), "read the AI runs");
+    expect(runs).toEqual([{ door: "demo_chat", status: "ok", cost_microcents: expect.any(Number) }]);
+    const usage = ok(await admin.from("ai_usage").select("cost_microcents").eq("client_id", demo.clientId).single(), "read the AI use");
+    expect(Number(usage.cost_microcents)).toBe(Number(runs[0]!.cost_microcents));
+  });
+
   test("a booking line books a real visit (booked_via ai) at the caller's address; End writes the transcript and the three summary lines; nothing is sent", async () => {
     withModel();
     const demo = await demoProspect("Comfort Air");
@@ -129,7 +168,7 @@ describe("the typed demo chat", () => {
     const visits = (await admin.from("appointments").select("id, contact_id, calendar_id, booked_via, location_text").eq("client_id", demo.clientId)).data!;
     expect(visits).toEqual([{ id: row.appointment_id, contact_id: row.contact_id, calendar_id: demo.calendarId, booked_via: "ai", location_text: "12 Main Street, Allentown" }]);
     expect(row).toMatchObject({ outcome: "booked", life_safety: false, brain: null, ended_at: expect.any(String) });
-    expect(row.ai_cost_microcents).toBeGreaterThan(0);
+    expect(row.ai_cost_microcents).toBe(0); // DS-8: code reads the times, takes the pick and the yes; no model turn
     const call = ok(await admin.from("calls").select("provider, direction, outcome, duration_seconds, call_transcripts(origin, body, summary)").eq("id", row.call_id!).single(), "read the call");
     expect(call).toMatchObject({ provider: "demo", direction: "in", outcome: "booked", call_transcripts: [{ origin: "receptionist" }] });
     const transcript = call.call_transcripts[0]!;
@@ -138,7 +177,7 @@ describe("the typed demo chat", () => {
     expect(transcript.summary!.split("\n")).toHaveLength(3);
     // §4.6: every model call counted on the demo client's month
     expect(ok(await admin.from("ai_usage").select("cost_microcents").eq("client_id", demo.clientId).single(), "read the AI use").cost_microcents).toBeGreaterThan(0);
-    expect(streamedCalls()).toBe(2);
+    expect(streamedCalls()).toBe(0); // DS-8: no model turn (the summary is not streamed)
     // D-g: no message of any channel for the client (a booking's own events start nothing: the pack's workflows are off)
     expect(await sends(demo.clientId)).toBe(0);
     // an ended chat answers its panel again, and refuses another line
@@ -188,17 +227,27 @@ describe("the typed demo chat", () => {
     expect((await sessionOf(chat.session)).ended_at).toBeNull();
   });
 
-  test("the AI cap reached, or no key: a line that needs the model is refused in plain words and nothing is saved; the code-first lines still work", async () => {
+  // AIO-1 fix round 1 (security side note): a chat opened while the prospect's agency was ours (or before C608) takes no line once it is not:
+  // every action refuses it as demo_chat_begin does, before anything is read or saved. Our own agency has no monthly cap (EN970), so the
+  // spent month changes nothing for it.
+  test("outside our own agency a chat takes no line; with no key a line that needs the model is refused in plain words and nothing is saved; the code-first lines still work", async () => {
     withModel();
     const demo = await demoProspect("Capped Comfort");
     const month = `${new Intl.DateTimeFormat("en-CA", { timeZone: ZONE, year: "numeric", month: "2-digit" }).format(new Date())}-01`;
     ok(await admin.from("ai_usage").upsert({ client_id: demo.clientId, month, cost_microcents: 1_000_000_000_000, calls: 1 }, { onConflict: "client_id,month" }).select("client_id"), "spend the cap");
     const chat = await start(demo);
-    await expect(say(demo, chat, "Can someone come look at my water heater next week?")).resolves.toEqual({ ok: false, error: DEMO_WORDS.aiCap });
+    restoreOwnAgency();
+    restoreOwnAgency = () => {};
+    for (const action of [() => sayDemoLine({ prospectId: demo.prospectId, ...chat, text: "Which brands do you recommend?" }), () => openDemoChat({ prospectId: demo.prospectId }),
+      () => startDemoChat({ prospectId: demo.prospectId }), () => endDemoChat({ prospectId: demo.prospectId, ...chat })] as (() => Promise<unknown>)[]) {
+      await expect(as(owner, action)).resolves.toEqual({ ok: false, error: CODE_MESSAGES.DM005 });
+    }
     expect(streamedCalls()).toBe(0);
     expect(((await sessionOf(chat.session)).brain as { state: { callerTurns: number } }).state.callerTurns).toBe(0);
+    expect((await sessionOf(chat.session)).ended_at).toBeNull();
+    restoreOwnAgency = asOwnAgency(fx.agencyId);
     expect(data(await say(demo, chat, "How much to fix a furnace?")).said).toEqual([LINES.feeQuote({ cents: 8_900, label: "diagnostic" })]);
-    // no key: the same, in its own words
+    // no key: in its own words
     await admin.from("ai_usage").delete().eq("client_id", demo.clientId);
     vi.stubEnv("ANTHROPIC_API_KEY", "");
     await expect(say(demo, chat, "I'd like a tune-up on my AC")).resolves.toEqual({ ok: false, error: DEMO_WORDS.aiKey });
@@ -206,6 +255,70 @@ describe("the typed demo chat", () => {
     expect(streamedCalls()).toBe(0);
     // EN812 M6: a line over 500 characters is refused in plain words
     await expect(say(demo, chat, "a".repeat(501))).resolves.toMatchObject({ ok: false, fieldErrors: { text: DEMO_WORDS.tooLong } });
+  });
+
+  // DS-7 (C534, C535): staging's 400 gave "Please leave a message after the tone." in a typed chat, and a log with the status only. DS-9
+  // (C541): the line promises a call back, so the chat leaves the task to call back, on the contact, in the owner's My tasks
+  test("a model failure: the typed demo's own trouble line (no tone), the chat ends, a call-back task; the log holds the API's reason, never the key or the caller's words", async () => {
+    withModel();
+    const demo = await demoProspect("Trouble Heating");
+    const chat = data(await as(owner, () => startDemoChat({ prospectId: demo.prospectId, firstName: "Dana" })));
+    const typed = "Sorry, I'm having trouble right now. Someone from Trouble Heating will call you back.";
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    claude.reply = (body) =>
+      body.stream === true ? { status: 400, body: { type: "error", error: { type: "invalid_request_error", message: "This API key is not scoped to a workspace." } } } : null;
+    try {
+      expect(data(await say(demo, chat, "Which brands do you recommend?"))).toEqual({ said: [typed], cards: [], ended: true });
+      const text = JSON.stringify(logged.mock.calls);
+      expect(text).toContain("This API key is not scoped to a workspace.");
+      expect(text).toContain("AI_HTTP_400");
+      expect(text).not.toContain("integration-test-key");
+      expect(text).not.toContain("brands");
+    } finally {
+      claude.reply = receptionistModel;
+      logged.mockRestore();
+    }
+    expect(data(await as(owner, () => endDemoChat({ prospectId: demo.prospectId, ...chat }))).task).toBe("Call Dana back");
+    const row = await sessionOf(chat.session);
+    const body = ok(await admin.from("call_transcripts").select("body").eq("call_id", row.call_id!).single(), "read the transcript").body!;
+    expect(body).toContain(`Receptionist: ${typed}`);
+    expect(body).not.toContain(LINES.trouble);
+    expect(row.ended_at).not.toBeNull();
+    const tasks = ok(await admin.from("tasks").select("title, assignee_user_id, contact_id, engine_key").eq("client_id", demo.clientId), "read the tasks");
+    expect(tasks).toEqual([{ title: "Call Dana back", assignee_user_id: owner.id, contact_id: row.contact_id, engine_key: `receptionist_message:${chat.session}` }]);
+    // My tasks reads the member's own open tasks with their own session
+    const mine = ok(await owner.client.from("tasks").select("title, contact_id").eq("assignee_user_id", owner.id).eq("client_id", demo.clientId).is("done_at", null), "read My tasks");
+    expect(mine).toEqual([{ title: "Call Dana back", contact_id: row.contact_id }]);
+    expect(await sends(demo.clientId)).toBe(0);
+  });
+
+  // DS-9 fix round 1 (EN846 M1, M7): with no name typed the task names "the caller" (the contact is stored as "Demo caller"); a chat that
+  // already took a message keeps that one call-back task when the trouble line follows
+  test("the trouble line's task with no name typed says 'the caller'; after a message taken, the trouble line adds no second task", async () => {
+    withModel();
+    const failing = (body: Record<string, unknown>) =>
+      body.stream === true ? { status: 400, body: { type: "error", error: { type: "invalid_request_error", message: "This API key is not scoped to a workspace." } } } : null;
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const open = await demoProspect("Nameless Heating");
+      const nameless = await start(open);
+      claude.reply = failing;
+      expect(data(await say(open, nameless, "Which brands do you recommend?")).ended).toBe(true);
+      expect(data(await as(owner, () => endDemoChat({ prospectId: open.prospectId, ...nameless }))).task).toBe("Call the caller back");
+
+      claude.reply = receptionistModel;
+      const closed = await demoProspect("Message Heating", { open: false });
+      const chat = await start(closed);
+      data(await say(closed, chat, "Are you a robot?"));
+      expect(data(await say(closed, chat, "Yes"))).toMatchObject({ said: [LINES.message] });
+      claude.reply = failing;
+      expect(data(await say(closed, chat, "Which brands do you recommend?")).ended).toBe(true);
+      const tasks = ok(await admin.from("tasks").select("title, engine_key").eq("client_id", closed.clientId), "read the tasks");
+      expect(tasks).toEqual([{ title: "Call back Demo caller: left a message with the receptionist", engine_key: `receptionist_message:${chat.session}` }]);
+    } finally {
+      claude.reply = receptionistModel;
+      logged.mockRestore();
+    }
   });
 
   test("EN815: a chat that asked the price is summarized from fee-free lines (the stored transcript keeps the fee); a summary with an amount is never shown", async () => {
@@ -351,7 +464,7 @@ describe("the typed demo chat", () => {
     );
     ok(await admin.from("call_transcripts").insert({ call_id: callId, client_id: demo.clientId, origin: "recording", status: "done", source_ref: `RE${randomUUID().replaceAll("-", "")}`, body }).select("call_id").single(), "store a recorded call's text");
     claude.bodies.length = 0;
-    await summarizeCall(scopedDb(admin, demo.clientId), callId, { statusOnly: false });
+    await summarizeCall(scopedDb(admin, demo.clientId), callId, { statusOnly: false, funding: false });
     const sent = (JSON.parse(claude.bodies.find((raw) => raw.includes("call.transcript"))!) as { messages: { content: string }[] }).messages[0]!.content;
     expect(sent).toContain(JSON.stringify({ "call.transcript": body }).slice(1, -1));
   });

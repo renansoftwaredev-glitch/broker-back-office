@@ -5,8 +5,9 @@
 import { CODE_MESSAGES } from "@/lib/actions/common"; // server code (it reaches next/headers): this file is the server view's only
 import { dayWords } from "@/lib/format";
 import { cap, money } from "@/lib/funding/headline";
+import type { AdvanceSuggestion } from "@/lib/funding/advances";
 import { figuresWaitingFrom } from "@/lib/funding/hq";
-import { type FigureKey, type Proposal, pageRanges, proposeFigures, READ_WORDS, type SavedPeriod } from "@/lib/funding/statements";
+import { type FigureKey, type OpenPosition, pageRanges, payeeKey, payeeUnnamed, payeeWords, type Proposal, proposeFigures, READ_WORDS, type SavedPeriod } from "@/lib/funding/statements";
 import { localDate } from "@/lib/time";
 
 export type ReadRow = { id: number; vault_document_id: number; status: string; error_code: string | null; requested_at: string; read_at: string | null; discarded_at: string | null; page_count: number | null };
@@ -132,7 +133,7 @@ export function review(i: { proposal: Proposal; periods: SavedPeriod[]; confirma
     nsfs_90d: [...counted(datesIn((q) => q.nsf_dates)), ...days(p.figures.nsfs_90d.days), ...noText],
     negative_days_90d: [...counted(datesIn((q) => q.negative_dates)), ...days(p.figures.negative_days_90d.days)],
     positions: [
-      ...p.open_positions.map((o) => `${money(o.typical_cents)} a ${o.cadence === "daily" ? "business day" : "week"} to ${o.payee}`),
+      ...p.open_positions.map((o) => `${money(o.typical_cents)} a ${o.cadence === "daily" ? "business day" : "week"} to ${payeeWords(o.payee)}`),
       ...p.stacking.map((s) => `Possible stacking: a new position started ${dayWords(s.first_date)}`),
       ...noText,
     ],
@@ -211,4 +212,31 @@ export function review(i: { proposal: Proposal; periods: SavedPeriod[]; confirma
     ].join(" "),
     figure: revenue.value === "None proposed" ? null : { value: revenue.value, words: `true monthly revenue${span ? `, ${span}` : ""}` },
   };
+}
+
+/**
+ * Task F2-D (funding F-2 spec §7.2, §7.3 step 2): the open positions the statements show that the deal's list does not hold yet (by the
+ * payee's joining key, so "Summit Ridge Cap." is "SUMMIT RIDGE CAP"), each in words with what Add to the list saves: the payee, its
+ * typical payment and how often, as of its newest payment. A person adds each one; nothing is added without one. Fix rounds 1 and 2
+ * (EN918 I2, EN919): a statement cuts names short, so two names are the same lender when, word by word, each word of the shorter one (fewer
+ * words, then fewer letters) is the longer one's word in the same place, its last word only a start of that word when it has 2 or more
+ * words: "Summit" is "SUMMIT RIDGE CAP" and "Summit Ridge Cap" is "Summit Ridge Capital", but "Cap" is not "CAPIFY".
+ */
+export function advanceSuggestions(open: OpenPosition[], listed: string[]): AdvanceSuggestion[] {
+  const known = listed.map(payeeKey).filter(Boolean);
+  const same = (a: string, b: string) => {
+    if (a === "") return false;
+    const [short, long] = [a, b].map((k) => k.split(" ")).sort((x, y) => x.length - y.length || x.join(" ").length - y.join(" ").length) as [string[], string[]];
+    return short.every((word, i) => word === long[i] || (i === short.length - 1 && short.length >= 2 && long[i]?.startsWith(word) === true));
+  };
+  return open
+    // AIO-1 B16: a payee dropped as unconfirmed is never offered to add (it has no name to save)
+    .filter((o) => !payeeUnnamed(o.payee) && (o.cadence === "daily" || o.cadence === "weekly") && !known.some((k) => same(payeeKey(o.payee), k)))
+    .map((o) => ({
+      payee: o.payee,
+      line: `From the statements: ${o.payee}, about ${money(o.typical_cents)} a ${o.cadence === "daily" ? "business day" : "week"} since ${dayWords(o.first_date)}`,
+      payment_cents: o.typical_cents,
+      every: o.cadence as "daily" | "weekly",
+      as_of: o.last_date,
+    }));
 }

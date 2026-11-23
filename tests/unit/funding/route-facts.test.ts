@@ -25,7 +25,7 @@ const base: RouteInput = {
   lenders: [],
   submissions: [],
   mark: "hidden",
-  feeToInvoice: null,
+  fee: null,
   smsConsent: null,
   smsDnd: false,
 };
@@ -38,7 +38,9 @@ const sub = (lender: string, over: Partial<RouteSubmission> = {}): RouteSubmissi
   offers: [],
   ...over,
 });
-const offer = (over: Partial<RouteSubmission["offers"][number]> = {}) => ({ net_disbursed_cents: 5_880_000, published_at: "2026-11-05T15:00:00Z", client_choice: null, ...over });
+const offer = (over: Partial<RouteSubmission["offers"][number]> = {}): RouteSubmission["offers"][number] => ({
+  amount_cents: null, lender_fees_cents: null, net_disbursed_cents: 5_880_000, total_repayment_cents: null, payoff_cents: null, published_at: "2026-11-05T15:00:00Z", client_choice: null, ...over,
+});
 const grant = (kind: string, inForce = true, at = "2026-10-30T15:00:00Z") => ({ kind, label: kind, captured_at: at, inForce });
 
 describe("the records (§13.3)", () => {
@@ -54,6 +56,12 @@ describe("the records (§13.3)", () => {
     expect(r({ submissions: [sub("Harbor", { status: "funded" })] }).records.accepted).toBe(true);
     expect(r({ submissions: [sub("Harbor", { status: "offer", offers: [offer({ client_choice: "accepted" })] })] }).records.accepted).toBe(true);
     expect(r({ submissions: [sub("Harbor", { status: "offer", offers: [offer({ client_choice: "declined" })] })] }).records.accepted).toBe(false);
+    // F2-H fix round 2 (EN935, 1): a choice counts only while the lender has not declined it (nor the file withdrawn from it), as Mark funded
+    for (const status of ["declined", "withdrawn"]) {
+      const declined = r({ submissions: [sub("Harbor", { status, offers: [offer({ client_choice: "accepted" })] })] });
+      expect(declined.records.accepted, status).toBe(false);
+      expect(declined.facts.chosen, status).toBeNull();
+    }
   });
 
   test("an offer published counts only while it is on the client's link", () => {
@@ -250,9 +258,14 @@ describe("F1-6b: the new records", () => {
       submissions: [
         sub("Harbor", { status: "offer", offers: [offer({ amount_cents: 6_000_000, total_repayment_cents: 7_920_000, net_disbursed_cents: 5_880_000 })] }),
         sub("Pinecrest", { status: "offer", offers: [offer({ amount_cents: null, total_repayment_cents: 7_000_000 })] }),
+        // F2-1: the payoff of a current advance is no cost ($81,000 − $50,400 − $8,400 = $22,200 on $60,000)
+        sub("Bayview", { status: "offer", offers: [offer({ amount_cents: 6_000_000, lender_fees_cents: 120_000, total_repayment_cents: 8_100_000, net_disbursed_cents: 5_040_000, payoff_cents: 840_000 })] }),
+        // EN868: the same offer with its net typed before the payoff has no cost per $1
+        sub("Seaside", { status: "offer", offers: [offer({ amount_cents: 6_000_000, lender_fees_cents: 120_000, total_repayment_cents: 8_100_000, net_disbursed_cents: 5_880_000, payoff_cents: 840_000 })] }),
       ],
     }).facts;
-    expect(facts.offers.map((o) => o.costPerDollar)).toEqual([0.34, null]);
+    expect(facts.offers.map((o) => o.costPerDollar)).toEqual([0.34, null, 0.37, null]);
+    expect(facts.offers.map((o) => o.netCents)).toEqual([5_880_000, 5_880_000, 5_040_000, null]); // fix round 2 (EN876): Most cash skips Seaside
   });
 
   test("the reader's facts reach the headline as they are", () => {

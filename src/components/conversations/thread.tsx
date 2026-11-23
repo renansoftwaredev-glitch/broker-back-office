@@ -13,6 +13,7 @@ import { type TeamOption } from "@/components/owner-form";
 import type { CallReady } from "@/lib/calls/ready";
 import { callStateWords, notesNoun, outcomeLocked, outcomeOffered, placedWords, transcriptView } from "@/lib/calls/words";
 import { Chip } from "@/components/ui/chip";
+import { DEMO_WORDS } from "@/lib/demo/words";
 import { contactName, formatPhone } from "@/lib/contacts/phone";
 import type { Thread } from "@/lib/conversations/inbox";
 import { pauseOf, pausedWords, sourceWords } from "@/lib/conversations/autopilot-rules";
@@ -42,7 +43,7 @@ type Entry = { at: string } & (
   | { kind: "note"; n: Thread["notes"][number] }
 );
 
-export function ConversationThread({ clientId, userId, timeZone, now, thread, team, listHref, composer, calling, autoPilot = false }: {
+export function ConversationThread({ clientId, userId, timeZone, now, thread, team, listHref, composer, calling, autoPilot = false, typedDemo = false }: {
   clientId: number;
   userId: string;
   timeZone: string;
@@ -53,6 +54,7 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
   composer: ComposerProps;
   calling: { ready: CallReady; admin: boolean };
   autoPilot?: boolean; // the client's Auto-pilot is on
+  typedDemo?: boolean; // DS-9 fix round 1 (EN846 I1): a demo prospect's client: no Call, Call back or composer, and the reason in their place
 }) {
   const { conversation, contact } = thread;
   const name = contactName(contact);
@@ -85,7 +87,9 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
           </p>
         </div>
         {/* Task R4b-4 (EN344): Call <first name> beside the thread's own buttons, always; what is missing opens under it when pressed */}
-        {contact.phone ? (
+        {typedDemo ? (
+          <span className="meta">{DEMO_WORDS.noLive}</span>
+        ) : contact.phone ? (
           <CallButton clientId={clientId} contactId={contact.id} phone={formatPhone(contact.phone)} ready={calling.ready} admin={calling.admin} label={`Call ${first}`} compact />
         ) : (
           <NoPhoneCall label={`Call ${first}`} />
@@ -135,7 +139,7 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
                       c={entry.c}
                       clientId={clientId}
                       contactId={contact.id}
-                      phone={contact.phone ? formatPhone(contact.phone) : null}
+                      phone={contact.phone && !typedDemo ? formatPhone(contact.phone) : null} // Call back's; none on a typed demo client
                       timeZone={timeZone}
                       now={now}
                       day={dayWords(entry.at, now, timeZone)}
@@ -162,7 +166,7 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
 
       <div className="border-t bg-surface-2 px-4 py-3 md:px-5">
         <h3 className="sr-only">Reply to {name}</h3>
-        <Composer {...composer} />
+        {typedDemo ? <p className="meta">{DEMO_WORDS.noLive}</p> : <Composer {...composer} clientId={clientId} />}
       </div>
     </>
   );

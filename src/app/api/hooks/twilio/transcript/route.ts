@@ -95,7 +95,7 @@ async function receive(request: Request) {
 
     const auth = { accountSid: account, authToken: token };
     const stored = await receiveTranscript(db, auth, { call_id: row.call_id, transcript_sid: sid, direction: row.calls?.direction === "out" ? "out" : "in" });
-    if (stored) await later(() => summarizeCall(db, row.call_id, { statusOnly: isStatusOnly(client.pack_key) }));
+    if (stored) await later(() => summarizeCall(db, row.call_id, { statusOnly: isStatusOnly(client.pack_key), funding: client.pack_key === "funding" }));
     noteWebhook("twilio", "app", false);
     return empty();
   } catch (failure) {

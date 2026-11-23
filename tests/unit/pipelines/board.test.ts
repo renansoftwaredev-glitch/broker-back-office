@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { stageChangeText } from "@/lib/format";
-import { type BoardCard, boardTotals, type Moves, moveCard, olderAfterRefresh, ownerInitials, stageTotals, stillPending, withMoves, without } from "@/lib/pipelines/board";
+import { type BoardCard, boardTotals, defaultPipeline, type Moves, moveCard, olderAfterRefresh, ownerInitials, stageTotals, stillPending, withMoves, without } from "@/lib/pipelines/board";
 
 const card = (id: number, stage_id: number): BoardCard => ({ id, name: `Deal ${id}`, value: "$1.00", value_cents: 100, status: "open", stage_id, contact: null, owner: null, days: 3 });
 const sold = { id: 12, name: "Sold", kind: "won" };
@@ -138,5 +138,19 @@ describe("ownerInitials (Task 86)", () => {
     expect(ownerInitials("a_b-c+d@example.com")).toBe("AB");
     expect(ownerInitials("élodie.😀x@example.com")).toBe("É😀");
     expect(ownerInitials("")).toBe("?");
+  });
+});
+
+// UI-1 (EN858): a funding client opens on funding; every other pack on its first pipeline, as before
+describe("defaultPipeline", () => {
+  const pipelines = [{ id: 1, key: "sales" }, { id: 2, key: "delivery" }, { id: 3, key: "business_funding" }, { id: 4, key: "personal_funding" }];
+  it("a funding pack opens on Business funding, wherever it sits", () => {
+    expect(defaultPipeline(pipelines, "funding")?.id).toBe(3);
+  });
+  it("a funding pack without Business funding, and every other pack, open on the first pipeline", () => {
+    expect(defaultPipeline(pipelines.filter((p) => p.key !== "business_funding"), "credit-repair")?.id).toBe(1);
+    expect(defaultPipeline(pipelines, "hvac")?.id).toBe(1);
+    expect(defaultPipeline(pipelines, null)?.id).toBe(1);
+    expect(defaultPipeline([], "funding")).toBeUndefined();
   });
 });

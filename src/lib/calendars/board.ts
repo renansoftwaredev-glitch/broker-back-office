@@ -29,7 +29,7 @@ export const BOARD_WORDS = {
   closed: "Closed",
   noneDay: "No appointments",
   noneRange: "No appointments in these dates.",
-  noCalendar: "No calendar",
+  noCalendar: "Not on a calendar", // UI-1 (EN858): the filter's choice and an appointment's calendar cell
   everyone: "Everyone",
   allCalendars: "All calendars",
   earlierWeek: "Earlier this week",
@@ -285,16 +285,24 @@ export type BoardAppointment = {
 
 // ---------------------------------------------------------------- names, counts and reads (fix round 1: M2, M5)
 
-type Named = Pick<BoardAppointment, "title" | "statusName" | "day" | "when" | "startsAt" | "contact" | "calendar" | "person" | "payment"> & { left?: boolean };
-/** An appointment's full name for assistive tech, starting with the name the block shows (WCAG 2.5.3); Task R5c-1: flagged when its person left. */
-export const appointmentName = (a: Named) =>
-  [
-    a.contact?.name ?? a.title, a.calendar?.name ?? BOARD_WORDS.noCalendar, `${dayLong(a.day)}, ${a.when}`,
+/** What an appointment's card says beside its time (UI-1, EN858): the service booked, else its title when the card leads with the contact;
+ *  never the person's email. */
+export const cardDetail = (a: Pick<BoardAppointment, "title" | "contact" | "service">): string | null => a.service?.name ?? (a.contact ? a.title : null);
+
+type Named = Pick<BoardAppointment, "title" | "statusName" | "day" | "when" | "startsAt" | "contact" | "calendar" | "person" | "payment"> &
+  Partial<Pick<BoardAppointment, "service">> & { left?: boolean };
+/** An appointment's full name for assistive tech, starting with the name the block shows (WCAG 2.5.3), then the service it shows (UI-1);
+ *  Task R5c-1: flagged when its person left. */
+export const appointmentName = (a: Named) => {
+  const detail = cardDetail({ ...a, service: a.service ?? null });
+  return [
+    a.contact?.name ?? a.title, detail === a.calendar?.name ? null : detail, a.calendar?.name ?? BOARD_WORDS.noCalendar, `${dayLong(a.day)}, ${a.when}`,
     a.person && (a.left ? BOARD_WORDS.left.toLowerCase() : `with ${a.person.email}`), a.statusName.toLowerCase(),
     a.payment?.chip?.toLowerCase(), // Task R5d-1: "pending payment", "deposit paid"
   ]
     .filter(Boolean)
     .join(", ");
+};
 /** The phone agenda's row shows its time first, so its name does too. */
 export const agendaName = (a: Named, timeZone: string) => `${clock(a.startsAt, timeZone)}, ${appointmentName(a)}`;
 

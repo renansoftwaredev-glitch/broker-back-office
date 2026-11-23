@@ -47,6 +47,13 @@ export function CallNotes({ view, noun, when, className }: { view: TranscriptVie
                 <dd className="break-words">{line}</dd>
               </div>
             ))}
+            {/* AIO-1 B11: the after-call fields the summary gave, each checked against its list */}
+            {(view.fields ?? []).map((f) => (
+              <div key={f.label} className="contents">
+                <dt className="text-muted-foreground">{f.label}</dt>
+                <dd className={f.value === "Urgent" ? "font-semibold text-destructive" : undefined}>{f.value}</dd>
+              </div>
+            ))}
           </dl>
         </div>
       )}

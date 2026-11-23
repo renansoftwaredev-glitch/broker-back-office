@@ -19,7 +19,9 @@ const FIELDS: { kind: Kind; label: string; type: string }[] = [
 // birth and the business's EIN, posted as JSON to /d/<token>/details (never in a URL: the form is method="post" and its script posts the
 // body), sealed on the server. A number already on file is never shown, only said to be on file; what was just typed comes back as its last
 // 4 and the field is emptied. Every word is LINK_COPY's.
-export function SecureDetails({ details }: { details: PortalView["details"] }) {
+// F2-C2 (funding F-2 spec §6.3): `owner`, on an owner's own link: their own numbers only, never the business's EIN (the database refuses it)
+export function SecureDetails({ details, owner = false }: { details: PortalView["details"]; owner?: boolean }) {
+  const fields = owner ? FIELDS.filter((f) => f.kind !== "ein") : FIELDS;
   const [errors, setErrors] = useState<Partial<Record<Kind, string>>>({});
   const [saved, setSaved] = useState<Partial<Record<Kind, string>>>({});
   const [result, setResult] = useState<{ text: string; error: boolean } | null>(null);
@@ -30,7 +32,7 @@ export function SecureDetails({ details }: { details: PortalView["details"] }) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
-    const typed = Object.fromEntries(FIELDS.map(({ kind }) => [kind, String(data.get(kind) ?? "").trim()])) as Record<Kind, string>;
+    const typed = Object.fromEntries(fields.map(({ kind }) => [kind, String(data.get(kind) ?? "").trim()])) as Record<Kind, string>;
     const stop = (text: string, marked: Partial<Record<Kind, string>> = {}) => {
       setErrors(marked);
       setResult({ text, error: true });
@@ -46,8 +48,8 @@ export function SecureDetails({ details }: { details: PortalView["details"] }) {
     if (!answer.ok) {
       if (answer.status === 429) return stop(LINK_COPY.detailsLimited);
       // a 400 names the numbers that are not one: each is marked, in the page's own words
-      const bad = Array.isArray(answer.body?.fields) ? (answer.body.fields as Kind[]).filter((k) => FIELDS.some((f) => f.kind === k)) : [];
-      if (answer.status === 400) return stop(LINK_COPY.detailsInvalid, Object.fromEntries((bad.length ? bad : FIELDS.map((f) => f.kind).filter((k) => typed[k])).map((k) => [k, LINK_COPY.detailsInvalid])));
+      const bad = Array.isArray(answer.body?.fields) ? (answer.body.fields as Kind[]).filter((k) => fields.some((f) => f.kind === k)) : [];
+      if (answer.status === 400) return stop(LINK_COPY.detailsInvalid, Object.fromEntries((bad.length ? bad : fields.map((f) => f.kind).filter((k) => typed[k])).map((k) => [k, LINK_COPY.detailsInvalid])));
       return stop(answer.message);
     }
     const values = (answer.data.values ?? []) as { kind: Kind; last4: string }[];
@@ -67,7 +69,7 @@ export function SecureDetails({ details }: { details: PortalView["details"] }) {
       <p className="meta">{LINK_COPY.detailsLead}</p>
       <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          {FIELDS.map(({ kind, label, type }) => {
+          {fields.map(({ kind, label, type }) => {
             const id = `details-${kind}`;
             const d = { hint: saved[kind] ?? (details.onFile[kind] ? LINK_COPY.detailsOnFile : null), error: errors[kind] };
             return (

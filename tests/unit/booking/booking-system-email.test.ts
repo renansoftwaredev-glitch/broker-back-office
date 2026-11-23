@@ -10,7 +10,7 @@ vi.mock("@/lib/supabase/server", async () => {
   return { createServerSupabase: async () => fake.client() };
 });
 vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => ({}) }));
-vi.mock("@/lib/sync/scoped-db", () => ({ scopedDb: () => ({}) }));
+vi.mock("@/lib/sync/scoped-db", () => ({ scopedDb: () => ({ rpc: async () => ({ data: null, error: null }) }) })); // SEC-1: the pay link's key (none here)
 vi.mock("@/lib/automation/one-off", async (original) => ({
   ...(await original<object>()),
   readRecipient: async () => RECIPIENT,

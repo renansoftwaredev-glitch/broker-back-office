@@ -389,7 +389,7 @@ describe("gaps in words", () => {
 describe("ranking", () => {
   const P = (name: string, products: string[], gates: Gate[] = []) => ({ name, gates, products });
 
-  test("no gates is Gates not published, every gate met is Open, anything else is Not yet", () => {
+  test("no gates is Requirements not published, every gate met is Open now, anything else is Not yet", () => {
     const met: Gate = { kind: "insurance", value: true, source: "t", url: "https://example.com/", verified_on: "2026-10-08" };
     const unmet: Gate = { ...met, kind: "months_in_business", value: 99 };
     const r = rankPrograms([P("none", []), P("met", [], [met]), P("mixed", [], [met, unmet])], f, []);
