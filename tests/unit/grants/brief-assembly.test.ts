@@ -517,6 +517,12 @@ describe("briefInputsHash", () => {
     expect(assembleBrief(inputs({ aiRuleId: 5 }), []).ai_rule).toEqual({ id: 5, rule: "allowed" });
   });
 
+  // FR-1 fix round 1 (FR-d, FR-m): the save is told the rules, statements and sections the build read, so one that lost its approval or quote
+  // during the build is a stale reason, never a refusal after the paid calls
+  it("carries to the save the rules, statements and sections the build read", () => {
+    expect(assembleBrief(inputs(), []).refs_read).toEqual({ requirement: [21], profile_item: [31, 32, 33, 34, 35], section: [41] });
+  });
+
   // final review I-1 (c), ruling T42c-d: what changed since call 0 read the inputs, part by part, for the save to name; none for the same inputs
   it("names each part of the key that changed since the build read it", () => {
     const read = inputs();

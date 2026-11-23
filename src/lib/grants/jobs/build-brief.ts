@@ -2,8 +2,9 @@ import "server-only";
 // Phase 3 Task 35 (spec §6.6, §6.7, §10.2, §10.3, §13.2; rulings P3-12, T29-a, T29-b; task-35-carries.md): the build_brief job writes one
 // application's strategy brief in four jobs, one model call each. Payload { brief_id, call } (dedupe key brief:<brief_id>:<call>); the job's
 // client_id is the account that pays. Call 0 reads the brief's inputs (gatherBriefInputs):
-//  * Call 0 first holds them to the request's own record (the research, the grant's version) and asks grant_brief_reuse: a ready or
-//    approved brief of the same application built from the same inputs is the answer, and this one is gone. Otherwise the hash and the inputs
+//  * Call 0 first holds them to the request's own record (the research, the grant's version) and asks grant_brief_reuse: a ready brief
+//    of the same application built from the same inputs is the answer, and this one is gone (FR-1 fix round 1: never an approved one, which
+//    is not in force at call 0, so a rebuild after Investigate further or a send-back builds). Otherwise the hash and the inputs
 //    are stored (build_inputs), code's claims are held to what the save refuses (fix round 1: else save_refused, before any spend), and the
 //    most the four calls can cost is checked against the monthly limit once (spec §6.7).
 //  * Final review I-1 (c), ruling T42c-d: every later job builds from the inputs call 0 stored, so a change after call 0 never ends the build.

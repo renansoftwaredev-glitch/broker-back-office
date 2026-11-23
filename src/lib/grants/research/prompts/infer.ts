@@ -32,7 +32,8 @@ export const SYSTEM = [
       "pattern's numbers stay in its own sentence; cite the pattern by its id instead.",
     'Never say that the funder prefers, favors or looks for something unless builds_on holds a published item that states it.',
     'Never write a word that promises an award or states a chance of winning ("guarantee", "will win", "chance", "odds", "probability"), and ' +
-      'never call an award record a "winning application" or a "successful proposal", or its recipients "winners".',
+      'never write "winning", "winner" or "winners", or "successful proposal" or "successful application" (one or more), of an award ' +
+      'record, its recipients or anything else.',
     `part: the part of the profile the statement is about, one of ${quoted(PROFILE_PARTS)}.`,
     'confidence: "low", "medium" or "high": how firmly the items it builds on support it.',
     "text: one plain sentence of at most 600 characters.",

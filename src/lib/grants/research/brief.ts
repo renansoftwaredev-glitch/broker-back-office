@@ -34,7 +34,7 @@ import { datesIn, holdsId } from "../extract/quote-check";
 import { type EntityType, FACT_CATALOGUE, type FactKey, STAFF_LOOKED_UP } from "../facts";
 import type { Citation, FindingView, ProfileItemView, RequirementView } from "../handoff/types";
 import { type Admin, JobError } from "../jobs/queue";
-import { isStale, licenceAllows } from "../knowledge/licence";
+import { isStale, licenceAllows, sentLicence } from "../knowledge/licence";
 import { documentInHand } from "../strategy-state";
 import { type AiUseRule, RULE_WORDS } from "./ai-rule";
 import { type BriefKey, cacheKey, canonicalJson } from "./cache-key";
@@ -121,6 +121,9 @@ export type BriefSave = {
   services: ServicesRisk | null;
   /** final review I-2: the AI-use rule the build read; grant_brief_save marks the brief stale when grant_ai_drafting_scope now gives another */
   ai_rule: { id: number | null; rule: string };
+  /** FR-1 fix round 1 (FR-d, FR-m): the rules, statements and sections the build read; grant_claim_valid lets a code or model claim on one of
+   * them that lost its approval or its quote during the build through, and grant_brief_save marks the brief stale instead */
+  refs_read: { requirement: number[]; profile_item: number[]; section: number[] };
   facts_used: { id: number; state: string; confirmed_at: string | null; evidence_gone: boolean }[];
   awards_used: { award_id: number; rule: string }[];
   missing_keys: string[];
@@ -238,8 +241,9 @@ export async function gatherBriefInputs(admin: Admin, applicationId: number): Pr
     const s = citations.find((c) => c.id === sectionId);
     const version = one(s?.version ?? null);
     const doc = one(s?.item ?? null);
-    if (!s || !version || !doc || quote === null) return null;
-    return { sectionId: s.id, quote, page: page ?? s.page_from, title: doc.title, url: version.final_url ?? doc.source_url, retrievedAt: version.retrieved_at, licenceStatus: doc.licence_status };
+    const licenceStatus = doc ? sentLicence(doc.licence_status) : null; // FR-1 fix round 1 (FR-k): an excluded document is never cited
+    if (!s || !version || !doc || quote === null || licenceStatus === null) return null;
+    return { sectionId: s.id, quote, page: page ?? s.page_from, title: doc.title, url: version.final_url ?? doc.source_url, retrievedAt: version.retrieved_at, licenceStatus };
   };
   const items: BriefInputs["items"] = itemRows.map((i) => ({
     id: i.id, part: i.part as ProfilePart, claim_type: i.claim_type as ClaimType, text: i.text, value: i.value ?? null, citation: citationOf(i.section_id, i.quote, i.page),
@@ -684,6 +688,7 @@ export function assembleBrief(i: BriefInputs, drafts: readonly DraftRead[]): Bri
     funder_id: i.funderId,
     services: i.services ?? null,
     ai_rule: aiRuleOf(i),
+    refs_read: { requirement: i.requirements.map((r) => r.id), profile_item: i.items.map((x) => x.id), section: i.sections.map((x) => x.id) },
     facts_used: factsRead(i).map((f) => ({ id: f.id, state: f.state, confirmed_at: f.confirmed_at, evidence_gone: evidenceGone(f) })),
     awards_used: i.comparables,
     missing_keys: [...new Set(claims.flatMap((c) => (c.needed_fact_key === null ? [] : [c.needed_fact_key])))].sort(),

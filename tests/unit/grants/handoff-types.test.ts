@@ -5,8 +5,11 @@ import { readFileSync } from "node:fs";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { AWARD_RECORDS_LINE } from "@/components/grants/award-records";
 import { AWARD_NOTE, packetCitation, packetValue, quotedUnder, recordQuoteLicence, requirementFindingIdOf, usableQuoteWords } from "@/lib/grants/handoff/packet";
+import { LICENCE_STATUSES, type SentLicenceStatus, sentLicence } from "@/lib/grants/knowledge/licence";
+import type { PatternValue } from "@/lib/grants/awards/patterns";
+import type { GrantDocKind } from "@/lib/grants/documents";
 import { scanVerdict } from "@/lib/grants/scan";
-import type { PacketBlock, PacketVersions, WriterBlocked, WriterPacket } from "@/lib/grants/handoff/types";
+import type { Citation, ClaimView, KnowledgeRef, PacketBlock, PacketVersions, SectionRef, WriterBlocked, WriterPacket } from "@/lib/grants/handoff/types";
 import type { GuideStep } from "@/lib/grants/guide/steps";
 
 const TODAY = "2026-11-22";
@@ -50,6 +53,17 @@ describe("quotedUnder (A8, I-2): a quoted field never holds more than its record
     expect(packetCitation(section, version, { ...doc, revoked_at: "2026-11-01T00:00:00Z" }, TEXT, null, TODAY)).toBeNull();
     expect(packetCitation(section, version, doc, null, null, TODAY)).toBeNull();
     expect(packetCitation(undefined, version, doc, TEXT, null, TODAY)).toBeNull();
+  });
+  // FR-1 fix round 1 (ruling FR-k): the packet names a licence by one of the table's values, never "excluded" (an excluded document is
+  // never cited, retrieved or quoted), so a citation on one is withheld
+  it("names a licence by the table's values, never excluded, and withholds a citation on an excluded document", () => {
+    const knowledge = readFileSync("supabase/migrations/20261115000500_grants_knowledge.sql", "utf8");
+    const listed = knowledge.match(/licence_status text not null check \(licence_status in \(([^)]+)\)\)/)?.[1]?.match(/'([a-z_]+)'/g)?.map((v) => v.slice(1, -1));
+    expect(listed).toEqual([...LICENCE_STATUSES]);
+    expect(LICENCE_STATUSES.map(sentLicence)).toEqual(["public_domain_us_gov", "open_licence", "licensed", "permission_on_file", "agency_owned", "link_only", null]);
+    expect(sentLicence("program_record")).toBeNull();
+    const doc = { ...licence({ licence_status: "excluded" }), title: "Excluded guide", source_url: null };
+    expect(packetCitation({ id: 41, page_from: 1 }, { final_url: null, retrieved_at: "2026-11-01T00:00:00Z" }, doc, TEXT, null, TODAY)).toBeNull();
   });
   it("reports the usable limit: 0 where quoting or model processing is banned (M-4)", () => {
     expect(usableQuoteWords(licence({ licence_status: "licensed", licence_scope: ["store", "quote"], max_quote_words: 50 }), TODAY)).toBe(0);
@@ -137,6 +151,29 @@ describe("the spec §18.1 types", () => {
     expectTypeOf<WriterPacket["aiUse"]["scope"]>().toEqualTypeOf<"full_drafting" | "strategy_outline_review_only">();
     expectTypeOf<WriterPacket["eligibility"]["decision"]>().toEqualTypeOf<"eligible">();
     expectTypeOf<WriterPacket["strategy"]["recommendation"]>().toEqualTypeOf<"proceed">();
+  });
+  // FR-1 fix round 1 (ruling FR-k, contract A9): narrowed to what the builder sends, so Phase 4's compile check runs in the plan's direction
+  it("names only what the builder sends", () => {
+    for (const t of [expectTypeOf<Citation["licenceStatus"]>(), expectTypeOf<KnowledgeRef["licenceStatus"]>(), expectTypeOf<SectionRef["licenceStatus"]>()]) {
+      t.toEqualTypeOf<SentLicenceStatus>();
+    }
+    expectTypeOf<SentLicenceStatus>().toEqualTypeOf<"public_domain_us_gov" | "open_licence" | "licensed" | "permission_on_file" | "agency_owned" | "link_only">();
+    type F = WriterPacket["funder"];
+    expectTypeOf<F["mission"][number]["part"]>().toEqualTypeOf<"mission">();
+    expectTypeOf<F["priorities"][number]["part"]>().toEqualTypeOf<"priority">();
+    expectTypeOf<F["purpose"][number]["part"]>().toEqualTypeOf<"program_purpose">();
+    expectTypeOf<F["restrictions"][number]["part"]>().toEqualTypeOf<"restriction">();
+    expectTypeOf<F["outcomes"][number]["part"]>().toEqualTypeOf<"outcome_information">();
+    expectTypeOf<F["mission"][number]["claim_type"]>().toEqualTypeOf<"official_requirement">();
+    expectTypeOf<F["mission"][number]["value"]>().toEqualTypeOf<null>();
+    expectTypeOf<F["reviewerGuidance"][number]["value"]>().toEqualTypeOf<{ criterion_item_id: number | null } | null>();
+    expectTypeOf<F["analysis"][number]["claim_type"]>().toEqualTypeOf<"reasonable_analysis">();
+    expectTypeOf<WriterPacket["awards"]["patterns"][number]["claim_type"]>().toEqualTypeOf<"historical_pattern">();
+    expectTypeOf<WriterPacket["awards"]["patterns"][number]["value"]>().toEqualTypeOf<PatternValue>();
+    expectTypeOf<Extract<WriterPacket["rubric"], { published: false }>["note"]["claim_type"]>().toEqualTypeOf<"missing_evidence">();
+    expectTypeOf<WriterPacket["client"]["facts"][number]["claim_type"]>().toEqualTypeOf<"verified_fact">();
+    expectTypeOf<WriterPacket["client"]["claimsWithoutEvidence"][number]["claim_type"]>().toEqualTypeOf<"missing_evidence">();
+    expectTypeOf<ClaimView["neededDocKind"]>().toEqualTypeOf<GrantDocKind | null>();
   });
 });
 

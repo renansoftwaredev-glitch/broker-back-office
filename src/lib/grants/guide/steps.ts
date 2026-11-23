@@ -79,11 +79,11 @@ export function guideFor(s: GuideSnapshot): GuideStep[] {
   };
   const keys = GUIDE_STEP_KEYS.filter((k) => k !== "disclosure" || s.mayCoverServices);
   const currentAt = keys.findIndex((k) => !done[k]);
-  // final review I-4: while the packet is blocked the writing step says so, with the block's words as its reason; after an approved Decline
-  // its action is Withdraw (on the application page)
+  // final review I-4: while the packet is blocked the writing step says so, with the block's words as its reason; after an approved Decline in
+  // force its action is Withdraw (on the application page), whatever block comes first (FR-1 fix round 1: a closed grant, test data)
   const block = packetBlock(s);
   const words = (key: GuideStepKey) => (key === "writing" && block !== null ? { title: NOT_READY_FOR_WRITING, why: PACKET_BLOCK_WORDS[block] } : GUIDE_WORDS[key]);
-  const declined = block === "recommendation_not_proceed" && s.brief.recommendation === "decline";
+  const declined = s.brief.state === "approved" && s.brief.recommendation === "decline" && BRIEF_IN_FORCE.includes(s.stage);
   return keys.map((key, i): GuideStep => {
     let { why } = words(key);
     let label = ACTION_LABELS[key];

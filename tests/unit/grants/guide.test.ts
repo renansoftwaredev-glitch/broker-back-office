@@ -112,6 +112,22 @@ describe("guideFor", () => {
     expect(step(snap({ stage: "strategy_in_progress", brief: { state: "approved", recommendation: "decline" } }), "writing").action).toBeNull();
     expect(step(snap({ brief: { state: "approved", recommendation: "investigate" } }), "writing").action).toBeNull();
   });
+  // FR-1 fix round 1 (re-review I-4): a Decline offers Withdraw whatever block comes first: a closed grant ("Only Decline is possible now"), a
+  // customer not marked eligible, test data
+  it("offers Withdraw after an approved Decline whatever the packet block is", () => {
+    const decline = { brief: { state: "approved" as const, recommendation: "decline" as const } };
+    const cases: [Partial<GuideSnapshot>, string][] = [
+      [{ ...decline, closed: true }, PACKET_BLOCK_WORDS.grant_closed],
+      [{ ...decline, decision: "needs_verification" }, PACKET_BLOCK_WORDS.not_eligible],
+      [{ ...decline, testData: true }, PACKET_BLOCK_WORDS.test_data],
+    ];
+    for (const [c, words] of cases) {
+      expect(step(snap(c), "writing"), JSON.stringify(c)).toMatchObject({
+        title: "Not ready for writing", why: words, action: { label: "Withdraw", href: BASE },
+      });
+    }
+    expect(nextStep(snap({ ...decline, closed: true }))).toMatchObject({ key: "writing", action: { label: "Withdraw" } });
+  });
   it("points every action at a real app route", () => {
     const patterns = APP_ROUTES.map((r) => new RegExp(`^${r.replace(/\[[^\]]+\]/g, "[^/]+")}$`));
     const cases: Partial<GuideSnapshot>[] = [

@@ -436,6 +436,23 @@ it("builds a ready brief though its application was re-checked between calls, wh
   expect(brief).toEqual({ status: "ready", fail_code: null, stale_reason: null });
 });
 
+// FR-1 fix round 1 (fr1-re-review.md New Breakage 1): after Investigate further and a re-check that changes nothing, building the brief again
+// builds a new one; the approved brief is never handed back (it is not in force at call 0), so the guide never loops
+it("builds the brief again after it was approved as Investigate further and re-checked with no change: a new build, ready", async () => {
+  const approved = (await briefsOf(two.applicationId)).find((b) => b.status === "ready")!; // the one the case above built
+  expect((await staff.client.rpc("grant_brief_submit", { p_brief_id: approved.id })).error).toBeNull();
+  expect((await owner.client.rpc("grant_brief_approve", { p_brief_id: approved.id, p_recommendation: "investigate", p_note: null as unknown as string })).error).toBeNull();
+  await work(); // the approval's re-check (this file's handler saves nothing)
+  landRecheck(two.applicationId, false);
+  const calls = briefCalls();
+  const id = await request(two.applicationId);
+  await work();
+  expect(briefCalls()).toBe(calls + 4);
+  const briefs = await briefsOf(two.applicationId);
+  expect(briefs.find((b) => b.id === id)).toMatchObject({ status: "ready" });
+  expect(briefs.find((b) => b.id === approved.id)).toMatchObject({ status: "approved" });
+});
+
 it("over the monthly AI limit, call 0 makes no call, records cap_reached and ends the brief failed", async () => {
   // $1 left: one call's most (about $0.30) fits, the four calls' (about $2) does not, so only the reserve checked once stops it (spec §6.7)
   const facts = ok(await admin.rpc("ai_step_facts", { p_client_id: clientId }), "read the AI limit") as { cap_cents: number };
