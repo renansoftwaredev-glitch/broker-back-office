@@ -14,7 +14,7 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { MAX_VALUE_CENTS } from "@/lib/money";
 import { aiCostMicrocents } from "./prices";
-import { AI_MODELS, type AiFacts, type AiUsage, AiError, aiConfigured, anthropic, apiFailure, usageOf } from "./step";
+import { AI_MODELS, type AiFacts, type AiRun, type AiUsage, AiError, aiConfigured, anthropic, apiFailure, metered, usageOf } from "./step";
 
 export type StatementModel = typeof AI_MODELS.draft | typeof AI_MODELS.classify;
 export const STATEMENT_MODEL: StatementModel = AI_MODELS.draft;
@@ -247,11 +247,18 @@ export const PROMPT_TOKENS = Math.ceil((STATEMENT_SYSTEM.length + TASK.length + 
  * `timeoutMs` (fix round 1 I1): the worker passes the smaller of 240 s and its time left minus a margin; at most 240 s; with none left
  * nothing is called (AI_NO_ANSWER with no usage).
  */
-export async function readStatement(p: { pdf: Uint8Array; pageCount: number; client?: Anthropic; model?: StatementModel; timeoutMs?: number }): Promise<{ answer: StatementAnswer; usage: AiUsage }> {
+// AIO-1 (B3, B4): `run`, the client's ledger and AI switch, asked before the call (AI off: AiError AI_OFF, nothing read)
+type ReadInput = { pdf: Uint8Array; pageCount: number; run: AiRun; client?: Anthropic; model?: StatementModel; timeoutMs?: number };
+export async function readStatement(p: ReadInput): Promise<{ answer: StatementAnswer; usage: AiUsage }> {
   const model = p.model ?? STATEMENT_MODEL;
   const client = anthropic(p.client);
   const limit = Math.min(p.timeoutMs ?? STATEMENT_TIMEOUT_MS, STATEMENT_TIMEOUT_MS);
   if (!(limit > 0)) throw new AiError("AI_NO_ANSWER");
+  return metered(p.run, model, () => readOnce(p, client, model, limit), (out) => out.usage);
+}
+
+async function readOnce(p: ReadInput, client: Anthropic, model: StatementModel, limit: number): Promise<{ answer: StatementAnswer; usage: AiUsage }> {
+  const signal = AbortSignal.timeout(limit);
   let message: Anthropic.Beta.BetaMessage;
   try {
     const stream = client.beta.messages.stream(
@@ -274,13 +281,15 @@ export async function readStatement(p: { pdf: Uint8Array; pageCount: number; cli
         ...(model !== AI_MODELS.classify && { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
       },
       // the SDK's timeout stops at the response's headers; the signal bounds the whole streamed call
-      { timeout: limit, maxRetries: 0, signal: AbortSignal.timeout(limit) },
+      { timeout: limit, maxRetries: 0, signal },
     );
     message = await stream.finalMessage();
   } catch (error) {
     const failed = apiFailure(error);
     // F1-6b C456: only a call that may have reached the provider (a timeout, an abort, a reset or a dropped stream) can be billed
-    if (failed.code === "AI_NO_ANSWER") throw new AiError("AI_NO_ANSWER", null, null, neverOpened(error) ? null : timeoutUsage(p.pageCount, model));
+    if (failed.code === "AI_NO_ANSWER") {
+      throw Object.assign(new AiError("AI_NO_ANSWER", null, null, neverOpened(error) ? null : timeoutUsage(p.pageCount, model)), { timedOut: failed.timedOut || signal.aborted });
+    }
     throw Object.assign(failed, { cause: error }); // C487: the API's own error, for the worker's log line (statement-server.ts callFailure)
   }
   const served = typeof message.model === "string" && message.model ? message.model : model;

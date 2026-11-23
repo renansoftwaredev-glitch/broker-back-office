@@ -54,6 +54,7 @@ function receptionistModel(body: Record<string, unknown>) {
 const streamedCalls = () => claude.bodies.filter((raw) => (JSON.parse(raw) as { stream?: boolean }).stream === true).length;
 
 type Demo = { prospectId: number; clientId: number; calendarId: number };
+let restoreOwnAgency: () => void;
 // A prospect as DS-4's Save leaves it, made with DS-2's own definers: a client marked as Trifecta's own with the AI tier (the owner's
 // client_internal_set and client_plan_set), the "Service visits" calendar at the customer's address hosted by the owner on weekdays, and
 // demo_prospect_save with that calendar (the receptionist settings, live). `open`: business hours on every day, else none (closed).
@@ -70,19 +71,15 @@ async function demoProspect(name: string, { open = true }: { open?: boolean } = 
     ${open ? `insert into public.client_business_hours (client_id, weekday, opens, closes) select ${clientId}, d, '00:00', '23:59' from generate_series(0, 6) d;` : ""}
   end $$`);
   const calendarId = ok(await admin.from("calendars").select("id").eq("client_id", clientId).single(), "read the calendar").id;
-  const restore = asOwnAgency(fx.agencyId); // C608: only our own agency's owner saves a demo prospect; the chat itself needs nothing more
-  try {
-    const prospectId = ok(
-      await owner.client.rpc("demo_prospect_save", {
-        p_client_id: clientId, p_business_name: name, p_business_phone: "+16105551234", p_website: "https://comfort.example.com", p_trade: "hvac", p_area: "Allentown, PA",
-        p_fee_cents: 8_900, p_fee_label: "diagnostic", p_urgent_words: [...TRADE_FACTS.hvac.urgent], p_on_call_phone: "+16105559876", p_timezone: ZONE, p_calendar_id: calendarId,
-      }),
-      "save the prospect",
-    );
-    return { prospectId, clientId, calendarId };
-  } finally {
-    restore();
-  }
+  // C608: only our own agency's owner saves a demo prospect; C609: and only its prospects chat (the agency is ours for the whole file)
+  const prospectId = ok(
+    await owner.client.rpc("demo_prospect_save", {
+      p_client_id: clientId, p_business_name: name, p_business_phone: "+16105551234", p_website: "https://comfort.example.com", p_trade: "hvac", p_area: "Allentown, PA",
+      p_fee_cents: 8_900, p_fee_label: "diagnostic", p_urgent_words: [...TRADE_FACTS.hvac.urgent], p_on_call_phone: "+16105559876", p_timezone: ZONE, p_calendar_id: calendarId,
+    }),
+    "save the prospect",
+  );
+  return { prospectId, clientId, calendarId };
 }
 const start = (demo: Demo) => as(owner, () => startDemoChat({ prospectId: demo.prospectId })).then(data);
 const say = (demo: Demo, chat: { session: string; gen: number }, text: string) => as(owner, () => sayDemoLine({ prospectId: demo.prospectId, ...chat, text }));
@@ -95,6 +92,7 @@ beforeAll(async () => {
   claude.reply = receptionistModel;
   fx = await Fixture.create(admin);
   owner = await fx.owner();
+  restoreOwnAgency = asOwnAgency(fx.agencyId);
 });
 afterEach(async () => {
   dropTestTriggers();
@@ -104,6 +102,7 @@ afterEach(async () => {
   await fx.resetClients();
 });
 afterAll(async () => {
+  restoreOwnAgency();
   await fx.cleanup();
   await claude.close();
 });
@@ -113,6 +112,25 @@ const withModel = () => {
 };
 
 describe("the typed demo chat", () => {
+  // Task AIO-1 Part A (B3, B4): one press turns the client's AI off; each model call has its ledger row
+  test("with AI turned off a line that needs the model is refused in plain words and calls nothing; back on, the call has its ledger row", async () => {
+    withModel();
+    const demo = await demoProspect("Switched Comfort");
+    const chat = await start(demo);
+    superuserExec(`insert into public.client_ai_off (client_id) values (${demo.clientId})`);
+    await expect(say(demo, chat, "Which brands do you recommend?")).resolves.toEqual({ ok: false, error: DEMO_WORDS.aiOff });
+    expect(streamedCalls()).toBe(0);
+    expect(ok(await admin.from("ai_runs").select("id").eq("client_id", demo.clientId), "read the AI runs")).toEqual([]);
+    expect(data(await say(demo, chat, "How much to fix a furnace?")).said).toEqual([LINES.feeQuote({ cents: 8_900, label: "diagnostic" })]);
+    superuserExec(`delete from public.client_ai_off where client_id = ${demo.clientId}`);
+    expect(data(await say(demo, chat, "Which brands do you recommend?")).said).toEqual(["Sure, I can help with that."]);
+    expect(streamedCalls()).toBe(1);
+    const runs = ok(await admin.from("ai_runs").select("door, status, cost_microcents").eq("client_id", demo.clientId), "read the AI runs");
+    expect(runs).toEqual([{ door: "demo_chat", status: "ok", cost_microcents: expect.any(Number) }]);
+    const usage = ok(await admin.from("ai_usage").select("cost_microcents").eq("client_id", demo.clientId).single(), "read the AI use");
+    expect(Number(usage.cost_microcents)).toBe(Number(runs[0]!.cost_microcents));
+  });
+
   test("a booking line books a real visit (booked_via ai) at the caller's address; End writes the transcript and the three summary lines; nothing is sent", async () => {
     withModel();
     const demo = await demoProspect("Comfort Air");
@@ -199,6 +217,9 @@ describe("the typed demo chat", () => {
     const month = `${new Intl.DateTimeFormat("en-CA", { timeZone: ZONE, year: "numeric", month: "2-digit" }).format(new Date())}-01`;
     ok(await admin.from("ai_usage").upsert({ client_id: demo.clientId, month, cost_microcents: 1_000_000_000_000, calls: 1 }, { onConflict: "client_id,month" }).select("client_id"), "spend the cap");
     const chat = await start(demo);
+    // C609: only our own agency's prospects chat, and our own agency has no monthly cap (EN970): the cap is met once the agency is no longer ours
+    restoreOwnAgency();
+    restoreOwnAgency = () => {};
     await expect(say(demo, chat, "Which brands do you recommend?")).resolves.toEqual({ ok: false, error: DEMO_WORDS.aiCap });
     expect(streamedCalls()).toBe(0);
     expect(((await sessionOf(chat.session)).brain as { state: { callerTurns: number } }).state.callerTurns).toBe(0);
@@ -211,6 +232,7 @@ describe("the typed demo chat", () => {
     expect(streamedCalls()).toBe(0);
     // EN812 M6: a line over 500 characters is refused in plain words
     await expect(say(demo, chat, "a".repeat(501))).resolves.toMatchObject({ ok: false, fieldErrors: { text: DEMO_WORDS.tooLong } });
+    restoreOwnAgency = asOwnAgency(fx.agencyId);
   });
 
   // DS-7 (C534, C535): staging's 400 gave "Please leave a message after the tone." in a typed chat, and a log with the status only. DS-9

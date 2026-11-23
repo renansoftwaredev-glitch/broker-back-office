@@ -458,6 +458,7 @@ Each job is listed once, `active` = `true`:
 
 | Job | Schedule (UTC) | What it does |
 | --- | --- | --- |
+| `ai-runs-trim` | `19 4 * * *` | AI activity rows (the run ledger, Task AIO-1) older than 13 months go |
 | `alerts-trim` | `47 3 * * *` | Team alerts older than 13 months go |
 | `appointment-series` | `*/15 * * * *` | Repeating bookings: announces each series' next visit (its confirmation and reminders) and books its next visits ahead (Task R5d-2) |
 | `app-errors-trim` | `13 4 * * *` | Errors not seen for 30 days go (newest 500 kept); resolved health problems after 90 days |

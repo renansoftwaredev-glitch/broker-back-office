@@ -188,6 +188,14 @@ export const getDemoClient = cache(async (clientId: number): Promise<boolean> =>
   return data === true;
 });
 
+// AIO-1 B3: whether an owner or admin turned all AI off for the client (a client_ai_off row; every member who reaches the client reads it)
+export const getAiOff = cache(async (clientId: number): Promise<boolean> => {
+  const supabase = await createServerSupabase();
+  const { data, error } = await supabase.from("client_ai_off").select("client_id").eq("client_id", clientId).maybeSingle();
+  if (error) throw Object.assign(new Error(`could not read the AI switch (${error.code})`), { code: error.code });
+  return data !== null;
+});
+
 // Ruling EN283: whether the client's agency is the demo workspace (agencies.is_demo), whose sends are recorded "Demo: not sent" and never
 // sent. The client list's own agencies(is_demo) embed, as the shell reads it (toSidebarClients), else this client's row alone, once a
 // request. Throws when the read fails.

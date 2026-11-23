@@ -207,6 +207,9 @@ insert into contact_scores (client_id, contact_id, score) select client_id, id, 
 insert into score_events (client_id, contact_id, rule_id, event_kind, points, automation_event_id)
   select k.client_id, k.id, r.id, 'payment.received', 20, k.id from contacts k join scoring_rules r on r.client_id = k.client_id;
 insert into ai_usage (client_id, month, cost_microcents, calls) select id, date_trunc('month', now() at time zone 'utc')::date, 100, 1 from clients;
+-- AIO-1: the AI switch (every member who reaches the client reads it) and a run of the ledger (owners and admins), written by their definers only
+insert into client_ai_off (client_id) select id from clients;
+insert into ai_runs (client_id, door, model, month) select id, 'workflow', 'claude-haiku-5-5', date_trunc('month', now())::date from clients;
 -- client messages (Task 72; queued by client_message_queue, written by the engine): one per contact
 insert into client_messages (client_id, contact_id, template, content_class, fallback_title, due_at)
   select client_id, id, 'status_update', 'status', 'Send the client: An update on your file', now() from contacts;
@@ -396,7 +399,8 @@ create function pg_temp.admin_only() returns text[] language sql as $$
   select coalesce(array_agg(t order by t collate "C"), '{}')
   from unnest(array['a2p_registrations', 'audit_log', 'client_billing', 'client_fee_defaults', 'client_grants', 'client_plans', 'commission_events', 'commission_lines', 'commission_rules', 'commissions', 'connect_invites', 'contact_merges', 'deal_fees', 'lender_commission_rules', 'payouts', 'proposal_versions',
                     'proposals', 'signing_template_contents', 'usage_counters', 'vault_access_log', 'vault_value_reviews',
-                    'statement_figures', 'statement_flags', 'statement_periods', 'statement_reads']) t -- F1-3b: the vault grant's (G1)
+                    'statement_figures', 'statement_flags', 'statement_periods', 'statement_reads', -- F1-3b: the vault grant's (G1)
+                    'ai_runs']) t -- AIO-1: the AI activity ledger is owners' and admins' (staff see only that AI is off, client_ai_off)
   where to_regclass('public.' || t) is not null
 $$;
 

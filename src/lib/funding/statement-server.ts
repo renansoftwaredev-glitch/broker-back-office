@@ -17,6 +17,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { APIError } from "@anthropic-ai/sdk";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readStatement, statementReaderBlocked } from "@/lib/ai/statement";
+import { aiRun } from "@/lib/ai/run";
 import { AiError, type AiUsage } from "@/lib/ai/step";
 import type { Database, Json } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -41,7 +42,7 @@ export function retryAt(attempts: number, now = Date.now()): string | null {
 }
 
 /** The code a failed call leaves on its read: "unreadable" (the plain words, statements.ts READ_WORDS) for a 413 or a too-dense PDF's 400. */
-export const failureCode = (error: AiError): string => (readFailureWords(error) ? "unreadable" : error.code);
+export const failureCode = (error: AiError): string => (readFailureWords(error) ? "unreadable" : error.code === "AI_OFF" ? "AI001" : error.code); // AIO-1: AI off keeps its words
 
 // The run's record on the read of a call that was billed: no content, only the model, tokens and cost, and the file's facts
 const record = (usage: AiUsage | null, estimated: boolean, file: { sha256: string; pageCount: number; pagesScanned: number[] }) =>
@@ -126,7 +127,8 @@ async function readOne(admin: Admin, read: Claimed, deadline: number, client?: A
   const file = { sha256: check.sha256, pageCount: check.pageCount, pagesScanned: scanned };
   const { data: facts, error: factsError } = await db.rpc("ai_step_facts", {});
   if (factsError) throw dbError("read the AI limit", factsError);
-  const limit = facts as { used_microcents?: number; cap_cents?: number | null } | null;
+  const limit = facts as { used_microcents?: number; cap_cents?: number | null; ai_off?: boolean } | null;
+  if (limit?.ai_off === true) return fail("AI001", null, null); // AIO-1 B3: AI turned off for the client (CODE_MESSAGES.AI001; the door refuses it too)
   // Ruling EN970 (F2-P): a null cap is none (our own agency's client); a missing one is $0 (fail closed)
   const cap = limit?.cap_cents === undefined ? 0 : limit.cap_cents;
   const blocked = statementReaderBlocked({ lenderHub: read.lender_hub, pages: check.pageCount, used_microcents: limit?.used_microcents ?? 0, cap_cents: cap }, client);
@@ -134,7 +136,7 @@ async function readOne(admin: Admin, read: Claimed, deadline: number, client?: A
 
   let result;
   try {
-    result = await readStatement({ pdf: bytes, pageCount: check.pageCount, client, timeoutMs: deadline - Date.now() - SAVE_MARGIN_MS });
+    result = await readStatement({ pdf: bytes, pageCount: check.pageCount, client, timeoutMs: deadline - Date.now() - SAVE_MARGIN_MS, run: aiRun(db, "statement") });
   } catch (caught) {
     if (!(caught instanceof AiError)) throw caught;
     console.error("statement read failed", { read: read.id, step: "call", ...callFailure(caught) }); // C487

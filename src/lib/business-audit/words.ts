@@ -21,6 +21,7 @@ const REASONS: Record<string, string> = {
   NO_QUESTIONS: "The general checks have no questions to ask; choose an industry",
   NO_CITY: "No city was given for the questions",
   AI_CAP_REACHED: "This month's AI spending limit for the account is reached",
+  AI_OFF: "AI is off for the account", // AIO-1 B3
   AI_NO_TIME: "Too little time was left in this run; the next run asks again",
   OPTED_OUT: "The site is on the opt-out list",
   ROBOTS_DISALLOWED: "The site asks automated readers not to read this page",

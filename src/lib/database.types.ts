@@ -135,6 +135,26 @@ isOneToOne: true
       referencedColumns: ["id"]
     }
                   ]
+                },"ai_runs": {
+                  Row: {
+                    "client_id": number,"cost_microcents": number,"created_at": string,"door": string,"error_code": string | null,"finished_at": string | null,"id": number,"input_tokens": number,"model": string,"month": string,"output_tokens": number,"started_at": string,"status": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"cost_microcents"?: number,"created_at"?: string,"door": string,"error_code"?: string | null,"finished_at"?: string | null,"id"?: never,"input_tokens"?: number,"model": string,"month": string,"output_tokens"?: number,"started_at"?: string,"status"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"cost_microcents"?: number,"created_at"?: string,"door"?: string,"error_code"?: string | null,"finished_at"?: string | null,"id"?: never,"input_tokens"?: number,"model"?: string,"month"?: string,"output_tokens"?: number,"started_at"?: string,"status"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "ai_runs_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"ai_usage": {
                   Row: {
                     "calls": number,"client_id": number,"cost_microcents": number,"created_at": string,"month": string,"updated_at": string
@@ -911,6 +931,26 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "phone_numbers"
       referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"client_ai_off": {
+                  Row: {
+                    "client_id": number,"created_at": string,"turned_off_at": string,"turned_off_by": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"turned_off_at"?: string,"turned_off_by"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"turned_off_at"?: string,"turned_off_by"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "client_ai_off_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: true
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
     }
                   ]
                 },"client_ai_replies": {
@@ -4837,6 +4877,12 @@ isOneToOne: false
 "ai_reply_take":
 { Args: { "p_client_id": number,"p_conversation_id": number,"p_key": number,"p_lock": string }; Returns: string
                            },
+"ai_run_begin":
+{ Args: { "p_client_id": number,"p_door": string,"p_model": string }; Returns: number
+                           },
+"ai_run_finish":
+{ Args: { "p_client_id": number,"p_cost": number,"p_error": string,"p_id": number,"p_input": number,"p_model": string,"p_output": number,"p_status": string }; Returns: boolean
+                           },
 "ai_status":
 { Args: { "p_client_id": number }; Returns: Json
                            },
@@ -4845,6 +4891,9 @@ isOneToOne: false
                            },
 "ai_suggestion_store":
 { Args: { "p_body": string,"p_client_id": number,"p_conversation_id": number,"p_nonce": string }; Returns: undefined
+                           },
+"ai_switch_set":
+{ Args: { "p_client_id": number,"p_on": boolean }; Returns: boolean
                            },
 "ai_usage_add":
 { Args: { "p_client_id": number,"p_cost": number,"p_model": string }; Returns: number
@@ -5452,6 +5501,9 @@ isOneToOne: false
                            },
 "demo_chat_begin":
 { Args: { "p_client_id": number,"p_first_name": string }; Returns: Json
+                           },
+"demo_line_open":
+{ Args: Record<PropertyKey, never>; Returns: boolean
                            },
 "demo_prospect_live":
 { Args: { "p_client_id": number }; Returns: number

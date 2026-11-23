@@ -13,7 +13,7 @@
 //   through; after "are you a person?" or "is this AI?" a yes hands over to a person; a price question says the fee line only when
 //   Context.fee is set (only the demo driver sets it), else the price line. The text runner (text-runner.ts) drives this same function.
 import { addressProblem, addressTurn, addressWords, askedAddress, asksForPersonVoice, asksForVisit, bookingYes, bookYesWord, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, lineAddress, maskTurn, moneyQuestion, namesFee, namesPlace, notMe, numberBeyond, numbersOnly, pickedSlot, plainNo, plainYes, realYes, saidYes, sameAddress, saysAny, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, visitDay, wordProblem, yesTo } from "./checks";
-import { localDate } from "@/lib/time";
+import { localDate, todayWords } from "@/lib/time";
 import { type Fee, LINES, spokenTime, withoutFee } from "./lines";
 import { cardScan, maskVoice } from "./numbers";
 import type { ReceptionistOutcome } from "./outcomes";
@@ -305,7 +305,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
     // DS-8: what the spoken turns (no tool history) cannot show the model: today in the business's zone, for find_times' from_day, and the
     // times code last read, by the number book takes, with their service
     const day = new Date(now);
-    const today = `${new Intl.DateTimeFormat("en-US", { timeZone: ctx.zone, weekday: "long" }).format(day)} ${localDate(day, ctx.zone)}`;
+    const today = todayWords(ctx.zone, day); // AIO-1 B12: the one form every date-aware prompt reads
     const offered = !onOffer() ? "" : s.slots.map((slot, i) => `${i + 1} ${spokenTime(slot.start, ctx.zone, day)} (${visitName(slot.serviceId) ?? "your visit"})`).join("; ");
     out.push({ type: "ask", ask: s.ask, turns, facts: { "call.today": today, ...(offered ? { "call.times_offered": offered } : {}) } });
   };

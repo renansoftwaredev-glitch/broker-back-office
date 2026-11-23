@@ -10,7 +10,7 @@
 import { parseArgs } from "node:util";
 import type Anthropic from "@anthropic-ai/sdk";
 import { aiCostMicrocents } from "@/lib/ai/prices";
-import { AI_MODELS, aiConfigured, type AiUsage, RECEPTIONIST_MAX_TOKENS, type ReceptionistEvent, receptionistSystem, streamReceptionist } from "@/lib/ai/step";
+import { AI_MODELS, aiConfigured, type AiRun, type AiUsage, RECEPTIONIST_MAX_TOKENS, type ReceptionistEvent, receptionistSystem, streamReceptionist } from "@/lib/ai/step";
 import { type Context, initialState, type Turn } from "@/lib/receptionist/brain";
 import { DANGER_PHRASES, END_CALL_PHRASES } from "@/lib/receptionist/checks";
 import { LINES } from "@/lib/receptionist/lines";
@@ -18,6 +18,9 @@ import { runTurn, type TextIO, type TextOut } from "@/lib/receptionist/text-runn
 import { runTool, type ToolRequest, toolDefs, type ToolSession } from "@/lib/receptionist/tools";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
+
+// shortcut: an eval run belongs to no client, so it writes no ledger row and has no AI switch (AIO-1); it runs on the operator's own key
+const EVAL_RUN: AiRun = { begin: async () => async () => {} };
 
 const RUNS = 3;
 const BUSINESS = "Harbor Heating";
@@ -143,7 +146,7 @@ async function run(c: Case, live: boolean): Promise<{ problem: string | null; us
     model: (turns, callFacts) => {
       asks += 1;
       // funding: false: the eval runs the demo line's made-up home-services cases, never a client's calls
-      return c.scripted ? c.scripted(turns, callFacts) : live ? streamReceptionist({ system, facts: { ...facts, ...callFacts }, tools, turns, funding: false }) : standIn(turns, callFacts);
+      return c.scripted ? c.scripted(turns, callFacts) : live ? streamReceptionist({ system, facts: { ...facts, ...callFacts }, tools, turns, funding: false, run: EVAL_RUN }) : standIn(turns, callFacts);
     },
     tool: (request) => {
       requested.push(request);

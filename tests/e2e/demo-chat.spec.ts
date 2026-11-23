@@ -9,7 +9,7 @@ import { LINES } from "@/lib/receptionist/lines";
 import { type AnthropicMock, startAnthropicMock } from "../integration/mocks/anthropic";
 import { ANTHROPIC_MOCK_PORT } from "./app-url";
 import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
-import { bookSeries, createPackClient, deleteClientsNamed, deleteUserByEmail, putOnPlan, seedCallingClient, seedDemoProspect, setCallMode, signedUp } from "./users";
+import { bookSeries, createPackClient, deleteClientsNamed, deleteUserByEmail, makeSingleAgencyOwn, putOnPlan, restoreOwnAgency, seedCallingClient, seedDemoProspect, setCallMode, signedUp } from "./users";
 
 // Task DS-3 (demo spec §2 D-f to D-h, §5 Flow B, §8, §9 DS-3): Try it, the typed demo chat, with real input only (typing, clicks, keys).
 // The four code-first lines need no model: "how much to fix a furnace?" (the fee, not the urgent offer, with HVAC's prefilled urgent words),
@@ -167,6 +167,7 @@ async function say(page: Page, text: string, answer: string | RegExp) {
   await expect(log(page)).toContainText(answer);
 }
 
+let ownBefore: number | null | undefined;
 test.describe.serial("the typed demo chat", () => {
   test.beforeAll(async () => {
     test.setTimeout(120_000);
@@ -179,11 +180,13 @@ test.describe.serial("the typed demo chat", () => {
         ? { status: 200, body: { id: "msg_demo", type: "message", role: "assistant", model: "claude-haiku-5-5", content: [{ type: "text", text: "Sure, I can help with that." }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 900, output_tokens: 20 } } }
         : null;
     owner = await signedUp(ownerEmail, { role: "owner" });
+    ownBefore = await makeSingleAgencyOwn(); // C609: only our own agency's demo prospects start a chat
     clientId = await createPackClient(owner, CLIENT, "hvac");
     prospectId = await seedDemoProspect(owner, clientId, BUSINESS, TRADE_FACTS.hvac.urgent);
     seedTemplate(clientId);
   });
   test.afterAll(async () => {
+    if (ownBefore !== undefined) restoreOwnAgency(ownBefore);
     await claude?.close();
     await deleteClientsNamed(CLIENT);
     await deleteClientsNamed(PLAIN);

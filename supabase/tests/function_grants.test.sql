@@ -19,6 +19,7 @@ create temp table allowed (fn text not null, role text not null check (role in (
 insert into allowed (fn, role, reason) values
   ('advance_balance_confirm(bigint, bigint, date)', 'authenticated', 'definer: a client the caller reaches only (require_client_access)'),
   ('agency_hq_summary()', 'authenticated', 'security invoker: runs under the caller''s own grants and row-level security'),
+  ('ai_switch_set(bigint, boolean)', 'authenticated', 'AIO-1 B3: owners and admins of the client only (require_client_admin); turns its AI off or on, audited'),
   ('agency_set_alert_client(bigint)', 'authenticated', 'definer: a client the caller reaches only (require_client_access)'),
   ('ai_replies_set(bigint, boolean, boolean)', 'authenticated', 'definer: owners and admins of the client only (require_client_admin)'),
   ('ai_replies_unlock(bigint)', 'authenticated', 'definer: a client the caller reaches only (require_client_access)'),
@@ -126,6 +127,7 @@ insert into allowed (fn, role, reason) values
   ('deal_mark_funded(bigint, bigint, date, bigint, bigint, integer)', 'authenticated', 'definer: members with the money grant on the client only (require_money)'),
   ('deal_renewal(bigint)', 'authenticated', 'definer: a client the caller reaches only (require_client_access)'),
   ('deleted_clients()', 'authenticated', 'definer: the caller''s own agency role only (private agency helpers)'),
+  ('demo_line_open()', 'authenticated', 'AIO-1 C609: says only whether the caller owns our own agency (agency_ids_with_role); nothing about any other agency'),
   ('demo_prospect_live(bigint)', 'authenticated', 'definer: a client the caller reaches only (require_client_access)'),
   ('demo_prospect_save(bigint, text, text, text, text, text, integer, text, text[], text, text, bigint)', 'authenticated', 'definer: a client the caller reaches only (require_client_access)'),
   ('dnc_import_add(bigint, bigint, text[])', 'authenticated', 'definer: the client''s owners only, their open import (dnc_open_import)'),

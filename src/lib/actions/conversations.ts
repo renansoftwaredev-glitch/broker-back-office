@@ -7,6 +7,7 @@
 // counts follow; the sidebar's badge refreshes itself on the inbox's "conversations:changed" event.
 import { refresh } from "next/cache";
 import { z } from "zod";
+import { aiRun } from "@/lib/ai/run";
 import { AiError, type AiFacts, aiConfigured, runAiStep } from "@/lib/ai/step";
 import { aiOff } from "@/lib/automation/content";
 import { getOwnAgencyClient } from "@/lib/clients/own-agency";
@@ -223,6 +224,7 @@ export async function suggestReply(input: { conversationId: number; channel: "sm
     const facts = await db.rpc("ai_step_facts", {});
     if (facts.error) throw dbFailure(facts.error, "read the AI add-on");
     const ai = facts.data as AiFacts | null;
+    if (ai?.ai_off === true) throw fail(CODE_MESSAGES.AI001!); // AIO-1 B3: an owner or admin turned AI off for the client
     const blocked = replyBlocked(false, ai);
     if (blocked === "used_up") throw fail(SUGGEST_WORDS.usedUp);
     if (blocked || !aiConfigured()) throw fail(SUGGEST_WORDS.off);
@@ -266,12 +268,13 @@ export async function suggestReply(input: { conversationId: number; channel: "sm
       if (added.error) throw dbFailure(added.error, "count the AI use");
     };
     try {
-      const out = await runAiStep({ kind: "reply", channel: data.channel, input: replyIn, guardrails: ai!.never, facts: ai!.jobs, funding });
+      const out = await runAiStep({ kind: "reply", channel: data.channel, input: replyIn, guardrails: ai!.never, facts: ai!.jobs, funding, timeZone: client.timezone, run: aiRun(db, "suggest") });
       await spent(out);
       return { ok: true, data: { text: out.output, proof: suggestionProof({ userId, contactId, channel: data.channel, text: out.output }) } };
     } catch (failure) {
       if (!(failure instanceof AiError)) throw failure;
       if (failure.usage) await spent(failure.usage);
+      if (failure.code === "AI_OFF") throw fail(CODE_MESSAGES.AI001!); // turned off since the facts were read
       console.error("suggest reply: not written", { code: failure.code, clientId });
       throw fail(SUGGEST_WORDS.failed);
     }

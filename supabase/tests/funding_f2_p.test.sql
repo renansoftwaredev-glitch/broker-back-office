@@ -132,7 +132,7 @@ select is(public.ai_step_facts((select oh from fx)) -> 'cap_cents', 'null'::json
 select is(array[public.ai_step_facts((select xf from fx)) -> 'addon', public.ai_step_facts((select xf from fx)) -> 'cap_cents'], array['false', '2000']::jsonb[],
   'another agency''s funding client: no add-on, the $20 cap, as before');
 insert into client_billing (client_id, ai_addon) values ((select oh from fx), 'growth') on conflict (client_id) do update set ai_addon = excluded.ai_addon;
-select is(public.ai_step_facts((select oh from fx)) - 'never' - 'jobs' - 'used_microcents' - 'hipaa',
+select is(public.ai_step_facts((select oh from fx)) - 'never' - 'jobs' - 'used_microcents' - 'hipaa' - 'ai_off' - 'timezone', -- AIO-1's keys: aio_1a_ai_guardrails.test.sql
   '{"addon": true, "tier": "growth", "cap_cents": null, "plan_counts": false}'::jsonb, 'an add-on changes nothing else');
 select pg_temp.as_user((select m from fx));
 set local role authenticated;

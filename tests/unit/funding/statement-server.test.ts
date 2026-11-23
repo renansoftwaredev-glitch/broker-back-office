@@ -63,6 +63,8 @@ async function fakeAdmin(fake: Fake = {}) {
     if (name === "statement_read_key") return { data: fake.key === "gone" ? [] : [key], error: null };
     if (name === "ai_step_facts") return { data: fake.facts ?? { used_microcents: 0, cap_cents: 2000 }, error: null };
     if (name === "ai_usage_add") return { data: 1, error: null };
+    if (name === "ai_run_begin") return { data: 1, error: null }; // AIO-1: the run ledger
+    if (name === "ai_run_finish") return { data: true, error: null };
     if (name === "statement_read_save" || name === "statement_read_fail") return { data: true, error: null };
     throw new Error(`unexpected rpc ${name}`);
   };
@@ -170,6 +172,8 @@ describe("runStatementWorker", () => {
       "statement_read_key",
       "download vault",
       "ai_step_facts",
+      "ai_run_begin", // AIO-1: the run ledger around the call
+      "ai_run_finish",
       "ai_usage_add", // C404: before any summary
       "from statement_reads",
       "read statement_reads",
@@ -211,7 +215,7 @@ describe("runStatementWorker", () => {
   it("a refusal fails the read with its cost kept, never retried", async () => {
     const db = await fakeAdmin();
     expect(await runStatementWorker({ admin: db.admin, client: fakeModel(() => answered({}, "refusal")).client })).toEqual({ read: 7, outcome: "failed" });
-    expect(db.names()).toEqual(["statement_read_claim", "statement_read_key", "download vault", "ai_step_facts", "ai_usage_add", "statement_read_fail"]);
+    expect(db.names()).toEqual(["statement_read_claim", "statement_read_key", "download vault", "ai_step_facts", "ai_run_begin", "ai_run_finish", "ai_usage_add", "statement_read_fail"]);
     expect(db.arg("ai_usage_add")).toEqual({ p_client_id: CLIENT, p_model: "claude-sonnet-5-5", p_cost: costOf });
     expect(db.arg("statement_read_fail")).toMatchObject({ p_read_id: 7, p_code: "AI_REFUSED", p_retry_at: null, p_usage: { cost_microcents: costOf, estimated: false, page_count: 2 } });
   });
@@ -282,7 +286,7 @@ describe("runStatementWorker", () => {
       }).client,
     });
     expect(result).toEqual({ read: 7, outcome: "failed" });
-    expect(db.names()).toEqual(["statement_read_claim", "statement_read_key", "download vault", "ai_step_facts", "statement_read_fail"]);
+    expect(db.names()).toEqual(["statement_read_claim", "statement_read_key", "download vault", "ai_step_facts", "ai_run_begin", "ai_run_finish", "statement_read_fail"]);
     expect(db.arg("statement_read_fail")).toEqual({ p_read_id: 7, p_code: "unreadable", p_usage: null, p_retry_at: null });
     expect(errors).toHaveBeenCalledTimes(1);
     expect(errors).toHaveBeenCalledWith("statement read failed", { read: 7, step: "call", name: "invalid_request_error", message: `AI_HTTP_400: request req_011: ${said}` });

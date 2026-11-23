@@ -402,6 +402,8 @@ export const REASON_TEXT: Record<string, string> = {
   AI_NEEDS_APPROVAL: "a draft must be approved before it is sent",
   // the AI steps (Task 33)
   AI_PACK_EXCLUDED: "AI steps are off for funding and credit clients",
+  AI_OFF: "AI is off for this client (an owner or admin turned it off in Settings, AI)", // AIO-1 B3
+  AI001: "the assistant is switched off for this client (an owner or admin turned it off in Settings)", // AIO-1 B3: ai_run_begin's code (a run keeps AI_OFF)
   AI_ADDON_NEEDED: "this client has no AI on its plan and no AI add-on",
   AI_HEALTHCARE_EXCLUDED: "AI steps are off for healthcare clients",
   AI_CAP_REACHED: "this month's AI spending cap is reached (Sending rules)",

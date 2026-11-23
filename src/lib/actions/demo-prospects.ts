@@ -221,6 +221,10 @@ const siteNotice = (website: string | null, site: Prefill | null): SiteNotice =>
 export async function startProspect(input: z.input<typeof startSchema>): Promise<ActionResult<{ prospectId: number; clientId: number; form: ProspectForm; notice: SiteNotice }>> {
   return attempt(async () => {
     const { supabase, userId, agencyId } = await ownerSession();
+    // C609: our own agency only, before anything is read or made (demo_prospect_save refuses anyone else too, but after the client exists)
+    const open = await supabase.rpc("demo_line_open");
+    if (open.error) throw dbFailure(open.error, "check the demo line");
+    if (open.data !== true) throw fail(CODE_MESSAGES.DM006!);
     const data = parsed(startSchema, input);
     const trade = TRADE_FACTS[data.trade];
     const pack = step(await supabase.from("packs").select("version").eq("key", trade.pack).order("version", { ascending: false }).limit(1).maybeSingle(), "read the trade's pack");

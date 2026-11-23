@@ -179,6 +179,9 @@ test("always: the receptionist answers at once with the notice, then the stream;
   expect(call).toMatchObject({ answered: null, handled_by: null, caller_verified: true });
   expect(call?.contact_id).toEqual(expect.any(Number));
   expect(await sessionOf(sid)).toMatchObject({ id: stream!.session, socket_gen: 0, minutes_taken: 0, notice_sent_at: expect.any(String) });
+  // AIO-1 B8: the caller is saved as a contact (source "Phone call") before the receptionist answers anything, and the session is theirs
+  expect((await admin.from("contacts").select("source, phone").eq("id", call!.contact_id!).single()).data).toMatchObject({ source: "Phone call", phone: expect.stringMatching(/^\+1/) });
+  expect((await admin.from("receptionist_sessions").select("contact_id").eq("id", stream!.session).single()).data?.contact_id).toBe(call!.contact_id);
   expect(await minutes(rx.clientId)).toBe(0);
 });
 
@@ -226,6 +229,20 @@ test("mode off, or a receptionist that may not answer, takes today's path unchan
   const third = callSid();
   expect((await voice("in", fields(paused, third), paused.account.token)).body).toContain("<Record ");
   expect(await sessionOf(third)).toBeNull();
+});
+
+// Task AIO-1 Part A (B3): an owner or admin turned all AI off for the client: a call to an always-on receptionist takes today's path (its
+// forward phone rings), no session begins and nothing reaches the model
+test("with AI turned off for the client the receptionist never answers: today's path rings, and no session begins", async () => {
+  const rx = await receptionist("AI off", { forward: [FORWARD], mode: "always" });
+  superuserExec(`insert into public.client_ai_off (client_id) values (${rx.clientId})`);
+  const sid = callSid();
+  const answer = await voice("in", fields(rx, sid), rx.account.token);
+  expect(answer.body).toContain(`<Number statusCallbackEvent="answered" statusCallback="${APP}/api/hooks/twilio/voice/leg">${FORWARD}</Number>`);
+  expect(answer.body).not.toContain("<Connect");
+  expect(await sessionOf(sid)).toBeNull();
+  expect((await callOf(sid))?.contact_id).toEqual(expect.any(Number)); // B8: the caller is still saved as a contact
+  superuserExec(`delete from public.client_ai_off where client_id = ${rx.clientId}`);
 });
 
 test("a blocked number hears 'not taking calls' and nothing is written (§9.6)", async () => {

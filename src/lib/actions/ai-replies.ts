@@ -44,3 +44,17 @@ export async function setAiReplies(input: z.input<typeof switchSchema>): Promise
     return { ok: true, data: true };
   });
 }
+
+const aiSwitchSchema = z.object({ clientId: recordId(), on: z.boolean() });
+
+/** AIO-1 B3: all AI for the client off (on false) or back on, with one press; owners and admins only (ai_switch_set checks it again and
+ *  audits who did it). Every model door refuses while it is off. Nothing is sent to the client's contacts about it. */
+export async function setAiSwitch(input: z.input<typeof aiSwitchSchema>): Promise<ActionResult<true>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(aiSwitchSchema, input);
+    const { error } = await supabase.rpc("ai_switch_set", { p_client_id: data.clientId, p_on: data.on });
+    if (error) throw dbFailure(error, data.on ? "turn AI back on" : "turn AI off");
+    refresh();
+    return { ok: true, data: true };
+  });
+}

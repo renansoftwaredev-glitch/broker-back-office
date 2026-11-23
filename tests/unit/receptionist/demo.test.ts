@@ -9,6 +9,7 @@ import { LINES } from "@/lib/receptionist/lines";
 import { runTurn, type TextIO } from "@/lib/receptionist/text-runner";
 import type { Slot, ToolRequest, ToolResult } from "@/lib/receptionist/tools";
 import { at, context, T0 } from "./fixtures";
+import { TEST_RUN } from "../ai/run-fixture";
 
 // Task DS-1 (demo spec §2 D-h, §4.1, §4.2, §9; EN808): the typed demo's brain behaviours, each through the text runner with a scripted fake
 // model (no key, no network, no database), the state stored between typed lines as the session's brain column keeps it (JSON).
@@ -624,7 +625,7 @@ describe("site_facts (§4.5)", () => {
     const create = vi.fn(async (params: { model: string }) => ({
       model: params.model, stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ area: "Allentown" }) }], usage: { input_tokens: 900, output_tokens: 40 },
     }));
-    const out = await runAiStructured({ kind: "site_facts", system: "Read it.", input: "{}", schema: z.object({ area: z.string() }), funding: false, client: { beta: { messages: { create } } } as unknown as Anthropic });
+    const out = await runAiStructured({ run: TEST_RUN, kind: "site_facts", system: "Read it.", input: "{}", schema: z.object({ area: z.string() }), funding: false, client: { beta: { messages: { create } } } as unknown as Anthropic });
     expect(out).toMatchObject({ output: { area: "Allentown" }, model: "claude-haiku-5-5" });
     const sent = create.mock.calls[0]![0] as Record<string, unknown>;
     expect([sent.model, sent.fallbacks]).toEqual(["claude-haiku-5-5", undefined]);

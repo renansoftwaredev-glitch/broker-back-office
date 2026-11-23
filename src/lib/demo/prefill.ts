@@ -8,6 +8,7 @@
 import "server-only";
 import { z } from "zod";
 import type { Supabase } from "@/lib/actions/common";
+import { aiRun } from "@/lib/ai/run";
 import { AiError, type AiFacts, aiBlocked, aiConfigured, FIXED_RULES, runAiStructured } from "@/lib/ai/step";
 import { stripBidi } from "@/lib/bidi";
 import { normaliseAuditUrl, parsePage, siteHost } from "@/lib/business-audit/parse";
@@ -144,7 +145,7 @@ export async function prefillFromSite(p: { supabase: Supabase; clientId: number;
   const ai = await db.rpc("ai_step_facts", {});
   if (ai.error) throw new Error(`could not read the AI add-on (${ai.error.code})`);
   const blocked = aiBlocked(false, ai.data as AiFacts | null);
-  if (blocked) return failed(blocked === "AI_CAP_REACHED" ? "This demo's monthly limit is reached." : "This demo can't pick out facts.", saved);
+  if (blocked) return failed(blocked === "AI_CAP_REACHED" ? "This demo's monthly limit is reached." : blocked === "AI_OFF" ? "AI is off for this demo." : "This demo can't pick out facts.", saved);
   if (!aiConfigured()) return failed("Picking out facts is not set up on this server.", saved);
   const spent = async (usage: { model: string; costMicrocents: number }) => {
     const added = await db.rpc("ai_usage_add", { p_model: usage.model, p_cost: usage.costMicrocents });
@@ -154,7 +155,7 @@ export async function prefillFromSite(p: { supabase: Supabase; clientId: number;
   for (const page of pages) text += `${text ? "\n\n" : ""}Page${page.title ? ` "${page.title}"` : ""}:\n${page.body}`;
   try {
     // funding: false: a demo prospect's own website pages, before any client record exists
-    const out = await runAiStructured({ kind: "site_facts", system: SYSTEM, input: JSON.stringify({ business: p.business, pages: text.slice(0, DATA_MAX) }), schema: RAW_FACTS, funding: false, timeoutMs: AI_TIMEOUT_MS });
+    const out = await runAiStructured({ kind: "site_facts", system: SYSTEM, input: JSON.stringify({ business: p.business, pages: text.slice(0, DATA_MAX) }), schema: RAW_FACTS, funding: false, timeoutMs: AI_TIMEOUT_MS, run: aiRun(db, "site_facts") });
     await spent(out);
     const facts = keptFacts(out.output, p.business);
     const empty = facts.hours.length === 0 && facts.services.length === 0 && facts.area === null;

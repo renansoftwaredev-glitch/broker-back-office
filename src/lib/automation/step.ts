@@ -22,6 +22,7 @@ import { issueInvoiceLink } from "@/lib/payments/invoice-link";
 import { ESTIMATE_TEXTS, RETRY_TEXTS } from "@/lib/payments/spec";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { addDays, DAY_MS, isoToWallClock, localDate, wallClockToIso } from "@/lib/time";
+import { aiRun } from "@/lib/ai/run";
 import { AI_TIMEOUT_MS, AiError, type AiFacts, type AiKind, aiBlocked, aiConfigured, runAiStep } from "@/lib/ai/step";
 import { runChecks, saveCheck } from "@/lib/outreach/checks-pipeline";
 import { demoFactCheck } from "@/lib/outreach/fact-check";
@@ -1099,6 +1100,8 @@ async function runAi(ctx: StepContext, node: ActionNode, spec: ActionSpec, param
         instructions: typeof params.instructions === "string" ? params.instructions : undefined,
         model: params.model === "opus" ? "opus" : "default",
         funding: ctx.client.packKey === "funding", // Ruling EN970: our own funding client's values reach the model stripped
+        timeZone: ctx.client.timezone, // AIO-1 B12: "today" in a draft's or a summary's prompt
+        run: aiRun(ctx.db, "workflow"), // AIO-1 B3, B4: the client's ledger and AI switch
         client: ctx.providers.ai,
       });
       await aiSpent(ctx, out);

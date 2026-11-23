@@ -13,6 +13,7 @@
 import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { aiRun } from "@/lib/ai/run";
 import { AiError, type AiFacts, aiBlocked, aiConfigured, FIXED_RULES, runAiStructured } from "@/lib/ai/step";
 import { appUrl } from "@/lib/app-url";
 import type { Database, Json } from "@/lib/database.types";
@@ -304,7 +305,7 @@ export async function writeOutreachDraft(p: DraftContext & {
   ids?: Record<string, number | string>;
 }): Promise<WrittenDraft & { calls: number }> {
   const log = p.log ?? console;
-  const fact: FactCheck = (sheet, r) => factCheck(sheet, r, { client: p.client, spend: p.spend, deadline: p.factDeadline, log });
+  const fact: FactCheck = (sheet, r) => factCheck(sheet, r, { run: aiRun(p.db, "fact_check"), client: p.client, spend: p.spend, deadline: p.factDeadline, log });
   for (let made = 0; ; ) {
     const calls = await callsOf(p.db, p.leadId, p.key);
     const last = calls.at(-1);
@@ -323,7 +324,7 @@ export async function writeOutreachDraft(p: DraftContext & {
     made++;
     try {
       // funding: false: prospecting runs only in Trifecta's own ai-agency account (OB001)
-      const out = await runAiStructured({ kind: "outreach_draft", system: systemFor(p.step, p.guardrails), input: inputFor(p, p.step, problems), schema: draftStructureSchema, funding: false, client: p.client });
+      const out = await runAiStructured({ kind: "outreach_draft", system: systemFor(p.step, p.guardrails), input: inputFor(p, p.step, problems), schema: draftStructureSchema, funding: false, client: p.client, run: aiRun(p.db, "outreach_draft") });
       await p.spend(out);
       const result = await runChecks({ structure: out.output, sheet: p.sheet, ctx: p.ctx, render: p.render, fact });
       const checkId = await saveCheck(p.db, { leadId: p.leadId, key: p.key, result });
@@ -574,7 +575,7 @@ export async function saveFactCheck(people: SupabaseClient<Database>, db: Scoped
   const agency = (data as { agencies: { is_demo: boolean } | { is_demo: boolean }[] | null } | null)?.agencies;
   if ((Array.isArray(agency) ? agency[0] : agency)?.is_demo === true) return demoFactCheck;
   if (aiBlocked(false, await aiFacts(db))) return async () => ({ result: "unavailable", reasons: [FACT_UNAVAILABLE] });
-  return (sheet, r) => factCheck(sheet, r, { spend: spendOn(db) });
+  return (sheet, r) => factCheck(sheet, r, { run: aiRun(db, "fact_check"), spend: spendOn(db) });
 }
 
 // Task R6d-2: the Fact check of a draft no person saved (the poll's drafted answer), as draftOutreachForLead's: a demo agency's calls no
@@ -582,7 +583,7 @@ export async function saveFactCheck(people: SupabaseClient<Database>, db: Scoped
 export async function serviceFactCheck(db: ScopedDb, leadId: number, client?: Anthropic): Promise<FactCheck> {
   if (await isDemo(db, leadId)) return demoFactCheck;
   if (aiBlocked(false, await aiFacts(db))) return async () => ({ result: "unavailable", reasons: [FACT_UNAVAILABLE] });
-  return (sheet, r) => factCheck(sheet, r, { spend: spendOn(db), ...(client && { client }) });
+  return (sheet, r) => factCheck(sheet, r, { run: aiRun(db, "fact_check"), spend: spendOn(db), ...(client && { client }) });
 }
 
 // An engine draft's step: its ai_draft node's, in the run's version.

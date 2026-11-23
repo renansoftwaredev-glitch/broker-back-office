@@ -497,23 +497,27 @@ const createLink: Executor = async (ctx, node, key, step) => {
 
 // "Refund the payment": the newest counted payment of the run's invoice, refunded in full for what is left, through its own provider when
 // that provider refunds (CAPABILITIES) and is the client's provider now. The provider's webhook then records the refund (payment_record).
-const refundPayment: Executor = async (ctx, _node, key, step) => {
+// AIO-1 B9: its key is the payment row's and the amount's (paymentRefundKey), not the step's, so two runs refunding the same payment's
+// remainder get one refund: Stripe answers the second with the first's result, Authorize.net's claim (provider_request_begin) says done.
+export const paymentRefundKey = (clientId: number, paymentId: number, cents: number) => `payment-refund:${clientId}:${paymentId}:${cents}`;
+const refundPayment: Executor = async (ctx, _node, _key, step) => {
   const invoice = await loadInvoice(ctx.db, ctx.run);
   if (!invoice) throw new ProviderError("NO_INVOICE", 400, false, null);
   const { data, error } = await ctx.db
-    .select("payments", "provider, provider_payment_id, amount_cents, refunded_cents")
+    .select("payments", "id, provider, provider_payment_id, amount_cents, refunded_cents")
     .eq("invoice_id", invoice.id)
     .in("status", ["succeeded", "partially_refunded"])
     .order("id", { ascending: false })
     .limit(1)
     .maybeSingle();
   if (error) throw new DbError("read the payment", error.code);
-  const payment = data as { provider: string; provider_payment_id: string; amount_cents: number; refunded_cents: number } | null;
+  const payment = data as { id: number; provider: string; provider_payment_id: string; amount_cents: number; refunded_cents: number } | null;
   if (!payment) throw new ProviderError("NO_PAYMENT", 400, false, null);
   const provider = await payProvider(ctx, step);
   if (provider.key !== payment.provider || !provider.refund || !isPaymentProvider(provider.key) || !CAPABILITIES[provider.key].refunds)
     throw new ProviderError("REFUND_NOT_SUPPORTED", 400, false, null);
-  await provider.refund(payContext(ctx), payment.provider_payment_id, payment.amount_cents - payment.refunded_cents, key);
+  const cents = payment.amount_cents - payment.refunded_cents;
+  await provider.refund(payContext(ctx), payment.provider_payment_id, cents, paymentRefundKey(ctx.run.client_id, payment.id, cents));
   return { status: "done", providerRef: payment.provider_payment_id };
 };
 

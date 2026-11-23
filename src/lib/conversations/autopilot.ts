@@ -26,6 +26,7 @@
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { aiRun } from "@/lib/ai/run";
 import { AiError, type AiFacts, aiBlocked, aiConfigured, runAiStep } from "@/lib/ai/step";
 import { aiOff } from "@/lib/automation/content";
 import { DbError } from "@/lib/automation/errors";
@@ -104,7 +105,8 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
   if (!switches?.auto_pilot && !switches?.auto_suggest) return "skipped";
   const facts = must(await db.rpc("ai_step_facts", {}), "read the AI add-on") as AiFacts | null;
   const blocked = aiBlocked(false, facts);
-  if (blocked === "AI_ADDON_NEEDED" || blocked === "AI_HEALTHCARE_EXCLUDED" || !aiConfigured(providers.ai)) return "skipped";
+  // AIO-1 B3: AI turned off for the client: nothing is written, sent or handed over (the doors refuse it too)
+  if (blocked === "AI_OFF" || blocked === "AI_ADDON_NEEDED" || blocked === "AI_HEALTHCARE_EXCLUDED" || !aiConfigured(providers.ai)) return "skipped";
 
   const contactId = row.contact_id;
   const now = new Date();
@@ -205,9 +207,10 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     const asked = { ...autoInput, "business.knowledge": await loadKnowledge(db, { business: client.name, timeZone: client.timezone, funding }) };
     let out: Awaited<ReturnType<typeof runAiStep>>;
     try {
-      out = await runAiStep({ kind: "autopilot", input: asked, guardrails: facts!.never, facts: facts!.jobs, funding, client: providers.ai });
+      out = await runAiStep({ kind: "autopilot", input: asked, guardrails: facts!.never, facts: facts!.jobs, funding, timeZone: client.timezone, run: aiRun(db, "autopilot"), client: providers.ai });
     } catch (failure) {
       if (!(failure instanceof AiError) || failure.retryable) throw failure; // Claude did not answer: the lease runs out, tried again
+      if (failure.code === "AI_OFF") return "skipped"; // AIO-1 B3: turned off since the facts were read; no handover
       if (failure.usage) await spent(failure.usage);
       return handover("checks");
     }
@@ -255,7 +258,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
   if (!switches.auto_suggest || prospect || blocked === "AI_CAP_REACHED" || !(await take())) return "skipped";
   let out: Awaited<ReturnType<typeof runAiStep>>;
   try {
-    out = await runAiStep({ kind: "reply", channel: "sms", input, guardrails: facts!.never, facts: facts!.jobs, funding, client: providers.ai });
+    out = await runAiStep({ kind: "reply", channel: "sms", input, guardrails: facts!.never, facts: facts!.jobs, funding, timeZone: client.timezone, run: aiRun(db, "suggest"), client: providers.ai });
   } catch (failure) {
     if (!(failure instanceof AiError) || failure.retryable) throw failure;
     if (failure.usage) await spent(failure.usage);

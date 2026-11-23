@@ -896,3 +896,27 @@ test("auto-suggest stores one suggestion for a burst and sends nothing", async (
   expect(stored).toEqual([{ body: REPLY, nonce: expect.stringMatching(/^[0-9a-f-]{36}$/) }]);
   expect(await autoMessages(c)).toEqual([]);
 });
+
+// Task AIO-1 Part A: one press turns all AI off for the client (B3) and each call has its ledger row (B4)
+test("with AI turned off a text gets no model call, no reply and no handover; back on, one call with its ledger row, which ai_usage agrees with", async () => {
+  const c = await client("AI switch");
+  expect((await owner.client.rpc("ai_switch_set", { p_client_id: c.clientId, p_on: false })).error).toBeNull();
+  expect(await textIn(c, "Should I clear some space around the unit?")).toBe("reply");
+  const before = claude.requests.length;
+  expect(await sweep()).toBe(0);
+  expect(claude.requests.length).toBe(before);
+  expect(await autoMessages(c)).toEqual([]);
+  expect((await handedOver(c)).tasks).toEqual([]);
+  expect(ok(await admin.from("ai_runs").select("id").eq("client_id", c.clientId), "read the AI runs")).toEqual([]);
+  expect((await owner.client.rpc("ai_switch_set", { p_client_id: c.clientId, p_on: true })).error).toBeNull();
+  expect(await textIn(c, "And should I change the filter?")).toBe("reply");
+  expect(await sweep()).toBe(1);
+  const runs = ok(await admin.from("ai_runs").select("door, status, input_tokens, cost_microcents, error_code").eq("client_id", c.clientId), "read the AI runs");
+  expect(runs).toEqual([{ door: "autopilot", status: "ok", input_tokens: expect.any(Number), cost_microcents: expect.any(Number), error_code: null }]);
+  expect(runs[0]!.cost_microcents).toBeGreaterThan(0);
+  const usage = ok(await admin.from("ai_usage").select("cost_microcents").eq("client_id", c.clientId).single(), "read the AI use");
+  expect(Number(usage.cost_microcents)).toBe(Number(runs[0]!.cost_microcents));
+  // who turned it off and on is in the audit log
+  const audited = ok(await admin.from("audit_log").select("action, actor_user_id").eq("client_id", c.clientId).in("action", ["ai.turned_off", "ai.turned_on"]).order("id"), "read the audit log");
+  expect(audited).toEqual([{ action: "ai.turned_off", actor_user_id: owner.id }, { action: "ai.turned_on", actor_user_id: owner.id }]);
+});

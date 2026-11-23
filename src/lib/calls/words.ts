@@ -267,6 +267,7 @@ const SKIP_WORDS: Record<string, string> = {
   AI_PACK_EXCLUDED: "No AI summary: AI is off for funding and credit clients.",
   AI_HEALTHCARE_EXCLUDED: "No AI summary: AI is off for healthcare clients.",
   AI_ADDON_NEEDED: "No AI summary: this client's plan has no AI.",
+  AI_OFF: "No AI summary: AI is off for this client.", // AIO-1 B3
   AI_CAP_REACHED: "No AI summary: this month's AI spending cap is reached.",
   AI_REPLIES_USED_UP: "No AI summary: this month's written replies are used up.",
   AI_NOT_CONFIGURED: "No AI summary: AI is not set up yet.",

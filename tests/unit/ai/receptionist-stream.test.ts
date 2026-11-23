@@ -4,6 +4,7 @@ import { aiCostMicrocents } from "@/lib/ai/prices";
 import { AI_MODELS, AiError, FIXED_RULES, RECEPTIONIST_MAX_TOKENS, type ReceptionistEvent, receptionistSystem, streamReceptionist } from "@/lib/ai/step";
 import { toolDefs } from "@/lib/receptionist/tools";
 import { fakeClaude, type Script } from "../receptionist/fixtures";
+import { TEST_RUN } from "./run-fixture";
 
 // Task RXa-2 (spec rx-receptionist-spec.md §7.4, §8.2): the receptionist's streaming call, against a scripted stream (no key, no network).
 
@@ -19,7 +20,7 @@ const turns = [
 async function collect(script: Script, over: { signal?: AbortSignal; turns?: typeof turns } = {}) {
   const { client, create } = fakeClaude(script);
   const events: ReceptionistEvent[] = [];
-  for await (const event of streamReceptionist({ funding: false, system, facts: { "business.hours": "Open now" }, tools, turns: over.turns ?? turns, client, signal: over.signal })) events.push(event);
+  for await (const event of streamReceptionist({ run: TEST_RUN, funding: false, system, facts: { "business.hours": "Open now" }, tools, turns: over.turns ?? turns, client, signal: over.signal })) events.push(event);
   return { events, create, params: create.mock.calls[0]![0] as Record<string, unknown> & { system: { text: string; cache_control?: unknown }[]; messages: { role: string; content: string }[] } };
 }
 const code = async (work: Promise<unknown>) => work.then(() => "no error", (error: unknown) => (error instanceof AiError ? error.code : String(error)));
@@ -107,11 +108,11 @@ describe("streamReceptionist", () => {
     const drain = async (events: AsyncIterable<unknown>) => {
       for await (const event of events) void event;
     };
-    const failed = await drain(streamReceptionist({ funding: false, system, facts: {}, tools, turns, client: busy as never })).then(() => null, (error: unknown) => error as AiError);
+    const failed = await drain(streamReceptionist({ run: TEST_RUN, funding: false, system, facts: {}, tools, turns, client: busy as never })).then(() => null, (error: unknown) => error as AiError);
     expect(failed).toMatchObject({ code: "AI_HTTP_429", retryable: true, retryAfterMs: 2_000 });
     expect(await code(collect({ chunks: ["Hi."], failAfter: 3 }))).toBe("AI_NO_ANSWER"); // the stream broke off
     vi.stubEnv("ANTHROPIC_API_KEY", "");
-    await expect(code(drain(streamReceptionist({ funding: false, system, facts: {}, tools, turns })))).resolves.toBe("AI_NOT_CONFIGURED");
+    await expect(code(drain(streamReceptionist({ run: TEST_RUN, funding: false, system, facts: {}, tools, turns })))).resolves.toBe("AI_NOT_CONFIGURED");
   });
 
   // DS-7 (C535): the receptionist call's failure logs the API's own reason, once, never the key or the turns
@@ -124,7 +125,7 @@ describe("streamReceptionist", () => {
       const drain = async (events: AsyncIterable<unknown>) => {
         for await (const event of events) void event;
       };
-      expect(await code(drain(streamReceptionist({ funding: false, system, facts: {}, tools, turns, client: bad as never })))).toBe("AI_HTTP_400");
+      expect(await code(drain(streamReceptionist({ run: TEST_RUN, funding: false, system, facts: {}, tools, turns, client: bad as never })))).toBe("AI_HTTP_400");
       expect(logged).toHaveBeenCalledTimes(1);
       expect(logged.mock.calls[0]![1]).toMatchObject({ code: "AI_HTTP_400", type: "invalid_request_error", message: expect.stringMatching(/^This API key is not scoped to a workspace \(/) });
       const text = JSON.stringify(logged.mock.calls);
@@ -139,7 +140,7 @@ describe("streamReceptionist", () => {
     const controller = new AbortController();
     const { client } = fakeClaude({ chunks: ["Sure, I can help with that. ", "Our team ", "fixes furnaces every day."], usage: { input_tokens: 900, output_tokens: 60 } });
     const events: ReceptionistEvent[] = [];
-    for await (const event of streamReceptionist({ funding: false, system, facts: {}, tools, turns, client, signal: controller.signal })) {
+    for await (const event of streamReceptionist({ run: TEST_RUN, funding: false, system, facts: {}, tools, turns, client, signal: controller.signal })) {
       events.push(event);
       if (event.type === "sentence") controller.abort();
     }

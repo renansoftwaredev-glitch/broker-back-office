@@ -8,6 +8,7 @@
 import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import { dbFailure, fail } from "@/lib/actions/common";
+import { aiRun } from "@/lib/ai/run";
 import { AiError, type AiFacts, type AiUsage, aiBlocked, aiConfigured, type ReceptionistEvent, streamReceptionist } from "@/lib/ai/step";
 import { isStatusOnly } from "@/lib/automation/content";
 import { summarizeCall } from "@/lib/calls/transcripts";
@@ -171,7 +172,7 @@ export async function sayLine(db: ScopedDb, line: DemoLine, input: { session: st
     }
     system ??= demoSystem(line.prospect, ai!.never, await loadKnowledge(db, { business, timeZone: line.zone, funding: line.packKey === "funding" }));
     try {
-      yield* streamReceptionist({ system, facts: { ...(ctx.hours ? { "business.hours": ctx.hours } : {}), ...callFacts }, tools, turns, funding: line.packKey === "funding", client: opts.client });
+      yield* streamReceptionist({ system, facts: { ...(ctx.hours ? { "business.hours": ctx.hours } : {}), ...callFacts }, tools, turns, funding: line.packKey === "funding", run: aiRun(db, "demo_chat"), client: opts.client });
     } catch (error) {
       if (!(error instanceof AiError)) console.error("typed demo: model call failed", { session: row!.id, code: failureCode(error) });
       throw error;

@@ -236,6 +236,9 @@ insert into contact_scores (client_id, contact_id, score) select client_id, id, 
 insert into score_events (client_id, contact_id, rule_id, event_kind, points, automation_event_id)
   select k.client_id, k.id, r.id, 'payment.received', 20, k.id from contacts k join scoring_rules r on r.client_id = k.client_id;
 insert into ai_usage (client_id, month, cost_microcents, calls) select id, date_trunc('month', now() at time zone 'utc')::date, 100, 1 from clients;
+-- AIO-1: the AI switch (every member who reaches the client reads it) and a run of the ledger (owners and admins), written by their definers only
+insert into client_ai_off (client_id) select id from clients;
+insert into ai_runs (client_id, door, model, month) select id, 'workflow', 'claude-haiku-5-5', date_trunc('month', now())::date from clients;
 -- the partner portal (Task 94a): a program, a partner and its person per client (its links, sessions and tries are the service role's only)
 insert into partner_programs (client_id, name) select id, 'Program' from clients;
 insert into partners (client_id, code, name, kind) select id, 'P-0001', 'Partner', 'iso' from clients;
@@ -671,6 +674,7 @@ select is(
                                  'statement_reads', 'statement_periods', 'statement_flags', 'statement_figures', -- F1-3b: written by the reader's definers only
                                  'funding_watches', -- F2-E: written by the watch's trigger and definers only
                                  'signing_copies', -- ES-2a (item 10): written by its definers only
+                                 'client_ai_off', 'ai_runs', -- AIO-1: written by ai_switch_set, ai_run_begin and ai_run_finish only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'

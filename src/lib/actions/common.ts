@@ -397,6 +397,12 @@ export const CODE_MESSAGES: Record<string, string> = {
   DM002: "This client has no demo line.",
   DM003: "This call already took a message.",
   DM004: "This demo has used its 100 chats. Start a new prospect for more.",
+  // C609: a demo prospect saved outside our own agency before C608 never goes live and starts no chat
+  DM005: "The demo line is not available for this agency.",
+  // C609: the page and Start, before anything is made, for an owner of any agency but our own (demo_line_open)
+  DM006: "The demo line is only for Trifecta's own agency, so it is not available for your agency.",
+  // AIO-1 B3: every model door refuses while an owner or admin has turned AI off for the client
+  AI001: "AI is off for this client. An owner or admin can turn it back on in Settings, AI.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

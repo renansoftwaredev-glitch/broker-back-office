@@ -339,3 +339,17 @@ test("another client's conversation answers as one that does not exist; staff re
   for (let n = 0; n < 10; n++) expect(await suggestReply({ conversationId: mine.conversationId, channel: "sms" })).toEqual({ ok: false, error: SUGGEST_WORDS.off });
   expect(await suggestReply({ conversationId: mine.conversationId, channel: "sms" })).toEqual({ ok: false, error: SUGGEST_WORDS.busy });
 });
+
+// Task AIO-1 Part A (B3, B4): with AI turned off for the client Suggest reply calls nothing and says so; back on, its ledger row
+test("with AI turned off Suggest reply calls nothing and says AI is off; back on, the call has its ledger row", async () => {
+  const t = await thread("Suggest off");
+  session.client = owner.client;
+  expect((await owner.client.rpc("ai_switch_set", { p_client_id: t.clientId, p_on: false })).error).toBeNull();
+  const before = aiCalls();
+  expect(await suggestReply({ conversationId: t.conversationId, channel: "sms" })).toEqual({ ok: false, error: "AI is off for this client. An owner or admin can turn it back on in Settings, AI." });
+  expect(aiCalls()).toBe(before);
+  expect(ok(await admin.from("ai_runs").select("id").eq("client_id", t.clientId), "read the AI runs")).toEqual([]);
+  expect((await owner.client.rpc("ai_switch_set", { p_client_id: t.clientId, p_on: true })).error).toBeNull();
+  expect(await suggestReply({ conversationId: t.conversationId, channel: "sms" })).toMatchObject({ ok: true });
+  expect(ok(await admin.from("ai_runs").select("door, status").eq("client_id", t.clientId), "read the AI runs")).toEqual([{ door: "suggest", status: "ok" }]);
+});

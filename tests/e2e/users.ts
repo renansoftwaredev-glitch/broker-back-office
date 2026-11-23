@@ -2244,7 +2244,7 @@ export async function seedAmountThread(clientId: number): Promise<{ contactId: n
 
 // Task R6a-6: a spec's own ai-agency account made Trifecta's own account (private.platform_settings names its agency; no API role writes it),
 // and put back to what it was after; the do-not-call lists a person uploaded go with them (the registry is the platform's).
-const superuserRows = (sql: string) =>
+export const superuserRows = (sql: string) =>
   JSON.parse(execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json", sql], { encoding: "utf8", stdio: "pipe" })) as unknown[];
 export async function makePlatformOwner(clientId: number): Promise<number | null> {
   const before = (superuserRows("select own_agency_id from private.platform_settings")[0] as { own_agency_id: number | null } | undefined)?.own_agency_id ?? null;
@@ -2438,8 +2438,8 @@ export async function seedDemoProspect(member: Member, clientId: number, busines
     insert into public.client_business_hours (client_id, weekday, opens, closes) select ${clientId}, d, '00:00', '23:59' from generate_series(0, 6) d on conflict do nothing;
   end $$`);
   const calendar = must(await adminClient().from("calendars").select("id").eq("client_id", clientId).eq("slug", "service-visits").single(), "find the calendar");
-  // C608: only our own agency's owner saves a demo prospect, so the client's agency is named ours for the save and put back after (the chat
-  // itself needs nothing more)
+  // C608: only our own agency's owner saves a demo prospect, so the client's agency is named ours for the save and put back after (C609: a
+  // chat needs it too, so a spec that chats names the agency ours for its whole run, makeSingleAgencyOwn)
   const before = await makePlatformOwner(clientId);
   try {
     const saved = await user.rpc("demo_prospect_save", {

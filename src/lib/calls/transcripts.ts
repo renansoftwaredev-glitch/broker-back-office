@@ -16,6 +16,7 @@
 import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import { after } from "next/server";
+import { aiRun } from "@/lib/ai/run";
 import { AiError, type AiFacts, aiBlocked, aiConfigured, runAiStep } from "@/lib/ai/step";
 import { appUrl } from "@/lib/app-url";
 import { isStatusOnly } from "@/lib/automation/content";
@@ -199,7 +200,7 @@ export async function summarizeCall(db: ScopedDb, callId: number, opts: { status
     };
     let summary: string;
     try {
-      const out = await runAiStep({ kind: "call", input: { "call.transcript": body }, guardrails: ai!.never, facts: ai!.jobs, funding: opts.funding, client: opts.ai });
+      const out = await runAiStep({ kind: "call", input: { "call.transcript": body }, guardrails: ai!.never, facts: ai!.jobs, funding: opts.funding, timeZone: ai!.timezone ?? "UTC", run: aiRun(db, "call_summary"), client: opts.ai });
       await spent(out);
       summary = out.output;
     } catch (failure) {

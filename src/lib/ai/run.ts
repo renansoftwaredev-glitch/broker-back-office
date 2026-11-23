@@ -1,0 +1,35 @@
+// Task AIO-1 Part A (B3, B4; EN1000): the run ledger at every model door. Each door (step.ts runAiStep, runAiStructured, streamReceptionist;
+// statement.ts readStatement; business-audit/answers.ts) takes a required `run` and asks it before each call to the model: ai_run_begin
+// refuses AI001 while an owner or admin has turned AI off for the client (AiError AI_OFF, nothing called: fail closed; any other database
+// failure throws DbError, nothing called either), else writes the row (client, door, model, started_at). After the call the row gets its
+// result (status, tokens, cost, error code; ai_run_finish). No prompt or answer text is passed or kept. tests/unit/ai/funding-input.test.ts
+// pins that every call of a door names its run, and that each door file asks a run for each call to the model.
+import "server-only";
+import { DbError } from "@/lib/automation/errors";
+import type { ScopedDb } from "@/lib/sync/scoped-db";
+import type { AiDoor } from "./activity-words";
+import { AiError, type AiRun } from "./step";
+
+/** The client's run ledger for one door, through the client's own scopedDb. */
+export function aiRun(db: ScopedDb, door: AiDoor): AiRun {
+  return {
+    async begin(model) {
+      const begun = await db.rpc("ai_run_begin", { p_door: door, p_model: model });
+      if (begun.error) throw begun.error.code === "AI001" ? new AiError("AI_OFF") : new DbError("start the AI run", begun.error.code);
+      const id = begun.data as number;
+      return async (end) => {
+        const { error } = await db.rpc("ai_run_finish", {
+          p_id: id,
+          p_status: end.status,
+          p_model: end.model,
+          p_input: end.tokens.input,
+          p_output: end.tokens.output,
+          p_cost: end.costMicrocents,
+          p_error: end.code as string, // the generated types call every argument non-null; null for a call that worked
+        });
+        // the call is made and paid: its answer is never thrown away for a lost ledger write (the row stays without a result)
+        if (error) console.error("AI run result not saved", { door, code: error.code });
+      };
+    },
+  };
+}

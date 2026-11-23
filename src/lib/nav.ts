@@ -236,6 +236,13 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     ],
   },
   {
+    // AIO-1 B3, B4: one press turns all AI off for the client, and what AI ran with its cost; owners and admins, on every pack
+    label: "AI",
+    pages: [
+      { slug: "ai", label: "AI", does: "Turn all AI off for this client with one press, and see what AI ran, when, whether it worked and what it cost.", admin: true },
+    ],
+  },
+  {
     label: "Receptionist",
     pages: [
       // Task RXc-1: what the receptionist answers callers from; owners and admins only (the database lets staff add questions and notes, off);

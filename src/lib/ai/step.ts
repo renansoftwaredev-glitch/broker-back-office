@@ -7,12 +7,13 @@
 // refusal or a cut-off answer is read from stop_reason first. Prompts, inputs and outputs are never logged: the caller keeps the model,
 // the token counts and the label only.
 import "server-only";
-import Anthropic, { APIError } from "@anthropic-ai/sdk";
+import Anthropic, { APIConnectionTimeoutError, APIError } from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { AI_INPUT_KEYS, AUTOPILOT_INPUT_KEYS, REPLY_INPUT_KEYS } from "@/lib/automation/catalog";
 import { testBase } from "@/lib/connectors/test-override";
 import { KNOWLEDGE_BUDGET } from "@/lib/receptionist/knowledge-words";
+import { todayWords } from "@/lib/time";
 import { hasAmount } from "./amounts";
 import { fundingSafe, fundingSafeJson } from "./funding-input";
 import { linkLike, SCHEME_LINK } from "./link-like";
@@ -64,6 +65,7 @@ export const AI_TIMEOUT_MS = 20_000;
 
 export type AiCode =
   | "AI_NOT_CONFIGURED"
+  | "AI_OFF" // AIO-1 B3: an owner or admin turned all AI off for the client (ai_run_begin's AI001)
   | "AI_REFUSED"
   | "AI_AMOUNT"
   | "AI_BAD_OUTPUT"
@@ -83,6 +85,8 @@ export class AiError extends Error {
     super(code);
     this.name = "AiError";
   }
+  /** AIO-1 B4: no answer because the call's time limit ran out (the ledger's "timeout"), not a reset or a refused connection. */
+  timedOut = false;
   /** Whether trying again later can succeed: no answer, too many requests, a timeout or Claude's own failure (5xx, 529 overloaded). */
   get retryable(): boolean {
     return this.code === "AI_NO_ANSWER" || this.status === 408 || this.status === 409 || this.status === 429 || (this.status !== null && this.status >= 500);
@@ -92,12 +96,14 @@ export class AiError extends Error {
 // What ai_step_facts answers (migration 20261015010906_ai_plan_tier): `addon` is having AI at all (the plan's tier, Stripe's add-on or the
 // agency's own client); `plan_counts`: the plan counts each call against its written replies (usage_take 'ai_messages'). Ruling EN970
 // (F2-P): a client of Trifecta's own agency has AI with no add-on and `cap_cents` null, no monthly cap.
-export type AiFacts = { addon: boolean; tier: string | null; plan_counts: boolean; hipaa: boolean; never: string[]; jobs: string[]; used_microcents: number; cap_cents: number | null };
+// AIO-1: `ai_off`, an owner or admin turned all AI off for the client (B3); `timezone`, the client's, for today's date in a prompt (B12).
+export type AiFacts = { addon: boolean; tier: string | null; plan_counts: boolean; hipaa: boolean; never: string[]; jobs: string[]; used_microcents: number; cap_cents: number | null; ai_off?: boolean; timezone?: string };
 
 /** Why an AI step may not call anything for this client, or null. `off` first, before any read: a status-only (funding or credit) client
- *  but a funding client of our own agency (aiOff, Ruling EN970). */
-export function aiBlocked(off: boolean, facts: AiFacts | null): "AI_PACK_EXCLUDED" | "AI_ADDON_NEEDED" | "AI_HEALTHCARE_EXCLUDED" | "AI_CAP_REACHED" | null {
+ *  but a funding client of our own agency (aiOff, Ruling EN970). Then AIO-1 B3's switch (every door's run refuses it too, fail closed). */
+export function aiBlocked(off: boolean, facts: AiFacts | null): "AI_PACK_EXCLUDED" | "AI_OFF" | "AI_ADDON_NEEDED" | "AI_HEALTHCARE_EXCLUDED" | "AI_CAP_REACHED" | null {
   if (off) return "AI_PACK_EXCLUDED";
+  if (facts?.ai_off === true) return "AI_OFF";
   if (!facts?.addon) return "AI_ADDON_NEEDED";
   if (facts.hipaa) return "AI_HEALTHCARE_EXCLUDED";
   // Review M8: the count of written replies is taken atomically (usage_take, row lock) before each call; this dollar backstop is read
@@ -159,12 +165,15 @@ export type RunAiStepInput = ({ kind: Exclude<AiKind, "reply" | "outreach_draft"
   // date, account or routing number, or statement line reaches the model). Required (fix round 1, review I3): every caller says it, and
   // tests/unit/ai/funding-input.test.ts lists where it may be a plain false
   funding: boolean;
+  timeZone: string; // AIO-1 B12: the client's, for "today" in a dated kind's prompt (DATED_KINDS)
+  run: AiRun; // AIO-1 B3, B4: the client's ledger and AI switch, asked before the call
   client?: Anthropic;
 };
 
 export function apiFailure(error: unknown): AiError {
-  if (!(error instanceof APIError)) return new AiError("AI_NO_ANSWER");
-  if (error.status === undefined) return new AiError("AI_NO_ANSWER"); // a reset or a timeout: no answer came back
+  if (!(error instanceof APIError)) return Object.assign(new AiError("AI_NO_ANSWER"), { timedOut: error instanceof Error && error.name === "TimeoutError" });
+  // a reset or a timeout: no answer came back (AIO-1 B4: the ledger tells a timeout apart)
+  if (error.status === undefined) return Object.assign(new AiError("AI_NO_ANSWER"), { timedOut: error instanceof APIConnectionTimeoutError });
   if (error.status === 401 || error.status === 403) return new AiError("AI_NOT_CONFIGURED", error.status);
   const seconds = Number(error.headers?.get("retry-after"));
   return new AiError(`AI_HTTP_${error.status}`, error.status, Number.isFinite(seconds) && seconds >= 0 ? seconds * 1_000 : null);
@@ -212,6 +221,43 @@ export function usageOf(model: string, usage: Usage): AiUsage {
     costMicrocents: parts.reduce((sum, p) => sum + aiCostMicrocents(p.model, p), 0),
   };
 }
+
+// ---------------------------------------------------------------- AIO-1 Part A: the run ledger (B4) and the AI switch (B3) at every door
+
+/** A call's result for the ledger: never the prompt or the answer. `code` is the AiError's code, null for a call that worked or was cancelled. */
+export type AiRunEnd = { status: "ok" | "refused" | "error" | "timeout" | "cancelled"; model: string; tokens: { input: number; output: number }; costMicrocents: number; code: string | null };
+/** A door's ledger for one client (run.ts aiRun): `begin` before each call to the model, refused with AiError AI_OFF while AI is off for the
+ *  client (nothing is called), and answering the function that writes the call's result. */
+export type AiRun = { begin(model: string): Promise<(end: AiRunEnd) => Promise<void>> };
+
+/** A failed call's result: a refusal, a timeout, or an error with its code; the cost of a billed call (the AiError's usage). */
+export function failedEnd(error: unknown, model: string): AiRunEnd {
+  const failed = error instanceof AiError ? error : null;
+  const usage = failed?.usage ?? null;
+  return {
+    status: failed?.code === "AI_REFUSED" ? "refused" : failed?.timedOut ? "timeout" : "error",
+    model: usage?.model ?? model,
+    tokens: usage?.tokens ?? { input: 0, output: 0 },
+    costMicrocents: usage?.costMicrocents ?? 0,
+    code: failed?.code ?? "UNEXPECTED",
+  };
+}
+
+/** One call to the model under its run: begun first (AI off refuses here, before anything is sent), its result written after, whatever it is. */
+export async function metered<T>(run: AiRun, model: string, call: () => Promise<T>, usage: (out: T) => AiUsage): Promise<T> {
+  const finish = await run.begin(model);
+  let out: T;
+  try {
+    out = await call();
+  } catch (error) {
+    await finish(failedEnd(error, model));
+    throw error;
+  }
+  const used = usage(out);
+  await finish({ status: "ok", model: used.model, tokens: used.tokens, costMicrocents: used.costMicrocents, code: null });
+  return out;
+}
+const outUsage = (out: { model: string; tokens: { input: number; output: number }; costMicrocents: number }): AiUsage => ({ model: out.model, tokens: out.tokens, costMicrocents: out.costMicrocents });
 
 // F2-P fix round 1 (review I3): a structured call's JSON input with every string stripped (fundingSafeJson); text that is not JSON as text
 function safeJson(input: string): string {
@@ -294,6 +340,7 @@ export async function runAiStructured<T>(step: {
   schema: z.ZodType<T>;
   // F2-P fix round 1 (review I3): the client is on funding, so every string of the JSON input passes fundingSafe first (as runAiStep's)
   funding: boolean;
+  run: AiRun; // AIO-1: the client's ledger and AI switch, asked first
   client?: Anthropic;
   timeoutMs?: number;
 }): Promise<{
@@ -303,16 +350,26 @@ export async function runAiStructured<T>(step: {
   costMicrocents: number;
 }> {
   const data = step.funding ? safeJson(step.input) : step.input;
-  const answered = await ask({ client: step.client, model: AI_MODELS[step.kind], system: step.system, data, schema: step.schema, maxTokens: STRUCTURED_MAX_TOKENS, timeoutMs: step.timeoutMs });
-  const parsed = step.schema.safeParse(answered.raw);
-  if (!parsed.success) throw new AiError("AI_BAD_OUTPUT", null, null, answered.usage);
-  return { ...answered.out, output: parsed.data };
+  return metered(step.run, AI_MODELS[step.kind], async () => {
+    const answered = await ask({ client: step.client, model: AI_MODELS[step.kind], system: step.system, data, schema: step.schema, maxTokens: STRUCTURED_MAX_TOKENS, timeoutMs: step.timeoutMs });
+    const parsed = step.schema.safeParse(answered.raw);
+    if (!parsed.success) throw new AiError("AI_BAD_OUTPUT", null, null, answered.usage);
+    return { ...answered.out, output: parsed.data };
+  }, outUsage);
 }
 
-export async function runAiStep(
-  step: RunAiStepInput,
-): Promise<{ output: string; model: string; tokens: { input: number; output: number }; costMicrocents: number; handover?: AutoHandover | null }> {
+// AIO-1 B12: the kinds whose prompt depends on dates (a follow-up, a reminder, a booking, a summary's "today", a deadline): their input
+// carries "today", the weekday and date where the business is (todayWords, as the receptionist's call.today), and the prompt says so
+export const DATED_KINDS: ReadonlySet<AiKind> = new Set(["draft", "summarize", "call", "reply", "autopilot"]);
+const TODAY_RULE = '"today" is today\'s weekday and date where the business is: read every day, date and deadline against it, and never write a date that is not already in the input.';
+
+type StepOut = { output: string; model: string; tokens: { input: number; output: number }; costMicrocents: number; handover?: AutoHandover | null };
+export function runAiStep(step: RunAiStepInput): Promise<StepOut> {
   const model = step.model === "opus" ? AI_MODELS.opus : AI_MODELS[step.kind];
+  return metered(step.run, model, () => stepCall(step, model), outUsage);
+}
+
+async function stepCall(step: RunAiStepInput, model: string): Promise<StepOut> {
   const labels = (step.labels ?? []).map((label) => label.trim().toLowerCase());
   const safe = step.funding ? fundingSafe : (text: string) => text;
   // F2-P fix round 1 (review M2): a draft's instructions are stripped too before they enter the system prompt
@@ -325,11 +382,13 @@ export async function runAiStep(
     ...(step.facts?.length ? ["What this business uses you for:", ...step.facts.map((fact) => `- ${fact}`)] : []),
     "",
     task,
+    ...(DATED_KINDS.has(step.kind) ? [TODAY_RULE] : []),
   ].join("\n");
   // a call summary reads its transcript only; a reply its own keys; every other kind the whitelisted values only (never a transcript)
   const keys: readonly string[] = step.kind === "call" ? ["call.transcript"] : step.kind === "autopilot" ? AUTOPILOT_INPUT_KEYS : step.kind === "reply" ? REPLY_INPUT_KEYS : AI_INPUT_KEYS;
   const cap = (name: string) => (step.kind === "call" ? TRANSCRIPT_MAX : name === "business.knowledge" ? KNOWLEDGE_MAX : INPUT_MAX);
   const input = Object.fromEntries(keys.flatMap((name) => (typeof step.input[name] === "string" ? [[name, safe(step.input[name]).slice(0, cap(name))]] : [])));
+  if (DATED_KINDS.has(step.kind)) input.today = todayWords(step.timeZone); // code's, never a caller's value
   const { raw, usage, out } = await ask({ client: step.client, model, system, data: JSON.stringify(input), schema: SCHEMAS[step.kind], maxTokens: MAX_TOKENS });
   const bad = () => new AiError("AI_BAD_OUTPUT", null, null, usage);
 
@@ -427,10 +486,33 @@ export async function* streamReceptionist(p: {
   turns: readonly ReceptionistTurn[];
   // F2-P fix round 1 (review I3): the client is on funding, so each caller turn and each fact passes fundingSafe first
   funding: boolean;
+  run: AiRun; // AIO-1: the client's ledger and AI switch, asked before the call
   client?: Anthropic;
   signal?: AbortSignal;
 }): AsyncGenerator<ReceptionistEvent> {
   const client = anthropic(p.client);
+  // AIO-1 B3, B4: the run first (AI off: nothing is called); its result once, whichever way the turn ends (a consumer that stops early too)
+  const finish = await p.run.begin(AI_MODELS.receptionist);
+  let ended: AiRunEnd | null = null;
+  const end = async (result: AiRunEnd) => {
+    if (ended) return;
+    ended = result;
+    await finish(result);
+  };
+  try {
+    for await (const event of receptionistTurn(p, client)) {
+      if (event.type === "done") await end({ status: event.cancelled ? "cancelled" : "ok", model: event.usage.model, tokens: event.usage.tokens, costMicrocents: event.usage.costMicrocents, code: null });
+      yield event;
+    }
+  } catch (error) {
+    await end(failedEnd(error, AI_MODELS.receptionist));
+    throw error;
+  } finally {
+    await end({ status: "cancelled", model: AI_MODELS.receptionist, tokens: { input: 0, output: 0 }, costMicrocents: 0, code: null });
+  }
+}
+
+async function* receptionistTurn(p: Parameters<typeof streamReceptionist>[0], client: Anthropic): AsyncGenerator<ReceptionistEvent> {
   // the conversation starts and ends with the caller (Haiku 5.5 takes no prefill): the opener before it and a line played after it are dropped
   const first = p.turns.findIndex((turn) => turn.who === "caller");
   const last = p.turns.findLastIndex((turn) => turn.who === "caller");

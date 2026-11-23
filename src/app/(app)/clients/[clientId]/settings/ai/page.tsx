@@ -1,0 +1,118 @@
+import { notFound } from "next/navigation";
+import { AiSwitch } from "@/components/ai-switch";
+import { SettingsHead } from "@/components/page-header";
+import { AI_DOORS, AI_RUN_STATUS_WORDS, type AiDoor, runCodeWords } from "@/lib/ai/activity-words";
+import type { AiRunEnd } from "@/lib/ai/step";
+import { canManageBilling, getClient, getMemberRoles, param, parseId, row, rows } from "@/lib/data/load";
+import { getClientTeam } from "@/lib/data/team";
+import { formatCount, formatDateTime, plural } from "@/lib/format";
+import { createServerSupabase } from "@/lib/supabase/server";
+import { localDate } from "@/lib/time";
+
+export const metadata = { title: "AI settings" };
+
+// Task AIO-1 Part A (B3, B4): Settings, AI. Owners and admins only (anyone else gets a 404, as for a page that does not exist; the database
+// shows staff no ledger row either). The one-press switch, then AI activity: what ran, newest first, filtered by what and by result, with this
+// month's total. No prompt or answer is kept, so none is shown. The month's cost is the client's ai_usage row, which the run ledger's sums
+// agree with (tests/integration/ai-runs.test.ts); the calls are the ledger's rows of the month.
+const SHOWN = 100; // shortcut: the newest 100 runs that match; a page-by-page list when a client runs more in a day
+const STATUSES = Object.keys(AI_RUN_STATUS_WORDS) as AiRunEnd["status"][];
+const dollars = (microcents: number) =>
+  (microcents / 100_000_000).toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: microcents > 0 && microcents < 1_000_000 ? 4 : 2 });
+
+export default async function AiSettingsPage({ params, searchParams }: PageProps<"/clients/[clientId]/settings/ai">) {
+  const client = await getClient(parseId((await params).clientId));
+  if (!canManageBilling(await getMemberRoles(), client.agency_id)) notFound();
+  const query = await searchParams;
+  const door = Object.hasOwn(AI_DOORS, param(query.door)) ? (param(query.door) as AiDoor) : null;
+  const status = STATUSES.find((s) => s === param(query.status)) ?? null;
+  const month = `${localDate(new Date(), client.timezone).slice(0, 7)}-01`; // the client's own month, as ai_usage keeps it
+  const supabase = await createServerSupabase();
+  let list = supabase
+    .from("ai_runs")
+    .select("id, door, started_at, finished_at, status, input_tokens, output_tokens, cost_microcents, error_code")
+    .eq("client_id", client.id)
+    .order("started_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(SHOWN);
+  if (door) list = list.eq("door", door);
+  if (status) list = list.eq("status", status);
+  const [off, runs, calls, usage, team] = await Promise.all([
+    supabase.from("client_ai_off").select("turned_off_at, turned_off_by").eq("client_id", client.id).maybeSingle(),
+    list,
+    supabase.from("ai_runs").select("id", { count: "exact", head: true }).eq("client_id", client.id).eq("month", month),
+    supabase.from("ai_usage").select("cost_microcents").eq("client_id", client.id).eq("month", month).maybeSingle(),
+    getClientTeam(client.id),
+  ]);
+  const switched = row(off, "load the AI switch");
+  const shown = rows(runs, "load the AI activity");
+  row(calls, "count the AI activity"); // throws on an error; the count comes with the response
+  const spent = Number(row(usage, "load this month's AI use")?.cost_microcents ?? 0);
+  const who = switched?.turned_off_by ? team.find((m) => m.userId === switched.turned_off_by)?.email || "a former team member" : null;
+  const offLine = switched ? `Turned off ${formatDateTime(switched.turned_off_at, client.timezone)}${who ? ` by ${who}` : ""}.` : null;
+  const filtered = door !== null || status !== null;
+
+  return (
+    <>
+      <SettingsHead slug="ai" />
+      <AiSwitch clientId={client.id} off={switched !== null} offLine={offLine} />
+      <section aria-labelledby="ai-activity-title" className="flex min-w-0 flex-col gap-4">
+        <h3 id="ai-activity-title" className="section-title">AI activity</h3>
+        <p className="meta" data-testid="ai-month">
+          {`This month: ${plural(calls.count ?? 0, "call")}, ${dollars(spent)}.`}
+        </p>
+        <form method="get" className="flex flex-wrap items-end gap-3">
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="font-medium">What</span>
+            <select name="door" defaultValue={door ?? ""} className="h-9 rounded-md border bg-background px-2">
+              <option value="">Everything</option>
+              {Object.entries(AI_DOORS).map(([key, words]) => <option key={key} value={key}>{words}</option>)}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="font-medium">Result</span>
+            <select name="status" defaultValue={status ?? ""} className="h-9 rounded-md border bg-background px-2">
+              <option value="">Any result</option>
+              {STATUSES.map((s) => <option key={s} value={s}>{AI_RUN_STATUS_WORDS[s]}</option>)}
+            </select>
+          </label>
+          <button type="submit" className="h-9 rounded-md border px-3 text-sm font-medium">Show</button>
+        </form>
+        {shown.length === 0 ? (
+          <p className="meta">{filtered ? "Nothing AI ran matches these choices." : "AI has not run for this client yet."}</p>
+        ) : (
+          <div className="card overflow-x-auto">
+            <table className="data-table">
+              <caption className="sr-only">{`AI activity, newest first${shown.length === SHOWN ? `: the newest ${SHOWN}` : ""}`}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">When</th>
+                  <th scope="col">What</th>
+                  <th scope="col">Result</th>
+                  <th scope="col" className="text-right">Tokens in</th>
+                  <th scope="col" className="text-right">Tokens out</th>
+                  <th scope="col" className="text-right">Cost</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((r) => (
+                  <tr key={r.id}>
+                    <td className="whitespace-nowrap">{formatDateTime(r.started_at, client.timezone)}</td>
+                    <td>{AI_DOORS[r.door as AiDoor] ?? "Other"}</td>
+                    <td>
+                      {r.status === null ? "No result recorded" : AI_RUN_STATUS_WORDS[r.status as AiRunEnd["status"]] ?? r.status}
+                      {r.error_code && r.status !== "refused" ? <span className="meta block">{runCodeWords(r.error_code)}</span> : null}
+                    </td>
+                    <td className="text-right tabular-nums">{formatCount(Number(r.input_tokens))}</td>
+                    <td className="text-right tabular-nums">{formatCount(Number(r.output_tokens))}</td>
+                    <td className="text-right tabular-nums">{dollars(Number(r.cost_microcents))}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}

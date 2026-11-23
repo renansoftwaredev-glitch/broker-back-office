@@ -136,7 +136,7 @@ describe("menuHome", () => {
 
 describe("settings", () => {
   it("has the seven groups of the direction, and Prospecting (Task R6c-2)", () => {
-    expect(SETTINGS_GROUPS.map((g) => g.label)).toEqual(["Business", "Sales setup", "Messages and connections", "Receptionist", "Prospecting", "Payments", "Team and access", "Plan and billing", "Import and sync"]);
+    expect(SETTINGS_GROUPS.map((g) => g.label)).toEqual(["Business", "Sales setup", "Messages and connections", "AI", "Receptionist", "Prospecting", "Payments", "Team and access", "Plan and billing", "Import and sync"]);
   });
   it("lists every settings route once", () => {
     const slugs = SETTINGS_GROUPS.flatMap((g) => g.pages.map((p) => p.slug)).sort();
@@ -150,7 +150,9 @@ describe("settings", () => {
     const staff = settingsFor({ admin: false, packKey: "hvac" }).flatMap((g) => g.pages.map((p) => p.slug));
     expect(staff).toEqual(["locations", "business-hours", "closed-days", "my-availability", "my-alerts", "my-calendar", "pipelines", "fields", "tags", "scoring", "connections", "phone-numbers", "saved-replies", "ai-replies", "my-calls", "ghl", "sync"]);
     const admin = settingsFor({ admin: true, packKey: "hvac" }).flatMap((g) => g.pages.map((p) => p.slug));
-    expect(admin).toEqual(["locations", "business-hours", "closed-days", "calendars", "my-availability", "my-alerts", "my-calendar", "pipelines", "fields", "tags", "scoring", "connections", "phone-numbers", "saved-replies", "ai-replies", "my-calls", "receptionist-knowledge", "payments", "access", "plan", "billing", "ghl", "sync"]);
+    expect(admin).toEqual(["locations", "business-hours", "closed-days", "calendars", "my-availability", "my-alerts", "my-calendar", "pipelines", "fields", "tags", "scoring", "connections", "phone-numbers", "saved-replies", "ai-replies", "my-calls", "ai", "receptionist-knowledge", "payments", "access", "plan", "billing", "ghl", "sync"]);
+    // AIO-1 B3: the AI switch and activity are owners' and admins', on every pack (a funding client's statement reading too)
+    expect(settingsFor({ admin: true, packKey: "funding" }).flatMap((g) => g.pages.map((p) => p.slug))).toContain("ai");
     const funding = settingsFor({ admin: true, packKey: "funding" }).flatMap((g) => g.pages.map((p) => p.slug));
     expect(funding).toEqual(expect.arrayContaining(["registrations", "authorizations", "vault-log"]));
     expect(funding).not.toContain("fees"); // FX-0: no default fee; staff set each client's fee in its fee consent
