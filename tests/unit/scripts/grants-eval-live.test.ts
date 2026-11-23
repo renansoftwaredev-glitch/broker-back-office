@@ -20,6 +20,13 @@ describe("guardLiveRun", () => {
     expect(guardLiveRun({ GRANT_EVAL_LIVE: "1" }, 500, 100)).toBe("ok");
     expect(guardLiveRun({ GRANT_EVAL_LIVE: "1" }, 100, 100)).toBe("ok");
   });
+  it("fails closed on a budget or an estimate that is NaN, Infinity or negative", () => {
+    const on = { GRANT_EVAL_LIVE: "1" };
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -1]) {
+      expect(guardLiveRun(on, bad, 100)).toBe("no_budget");
+      expect(guardLiveRun(on, 500, bad)).toBe("over_budget");
+    }
+  });
 });
 
 describe("planLiveRun", () => {
@@ -76,6 +83,32 @@ describe("the live-run script's main", () => {
     expect(await run(["--run", "L9"], {})).toBe(2);
     expect(await run(["--run", "L2", "--budget", "100000"], { GRANT_EVAL_LIVE: "1", ANTHROPIC_API_KEY: "x" })).toBe(2);
     expect(request).not.toHaveBeenCalled();
+  });
+
+  const ok = { GRANT_EVAL_LIVE: "1", ANTHROPIC_API_KEY: "x" };
+  it("refuses a malformed --budget with its cause and makes 0 requests", async () => {
+    for (const bad of ["abc", "12.5.3", "", "-5", "12.5"]) {
+      out.mockClear();
+      expect(await run(["--run", "L1", "--budget", bad], ok)).toBe(2);
+      expect(out).toHaveBeenLastCalledWith("--budget must be a whole number of cents, for example --budget 1200");
+    }
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("refuses the run before any request when a file for a planned call already exists", async () => {
+    const exists = vi.fn((path: string) => path.endsWith("/grant_extract/e1_c-eligibility.json"));
+    expect(await main(["--run", "L1", "--budget", "100000"], ok, { ...deps, exists })).toBe(2);
+    expect(out).toHaveBeenLastCalledWith(expect.stringMatching(/already exists.*Move or remove .*live-/));
+    expect(request).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("stops before the next request once recorded spend passes the budget", async () => {
+    const cents = planLiveRun("L1", sets).estimateCents;
+    const spend = vi.fn(async () => ({ output: { items: [] }, model: "m", tokens: { input: 1, output: 1 }, costMicrocents: cents * 1_000_000 }));
+    expect(await main(["--run", "L1", "--budget", String(cents)], ok, { ...deps, request: spend, exists: () => false })).toBe(1);
+    expect(spend).toHaveBeenCalledTimes(1);
+    expect(out).toHaveBeenLastCalledWith(expect.stringContaining("would pass the budget"));
   });
 
   it("--plan prints the estimate by kind and exits 0 without a request, with the switch unset", async () => {

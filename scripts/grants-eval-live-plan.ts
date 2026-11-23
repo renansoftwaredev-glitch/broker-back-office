@@ -23,6 +23,8 @@ export type GuardResult = "ok" | "not_enabled" | "no_budget" | "over_budget";
 export function guardLiveRun(env: { GRANT_EVAL_LIVE?: string }, budgetCents: number | null, estimateCents: number): GuardResult {
   if (env.GRANT_EVAL_LIVE !== "1") return "not_enabled";
   if (budgetCents === null || !Number.isFinite(budgetCents) || budgetCents <= 0) return "no_budget";
+  // fail closed: a NaN, infinite or negative estimate is never "ok" (NaN passes a plain ">" test)
+  if (!Number.isFinite(estimateCents) || estimateCents < 0) return "over_budget";
   return estimateCents > budgetCents ? "over_budget" : "ok";
 }
 
