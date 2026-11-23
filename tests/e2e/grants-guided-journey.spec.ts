@@ -317,9 +317,8 @@ test.describe.serial("grant guided journey", () => {
     await decisions.getByRole("button", { name: "Approve the review" }).click();
     await expect(admin.getByRole("main").getByRole("region", { name: "This version's review" })).toContainText("Approved");
     await axe(admin);
-    // the re-check the approval queued: still NEEDS VERIFICATION (test data)
-    await work(admin);
-    expect(latest()).toMatchObject({ decision: "needs_verification", trigger: "review_approved" });
+    // the approval queued a re-check of the application; step 4 builds the brief at once, before the worker has run it (final review rec 5)
+    expect(localQuery<{ kind: string }>(`select kind from grant_jobs where client_id = ${clientId} and status = 'queued'`).map((j) => j.kind)).toContain("recheck");
     await open(admin, app());
     await expect(guide(admin).getByRole("listitem").filter({ hasText: "Review the grant's official rules" })).toContainText("Done");
     await expect(current(admin)).toContainText("Build the strategy brief");
@@ -345,15 +344,26 @@ test.describe.serial("grant guided journey", () => {
     await expect(page.getByRole("main")).toContainText("Stage: Strategy in progress");
     await axe(page);
 
+    // final review rec 5 (I-1): the brief built at once after the approval, with the worker running. While the approval's re-check waits the
+    // request is refused in GR058's words (it would read the check the re-check replaces); once the worker has run it, the brief builds ready,
+    // never "its facts or research changed"
     await page.getByRole("button", { name: "Build the strategy brief" }).click();
     const build = page.getByRole("dialog", { name: "Build the strategy brief?" });
     await expect(build).toContainText("This will use part of this month's AI allowance. Continue?");
     await axe(page);
     await build.getByRole("button", { name: "Build the brief" }).click();
+    await expect(build.getByRole("alert")).toHaveText("Being recalculated. Try again in a minute.");
+    expect(one<{ n: number }>(`select count(*)::int as n from grant_strategy_briefs where application_id = ${appId}`).n).toBe(0);
+    await axe(page);
+    await work(page);
+    expect(latest()).toMatchObject({ decision: "needs_verification", trigger: "review_approved" }); // the re-check: still NEEDS VERIFICATION (test data)
+    await build.getByRole("button", { name: "Build the brief" }).click();
     await expect(page.getByRole("status").filter({ hasText: "The brief is being built" })).toBeVisible();
     await work(page);
-    expect(one<{ status: string; test_data: boolean; recommendation_cap: string }>(`select status, test_data, recommendation_cap from grant_strategy_briefs
-      where application_id = ${appId} order by id desc limit 1`)).toEqual({ status: "ready", test_data: true, recommendation_cap: "investigate" });
+    expect(one<{ status: string; test_data: boolean; recommendation_cap: string; fail_code: string | null }>(`select status, test_data, recommendation_cap, fail_code
+      from grant_strategy_briefs where application_id = ${appId} order by id desc limit 1`))
+      .toEqual({ status: "ready", test_data: true, recommendation_cap: "investigate", fail_code: null });
+    expect(one<{ n: number }>(`select count(*)::int as n from notifications where client_id = ${clientId} and text like '%could not be built%'`).n).toBe(0);
 
     await open(page, strategy());
     await expect(page.getByRole("region", { name: "Status and approval" })).toContainText("Ready. Check each statement and its sources");
@@ -488,14 +498,16 @@ test.describe.serial("grant guided journey", () => {
     await loginWithMfa(page, s1);
     await open(page, app());
     const steps = guide(page).locator("ol[aria-label='Steps'] > li"); // the steps alone, not a list inside one
-    // every step before it is done; the last, Ready for writing, is the current one and waits on the test data block
+    // every step before it is done; the last is the current one and waits on the test data block. Final review I-4: it says it is not ready
+    // and why, never "Everything the writer needs is stored"
     const count = await steps.count();
     for (let i = 0; i < count - 1; i++) await expect(steps.nth(i)).toContainText("Done");
     const last = steps.last();
-    await expect(last).toContainText("Ready for writing");
+    await expect(last).toContainText("Not ready for writing");
     await expect(last).not.toContainText("Done");
     await expect(last).toHaveAttribute("aria-current", "step");
     await expect(last).toContainText(TEST_DATA_BLOCK);
+    await expect(last).not.toContainText("Everything the writer needs is stored.");
     await testData(page);
     await axe(page);
   });

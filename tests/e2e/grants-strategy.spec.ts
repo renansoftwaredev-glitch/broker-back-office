@@ -532,7 +532,14 @@ test.describe.serial("grant strategy", () => {
     await expect(status).toContainText("Nothing listed is still open.");
     await expect(status).not.toContainText(EMPLOYEES);
     await admin.getByRole("button", { name: "Build the brief again" }).click();
-    await admin.getByRole("dialog", { name: "Build the strategy brief?" }).getByRole("button", { name: "Build the brief" }).click();
+    const again = admin.getByRole("dialog", { name: "Build the strategy brief?" });
+    await again.getByRole("button", { name: "Build the brief" }).click();
+    // final review I-1 (b): the approval and the sign-off queued a re-check, which no worker runs in this spec: refused in GR058's words, nothing
+    // moved, until it has run (as the worker would)
+    await expect(again.getByRole("alert")).toHaveText("Being recalculated. Try again in a minute.");
+    expect(one<{ stage: string }>(`select stage from grant_applications where id = ${cedarApp}`).stage).toBe("strategy_approval");
+    superuser(`update public.grant_jobs set status = 'done' where client_id = ${clientId} and kind = 'recheck' and status in ('queued', 'running')`);
+    await again.getByRole("button", { name: "Build the brief" }).click();
     await expect(admin.getByRole("status").filter({ hasText: "The brief is being built" })).toBeVisible();
     expect(one<{ stage: string }>(`select stage from grant_applications where id = ${cedarApp}`).stage).toBe("strategy_in_progress");
     expect(one<{ n: number }>(`select count(*)::int as n from grant_strategy_briefs where application_id = ${cedarApp} and status = 'building'`).n).toBe(1);
@@ -552,6 +559,8 @@ test.describe.serial("grant strategy", () => {
     const status = page.getByRole("region", { name: "Status and approval" });
     await expect(status).toContainText("Declined");
     await expect(status.getByRole("link", { name: "Withdraw" })).toHaveAttribute("href", `${app(birchApp)}#application-actions`);
+    // final review I-4: the guide's last step never says the application is ready for writing after a Decline
+    await expect(page.getByRole("region", { name: "What to do next" }).locator("ol[aria-label='Steps'] > li").last()).toContainText("Not ready for writing");
   });
 
   test("a stale brief says why, offers no Approve, and Build the strategy brief asks for a yes before it starts", async ({ page }) => {
@@ -563,6 +572,12 @@ test.describe.serial("grant strategy", () => {
     await page.getByRole("button", { name: "Build the strategy brief" }).click();
     const dialog = page.getByRole("dialog", { name: "Build the strategy brief?" });
     await expect(dialog).toContainText("AI allowance");
+    // final review I-1 (b): the approval queued a re-check, which no worker runs in this spec: the request is refused in GR058's words and
+    // nothing moves; once the re-check has run (as the worker would), it starts
+    await dialog.getByRole("button", { name: "Build the brief" }).click();
+    await expect(dialog.getByRole("alert")).toHaveText("Being recalculated. Try again in a minute.");
+    expect(one<{ stage: string }>(`select stage from grant_applications where id = ${birchApp}`).stage).toBe("strategy_approval");
+    superuser(`update public.grant_jobs set status = 'done' where client_id = ${clientId} and kind = 'recheck' and status in ('queued', 'running')`);
     await dialog.getByRole("button", { name: "Build the brief" }).click();
     await expect(page.getByRole("status").filter({ hasText: "The brief is being built" })).toBeVisible();
     expect(one<{ n: number }>(`select count(*)::int as n from grant_strategy_briefs where application_id = ${birchApp} and status = 'building'`).n).toBe(1);

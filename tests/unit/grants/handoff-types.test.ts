@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { AWARD_RECORDS_LINE } from "@/components/grants/award-records";
-import { AWARD_NOTE, packetValue, quotedUnder, recordQuoteLicence, requirementFindingIdOf, usableQuoteWords } from "@/lib/grants/handoff/packet";
+import { AWARD_NOTE, packetCitation, packetValue, quotedUnder, recordQuoteLicence, requirementFindingIdOf, usableQuoteWords } from "@/lib/grants/handoff/packet";
 import { scanVerdict } from "@/lib/grants/scan";
 import type { PacketBlock, PacketVersions, WriterBlocked, WriterPacket } from "@/lib/grants/handoff/types";
 import type { GuideStep } from "@/lib/grants/guide/steps";
@@ -36,6 +36,20 @@ describe("quotedUnder (A8, I-2): a quoted field never holds more than its record
     expect(quotedUnder(TEXT, licence({ revoked_at: "2026-11-01T00:00:00Z" }), TODAY)).toBeNull();
     expect(quotedUnder(TEXT, licence({ licence_expires_on: "2026-11-21" }), TODAY)).toBeNull();
     expect(quotedUnder(TEXT, licence({ licence_status: "excluded", max_quote_words: 30 }), TODAY)).toBeNull();
+  });
+  // final review M-3: a citation's quote is stored when the research is saved; the packet holds it to the licence as it is today
+  it("cuts a stored citation quote to its document's licence today, and withholds the citation once the licence ended", () => {
+    const section = { id: 41, page_from: 2 };
+    const version = { final_url: null, retrieved_at: "2026-11-01T00:00:00Z" };
+    const doc = { ...licence(), title: "Rural Business NOFO", source_url: "https://www.grants.gov/nofo" };
+    expect(packetCitation(section, version, doc, TEXT, null, TODAY)).toEqual({
+      sectionId: 41, quote: TEXT, page: 2, title: "Rural Business NOFO", url: "https://www.grants.gov/nofo", retrievedAt: "2026-11-01T00:00:00Z", licenceStatus: "public_domain_us_gov",
+    });
+    expect(packetCitation(section, version, { ...doc, max_quote_words: 4 }, TEXT, 7, TODAY)).toMatchObject({ quote: "Applications are due by…", page: 7 });
+    expect(packetCitation(section, version, { ...doc, licence_expires_on: "2026-11-21" }, TEXT, null, TODAY)).toBeNull();
+    expect(packetCitation(section, version, { ...doc, revoked_at: "2026-11-01T00:00:00Z" }, TEXT, null, TODAY)).toBeNull();
+    expect(packetCitation(section, version, doc, null, null, TODAY)).toBeNull();
+    expect(packetCitation(undefined, version, doc, TEXT, null, TODAY)).toBeNull();
   });
   it("reports the usable limit: 0 where quoting or model processing is banned (M-4)", () => {
     expect(usableQuoteWords(licence({ licence_status: "licensed", licence_scope: ["store", "quote"], max_quote_words: 50 }), TODAY)).toBe(0);

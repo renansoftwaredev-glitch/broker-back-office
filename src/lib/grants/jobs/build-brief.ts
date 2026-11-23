@@ -1,26 +1,30 @@
 import "server-only";
 // Phase 3 Task 35 (spec §6.6, §6.7, §10.2, §10.3, §13.2; rulings P3-12, T29-a, T29-b; task-35-carries.md): the build_brief job writes one
 // application's strategy brief in four jobs, one model call each. Payload { brief_id, call } (dedupe key brief:<brief_id>:<call>); the job's
-// client_id is the account that pays. Each job reads the brief's inputs again (gatherBriefInputs):
-//  * Call 0 first holds them to the request's own record (the research, the grant's version, the check) and asks grant_brief_reuse: a
-//    ready or approved brief of the same application built from the same inputs is the answer, and this one is gone. Otherwise the hash is
-//    stored, code's claims are held to what the save refuses (fix round 1: else save_refused, before any spend), and the most the four
-//    calls can cost is checked against the monthly limit once (spec §6.7).
-//  * Every later job whose inputs hash differs from the stored one ends the brief failed with inputs_changed and queues nothing.
+// client_id is the account that pays. Call 0 reads the brief's inputs (gatherBriefInputs):
+//  * Call 0 first holds them to the request's own record (the research, the grant's version) and asks grant_brief_reuse: a ready or
+//    approved brief of the same application built from the same inputs is the answer, and this one is gone. Otherwise the hash and the inputs
+//    are stored (build_inputs), code's claims are held to what the save refuses (fix round 1: else save_refused, before any spend), and the
+//    most the four calls can cost is checked against the monthly limit once (spec §6.7).
+//  * Final review I-1 (c), ruling T42c-d: every later job builds from the inputs call 0 stored, so a change after call 0 never ends the build.
+//    Before the save the inputs are read again, and what changed (briefChanges) goes to grant_brief_save, which keeps the paid work and marks
+//    the brief stale. inputs_changed is left for a change before call 0, where nothing was paid.
 //  * A call already in the brief's drafts makes no model call (a job run again after its lock expired). Otherwise extract_section's order:
 //    the month's limit with this call's most, the no_time guard, the call, ai_usage_add, the check (checkCall), the run row with its dropped
 //    count, then the draft (grant_brief_draft_put). It then queues the next call, once.
 //  * After call 3 code's claims and the four drafts are saved once (grant_brief_save), then the assessments are computed (runAssessment).
 // Every failure ends the brief through grant_brief_fail, which tells the requester, the owners and the admins (carry 6): cap_reached (no
-// call), inputs_changed, save_refused, and job_failed (a refusal or a bad answer, which is never called again without a person, or a last
-// try). A call with no answer is billed at its most and retried at most twice (T7-j). Logs hold codes and ids only.
+// call), inputs_changed (before call 0), save_refused, and job_failed (a refusal or a bad answer, which is never called again without a
+// person, or a last try). A call with no answer is billed at its most and retried at most twice (T7-j). Logs hold codes and ids only.
 import { neverOpened } from "@/lib/ai/statement";
 import { AI_MODELS, AiError, type AiUsage, GRANT_RESEARCH_MAX_TOKENS, GRANT_RESEARCH_TIMEOUT_MS, runAiStructured } from "@/lib/ai/step";
 import type { Json } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
 import { runAssessment } from "../assess/run";
-import { assembleBrief, type BriefAnswer, type BriefInputs, briefInputsHash, checkCall, codeClaimFault, codeClaims, gatherBriefInputs, readDraft, toDraft } from "../research/brief";
+import {
+  assembleBrief, type BriefAnswer, briefChanges, type BriefInputs, briefInputsHash, checkCall, codeClaimFault, codeClaims, gatherBriefInputs, readDraft, toDraft,
+} from "../research/brief";
 import type { ProposedClaim } from "../research/check-brief";
 import { briefAnswerSchema } from "../research/claims";
 import * as BRIEF from "../research/prompts/brief";
@@ -59,7 +63,7 @@ export const buildBrief: GrantJobHandler = async (job, { admin, deadline }) => {
   const clientId = job.client_id;
   const db = scopedDb(admin, clientId); // the paying account's own meter
   const { data: brief, error } = await admin.from("grant_strategy_briefs")
-    .select("id, client_id, workspace_id, application_id, opportunity_id, status, inputs_hash, profile_id, profile_inputs_hash, opportunity_hash, eligibility_check_id, draft_claims, test_data")
+    .select("id, client_id, workspace_id, application_id, opportunity_id, status, inputs_hash, profile_id, profile_inputs_hash, opportunity_hash, draft_claims, build_inputs, test_data")
     .eq("id", p.brief_id).maybeSingle();
   if (error) throw dbError("read a brief", error);
   if (!brief || brief.status !== "building") return; // reused, built or ended: nothing to do
@@ -73,8 +77,10 @@ export const buildBrief: GrantJobHandler = async (job, { admin, deadline }) => {
   };
   const step = `brief_${p.call}`;
   try {
-    let inputs = await gatherBriefInputs(admin, brief.application_id);
-    const hash = briefInputsHash(inputs);
+    // final review I-1 (c), ruling T42c-d: the inputs call 0 read, kept on the brief, are what every later call and the save build from
+    const first = brief.inputs_hash === null;
+    let inputs = first || brief.build_inputs === null ? await gatherBriefInputs(admin, brief.application_id) : (brief.build_inputs as unknown as BriefInputs);
+    const hash = brief.inputs_hash ?? briefInputsHash(inputs);
     const run = (usage: AiUsage | null, outcome: string, code: string | null, extra: Record<string, number> = {}) =>
       addRun(admin, {
         client_id: clientId, workspace_id: brief.workspace_id, workflow: "strategy_brief", step, prompt_version: BRIEF.PROMPT_VERSION, source_hash: hash,
@@ -93,15 +99,14 @@ export const buildBrief: GrantJobHandler = async (job, { admin, deadline }) => {
       return capAllows(limit?.used_microcents ?? 0, limit?.cap_cents ?? 0, most);
     };
 
-    if (p.call === 0 && brief.inputs_hash === null) {
-      // the inputs the request recorded: the research the agency approved, the grant's version and the check
-      const asked = [brief.profile_id, brief.profile_inputs_hash, brief.opportunity_hash, brief.eligibility_check_id];
-      if ([inputs.profileId, inputs.profileInputsHash, inputs.opportunityHash, inputs.checkId].some((v, i) => v !== asked[i])) return await fail("inputs_changed");
-      const { data: earlier, error: reuseError } = await admin.rpc("grant_brief_reuse", { p_brief_id: brief.id, p_inputs_hash: hash });
+    if (first) {
+      // before any spend: the inputs the request recorded, the research the agency approved and the grant's version (final review I-1 (a):
+      // the check is held by its content, in the key, so a re-check since the request builds from the newest check)
+      const asked = [brief.profile_id, brief.profile_inputs_hash, brief.opportunity_hash];
+      if (p.call !== 0 || [inputs.profileId, inputs.profileInputsHash, inputs.opportunityHash].some((v, i) => v !== asked[i])) return await fail("inputs_changed");
+      const { data: earlier, error: reuseError } = await admin.rpc("grant_brief_reuse", { p_brief_id: brief.id, p_inputs_hash: hash, p_inputs: inputs as unknown as Json });
       if (reuseError) throw dbError("look for a brief built from the same inputs", reuseError);
       if (earlier !== null) return; // that brief is the answer; its requester is told, and this row is gone
-    } else if (hash !== brief.inputs_hash) {
-      return await fail("inputs_changed");
     }
 
     const drafts = { ...(brief.draft_claims as Record<string, { claims: unknown; dropped: number }>) };
@@ -184,16 +189,21 @@ export const buildBrief: GrantJobHandler = async (job, { admin, deadline }) => {
     }
 
     // the save: the risks and the cap read Research Confidence, so an application with no assessment under its check gets one first
-    if (inputs.risks.confidence === null) {
-      await runAssessment(admin, brief.application_id);
-      inputs = await gatherBriefInputs(admin, brief.application_id);
-      if (briefInputsHash(inputs) !== hash) return await fail("inputs_changed");
-    }
+    if (inputs.risks.confidence === null) await runAssessment(admin, brief.application_id);
+    // final review I-1 (c): the inputs now, to name what changed since call 0 read them; the save keeps the paid work and marks it stale. A
+    // check that now refuses a brief (ineligible, or none) is a change of the check, never a failure after the paid calls
+    const now = await gatherBriefInputs(admin, brief.application_id).catch((cause: unknown) => {
+      if (cause instanceof JobError && (cause.code === "ineligible" || cause.code === "not_checked")) return null;
+      throw cause;
+    });
+    if (inputs.risks.confidence === null && now) inputs = { ...inputs, risks: { ...inputs.risks, confidence: now.risks.confidence, confidenceReasons: now.risks.confidenceReasons } };
     const save = assembleBrief({ ...inputs, testData: inputs.testData || brief.test_data }, CALLS.map(draftOf));
     const { data: last, error: lastError } = await admin.from("grant_research_runs").select("id").eq("brief_id", brief.id).eq("outcome", "ok")
       .order("id", { ascending: false }).limit(1);
     if (lastError) throw dbError("read a brief's runs", lastError);
-    const { error: saveError } = await admin.rpc("grant_brief_save", { p_brief_id: brief.id, p: { ...save, research_run_id: last?.[0]?.id ?? null } as unknown as Json });
+    const { error: saveError } = await admin.rpc("grant_brief_save", {
+      p_brief_id: brief.id, p: { ...save, research_run_id: last?.[0]?.id ?? null, changed: briefChanges(inputs, now) } as unknown as Json,
+    });
     if (saveError) {
       if (!REFUSED.has(saveError.code ?? "")) throw dbError("save a brief", saveError);
       console.error("grant brief save refused", { briefId: brief.id, code: saveError.code });

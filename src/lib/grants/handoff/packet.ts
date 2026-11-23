@@ -64,6 +64,17 @@ export const quotedUnder = (text: string | null, l: LicenceRecord, today: string
 
 const licenceOf = (l: LicenceRecord, url: string | null, today: string): QuoteLicence => ({ licenceStatus: l.licence_status, maxQuoteWords: usableQuoteWords(l, today), url });
 
+/** A statement's citation in the packet. Final review M-3: its stored quote is held to its document's licence today (quotedUnder), as every
+ *  other quoted field is; a quote the licence now withholds (ended, revoked, no quoting or model processing) withholds the citation. */
+export function packetCitation(
+  s: { id: number; page_from: number | null } | undefined, version: { final_url: string | null; retrieved_at: string } | null,
+  doc: (LicenceRecord & { title: string; source_url: string | null }) | undefined, quote: string | null, page: number | null, today: string,
+): Citation | null {
+  const shown = doc ? quotedUnder(quote, doc, today) : null;
+  if (!s || !version || !doc || shown === null) return null;
+  return { sectionId: s.id, quote: shown, page: page ?? s.page_from, title: doc.title, url: version.final_url ?? doc.source_url, retrievedAt: version.retrieved_at, licenceStatus: doc.licence_status };
+}
+
 /** Ruling T51-e: the licence of a deadline sentence quoted from the grant record. A federal host's record is public domain and quoted whole; any
  *  other is a short quote kept on the program record (at most STATE_LOCAL_QUOTE_WORDS, spec §7.2), not the source page's link_only. */
 export function recordQuoteLicence(url: string | null): QuoteLicence {
@@ -240,10 +251,7 @@ async function buildPacket(db: Db, st: Awaited<ReturnType<typeof stateOf>>): Pro
   const sectionBy = new Map(citedSections.map((s) => [s.id, s]));
   const citation = (sectionId: number | null, quote: string | null, page: number | null = null): Citation | null => {
     const s = sectionId === null ? undefined : sectionBy.get(sectionId);
-    const version = one(s?.version ?? null);
-    const doc = s ? itemBy.get(s.item_id) : undefined;
-    if (!s || !version || !doc || quote === null) return null;
-    return { sectionId: s.id, quote, page: page ?? s.page_from, title: doc.title, url: version.final_url ?? doc.source_url, retrievedAt: version.retrieved_at, licenceStatus: doc.licence_status };
+    return packetCitation(s, one(s?.version ?? null), s ? itemBy.get(s.item_id) : undefined, quote, page, today);
   };
 
   // findings, rules and the research's statements as the agency sees them (a removed statement is never returned)

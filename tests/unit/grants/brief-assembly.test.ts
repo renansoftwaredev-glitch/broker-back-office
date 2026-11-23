@@ -10,7 +10,7 @@ import { STAFF_LOOKED_UP } from "@/lib/grants/facts";
 import type { Citation, ProfileItemView } from "@/lib/grants/handoff/types";
 import { NV_REASONS, type NvReason } from "@/lib/grants/eligibility";
 import {
-  assembleBrief, briefFacts, type BriefInputs, briefContext, briefInputsHash, briefKeyOf, CAUSE_OWNER, checkCall, codeClaimFault, codeClaims, readDraft, toDraft,
+  assembleBrief, briefChanges, briefFacts, type BriefInputs, briefContext, briefInputsHash, briefKeyOf, CAUSE_OWNER, checkCall, codeClaimFault, codeClaims, readDraft, toDraft,
 } from "@/lib/grants/research/brief";
 import { researchConfidence } from "@/lib/grants/assess";
 import { cacheKey } from "@/lib/grants/research/cache-key";
@@ -453,8 +453,9 @@ describe("briefInputsHash", () => {
     expect(briefInputsHash(i)).toMatch(/^[0-9a-f]{64}$/);
     expect(briefKeyOf(i)).toMatchObject({
       step: "brief", prompt_version: PROMPT_VERSION, schema_version: SCHEMA_VERSION, model: AI_MODELS.grant_brief, effort: EFFORT, profile_id: 9,
-      profile_inputs_hash: "a".repeat(64), opportunity_hash: "h-grant", eligibility_check_id: 10,
+      profile_inputs_hash: "a".repeat(64), opportunity_hash: "h-grant",
     });
+    expect(briefKeyOf(i).check).toMatch(/^[0-9a-f]{64}$/);
     expect(briefKeyOf(i).facts).toEqual([
       { fact_id: 1, state: "confirmed", confirmed_at: NOW, evidence_gone: false }, { fact_id: 2, state: "confirmed", confirmed_at: NOW, evidence_gone: false },
       { fact_id: 3, state: "unconfirmed", confirmed_at: null, evidence_gone: false }, { fact_id: 4, state: "confirmed", confirmed_at: NOW, evidence_gone: true },
@@ -486,6 +487,56 @@ describe("briefInputsHash", () => {
     expect(briefInputsHash(inputs({ funderId: 78 }))).not.toBe(briefInputsHash(inputs({ funderId: 77 })));
     expect(assembleBrief(inputs({ funderId: 77 }), []).funder_id).toBe(77);
     expect(assembleBrief(inputs(), []).funder_id).toBeNull();
+  });
+
+  // final review I-1 (a): keyed on the check's decision and findings, never on its id, so a re-check that changes nothing is no change
+  it("is keyed on the check's decision, status and findings, not on the check's id", () => {
+    const before = briefInputsHash(inputs());
+    const again = inputs({ checkId: 99, findings: inputs().findings.map((f) => ({ ...f, id: f.id + 100 })).reverse() });
+    expect(briefKeyOf(again)).not.toHaveProperty("eligibility_check_id");
+    expect(briefInputsHash(again)).toBe(before);
+    expect(briefInputsHash(inputs({ decision: "eligible" }))).not.toBe(before);
+    expect(briefInputsHash(inputs({ risks: { ...inputs().risks, closed: true } }))).not.toBe(before);
+    expect(briefInputsHash(inputs({ findings: inputs().findings.map((f) => (f.id === 12 ? { ...f, outcome: "met" as const } : f)) }))).not.toBe(before);
+    expect(briefInputsHash(inputs({ findings: inputs().findings.slice(1) }))).not.toBe(before);
+    expect(briefInputsHash(inputs({ findings: inputs().findings.map((f) => (f.id === 13 ? { ...f, cause: "missing_facts" as const } : f)) }))).not.toBe(before);
+    expect(briefInputsHash(inputs({ findings: inputs().findings.map((f) => (f.id === 11 ? { ...f, factId: 2 } : f)) }))).not.toBe(before);
+    // its key and status only (the brief's words): the engine's words for them are not a change of their own
+    expect(briefInputsHash(inputs({ findings: inputs().findings.map((f) => ({ ...f, text: `${f.text}.` })) }))).toBe(before);
+  });
+
+  // final review I-2: the effective AI rule (the risk claim and the professional points are written from it) is in the key, and the save
+  // carries it so grant_brief_save can compare it with the rule now
+  it("changes with the effective AI rule and its id, which the save carries", () => {
+    const before = briefInputsHash(inputs());
+    expect(briefKeyOf(inputs({ aiRuleId: 5 })).ai_rule).toEqual({ id: 5, rule: "allowed" });
+    expect(briefKeyOf(inputs()).ai_rule).toEqual({ id: null, rule: "allowed" });
+    expect(briefInputsHash(inputs({ aiRuleId: 5 }))).not.toBe(before);
+    expect(briefInputsHash(inputs({ aiRuleId: 6 }))).not.toBe(briefInputsHash(inputs({ aiRuleId: 5 })));
+    expect(briefInputsHash(inputs({ needs: { ...inputs().needs, aiRule: "disclosure_required" } }))).not.toBe(before);
+    expect(assembleBrief(inputs({ aiRuleId: 5 }), []).ai_rule).toEqual({ id: 5, rule: "allowed" });
+  });
+
+  // final review I-1 (c), ruling T42c-d: what changed since call 0 read the inputs, part by part, for the save to name; none for the same inputs
+  it("names each part of the key that changed since the build read it", () => {
+    const read = inputs();
+    expect(briefChanges(read, inputs({ checkId: 99, findings: [...read.findings].reverse() }))).toEqual([]);
+    expect(briefChanges(read, inputs({ decision: "eligible" }))).toEqual(["check"]);
+    expect(briefChanges(read, null)).toEqual(["check"]); // the check now refuses a brief (ineligible), or there is none
+    expect(briefChanges(read, inputs({ profileId: 19 }))).toEqual(["research"]);
+    expect(briefChanges(read, inputs({ profileInputsHash: "b".repeat(64) }))).toEqual(["research"]);
+    expect(briefChanges(read, inputs({ opportunityHash: "h-new" }))).toEqual(["grant"]);
+    expect(briefChanges(read, inputs({ facts: [...read.facts].reverse() }))).toEqual([]);
+    expect(briefChanges(read, inputs({ facts: [fact({ id: 1 })] }))).toEqual(["facts"]);
+    expect(briefChanges(read, inputs({ heldDocKinds: ["project_budget"] }))).toEqual(["documents"]);
+    expect(briefChanges(read, inputs({ comparables: [] }))).toEqual([]); // 101 is still a pattern's record
+    expect(briefChanges(read, inputs({ patterns: [] }))).toEqual(["awards"]);
+    expect(briefChanges(read, inputs({ funderId: 77 }))).toEqual(["funder"]);
+    expect(briefChanges(read, inputs({ services: { federal: true, quotesRequired: 3, approvedProvider: "no" } }))).toEqual(["services"]);
+    expect(briefChanges(read, inputs({ aiRuleId: 5 }))).toEqual(["ai_rule"]);
+    expect(briefChanges(read, inputs({ decision: "eligible", funderId: 77, aiRuleId: 5 }))).toEqual(["check", "funder", "ai_rule"]);
+    // a snapshot read back from the database (JSON) compares as the inputs it was made from
+    expect(briefChanges(JSON.parse(JSON.stringify(read)) as BriefInputs, read)).toEqual([]);
   });
 
   it("does not change with the same inputs in another order", () => {

@@ -3,7 +3,8 @@
 // private.grant_dates_of and private.grant_without_dates answer them; here namesCustomer, datesIn and withoutDates do. Task 42c (Gate 3C M-2):
 // private.grant_pattern_value and patternValue answer the pattern table. Task 42d: needDiffers and private.grant_need_differs (eval gap 6),
 // heldEvidence and private.grant_evidence_held (ruling T42c-b), knownFacts and private.grant_known_fact_ids (Minor 8), SHOWN_BY_FACT, and the
-// fact key each rule kind reads (private.grant_rule_need_key), proved here with the engine itself. Pure.
+// fact key each rule kind reads (private.grant_rule_need_key), proved here with the engine itself. Final review M-2: bannedWords and
+// private.grant_banned_words on award wording. Pure.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { patternValue, type PatternNumbers } from "@/lib/grants/awards/patterns";
@@ -14,6 +15,7 @@ import { knownFacts } from "@/lib/grants/evidence";
 import { datesIn, withoutDates } from "@/lib/grants/extract/quote-check";
 import { FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
 import { heldEvidence, needDiffers } from "@/lib/grants/research/check-brief";
+import { bannedWords } from "@/lib/grants/research/claims";
 import { namesCustomer } from "@/lib/grants/research/quote-rule";
 import { SHOWN_BY_FACT } from "@/lib/grants/strategy-state";
 
@@ -34,7 +36,7 @@ type KnownCase = {
 };
 const tables = JSON.parse(readFileSync("tests/fixtures/grants/twin-cases.json", "utf8")) as {
   names: NameCase[]; dates: DateCase[]; pattern_numbers: PatternNumbers; patterns: PatternCase[]; shown_by_fact: Record<string, string>;
-  rule_needs: RuleNeedCase[]; need_differs: NeedCase[]; held: HeldCase[]; known_facts: KnownCase[];
+  rule_needs: RuleNeedCase[]; need_differs: NeedCase[]; held: HeldCase[]; known_facts: KnownCase[]; banned_words: { name: string; text: string; banned: boolean }[];
 };
 const sql = readFileSync("supabase/tests/grants_p3_twin_cases.test.sql", "utf8");
 const copied = (mark: string) => JSON.parse(sql.match(new RegExp(`\\$${mark}\\$([\\s\\S]*?)\\$${mark}\\$`))?.[1] ?? "null");
@@ -50,6 +52,7 @@ describe("the shared twin tables", () => {
     expect(copied("need_cases")).toEqual(tables.need_differs);
     expect(copied("held_cases")).toEqual(tables.held);
     expect(copied("known_cases")).toEqual(tables.known_facts);
+    expect(copied("award_word_cases")).toEqual(tables.banned_words);
     expect(tables.names.some((c) => c.refused) && tables.names.some((c) => !c.refused)).toBe(true);
   });
 
@@ -92,5 +95,10 @@ describe("the shared twin tables", () => {
 
   it.each(tables.known_facts.map((c) => [c.name, c] as const))("knownFacts: %s", (_, c) => {
     expect([...knownFacts(c.facts, c.today).values()].map((e) => e.factId).sort((a, b) => a - b)).toEqual(c.known);
+  });
+
+  // final review M-2: the award wording, as private.grant_banned_words answers it
+  it.each(tables.banned_words.map((c) => [c.name, c] as const))("bannedWords: %s", (_, c) => {
+    expect(bannedWords(c.text) !== null).toBe(c.banned);
   });
 });

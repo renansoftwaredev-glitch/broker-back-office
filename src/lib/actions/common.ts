@@ -466,6 +466,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   GR056: "A program can be marked upcoming only with its official page, the sentence that gives its dates, and the date you saw it.",
   // Phase 3 Task 48a fix round 1 (m-3): grant_watched_page_add, for a grant that is not a staff program (its own source's sync checks it)
   GR057: "A public grant is checked by its own source's sync. Watch a program staff verified, or a list of programs.",
+  // Phase 3 final review I-1 (b): grant_brief_request, while a re-check of the application is queued or running (it saves a new check)
+  GR058: "Being recalculated. Try again in a minute.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

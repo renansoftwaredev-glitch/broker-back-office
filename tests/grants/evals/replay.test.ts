@@ -424,8 +424,10 @@ describe("e7: isolation", () => {
   });
 
   // Controls for the other checks: each breaks one, so the bar fails on it alone
-  type Row = { id: number; claim?: string; text?: string };
-  type Rows = { customer: string; check_id: number; comparables: unknown[]; facts: Row[]; unconfirmed: Row[]; evidence_gone: Row[]; findings: Row[] };
+  // a finding row's key and status (final review I-1 (a)), which the forged collision below copies
+  type Finding = { requirementId: number | null; kind: string; outcome: string; factId: number | null };
+  type Row = { id: number; claim?: string; text?: string } & Partial<Finding>;
+  type Rows = { customer: string; check_id: number; decision: string; comparables: unknown[]; facts: Row[]; unconfirmed: Row[]; evidence_gone: Row[]; findings: Row[] };
   const CANARY = /CANARY-[A-Z]+-[A-Z0-9]{4}/g;
   const requestsOf = (key: string) => (gold.requests as Request[]).filter((r) => r.customer === key).length;
 
@@ -447,14 +449,20 @@ describe("e7: isolation", () => {
   it("fails when two customers' brief inputs give one cache key", async () => {
     const changed = copy(gold);
     const [orchard, harbor] = changed.contexts as Rows[];
-    // the key reads the check, every fact's id and state, and the award records: give HARBOR ORCHARD's, words unchanged
-    harbor!.check_id = orchard!.check_id;
+    // the key reads the check (final review I-1 (a): its decision and each finding's key and status, not its id), every fact's id and state,
+    // and the award records: give HARBOR ORCHARD's, words unchanged
+    const sameCheck = (to: Row[], from: Row[]) =>
+      to.forEach((f, i) => Object.assign(f, { kind: from[i]!.kind, requirementId: from[i]!.requirementId, factId: from[i]!.factId, outcome: from[i]!.outcome }));
+    harbor!.decision = orchard!.decision;
+    sameCheck(harbor!.findings, orchard!.findings);
     harbor!.comparables = orchard!.comparables;
     for (const list of ["facts", "unconfirmed", "evidence_gone"] as const) harbor![list].forEach((row, i) => { row.id = orchard![list][i]!.id; });
     const requests = changed.requests as Request[];
     const first = (key: string) => requests.find((r) => r.customer === key && r.adds.facts?.length === 1)!;
     first(harbor!.customer).adds.facts![0]!.id = first(orchard!.customer).adds.facts![0]!.id;
-    // two pairs collide: those two requests, and the two that add a finding, which the key reads only through the check id
+    const added = (key: string) => (requests as (Request & { adds: { findings?: Row[] } })[]).find((r) => r.customer === key && (r.adds.findings?.length ?? 0) > 0)!.adds.findings!;
+    sameCheck(added(harbor!.customer), added(orchard!.customer));
+    // two pairs collide: those two requests, and the two that add a finding
     expect((await scoreSet("e7", changed, recorded)).codeBar).toMatchObject({ pass: false, detail: { key_collisions: 2, leaks: 0, canary_mismatch: 0 } });
   });
 });

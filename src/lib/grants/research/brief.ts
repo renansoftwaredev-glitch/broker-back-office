@@ -8,7 +8,8 @@
 //    facts follow knownFacts (briefFacts, ruling T42b-c), the document kinds in hand, and the numbers the patterns were computed from. Task
 //    42d: each finding's cause, the need stored on each rule and statement, and a known key's newest fact only.
 //  * briefInputsHash: the brief's own cache key within its application (spec §6.6). It holds every fact read with its state, so an edit, a
-//    confirmation or a disposal is a new key.
+//    confirmation or a disposal is a new key. Final review I-1 (a), I-2: the check's decision and findings (not its id) and the effective AI
+//    rule. briefChanges names the parts of two keys that differ, for the save's stale reason (I-1 (c)).
 //  * codeClaims: sections 1, 3, 4, 7, 10 and 11 written from rows (spec §10.2 step 2). They never pass through checkBrief (ruling T34-a):
 //    they go to the save as they are, so one that does not fit its label refuses the save loudly. Each has a key of its own that does not
 //    depend on its place, so a model claim that cites one keeps pointing at it at every call.
@@ -36,11 +37,12 @@ import { type Admin, JobError } from "../jobs/queue";
 import { isStale, licenceAllows } from "../knowledge/licence";
 import { documentInHand } from "../strategy-state";
 import { type AiUseRule, RULE_WORDS } from "./ai-rule";
-import { type BriefKey, cacheKey } from "./cache-key";
+import { type BriefKey, cacheKey, canonicalJson } from "./cache-key";
 import { type BriefContext, checkBrief, type ProposedClaim, recommendationCap, type StoredNeed } from "./check-brief";
 import { bannedWords, BRIEF_SECTIONS, type briefAnswerSchema, type BriefSectionKey, type ClaimType, type CodeRefKind, type ProfilePart } from "./claims";
 import { type NeedsContext, needsFor, professionalPoints } from "./needs";
 import { BRIEF_CALLS, BRIEF_MAX_CLAIMS_PER_SECTION, EFFORT, factText, PROMPT_VERSION, SCHEMA_VERSION } from "./prompts/brief";
+import { sha256Hex } from "./split";
 
 export const BRIEF_FACTS_MAX = 200; // [A] spec §6.7
 
@@ -70,6 +72,8 @@ export type BriefInputs = {
   servicesFederal: boolean; testData: boolean;
   /** Task 47 (spec §12.6): the program's buying rules when the grant may cover the services the agency sells; null or absent when it may not */
   services?: ServicesRisk | null;
+  /** final review I-2: the row of the effective AI-use rule (needs.aiRule is its rule); null or absent when none is recorded */
+  aiRuleId?: number | null;
   // beyond the plan's list (task-35-report.md, decisions): what the prompt, the check, the points and the risks read
   /** the comparables' records in words: who, where, how much, when (no title: a program name can hold a banned word) */
   awards: { id: number; text: string }[];
@@ -115,6 +119,8 @@ export type BriefSave = {
   /** Task 48a (M-1): the services risk the build read, or null; grant_brief_save marks the brief stale when the grant's quote and vendor rules
    * under what the agency sells now differ */
   services: ServicesRisk | null;
+  /** final review I-2: the AI-use rule the build read; grant_brief_save marks the brief stale when grant_ai_drafting_scope now gives another */
+  ai_rule: { id: number | null; rule: string };
   facts_used: { id: number; state: string; confirmed_at: string | null; evidence_gone: boolean }[];
   awards_used: { award_id: number; rule: string }[];
   missing_keys: string[];
@@ -314,7 +320,7 @@ export async function gatherBriefInputs(admin: Admin, applicationId: number): Pr
     profileId: research?.id ?? 0, profileInputsHash: research?.inputs_hash ?? "", opportunityHash: grant.content_hash, checkId: check.id, funderId,
     decision: check.decision === "eligible" ? "eligible" : "needs_verification",
     findings, requirements, items, facts, unconfirmed, evidenceGone: evidenceGoneFacts, comparables, patterns: patternsOf(numbers), awardNumbers: numbers,
-    heldDocKinds: GRANT_DOC_KINDS.filter((kind) => documentInHand(docs, kind, today)), servicesFederal, services,
+    heldDocKinds: GRANT_DOC_KINDS.filter((kind) => documentInHand(docs, kind, today)), servicesFederal, services, aiRuleId: scope[0]?.rule_id ?? null,
     testData: grant.data_origin !== "live" || (profile !== null && profile.data_origin !== "live"),
     awards, sections, needs,
     risks: {
@@ -351,17 +357,45 @@ export function briefFacts(rows: readonly FactRecord[], used: ReadonlySet<number
 
 const factsRead = (i: BriefInputs) => [...i.facts, ...i.unconfirmed, ...i.evidenceGone];
 
+/** Final review I-1 (a): what a check decided, without its ids (a re-check writes new rows): its decision and status (the grant closed or not),
+ *  and each finding's key (its kind, rule and fact) with its status (outcome and cause), in no order. A finding's words are the engine's for
+ *  those, and the facts they read are in the key on their own. */
+const checkDigest = (i: BriefInputs): string => sha256Hex(canonicalJson({
+  decision: i.decision, closed: i.risks.closed,
+  findings: i.findings.map((f) => canonicalJson([f.kind, f.requirementId, f.factId, f.outcome, f.cause ?? null])).sort(),
+}));
+const aiRuleOf = (i: BriefInputs) => ({ id: i.aiRuleId ?? null, rule: i.needs.aiRule });
+
+// the lists sorted, so a part compares by its contents (briefChanges); cacheKey sorts them too
 export const briefKeyOf = (i: BriefInputs): BriefKey => ({
   step: "brief", prompt_version: PROMPT_VERSION, schema_version: SCHEMA_VERSION, model: AI_MODELS.grant_brief, effort: EFFORT,
-  profile_id: i.profileId, profile_inputs_hash: i.profileInputsHash, opportunity_hash: i.opportunityHash, eligibility_check_id: i.checkId,
-  facts: factsRead(i).map((f) => ({ fact_id: f.id, state: f.state, confirmed_at: f.confirmed_at, evidence_gone: evidenceGone(f) })),
-  awards: [...new Set([...i.comparables.map((c) => c.award_id), ...i.patterns.flatMap((p) => p.award_ids)])],
-  documents: i.heldDocKinds, // Task 42c: what the check reads as in hand (gap 7)
+  profile_id: i.profileId, profile_inputs_hash: i.profileInputsHash, opportunity_hash: i.opportunityHash, check: checkDigest(i),
+  facts: factsRead(i).map((f) => ({ fact_id: f.id, state: f.state, confirmed_at: f.confirmed_at, evidence_gone: evidenceGone(f) })).sort((a, b) => a.fact_id - b.fact_id),
+  awards: [...new Set([...i.comparables.map((c) => c.award_id), ...i.patterns.flatMap((p) => p.award_ids)])].sort((a, b) => a - b),
+  documents: [...i.heldDocKinds].sort(), // Task 42c: what the check reads as in hand (gap 7)
   funder_id: i.funderId, // Task 43b (ruling T43a-e)
   ...(i.services ? { services: i.services } : {}), // Task 47: only when the grant may cover our services, so every other key stays as it was
+  ai_rule: aiRuleOf(i), // final review I-2
 });
 
 export const briefInputsHash = (i: BriefInputs): string => cacheKey(briefKeyOf(i));
+
+/** A part of the brief's inputs that changed while it was built; grant_brief_save names each in the stale reason (final review I-1 (c)). */
+export type BriefChange = "check" | "research" | "grant" | "facts" | "documents" | "awards" | "funder" | "services" | "ai_rule";
+const CHANGE_PARTS: Readonly<Record<BriefChange, readonly (keyof BriefKey)[]>> = {
+  check: ["check"], research: ["profile_id", "profile_inputs_hash"], grant: ["opportunity_hash"], facts: ["facts"], documents: ["documents"],
+  awards: ["awards"], funder: ["funder_id"], services: ["services"], ai_rule: ["ai_rule"],
+};
+/**
+ * Final review I-1 (c), ruling T42c-d: the parts of the key that differ between the inputs call 0 read (the build's own, which every call
+ * and the save use) and the inputs now. `now` null: the application cannot have a brief built now (its check refuses one), a change of the
+ * check. Pure.
+ */
+export function briefChanges(read: BriefInputs, now: BriefInputs | null): BriefChange[] {
+  if (now === null) return ["check"];
+  const [a, b] = [briefKeyOf(read), briefKeyOf(now)];
+  return (Object.keys(CHANGE_PARTS) as BriefChange[]).filter((c) => CHANGE_PARTS[c].some((k) => canonicalJson(a[k] ?? null) !== canonicalJson(b[k] ?? null)));
+}
 
 // ---------------------------------------------------------------- code's claims
 
@@ -649,6 +683,7 @@ export function assembleBrief(i: BriefInputs, drafts: readonly DraftRead[]): Bri
     award_numbers: i.awardNumbers,
     funder_id: i.funderId,
     services: i.services ?? null,
+    ai_rule: aiRuleOf(i),
     facts_used: factsRead(i).map((f) => ({ id: f.id, state: f.state, confirmed_at: f.confirmed_at, evidence_gone: evidenceGone(f) })),
     awards_used: i.comparables,
     missing_keys: [...new Set(claims.flatMap((c) => (c.needed_fact_key === null ? [] : [c.needed_fact_key])))].sort(),

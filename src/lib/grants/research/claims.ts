@@ -131,9 +131,10 @@ export const briefAnswerSchema = z.strictObject({
 
 // No promise, no odds, no "winner" language for an award record (global constraints; GR044). Task 34 fix rounds 1 and 2 (rulings T34-a M-3,
 // T34-b): nor a funding rate ("success rate", "funding rate", "award rate", "20% of proposals", "20 percent of the applicants"); a cost share
-// ("Applicants must provide a 20% match") stays. private.grant_banned_words (20261115003420) is the SQL twin.
+// ("Applicants must provide a 20% match") stays. Final review M-2: award wording is the word "winning", "winner" or "winners", and "successful
+// proposal(s)" or "successful application(s)". private.grant_banned_words (20261115005200) is the SQL twin.
 const PROMISE = /guarantee|will win|likely to win|\bchances?\b|\bodds\b|probability|success rate|funding rate|award rate|%.{0,40}(?:success|approval)|(?:success|approval).{0,40}%|(?:%|percent).{0,12}\bof (?:the )?(?:proposals|applications|applicants|submissions)/i;
-const AWARD_WORDING = /winning application|successful proposal|winners/i;
+const AWARD_WORDING = /\bwinn(?:ing|ers?)\b|successful (?:proposal|application)s?/i;
 export function bannedWords(text: string): "promise" | "award_wording" | null {
   if (PROMISE.test(text)) return "promise";
   return AWARD_WORDING.test(text) ? "award_wording" : null;

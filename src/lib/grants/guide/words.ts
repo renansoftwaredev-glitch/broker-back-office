@@ -29,6 +29,8 @@ export const INELIGIBLE_STEP = {
   why: "A hard rule of this grant is not met, so the application cannot go on. Withdraw it and tell the client.",
 };
 
+// final review I-4: the writing step's title while the packet is blocked (its reason is the block's words, PACKET_BLOCK_WORDS)
+export const NOT_READY_FOR_WRITING = "Not ready for writing";
 export const CLOSED_DECIDE_NOTE = "Only Decline is possible now.";
 export const BLOCKED_BY_ELIGIBILITY = "Check eligibility first. Strategy work cannot start without a decision.";
 

@@ -430,14 +430,19 @@ it("carries every fresh disclosure rule's wording in id order, each with its lic
     expect(p.aiUse).toMatchObject({ rule: "disclosure_required", ruleId: second }); // the gate's strictest rule is the newer one
     expect(p.aiUse.disclosures.map((d) => [d.ruleId, d.text])).toEqual([[first, DISCLOSURE], [second, DISCLOSURE_TWO]]);
     expect(p.aiUse.disclosureText).toBe(`${DISCLOSURE}\n\n${DISCLOSURE_TWO}`);
-    // the newer rule's source changed: it is stale, so only the fresh one's wording
+    // the newer rule's source changed: it is stale, so only the fresh one's wording. Final review I-2: the brief, which states the rule in force,
+    // is out of date until it is built and approved again (here restored as approved)
     sql(`update public.grant_ai_use_rules set source_changed_at = now(), source_changed_reason = 'source_changed' where id = ${second}`);
+    expect(superuserQuery(`select status, stale_reason from public.grant_strategy_briefs where id = ${id.brief}`))
+      .toEqual([{ status: "stale", stale_reason: "The funder's rule on AI-written text changed." }]);
+    restoreBrief();
     const stale = await packet();
     expect(stale.aiUse.disclosures.map((d) => d.ruleId)).toEqual([first]);
     expect(stale.aiUse.disclosureText).toBe(DISCLOSURE);
   } finally {
     seed(`delete from public.grant_ai_use_rules where opportunity_id = ${id.grant} and id <> ${first}`);
     sql(`update public.grant_ai_use_rules set rule = 'disclosure_required' where id = ${first}`);
+    restoreBrief();
   }
 });
 

@@ -101,6 +101,22 @@ const usage = (microcents: number) =>
   superuserExec(`insert into public.ai_usage (client_id, month, cost_microcents, calls) values (${clientId}, private.usage_month(${clientId}), ${microcents}, 1)
                  on conflict (client_id, month) do update set cost_microcents = ${microcents}`);
 const lit = (s: string) => `'${s.replaceAll("'", "''")}'`;
+/** What a re-check saves (final review I-1): a new check of the application with its findings, as the latest's; `change` decides its unknown
+ *  finding met, a real change. The ids are new either way. */
+const landRecheck = (applicationId: number, change: boolean) => superuserExec(`do $$
+declare v_old bigint; v_new bigint;
+begin
+  select latest_check_id into v_old from public.grant_applications where id = ${applicationId};
+  insert into public.grant_eligibility_checks (client_id, workspace_id, application_id, opportunity_id, decision, opportunity_status, opportunity_hash, engine_version, trigger, checked_at)
+    select client_id, workspace_id, application_id, opportunity_id, decision, opportunity_status, opportunity_hash, engine_version, 'fact_change', now()
+    from public.grant_eligibility_checks where id = v_old
+  returning id into v_new;
+  insert into public.grant_eligibility_findings (workspace_id, check_id, requirement_id, kind, outcome, severity, requirement_text, citation_url, fact_id, explanation, missing, cause)
+    select workspace_id, v_new, requirement_id, kind, case when ${change} and outcome = 'unknown' then 'met' else outcome end, severity, requirement_text, citation_url,
+           fact_id, explanation, missing, cause
+    from public.grant_eligibility_findings where check_id = v_old order by id;
+  update public.grant_applications set latest_check_id = v_new where id = ${applicationId};
+end $$`);
 const briefCalls = () => record.calls.filter((c) => c.kind === "grant_brief").length;
 
 const BRIEF_COLUMNS = "id, application_id, status, fail_code, inputs_hash, facts_used, awards_used, missing_keys, dropped, section_notes, recommendation_proposed, recommendation_cap, professional_points, test_data, research_run_id, draft_claims, built_at";
@@ -362,7 +378,17 @@ it("marks the brief stale when a fact it used is edited after the build", async 
   expect(brief).toMatchObject({ id: briefId, status: "stale" });
 });
 
-it("ends a brief failed with inputs_changed when a fact is edited between call 1 and call 2, and queues nothing more", async () => {
+// final review I-1 (b): a fact edit queues a re-check of each open application, and no brief is asked for while one waits
+it("refuses a brief while a re-check of the application waits, in GR058's words, and builds once it has run", async () => {
+  const { error } = await staff.client.rpc("grant_brief_request", { p_application_id: one.applicationId });
+  expect(error).toMatchObject({ code: "GR058", message: "Being recalculated. Try again in a minute." });
+  await work(); // this file's re-check handler saves nothing (see handlers)
+  expect(await request(one.applicationId)).toBeGreaterThan(0); // the next case builds it
+});
+
+// final review I-1 (c), ruling T42c-d: a change after call 0 never throws the paid calls away. The build goes on from what call 0 read, and
+// the save keeps it, marked stale with what changed
+it("keeps building when a fact is edited between call 1 and call 2: the brief is saved, then marked stale", async () => {
   const id = await request(one.applicationId);
   holdCall = 2;
   const calls = briefCalls();
@@ -373,10 +399,41 @@ it("ends a brief failed with inputs_changed when a fact is edited between call 1
   holdCall = null;
   release();
   await work();
-  expect(briefCalls()).toBe(calls + 2); // call 2 made no call
+  expect(briefCalls()).toBe(calls + 4); // calls 2 and 3 were made, on what call 0 read
   const brief = (await briefsOf(one.applicationId)).find((b) => b.id === id)!;
-  expect(brief).toMatchObject({ status: "failed", fail_code: "inputs_changed" });
-  expect(await jobsKeyed(`brief:${id}:3`)).toHaveLength(0);
+  expect(brief).toMatchObject({ status: "stale", fail_code: null, draft_claims: {} });
+  expect(ok(await admin.from("grant_strategy_briefs").select("stale_reason, build_inputs").eq("id", id).single(), "read the reason"))
+    .toEqual({ stale_reason: "The facts it read changed while it was built.", build_inputs: null });
+  expect((await claimsOf(id)).length).toBeGreaterThan(0);
+});
+
+it("keeps a brief whose application was re-checked between call 1 and call 2 with another result: saved, then stale", async () => {
+  const id = await request(one.applicationId);
+  holdCall = 2;
+  const calls = briefCalls();
+  await work();
+  landRecheck(one.applicationId, true);
+  holdCall = null;
+  release();
+  await work();
+  expect(briefCalls()).toBe(calls + 4);
+  const brief = ok(await admin.from("grant_strategy_briefs").select("status, fail_code, stale_reason").eq("id", id).single(), "read the brief");
+  expect(brief).toEqual({ status: "stale", fail_code: null, stale_reason: "The eligibility check changed while it was built." });
+});
+
+it("builds a ready brief though its application was re-checked between calls, when the re-check changed nothing", async () => {
+  await work();
+  const id = await request(two.applicationId);
+  holdCall = 2;
+  const calls = briefCalls();
+  await work();
+  landRecheck(two.applicationId, false);
+  holdCall = null;
+  release();
+  await work();
+  expect(briefCalls()).toBe(calls + 4);
+  const brief = ok(await admin.from("grant_strategy_briefs").select("status, fail_code, stale_reason").eq("id", id).single(), "read the brief");
+  expect(brief).toEqual({ status: "ready", fail_code: null, stale_reason: null });
 });
 
 it("over the monthly AI limit, call 0 makes no call, records cap_reached and ends the brief failed", async () => {
