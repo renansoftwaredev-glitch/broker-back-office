@@ -5201,6 +5201,9 @@ isOneToOne: false
 "client_closed_until":
 { Args: { "p_at": string,"p_client_id": number }; Returns: string
                            },
+"client_code_shown":
+{ Args: { "p_client_id": number }; Returns: boolean
+                           },
 "client_daily_digest":
 { Args: { "p_client_id": number,"p_day": string }; Returns: {
               "collected_cents": number,"deals_won": number,"new_leads": number,"replies_waiting": number,"tasks_due": number,"tasks_overdue": number,"won_cents": number

@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
+import { asOwnAgency, Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
 import { pdfText } from "./pdf-text";
 
 process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // FC7: this run's own KEK unless the environment has one
@@ -754,9 +754,53 @@ test("fix 2 (I1): a demo client's code is shown on the page, never emailed; a re
     const passed = await plainCode(f, { action: "check", code });
     expect(passed.headers.get("location")).toBe(`/d/${f.token}?code=passed`);
     expect(await (await sign({ ...f, cookie: passed.headers.get("set-cookie")!.split(";")[0]! })).json()).toEqual({ done: "signed" });
-    expect(words(await copyText(f.deal))).toMatch(/Identity check: a demo code shown on screen \(a typed demo client: no email goes out\), passed/);
+    expect(words(await copyText(f.deal))).toMatch(/Identity check: a demo code shown on screen \(a demo client: no email goes out\), passed/);
   } finally {
     superuserQuery(`delete from public.demo_prospects where id = ${Number(demo)} returning id`);
+  }
+});
+
+// Fix 4b (EN1003): a client of the demo agency (agencies.is_demo) takes the typed demo client's path: no email, the code in the page's
+// cookie and the script's answer, the certificate's demo line. Our own agency's client and this file's (an outside agency's) never see it.
+test("fix 4b: a demo agency's client is shown its code; our own agency's and an outside client never are", async () => {
+  const noCode = async (f: { token: string; contact: number }) => {
+    const before = mail.sent.length;
+    const sent = await plainCode(f, { action: "send" });
+    expect([sent.headers.get("location"), sent.headers.get("set-cookie")]).toEqual([`/d/${f.token}?code=sent`, null]);
+    expect(mail.sent.length).toBe(before + 1); // emailed
+    superuserQuery(`update private.link_identities set code_sent_at = now() - interval '2 minutes' where link_hash = decode('${sha256(Buffer.from(f.token))}', 'hex') returning link_id`);
+    expect(await (await portalCode(form(`/d/${f.token}/code`, { action: "send" }), ctx(f.token))).json()).toEqual({ done: "sent" }); // the script's answer: no code
+  };
+  await noCode(await file("Out", false));
+  const restore = asOwnAgency(fx.agencyId);
+  try {
+    await noCode(await file("Own", false));
+  } finally {
+    restore();
+  }
+
+  // the service role cannot write agencies (rls_hardening revoked it from members; the platform sets the flag): the superuser makes this
+  // file's agency the demo workspace for this test
+  superuserQuery(`update public.agencies set is_demo = true where id = ${Number(fx.agencyId)} returning id`);
+  try {
+    const f = await file("Dag", false);
+    const before = mail.sent.length;
+    const asked = await portalCode(form(`/d/${f.token}/code`, { action: "send" }), ctx(f.token));
+    const { code } = (await asked.json()) as { done: string; code: string };
+    expect(code).toMatch(/^\d{6}$/); // the script's answer holds the code
+    expect(mail.sent.length).toBe(before); // no email
+    expect(ok(await admin.from("messages").select("id").eq("contact_id", f.contact), "read the messages")).toEqual([]);
+    superuserQuery(`update private.link_identities set code_sent_at = now() - interval '2 minutes' where link_hash = decode('${sha256(Buffer.from(f.token))}', 'hex') returning link_id`);
+    const shown = await plainCode(f, { action: "send" }); // the form's answer: the code in the 10-minute HttpOnly cookie
+    expect([shown.status, shown.headers.get("location")]).toEqual([303, `/d/${f.token}?code=demo`]);
+    const cookie = shown.headers.get("set-cookie")!;
+    expect(cookie).toMatch(/^signer_demo_code=\d{6}; Path=\/d\/[A-Za-z0-9_-]{43}; Max-Age=600; HttpOnly; SameSite=Lax/);
+    const passed = await plainCode(f, { action: "check", code: /^signer_demo_code=(\d{6})/.exec(cookie)![1]! });
+    expect(passed.headers.get("location")).toBe(`/d/${f.token}?code=passed`);
+    expect(await (await sign({ ...f, cookie: passed.headers.get("set-cookie")!.split(";")[0]! })).json()).toEqual({ done: "signed" });
+    expect(words(await copyText(f.deal))).toMatch(/Identity check: a demo code shown on screen \(a demo client: no email goes out\), passed/);
+  } finally {
+    superuserQuery(`update public.agencies set is_demo = false where id = ${Number(fx.agencyId)} returning id`);
   }
 });
 

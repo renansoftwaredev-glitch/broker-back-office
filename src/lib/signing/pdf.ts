@@ -509,7 +509,7 @@ function identityLine(signer: StampSigner): string {
   const portal = signer.events.some((e) => e.kind === "portal") || !!signer.identity?.portal;
   if (!signer.identity) return portal ? "Identity check: not asked, signed in the applicant's own portal" : "Identity check: none, the emailed link alone";
   const how = signer.identity.check === "access_code" ? "an access code the sender gave them"
-    : signer.identity.demo ? "a demo code shown on screen (a typed demo client: no email goes out)"
+    : signer.identity.demo ? "a demo code shown on screen (a demo client: no email goes out)"
     : `a code emailed to ${signer.identity.email || signer.email}`;
   return `Identity check: ${how}, passed ${utc(signer.identity.at)}${portal ? ", signed in the applicant's own portal" : ""}`;
 }

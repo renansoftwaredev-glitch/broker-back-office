@@ -286,8 +286,8 @@ async function sendCode(
   m: { subject: string; lines: string[]; business: string; from: ["signing_signers" | "document_links", number]; begin: (salt: string, hash: string, subject: string, body: string) => Rpc; finish: (f: Finished) => Rpc },
 ): Promise<SigningMail> {
   const from = await businessEmail(db);
-  // fix round 2 (I1): a typed demo client needs no sender, as its code is shown, not emailed (the database decides again in begin)
-  if (!from.sender && !(await isDemoClient(db))) return { sent: false, code: "NO_EMAIL_SENDER" };
+  // fix round 2 (I1), fix 4b: a demo client needs no sender, as its code is shown, not emailed (the database decides again in begin)
+  if (!from.sender && !(await codeShown(db))) return { sent: false, code: "NO_EMAIL_SENDER" };
   const code = emailCode();
   const salt = randomBytes(16);
   const footer = await footed(
@@ -324,9 +324,10 @@ async function sendCode(
   return failed ? { sent: false, code: failed } : { sent: true };
 }
 
-// A typed demo client (public.demo_prospects: the send gate's own DEMO_CLIENT test, through client_is_demo), read with the service role.
-async function isDemoClient(db: ScopedDb): Promise<boolean> {
-  const { data, error } = await db.rpc("client_is_demo", {});
+// Whether the client's code is shown on the page, not emailed: a typed demo client or the demo agency's (fix 4b, EN1003; the code-begin
+// definers' own test, public.client_code_shown), read with the service role.
+async function codeShown(db: ScopedDb): Promise<boolean> {
+  const { data, error } = await db.rpc("client_code_shown", {});
   if (error) throw failure("read the client", error.code);
   return data === true;
 }
