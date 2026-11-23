@@ -4,7 +4,7 @@
 // host's device skips it, and the certificate says which check each signer passed. Email goes to a fake sender.
 import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
+import { asOwnAgency, Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
 import { pdfText } from "./pdf-text";
 
 process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // FC7: this run's own KEK unless the environment has one
@@ -288,8 +288,47 @@ test("fix 2 (I1): a demo client's signer sees the code on the page, never by ema
     const passed = await check(token, typed);
     expect(await passed.clone().json()).toEqual({ done: "identity" });
     expect((await sign(token, cookieOf(passed))).status).toBe(200);
-    expect(await copyWords(requestId)).toMatch(/Identity check: a demo code shown on screen \(a typed demo client: no email goes out\), passed/);
+    expect(await copyWords(requestId)).toMatch(/Identity check: a demo code shown on screen \(a demo client: no email goes out\), passed/);
   } finally {
     superuserExec(`delete from public.demo_prospects where client_id = ${clientId}`);
+  }
+});
+
+// Fix 4b (EN1003): a client of the demo agency (agencies.is_demo) takes the typed demo client's path; our own agency's client is emailed its
+// code and never shown it (this file's agency, an outside one, is the emailed-code test above)
+test("fix 4b: a demo agency's signer sees the code on the page; our own agency's never does", async () => {
+  mail.sent.length = 0;
+  const restore = asOwnAgency(fx.agencyId);
+  try {
+    await send("email_code");
+    const token = tokenFor(ROBIN);
+    const asked = await code(token, { action: "send" });
+    expect([asked.headers.get("set-cookie"), await asked.json()]).toEqual([null, { done: "code_sent" }]); // emailed: no code in the answer
+    expect(mail.sent.at(-1)!.to).toBe(ROBIN);
+  } finally {
+    restore();
+  }
+
+  const requestId = await send("email_code"); // sent while the agency was real (a demo agency's sends are recorded, not sent)
+  const token = tokenFor(ROBIN);
+  // the service role cannot write agencies (members have no insert or update; the platform sets the flag): the superuser makes this file's
+  // agency the demo workspace for this test
+  superuserExec(`update public.agencies set is_demo = true where id = ${Number(fx.agencyId)}`);
+  try {
+    const before = mail.sent.length;
+    const asked = await code(token, { action: "send" });
+    expect(((await asked.json()) as { done: string; code: string }).code).toMatch(/^\d{6}$/); // a script gets the code
+    superuserExec(`update private.signing_identities set code_sent_at = now() - interval '2 minutes' where signer_id = ${await signerOf(requestId)}`);
+    const shown = await code(token, { action: "send" }, false); // a form gets it in the 10-minute HttpOnly cookie
+    expect([shown.status, shown.headers.get("location")]).toEqual([303, `/s/${token}?done=code_shown`]);
+    const cookie = shown.headers.get("set-cookie")!;
+    expect(cookie).toMatch(/^signer_demo_code=\d{6}; Path=\/s\/[A-Za-z0-9_-]{43}; Max-Age=600; HttpOnly; SameSite=Lax/);
+    expect(mail.sent.length).toBe(before); // no email
+    const passed = await check(token, /^signer_demo_code=(\d{6})/.exec(cookie)![1]!);
+    expect(await passed.clone().json()).toEqual({ done: "identity" });
+    expect((await sign(token, cookieOf(passed))).status).toBe(200);
+    expect(await copyWords(requestId)).toMatch(/Identity check: a demo code shown on screen \(a demo client: no email goes out\), passed/);
+  } finally {
+    superuserExec(`update public.agencies set is_demo = false where id = ${Number(fx.agencyId)}`);
   }
 });

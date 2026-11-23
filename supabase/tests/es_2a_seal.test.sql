@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(21);
+select plan(24);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (see signing_expire_batch).
 do $$ begin
@@ -66,6 +66,22 @@ select is((select count(*) from signing_events e where e.sha256 <> private.signi
           'a changed event no longer matches its hash');
 select is((select request_id from signing_events order by id limit 1), (select s.request_id from signing_signers s join signing_events e on e.signer_id = s.id order by e.id limit 1),
           'the trigger files each event under its signer''s request');
+
+-- ES-2a fix round 4 (EN1001): the chain's two functions are no API role's, and an event a definer records for the server still chains
+select is((select string_agg(p.oid::regprocedure::text || ':' || r, ', ') from pg_proc p, unnest(array['anon', 'authenticated', 'service_role']) r
+           where p.pronamespace = 'private'::regnamespace and has_function_privilege(r, p.oid, 'execute')
+             and p.proname in ('signing_event_hash', 'signing_events_chain')),
+  null, 'the chain''s hash and trigger functions are no API role''s');
+select set_config('test.signer', (select s.client_id || ',' || s.id from signing_signers s join signing_requests r on r.id = s.request_id
+                                  where r.title = 'A agreement 1' and s.position = 1), true);
+set local role service_role;
+select public.signing_event_note(split_part(current_setting('test.signer'), ',', 1)::bigint, split_part(current_setting('test.signer'), ',', 2)::bigint,
+                                 null, 'opened', null, null, 'document', gen_random_uuid());
+reset role;
+select is((select array_agg(e.chain_seq order by e.id) from signing_events e join signing_requests r on r.id = e.request_id where r.title = 'A agreement 1'),
+          array[1, 2, 3, 4], 'the service role''s event (signing_event_note) continues the request''s chain');
+select is((select count(*) from signing_events e where e.sha256 <> private.signing_event_hash(e.prev_sha256, e)), 1::bigint,
+          '... and its hash covers its own fields and the one before it');
 
 select * from finish();
 rollback;
