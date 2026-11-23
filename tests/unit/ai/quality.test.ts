@@ -4,7 +4,7 @@
 // returned by the call summary; B16 a quote is shown only when its source holds it word for word (quoteFound, verifiedQuotes).
 import type Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it, vi } from "vitest";
-import { verifiedQuotes, quoteFound } from "@/lib/ai/quotes";
+import { quoteFound, verifiedQuotes, wordsInOrder } from "@/lib/ai/quotes";
 import { draftRule, RULE_MAX, RULES_MAX, ruleProblem } from "@/lib/ai/rule-words";
 import { AI_MODELS, runAiStep } from "@/lib/ai/step";
 import { CALL_INTENTS, CALL_URGENCIES, callFields } from "@/lib/calls/after-call";
@@ -192,6 +192,15 @@ describe("B16 in the statement reader and the business audit", () => {
     account_last4: "1234", period_start: "2026-10-01", period_end: "2026-10-31", beginning: null, ending: null, deposits: null, withdrawals: null,
     daily_balances: [], non_sales: [], nsf: [],
     lender_payments: payees.map((p, i) => ({ date: `2026-10-${String(i + 1).padStart(2, "0")}`, cents: 50_000, ...p })),
+  });
+  it("a payee is read off one printed line: its words in order, a reference or ID number left out between them, never reworded", () => {
+    const line = "08/03 ACH DEBIT NORTHWIND MERCHANT CASH ADVANCE ID 4455667788 -450.00 -857.36\n08/04 ACH DEBIT CONTOSO LENDING LOAN PMT -610.00";
+    expect(wordsInOrder("NORTHWIND MERCHANT CASH ADVANCE 4455667788", line)).toBe(true);
+    expect(wordsInOrder("Northwind Merchant Cash Advance", line)).toBe(true);
+    expect(wordsInOrder("NORTHWIND CASH MERCHANT ADVANCE", line)).toBe(false); // out of order
+    expect(wordsInOrder("NORTHWIND LENDING", line)).toBe(false); // from two lines
+    expect(wordsInOrder("NORTHWIND FUNDING", line)).toBe(false); // a word not printed
+    expect(wordsInOrder("  ", line)).toBe(false);
   });
   it("a payee its page holds word for word is kept; one it does not (or a page with no text layer) is dropped, never shown, and flagged", () => {
     const answer = { is_bank_statement: true, unreadable_pages: [], periods: [period([{ payee: "Summit Ridge Capital", page: 1 }, { payee: "Fast Fund Partners", page: 2 }, { payee: "Kapital Now", page: 3 }])] };

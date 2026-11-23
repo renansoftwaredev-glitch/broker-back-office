@@ -10,7 +10,7 @@
 // - readFailureWords: the plain words for a 413 or a PDF too dense to read.
 import type { ReadPeriod, StatementAnswer } from "@/lib/ai/statement";
 import { CODE_MESSAGES } from "@/lib/actions/common"; // server code (it reaches next/headers): keep this file out of client components
-import { quoteFound } from "@/lib/ai/quotes";
+import { wordsInOrder } from "@/lib/ai/quotes";
 import { dayWords } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
 import { DAY_MS } from "@/lib/time";
@@ -120,15 +120,16 @@ export function pageLines(items: TextItem[]): string[] {
   return rows.map((row) => row.parts.sort((a, b) => a.x - b.x).map((part) => part.text).join(" "));
 }
 
-/** AIO-1 B16: each lender payment's payee is a quote of the statement, so it is kept only when its page's text layer holds it word for
- *  word (quoteFound); otherwise it is dropped (an empty name, never shown: payeeWords) and the read gets one flag naming the pages. A page
- *  with no text layer cannot show it, so its payees are dropped too. `texts`: each page's text, the first page first. */
+/** AIO-1 B16: each lender payment's payee is a quote of the statement, so it is kept only when one line of its page's text layer holds
+ *  its words in order (wordsInOrder: the reader leaves out reference and ID numbers, never rewords); otherwise it is dropped (an empty
+ *  name, never shown: payeeWords) and the read gets one flag naming the pages. A page with no text layer cannot show it, so its payees are
+ *  dropped too. `texts`: each page's text, the first page first. */
 export function verifyPayees(answer: StatementAnswer, texts: readonly string[]): { answer: StatementAnswer; flag: Flag | null } {
   const dropped = new Set<number>();
   const periods = answer.periods.map((p) => ({
     ...p,
     lender_payments: p.lender_payments.map((l) => {
-      if (l.payee === "" || quoteFound(l.payee, texts[l.page - 1] ?? "")) return l;
+      if (l.payee === "" || wordsInOrder(l.payee, texts[l.page - 1] ?? "")) return l;
       dropped.add(l.page);
       return { ...l, payee: "" };
     }),

@@ -15,7 +15,7 @@ import { CODE_MESSAGES } from "@/lib/actions/common";
 import type { Database } from "@/lib/database.types";
 import { checkPdf } from "@/lib/funding/statement-scan";
 import { failureCode, RETRY_MINUTES, retryAt, runStatementWorker } from "@/lib/funding/statement-server";
-import { READ_WORDS, summarizeRead } from "@/lib/funding/statements";
+import { READ_WORDS, summarizeRead, verifyPayees } from "@/lib/funding/statements";
 import { seal, toBase64 } from "@/lib/vault/crypto";
 import { documentContext } from "@/lib/vault/files";
 import { newWrappedKey } from "@/lib/vault/server";
@@ -380,5 +380,28 @@ describe("runStatementWorker", () => {
       vi.unstubAllEnvs();
     }
     expect(db.arg("statement_read_fail")).toMatchObject({ p_code: "AI_NOT_CONFIGURED", p_retry_at: null });
+  });
+});
+
+// AIO-1 Part B (B16): every payee a fixture's true answer names is on its page's text layer word for word, so the check keeps real names
+// (the fixtures are the reader's accuracy set: what a statement prints); a name that is not printed there is dropped
+describe("B16: payees checked against their page's text", () => {
+  it("keeps every payee the fixtures print, and drops one they do not", async () => {
+    let checked = 0;
+    for (const name of ["basic-table", "basic-running", "dense", "gap-month", "no-totals", "three-months"]) {
+      const check = await checkPdf(fixture(`${name}.pdf`));
+      if (!check.ok) throw new Error(`the fixture ${name} should read`);
+      const answer = checkAnswer(truth(name).answer, check.pageCount);
+      if (!answer) continue; // dense: its truth fails the reader's own answer checks, so no payee of it is ever kept
+      const payees = answer.periods.flatMap((p) => p.lender_payments.map((l) => l.payee));
+      checked += payees.length;
+      const verified = verifyPayees(answer, check.texts);
+      expect(verified.answer.periods.flatMap((p) => p.lender_payments.map((l) => l.payee)), name).toEqual(payees);
+      expect(verified.flag, name).toBeNull();
+      if (payees.length === 0) continue;
+      const made = { ...answer, periods: answer.periods.map((p) => ({ ...p, lender_payments: p.lender_payments.map((l) => ({ ...l, payee: "Invented Lending Group" })) })) };
+      expect(verifyPayees(made, check.texts).answer.periods.flatMap((p) => p.lender_payments.map((l) => l.payee)), name).toEqual(payees.map(() => ""));
+    }
+    expect(checked).toBeGreaterThan(0);
   });
 });

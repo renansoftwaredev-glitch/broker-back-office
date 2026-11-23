@@ -39,3 +39,17 @@ export function verifiedQuotes(text: string, source: string): string {
   });
   return dropped ? kept.replace(/\s{2,}/g, " ").replace(/\s+([.,!?;:])/g, "$1").trim() : text;
 }
+
+/** A name read off a printed line (a statement's payee): every word of `quote`, in order, on one line of `source`; words may sit between
+ *  them (the reader leaves out reference and ID numbers: "NORTHWIND MERCHANT CASH ADVANCE ID 4455667788" holds "NORTHWIND MERCHANT CASH
+ *  ADVANCE 4455667788"), but none is reworded, added or taken from another line. An empty quote is none. */
+export function wordsInOrder(quote: string, source: string): boolean {
+  const words = (text: string) => fold(text).match(/[\p{L}\p{N}]+/gu) ?? [];
+  const wanted = words(quote);
+  if (wanted.length === 0) return false;
+  return source.split("\n").some((line) => {
+    let at = 0;
+    for (const word of words(line)) if (word === wanted[at] && ++at === wanted.length) return true;
+    return false;
+  });
+}
