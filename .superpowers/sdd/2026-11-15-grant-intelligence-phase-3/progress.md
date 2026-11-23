@@ -1705,3 +1705,10 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - Step 9: the report is updated, at docs/grants/phase-3-report.md. It now covers the last review round, the screen fixes, the final test runs, LIVE CHECK 14 settled, the known limits from FR-e and FR-g, and the licence spelling question.
   - The gate run is the Gate 3D full e2e (FR-c), with FR-3's own runs on top.
 - Gate 3E: closed.
+- Finishing (finishing-a-development-branch) on the final tree, HEAD 368966a0:
+  - npm test: 12,820 of 12,822 pass. The 2 failures are P5's demo-safety tests, which fail alone too (ruling P5-b): the test expects port 54321, and this stack runs on 58321.
+  - typecheck: clean.
+  - Environment: a named-branch worktree.
+  - The menu (merge locally, push and open a PR, or keep as is) goes to Renan, after his look at the screenshots and the walkthrough. Until he answers, the branch is kept as is.
+  - Nothing has been pushed or merged.
+- Phase 3: done, waiting for the owner's look. For Renan: docs/grants/walkthrough-phase-3.md, docs/grants/phase-3-report.md, the screenshots in screens/, and docs/grants/merge-notes.md.
