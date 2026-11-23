@@ -17,7 +17,7 @@ import { scheduleMessage, sendContactMessage } from "@/lib/actions/messages";
 import { drainScheduled } from "@/lib/conversations/drain";
 import { deliveryWords, scheduledWords } from "@/lib/conversations/status";
 import { isoToWallClock } from "@/lib/time";
-import { Fixture, localAdmin, type Member, ok } from "./db";
+import { asOwnAgency, Fixture, localAdmin, type Member, ok } from "./db";
 import { type MockAccount, startTwilioMock, type TwilioMock } from "./mocks/twilio";
 
 const admin = localAdmin();
@@ -113,23 +113,42 @@ test("a scheduled text goes once, from the chosen number, as the member who sche
   expect(sendsOf(account)).toHaveLength(1);
 });
 
-// AIO-1 Part B fix round 2 (EN1016, security F2): a message whose words hold a figure goes only to the address it was scheduled for; once the
-// contact's phone changed it fails RECIPIENT_CHANGED and nothing goes, while words with no figure go to the new number
-test("Send later: a figure never goes to a number the contact got after it was scheduled", async () => {
-  const { clientId, contactId, account, number } = await texting("Send later moved");
-  const figure = await scheduleDue(clientId, contactId, number, "Your payment of $45.00 cleared, {{contact.first_name}}.");
-  const plain = await scheduleDue(clientId, contactId, number, "See you Friday, {{contact.first_name}}.");
+// AIO-1 Part B fix round 2 (EN1016, security F2), narrowed in fix 2b: on our own funding client a row the money mask protects (amounts_kept)
+// goes only to the address it was scheduled for; once the contact's phone changed it fails RECIPIENT_CHANGED and nothing goes. Any other
+// client's figures go to the contact's number now, as before Part B.
+test("Send later: on our funding client a figure never goes to a number the contact got after it was scheduled", async () => {
+  const { clientId, contactId, account, number } = await texting("Send later moved", "funding");
+  const { id: conversationId } = ok(await admin.from("conversations").select("id").eq("contact_id", contactId).single(), "find the conversation");
+  // straight in (a funding text with a figure is refused when it is scheduled now; a row made before, or an email, holds one): flagged as stored
+  const restore = asOwnAgency(fx.agencyId);
+  let figure: number;
+  try {
+    figure = ok(
+      await admin
+        .from("scheduled_messages")
+        .insert({ client_id: clientId, conversation_id: conversationId, contact_id: contactId, channel: "sms", from_number: number, body: "Your payment of $45.00 cleared.", send_at: new Date(Date.now() - 1_000).toISOString(), created_by: owner.id })
+        .select("id, amounts_kept, recipient")
+        .single(),
+      "store the scheduled text",
+    ).id;
+  } finally {
+    restore();
+  }
+  expect(ok(await admin.from("scheduled_messages").select("amounts_kept, recipient").eq("id", figure).single(), "read it")).toEqual({ amounts_kept: true, recipient: PHONE });
+  ok(await admin.from("contacts").update({ phone: "+12125550199" }).eq("id", contactId).select("id"), "change the contact's phone");
+  expect(await drain()).toBe(0);
+  expect(sendsOf(account)).toHaveLength(0);
+  const row = ok(await admin.from("scheduled_messages").select("send_at, status, error_code").eq("id", figure).single(), "read the row");
+  expect([row.status, row.error_code]).toEqual(["failed", "RECIPIENT_CHANGED"]);
+  expect(scheduledWords(row, new Date(), "America/Chicago")).toBe("Failed: the contact's address changed since this was scheduled; schedule it again");
+});
+
+test("Send later: another client's figure goes to the contact's number now, as before Part B (fix 2b)", async () => {
+  const { clientId, contactId, account, number } = await texting("Send later moved hvac", "hvac");
+  await scheduleDue(clientId, contactId, number, "Your invoice for $89.00 is due, {{contact.first_name}}.");
   ok(await admin.from("contacts").update({ phone: "+12125550199" }).eq("id", contactId).select("id"), "change the contact's phone");
   expect(await drain()).toBe(1);
-  expect(account.messages.map((m) => [m.to, m.body.includes("See you Friday, Ana.")])).toEqual([["+12125550199", true]]);
-  const rows = ok(await admin.from("scheduled_messages").select("id, status, error_code").in("id", [figure, plain]).order("id"), "read the rows");
-  expect(rows).toEqual([
-    { id: figure, status: "failed", error_code: "RECIPIENT_CHANGED" },
-    { id: plain, status: "sent", error_code: null },
-  ]);
-  expect(scheduledWords({ send_at: new Date().toISOString(), ...rows[0]! }, new Date(), "America/Chicago")).toBe(
-    "Failed: the contact's address changed since this was scheduled; schedule it again",
-  );
+  expect(account.messages.map((m) => [m.to, m.body.includes("Your invoice for $89.00 is due, Ana.")])).toEqual([["+12125550199", true]]);
 });
 
 // F2-N fix round 1 (Ruling EN968; Renan: "Yes i should be able to text call anyone i want"): a person's own text on a funding account goes
