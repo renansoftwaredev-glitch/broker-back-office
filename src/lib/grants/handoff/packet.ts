@@ -98,7 +98,9 @@ export function requirementFindingIdOf(
 
 // ---------------------------------------------------------------- the application's state: the block and the versions
 
-type Flags = { may_cover_services: boolean; disclosure_reviewed: boolean; retrievable_item_ids: number[]; consented_document_ids: number[] };
+type Flags = {
+  may_cover_services: boolean; disclosure_reviewed: boolean; retrievable_item_ids: number[]; consented_document_ids: number[]; disclosure_rule_ids: number[];
+};
 
 async function stateOf(db: Db, applicationId: number) {
   const app = row(await db.from("grant_applications").select("id, client_id, workspace_id, opportunity_id, latest_check_id, latest_assessment_id")
@@ -189,17 +191,21 @@ async function buildPacket(db: Db, st: Awaited<ReturnType<typeof stateOf>>): Pro
 
   // the knowledge sections the packet cites: the statements', the claims' and the AI rule's, and the guidance items' current versions
   const gate = scope[0];
-  const rule = gate?.rule_id
-    ? row(await db.from("grant_ai_use_rules").select("id, section_id, quote, source_url, disclosure_text, item_id").eq("id", gate.rule_id).maybeSingle(), "load the AI rule")
-    : null;
+  // the gate's rule (its citation) and every fresh disclosure rule (their wordings, ruling T51-b), in id order
+  const ruleIds = [...new Set([...(gate?.rule_id ? [gate.rule_id] : []), ...flags.disclosure_rule_ids])];
+  const aiRules = ruleIds.length === 0 ? []
+    : rows(await db.from("grant_ai_use_rules").select("id, section_id, quote, source_url, disclosure_text, item_id").in("id", ruleIds).order("id"), "load the AI rules");
+  const rule = aiRules.find((r) => r.id === gate?.rule_id) ?? null;
   const guides = knowledge.filter((k) => EXAMPLE_DOCS.includes(k.doc_type) || (GUIDANCE_DOCS.includes(k.doc_type) && k.scope !== "global"));
-  const cited = [...new Set([...itemRows.map((i) => i.section_id), ...refRows.map((r) => r.section_id), rule?.section_id ?? null].filter((x): x is number => x !== null))];
+  const cited = [...new Set([...itemRows.map((i) => i.section_id), ...refRows.map((r) => r.section_id), rule?.section_id ?? null]
+    .filter((x): x is number => x !== null))];
+  const ruleItemIds = [...new Set(aiRules.map((r) => r.item_id))];
   const versionIds = guides.flatMap((k) => (k.current_version_id === null ? [] : [k.current_version_id]));
-  const [citedSections, guideSections, ruleItem, awardRows] = await Promise.all([
+  const [citedSections, guideSections, ruleItems, awardRows] = await Promise.all([
     cited.length === 0 ? [] : db.from("grant_knowledge_sections").select(KNOWLEDGE_SECTION).in("id", cited).then((r) => rows(r, "load the cited sections")),
     versionIds.length === 0 ? [] : db.from("grant_knowledge_sections").select(KNOWLEDGE_SECTION).in("version_id", versionIds).order("section_no").order("id")
       .then((r) => rows(r, "load the guidance sections")),
-    rule ? db.from("grant_knowledge_items").select(ITEM_LICENCE).eq("id", rule.item_id).maybeSingle().then((r) => row(r, "load the AI rule's source")) : null,
+    ruleItemIds.length === 0 ? [] : db.from("grant_knowledge_items").select(ITEM_LICENCE).in("id", ruleItemIds).then((r) => rows(r, "load the AI rules' sources")),
     (() => {
       const ids = (brief.awards_used as { award_id?: unknown }[]).map((a) => Number(a.award_id)).filter(Number.isSafeInteger);
       return ids.length === 0 ? []
@@ -210,7 +216,7 @@ async function buildPacket(db: Db, st: Awaited<ReturnType<typeof stateOf>>): Pro
   const sectionItems = [...new Set(citedSections.map((s) => s.item_id))].filter((i) => !knowledge.some((k) => k.id === i));
   const citedItems = sectionItems.length === 0 ? []
     : rows(await db.from("grant_knowledge_items").select(ITEM_LICENCE).in("id", sectionItems), "load the cited documents");
-  const itemBy = new Map([...knowledge, ...citedItems, ...(ruleItem ? [ruleItem] : [])].map((k) => [k.id, k]));
+  const itemBy = new Map([...knowledge, ...citedItems, ...ruleItems].map((k) => [k.id, k]));
   const sectionBy = new Map(citedSections.map((s) => [s.id, s]));
   const citation = (sectionId: number | null, quote: string | null, page: number | null = null): Citation | null => {
     const s = sectionId === null ? undefined : sectionBy.get(sectionId);
@@ -246,13 +252,17 @@ async function buildPacket(db: Db, st: Awaited<ReturnType<typeof stateOf>>): Pro
   const note = items.find((i) => i.part === "criterion" && i.claim_type === "missing_evidence");
   if (criteria.length === 0 && !note) throw new Error(`The research ${profile.id} lists no criteria and no note that none are published`);
 
-  // the AI rule as the database gate reads it (never computed here), with the funder's wording cut to its source's licence (A8)
-  const disclosure = rule?.disclosure_text ?? null;
+  // the AI rule as the database gate reads it (never computed here); every fresh disclosure rule's wording, each cut to its own source's
+  // licence (A8, ruling T51-b). A rule whose source the caller cannot read gives no wording.
+  const disclosures = aiRules.filter((r) => flags.disclosure_rule_ids.includes(r.id)).flatMap((r) => {
+    const source = ruleItems.find((k) => k.id === r.item_id);
+    return source ? [{ ruleId: r.id, text: quotedUnder(r.disclosure_text, source, today), licence: licenceOf(source, r.source_url, today) }] : [];
+  });
+  const worded = disclosures.flatMap((d) => (d.text === null ? [] : [d.text]));
   const aiUse: WriterPacket["aiUse"] = {
     rule: (gate?.rule ?? "not_stated") as AiUseRule | "not_stated", ruleId: gate?.rule_id ?? null, citation: rule ? citation(rule.section_id, rule.quote) : null,
     scope: (gate?.scope ?? "strategy_outline_review_only") as WriterPacket["aiUse"]["scope"],
-    disclosureText: disclosure && ruleItem ? quotedUnder(disclosure, ruleItem, today) : null,
-    disclosureLicence: disclosure && ruleItem ? licenceOf(ruleItem, rule!.source_url, today) : null,
+    disclosureText: worded.length === 0 ? null : worded.join("\n\n"), disclosures,
   };
   // the deadline: the agency's reviewed one with its page's words, else the grant record's own
   const reviewed = review?.deadline_at ? (review.deadline_citation as { quote?: string; url?: string } | null) : null;

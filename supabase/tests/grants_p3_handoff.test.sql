@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(33);
+select plan(36);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -125,8 +125,8 @@ select is(has_function_privilege('authenticated', 'private.grant_may_cover_servi
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select is(grant_packet_flags(pg_temp.id('Ax')) - 'retrievable_item_ids',
-  '{"may_cover_services": false, "disclosure_reviewed": false, "consented_document_ids": []}'::jsonb,
-  'a member of the workspace reads the flags: nothing sold, no disclosure, no permission');
+  '{"may_cover_services": false, "disclosure_reviewed": false, "consented_document_ids": [], "disclosure_rule_ids": []}'::jsonb,
+  'a member of the workspace reads the flags: nothing sold, no disclosure, no permission, no AI disclosure rule');
 select is(grant_packet_flags(pg_temp.id('Ay')), null, 'nothing for an application of a workspace the member is not on');
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select is(grant_packet_flags(pg_temp.id('Ax')), null, 'nor for another agency''s owner');
@@ -192,6 +192,35 @@ select is((select row(f @> jsonb_build_array(k.id), f @> jsonb_build_array(o.id)
            from (select grant_packet_flags(pg_temp.id('Ax')) -> 'retrievable_item_ids' as f) x,
                 grant_knowledge_items k, grant_knowledge_items o where k.title = 'Kept guidance' and o.title = 'Old guidance'), '(t,f)',
   'the grant''s reviewed knowledge is retrievable; a superseded item is not');
+reset role;
+
+-- ruling T51-b (the T32 carry): every fresh disclosure rule that applies, in id order; a stale one stays out
+insert into grant_knowledge_versions (item_id, text_hash, text_status, text_stored, page_starts, retrieved_from, data_origin)
+  select id, encode(sha256(convert_to('kept', 'UTF8')), 'hex'), 'read', true, '{0}', 'https://www.grants.gov', 'live' from grant_knowledge_items where title = 'Kept guidance';
+insert into grant_knowledge_sections (version_id, item_id, section_no, heading, char_start, char_end, section_hash, text)
+  select v.id, v.item_id, 1, 'AI use', 0, 40, encode(sha256(convert_to('kept', 'UTF8')), 'hex'), 'Say which AI tools helped write the application.'
+  from grant_knowledge_versions v join grant_knowledge_items i on i.id = v.item_id where i.title = 'Kept guidance';
+insert into grant_ai_use_rules (opportunity_id, owner_agency_id, rule, section_id, quote, source_url, disclosure_text, item_id, approved_at)
+  select o.id, (select a from fx), x.r, s.id, 'Say which AI tools helped write the application.', 'https://www.grants.gov/h-1/kept', x.d, s.item_id, now()
+  from grant_opportunities o, grant_knowledge_sections s, (values ('disclosure_encouraged', 'Name the AI tools used.'),
+       ('disclosure_required', 'Say how AI tools were used.'), ('allowed', null)) x (r, d)
+  where o.source_id = 'h-1' and s.heading = 'AI use';
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select is(grant_packet_flags(pg_temp.id('Ax')) -> 'disclosure_rule_ids',
+  (select jsonb_agg(id order by id) from grant_ai_use_rules where rule in ('disclosure_encouraged', 'disclosure_required')),
+  'two fresh disclosure rules both count, in id order; a rule that asks no disclosure does not');
+reset role;
+update grant_ai_use_rules set source_changed_at = now(), source_changed_reason = 'source_changed' where rule = 'disclosure_required';
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select is(grant_packet_flags(pg_temp.id('Ax')) -> 'disclosure_rule_ids', (select jsonb_agg(id) from grant_ai_use_rules where rule = 'disclosure_encouraged'),
+  'a stale one beside a fresh one: only the fresh one');
+reset role;
+update grant_knowledge_items set licence_expires_on = current_date - 1 where title = 'Kept guidance';
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select is(grant_packet_flags(pg_temp.id('Ax')) -> 'disclosure_rule_ids', '[]'::jsonb, 'nor a rule whose source''s licence has ended');
 reset role;
 
 select * from finish();

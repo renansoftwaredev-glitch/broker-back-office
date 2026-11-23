@@ -5,7 +5,7 @@ import { guideFor, nextStep, packetBlock, type GuideSnapshot } from "@/lib/grant
 
 const BASE = "/clients/7/grants/applications/42";
 const ready: GuideSnapshot = {
-  base: BASE, clientId: 7, applicationId: 42, opportunityId: 9, workspaceId: 3, stage: "strategy_in_progress", decision: "eligible", closed: false, missingFactKeys: [],
+  base: BASE, clientId: 7, applicationId: 42, opportunityId: 9, workspaceId: 3, stage: "strategy_approval", decision: "eligible", closed: false, missingFactKeys: [],
   unconfirmedRuleFacts: 0, reviewApproved: true, mayCoverServices: true, disclosureReviewed: true, profileState: "approved",
   brief: { state: "approved", recommendation: "proceed" }, signoffs: { objectives: true, budget: true, professional: "reviewed" }, openEvidence: 0,
   professionalPoints: [{ key: "cost_share", text: "The grant requires cost share." }], testData: false,
@@ -125,6 +125,14 @@ describe("packetBlock", () => {
     expect(b({ brief: { state: "approved", recommendation: "investigate" } })).toBe("recommendation_not_proceed");
     expect(b({ disclosureReviewed: false })).toBe("disclosure_missing");
     expect(b({ testData: true })).toBe("test_data");
+  });
+  // ruling T51-b (the T33 carry): an approved brief is the one in force only while the application is at strategy_approval or past it
+  it("reads an approved Proceed brief whose application moved back to strategy work as not approved", () => {
+    for (const stage of ["discovered", "eligibility_review", "client_information_needed", "strategy_in_progress"]) {
+      expect(packetBlock(snap({ stage })), stage).toBe("brief_not_approved");
+    }
+    for (const stage of ["strategy_approval", "drafting", "internal_review"]) expect(packetBlock(snap({ stage })), stage).toBeNull();
+    expect(packetBlock(snap({ stage: "strategy_in_progress", brief: { state: "stale", recommendation: "proceed" } }))).toBe("brief_stale");
   });
   it("needs no disclosure when the grant may not cover our services", () => {
     expect(packetBlock(snap({ mayCoverServices: false, disclosureReviewed: false }))).toBeNull();

@@ -43,6 +43,7 @@ const lit = (s: string) => `'${s.replaceAll("'", "''")}'`;
 const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 const AWARD_NOTE = "These are public records of money awarded. They are not applications, and they do not show why an applicant was chosen or how many applied.";
 const DISCLOSURE = "Applicants must say in the project narrative which AI tools helped prepare the application.";
+const DISCLOSURE_TWO = "Name each AI tool in the budget justification as well.";
 const S = {
   criterion: "Applications are scored on the project narrative and the budget.",
   mission: "The program supports small businesses in rural areas.",
@@ -282,6 +283,8 @@ end $$`);
   id.app = ok(await admin.from("grant_applications").select("id").eq("opportunity_id", id.grant!).single(), "read the application").id;
   expect(await runCheck(admin, id.app, "manual", null)).toMatchObject({ decision: "eligible" });
   await runAssessment(admin, id.app);
+  // the brief below is approved: the application waits at strategy_approval, as grant_brief_submit leaves it (ruling T51-b)
+  sql(`update public.grant_applications set stage = 'strategy_approval' where id = ${id.app}`);
   const app = ok(await admin.from("grant_applications").select("latest_check_id").eq("id", id.app).single(), "read the check");
   id.check = app.latest_check_id!;
   const findings = ok(await admin.from("grant_eligibility_findings").select("id, kind, outcome").eq("check_id", id.check).order("id"), "read the findings");
@@ -398,7 +401,8 @@ it("carries the AI rule as the gate reads it; changing the approved rule changes
   expect(p.aiUse).toMatchObject({ rule: gate.rule, ruleId: gate.rule_id, scope: gate.scope, disclosureText: DISCLOSURE });
   expect(p.aiUse).toMatchObject({ rule: "disclosure_required", scope: "full_drafting" });
   expect(p.aiUse.citation).toMatchObject({ quote: S.ai, title: "Rural Equipment NOFO", licenceStatus: "public_domain_us_gov" });
-  expect(p.aiUse.disclosureLicence).toEqual({ licenceStatus: "public_domain_us_gov", maxQuoteWords: null, url: `https://www.grants.gov/${SRC}/nofo` });
+  expect(p.aiUse.disclosures).toEqual([{ ruleId: gate.rule_id, text: DISCLOSURE,
+    licence: { licenceStatus: "public_domain_us_gov", maxQuoteWords: null, url: `https://www.grants.gov/${SRC}/nofo` } }]);
   sql(`update public.grant_ai_use_rules set rule = 'prohibited' where opportunity_id = ${id.grant}`);
   try {
     const after = await packet();
@@ -406,6 +410,30 @@ it("carries the AI rule as the gate reads it; changing the approved rule changes
     expect(after.aiUse).toMatchObject({ rule: "prohibited", scope: "strategy_outline_review_only" });
   } finally {
     sql(`update public.grant_ai_use_rules set rule = 'disclosure_required' where opportunity_id = ${id.grant}`);
+  }
+});
+
+// ruling T51-b (the T32 carry): every fresh disclosure rule's wording, in id order, not only the gate's; a stale rule stays out
+it("carries every fresh disclosure rule's wording in id order, each with its licence; a stale rule's wording stays out", async () => {
+  const first = (await scopeRow()).rule_id!;
+  sql(`update public.grant_ai_use_rules set rule = 'disclosure_encouraged' where id = ${first}`);
+  seed(`insert into public.grant_ai_use_rules (opportunity_id, owner_agency_id, rule, section_id, quote, source_url, disclosure_text, item_id, approved_at)
+    select opportunity_id, owner_agency_id, 'disclosure_required', section_id, quote, source_url, ${lit(DISCLOSURE_TWO)}, item_id, now()
+    from public.grant_ai_use_rules where id = ${first}`);
+  try {
+    const p = await packet();
+    const second = ok(await admin.from("grant_ai_use_rules").select("id").eq("opportunity_id", id.grant!).neq("id", first).single(), "read the second rule").id;
+    expect(p.aiUse).toMatchObject({ rule: "disclosure_required", ruleId: second }); // the gate's strictest rule is the newer one
+    expect(p.aiUse.disclosures.map((d) => [d.ruleId, d.text])).toEqual([[first, DISCLOSURE], [second, DISCLOSURE_TWO]]);
+    expect(p.aiUse.disclosureText).toBe(`${DISCLOSURE}\n\n${DISCLOSURE_TWO}`);
+    // the newer rule's source changed: it is stale, so only the fresh one's wording
+    sql(`update public.grant_ai_use_rules set source_changed_at = now(), source_changed_reason = 'source_changed' where id = ${second}`);
+    const stale = await packet();
+    expect(stale.aiUse.disclosures.map((d) => d.ruleId)).toEqual([first]);
+    expect(stale.aiUse.disclosureText).toBe(DISCLOSURE);
+  } finally {
+    seed(`delete from public.grant_ai_use_rules where opportunity_id = ${id.grant} and id <> ${first}`);
+    sql(`update public.grant_ai_use_rules set rule = 'disclosure_required' where id = ${first}`);
   }
 });
 
@@ -565,4 +593,26 @@ it("readDocumentPages (worker only) decrypts the file, gives the pages asked for
   expect(reads).toHaveLength(1);
   await expect(readDocumentPages(admin, workspaceId, id.comments!, [1])).rejects.toThrow(/GR041/);
   await expect(readDocumentPages(admin, workspaceId, id.filing!, [1])).rejects.toThrow(/GR015/);
+});
+
+// ruling T51-b (the T33 carry): approved Proceed, then moved back to strategy work, the brief is no longer the one in force
+it("blocks an approved Proceed brief whose application moved back to strategy work, and its old packet is not current", async () => {
+  sql(`update public.grant_strategy_briefs set status = 'ready', approved_by = null, approved_at = null, professional_review = null, built_at = now() where id = ${id.brief}`);
+  sql(`update public.grant_applications set stage = 'strategy_in_progress' where id = ${id.app}`);
+  const so = (step: string, kind = "client_confirmed", points: string[] = []) => ({
+    application_id: id.app, step_key: step, kind, person_name: "Ines Ruiz", person_role: "Owner of the business", note: "Confirmed on a call with the owner.",
+    points_acknowledged: points,
+  });
+  expect((await staff.client.rpc("grant_brief_submit", { p_brief_id: id.brief! })).error).toBeNull();
+  for (const p of [so("objectives"), so("budget"), so("professional", "professional_reviewed", ["federal_award"])]) {
+    expect((await staff.client.rpc("grant_signoff_add", { p: p as unknown as Json })).error).toBeNull();
+  }
+  expect((await owner.client.rpc("grant_brief_approve", { p_brief_id: id.brief!, p_recommendation: "proceed", p_note: "Approved for writing." })).error).toBeNull();
+  const before = await packet();
+  expect(await packetIsCurrent(reader, id.app!, before.versions)).toBe(true);
+  expect((await staff.client.rpc("grant_application_stage_move", { p_application_id: id.app!, p_to_stage: "strategy_in_progress", p_note: "Rebuilding the plan." }))
+    .error).toBeNull();
+  expect(superuserQuery(`select 1 from public.grant_strategy_briefs where id = ${id.brief} and status = 'approved'`)).toHaveLength(1); // the move leaves the brief
+  expect(await packetIsCurrent(reader, id.app!, before.versions)).toBe(false);
+  expect(await getWriterPacket(reader, id.app!)).toEqual({ blocked: "brief_not_approved", step: await guideStep() });
 });

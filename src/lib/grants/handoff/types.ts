@@ -110,10 +110,11 @@ export type WriterPacket = {
     rule: AiUseRule | "not_stated"; ruleId: number | null; citation: Citation | null;
     /** read from public.grant_ai_drafting_scope, never computed here */
     scope: "full_drafting" | "strategy_outline_review_only";
-    /** the funder's own quoted wording, cut to its licence (A8) */
+    /** the funder's own quoted wordings: every text of `disclosures`, in its order, joined by a blank line; null when there is none */
     disclosureText: string | null;
-    /** A8: the licence of the record disclosureText quotes; null when there is no wording */
-    disclosureLicence: QuoteLicence | null;
+    /** A8 and ruling T51-b (T32): every fresh disclosure rule that applies, in id order, with its wording cut to its source's licence (null when
+     *  quoting is banned) and that licence with its link */
+    disclosures: { ruleId: number; text: string | null; licence: QuoteLicence }[];
   };
   eligibility: { decision: "eligible"; checkedAt: string; findings: FindingView[] };
   requirements: {

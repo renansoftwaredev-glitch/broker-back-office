@@ -23,17 +23,20 @@ export type GuideSnapshot = {
   openEvidence: number; professionalPoints: { key: string; text: string }[]; testData: boolean;
 };
 
-type PacketInput = Pick<GuideSnapshot, "decision" | "closed" | "profileState" | "brief" | "mayCoverServices" | "disclosureReviewed" | "testData">;
+type PacketInput = Pick<GuideSnapshot, "stage" | "decision" | "closed" | "profileState" | "brief" | "mayCoverServices" | "disclosureReviewed" | "testData">;
+// Task 51 fix round 1 (ruling T51-b, the T33 carry): the stages before strategy_approval. An approved brief is the one in force only from
+// strategy_approval on; an application moved back to strategy work (grant_application_stage_move) leaves the brief approved but not in force.
+const BEFORE_APPROVAL = ["discovered", "eligibility_review", "client_information_needed", "strategy_in_progress"];
 
 /** test_data first (ruling T41-a: test data is never decided Eligible, GR047), then the first failing condition in the order of the
- * PacketBlock type. Task 51's packet uses the same function. */
+ * PacketBlock type. Task 51's packet uses the same function. An approved brief whose application moved back to strategy work is not approved. */
 export function packetBlock(s: PacketInput): PacketBlock | null {
   if (s.testData) return "test_data";
   if (s.decision !== "eligible") return "not_eligible";
   if (s.closed) return "grant_closed";
   if (s.profileState !== "approved") return "profile_not_approved";
   if (s.brief.state === "none" || s.brief.state === "building") return "brief_missing";
-  if (s.brief.state === "ready") return "brief_not_approved";
+  if (s.brief.state === "ready" || (s.brief.state === "approved" && BEFORE_APPROVAL.includes(s.stage))) return "brief_not_approved";
   if (s.brief.state === "stale") return "brief_stale";
   if (s.brief.recommendation !== "proceed") return "recommendation_not_proceed";
   if (s.mayCoverServices && !s.disclosureReviewed) return "disclosure_missing";
