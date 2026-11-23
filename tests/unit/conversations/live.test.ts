@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { changedSince, type LiveChange, type LiveClient, watchConversations } from "@/components/conversations/live";
+import { changedSince, type LiveChange, type LiveClient, liveRowShown, watchConversations } from "@/components/conversations/live";
 
 // Task R4a-3 fix round 1 (review I-3): the inbox's Realtime subscription against a fake client and channel. The member's token is set
 // before joining; every time the database confirms the subscription (the first join and each rejoin after a reconnect) the list reads
@@ -154,4 +154,16 @@ test("changedSince asks for one conversation of the client changed after the pag
   expect(calls).toEqual(["from conversations", "select id", "eq client_id 7", "gt updated_at 2026-10-17T12:00:00.000Z", "limit 1"]);
   expect(await changedSince(reader([]), 7, "2026-10-17T12:00:00.000Z")).toBe(false);
   expect(await changedSince(reader(null, { code: "PGRST" }), 7, "2026-10-17T12:00:00.000Z")).toBe(true);
+});
+
+// C600 fix round 1 (M4, ruling EN999): Realtime sends no preview, so a change only the preview shows (a call's line once the call ends: the
+// same unread count, time and inbound count) is known by updated_at, and the list reads the page again
+test("a changed row the page already shows reads nothing again; a preview-only change (updated_at newer) refreshes the list", () => {
+  const shown = { unread: 1, lastAt: "2026-10-17T12:00:00.000Z", inboundSeq: 1, updatedAt: "2026-10-17T12:00:00.000Z" };
+  expect(liveRowShown(shown, row(1), false)).toBe(true);
+  expect(liveRowShown(shown, { ...row(1), updated_at: "2026-10-17T12:03:00Z" }, false)).toBe(false); // the call ended: its line changed
+  expect(liveRowShown(shown, { ...row(1), unread: 2 }, false)).toBe(false);
+  expect(liveRowShown(undefined, row(1), false)).toBe(false); // a conversation the page does not show yet
+  expect(liveRowShown(shown, { ...row(1), archived_at: "2026-10-17T12:05:00Z" }, false)).toBe(false); // archived: out of this view
+  expect(liveRowShown(undefined, { ...row(1), archived_at: "2026-10-17T12:05:00Z" }, false)).toBe(true); // ...and it is not on it
 });

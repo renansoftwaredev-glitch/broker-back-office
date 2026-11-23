@@ -857,6 +857,31 @@ test("never for a funding client, a healthcare pack, a demo agency or a client w
   }
 });
 
+// C600 fix round 1 (L4, ruling EN999): every member reads the auto-suggestion, so on our own funding client one that holds an amount in any
+// of the mask's shapes is refused (AI_AMOUNT) and not stored; one without an amount is stored
+test("our funding client's auto-suggestion with an amount (50k, fifty thousand dollars, 50K USD) is not stored", async () => {
+  const restore = asOwnAgency(fx.agencyId);
+  try {
+    const c = await client("Our funding suggest", { autoPilot: false, autoSuggest: true });
+    ok(await admin.from("clients").update({ pack_key: "funding" }).eq("id", c.clientId).select("id"), "make it a funding client");
+    const suggestion = async () => ok(await admin.from("conversation_suggestions").select("body").eq("conversation_id", c.conversationId), "read the suggestion");
+    for (const text of ["Sure, 50k works for your file.", "We can look at fifty thousand dollars.", "Your file is set for 50K USD."]) {
+      claude.answer = { text };
+      await textIn(c, "Any news on my file?");
+      expect(await sweep()).toBe(0);
+      expect(await suggestion()).toEqual([]);
+    }
+    expect(aiCalls()).toBe(3);
+    claude.answer = { text: "Your file is with the lender. We will text you when they answer." };
+    await textIn(c, "Any news on my file?");
+    await sweep();
+    expect(await suggestion()).toEqual([{ body: "Your file is with the lender. We will text you when they answer." }]);
+    expect(c.account.messages).toHaveLength(0);
+  } finally {
+    restore();
+  }
+});
+
 test("auto-suggest stores one suggestion for a burst and sends nothing", async () => {
   const c = await client("Suggest", { autoPilot: false, autoSuggest: true });
   claude.answer = { text: REPLY };
