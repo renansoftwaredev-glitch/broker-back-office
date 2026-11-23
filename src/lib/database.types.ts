@@ -3655,14 +3655,14 @@ isOneToOne: false
                   ]
                 },"scheduled_messages": {
                   Row: {
-                    "ai_assist": string | null,"ai_nonce": string | null,"amounts_kept": boolean,"attempts": number,"bcc": (string)[],"body": string,"cc": (string)[],"channel": string,"client_id": number,"contact_id": number,"conversation_id": number,"created_at": string,"created_by": string,"error_code": string | null,"from_number": string | null,"id": number,"locked_until": string | null,"request_id": string,"send_at": string,"sent_message_id": number | null,"status": string,"subject": string,"updated_at": string
+                    "ai_assist": string | null,"ai_nonce": string | null,"amounts_kept": boolean,"attempts": number,"bcc": (string)[],"body": string,"cc": (string)[],"channel": string,"client_id": number,"contact_id": number,"conversation_id": number,"created_at": string,"created_by": string,"error_code": string | null,"from_number": string | null,"id": number,"locked_until": string | null,"recipient": string | null,"request_id": string,"send_at": string,"sent_message_id": number | null,"status": string,"subject": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "ai_assist"?: string | null,"ai_nonce"?: string | null,"amounts_kept"?: boolean,"attempts"?: number,"bcc"?: (string)[],"body": string,"cc"?: (string)[],"channel": string,"client_id": number,"contact_id": number,"conversation_id": number,"created_at"?: string,"created_by": string,"error_code"?: string | null,"from_number"?: string | null,"id"?: never,"locked_until"?: string | null,"request_id"?: string,"send_at": string,"sent_message_id"?: number | null,"status"?: string,"subject"?: string,"updated_at"?: string
+                    "ai_assist"?: string | null,"ai_nonce"?: string | null,"amounts_kept"?: boolean,"attempts"?: number,"bcc"?: (string)[],"body": string,"cc"?: (string)[],"channel": string,"client_id": number,"contact_id": number,"conversation_id": number,"created_at"?: string,"created_by": string,"error_code"?: string | null,"from_number"?: string | null,"id"?: never,"locked_until"?: string | null,"recipient"?: string | null,"request_id"?: string,"send_at": string,"sent_message_id"?: number | null,"status"?: string,"subject"?: string,"updated_at"?: string
                   }
                   Update: {
-                    "ai_assist"?: string | null,"ai_nonce"?: string | null,"amounts_kept"?: boolean,"attempts"?: number,"bcc"?: (string)[],"body"?: string,"cc"?: (string)[],"channel"?: string,"client_id"?: number,"contact_id"?: number,"conversation_id"?: number,"created_at"?: string,"created_by"?: string,"error_code"?: string | null,"from_number"?: string | null,"id"?: never,"locked_until"?: string | null,"request_id"?: string,"send_at"?: string,"sent_message_id"?: number | null,"status"?: string,"subject"?: string,"updated_at"?: string
+                    "ai_assist"?: string | null,"ai_nonce"?: string | null,"amounts_kept"?: boolean,"attempts"?: number,"bcc"?: (string)[],"body"?: string,"cc"?: (string)[],"channel"?: string,"client_id"?: number,"contact_id"?: number,"conversation_id"?: number,"created_at"?: string,"created_by"?: string,"error_code"?: string | null,"from_number"?: string | null,"id"?: never,"locked_until"?: string | null,"recipient"?: string | null,"request_id"?: string,"send_at"?: string,"sent_message_id"?: number | null,"status"?: string,"subject"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -6867,6 +6867,7 @@ isOneToOne: false
 "from_number": string | null,
 "id": number,
 "locked_until": string | null,
+"recipient": string | null,
 "request_id": string,
 "send_at": string,
 "sent_message_id": number | null,
