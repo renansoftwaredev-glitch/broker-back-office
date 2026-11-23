@@ -7,7 +7,7 @@ import { localDate } from "@/lib/time";
 import { sha256Hex } from "@/lib/grants/research/split";
 import { type PointsState, professionalPoints } from "./approve/points";
 import type { BasisKind, BudgetCategory, FundingSource } from "./budget/lines";
-import { inputCurrent } from "./contract/currency";
+import { CURRENCY_SELECT, currencyRow, inputCurrent } from "./contract/currency";
 import { parseWriterInput, type WriterInputV1 } from "./contract/packet-v1";
 import { SectionBodySchema } from "./draft/body";
 import type { Flag } from "./draft/check";
@@ -41,12 +41,10 @@ export async function loadWriting(supabase: Supabase, clientId: number, applicat
       .eq("application_id", app.id).eq("workspace_id", app.workspace_id).maybeSingle(),
     "load the proposal",
   );
-  // Task 26b fix round 1 (M4): of the stored packet, only what inputCurrent reads
-  const inputs = supabase.from("grant_writer_inputs")
-    .select("id, application_id, origin, taken_at, data_origin, ai_rule, ai_scope, superseded_at, versions:packet->packet->versions, aiUse:packet->packet->aiUse, guidance:packet->packet->guidance")
-    .eq("workspace_id", app.workspace_id);
+  // Task 26b fix round 1 (M4): of the stored packet, only what inputCurrent reads (CURRENCY_SELECT)
+  const inputs = supabase.from("grant_writer_inputs").select(`taken_at, data_origin, ai_rule, ai_scope, ${CURRENCY_SELECT}`).eq("workspace_id", app.workspace_id);
   const read = row(await (proposal ? inputs.eq("id", proposal.input_id) : inputs.eq("application_id", app.id).is("superseded_at", null)).maybeSingle(), "load the research");
-  const input = read && (({ versions, aiUse, guidance, ...rest }) => ({ ...rest, packet: { packet: { versions, aiUse, guidance } } }))(read);
+  const input = read && currencyRow(read);
   const sections = proposal === null ? [] : rows(
     await supabase.from("grant_proposal_sections").select(SECTION_COLUMNS).eq("proposal_id", proposal.id).eq("workspace_id", app.workspace_id).order("position").order("id"),
     "load the plan",

@@ -580,6 +580,20 @@ it("public.grant_writer_input_current (the service role) equals inputCurrent (th
       seed(`delete from public.grant_ai_use_rules where opportunity_id = ${id.grant} and rule = 'disclosure_encouraged'`);
       restoreBrief();
     }],
+    // Task 26c fix round 1 (ruling T26c-a): a newer brief, approved with the same inputs, is the brief the guide reads now; the input names
+    // the earlier one (both twins compare the packet's strategy.briefId)
+    ["a newer brief approved with the same inputs", () => sql(`do $$ begin
+      update public.grant_strategy_briefs set status = 'superseded' where id = ${id.brief};
+      insert into public.grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version, status, inputs_hash, built_at, profile_id,
+        profile_inputs_hash, opportunity_hash, eligibility_check_id, facts_used, awards_used, recommendation_proposed, recommendation_cap, recommendation,
+        professional_points, professional_review, approved_by, approved_at)
+      select client_id, workspace_id, application_id, opportunity_id, 2, 'approved', inputs_hash, built_at, profile_id, profile_inputs_hash, opportunity_hash,
+        eligibility_check_id, facts_used, awards_used, recommendation_proposed, recommendation_cap, recommendation, professional_points, professional_review,
+        approved_by, approved_at
+      from public.grant_strategy_briefs where id = ${id.brief}; end $$`), () => {
+      sql(`delete from public.grant_strategy_briefs where application_id = ${id.app} and version = 2`);
+      restoreBrief();
+    }],
     // last: a new check cannot be put back, so nothing follows it
     ["a new check", async () => void (await runCheck(admin, id.app!, "manual", null)), () => undefined],
   ];
@@ -651,15 +665,16 @@ it("a test-data grant's packet never arrives (Phase 3's test_data block)", async
   expect(await phase3Source.take(liveStaff.client, app)).toMatchObject({ ok: false, code: "GR100", blocked: "test_data" });
 });
 
-// fix round 1 (M4): the Writing page reads the stored packet's versions, AI rule and guidance only, and its currency holds on them
-it("loadWriting reads three fields of the stored packet, and inputCurrent answers on them as on the whole packet", async () => {
+// fix round 1 (M4): the Writing page reads the stored packet's versions, AI rule and guidance only, and its currency holds on them; Task 26c
+// fix round 1 (T26c-a): and the brief it names
+it("loadWriting reads four fields of the stored packet, and inputCurrent answers on them as on the whole packet", async () => {
   const row = store(await taken());
   const found = await loadWriting(liveStaff.client as never, clientId, id.app!);
   const packetOf = (found!.input as unknown as { packet: { packet: Record<string, unknown> } }).packet;
   expect(Object.keys(packetOf)).toEqual(["packet"]);
-  expect(Object.keys(packetOf.packet).sort()).toEqual(["aiUse", "guidance", "versions"]);
+  expect(Object.keys(packetOf.packet).sort()).toEqual(["aiUse", "guidance", "strategy", "versions"]);
   expect(packetOf.packet).toEqual({ versions: (row.packet as { packet: WriterPacket }).packet.versions, aiUse: (row.packet as { packet: WriterPacket }).packet.aiUse,
-    guidance: (row.packet as { packet: WriterPacket }).packet.guidance });
+    guidance: (row.packet as { packet: WriterPacket }).packet.guidance, strategy: { briefId: (row.packet as { packet: WriterPacket }).packet.strategy.briefId } });
   expect(await inputCurrent(liveStaff.client, found!.input as never)).toBe(true);
 });
 
@@ -689,10 +704,26 @@ it("a forged packet (one fact text changed) is refused by the service-role take,
     p_actor: liveStaff.id })).error).toMatchObject({ code: "42501" });
 });
 
+// Task 26c fix round 1 (review M3): the take locks the application first, so two at once run one after the other
+it("two takes at once run one after the other: each audit row names the input it replaced", async () => {
+  const input = await taken();
+  const first = store(input).id;
+  const take = () => admin.rpc("grant_writer_input_take", { p_client_id: clientId, p_application_id: id.app!, p_input: input as unknown as Json, p_actor: liveStaff.id });
+  const results = await Promise.all([take(), take()]);
+  expect(results.map((r) => r.error)).toEqual([null, null]);
+  const taken2 = results.map((r) => r.data as number).sort((a, b) => a - b);
+  const audit = superuserQuery(`select (before ->> 'input_id')::int as replaced, (after ->> 'input_id')::int as took from public.audit_log
+    where action = 'grant_writing.input_take' and object_id = '${id.app}' and (after ->> 'input_id')::bigint in (${taken2.join(", ")}) order by id`);
+  expect(audit).toEqual([{ replaced: first, took: taken2[0] }, { replaced: taken2[0], took: taken2[1] }]);
+});
+
 it("startWriting takes the research and starts the writing; a fact edit makes it stale, the model save refuses GR101, and takeNewResearch takes it again", async () => {
-  sql(`update public.grant_writer_inputs set superseded_at = now() where application_id = ${id.app} and superseded_at is null`); // no current input
   const inputRow = (where: string) => sql1<InputRow & { taken_by: string | null }>(`select id, application_id, origin, superseded_at, packet, taken_by
     from public.grant_writer_inputs where application_id = ${id.app} and ${where}`);
+  // Task 26c fix round 1 (ruling T26c-a): the application's stored research is no longer current (it froze another grant record's hash)
+  const fresh = await taken();
+  const stale = store({ ...fresh, packet: { ...fresh.packet, versions: { ...fresh.packet.versions, opportunityHash: `h-stale-${RUN}` } } });
+  expect(await inputCurrent(liveStaff.client, stale)).toBe(false);
   // Start writing, as staff on the workspace: Phase 3's research taken through the service-role take, the member its actor, then the proposal
   const started = await as(() => startWriting(clientId, id.app!));
   expect(started).toMatchObject({ ok: true });
@@ -700,9 +731,10 @@ it("startWriting takes the research and starts the writing; a fact edit makes it
   expect((started as { data: { proposal_id: number } }).data.proposal_id).toBe(proposal.id);
   const first = inputRow("superseded_at is null");
   expect(first).toMatchObject({ id: proposal.input_id, origin: "phase3", taken_by: liveStaff.id });
+  expect(first.id).not.toBe(stale.id); // fresh research, taken now
   expect(proposal.data_origin).toBe("live");
   expect(sql1<{ n: number }>(`select count(*)::int as n from public.audit_log where action = 'grant_writing.input_take' and object_id = '${id.app}'
-    and actor_user_id = '${liveStaff.id}'`).n).toBe(1);
+    and actor_user_id = '${liveStaff.id}' and (after ->> 'input_id')::bigint = ${first.id} and (before ->> 'input_id')::bigint = ${stale.id}`).n).toBe(1);
   expect(await inputCurrent(liveStaff.client, first)).toBe(true);
   expect(await as(() => buildPlan(clientId, id.app!))).toMatchObject({ ok: true });
   const section = sql1<{ id: number }>(`select id from public.grant_proposal_sections where proposal_id = ${proposal.id} order by position limit 1`).id;

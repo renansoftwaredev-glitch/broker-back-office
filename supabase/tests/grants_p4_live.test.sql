@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(143);
+select plan(152);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -933,6 +933,86 @@ select is(pg_temp.refusal(format('select grant_writing_stage_move(%s, %L, %L, %s
   'none', '26c: on current research, two fresh disclosure rules and one cut, the release passes (S3-h)') from fx;
 reset role;
 select is((select stage from grant_applications where id = (select app from fx)), 'client_review', '26c: the application is at client review');
+
+-- Task 26c fix round 1 (review I1, and the sweep of every caller of private.grant_ai_drafting_require): the other saves of model-written
+-- text, and the request and the restore that refused only research a newer input replaced, refuse research that is no longer current
+-- (GR101 hint versions). Back at drafting (the client asked for changes), each runs while a fact edit leaves the research not current, then
+-- once the brief is approved again.
+select set_config('request.jwt.claims', current_setting('test.claims'), true);
+set local role authenticated;
+select is(pg_temp.refusal(format('select grant_writing_stage_move(%s, %L, %L)', app, 'drafting', 'The client asked for a shorter narrative.')), 'none',
+  '26c fix round 1: the client asks for changes, and the writing is back at drafting') from fx;
+reset role;
+-- a budget, an answered budget run, and a model finding of the round on the section's one sentence (as the database owner)
+insert into grant_budgets (client_id, workspace_id, proposal_id, version_no, input_id, periods)
+  select client_id, workspace_id, id, 1, input_id, 1 from grant_proposals where id = (select proposal from w26);
+insert into grant_writing_runs (client_id, workspace_id, application_id, proposal_id, workflow, prompt_version, outcome)
+  select client_id, workspace_id, application_id, id, 'budget', 'budget-1', 'ok' from grant_proposals where id = (select proposal from w26);
+insert into grant_writing_runs (client_id, workspace_id, application_id, proposal_id, review_id, workflow, prompt_version, outcome)
+  select r.client_id, r.workspace_id, p.application_id, p.id, r.id, 'review', 'review-1', 'ok'
+  from grant_reviews r join grant_proposals p on p.id = r.proposal_id where p.id = (select proposal from w26);
+insert into grant_review_findings (client_id, workspace_id, review_id, severity, kind, section_id, sentence_ids, text, advice, suggested_text, origin, run_id)
+  select r.client_id, r.workspace_id, r.id, 'minor', 'clarity', w.section, '{1}', 'The opening does not name the work.', 'Say what the work is.',
+         'This section sets out the rural broadband work.', 'model', (select x.id from grant_writing_runs x where x.review_id = r.id)
+  from grant_reviews r join w26 w on w.proposal = r.proposal_id;
+create temp table x26 as
+  select (select b.id from grant_budgets b where b.proposal_id = w.proposal) as budget,
+         (select r.id from grant_writing_runs r where r.proposal_id = w.proposal and r.workflow = 'budget') as budget_run,
+         (select f.id from grant_review_findings f join grant_reviews r on r.id = f.review_id where r.proposal_id = w.proposal and f.origin = 'model') as finding,
+         (select min(v.id) from grant_section_versions v where v.section_id = w.section) as first_version, w.section
+  from w26 w;
+grant select on x26 to authenticated, service_role;
+
+-- the budget's model request (staff)
+select pg_temp.fact_edited(true);
+set local role authenticated;
+select is(pg_temp.refusal(format('select grant_budget_proposal_request(%s)', budget)), 'GR101 versions',
+  '26c fix round 1: the budget''s model request refuses research a fact edit left not current') from x26;
+reset role;
+select pg_temp.fact_edited(false);
+set local role authenticated;
+select is(pg_temp.refusal(format('select grant_budget_proposal_request(%s)', budget)), 'none', '26c fix round 1: on current research it is queued') from x26;
+reset role;
+-- the budget's model save (the build_budget job, the service role)
+create function pg_temp.budget_save() returns text language sql as $$
+  select pg_temp.refusal(format('select grant_budget_proposal_save(%s, %L::jsonb, %s)', x.budget,
+    '[{"category": "personnel", "period": 1, "description": "Project lead", "quantityUnit": null, "justification": null, "amountFrom": "client_to_provide", "links": []}]',
+    x.budget_run)) from x26 x
+$$;
+grant execute on function pg_temp.budget_save() to service_role;
+select pg_temp.fact_edited(true);
+select set_config('request.jwt.claims', '{"role": "service_role"}', true);
+set local role service_role;
+select is(pg_temp.budget_save(), 'GR101 versions', '26c fix round 1 (I1): the budget''s model save refuses research a fact edit left not current');
+reset role;
+select pg_temp.fact_edited(false);
+set local role service_role;
+select is(pg_temp.budget_save(), 'none', '26c fix round 1 (I1): on current research it saves the proposed lines');
+reset role;
+-- "Use this wording" (staff)
+select set_config('request.jwt.claims', current_setting('test.claims'), true);
+select pg_temp.fact_edited(true);
+set local role authenticated;
+select is(pg_temp.refusal(format('select grant_finding_apply(%s, %L::jsonb)', finding, '[]')), 'GR101 versions',
+  '26c fix round 1 (I1): "Use this wording" refuses research a fact edit left not current') from x26;
+reset role;
+select pg_temp.fact_edited(false);
+set local role authenticated;
+select is(pg_temp.refusal(format('select grant_finding_apply(%s, %L::jsonb)', finding, '[]')), 'none',
+  '26c fix round 1 (I1): on current research it saves the model''s wording') from x26;
+reset role;
+-- going back to an earlier version (staff; the shared version write's restore, T12-d)
+select pg_temp.fact_edited(true);
+set local role authenticated;
+select is(pg_temp.refusal(format('select grant_section_version_save(%s, null, %L, %s, %L::jsonb)', section, 'revert', first_version, '[]')), 'GR101 versions',
+  '26c fix round 1: a restore refuses research a fact edit left not current') from x26;
+reset role;
+select pg_temp.fact_edited(false);
+set local role authenticated;
+select is(pg_temp.refusal(format('select grant_section_version_save(%s, null, %L, %s, %L::jsonb)', section, 'revert', first_version, '[]')), 'none',
+  '26c fix round 1: on current research it restores the version') from x26;
+reset role;
+
 
 select * from finish();
 rollback;

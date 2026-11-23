@@ -1,14 +1,20 @@
 // Grant writer Phase 4 Task 12 (spec §10.6; contract §8.2): whether the research an input froze is still current. Model jobs and their
 // requests ask before any spend, and stop (stale, GR101) when it is not. Task 26b (rulings S3-d, S3-e, S3-g): a phase3 input asks Phase 3.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Database, Tables } from "@/lib/database.types";
+import type { Database, Json, Tables } from "@/lib/database.types";
 import { packetIsCurrent, quotedUnder, usableQuoteWords } from "@/lib/grants/handoff/packet";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { localDate } from "@/lib/time";
 import type { WriterInputV1 } from "./packet-v1";
 
 export type InputRow = Pick<Tables<"grant_writer_inputs">, "id" | "application_id" | "origin" | "superseded_at" | "packet">;
-type Frozen = Pick<WriterInputV1["packet"], "versions" | "aiUse" | "guidance">;
+type Frozen = Pick<WriterInputV1["packet"], "versions" | "aiUse" | "guidance"> & { strategy: Pick<WriterInputV1["packet"]["strategy"], "briefId"> };
+
+/** Of a stored input, only what inputCurrent reads (Task 26b fix round 1, M4; Task 26c fix round 1, T26c-a: the brief it names), never the
+ *  whole packet; currencyRow gives the row inputCurrent takes. */
+export const CURRENCY_SELECT = "id, application_id, origin, superseded_at, versions:packet->packet->versions, aiUse:packet->packet->aiUse, guidance:packet->packet->guidance, briefId:packet->packet->strategy->briefId";
+export const currencyRow = <R extends { versions: Json; aiUse: Json; guidance: Json; briefId: Json }>({ versions, aiUse, guidance, briefId, ...rest }: R) =>
+  ({ ...rest, packet: { packet: { versions, aiUse, guidance, strategy: { briefId } } } });
 
 const ITEM_LICENCE = "id, licence_status, licence_scope, licence_expires_on, revoked_at, max_quote_words";
 // A read's rows; an error or no row throws with the code only.
@@ -27,7 +33,8 @@ export function disclosureRuleIds(flags: unknown): number[] {
 
 // A fixture input is current while no newer input supersedes it: its versions name hand-written negative ids that match no row. A phase3
 // input is current only while (a) Phase 3's packetIsCurrent holds for the versions it froze, which also reads its nine blocks (ruling T26b-a
-// puts them in the SQL twin too); (b) the funder's AI gate gives the same rule, scope and rule id, its disclosure wording is the join of
+// puts them in the SQL twin too), and (Task 26c fix round 1, ruling T26c-a) the brief the guide reads (the newest ready, approved or stale
+// one) is the one the input names, as the SQL twin compares it; (b) the funder's AI gate gives the same rule, scope and rule id, its disclosure wording is the join of
 // every fresh disclosure rule's wording cut to its source's licence, as Phase 3's builder joins it, and (fix round 1, M1) those rules are the
 // ones the input lists; and (c) every guidance section it holds is still one Phase 3's getSection returns (grant_packet_flags'
 // retrievable_item_ids), its licence in term on the client's day, and (fix round 1, I1) with the words the input may quote from it unchanged.
@@ -46,8 +53,13 @@ export async function inputCurrent(db: SupabaseClient<Database> | ScopedDb, inpu
   // each guidance section the input holds, with the words it may quote from it (an example with no section is no section)
   const held = [...p.guidance.examples.flatMap((e) => (e.sectionId === null ? [] : [{ id: e.sectionId, words: e.maxQuoteWords }])),
     ...p.guidance.sections.map((s) => ({ id: s.id, words: s.maxQuoteWords }))];
-  const [current, client, gate, flags, sections] = await Promise.all([
+  const [current, brief, client, gate, flags, sections] = await Promise.all([
     packetIsCurrent(db, appId, p.versions),
+    db.from("grant_strategy_briefs").select("id").eq("application_id", appId).in("status", ["ready", "approved", "stale"]).order("version", { ascending: false })
+      .limit(1).maybeSingle().then((r) => {
+        if (r.error) throw new Error(`Could not read the brief (database error ${r.error.code ?? "none"})`);
+        return r.data;
+      }),
     db.from("grant_applications").select("client_id").eq("id", appId).single().then((r) => read(r, "read the application"))
       .then(async (a) => read<{ timezone: string }>(await db.from("clients").select("timezone").eq("id", a.client_id).single(), "read the client")),
     db.rpc("grant_ai_drafting_scope", { p_application_id: appId }).then((r) => read(r, "read the AI rule")),
@@ -56,7 +68,7 @@ export async function inputCurrent(db: SupabaseClient<Database> | ScopedDb, inpu
       : db.from("grant_knowledge_sections").select(`id, item:grant_knowledge_items!grant_knowledge_sections_item_id_fkey(${ITEM_LICENCE})`)
         .in("id", held.map((h) => h.id)).then((r) => read(r, "read the guidance sections")),
   ]);
-  if (!current) return false;
+  if (!current || brief?.id !== p.strategy.briefId) return false;
   const today = localDate(new Date(), client.timezone);
   const now = gate[0];
   if (!now || now.rule !== p.aiUse.rule || now.scope !== p.aiUse.scope || now.rule_id !== p.aiUse.ruleId) return false;

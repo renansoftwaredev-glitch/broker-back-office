@@ -47,6 +47,7 @@ const INPUT = { contractVersion: "writer-packet/1", origin: "phase3", dataOrigin
 const STEP = { key: "strategy", title: "Approve the strategy", why: "w", state: "current", who: "you", action: null, blockedBy: null };
 const order = () => fake.calls.map((c) => c.key).filter((k) => k.startsWith("rpc.grant_w"));
 test("startWriting: a live application's first research is taken before the start, the member its actor (Task 26c)", async () => {
+  fake.ok("grant_proposals.select", null); // the writing has not started
   fake.ok("grant_writer_inputs.select", null); // no current input
   fake.ok("grant_applications.select", { client_id: 7, grant_opportunities: { data_origin: "live" } });
   research.take.mockResolvedValue({ ok: true, input: INPUT });
@@ -71,6 +72,24 @@ test("startWriting: a live application's first research is taken before the star
   expect(order()).toEqual(["rpc.grant_writer_input_take"]);
 });
 
+// Task 26c fix round 1 (ruling T26c-a): a live application whose stored research is no longer current starts on fresh research (here a
+// superseded row stands in for research inputCurrent calls not current); once the writing has started, the start takes nothing
+test("startWriting: a live application whose stored research is not current takes fresh research first; a started one takes none", async () => {
+  fake.ok("grant_proposals.select", null);
+  fake.ok("grant_writer_inputs.select", { id: 21, application_id: 5, origin: "phase3", superseded_at: "2026-11-20T10:00:00Z" });
+  research.take.mockResolvedValue({ ok: true, input: INPUT });
+  fake.ok("rpc.grant_writer_input_take", 31);
+  fake.ok("rpc.grant_writing_start", 11);
+  expect(await startWriting(7, 5)).toEqual({ ok: true, data: { proposal_id: 11 } });
+  expect(order()).toEqual(["rpc.grant_writer_input_take", "rpc.grant_writing_start"]);
+  fake.calls = [];
+  research.take.mockClear();
+  fake.ok("grant_proposals.select", { id: 11 }); // the writing started: the start returns its proposal as it is
+  expect(await startWriting(7, 5)).toEqual({ ok: true, data: { proposal_id: 11 } });
+  expect(research.take).not.toHaveBeenCalled();
+  expect(order()).toEqual(["rpc.grant_writing_start"]);
+});
+
 test("startWriting: an application with a current input, or a fixture one, starts on it with no take (Task 26c)", async () => {
   fake.ok("rpc.grant_writing_start", 11);
   expect(await startWriting(7, 5)).toEqual({ ok: true, data: { proposal_id: 11 } }); // beforeEach: a current input
@@ -91,11 +110,23 @@ test("takeNewResearch: Phase 3's research is taken through the service role befo
   expect(await takeNewResearch(7, 5)).toEqual({ ok: false, error: "A section is being written. Take the new research when it is ready." });
   expect(fake.one("rpc.grant_writer_input_take").payload).toEqual({ p_application_id: 5, p_input: INPUT, p_actor: "user-1", p_client_id: 7 });
   expect(order()).toEqual(["rpc.grant_writer_input_take", "rpc.grant_writing_input_move"]);
-  // Phase 3 blocks it: GR100 in its words, nothing taken or moved
+  // Phase 3 blocks it: GR100 in its words, with its code and guide step as startWriting gives them (fix round 1, M1); nothing taken or moved
   fake.calls = [];
   research.take.mockResolvedValue({ ok: false, code: "GR100", blocked: "brief_stale", step: STEP });
-  expect(await takeNewResearch(7, 5)).toEqual({ ok: false, error: CODE_MESSAGES.GR100 });
+  expect(await takeNewResearch(7, 5)).toEqual({ ok: false, error: CODE_MESSAGES.GR100, code: "GR100", step: STEP });
   expect(order()).toEqual([]);
+});
+
+// Task 26c fix round 1 (review M2): while a section or its notes are being written (the move's own 55000), nothing is taken, so the paid
+// write in flight is not refused at its save
+test("takeNewResearch: while a section is being written, it refuses in the move's words before anything is taken", async () => {
+  fake.ok("grant_applications.select", { client_id: 7, stage: "drafting" });
+  fake.ok("grant_writer_inputs.select", { origin: "phase3" });
+  fake.ok("grant_proposal_sections.select", [{ id: 3 }]);
+  expect(await takeNewResearch(7, 5)).toEqual({ ok: false, error: "A section is being written. Take the new research when it is ready." });
+  expect(research.take).not.toHaveBeenCalled();
+  expect(order()).toEqual([]);
+  expect(fake.one("grant_proposal_sections.select").filters).toContainEqual(["or", "write_requested_at.not.is.null,notes_requested_at.not.is.null"]);
 });
 
 // Task 23 (Task 4 M1): each refusal in its own words, by code and hint; lists named in the detail come back as titles or points
@@ -184,9 +215,12 @@ test("moveWritingStage: the guards name the sections, the points and the items",
     error: `${CODE_MESSAGES.GR114} Sections: "Project Summary", "Budget Narrative". Budget lines: 2.` });
   fake.fail("rpc.grant_writing_stage_move", refused("GR046", null, "section:3"));
   expect(await moveWritingStage(7, 5, "internal_review", "")).toEqual({ ok: false, error: `${CODE_MESSAGES.GR046} Sections: "Project Summary", "Budget Narrative".` });
-  // fix round 1 (T23-c, T23-a): a rule changed since the research; a package the release did not just make
+  // Task 26c (S3-h): research no longer current at an approval (hint versions; T23-c's own ai_rule words are gone, ruling T26c-b); T23-a: a
+  // package the release did not just make
+  fake.fail("rpc.grant_writing_stage_move", refused("GR101", "versions"));
+  expect(await moveWritingStage(7, 5, "internal_review", "")).toEqual({ ok: false, error: CODE_MESSAGES.GR101 });
   fake.fail("rpc.grant_writing_stage_move", refused("GR101", "ai_rule"));
-  expect(await moveWritingStage(7, 5, "internal_review", "")).toMatchObject({ ok: false, error: expect.stringContaining("The funder's rule on AI use changed") });
+  expect(await moveWritingStage(7, 5, "internal_review", "")).toEqual({ ok: false, error: CODE_MESSAGES.GR101 });
   for (const hint of ["package_other", "package_old", "package_used"]) {
     fake.fail("rpc.grant_writing_stage_move", refused("GR111", hint));
     expect(await moveWritingStage(7, 5, "internal_review", ""), hint).toMatchObject({ ok: false, error: expect.stringContaining("Release it again") });

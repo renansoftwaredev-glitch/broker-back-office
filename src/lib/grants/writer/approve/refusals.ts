@@ -23,8 +23,6 @@ export const NOTE_WORDS: Record<string, string> = {
 };
 const GUARD_WORDS: Record<string, string> = {
   "GR101:budget": "The budget is on earlier research. Start a new budget on the current research, then confirm it.",
-  // fix round 1 (T23-c)
-  "GR101:ai_rule": "The funder's rule on AI use changed since the research was taken. Take the new research to go on.",
   "GR107:no_budget": "The funder states budget rules, so this application needs a confirmed budget. Build and confirm it on the Budget page.",
   "GR107:not_confirmed": "Confirm the budget on the Budget page before this step.",
   "GR110:human_judgement": "Note every finding that needs a person's judgement before this step.",

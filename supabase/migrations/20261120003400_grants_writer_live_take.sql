@@ -17,6 +17,13 @@
 --  * public.grant_section_version_save_model (from 20261120001000): GR101 hint versions for research that is not current, where it
 --    refused only research a newer input replaced (ruling S3-d: the re-read before each section). For a fixture input
 --    private.grant_writer_input_current answers as before: current while nothing supersedes it.
+-- Fix round 1 (task-26c-round1-findings.md; edited in place, nothing has merged this migration):
+--  * the take locks the application first (review M3), as grant_writing_start and the stage move do, so two takes at once run one after the
+--    other and each audit row names the input it replaced;
+--  * review I1, and the sweep of every caller of private.grant_ai_drafting_require: every other save of model-written text, and the request
+--    and the restore that refused only research a newer input replaced, refuse research that is not current (GR101 hint versions):
+--    public.grant_budget_proposal_request (from 20261120001500), public.grant_budget_proposal_save (from 20261120002300),
+--    public.grant_finding_apply (from 20261120001700) and private.grant_section_version_write's restore (from 20261120003000).
 
 -- ---------------------------------------------------------------- the take's check on the client's day (ruling S3-e)
 
@@ -165,7 +172,8 @@ begin
     and (exists (select 1 from public.clients c join public.agency_members m on m.agency_id = c.agency_id
                  where c.id = a.client_id and c.deleted_at is null and m.user_id = p_actor and m.role in ('owner', 'admin'))
          or exists (select 1 from public.grant_workspace_staff s
-                    where s.workspace_id = a.workspace_id and s.user_id = p_actor and s.client_id in (select private.client_ids_of(p_actor))));
+                    where s.workspace_id = a.workspace_id and s.user_id = p_actor and s.client_id in (select private.client_ids_of(p_actor))))
+  for update; -- fix round 1 (M3): two takes at once run one after the other, so the input each replaces is read once the other committed
   if not found then
     raise exception 'application not found' using errcode = '42501';
   end if;
@@ -446,3 +454,369 @@ end;
 $$;
 revoke execute on function public.grant_section_version_save_model(bigint, jsonb, text, bigint, bigint, jsonb, int) from public, anon, authenticated;
 grant execute on function public.grant_section_version_save_model(bigint, jsonb, text, bigint, bigint, jsonb, int) to service_role;
+
+-- ---------------------------------------------------------------- fix round 1: every other save of model-written text (review I1)
+
+-- As 20261120001500 (its comment there holds); new: research that is not current now refuses (GR101 hint versions), where only research a
+-- newer input replaced did.
+create or replace function public.grant_budget_proposal_request(p_budget_id bigint) returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_b public.grant_budgets;
+  v_me uuid := (select auth.uid());
+begin
+  select b.* into v_b from public.grant_budgets b where b.id = p_budget_id and b.workspace_id in (select private.grant_workspace_ids());
+  if not found then
+    raise exception 'budget not found' using errcode = '42501';
+  end if;
+  perform private.grant_ai_drafting_require((select p.application_id from public.grant_proposals p where p.id = v_b.proposal_id)); -- before anything is queued
+  v_b := private.grant_budget_open(p_budget_id); -- reach, drafting, the platform's track and the current budget, locked
+  if not private.grant_writer_input_current(v_b.input_id) then
+    raise exception 'The research changed since this text was written. Take the new research before going on.' using errcode = 'GR101', hint = 'versions';
+  end if;
+  if exists (select 1 from public.grant_budget_lines l where l.budget_id = v_b.id) then
+    raise exception 'A proposed structure is a budget''s first lines. Start a new budget for one.' using errcode = '22023', hint = 'has_lines';
+  end if;
+  if v_b.proposal_requested_at is not null then
+    raise exception 'A structure for this budget is being proposed. It appears here when it is ready.' using errcode = '55000';
+  end if;
+
+  update public.grant_budgets b set proposal_requested_by = v_me, proposal_requested_at = now(), proposal_error = null where b.id = v_b.id;
+  perform private.grant_job_enqueue('build_budget', jsonb_build_object('proposalId', v_b.proposal_id, 'budgetId', v_b.id), v_b.client_id, null, null);
+  perform private.audit((select c.agency_id from public.clients c where c.id = v_b.client_id), v_b.client_id, 'grant_budget.proposal_request',
+    'grant_budget', v_b.id::text, null, jsonb_build_object('proposal_id', v_b.proposal_id), v_me);
+end;
+$$;
+revoke execute on function public.grant_budget_proposal_request(bigint) from public, anon, service_role;
+grant execute on function public.grant_budget_proposal_request(bigint) to authenticated;
+
+-- As 20261120002300 (and its comment, as 20261120001510); new: research that is not current now refuses (GR101 hint versions), where only
+-- research a newer input replaced did; a budget on other research than the proposal's still refuses, with the same hint.
+create or replace function public.grant_budget_proposal_save(p_budget_id bigint, p_lines jsonb, p_run_id bigint) returns int
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_b public.grant_budgets;
+  v_p public.grant_proposals;
+  v_app jsonb;
+  v_n int;
+  v_key text;
+begin
+  select b.* into v_b from public.grant_budgets b where b.id = p_budget_id;
+  if not found then
+    raise exception 'budget not found' using errcode = 'P0002';
+  end if;
+  select p.* into v_p from public.grant_proposals p where p.id = v_b.proposal_id for update;
+  perform private.grant_ai_drafting_require(v_p.application_id);
+  if v_b.input_id <> v_p.input_id or not private.grant_writer_input_current(v_p.input_id) then
+    raise exception 'The research changed since this text was written. Take the new research before going on.' using errcode = 'GR101', hint = 'versions';
+  end if;
+  select to_jsonb(a) into v_app from public.grant_applications a where a.id = v_p.application_id;
+  if v_app ->> 'prep_track' = 'outside' or v_app ->> 'stage' is distinct from 'drafting' then
+    raise exception 'A budget changes only while the application is at drafting, on the platform.' using errcode = '22023';
+  end if;
+  select b.* into v_b from public.grant_budgets b where b.id = p_budget_id for update;
+  if not v_b.current or exists (select 1 from public.grant_budget_lines l where l.budget_id = v_b.id) then
+    raise exception 'This budget changed while its structure was being proposed.' using errcode = '40001';
+  end if;
+  if not exists (select 1 from public.grant_writing_runs r
+                 where r.id = p_run_id and r.workspace_id = v_b.workspace_id and r.proposal_id = v_p.id and r.workflow = 'budget' and r.outcome = 'ok')
+     or exists (select 1 from public.grant_budget_lines l where l.workspace_id = v_b.workspace_id and l.run_id = p_run_id) then
+    raise exception 'This is not an answered budget run of this proposal, or its lines are saved already.' using errcode = '22023';
+  end if;
+
+  -- the form: no amount or quantity of any kind, and every field as the answer schema has it
+  if jsonb_typeof(p_lines) is distinct from 'array' or jsonb_array_length(p_lines) not between 1 and 60
+     or exists (select 1 from jsonb_array_elements(p_lines) e
+                where case when jsonb_typeof(e) <> 'object' then true
+                           else array(select k from jsonb_object_keys(e) k order by k collate "C")
+                                  <> array['amountFrom', 'category', 'description', 'justification', 'links', 'period', 'quantityUnit']
+                                or jsonb_typeof(e -> 'category') <> 'string'
+                                or e ->> 'category' not in ('personnel', 'fringe', 'travel', 'equipment', 'supplies', 'contractual', 'construction',
+                                                            'other_direct', 'indirect')
+                                -- each cast only after its form is known (a case fixes the order the or chain leaves open)
+                                or case when jsonb_typeof(e -> 'period') = 'number' and (e ->> 'period') ~ '^[0-9]{1,2}$'
+                                        then (e ->> 'period')::int not between 1 and v_b.periods else true end
+                                or jsonb_typeof(e -> 'description') <> 'string' or char_length(btrim(e ->> 'description')) not between 1 and 300
+                                or case jsonb_typeof(e -> 'quantityUnit') when 'null' then false
+                                        when 'string' then char_length(btrim(e ->> 'quantityUnit')) not between 1 and 100 else true end
+                                or case jsonb_typeof(e -> 'justification') when 'null' then false
+                                        when 'string' then char_length(btrim(e ->> 'justification')) not between 1 and 1000 else true end
+                                or case when e -> 'amountFrom' = '"client_to_provide"' then false
+                                        when jsonb_typeof(e -> 'amountFrom') = 'object'
+                                        then array(select k from jsonb_object_keys(e -> 'amountFrom') k) <> array['factKey']
+                                             or jsonb_typeof(e #> '{amountFrom,factKey}') is distinct from 'string'
+                                        else true end
+                                or case when jsonb_typeof(e -> 'links') = 'array'
+                                        then jsonb_array_length(e -> 'links') > 10
+                                             or exists (select 1 from jsonb_array_elements(e -> 'links') k
+                                                        where case when jsonb_typeof(k) <> 'object' then true
+                                                                   else array(select x from jsonb_object_keys(k) x order by x collate "C") <> array['sectionId', 'sentenceId']
+                                                                        or jsonb_typeof(k -> 'sectionId') <> 'number' or jsonb_typeof(k -> 'sentenceId') <> 'number'
+                                                                        or (k ->> 'sectionId') !~ '^[0-9]{1,18}$' or (k ->> 'sentenceId') !~ '^[0-9]{1,15}$' end)
+                                        else true end
+                                -- a money amount in the words: the model writes none (checkProposal drops such a line first, with the same pattern,
+                                -- MONEY_IN_WORDS in prompt.ts)
+                                or concat_ws(' ', e ->> 'description', e ->> 'quantityUnit', e ->> 'justification')
+                                     ~* '[$€£][[:space:]]*[0-9]|[0-9][[:space:]]*(dollars|usd)([^[:alpha:]]|$)' end) then
+    raise exception 'These lines are not in the expected form.' using errcode = '22023';
+  end if;
+  perform private.grant_plan_refs_require(v_b.input_id, array(select e #>> '{amountFrom,factKey}' from jsonb_array_elements(p_lines) e
+                                                               where jsonb_typeof(e -> 'amountFrom') = 'object')); -- GR117
+  select k into v_key from (select e #>> '{amountFrom,factKey}' as k from jsonb_array_elements(p_lines) e where jsonb_typeof(e -> 'amountFrom') = 'object') x
+  where not exists (select 1 from public.grant_writer_refs r where r.input_id = v_b.input_id and r.ref_key = x.k and r.kind = 'fact')
+  limit 1;
+  if found then
+    raise exception 'An amount comes only from a confirmed client fact.' using errcode = '22023';
+  end if;
+  perform private.grant_writer_banned_refuse(array(select x from jsonb_array_elements(p_lines) e,
+                                                    unnest(array[e ->> 'description', e ->> 'quantityUnit', e ->> 'justification']) x
+                                                    where x is not null)); -- GR044
+
+  with proposed as (
+    select e.v, e.n, e.v #>> '{amountFrom,factKey}' as fact_key,
+           row_number() over (partition by e.v #>> '{amountFrom,factKey}' order by e.n) as nth
+    from jsonb_array_elements(p_lines) with ordinality e (v, n)
+  ),
+  -- the cents a line takes from its fact: a matching_funds fact of the input's packet with a whole value a unit cost can hold, first line
+  -- only; review M3: the cast only once the value's form is known, so any other value is not copied rather than failing the save
+  priced as (
+    select x.*, (select case when jsonb_typeof(f -> 'value') = 'number' and (f ->> 'value') ~ '^[0-9]{1,10}$'
+                             then case when (f ->> 'value')::bigint <= 1000000000 then (f ->> 'value')::bigint end end
+                 from public.grant_writer_inputs i, jsonb_array_elements(coalesce(i.packet #> '{packet,client,facts}', '[]')) f
+                 where i.id = v_b.input_id and x.nth = 1 and 'fact:' || (f ->> 'id') = x.fact_key and f ->> 'fieldKey' = 'matching_funds'
+                 limit 1) as cents
+    from proposed x
+  ),
+  saved as (
+    insert into public.grant_budget_lines (client_id, workspace_id, budget_id, position, period, category, description, quantity_unit, quantity_hundredths,
+                                           unit_cost_cents, funding_source, basis_kind, basis_ref_key, justification, author_kind, run_id, created_by, ai_derived)
+    select v_b.client_id, v_b.workspace_id, v_b.id, x.n, (x.v ->> 'period')::int, x.v ->> 'category', btrim(x.v ->> 'description'),
+           nullif(btrim(x.v ->> 'quantityUnit'), ''),
+           case when x.cents is not null then 100 end,
+           x.cents,
+           case when x.cents is not null then 'cost_share' else 'request' end,
+           case when x.cents is not null then 'fact' else 'client_to_provide' end,
+           case when x.cents is not null then x.fact_key end,
+           nullif(btrim(x.v ->> 'justification'), ''), 'model', p_run_id, v_b.proposal_requested_by, true
+    from priced x
+    order by x.n
+    returning id, position
+  )
+  insert into public.grant_budget_links (client_id, workspace_id, line_id, section_id, sentence_id)
+  select distinct v_b.client_id, v_b.workspace_id, s.id, (k ->> 'sectionId')::bigint, (k ->> 'sentenceId')::bigint
+  from saved s
+  join proposed x on x.n = s.position
+  cross join lateral jsonb_array_elements(x.v -> 'links') k
+  where exists (select 1 from public.grant_proposal_sections c join public.grant_section_versions v on v.id = c.current_version_id
+                where c.id = (k ->> 'sectionId')::bigint and c.proposal_id = v_p.id
+                  and exists (select 1 from jsonb_path_query(v.body, '$.paragraphs[*].sentences[*].id') i where i = k -> 'sentenceId'));
+  select count(*) into v_n from public.grant_budget_lines l where l.budget_id = v_b.id;
+
+  update public.grant_budgets b set proposal_requested_at = null, proposal_error = null where b.id = v_b.id;
+  perform private.grant_notify(v_b.client_id, array[v_b.proposal_requested_by],
+    'A budget structure is ready. Fill in the amounts marked for the client.',
+    '/clients/' || v_b.client_id || '/grants/applications/' || v_p.application_id || '/writing/budget',
+    'grant_budget_proposal:' || v_b.id);
+  return v_n;
+end;
+$$;
+revoke execute on function public.grant_budget_proposal_save(bigint, jsonb, bigint) from public, anon, authenticated;
+grant execute on function public.grant_budget_proposal_save(bigint, jsonb, bigint) to service_role;
+
+-- As 20261120001700 (its comment there holds); new: research that is not current now refuses (GR101 hint versions), where only research a
+-- newer input replaced did.
+create or replace function public.grant_finding_apply(p_finding_id bigint, p_trace_flags jsonb) returns bigint
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_f public.grant_review_findings;
+  v_r public.grant_reviews;
+  v_p public.grant_proposals;
+  v_s public.grant_proposal_sections;
+  v_body jsonb;
+  v_new jsonb;
+  v_w record;
+  v_me uuid := (select auth.uid());
+begin
+  select f.* into v_f from public.grant_review_findings f where f.id = p_finding_id and f.workspace_id in (select private.grant_workspace_ids());
+  if not found then
+    raise exception 'finding not found' using errcode = '42501';
+  end if;
+  select x.* into v_r from public.grant_reviews x where x.id = v_f.review_id;
+  v_p := private.grant_plan_proposal(v_r.proposal_id); -- reach, drafting and the platform's track; the proposal locked
+  perform private.grant_ai_drafting_require(v_p.application_id); -- GR043, GR046: before anything else is checked
+  select f.* into v_f from public.grant_review_findings f where f.id = p_finding_id for update;
+  if v_f.origin <> 'model' or v_f.suggested_text is null or v_f.section_id is null or cardinality(v_f.sentence_ids) <> 1 then
+    raise exception 'This finding has no wording to use.' using errcode = '22023', hint = 'no_suggestion';
+  end if;
+  if v_f.status <> 'open' then
+    raise exception 'This finding is closed already.' using errcode = '22023', hint = 'not_open';
+  end if;
+  if not private.grant_writer_input_current(v_p.input_id) then
+    raise exception 'The research changed since this text was written. Take the new research before going on.' using errcode = 'GR101', hint = 'versions';
+  end if;
+  select s.* into v_s from public.grant_proposal_sections s where s.id = v_f.section_id for update;
+  select v.body into v_body from public.grant_section_versions v where v.id = v_s.current_version_id;
+  if v_s.current_version_id is null or not (v_s.current_version_id = any (v_r.version_ids))
+     or not exists (select 1 from jsonb_path_query(v_body, '$.paragraphs[*].sentences[*].id') i where i = to_jsonb(v_f.sentence_ids[1])) then
+    raise exception 'This section changed since the review. Ask for a new review, or change it by hand.' using errcode = '40001';
+  end if;
+  select jsonb_build_object('paragraphs', jsonb_agg(jsonb_build_object('sentences',
+           (select jsonb_agg(case when x.s -> 'id' = to_jsonb(v_f.sentence_ids[1]) then jsonb_set(x.s, '{text}', to_jsonb(v_f.suggested_text)) else x.s end
+                             order by x.m)
+            from jsonb_array_elements(g.v -> 'sentences') with ordinality x (s, m))) order by g.n))
+  into v_new
+  from jsonb_array_elements(v_body -> 'paragraphs') with ordinality g (v, n);
+
+  select * into v_w from private.grant_section_version_write(v_s, v_p, v_new, 'review_suggestion', 'model', v_f.run_id, v_s.current_version_id,
+                                                             p_trace_flags, 0, v_me);
+  update public.grant_review_findings f
+  set status = 'fixed', fixed_version_id = v_w.o_id, status_note = null, status_by = v_me, status_at = now()
+  where f.id = v_f.id;
+  perform private.audit((select c.agency_id from public.clients c where c.id = v_f.client_id), v_f.client_id, 'grant_finding.apply', 'grant_review_finding',
+    v_f.id::text, jsonb_build_object('status', v_f.status, 'version_id', v_s.current_version_id),
+    jsonb_build_object('status', 'fixed', 'version_id', v_w.o_id, 'version_no', v_w.o_no, 'flags', v_w.o_flags), v_me);
+  return v_w.o_id;
+end;
+$$;
+revoke execute on function public.grant_finding_apply(bigint, jsonb) from public, anon, service_role;
+grant execute on function public.grant_finding_apply(bigint, jsonb) to authenticated;
+
+-- As 20261120003000 (its comment there holds); new: a restore refuses research that is not current now (GR101 hint versions, T12-d's
+-- words), where it refused only research a newer input replaced; restoreVersion asks inputCurrent first, so the two agree.
+create or replace function private.grant_section_version_write(p_s public.grant_proposal_sections, p_p public.grant_proposals, p_body jsonb, p_action text,
+                                                               p_author text, p_run_id bigint, p_parent_version_id bigint, p_trace_flags jsonb, p_dropped int,
+                                                               p_by uuid, out o_id bigint, out o_no int, out o_flags int, out o_over boolean, out o_asked int)
+language plpgsql set search_path = ''
+as $$
+declare
+  v_trace jsonb := coalesce(p_trace_flags, '[]');
+  v_flags jsonb;
+  v_words int;
+  v_chars int;
+  v_parent public.grant_section_versions;
+  v_ai boolean;
+  v_cleared bigint;
+  v_drafted boolean;
+begin
+  select v.* into v_parent from public.grant_section_versions v where v.id = p_parent_version_id and v.section_id = p_s.id;
+  v_ai := p_author = 'model' or coalesce(v_parent.ai_derived, false);
+  if v_ai then
+    perform private.grant_ai_drafting_require(p_p.application_id);
+  end if;
+  -- Task 13 fix round 1 (review I2, T12-d): nothing is restored onto research that newer research has replaced; take the new research first
+  if p_action = 'revert' and not private.grant_writer_input_current(p_p.input_id) then
+    raise exception 'The research changed. Take the new research to go on.' using errcode = 'GR101', hint = 'versions';
+  end if;
+  if p_action not in ('rebase', 'revert') and v_parent.input_id <> p_p.input_id then
+    raise exception 'The research changed since this text was written. Take the new research before going on.' using errcode = 'GR101';
+  end if;
+  v_flags := private.grant_writer_body_valid(p_body, p_p.input_id, p_p.id);
+  if p_author = 'model' and exists (select 1 from jsonb_array_elements(v_flags) f where f ->> 'rule' = 'cite_unknown') then
+    raise exception 'This source is not part of the research this text was written from.' using errcode = 'GR117';
+  end if;
+  perform private.grant_writer_banned_refuse(array(select x ->> 'text' from jsonb_path_query(p_body, '$.paragraphs[*].sentences[*]') x)
+                                             || array(select x #>> '{gap,other}' from jsonb_path_query(p_body, '$.paragraphs[*].sentences[*]') x));
+  if jsonb_typeof(v_trace) <> 'array' then
+    raise exception 'These flags are not in the expected form.' using errcode = '22023';
+  end if;
+  if jsonb_array_length(v_trace) > 2000
+     or exists (select 1 from jsonb_array_elements(v_trace) f
+                where case when jsonb_typeof(f) <> 'object' then true
+                           else array(select k from jsonb_object_keys(f) k order by k collate "C") <> array['detail', 'rule', 'sentenceId']
+                                or not coalesce(f ->> 'rule' in ('number_untraced', 'name_untraced')
+                                                or (p_action in ('rebase', 'revert') and f ->> 'rule' = 'source_changed'), false)
+                                or jsonb_typeof(f -> 'detail') <> 'string' or char_length(f ->> 'detail') not between 1 and 2000
+                                or not exists (select 1 from jsonb_path_query(p_body, '$.paragraphs[*].sentences[*].id') i where i = f -> 'sentenceId') end)
+     or (select count(*) <> count(distinct (f -> 'sentenceId', f ->> 'rule')) from jsonb_array_elements(v_trace) f) then
+    raise exception 'These flags are not in the expected form.' using errcode = '22023';
+  end if;
+  -- T12-c (fix round 1): a parent's source_changed flag goes to every sentence of the new body with the flagged sentence's text (spaces
+  -- made single), kind and cites, whatever its id (a model answer numbers its sentences afresh), as verbatim in edits.ts matches (T11-d)
+  v_trace := v_trace || coalesce((
+    select jsonb_agg(m.f order by m.id)
+    from (select distinct on ((n ->> 'id')::bigint) (n ->> 'id')::bigint as id,
+                 jsonb_build_object('sentenceId', n -> 'id', 'rule', 'source_changed', 'detail', f -> 'detail') as f
+          from jsonb_array_elements(coalesce(v_parent.flags, '[]')) f
+          join jsonb_path_query(v_parent.body, '$.paragraphs[*].sentences[*]') o on o -> 'id' = f -> 'sentenceId'
+          join jsonb_path_query(p_body, '$.paragraphs[*].sentences[*]') n
+            on btrim(regexp_replace(n ->> 'text', '[' || private.grant_js_space() || ']+', ' ', 'g'), ' ')
+               = btrim(regexp_replace(o ->> 'text', '[' || private.grant_js_space() || ']+', ' ', 'g'), ' ')
+           and n -> 'kind' = o -> 'kind'
+           and array(select jsonb_array_elements_text(n -> 'cites') order by 1) = array(select jsonb_array_elements_text(o -> 'cites') order by 1)
+          where f ->> 'rule' = 'source_changed'
+            and not exists (select 1 from jsonb_array_elements(v_trace) t where t ->> 'rule' = 'source_changed' and t -> 'sentenceId' = n -> 'id')
+          order by (n ->> 'id')::bigint, f -> 'sentenceId') m), '[]');
+
+  -- the flags of both halves, sentences in order and rules in the order of check.ts's Flag
+  select coalesce(jsonb_agg(f.v order by o.n, array_position(array['cite_unknown', 'basis_only_cited', 'cite_missing', 'number_untraced', 'name_untraced',
+                                                                    'banned_word', 'quote_too_long', 'link_only_quoted', 'gap_shape', 'source_changed'],
+                                                              f.v ->> 'rule')), '[]')
+  into v_flags
+  from (select e as v from jsonb_array_elements(v_flags) e union all select e from jsonb_array_elements(v_trace) e) f
+  join jsonb_path_query(p_body, '$.paragraphs[*].sentences[*].id') with ordinality o (id, n) on o.id = f.v -> 'sentenceId';
+
+  select c.words, c.characters into v_words, v_chars from private.grant_writer_counts(p_body) c;
+  o_over := case p_s.limit_kind when 'words' then v_words > p_s.limit_value when 'characters' then v_chars > p_s.limit_value else false end;
+  select coalesce(max(v.version_no), 0) + 1 into o_no from public.grant_section_versions v where v.section_id = p_s.id;
+  insert into public.grant_section_versions (client_id, workspace_id, section_id, version_no, parent_version_id, input_id, action, author_kind,
+                                             run_id, created_by, body, body_hash, word_count, char_count, dropped, flags, over_limit, ai_derived)
+  values (p_s.client_id, p_s.workspace_id, p_s.id, o_no, p_parent_version_id, p_p.input_id, p_action, p_author, p_run_id, p_by, p_body,
+          encode(sha256(convert_to(private.grant_json_canonical(p_body), 'UTF8')), 'hex'), v_words, v_chars, p_dropped, v_flags, o_over, v_ai)
+  returning id into o_id;
+
+  insert into public.grant_section_cites (client_id, workspace_id, version_id, input_id, sentence_id, ref_key)
+  select p_s.client_id, p_s.workspace_id, o_id, p_p.input_id, (x ->> 'id')::bigint, c.key
+  from jsonb_path_query(p_body, '$.paragraphs[*].sentences[*]') x, jsonb_array_elements_text(x -> 'cites') c (key)
+  where exists (select 1 from public.grant_writer_refs r where r.input_id = p_p.input_id and r.ref_key = c.key);
+  -- T14-a: a cite of a line of the proposal's current budget
+  insert into public.grant_section_cites (client_id, workspace_id, version_id, input_id, sentence_id, budget_line_id)
+  select p_s.client_id, p_s.workspace_id, o_id, p_p.input_id, (x ->> 'id')::bigint, l.id
+  from jsonb_path_query(p_body, '$.paragraphs[*].sentences[*]') x
+  cross join lateral jsonb_array_elements_text(x -> 'cites') c (key)
+  join public.grant_budget_lines l on c.key = 'budget:' || l.id
+  join public.grant_budgets b on b.id = l.budget_id and b.proposal_id = p_p.id and b.current;
+  update public.grant_proposal_sections s set current_version_id = o_id where s.id = p_s.id;
+
+  -- FW-d2: a budget link names a sentence by its id, so a save that does not keep the parent's sentence ids (a model answer, numbered from
+  -- 1; a restored version, with its own; a start over, with no parent) clears the section's links, and a confirmed budget a line of which
+  -- lost one goes back to draft. A hand edit, a rebase and "Use this wording" keep each kept sentence's id: their links stay, but
+  -- (FW-d2-b) a link to a sentence the save took out goes too, by id only, so a sentence added later with that id (the editor gives the
+  -- next one the highest id plus one) never inherits it. Audited when a link is cleared, with the links the section keeps.
+  with gone as (delete from public.grant_budget_links k
+                where k.section_id = p_s.id
+                  and (not (p_action in ('manual_edit', 'rebase', 'review_suggestion') and p_parent_version_id is not null)
+                       or not exists (select 1 from jsonb_path_query(p_body, '$.paragraphs[*].sentences[*].id') i where i = to_jsonb(k.sentence_id)))
+                returning k.line_id),
+       drafted as (update public.grant_budgets b set status = 'draft', confirmed_by = null, confirmed_at = null
+                   where b.proposal_id = p_p.id and b.current and b.status = 'confirmed'
+                     and exists (select 1 from gone join public.grant_budget_lines l on l.id = gone.line_id where l.budget_id = b.id)
+                   returning b.id)
+  select (select count(*) from gone), exists (select 1 from drafted) into v_cleared, v_drafted;
+  if v_cleared > 0 then
+    perform private.audit((select c.agency_id from public.clients c where c.id = p_s.client_id), p_s.client_id, 'grant_budget.links_clear', 'grant_section',
+      p_s.id::text, jsonb_build_object('links', v_cleared),
+      jsonb_build_object('links', (select count(*) from public.grant_budget_links k where k.section_id = p_s.id), 'version_id', o_id, 'action', p_action,
+                         'budget_to_draft', v_drafted), p_by);
+  end if;
+
+  -- spec §10.2: a gap sentence opens a request for its need, once while one is open
+  insert into public.grant_writer_requests (client_id, workspace_id, proposal_id, section_id, needed_fact_key, needed_doc_kind, needed_other, question,
+                                            created_by)
+  select distinct on (g.fact_key, g.doc_kind, g.other) p_s.client_id, p_s.workspace_id, p_p.id, p_s.id, g.fact_key, g.doc_kind, g.other, g.question, p_by
+  from (select x.v #>> '{gap,factKey}' as fact_key, x.v #>> '{gap,docKind}' as doc_kind, btrim(x.v #>> '{gap,other}') as other,
+               left(btrim(x.v ->> 'text'), 500) as question, x.n
+        from jsonb_path_query(p_body, '$.paragraphs[*].sentences[*]') with ordinality x (v, n)
+        where x.v ->> 'kind' = 'gap' and private.grant_writer_gap_ok(x.v -> 'gap')) g
+  where not exists (select 1 from public.grant_writer_requests r
+                    where r.section_id = p_s.id and r.status = 'open' and r.needed_fact_key is not distinct from g.fact_key
+                      and r.needed_doc_kind is not distinct from g.doc_kind and r.needed_other is not distinct from g.other)
+  order by g.fact_key, g.doc_kind, g.other, g.n;
+  get diagnostics o_asked = row_count;
+  o_flags := jsonb_array_length(v_flags);
+end;
+$$;
+revoke execute on function private.grant_section_version_write(public.grant_proposal_sections, public.grant_proposals, jsonb, text, text, bigint, bigint,
+  jsonb, int, uuid) from public, anon, authenticated, service_role;
