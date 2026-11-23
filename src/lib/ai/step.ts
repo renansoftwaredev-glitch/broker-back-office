@@ -377,7 +377,7 @@ export const DATED_KINDS: ReadonlySet<AiKind> = new Set(["draft", "summarize", "
 const TODAY_RULE = '"today" is today\'s weekday and date where the business is: read every day, date and deadline against it, and never write a date that is not already in the input.';
 
 type StepOut = { output: string; model: string; tokens: { input: number; output: number }; costMicrocents: number; handover?: AutoHandover | null };
-export function runAiStep(step: RunAiStepInput): Promise<StepOut> {
+export async function runAiStep(step: RunAiStepInput): Promise<StepOut> {
   const model = step.model === "opus" ? AI_MODELS.opus : AI_MODELS[step.kind];
   const labels = (step.labels ?? []).map((label) => label.trim().toLowerCase());
   const safe = step.funding ? fundingSafe : (text: string) => text;
