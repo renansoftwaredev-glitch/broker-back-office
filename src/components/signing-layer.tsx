@@ -170,7 +170,8 @@ export function SigningLayer({ src, fields, filled }: { src: string | null; fiel
 
   return (
     <div ref={anchor} className="flex flex-col gap-3">
-      <div className="sticky top-0 z-20 -mx-4 flex flex-wrap items-center gap-3 border-b bg-card px-4 py-2">
+      {/* the bar keeps its height when Next comes and goes, so nothing below it moves under a finger or a pen */}
+      <div className="sticky top-0 z-20 -mx-4 flex min-h-[3.75rem] flex-wrap items-center gap-3 border-b bg-card px-4 py-2 sm:min-h-12">
         <p className="text-sm font-medium" aria-live="polite">
           {sending ? "Signing… keep this page open." : leftWords(left.length)}
         </p>
