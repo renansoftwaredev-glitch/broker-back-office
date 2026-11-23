@@ -6,7 +6,11 @@
 // Fix 2b: a shape with a money mark (a sign, a code, a currency word, "grand") counts for every client; a bare one with none (50k, 1.5M, a
 // bare grouped 50,000, a range of them) only for a funding client, so "a 50k BTU unit" is ordinary words for hvac. The table's funding_only
 // column marks the bare cases.
-const HIDDEN = /[­͏᠎​‎‏‪-‮⁠-⁤⁦-⁩︀-︍﻿\u{E0000}-\u{E007F}]/gu;
+// The invisible characters, one list (AIO-1 Part B fix round 2, security F3): the amount check drops them before it reads a figure, and a
+// standing rule refuses them (src/lib/ai/rule-words.ts). U+2800, U+3164 and the supplement's variation selectors added there; U+FE0E
+// and U+FE0F stay JOINER's (dropped only next to a figure, as private.mask_amounts does).
+export const HIDDEN_CHARS = String.raw`\u00ad\u034f\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\u2800\u3164\ufe00-\ufe0d\ufeff\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}`;
+const HIDDEN = new RegExp(`[${HIDDEN_CHARS}]`, "gu");
 const JOINER = /(?<=[0-9$€£¥.,])[‌‍︎️]+|[‌‍︎️]+(?=[0-9$€£¥.,])/gu;
 
 const NUM = String.raw`(?:[0-9]+(?:[ ,.][0-9]{3})*(?:[.,][0-9]+)?|[.,][0-9]+)`;

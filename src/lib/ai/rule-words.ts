@@ -3,10 +3,14 @@
 // (src/lib/ai/rules.ts), a rule passes the claim-word and tool-word checks every client-facing line passes (wordProblem: a promise, AI or a
 // tool, a vendor, "bot", an amount, a link). When staff edit a suggested reply before sending it, draftRule offers one line from the edit,
 // which the person can change. Pure: the composer and the settings page import it.
+import { HIDDEN_CHARS } from "@/lib/ai/amounts";
 import { wordProblem } from "@/lib/receptionist/checks";
 
 export const RULE_MAX = 200;
 export const RULES_MAX = 30;
+// fix round 2 (security F3): controls, format characters, line and paragraph separators, every variation selector and the amount check's
+// invisible characters (one list, HIDDEN_CHARS)
+const INVISIBLE = new RegExp(String.raw`[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u{FE00}-\u{FE0F}${HIDDEN_CHARS}]`, "u");
 
 const PROBLEM_WORDS = {
   claims: "A rule cannot name AI or a tool, or promise a result. Reword it.",
@@ -25,7 +29,7 @@ export function ruleProblem(text: string, business = ""): string | null {
   if (rule.length > RULE_MAX) return `Use ${RULE_MAX} characters or fewer.`;
   // fix round 1 (security M2): no control, format (zero-width, bidi, tag) or line and paragraph separator character, as sending.ts; the
   // owner confirms what they see, so nothing may hide in a rule or split a tool word past the checks
-  if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(rule)) return "Keep the rule on one line, with no hidden characters.";
+  if (INVISIBLE.test(rule)) return "Keep the rule on one line, with no hidden characters.";
   const problem = wordProblem(rule, business, false, true);
   return problem ? PROBLEM_WORDS[problem] : null;
 }

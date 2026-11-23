@@ -56,6 +56,8 @@ export const REASON_TEXT: Record<string, string> = {
   NO_CONTACT: "the run has no contact to send it to",
   SCHEDULED_BY_GONE: "the person who scheduled it no longer works on this client", // Send later (Task R4a-2)
   TOO_LATE: "it was due over a day ago", // Send later, EN280: a row claimed more than 24 hours late is never sent
+  // Send later, AIO-1 fix round 2 (security F2): words with a figure go only to the address they were scheduled for
+  RECIPIENT_CHANGED: "the contact's address changed since this was scheduled; schedule it again",
   COPY_OPTED_OUT: "a copy goes to a contact who opted out of email", // EN279: a CC or BCC address
   COPY_DND: "a copy goes to a contact with Do not disturb on for email", // EN279
   NO_PHONE: "they have no phone number",

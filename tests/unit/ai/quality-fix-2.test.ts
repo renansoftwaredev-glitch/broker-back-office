@@ -2,6 +2,7 @@
 // judge's wording (correctness F3), more invisible characters refused in a rule from the one shared list (security F3), and the unnamed
 // payee key never shown (item 7).
 import type Anthropic from "@anthropic-ai/sdk";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { advanceSuggestions, review } from "@/components/funding/deal/review";
 import { HIDDEN_CHARS } from "@/lib/ai/amounts";
@@ -28,6 +29,9 @@ describe("item 1: the payee check runs in bounded time", () => {
     expect(ms(() => expect(wordsInOrder(`${"7 ".repeat(59)}z`, "7 ".repeat(40))).toBe(false))).toBeLessThan(LIMIT_MS);
     expect(ms(() => expect(wordsInOrder(`${"7 ".repeat(59)}z`, "7 ".repeat(300))).toBe(false))).toBeLessThan(LIMIT_MS);
     expect(ms(() => expect(wordsInOrder(`${"7 ".repeat(59)}z`, `${"7 ".repeat(150)}\n${"7 ".repeat(150)}`)).toBe(false))).toBeLessThan(LIMIT_MS);
+    // a whole page of 100 such lines, each read alone and joined with the next
+    const page = Array.from({ length: 100 }, () => "7 ".repeat(300)).join("\n");
+    expect(ms(() => expect(wordsInOrder(`${"7 ".repeat(59)}z`, page)).toBe(false))).toBeLessThan(LIMIT_MS * 2);
     // a name the line does hold is still found
     expect(wordsInOrder(`${"7 ".repeat(30)}z`, `${"7 ".repeat(40)}z`)).toBe(true);
   });
@@ -116,5 +120,17 @@ describe("item 7: the unnamed payee key never shows", () => {
     expect(shown).toContain("a lender not named on its page");
     expect(shown).not.toContain(key);
     expect(advanceSuggestions(proposal.open_positions, [])).toEqual([]);
+  });
+  it("no other file reads a payee to show it (a new one must go through payeeWords or payeeUnnamed, and be listed here)", () => {
+    const files = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(`${dir}/${e.name}`) : /\.tsx?$/.test(e.name) ? [`${dir}/${e.name}`] : []));
+    const readers = files("src").filter((file) => /\.payee\b|\bpayee:/.test(readFileSync(file, "utf8"))).sort();
+    expect(readers).toEqual([
+      "src/components/funding/deal/advances-card.tsx", // the suggestions advanceSuggestions gives: unnamed ones left out (payeeUnnamed)
+      "src/components/funding/deal/review.ts", // Review's lines (payeeWords) and advanceSuggestions (payeeUnnamed)
+      "src/lib/ai/statement.ts", // the reader's answer, checked; nothing shown
+      "src/lib/funding/advances.ts", // the suggestion's type
+      "src/lib/funding/statements.ts", // verifyPayees, the positions and the flags (payeeWords)
+    ]);
   });
 });

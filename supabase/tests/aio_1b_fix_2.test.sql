@@ -48,17 +48,18 @@ insert into scheduled_messages (client_id, conversation_id, contact_id, channel,
   select k.client_id, (select id from conversations v where v.contact_id = k.id), k.id, v.ch, v.s, v.b, now() + interval '1 day', 'cccccccc-cccc-cccc-cccc-cccccccccccc', 'me@evil.test'
   from contacts k join (values ('Fay', 'email', 'Hello', 'Your file is with us.'), ('Fay', 'sms', '', 'Your payment of $450.00 cleared.'),
                                ('Ana', 'email', 'Invoice for $89.00', 'Your invoice for $89.00 is due.')) v (n, ch, s, b) on v.n = k.first_name;
-select is((select array_agg(recipient order by id) from scheduled_messages), array['f@example.test', 'f@example.test', '+1212555' || lpad(pg_temp.c('F')::text, 4, '0'), 'a@example.test'],
+select is((select array_agg(c.name || ':' || s.channel || ':' || s.recipient order by c.name, s.channel, s.body) from scheduled_messages s join clients c on c.id = s.client_id),
+  array['A:email:a@example.test', 'F:email:f@example.test', 'F:email:f@example.test', 'F:sms:+1212555' || lpad(pg_temp.c('F')::text, 4, '0')],
   'each keeps its contact''s address (the email, or the phone for a text), never one handed in');
 -- a member changes Fay's email and phone; Ana's stay
 update contacts set email = 'staff-own@example.test', phone = '+12125559999' where id = pg_temp.k('F');
 update scheduled_messages set send_at = now() - interval '1 minute';
 set local role service_role;
-select is((select array_agg(s.body order by s.id) from public.scheduled_messages_claim(10) s), array['Your file is with us.', 'Your invoice for $89.00 is due.'],
+select is((select array_agg(s.body order by s.body) from public.scheduled_messages_claim(10) s), array['Your file is with us.', 'Your invoice for $89.00 is due.'],
   'the drain takes words with no figure, and a figure going where it was scheduled');
 reset role;
-select is((select array_agg(c.name || ':' || s.channel || ':' || s.status || ':' || coalesce(s.error_code, '-') order by s.id) from scheduled_messages s join clients c on c.id = s.client_id),
-  array['F:email:failed:RECIPIENT_CHANGED', 'F:email:sending:-', 'F:sms:failed:RECIPIENT_CHANGED', 'A:email:sending:-'],
+select is((select array_agg(c.name || ':' || s.channel || ':' || s.status || ':' || coalesce(s.error_code, '-') order by c.name, s.channel, s.body) from scheduled_messages s join clients c on c.id = s.client_id),
+  array['A:email:sending:-', 'F:email:sending:-', 'F:email:failed:RECIPIENT_CHANGED', 'F:sms:failed:RECIPIENT_CHANGED'],
   'a figure that would go to the new email or the new phone is never sent: RECIPIENT_CHANGED');
 select is((select count(*)::int from scheduled_messages where error_code = 'RECIPIENT_CHANGED' and locked_until is null and attempts = 0), 2, '... nothing was tried for them');
 -- an address back as it was (a typo fixed and undone), in another case: it goes
