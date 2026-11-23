@@ -99,7 +99,7 @@ export default async function WritingPage({ params }: Props) {
   const planHref = `${writing}/plan`;
   const sectionHref = (id: number) => `${writing}/sections/${id}`;
   const grant = plainText(opportunity?.title ?? "") || "this grant";
-  const canStart = proposal === null && input !== null && app.stage === "strategy_approval";
+  const canStart = proposal === null && snapshot.input !== null && app.stage === "strategy_approval"; // Task 27: a live one's research waits in Phase 3
   const confirmed = proposal?.plan_confirmed_at ?? null;
 
   let who = "";

@@ -30,7 +30,8 @@ import { nextStep } from "@/lib/grants/guide/steps";
 import { getWriterPacket, quotedUnder } from "@/lib/grants/handoff/packet";
 import type { PacketBlock, WriterPacket } from "@/lib/grants/handoff/types";
 import { inputCurrent, type InputRow } from "@/lib/grants/writer/contract/currency";
-import { loadWriting } from "@/lib/grants/writer/data";
+import { loadWriterSnapshot, loadWriting } from "@/lib/grants/writer/data";
+import { writerGuide } from "@/lib/grants/writer/guide/steps";
 import { loadOpportunityHeader } from "@/lib/grants/writer/contract/extras";
 import { parseWriterInput, type WriterInputV1 } from "@/lib/grants/writer/contract/packet-v1";
 import { refsOf } from "@/lib/grants/writer/contract/refs";
@@ -509,6 +510,27 @@ it("refsOf covers every id the packet holds, and the take's SQL check finds ever
   expect(() => sql(`do $$ declare v_hint text; v_detail text; begin perform private.grant_writer_input_check(${id.app}, $in$${json}$in$::jsonb);
     exception when others then get stacked diagnostics v_hint = pg_exception_hint, v_detail = pg_exception_detail;
     raise exception 'refused: % % %', sqlstate, v_hint, v_detail; end $$`)).not.toThrow();
+});
+
+// Task 27 (found by the live journey): a live application has no stored research before Start writing (the take stores it then, Task 26c),
+// so the writing guide reads Phase 3's block for the research that waits: Start writing while nothing blocks it, Phase 3's words when it does
+it("the writing guide offers Start writing on a live application before its research is taken, and not while Phase 3 blocks it", async () => {
+  expect(sql1<{ n: number }>(`select count(*)::int as n from public.grant_writer_inputs where application_id = ${id.app}`).n).toBe(0);
+  const base = `/clients/${clientId}/grants/applications/${id.app}`;
+  const now = async () => {
+    const found = (await loadWriting(liveStaff.client as never, clientId, id.app!))!;
+    expect(found.input).toBeNull();
+    const { snapshot } = await loadWriterSnapshot(liveStaff.client as never, found, base, "UTC");
+    return writerGuide(snapshot).find((s) => s.state === "current");
+  };
+  expect(await now()).toMatchObject({ n: 12, action: { label: "Start writing", href: `${base}/writing#start` }, blockedBy: null });
+  briefSet("status = 'ready'");
+  try {
+    expect(await now()).toMatchObject({ n: 12, action: { label: "Open the application", href: base },
+      blockedBy: "Writing starts after the strategy brief is approved as Proceed." });
+  } finally {
+    restoreBrief();
+  }
 });
 
 it("public.grant_writer_input_current (the service role) equals inputCurrent (the member) on every state the brief names", async () => {

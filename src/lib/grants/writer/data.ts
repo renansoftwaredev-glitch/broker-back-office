@@ -4,6 +4,8 @@ import { dbFailure, type Supabase } from "@/lib/actions/common";
 import { one, row, rows } from "@/lib/data/load";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
+import { loadGuideSnapshot } from "@/lib/grants/data";
+import { packetBlock } from "@/lib/grants/guide/steps";
 import { sha256Hex } from "@/lib/grants/research/split";
 import { type PointsState, professionalPoints } from "./approve/points";
 import type { BasisKind, BudgetCategory, FundingSource } from "./budget/lines";
@@ -353,15 +355,30 @@ export type Release = NonNullable<Awaited<ReturnType<typeof loadRelease>>>;
 // rule now, the budget, the newest review round, the release and (fix wave round 1, I1) the compliance pass's reads (none before the writing
 // starts).
 type Writing = NonNullable<Awaited<ReturnType<typeof loadWriting>>>;
+
+// Task 27 (found by the live journey): a live application's research is taken at Start writing (Task 26c), so none is stored before it.
+// The research that waits is then Phase 3's, ready when Phase 3 blocks nothing (packetBlock over the guide's snapshot and
+// grant_packet_flags, as getWriterPacket reads them); Start writing's take asks again.
+async function phase3Ready(supabase: Supabase, app: { id: number; client_id: number }): Promise<boolean> {
+  const [snapshot, flags] = await Promise.all([
+    loadGuideSnapshot(supabase, app.client_id, app.id),
+    supabase.rpc("grant_packet_flags", { p_application_id: app.id })
+      .then((r) => row(r, "load the packet's flags") as { may_cover_services: boolean; disclosure_reviewed: boolean } | null),
+  ]);
+  return flags !== null && packetBlock({ ...snapshot, mayCoverServices: flags.may_cover_services, disclosureReviewed: flags.disclosure_reviewed }) === null;
+}
+
 export async function loadWriterSnapshot(supabase: Supabase, found: Writing, base: string, timeZone: string) {
   const { app, opportunity, proposal, input, sections, current } = found;
-  const [ai, budget, review, release, fresh, pass] = await Promise.all([
+  const waits = !proposal && !input && opportunity?.data_origin === "live" && app.stage === "strategy_approval";
+  const [ai, budget, review, release, fresh, pass, ready] = await Promise.all([
     input ? loadAiScope(supabase, app.id) : null,
     proposal ? loadBudget(supabase, app.workspace_id, proposal.id) : null,
     proposal ? loadReviewStatus(supabase, app.workspace_id, proposal.id) : null,
     proposal ? loadRelease(supabase, app.id, { ...proposal, workspace_id: app.workspace_id }, timeZone) : null,
     input ? inputCurrent(supabase, input) : false,
     proposal ? loadComplianceState(supabase, { ...proposal, workspace_id: app.workspace_id }, timeZone) : null,
+    waits ? phase3Ready(supabase, app) : false,
   ]);
   const inputId = proposal?.input_id ?? 0;
   const aiAllowed = ai?.scope === "full_drafting";
@@ -374,7 +391,7 @@ export async function loadWriterSnapshot(supabase: Supabase, found: Writing, bas
     stage: app.stage,
     outside: (app as Record<string, unknown>).prep_track === "outside", // Phase 5's column, read only when there (R-b)
     testData: [input?.data_origin, proposal?.data_origin, opportunity?.data_origin].some((o) => o !== undefined && o !== "live"),
-    input: input && { current: fresh },
+    input: input ? { current: fresh } : ready ? { current: true } : null,
     started: proposal !== null,
     scope: ai?.scope ?? "strategy_outline_review_only",
     planConfirmed: proposal?.plan_confirmed_at != null,
