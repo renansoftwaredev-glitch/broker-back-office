@@ -740,6 +740,8 @@ test("fix 2 (I1): a demo client's code is shown on the page, never emailed; a re
 
   // the service role cannot write demo_prospects: the superuser makes the client a demo for this test
   const demo = (superuserQuery(`insert into public.demo_prospects (agency_id, client_id, business_name, trade) select agency_id, id, 'Demo Bakery', 'other' from public.clients where id = ${clientId} returning id`) as { id: number }[])[0]!.id;
+  // C608: the typed demo path is our own agency's only; this file's agency is an outside one until asOwnAgency names it
+  const restore = asOwnAgency(fx.agencyId);
   try {
     const f = await file("Dot", false);
     const before = mail.sent.length;
@@ -755,6 +757,23 @@ test("fix 2 (I1): a demo client's code is shown on the page, never emailed; a re
     expect(passed.headers.get("location")).toBe(`/d/${f.token}?code=passed`);
     expect(await (await sign({ ...f, cookie: passed.headers.get("set-cookie")!.split(";")[0]! })).json()).toEqual({ done: "signed" });
     expect(words(await copyText(f.deal))).toMatch(/Identity check: a demo code shown on screen \(a demo client: no email goes out\), passed/);
+  } finally {
+    restore();
+    superuserQuery(`delete from public.demo_prospects where id = ${Number(demo)} returning id`);
+  }
+});
+
+// C608 (EN1006; security check F1): an outside agency's demo_prospects row (an owner could once save one on a client they marked internal)
+// never shows the code: no code in the answer, no demo cookie.
+test("C608: an outside agency's typed demo client is never shown its code", async () => {
+  const demo = (superuserQuery(`insert into public.demo_prospects (agency_id, client_id, business_name, trade) select agency_id, id, 'Demo Bakery', 'other' from public.clients where id = ${clientId} returning id`) as { id: number }[])[0]!.id;
+  try {
+    const f = await file("Dut", false);
+    const sent = await plainCode(f, { action: "send" });
+    expect(sent.headers.get("set-cookie")).toBeNull();
+    expect(sent.headers.get("location")).not.toBe(`/d/${f.token}?code=demo`);
+    superuserQuery(`update private.link_identities set code_sent_at = now() - interval '2 minutes' where link_hash = decode('${sha256(Buffer.from(f.token))}', 'hex') returning link_id`);
+    expect(await (await portalCode(form(`/d/${f.token}/code`, { action: "send" }), ctx(f.token))).json()).not.toHaveProperty("code");
   } finally {
     superuserQuery(`delete from public.demo_prospects where id = ${Number(demo)} returning id`);
   }
