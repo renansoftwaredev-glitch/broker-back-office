@@ -74,7 +74,8 @@ export function SigningLayer({ src, fields, filled }: { src: string | null; fiel
     let dirty = false;
     let leaving = false;
     const typed = () => (dirty = true);
-    const submitting = () => (leaving = true);
+    // after the form's own handlers (bubbling): a post the layer held back (things left, the Finish dialog) is not one that leaves
+    const submitting = (event: SubmitEvent) => (leaving = leaving || !event.defaultPrevented);
     const warn = (event: BeforeUnloadEvent) => {
       if (!dirty || leaving) return;
       event.preventDefault();
@@ -89,12 +90,12 @@ export function SigningLayer({ src, fields, filled }: { src: string | null; fiel
       f.querySelectorAll<HTMLButtonElement>('button[type="submit"]').forEach((b) => (b.disabled = false));
     };
     f.addEventListener("input", typed);
-    document.addEventListener("submit", submitting, true);
+    document.addEventListener("submit", submitting);
     window.addEventListener("beforeunload", warn);
     window.addEventListener("pageshow", back);
     return () => {
       f.removeEventListener("input", typed);
-      document.removeEventListener("submit", submitting, true);
+      document.removeEventListener("submit", submitting);
       window.removeEventListener("beforeunload", warn);
       window.removeEventListener("pageshow", back);
     };
@@ -121,6 +122,7 @@ export function SigningLayer({ src, fields, filled }: { src: string | null; fiel
       }
       setLines(finishLines(layerFields, now, { date: today() }));
       dialog.current?.showModal();
+      dialog.current?.querySelector<HTMLButtonElement>("[data-confirm]")?.focus(); // Sign now; Go back and Esc close it
     };
     f.addEventListener("submit", onSubmit);
     return () => f.removeEventListener("submit", onSubmit);
@@ -186,7 +188,7 @@ export function SigningLayer({ src, fields, filled }: { src: string | null; fiel
           <h2 id="layer-pages" className="text-sm font-medium">
             Your fields on the pages
           </h2>
-          <p className="meta">Press a highlighted box to fill it in, or to sign there.</p>
+          <p className="meta">Press Sign here on each signature box to place your signature there. The boxes to fill in take you to them below.</p>
           <PdfPages
             src={src}
             overlay={(page) => (
@@ -205,11 +207,25 @@ export function SigningLayer({ src, fields, filled }: { src: string | null; fiel
                     const pressed = PRESSED_KINDS.includes(f.kind);
                     const done = pressed && placed.has(f.id);
                     const value = state?.values[f.id];
-                    const words = pressed
-                      ? done ? `${fieldName(f)}: signed. Press to take your signature out.` : `Sign here: ${fieldName(f)}`
-                      : FILLED_KINDS.includes(f.kind) ? `${fieldName(f)}: ${value === true ? "ticked" : typeof value === "string" && value.trim() ? value : "fill it in"}`
-                      : `${fieldName(f)}: filled in when you sign`;
-                    if (!pressed && !FILLED_KINDS.includes(f.kind)) {
+                    const words = done ? `${fieldName(f)}: signed. Press to take your signature out.` : `Sign here: ${fieldName(f)}`;
+                    // an entry the signer types or ticks is a control in the form below (its label, the keyboard's and a screen reader's
+                    // way); its box here only takes a pointer there
+                    if (FILLED_KINDS.includes(f.kind)) {
+                      return (
+                        <div
+                          key={f.id}
+                          aria-hidden="true"
+                          onClick={() => go({ key: `field-${f.id}`, words: "", field: f.id })}
+                          className="absolute flex cursor-pointer items-end overflow-hidden border-2 border-primary bg-primary/10 text-[10px] leading-tight text-black hover:bg-primary/20"
+                          style={place(f)}
+                        >
+                          <span className="truncate bg-primary px-1 text-primary-foreground">
+                            {value === true ? "Ticked" : typeof value === "string" && value.trim() ? value : f.label?.trim() || "Fill in"}
+                          </span>
+                        </div>
+                      );
+                    }
+                    if (!pressed) {
                       return (
                         <div key={f.id} aria-hidden="true" className="absolute flex items-end overflow-hidden border border-dashed border-primary bg-primary/5 px-0.5 text-[10px] leading-tight text-black" style={place(f)}>
                           <span className="truncate">{f.kind === "name" ? (state?.name ?? "") : f.kind === "date_signed" ? today() : ""}</span>
@@ -222,8 +238,8 @@ export function SigningLayer({ src, fields, filled }: { src: string | null; fiel
                         id={`layer-${f.id}`}
                         type="button"
                         aria-label={words}
-                        aria-pressed={pressed ? done : undefined}
-                        onClick={() => (pressed ? press(f) : go({ key: `field-${f.id}`, words: "", field: f.id }))}
+                        aria-pressed={done}
+                        onClick={() => press(f)}
                         className={`absolute flex items-center justify-center overflow-hidden border-2 text-left text-[10px] leading-tight text-black focus-visible:outline-3 focus-visible:outline-offset-2 ${
                           done ? "border-green-700 bg-green-50" : "border-primary bg-primary/10 hover:bg-primary/20"
                         }`}
@@ -236,7 +252,7 @@ export function SigningLayer({ src, fields, filled }: { src: string | null; fiel
                           <span className="truncate font-serif text-xs italic">{shown(f)}</span>
                         ) : (
                           <span aria-hidden="true" className="truncate bg-primary px-1 text-primary-foreground">
-                            {pressed ? "Sign here" : typeof value === "string" && value.trim() ? value : (f.label?.trim() || "Fill in")}
+                            Sign here
                           </span>
                         )}
                       </button>
@@ -247,12 +263,12 @@ export function SigningLayer({ src, fields, filled }: { src: string | null; fiel
           />
         </section>
       )}
-      <dialog ref={dialog} aria-labelledby="layer-finish" className="m-auto w-[min(36rem,calc(100vw-2rem))] rounded-lg border bg-card p-0 text-card-foreground backdrop:bg-black/50">
+      <dialog ref={dialog} aria-labelledby="layer-finish" aria-describedby="layer-finish-list" className="m-auto w-[min(36rem,calc(100vw-2rem))] rounded-lg border bg-card p-0 text-card-foreground backdrop:bg-black/50">
         <div className="flex flex-col gap-4 p-4">
           <h2 id="layer-finish" className="section-title">
             Check before you sign
           </h2>
-          <ul className="flex list-disc flex-col gap-1 pl-5 text-sm [overflow-wrap:anywhere]">
+          <ul id="layer-finish-list" className="flex list-disc flex-col gap-1 pl-5 text-sm [overflow-wrap:anywhere]">
             {lines.map((line) => (
               <li key={line}>{line}</li>
             ))}
@@ -261,6 +277,7 @@ export function SigningLayer({ src, fields, filled }: { src: string | null; fiel
           <div className="flex flex-wrap gap-3">
             <button
               type="button"
+              data-confirm
               className={buttonVariants({ size: "lg" }) + " min-h-11 px-5 text-base"}
               onClick={() => {
                 confirmed.current = true;
