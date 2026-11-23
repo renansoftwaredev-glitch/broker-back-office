@@ -166,7 +166,7 @@ One packet, sent when the build is done.
 **Held: nothing.** Ruling 3D-2 built Tasks 49 and 50 (watched pages and the watch job). It rests on your words of 2026-11-20 as the parent session relayed them: "approve tasks 49 and 50". No paid run was part of that yes. [Ledger, 3D-2, Gate 3D steps]
 
 **Deferred:**
-- **Funder-level profiles (ruling P3-12 as named in the Task 54 brief).** A grant's profile carries the funder's mission and priorities as the funding notice or the funder's own page states them. A separate profile for each funder is deferred. The ledger's own P3-12 entry is the plan-review ruling, so check the number before you cite it.
+- **Funder-level profiles (ruling P3-12, Phase 1-2 ledger line 601).** A grant's profile carries the funder's mission and priorities as the funding notice or the funder's own page states them. A separate profile for each funder is deferred to a later phase.
 - **Instruction names in the packet (T51-c).** See section 7.
 - **Minor findings parked for the final review.** Deleting a `grant_settings` or `grant_program_details` row stales nothing. A citation quote saved earlier is not re-checked when its licence later ends. `page_status_words` is not cleared on approval. `grant_watched_page_set` leaves `next_check_at` alone when the interval changes. Calling `getSection` from plain JavaScript without `applicationId` fails with a database error, and it still fails closed. [Ledger, Minor (deferred) lines]
 
