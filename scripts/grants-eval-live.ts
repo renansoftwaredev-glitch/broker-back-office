@@ -11,6 +11,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { z } from "zod";
+import { scriptRun } from "@/lib/ai/run";
 import { AI_MODELS, GRANT_RESEARCH_MAX_TOKENS, GRANT_RESEARCH_TIMEOUT_MS, runAiStructured } from "@/lib/ai/step";
 import { briefAnswerSchema, extractAnswerSchema, inferAnswerSchema, supportAnswerSchema } from "@/lib/grants/research/claims";
 import { checkCall, codeClaims } from "@/lib/grants/research/brief";
@@ -37,7 +38,8 @@ const SCHEMAS: Record<CallKind, z.ZodType<unknown>> = {
 };
 /** The real request: runAiStructured on the step's model, which reads ANTHROPIC_API_KEY from the environment. */
 const liveRequest: LiveRequest = async ({ kind, system, input, effort }) =>
-  runAiStructured({ kind, system, input, schema: SCHEMAS[kind], effort, timeoutMs: GRANT_RESEARCH_TIMEOUT_MS[kind] });
+  // the eval sets' fixtures, no client: scriptRun (no ledger row) and no funding strip
+  runAiStructured({ kind, system, input, schema: SCHEMAS[kind], effort, timeoutMs: GRANT_RESEARCH_TIMEOUT_MS[kind], funding: false, run: scriptRun() });
 
 /** Writes a new file, creating its folders, and refuses when the file exists (flag "wx"), so a recorded fixture is never overwritten. */
 export function writeNew(path: string, text: string): void {

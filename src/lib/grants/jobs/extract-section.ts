@@ -16,6 +16,7 @@ import "server-only";
 // The job's client_id is the account that pays. Logs hold codes and ids only.
 import type { z } from "zod";
 import { neverOpened } from "@/lib/ai/statement";
+import { aiRun } from "@/lib/ai/run";
 import { AI_MODELS, AiError, type AiUsage, GRANT_RESEARCH_MAX_TOKENS, GRANT_RESEARCH_TIMEOUT_MS, runAiStructured } from "@/lib/ai/step";
 import { isVendor, testBase } from "@/lib/connectors/test-override";
 import type { Json } from "@/lib/database.types";
@@ -484,7 +485,7 @@ export const extractSection: GrantJobHandler = async (job, { admin, deadline }) 
     }
     if (Date.now() + timeoutMs > deadline + CALL_ROOM_MS) throw new JobError("no_time", true);
     try {
-      const answered = await runAiStructured({ kind, system, input, schema, effort, timeoutMs });
+      const answered = await runAiStructured({ kind, system, input, schema, effort, timeoutMs, funding: false, run: aiRun(db, "grant_research") });
       const usage: AiUsage = { model: answered.model, tokens: answered.tokens, costMicrocents: answered.costMicrocents };
       await spend(usage);
       return { output: answered.output, usage };

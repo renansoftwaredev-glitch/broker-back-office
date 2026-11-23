@@ -16,6 +16,7 @@ import "server-only";
 // grant_extraction_status (migration grants_ai_runs) sets each end and tells the people. Logs and codes carry no document text.
 import { aiCostMicrocents } from "@/lib/ai/prices";
 import { neverOpened } from "@/lib/ai/statement";
+import { aiRun } from "@/lib/ai/run";
 import { AI_MODELS, AiError, type AiUsage, GRANT_FACTS_MAX_TOKENS, runAiStructured } from "@/lib/ai/step";
 import type { Json } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -134,7 +135,8 @@ export function extractDocumentWith(deps: { scan?: typeof scanFile } = {}): Gran
 
       let answered;
       try {
-        answered = await runAiStructured({ kind: "grant_facts", system: FACTS_SYSTEM, input, schema: factsAnswerSchema, effort: "high", timeoutMs: EXTRACT_TIMEOUT_MS });
+        // a customer's own document: a funding client's input, so what EN970 never sends is taken out first (funding)
+        answered = await runAiStructured({ kind: "grant_facts", system: FACTS_SYSTEM, input, schema: factsAnswerSchema, effort: "high", timeoutMs: EXTRACT_TIMEOUT_MS, funding: true, run: aiRun(db, "grant_documents") });
       } catch (caught) {
         if (!(caught instanceof AiError)) throw caught;
         // T7-j: a call with no answer (a timeout, a dropped connection) is billed but reports no usage, so it counts its most, as the

@@ -18,6 +18,7 @@ import "server-only";
 // call), inputs_changed (before call 0), save_refused, and job_failed (a refusal or a bad answer, which is never called again without a
 // person, or a last try). A call with no answer is billed at its most and retried at most twice (T7-j). Logs hold codes and ids only.
 import { neverOpened } from "@/lib/ai/statement";
+import { aiRun } from "@/lib/ai/run";
 import { AI_MODELS, AiError, type AiUsage, GRANT_RESEARCH_MAX_TOKENS, GRANT_RESEARCH_TIMEOUT_MS, runAiStructured } from "@/lib/ai/step";
 import type { Json } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -141,7 +142,8 @@ export const buildBrief: GrantJobHandler = async (job, { admin, deadline }) => {
       if (Date.now() + timeoutMs > deadline + CALL_ROOM_MS) throw new JobError("no_time", true);
       let answered: { output: BriefAnswer; usage: AiUsage };
       try {
-        const a = await runAiStructured({ kind: "grant_brief", system: BRIEF.SYSTEM, input, schema: briefAnswerSchema, effort: BRIEF.EFFORT, timeoutMs });
+        // the customer's facts are a funding client's input, so what EN970 never sends is taken out first (funding)
+        const a = await runAiStructured({ kind: "grant_brief", system: BRIEF.SYSTEM, input, schema: briefAnswerSchema, effort: BRIEF.EFFORT, timeoutMs, funding: true, run: aiRun(db, "grant_brief") });
         answered = { output: a.output, usage: { model: a.model, tokens: a.tokens, costMicrocents: a.costMicrocents } };
       } catch (caught) {
         if (!(caught instanceof AiError)) throw caught;

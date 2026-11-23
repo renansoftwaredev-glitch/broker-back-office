@@ -91,7 +91,7 @@ export const syncGrantsGov: GrantJobHandler = async (job, { admin, deadline }) =
   // detail fetches on the last page (a record upserted just after `since` by a slower clock), bounded by DETAIL_FETCHES_PER_RUN
   const since = typeof job.payload.since === "string" && !Number.isNaN(Date.parse(job.payload.since)) ? job.payload.since : new Date().toISOString();
 
-  const backend = grantsGovBackend(process.env, { closeDefault: await sourceCloseDefault(admin, "grants_gov") });
+  const backend = grantsGovBackend(undefined, { closeDefault: await sourceCloseDefault(admin, "grants_gov") });
   let result: Awaited<ReturnType<typeof backend.search>>;
   try {
     result = await backend.search(page, deadline);

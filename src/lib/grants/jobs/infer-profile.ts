@@ -28,6 +28,7 @@ import "server-only";
 //    billed at its most and retried at most twice (T7-j).
 // Logs hold codes and ids only.
 import { neverOpened } from "@/lib/ai/statement";
+import { aiRun } from "@/lib/ai/run";
 import { AI_MODELS, AiError, type AiUsage, GRANT_RESEARCH_MAX_TOKENS, GRANT_RESEARCH_TIMEOUT_MS, runAiStructured } from "@/lib/ai/step";
 import type { Json } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -410,7 +411,7 @@ export const inferProfile: GrantJobHandler = async (job, { admin, deadline }) =>
       } else {
         if (Date.now() + timeoutMs > deadline + CALL_ROOM_MS) throw new JobError("no_time", true);
         try {
-          const answered = await runAiStructured({ kind: "grant_infer", system, input, schema: inferAnswerSchema, effort: INFER.EFFORT, timeoutMs });
+          const answered = await runAiStructured({ kind: "grant_infer", system, input, schema: inferAnswerSchema, effort: INFER.EFFORT, timeoutMs, funding: false, run: aiRun(db, "grant_research") });
           const usage: AiUsage = { model: answered.model, tokens: answered.tokens, costMicrocents: answered.costMicrocents };
           await spend(usage);
           const output = answered.output;

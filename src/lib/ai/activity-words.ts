@@ -18,6 +18,10 @@ export const AI_DOORS = {
   fact_check: "Prospecting fact check",
   reply_labels: "Prospecting reply sorting",
   site_facts: "Demo website reading",
+  // the grant desk's model calls (grants Task 7, Phase 3 Tasks 23, 24 and 29), one door each, under the Grants job
+  grant_documents: "Grant document reading",
+  grant_research: "Grant funder research",
+  grant_brief: "Grant strategy briefs",
 } as const;
 export type AiDoor = keyof typeof AI_DOORS;
 
@@ -35,6 +39,7 @@ export const AI_JOBS = {
   audit: { name: "Business audit", sentence: "Asks the industry's questions the way a customer would, to see whether an audited business is named.", shown: "audits" },
   outreach: { name: "Outreach checks", sentence: "Writes prospecting emails, checks each one against its facts, and sorts the replies.", shown: "prospecting" },
   demo_line: { name: "Demo line", sentence: "Answers a prospect's typed demo and reads their website for the setup form.", shown: "demo" },
+  grants: { name: "Grants", sentence: "Reads a customer's grant documents and funders' official documents, and drafts strategy briefs for staff to check.", shown: "funding" },
 } as const satisfies Record<string, { name: string; sentence: string; shown: "every" | "funding" | "audits" | "prospecting" | "demo" }>;
 export type AiJob = keyof typeof AI_JOBS;
 
@@ -54,6 +59,9 @@ export const AI_DOOR_JOBS: Record<AiDoor, AiJob> = {
   fact_check: "outreach",
   reply_labels: "outreach",
   site_facts: "demo_line",
+  grant_documents: "grants",
+  grant_research: "grants",
+  grant_brief: "grants",
 };
 
 /** A job off is its own code (ai_run_begin's AI002 as the door's AiError, aiBlocked's early answer), so the words can name the job. */

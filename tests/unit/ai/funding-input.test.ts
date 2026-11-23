@@ -246,7 +246,8 @@ describe("runAiStructured and streamReceptionist for a funding client", () => {
 });
 
 // review I3: the only files that reach the model directly, and every call of the three doors names funding. A literal `false` is allowed only
-// where the client can never be on funding, each with its reason.
+// where the client can never be on funding, or (the grant desk's funder research) where the input holds no client's or customer's data, each
+// with its reason.
 const sources = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? sources(`${dir}/${e.name}`) : /\.tsx?$/.test(e.name) ? [`${dir}/${e.name}`] : []));
 const SRC = sources("src").map((file) => ({ file: file.replaceAll("\\", "/"), text: readFileSync(file, "utf8") }));
@@ -264,6 +265,10 @@ const FUNDING_FALSE: Record<string, string> = {
   "src/lib/demo/prefill.ts": "a demo prospect's own website pages, before any client record exists",
   // fix round 2 (m5): receptionistSystem takes the flag too; a typed demo is never a funding client's (aiBlocked refuses status-only lines first)
   "src/lib/demo/context.ts": "a typed demo's system prompt: a demo prospect's line, never a funding client's",
+  // the merge with the grant desk (Phase 3): a funder's research is read word for word, so its quotes match the official page; a customer's
+  // own documents and the strategy brief (its customer facts) pass funding: true
+  "src/lib/grants/jobs/extract-section.ts": "a section of a funder's official public document (grant research), never a client's or a customer's data",
+  "src/lib/grants/jobs/infer-profile.ts": "a funder's profile from its research statements only (public official documents), never a client's or a customer's data",
 };
 // fix round 2 (m7): the one file that may name Anthropic's API host (who takes the client factory: CLIENTS, below)
 const API_HOST_NAMED = { "src/lib/connectors/test-override.ts": "the real origin an override is checked against, never fetched" };
@@ -613,7 +618,7 @@ describe("the doors to the model", { timeout: 30_000 }, () => {
     expect([...SRC, ...SCRIPTS].filter((s) => loads(s).some((l) => l.from === BRAND)).map((s) => s.file).sort()).toEqual([RUN, STEP]);
     expect(text(STEP)).toMatch(/export type AiRun = \{ readonly \[AI_RUN\]: true; readonly begin: \(model: string\) => /);
     for (const check of [brandTaken, scriptRunInSrc, runCasts, beginMembers]) expect([...SRC, ...SCRIPTS].flatMap(check), check.name).toEqual([]);
-    expect(SCRIPTS.filter((s) => /\bscriptRun\(\)/.test(s.text)).map((s) => s.file).sort()).toEqual(["scripts/demo-receptionist-eval.ts", "scripts/eval-outreach-check.ts", "scripts/statement-eval.ts"]);
+    expect(SCRIPTS.filter((s) => /\bscriptRun\(\)/.test(s.text)).map((s) => s.file).sort()).toEqual(["scripts/demo-receptionist-eval.ts", "scripts/eval-outreach-check.ts", "scripts/grants-eval-live.ts", "scripts/statement-eval.ts"]);
   });
   it("every call of runAiStep names the client's time zone, and the audit's answers take the run last", () => {
     expect(SRC.flatMap((s) => callsOf(s.text, "runAiStep").filter((args) => !/\btimeZone\s*[:,}]/.test(args)).map(() => s.file))).toEqual([]);

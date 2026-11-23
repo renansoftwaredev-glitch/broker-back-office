@@ -540,13 +540,13 @@ describe("runAiStructured", () => {
   it("grant_facts (grants Task 7) runs on claude-opus-5-5 at high effort with the fallback, room for a long answer and the caller's time limit", async () => {
     expect(AI_MODELS.grant_facts).toBe("claude-opus-5-5");
     const { client, create } = fake({ text: JSON.stringify(valid) });
-    await runAiStructured({ kind: "grant_facts", system: "Read it.", input: "<document>x</document>", schema, effort: "high", timeoutMs: 240_000, client });
+    await runAiStructured({ run: TEST_RUN, funding: true, kind: "grant_facts", system: "Read it.", input: "<document>x</document>", schema, effort: "high", timeoutMs: 240_000, client });
     expect(sentTo(create)).toMatchObject({ model: "claude-opus-5-5", max_tokens: 20_000, fallbacks: "default", betas: ["server-side-fallback-2026-07-01"], stream: false });
     expect((sentTo(create).output_config as { effort: string }).effort).toBe("high");
     expect((create.mock.calls[0] as unknown[])[1]).toEqual({ timeout: 240_000, maxRetries: 0 });
     // every other kind keeps low effort
     const other = fake({ text: JSON.stringify(valid) });
-    await runAiStructured({ kind: "outreach_draft", system: "s", input: "{}", schema, client: other.client });
+    await runAiStructured({ run: TEST_RUN, funding: false, kind: "outreach_draft", system: "s", input: "{}", schema, client: other.client });
     expect((sentTo(other.create).output_config as { effort: string }).effort).toBe("low");
   });
 
@@ -570,7 +570,7 @@ describe("Phase 3 grant research kinds", () => {
   });
   it("max tokens reach the model call", async () => {
     const { client, create } = fake({ text: "{}" });
-    await runAiStructured({ kind: "grant_support", system: "s", input: "{}", schema: z.object({}), client });
+    await runAiStructured({ run: TEST_RUN, funding: false, kind: "grant_support", system: "s", input: "{}", schema: z.object({}), client });
     expect((create.mock.calls[0]![0] as unknown as { max_tokens: number }).max_tokens).toBe(GRANT_RESEARCH_MAX_TOKENS.grant_support);
   });
 });
