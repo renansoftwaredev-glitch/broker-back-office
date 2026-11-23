@@ -1,5 +1,5 @@
 // Phase 3 Task 34 (spec §6.4, §10.2, §10.3): which claims of a brief are kept, and the recommendation cap. Each claim is held to its label
-// by the rules private.grant_claim_valid and grant_brief_save apply (20261115002900, 20261115002910), so a claim that would refuse the whole
+// by the rules private.grant_claim_valid and grant_brief_save apply (20261124000119, 20261124000120), so a claim that would refuse the whole
 // save is dropped here instead (task-34-carries.md note 1). A claim that fails is dropped and counted by its reason. It is never relabelled
 // or changed: the kept claims are the objects given. It reads the model's claims only: code's own claims go straight to the save (ruling
 // T34-a), and sit in ctx.earlier for the model's to build on. Pure.

@@ -84,7 +84,7 @@ grant execute on all functions in schema pg_temp to authenticated, service_role;
 
 -- ---------------------------------------------------------------- the sources, as seeded
 
--- Phase 3 Task 3 (20261115000300_grants_sources.sql) seeds seven more beside the three
+-- Phase 3 Task 3 (20261124000029_grants_sources.sql) seeds seven more beside the three
 select is((select array_agg(key order by key) from grant_sources),
   array['ca_grants_portal', 'fac', 'grants_gov', 'licensed_database', 'nih_reporter', 'nsf_awards', 'official_documents', 'sam_listings', 'staff', 'usaspending'],
   'three sources are seeded, and Phase 3''s seven');

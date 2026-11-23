@@ -13,7 +13,7 @@ do $$ begin
   delete from public.agencies;
 end $$;
 
--- Phase 3 Task 42d fix round 1 (task-42d-review.md I-3, M-1, M-2, M-4; 20261115004240_grants_gate_fix_seven.sql):
+-- Phase 3 Task 42d fix round 1 (task-42d-review.md I-3, M-1, M-2, M-4; 20261124000141_grants_gate_fix_seven.sql):
 --  * M-1: a newer confirmed value of a fact a code or model claim cites, arriving while the brief is built, never refuses the save: the brief
 --    is saved and marked stale; a person's claim on an older value is still refused at once;
 --  * I-3: a save made stale in the same call sends each person one notice, the same story (built, already out of date, build it again), and

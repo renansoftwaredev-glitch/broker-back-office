@@ -13,7 +13,7 @@ do $$ begin
   delete from public.agencies;
 end $$;
 
--- Phase 3 Task 42b (gate-3c-review.md I-1; 20261115004210_grants_gate_fix_two.sql): a brief claim's needs takes 'agency', the agency's own work,
+-- Phase 3 Task 42b (gate-3c-review.md I-1; 20261124000136_grants_gate_fix_two.sql): a brief claim's needs takes 'agency', the agency's own work,
 -- and only code's missing-evidence claim may be one. grant_brief_save writes each claim's needs as given into this table, so the check holds
 -- for the save too. Fixtures (superuser; rolled back): agency A, its funding client FA with one workspace, one live grant, an application at
 -- strategy_in_progress and its ready brief.

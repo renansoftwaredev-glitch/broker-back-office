@@ -113,7 +113,7 @@ describe("autoLicence", () => {
 
   test("the migration's federal list is FEDERAL_DOMAINS", () => {
     // Task 43a fix round 1 (M-1): the list's newest SQL body
-    const sql = readFileSync("supabase/migrations/20261115004310_grants_programs_fix.sql", "utf8");
+    const sql = readFileSync("supabase/migrations/20261124000143_grants_programs_fix.sql", "utf8");
     const list = sql.match(/-- FEDERAL_DOMAINS\r?\n\s*array\[([^\]]+)\]/)?.[1];
     expect(list?.split(",").map((d) => d.trim().replace(/^'|'$/g, ""))).toEqual([...FEDERAL_DOMAINS]);
   });

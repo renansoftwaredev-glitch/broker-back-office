@@ -65,7 +65,7 @@ export type BriefSectionKey = (typeof BRIEF_SECTIONS)[number];
 export const REF_KINDS = ["fact", "finding", "requirement", "profile_item", "award", "section", "claim"] as const;
 export type RefKind = (typeof REF_KINDS)[number];
 /** Task 43a (ruling G3C-c): what code's own claims may cite besides: a program's details (grant_program_details, by its grant's id), never a
- *  model's or a person's claim. grant_brief_claim_refs.kind holds this list since 20261115004300 (brief-sql-lists.test.ts). */
+ *  model's or a person's claim. grant_brief_claim_refs.kind holds this list since 20261124000142 (brief-sql-lists.test.ts). */
 export const CODE_REF_KINDS = [...REF_KINDS, "program"] as const;
 export type CodeRefKind = (typeof CODE_REF_KINDS)[number];
 
@@ -147,7 +147,7 @@ export const briefAnswerSchema = z.strictObject({
 // No promise, no odds, no "winner" language for an award record (global constraints; GR044). Task 34 fix rounds 1 and 2 (rulings T34-a M-3,
 // T34-b): nor a funding rate ("success rate", "funding rate", "award rate", "20% of proposals", "20 percent of the applicants"); a cost share
 // ("Applicants must provide a 20% match") stays. Final review M-2: award wording is the word "winning", "winner" or "winners", and "successful
-// proposal(s)" or "successful application(s)". private.grant_banned_words (20261115005200) is the SQL twin.
+// proposal(s)" or "successful application(s)". private.grant_banned_words (20261124000205) is the SQL twin.
 const PROMISE = /guarantee|will win|likely to win|\bchances?\b|\bodds\b|probability|success rate|funding rate|award rate|%.{0,40}(?:success|approval)|(?:success|approval).{0,40}%|(?:%|percent).{0,12}\bof (?:the )?(?:proposals|applications|applicants|submissions)/i;
 const AWARD_WORDING = /\bwinn(?:ing|ers?)\b|successful (?:proposal|application)s?/i;
 export function bannedWords(text: string): "promise" | "award_wording" | null {

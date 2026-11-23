@@ -5,7 +5,7 @@ import { describe, expect, test } from "vitest";
 import { FEDERAL_DOMAINS, freshnessDays } from "@/lib/grants/knowledge/licence";
 import { KNOWLEDGE_SEED, type SeedItem } from "@/lib/grants/knowledge/seed";
 
-const MIGRATION = readFileSync("supabase/migrations/20261115000900_grants_knowledge_seed.sql", "utf8");
+const MIGRATION = readFileSync("supabase/migrations/20261124000039_grants_knowledge_seed.sql", "utf8");
 const host = (u: string) => new URL(u).hostname;
 const cited = (citation: string): SeedItem => {
   const found = KNOWLEDGE_SEED.filter((s) => s.citation === citation);

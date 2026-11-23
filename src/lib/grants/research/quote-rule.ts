@@ -1,5 +1,5 @@
 // Phase 3 Task 28b (rulings T19-c, T22 M-3; spec §6.2): the one quote rule. verifyQuotes (research items), checkQuotes (Phase 1 facts) and
-// quoteSection (a quote a person pastes) all match with it, and private.grant_quote_at (20261115002830_grants_quote_rule.sql) is its SQL
+// quoteSection (a quote a person pastes) all match with it, and private.grant_quote_at (20261124000113_grants_quote_rule.sql) is its SQL
 // twin. tests/fixtures/grants/quote-cases.json holds the cases both must answer alike, offset included. Pure.
 import { fold, straighten } from "./split";
 

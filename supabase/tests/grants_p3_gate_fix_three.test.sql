@@ -13,12 +13,12 @@ do $$ begin
   delete from public.agencies;
 end $$;
 
--- Phase 3 Task 42c (gate-3c-review.md M-1, M-2; eval gaps 1 and 4; ruling G3C-d; 20261115004220_grants_gate_fix_three.sql): a code pattern
+-- Phase 3 Task 42c (gate-3c-review.md M-1, M-2; eval gaps 1 and 4; ruling G3C-d; 20261124000137_grants_gate_fix_three.sql): a code pattern
 -- cites exactly the award records linked to the grant (never a selection, as grant_profile_save holds the research's patterns), and its
 -- computed value is the one private.grant_pattern_value gives over grant_award_pattern_numbers for its kind and filters, or
 -- private.grant_claim_valid refuses it (pattern_sources). checkBrief holds the same rule (tests/unit/grants/check-brief.test.ts), and the two
 -- value functions answer one shared case table (grants_p3_twin_cases.test.sql).
--- Part 4 (20261115004225_grants_gate_fix_three_b.sql): the consent check fits Task 51's invoker packet without telling a caller about a
+-- Part 4 (20261124000138_grants_gate_fix_three_b.sql): the consent check fits Task 51's invoker packet without telling a caller about a
 -- workspace they do not reach (M-6); a rule a brief cites, rejected or decided again, makes the brief stale (M-7); and the daily run tells
 -- owners and admins once when a rule that opens drafting has a source whose licence term ended by date (carry T32).
 -- Fixtures (superuser; rolled back): agency A (AA admin, AS staff on the workspace, AU staff assigned to the client but not the workspace)

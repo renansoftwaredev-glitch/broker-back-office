@@ -13,7 +13,7 @@ do $$ begin
   delete from public.agencies;
 end $$;
 
--- Phase 3 Task 42d, part 5 (task-42d-brief.md items 1 to 4, 8 and 9; 20261115004230_grants_gate_fix_five.sql):
+-- Phase 3 Task 42d, part 5 (task-42d-brief.md items 1 to 4, 8 and 9; 20261124000139_grants_gate_fix_five.sql):
 --  * item 1: grant_check_save stores each finding's cause (the engine's NvReason), checked against the known values and only on an unknown one;
 --  * item 3: code stores the need a rule or statement creates where its kind says it, and grant_claim_valid refuses a missing-evidence claim
 --    naming another (cause_need_differs); an untyped cause and a need in words stand;

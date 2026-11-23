@@ -1,5 +1,5 @@
 // Phase 3 Task 44 (spec §4.6, §12.4): the words for a program's lead, its details and its page's flags, one list each, read by the queue, the
-// verification screen, its action and the Review page. Each list's keys are the database's own values (20261115004300_grants_programs.sql);
+// verification screen, its action and the Review page. Each list's keys are the database's own values (20261124000142_grants_programs.sql);
 // the first key of a list with "not_stated" is what a blank field means. Browser-safe; no imports.
 
 export const LEAD_SOURCE_WORDS = {

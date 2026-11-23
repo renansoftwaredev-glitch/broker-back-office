@@ -1,5 +1,5 @@
 // Phase 3 Task 9 (spec §5.8, §5.9; rulings P3-12, P3-13, T9-a to T9-d): the first knowledge items, as research left them. The migration
-// 20261115000900_grants_knowledge_seed.sql writes the same rows (tests/unit/grants/knowledge-seed.test.ts compares them row for row), shared,
+// 20261124000039_grants_knowledge_seed.sql writes the same rows (tests/unit/grants/knowledge-seed.test.ts compares them row for row), shared,
 // live and unreviewed. Every item waits for its licence check as link only (spec §5.8: the third-party, logo and contractor check comes
 // before public_domain_us_gov is recorded), so nothing is fetched or searched until a person records it. What was read, where and when:
 // docs/grants/knowledge-seed.md.

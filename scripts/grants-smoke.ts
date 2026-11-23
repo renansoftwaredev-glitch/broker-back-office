@@ -57,7 +57,7 @@ const AWARD_QUERY = { listing: "47.084", nih: "R41AI188982", nsf: "2550729" } as
 const EMPTY_CLOSE = { id: "103313", number: "NOAA-OAR-CPO-2012-2003041" };
 const FIVE_MINUTES = 5 * 60_000;
 const TIMEOUT_MS = 60_000;
-const MIGRATION = "supabase/migrations/20261114001300_grants_opportunities.sql";
+const MIGRATION = "supabase/migrations/20261124000011_grants_opportunities.sql";
 const ALLOWED: readonly (readonly [string, RegExp])[] = [
   [LEGACY, /^\/v1\/api\/(search2|fetchOpportunity)$/],
   ["https://apply07.grants.gov", /^\/grantsws\/rest\/opportunity\/details$/],

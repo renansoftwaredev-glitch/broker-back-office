@@ -6,7 +6,7 @@ create trigger live_session after insert on auth.users for each row execute func
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
 select plan(21);
 
--- Phase 3 Task 9 (spec §5.8, §7.2; rulings P3-12, P3-13, T9-a, T9-c): the knowledge seed list that 20261115000900 writes. Its rows are the
+-- Phase 3 Task 9 (spec §5.8, §7.2; rulings P3-12, P3-13, T9-a, T9-c): the knowledge seed list that 20261124000039 writes. Its rows are the
 -- shared items with no writer and no grant (grant_knowledge_item_add records its writer, grant_knowledge_item_auto its grant), 41 of them, as
 -- KNOWLEDGE_SEED in src/lib/grants/knowledge/seed.ts (tests/unit/grants/knowledge-seed.test.ts compares the two). Fixtures (superuser; rolled
 -- back): agency P is the platform's own (PO its owner), agency A has AS (staff). official_documents is approved, so the service role saves a
