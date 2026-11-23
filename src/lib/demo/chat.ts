@@ -10,6 +10,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { dbFailure, fail } from "@/lib/actions/common";
 import { jobOffCode, jobOffWords } from "@/lib/ai/activity-words";
 import { aiRun } from "@/lib/ai/run";
+import { loadRules } from "@/lib/ai/rules";
 import { AiError, type AiFacts, type AiUsage, aiBlocked, aiConfigured, type ReceptionistEvent, streamReceptionist } from "@/lib/ai/step";
 import { isStatusOnly } from "@/lib/automation/content";
 import { summarizeCall } from "@/lib/calls/transcripts";
@@ -173,7 +174,7 @@ export async function sayLine(db: ScopedDb, line: DemoLine, input: { session: st
       refused = blockedWords(blocked);
       throw new AiError("AI_NOT_CONFIGURED");
     }
-    system ??= demoSystem(line.prospect, ai!.never, await loadKnowledge(db, { business, timeZone: line.zone, funding: line.packKey === "funding" }));
+    system ??= demoSystem(line.prospect, ai!.never, await loadKnowledge(db, { business, timeZone: line.zone, funding: line.packKey === "funding" }), await loadRules(db, business));
     try {
       yield* streamReceptionist({ system, facts: { ...(ctx.hours ? { "business.hours": ctx.hours } : {}), ...callFacts }, tools, turns, funding: line.packKey === "funding", run: aiRun(db, "demo_chat"), client: opts.client });
     } catch (error) {
@@ -286,7 +287,7 @@ async function afterChat(db: ScopedDb, line: DemoLine, session: string): Promise
   const row = await sessionRow(db, session);
   if (!row) throw fail(DEMO_WORDS.unavailable);
   const [transcript, visit, task] = await Promise.all([
-    db.select("call_transcripts", "status, body, summary, summary_skip, failure, created_at, updated_at").eq("call_id", row.call_id).maybeSingle(),
+    db.select("call_transcripts", "status, body, summary, summary_skip, failure, created_at, updated_at, intent, urgency, follow_up").eq("call_id", row.call_id).maybeSingle(),
     row.appointment_id === null ? Promise.resolve({ data: null, error: null }) : db.select("appointments", "starts_at").eq("id", row.appointment_id).maybeSingle(),
     db.select("tasks", "title").eq("engine_key", `receptionist_message:${row.id}`).maybeSingle(),
   ]);

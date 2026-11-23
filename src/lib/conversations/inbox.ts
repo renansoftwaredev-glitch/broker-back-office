@@ -104,7 +104,7 @@ export async function readThread(supabase: Supabase, clientId: number, conversat
     supabase
       .from("calls")
       // Task R4b-3: its transcript and summary, read as the call is (members of the client)
-      .select("id, direction, provider, answered, duration_seconds, voicemail_seconds, voicemail_ref, recording_seconds, recording_ref, created_at, placed_by, status, outcome, outcome_at, call_transcripts(origin, status, body, summary, summary_skip, failure, created_at, updated_at)")
+      .select("id, direction, provider, answered, duration_seconds, voicemail_seconds, voicemail_ref, recording_seconds, recording_ref, created_at, placed_by, status, outcome, outcome_at, call_transcripts(origin, status, body, summary, summary_skip, failure, created_at, updated_at, intent, urgency, follow_up)")
       .match(mine)
       .order("created_at", { ascending: false })
       .limit(THREAD_LIMIT),
@@ -115,7 +115,7 @@ export async function readThread(supabase: Supabase, clientId: number, conversat
     // shows as its message, and one a person cancelled is gone
     supabase
       .from("scheduled_messages")
-      .select("id, channel, subject, body, cc, bcc, send_at, status, error_code, created_by, from_number")
+      .select("id, channel, cc, bcc, send_at, status, error_code, created_by, from_number") // AIO-1 C610: the words through scheduled_message_texts
       .eq("client_id", clientId)
       .eq("conversation_id", conversationId)
       .is("sent_message_id", null)
@@ -133,7 +133,7 @@ export async function readThread(supabase: Supabase, clientId: number, conversat
       .order("id", { ascending: false })
       .limit(THREAD_LIMIT),
     // Task R4c-2: the waiting auto-suggestion, if any
-    supabase.from("conversation_suggestions").select("body, nonce, created_at").eq("client_id", clientId).eq("conversation_id", conversationId).maybeSingle(),
+    supabase.from("conversation_suggestions").select("body, nonce, created_at, held_reason").eq("client_id", clientId).eq("conversation_id", conversationId).maybeSingle(),
   ]);
   if (contact.error) throw new Error(`could not load the contact (${contact.error.code})`);
   if (!contact.data) return null; // deleted meanwhile (C163): not found, like a missing conversation
@@ -150,7 +150,8 @@ export async function readThread(supabase: Supabase, clientId: number, conversat
     starred: rows(star, "load the star").length > 0,
     deals: rows(deals, "load the deals"),
     tasks: rows(tasks, "load the tasks"),
-    scheduled: rows(scheduled, "load the scheduled messages"),
+    // AIO-1 C610: masked like a sent message for a member without the money grant on our own funding client
+    scheduled: (await withTexts(supabase, clientId, rows(scheduled, "load the scheduled messages"), "scheduled_message_texts")).map((s) => ({ ...s, subject: s.subject ?? "", body: s.body ?? "" })),
     notes: noteRows,
     suggestion: row(suggestion, "load the suggestion"),
   };

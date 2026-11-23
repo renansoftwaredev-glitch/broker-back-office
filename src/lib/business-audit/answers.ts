@@ -17,6 +17,7 @@ import { AI_MODELS, AiError, type AiRun } from "@/lib/ai/step";
 import { aiCostMicrocents, WEB_SEARCH_MICROCENTS } from "@/lib/ai/prices";
 import { testBase } from "@/lib/connectors/test-override";
 import { ANSWER_EXCERPT_MAX, type AnswerFacts, type AnswerItem, CITED_MAX } from "./answer-rules";
+import { quoteFound } from "@/lib/ai/quotes";
 import { namedIn } from "./match";
 
 export const ANSWER_MODEL = AI_MODELS.reply; // Claude Haiku 5.5
@@ -52,6 +53,14 @@ const count = (n: unknown) => (typeof n === "number" && Number.isFinite(n) && n 
 
 // AIO-1 (B3, B4): each question asks the run first (AI or its job off: nothing is asked) and gets its own ledger row, with what it cost.
 // Fix round 1 (security M2): the run is asked here, beside the call (the one function that calls the model)
+/** AIO-1 B16: the evidence table's quote of an answer: its first words up to ANSWER_EXCERPT_MAX, cut at a word, kept only when the answer
+ *  holds it word for word (quoteFound), else none. */
+export function answerExcerpt(text: string): string {
+  const cut = text.length <= ANSWER_EXCERPT_MAX ? text : text.slice(0, ANSWER_EXCERPT_MAX).replace(/\s+\S*$/, "");
+  const excerpt = cut.trim();
+  return excerpt && quoteFound(excerpt, text) ? excerpt : "";
+}
+
 async function ask(client: Anthropic, model: string, question: string, where: AnswerInput, timeout: number, run: AiRun): Promise<Message> {
   const finish = await run.begin(model);
   const none = { input: 0, output: 0 };
@@ -149,7 +158,7 @@ export async function runAnswerCheck(input: AnswerInput, client: Anthropic, notA
   if (read.some((r) => !r?.finished)) throw new AnswerError("AI_NO_ANSWER", cost, served);
   const items: AnswerItem[] = input.questions.map((question, i) => {
     const r = read[i]!;
-    return { question, named: namedIn(r.text, r.cited, { name: input.name, domain: input.domain, city: input.city }), cited: r.cited, excerpt: r.text.slice(0, ANSWER_EXCERPT_MAX) };
+    return { question, named: namedIn(r.text, r.cited, { name: input.name, domain: input.domain, city: input.city }), cited: r.cited, excerpt: answerExcerpt(r.text) };
   });
   return { run_at: runAt, model: served, items, searches: read.reduce((sum, r) => sum + (r?.searches ?? 0), 0), cost_microcents: cost };
 }

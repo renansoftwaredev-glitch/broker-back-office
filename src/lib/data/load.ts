@@ -273,11 +273,12 @@ export async function withTexts<T extends { id: number }>(
   supabase: Awaited<ReturnType<typeof createServerSupabase>>,
   clientId: number,
   found: T[],
+  reader: "message_texts" | "scheduled_message_texts" = "message_texts", // AIO-1 C610: a Send later message's words, masked the same way
 ): Promise<(T & MessageWords)[]> {
   const words = new Map<number, MessageWords>();
   for (let from = 0; from < found.length; from += PAGE) {
     const ids = found.slice(from, from + PAGE).map((m) => m.id);
-    for (const t of rows(await supabase.rpc("message_texts", { p_client_id: clientId, p_ids: ids }), "load the messages' words"))
+    for (const t of rows(await supabase.rpc(reader, { p_client_id: clientId, p_ids: ids }), "load the messages' words"))
       words.set(t.id, { subject: t.subject ?? null, body: t.body ?? null });
   }
   return found.map((m) => ({ ...m, ...(words.get(m.id) ?? { subject: null, body: null }) }));
@@ -446,7 +447,7 @@ export async function timelineCalls(
   const found = rows(
     await supabase
       .from("calls")
-      .select("id, direction, provider, status, answered, duration_seconds, voicemail_seconds, voicemail_ref, recording_seconds, recording_ref, call_transcripts(origin, status, body, summary, summary_skip, failure, created_at, updated_at)")
+      .select("id, direction, provider, status, answered, duration_seconds, voicemail_seconds, voicemail_ref, recording_seconds, recording_ref, call_transcripts(origin, status, body, summary, summary_skip, failure, created_at, updated_at, intent, urgency, follow_up)")
       .eq("client_id", clientId)
       .in("id", ids),
     "load the timeline's calls",

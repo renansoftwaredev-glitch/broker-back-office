@@ -26,6 +26,7 @@ import { type TwilioAuth, twilioCall, twilioCredentials } from "@/lib/connectors
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
 import { withoutFee } from "@/lib/receptionist/lines";
+import type { CallFields } from "./after-call";
 import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 import { SUMMARY_SWEEP_MINUTES, TRANSCRIPT_SWEEP_HOURS } from "./words";
 import { type Sentence, transcriptText } from "./transcript-text";
@@ -199,17 +200,19 @@ export async function summarizeCall(db: ScopedDb, callId: number, opts: { status
       if (added.error) throw new DbError("count the AI use", added.error.code);
     };
     let summary: string;
+    let fields: CallFields = { intent: null, urgency: null, follow_up: null };
     try {
       const out = await runAiStep({ kind: "call", input: { "call.transcript": body }, guardrails: ai!.never, facts: ai!.jobs, funding: opts.funding, timeZone: ai!.timezone ?? "UTC", run: aiRun(db, "call_summary"), client: opts.ai });
       await spent(out);
       summary = out.output;
+      if (out.call) fields = out.call; // AIO-1 B11: each checked against its list (callFields)
     } catch (failure) {
       if (!(failure instanceof AiError)) throw failure;
       if (failure.usage) await spent(failure.usage);
       console.error("call summary: not written", { code: failure.code, callId });
       return void (await skip(failure.code));
     }
-    const saved = await db.update("call_transcripts", { summary }).eq("call_id", callId).eq("status", "done").is("summary", null).is("summary_skip", null);
+    const saved = await db.update("call_transcripts", { summary, ...fields }).eq("call_id", callId).eq("status", "done").is("summary", null).is("summary_skip", null);
     if (saved.error) throw new DbError("store the summary", saved.error.code);
   } catch (failure) {
     console.error("call summary: failed", { code: code(failure), callId });

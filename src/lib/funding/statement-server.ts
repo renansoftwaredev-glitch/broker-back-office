@@ -26,7 +26,7 @@ import { fromBase64, unseal, VaultCryptoError } from "@/lib/vault/crypto";
 import { documentContext, type VaultClass } from "@/lib/vault/files";
 import { checkPath, openDataKey } from "@/lib/vault/server";
 import { checkPdf, type PdfCheck, SCAN_DEADLINE_MS } from "./statement-scan";
-import { FLAG_WORDS, type Flag, readFailureWords, type SavedPeriod, type StatementPeriod, summarizeRead } from "./statements";
+import { FLAG_WORDS, type Flag, readFailureWords, type SavedPeriod, type StatementPeriod, summarizeRead, verifyPayees } from "./statements";
 
 type Admin = SupabaseClient<Database>;
 type Claimed = Database["public"]["Functions"]["statement_read_claim"]["Returns"][number];
@@ -149,7 +149,9 @@ async function readOne(admin: Admin, read: Claimed, deadline: number, client?: A
   }
   await spend(result.usage); // C404: the cost first, before the summary or the save
 
-  const summary = summarizeRead(result.answer, check);
+  // AIO-1 B16: a payee its page does not hold word for word is dropped, never shown (one flag names the pages)
+  const verified = verifyPayees(result.answer, check.texts);
+  const summary = summarizeRead(verified.answer, check);
   const { data: elsewhere, error: shaError } = await db
     .select("statement_reads", "id")
     .eq("file_sha256", `\\x${check.sha256}`)
@@ -159,6 +161,7 @@ async function readOne(admin: Admin, read: Claimed, deadline: number, client?: A
   if (shaError) throw dbError("look for the same file", shaError);
   const flags: Flag[] = [
     ...summary.flags,
+    ...(verified.flag ? [verified.flag] : []),
     ...((elsewhere ?? []).length ? [{ kind: "same_file" as const, page: null, detail: `${FLAG_WORDS.same_file}: this file was also read on another deal of this client.` }] : []),
   ];
   const { data: saved, error: saveError } = await admin.rpc("statement_read_save", {

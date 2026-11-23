@@ -44,9 +44,9 @@ export function demoScript(p: Pick<Prospect, "business_name" | "trade" | "area">
  *  may come from the prospect's own website, so each goes only into the prompt's facts block (receptionistSystem's input tags, "<"
  *  escaped): code's script, the business name and the approved knowledge are data there, never instructions. The pack's never lines are
  *  rules. */
-export const demoSystem = (p: Pick<Prospect, "business_name" | "trade" | "area">, never: readonly string[], knowledge: string) =>
+export const demoSystem = (p: Pick<Prospect, "business_name" | "trade" | "area">, never: readonly string[], knowledge: string, rules: readonly string[]) =>
   // funding: false: a typed demo is a demo prospect's line, never a funding client's (aiBlocked refuses a status-only line first)
-  receptionistSystem({ business: p.business_name, never, script: demoScript(p), knowledge, funding: false });
+  receptionistSystem({ business: p.business_name, never, rules, script: demoScript(p), knowledge, funding: false }); // AIO-1 B2: the client's standing rules
 
 /** §4.6: the tools a typed demo shows the model: transfer on, no texts, the two name fields, no workflows (fixed order: the cached prefix). */
 export const demoTools = () => toolDefs({ transfer: true, texts: false, fields: DEMO_FIELDS, workflows: [] });

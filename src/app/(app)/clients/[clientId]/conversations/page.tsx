@@ -236,7 +236,7 @@ function composerProps(
     // Task R4c-2: the waiting auto-suggestion while it is newer than the newest message, with this member's proof (its own nonce)
     waiting:
       suggestion && (!messages[0] || Date.parse(suggestion.created_at) > Date.parse(messages[0].created_at))
-        ? { text: suggestion.body, proof: suggestionProof({ userId, contactId: contact.id, channel: "sms", text: suggestion.body, nonce: suggestion.nonce }) }
+        ? { text: suggestion.body, proof: suggestionProof({ userId, contactId: contact.id, channel: "sms", text: suggestion.body, nonce: suggestion.nonce }), held: suggestion.held_reason }
         : null,
   };
 }

@@ -121,6 +121,11 @@ export const CODE_MESSAGES: Record<string, string> = {
   AP002: "Only the person this step names can decide it.",
   AP003: "Only the drafts this step reviews can be edited.",
   AP004: "Each message needs some words, at most 1,600 characters, with no special characters.",
+  // AIO-1 Part B (B1): Needs changes and Escalate (enrollment_send_back, enrollment_escalate), and a draft that is missing (enrollment_approve)
+  AP005: "Write a note of at most 500 characters, with no special characters.",
+  AP006: "This step has no draft to write again. Approve or reject it.",
+  AP007: "This message is already with an owner.",
+  AP008: "A draft this step reviews is missing or blank, so it cannot be approved. Choose Needs changes for a new draft, or reject it.",
   // connecting an outside account for a client of the demo agency (engine Task 20, oauth_state_create)
   EN004: "A demo client never connects to an outside account.",
   // a member recording email marketing consent after the contact unsubscribed by link (Task 21, carry 4)
@@ -186,6 +191,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   CV007: "Notes can be changed for 15 minutes after they are written. This one can no longer change.",
   CV008: "Choose 100 conversations or fewer at a time.",
   CV009: "This note is too long once private numbers are hidden. Shorten it.", // fix round 1, M-2: masking lengthens the stored words
+  // AIO-1 C610: a Send later message whose words hold an amount the member cannot see (scheduled_message_edit)
+  CV010: "This message holds an amount you cannot see, so only its time can change here. Someone with the money permission can change its words.",
   // Task R4b-1: calls out (call_start: a contact the member does not reach reads as not found) and their outcomes (call_outcome_set)
   CL001: "This contact was not found. Open the contact again.",
   CL002: "To call, add your cell in Settings, My calls.",
@@ -407,6 +414,10 @@ export const CODE_MESSAGES: Record<string, string> = {
   // AIO-1 fix round 1, item 12: one AI job off (ai_run_begin, message_begin, ai_suggestion_store, receptionist_live); a door's own refusal
   // names its job (JOB_OFF_WORDS)
   AI002: "An AI job this needs is off for this client. An owner or admin can turn it back on in Settings, AI.",
+  // AIO-1 Part B (B2): the standing rules (ai_rule_add, ai_rule_change)
+  AI003: "A client keeps at most 30 rules, and 30 waiting to be confirmed. Delete one first.",
+  AI004: "This rule was not found. It may have been deleted.",
+  AI005: "A rule is one line of 1 to 200 characters.",
   ...JOB_OFF_WORDS,
 };
 

@@ -140,3 +140,30 @@ test("no member reads a subject, a body or a preview from the tables; the rest o
   expect(ok(await staff.client.from("messages").select("id, status").eq("client_id", funding.clientId), "read the rows")).toHaveLength(2);
   expect(ok(await staff.client.from("conversations").select("id, unread").eq("client_id", funding.clientId), "read the conversation")).toHaveLength(1);
 });
+
+// AIO-1 C610: a Send later message not yet sent is masked like a sent one, in the thread; editing it keeps the figure unless the words change
+test("Send later: staff without the money grant read a scheduled message masked; its time can change, its hidden figure cannot", async () => {
+  const send = new Date(Date.now() + 2 * 86_400_000).toISOString();
+  const add = async (s: Seeded) =>
+    ok(
+      await admin
+        .from("scheduled_messages")
+        .insert({ client_id: s.clientId, conversation_id: s.conversationId, contact_id: s.contactId, channel: "email", subject: SUBJECT, body: BODY, send_at: send, created_by: staff.id })
+        .select("id")
+        .single(),
+      "schedule the invoice email",
+    ).id;
+  const [ours, plain] = [await add(funding), await add(hvac)];
+  const scheduled = async (m: Member, s: Seeded) => (await readThread(as(m), s.clientId, s.conversationId))!.scheduled.map((x) => [x.subject, x.body]);
+  expect(await scheduled(staff, funding)).toEqual([[MASKED.subject, MASKED.body]]);
+  expect(await scheduled(money, funding)).toEqual([[SUBJECT, BODY]]);
+  expect(await scheduled(owner, funding)).toEqual([[SUBJECT, BODY]]);
+  expect(await scheduled(staff, hvac)).toEqual([[SUBJECT, BODY]]);
+  expect((await staff.client.from("scheduled_messages").select("body").eq("id", ours)).error?.code).toBe("42501");
+  // the words as shown and a new time: the stored figure stays; changed words over it are refused
+  const later = new Date(Date.now() + 3 * 86_400_000).toISOString();
+  expect((await staff.client.rpc("scheduled_message_edit", { p_id: ours, p_subject: MASKED.subject, p_body: MASKED.body, p_cc: [], p_bcc: [], p_send_at: later })).error).toBeNull();
+  expect(ok(await admin.from("scheduled_messages").select("subject, body, send_at").eq("id", ours).single(), "read it")).toEqual({ subject: SUBJECT, body: BODY, send_at: expect.any(String) });
+  expect((await staff.client.rpc("scheduled_message_edit", { p_id: ours, p_subject: MASKED.subject, p_body: `${MASKED.body} Thanks!`, p_cc: [], p_bcc: [], p_send_at: later })).error?.code).toBe("CV010");
+  expect((await staff.client.rpc("scheduled_message_edit", { p_id: plain, p_subject: SUBJECT, p_body: `${BODY} Thanks!`, p_cc: [], p_bcc: [], p_send_at: later })).error).toBeNull();
+});

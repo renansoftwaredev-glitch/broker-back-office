@@ -16,6 +16,7 @@ vi.mock("@/lib/ai/step", async (importOriginal) => {
 });
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
+import { addAiRule } from "@/lib/actions/ai-rules";
 import { suggestReply } from "@/lib/actions/conversations";
 import { attachTwilioNumbers, connectTwilio } from "@/lib/actions/connections";
 import { editScheduledMessage, scheduleMessage, sendContactMessage } from "@/lib/actions/messages";
@@ -352,4 +353,26 @@ test("with AI turned off Suggest reply calls nothing and says AI is off; back on
   expect((await owner.client.rpc("ai_switch_set", { p_client_id: t.clientId, p_on: true })).error).toBeNull();
   expect(await suggestReply({ conversationId: t.conversationId, channel: "sms" })).toMatchObject({ ok: true });
   expect(ok(await admin.from("ai_runs").select("door, status").eq("client_id", t.clientId), "read the AI runs")).toEqual([{ door: "suggest", status: "ok" }]);
+});
+
+// AIO-1 Part B (B2): a rule saved from an edit (the composer's "Save this as a rule?"): a staff member's waits, an owner's is used; one that
+// names a tool is refused; Suggest reply then reads the confirmed one first
+test("a rule saved from an edit: staff propose, an admin's is used at once and Suggest reply reads it first; a tool word is refused", async () => {
+  const t = await thread("Rules");
+  const staff = await fx.member("staff", [t.clientId]);
+  const admin_ = await fx.member("admin"); // a member of its own: Suggest reply allows 10 a minute per member
+  session.client = staff.client;
+  expect(await addAiRule({ clientId: t.clientId, body: "Offer a morning visit first.", fromEdit: true })).toEqual({ ok: true, data: { status: "proposed" } });
+  session.client = admin_.client;
+  expect(await addAiRule({ clientId: t.clientId, body: "Say the AI can help.", fromEdit: true })).toEqual({ ok: false, error: expect.any(String), fieldErrors: { body: "A rule cannot name AI or a tool, or promise a result. Reword it." } });
+  expect(await addAiRule({ clientId: t.clientId, body: "Call it a visit, never an appointment.", fromEdit: true })).toEqual({ ok: true, data: { status: "confirmed" } });
+  expect(ok(await admin.from("ai_rules").select("body, status, from_edit, proposed_by").eq("client_id", t.clientId).order("id"), "read the rules")).toEqual([
+    { body: "Offer a morning visit first.", status: "proposed", from_edit: true, proposed_by: staff.id },
+    { body: "Call it a visit, never an appointment.", status: "confirmed", from_edit: true, proposed_by: admin_.id },
+  ]);
+  expect(await suggestReply({ conversationId: t.conversationId, channel: "sms" })).toMatchObject({ ok: true });
+  const system = (JSON.parse(claude.bodies.at(-1)!) as { system: string }).system;
+  expect(system).toContain("- Call it a visit, never an appointment.");
+  expect(system).not.toContain("Offer a morning visit first.");
+  expect(system.indexOf("Call it a visit")).toBeLessThan(system.indexOf("The input holds"));
 });

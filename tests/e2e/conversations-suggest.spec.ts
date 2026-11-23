@@ -5,12 +5,14 @@ import { type AnthropicMock, startAnthropicMock } from "../integration/mocks/ant
 import { startTwilioMock, type TwilioMock } from "../integration/mocks/twilio";
 import { ANTHROPIC_MOCK_PORT, TWILIO_MOCK_PORT } from "./app-url";
 import { type Credentials, hydrated, loginWithMfa } from "./helpers";
-import { aiAssists, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedCallingClient, seedReplyThread } from "./users";
+import { aiAssists, aiRules, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedCallingClient, seedReplyThread } from "./users";
 
 // Task R4c-1: "Suggest reply" in the composer, written by the Claude stand-in (never Anthropic). A refused answer says so in plain words and
 // keeps the box as it was; a suggestion fills the box with "Suggested by AI" beside Message, which any edit clears; a second press on the
 // person's own words asks first; a sent suggestion goes through Send like any text and the thread marks it for staff. A funding client has
 // no button. axe at each state, and nothing scrolls sideways at 390 px.
+// AIO-1 Part B (B2): the edited suggestion, once sent, offers "Save this as a rule?" with one line drafted from the edit, which the owner
+// changes and saves; it is in use at once and listed on Settings, AI, where it is turned off and deleted.
 const ownerEmail = "e2e-suggest-reply-owner@example.com";
 const CLIENT = "E2E Suggest Reply";
 const FUNDING = "E2E Suggest Reply Funding";
@@ -119,6 +121,35 @@ test.describe.serial("suggest reply", () => {
     expect(texts).toHaveLength(1);
     await axe(page);
     await noSidewaysScroll(page, "the thread with the sent suggestion");
+
+    // AIO-1 B2: "Save this as a rule?", drafted from the edit; the owner rewords it and saves it, in use at once
+    const offer = page.getByRole("form", { name: "Save this as a rule?" });
+    const rule = offer.getByRole("textbox", { name: "Rule" });
+    await expect(rule).toHaveValue('Also say "Thanks, Ann!"');
+    await axe(page);
+    await noSidewaysScroll(page, "the rule offer");
+    await rule.fill("Say ChatGPT wrote it.");
+    await offer.getByRole("button", { name: "Save rule" }).click();
+    await expect(rule).toHaveAccessibleDescription(/A rule cannot name AI or a tool, or promise a result\. Reword it\./);
+    await rule.fill("Thank the customer by first name at the end.");
+    await offer.getByRole("button", { name: "Save rule" }).click();
+    await expect(page.getByText("Rule saved. Suggested replies, Auto-pilot and the receptionist follow it from now on.")).toBeVisible();
+    expect(await aiRules(clientId)).toEqual([{ body: "Thank the customer by first name at the end.", status: "confirmed", active: true, from_edit: true }]);
+
+    // Settings, AI lists it; the owner turns it off, then deletes it (a second press)
+    await page.goto(`/clients/${clientId}/settings/ai`);
+    await hydrated(page);
+    const rules = page.getByRole("region", { name: "Standing rules" });
+    await expect(rules.getByRole("list", { name: "Rules" }).getByRole("listitem")).toHaveText([/Thank the customer by first name at the end\.\s*In use\./]);
+    await axe(page);
+    await noSidewaysScroll(page, "Settings, AI's rules");
+    await rules.getByRole("button", { name: "Turn off the rule: Thank the customer by first name at the end." }).click();
+    await expect(rules.getByRole("status")).toHaveText("Rule turned off.");
+    await expect(rules.getByText("Off. The AI does not read it.")).toBeVisible();
+    await rules.getByRole("button", { name: "Delete the rule: Thank the customer by first name at the end." }).click();
+    await rules.getByRole("button", { name: "Delete the rule for good: Thank the customer by first name at the end." }).click();
+    await expect(rules.getByRole("status")).toHaveText("Rule deleted.");
+    expect(await aiRules(clientId)).toEqual([]);
   });
 
   test("a funding client's composer has no Suggest reply", async ({ page }) => {

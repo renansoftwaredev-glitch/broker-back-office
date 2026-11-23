@@ -338,6 +338,11 @@ export const REASON_TEXT: Record<string, string> = {
   NO_REVIEW: "there is no review to reply to: the run did not start from one, or it is no longer kept",
   // the approval step (Task 32)
   APPROVAL_WAIT: "waiting for an approval",
+  // AIO-1 Part B (B1): Needs changes and Escalate
+  APPROVAL_SENT_BACK: "a person sent the draft back for changes",
+  APPROVAL_REDRAFTED: "the draft was written again with the note, and waits for an approval",
+  APPROVAL_ESCALATED: "the approval was escalated to an owner",
+  NO_DRAFT_STEP: "no draft step in this workflow writes this draft",
   REJECTED: "the message was rejected, so nothing was sent",
   APPROVAL_TIMEOUT: "nobody approved the message in time, so nothing was sent",
   DRAFT_NOT_APPROVED: "the draft was not approved, so it was not sent",
@@ -346,6 +351,10 @@ export const REASON_TEXT: Record<string, string> = {
   AP002: "only the person the step names can decide it",
   AP003: "only the drafts the step reviews can be edited",
   AP004: "an edit must be 1 to 1,600 characters",
+  AP005: "a note must be 1 to 500 characters",
+  AP006: "the step reviews no draft to write again",
+  AP007: "the message is already with an owner",
+  AP008: "a draft the step reviews is missing or blank",
   REVIEW_GONE: "the review is no longer kept (reviews are kept 30 days), so nothing was posted", // Task 31b: a run for a purged review
   ALREADY_REPLIED: "the review already has a reply",
   REPLY_INVALID: "the reply is empty or longer than Google takes",
@@ -410,6 +419,11 @@ export const REASON_TEXT: Record<string, string> = {
   ...Object.fromEntries((Object.keys(AI_JOBS) as AiJob[]).map((job) => [jobOffCode(job), `the AI job "${AI_JOBS[job].name}" is off for this client (an owner or admin can turn it back on in Settings, AI)`])),
   AI001: "the assistant is switched off for this client (an owner or admin turned it off in Settings)", // AIO-1 B3: ai_run_begin's code (a run keeps AI_OFF)
   AI002: "the assistant's job this step needs is switched off for this client (an owner or admin can turn it back on in Settings)", // item 12: a run keeps its job's own code
+  // AIO-1 Part B (B2, C610): the standing rules' and Send later's refusals (a person's, never a run's)
+  AI003: "the client keeps at most 30 standing rules",
+  AI004: "the standing rule was not found",
+  AI005: "a standing rule must be one line of 1 to 200 characters",
+  CV010: "the message holds an amount the person cannot see",
   AI_ADDON_NEEDED: "this client has no AI on its plan and no AI add-on",
   AI_HEALTHCARE_EXCLUDED: "AI steps are off for healthcare clients",
   AI_CAP_REACHED: "this month's AI spending cap is reached (Sending rules)",
@@ -862,6 +876,10 @@ export function describeEvent(e: LogEvent, ctx: LogContext): string {
       // a condition wait's line keeps the time it gives up
       if (e.reason_code === "CONDITION_WAIT") return when ? `Waiting until its conditions are met, at most until ${when}` : "Waiting until its conditions are met";
       if (e.reason_code === "APPROVAL_WAIT") return when ? `Waiting for an approval, at most until ${when}` : "Waiting for an approval";
+      // AIO-1 Part B (B1)
+      if (e.reason_code === "APPROVAL_SENT_BACK") return "Sent back for changes";
+      if (e.reason_code === "APPROVAL_REDRAFTED") return when ? `Wrote the draft again with the note; waiting for an approval, at most until ${when}` : "Wrote the draft again with the note";
+      if (e.reason_code === "APPROVAL_ESCALATED") return "Escalated to an owner";
       return when ? `Waiting until ${when}` : "Waiting";
     }
     case "resumed":

@@ -112,6 +112,22 @@ const withModel = () => {
 };
 
 describe("the typed demo chat", () => {
+  // AIO-1 Part B (B2): the receptionist reads the client's confirmed standing rules that are on first, in its system prompt's rules
+  test("the receptionist reads the client's confirmed rules first; a proposed or off one never", async () => {
+    withModel();
+    const demo = await demoProspect("Ruled Comfort");
+    superuserExec(`insert into public.ai_rules (client_id, body, status, active, confirmed_at) values
+      (${demo.clientId}, 'Always ask for the best callback number.', 'confirmed', true, now()),
+      (${demo.clientId}, 'Turned off rule.', 'confirmed', false, now()),
+      (${demo.clientId}, 'Proposed rule.', 'proposed', true, null)`);
+    const chat = await start(demo);
+    expect(data(await say(demo, chat, "Which brands do you recommend?")).said).toEqual(["Sure, I can help with that."]);
+    const asked = JSON.parse(claude.bodies.find((raw) => (JSON.parse(raw) as { stream?: boolean }).stream === true)!) as { system: { text: string }[] };
+    const system = asked.system[0]!.text;
+    expect(system).toContain("- Always ask for the best callback number.");
+    expect(system).not.toMatch(/Turned off rule|Proposed rule/);
+    expect(system.indexOf("Always ask for the best callback number.")).toBeLessThan(system.indexOf("The business, its script and its facts"));
+  });
   // Task AIO-1 Part A (B3, B4): one press turns the client's AI off; each model call has its ledger row
   test("with AI turned off a line that needs the model is refused in plain words and calls nothing; back on, the call has its ledger row", async () => {
     withModel();

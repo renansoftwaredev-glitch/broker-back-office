@@ -3,6 +3,7 @@
 // sum (definitions beside results_month in 20261015125258_monthly_results.sql), except the time given back, an [A] estimate (minutes.ts).
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { CALL_INTENTS, type CallIntent } from "@/lib/calls/after-call";
 import { formatCount, formatMoney } from "@/lib/format";
 import { localDate, wallClockToIso } from "@/lib/time";
 import { timeGivenBack, timeWords } from "./minutes";
@@ -86,6 +87,8 @@ const schema = z.object({
     appointments: count,
   }),
   funding: z.object({ applications: count, funded: count, fees_cents: cents.nullable() }).nullable(),
+  // AIO-1 B11: the month's calls by the reason their summary gave, and the urgent ones
+  calls: z.object({ intents: z.record(z.string(), count), urgent: count }).default({ intents: {}, urgent: 0 }),
 });
 export type MonthResults = z.infer<typeof schema>;
 
@@ -165,6 +168,11 @@ export function resultsEmail({
   }
   if (moneyLines && r.recovered && p.recovered) lines.push(`Money recovered after a reminder: ${money(r.recovered.cents, p.recovered.cents)}`);
   if (moneyLines && r.installments && p.installments) lines.push(`Deposits and installments collected: ${money(r.installments.cents, p.installments.cents)}`);
+  // AIO-1 B11: calls by why they called (the reasons the month or the one before has, in the list's order), and the urgent ones
+  const reasons = (Object.keys(CALL_INTENTS) as CallIntent[]).filter((k) => (r.calls.intents[k] ?? 0) + (p.calls.intents[k] ?? 0) > 0);
+  if (reasons.length > 0 || r.calls.urgent + p.calls.urgent > 0) {
+    lines.push("", "Calls by reason:", ...reasons.map((k) => `- ${CALL_INTENTS[k]}: ${n(r.calls.intents[k] ?? 0, p.calls.intents[k] ?? 0)}`), `Urgent calls: ${n(r.calls.urgent, p.calls.urgent)}`);
+  }
   lines.push("", "Done for you:", ...DONE_LINES.map((d) => `- ${d.label}: ${n(r.done[d.key], p.done[d.key])}`));
   const now = timeGivenBack(r.done).minutes;
   const was = timeGivenBack(p.done).minutes;

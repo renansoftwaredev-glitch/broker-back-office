@@ -90,7 +90,7 @@ const sentences = (): MockSentence[] => [
   { sentence_index: 1, media_channel: 2, transcript: "We can come Thursday morning." },
   { sentence_index: 2, media_channel: 1, transcript: `Great. My card is ${CARD}.` },
 ];
-function fakeAi(answer: Record<string, string> = SUMMARY) {
+function fakeAi(answer: Record<string, unknown> = SUMMARY) {
   const create = vi.fn(async (params: { model: string }) => ({ model: params.model, stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(answer) }], usage: { input_tokens: 900, output_tokens: 60, iterations: null } }));
   return { client: { beta: { messages: { create } } } as unknown as Anthropic, create };
 }
@@ -440,4 +440,33 @@ test("R-3: two sweeps at once on a lost summary make one AI call; a summary row 
   );
   await sweepTranscripts({ admin, ai, deadline: Date.now() + 50_000 });
   expect(create).toHaveBeenCalledTimes(1);
+});
+
+// AIO-1 Part B: B11 each summary also gives why they called, how urgent and whether to get back to them, each checked against its list (a
+// value off its list is kept as none, the summary still written); B16 a quote the transcript does not hold word for word is dropped
+test("the after-call fields are stored beside the summary, checked against their lists; a quote the transcript lacks is dropped", async () => {
+  const c = await recordingClient("Transcripts fields");
+  await withAddon(c.clientId);
+  const write = async (answer: Record<string, unknown>) => {
+    const call = await recorded(c, "RecordVerb", "30");
+    const t = c.account.transcripts.find((x) => x.source_sid === call.recording)!;
+    t.status = "completed";
+    t.sentences = [{ sentence_index: 0, media_channel: 1, transcript: "Hi, my heater stopped and the house is freezing." }];
+    expect(await hook(ready(c.account, t.sid), c.account.token)).toBe(200);
+    await admin.from("call_transcripts").update({ summary_skip: null, summary: null }).eq("call_id", call.callId);
+    await summarizeCall(scopedDb(admin, c.clientId), call.callId, { statusOnly: false, funding: false, ai: fakeAi(answer).client });
+    return ok(await admin.from("call_transcripts").select("summary, intent, urgency, follow_up").eq("call_id", call.callId).single(), "read the summary");
+  };
+  expect(await write({ wanted: 'Said "my heater stopped".', agreed: 'They said "we come in an hour".', next_step: "Book a visit today.", intent: "book", urgency: "urgent", follow_up: true })).toEqual({
+    summary: 'Said "my heater stopped".\nThey said.\nBook a visit today.',
+    intent: "book",
+    urgency: "urgent",
+    follow_up: true,
+  });
+  expect(await write({ ...SUMMARY, intent: "emergency", urgency: "high", follow_up: "yes" })).toEqual({
+    summary: `${SUMMARY.wanted}\n${SUMMARY.agreed}\n${SUMMARY.next_step}`,
+    intent: null,
+    urgency: null,
+    follow_up: null,
+  });
 });

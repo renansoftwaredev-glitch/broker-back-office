@@ -1,6 +1,7 @@
 // Calls out by ring-my-phone (Task R4b-1): the rules and words the Call button, the thread, Settings > My calls and the actions share. Pure,
 // with no server imports. call_outcome_set (supabase/migrations/20261017212339_calls_outbound.sql) holds the same outcome rules.
 import { jobOffCode } from "@/lib/ai/activity-words";
+import { callFieldLines } from "@/lib/calls/after-call";
 import type { CallReady } from "@/lib/calls/ready";
 import { normalizePhone } from "@/lib/contacts/phone";
 import { DEMO_WORDS } from "@/lib/demo/words";
@@ -278,10 +279,11 @@ const SKIP_WORDS: Record<string, string> = {
 };
 const NOT_WRITTEN = "No AI summary: it could not be written for this call.";
 
-export type TranscriptRow = { status: string; body: string | null; summary: string | null; summary_skip: string | null; failure: string | null; created_at: string; updated_at: string };
+// AIO-1 B11: the after-call fields (intent, urgency, follow_up), when the row has them
+export type TranscriptRow = { status: string; body: string | null; summary: string | null; summary_skip: string | null; failure: string | null; created_at: string; updated_at: string } & Partial<Record<"intent" | "urgency" | "follow_up", unknown>>;
 export type TranscriptView =
   | { kind: "pending" | "failed"; words: string; late?: boolean }
-  | { kind: "done"; body: string; summary: string[] | null; why: string | null; writing: boolean; late?: boolean };
+  | { kind: "done"; body: string; summary: string[] | null; fields?: { label: string; value: string }[]; why: string | null; writing: boolean; late?: boolean };
 
 /** What the thread and the timeline show under a call with a recording or voicemail: "Writing out …" until Twilio's callback, a failure in
  *  words, or the text with its summary (or why there is none, or that it is being written). */
@@ -301,7 +303,8 @@ export function transcriptView(row: TranscriptRow, now: Date, noun: "call" | "vo
   const summary = summaryLines(row.summary);
   const writing = !summary && !row.summary_skip && minutes(row.updated_at) <= SUMMARY_SWEEP_MINUTES;
   const why = summary || writing ? null : (SKIP_WORDS[row.summary_skip ?? ""] ?? NOT_WRITTEN);
-  return { kind: "done", body: row.body, summary, why, writing, ...(writing && { late: minutes(row.updated_at) > SUMMARY_SOON_MINUTES }) };
+  const fields = summary ? callFieldLines(row) : []; // AIO-1 B11: Reason, Urgency, Follow-up, beside the summary
+  return { kind: "done", body: row.body, summary, fields, why, writing, ...(writing && { late: minutes(row.updated_at) > SUMMARY_SOON_MINUTES }) };
 }
 
 /** Whether nothing more can arrive for these notes (review I-3): no refresh is needed. */

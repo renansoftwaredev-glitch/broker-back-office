@@ -22,12 +22,17 @@
 //    entries that are on, checked again, within the budget), as data inside the input tags (runAiStep's "business.knowledge"). Fix round 1
 //    (Ruling EN584): money and offer terms hand over as a topic (touchesTopic), each reply passes the receptionist's word checks too, and a
 //    reply replyProblem refuses notes no gap.
+//  * Task AIO-1 Part B (B2): the client's confirmed standing rules (src/lib/ai/rules.ts) are read first by Auto-pilot, auto-suggest and the
+//    second check. B5: after every code check passes, the second check (judge.ts, its own door under the Auto-pilot job) judges the reply;
+//    only a confident pass is sent. Anything else, and a check that could not run, sends nothing: the reply waits as the conversation's
+//    suggestion with why it was held, and the conversation is handed over ("doubt"). AI or Auto-pilot turned off meanwhile: nothing at all.
 // Logs are codes and ids only.
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { aiOffCode } from "@/lib/ai/activity-words";
 import { aiRun } from "@/lib/ai/run";
+import { loadRules } from "@/lib/ai/rules";
 import { AiError, type AiFacts, aiBlocked, aiConfigured, runAiStep } from "@/lib/ai/step";
 import { aiOff } from "@/lib/automation/content";
 import { DbError } from "@/lib/automation/errors";
@@ -43,6 +48,7 @@ import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
 import { beforeCall, HANDOVER_WORDS, type HandoverReason, pauseOf, replyProblem, touchesTopic } from "./autopilot-rules";
 import { hoursInput, hoursState } from "./hours";
+import { heldReason, judgeReply, type TextsAllowed } from "./judge";
 import { replyInput, THREAD_MESSAGES, threadIds } from "./suggest";
 
 // the one-off send's answers when the text service (not a sending rule) did not take the text
@@ -94,6 +100,16 @@ const must = <T>(result: { data: T; error: { code?: string } | null }, what: str
   if (result.error) throw new DbError(what, result.error.code);
   return result.data;
 };
+
+// AIO-1 B5: whether the contact may be texted, as the second check is told: Do not disturb for texts, or the newest texts consent revoked
+async function textsAllowed(db: ScopedDb, contactId: number): Promise<TextsAllowed> {
+  const [dnd, consent] = await Promise.all([
+    db.select("contact_dnd", "channel").eq("contact_id", contactId).eq("channel", "sms").limit(1),
+    db.select("consents", "status").eq("contact_id", contactId).eq("channel", "sms").eq("purpose", "transactional").order("captured_at", { ascending: false }).order("id", { ascending: false }).limit(1),
+  ]);
+  if ((must(dnd, "read Do not disturb") as unknown[]).length > 0) return "do_not_disturb";
+  return (must(consent, "read the consent") as { status: string }[])[0]?.status === "revoked" ? "stopped" : "allowed";
+}
 
 async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claimed, providers: Providers, log: Pick<Console, "error">): Promise<Outcome> {
   // the conversation's own client by its id (clients has no client_id for scopedDb to filter on)
@@ -209,9 +225,10 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     if (blocked === "AI_CAP_REACHED" || !(await take())) return handover("used_up");
     // Task RXc-4: the receptionist's knowledge through its own loader (a failed read throws: the claim is tried again, never answered without it)
     const asked = { ...autoInput, "business.knowledge": await loadKnowledge(db, { business: client.name, timeZone: client.timezone, funding }) };
+    const rules = await loadRules(db, client.name); // AIO-1 B2: read first; a failed read throws, as the knowledge's
     let out: Awaited<ReturnType<typeof runAiStep>>;
     try {
-      out = await runAiStep({ kind: "autopilot", input: asked, guardrails: facts!.never, facts: facts!.jobs, funding, timeZone: client.timezone, run: aiRun(db, "autopilot"), client: providers.ai });
+      out = await runAiStep({ kind: "autopilot", input: asked, guardrails: facts!.never, facts: facts!.jobs, rules, funding, timeZone: client.timezone, run: aiRun(db, "autopilot"), client: providers.ai });
     } catch (failure) {
       if (!(failure instanceof AiError) || failure.retryable) throw failure; // Claude did not answer: the lease runs out, tried again
       if (aiOffCode(failure.code)) return "skipped"; // AIO-1 B3, item 12: AI or Auto-pilot turned off since the facts were read; no handover
@@ -229,6 +246,24 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     // in digits or words, a link, an email or a phone number breaks a rule
     const word = wordProblem(out.output, client.name, false, funding); // C600 fix 2b: a bare figure counts only on funding
     if (word) return handover(word === "amount" || word === "link" ? "checks" : "claim");
+    // AIO-1 B5: the second check. Only a pass at 0.7 or more goes on; else nothing is sent, the reply waits for a person with why
+    let held: string | null = null;
+    try {
+      const judged = await judgeReply({ reply: out.output, thread: input["thread.messages"] ?? "", texts: await textsAllowed(db, contactId), rules, funding, run: aiRun(db, "judge"), client: providers.ai });
+      await spent(judged.usage);
+      if (!judged.judged.send) held = heldReason(judged.judged);
+    } catch (failure) {
+      if (failure instanceof AiError && aiOffCode(failure.code)) return "skipped"; // AI or Auto-pilot turned off since: nothing sent, no handover
+      if (failure instanceof AiError && failure.usage) await spent(failure.usage);
+      log.error("engine: Auto-pilot's second check could not run", { code: failureCode(failure), clientId: row.client_id, conversationId: row.conversation_id });
+      held = heldReason("failed"); // fail closed
+    }
+    if (held) {
+      const stored = await db.rpc("ai_suggestion_store", { p_conversation_id: row.conversation_id, p_body: out.output, p_nonce: randomUUID(), p_held: held });
+      if (stored.error?.code === "AI001" || stored.error?.code === "AI002") return "skipped"; // turned off meanwhile
+      if (stored.error?.code !== "AR005") must(stored, "keep the held reply"); // C600 L4: one with an amount on our funding client is not kept
+      return handover("doubt", false);
+    }
     const to = await readRecipient(admin, contactId);
     if (!to || to.clientId !== row.client_id) return "skipped";
     // AIO-1 fix round 1 (security L1): AI or Auto-pilot turned off while it was writing: message_begin refuses (AI001, AI002), nothing is sent
@@ -267,7 +302,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
   if (!switches.auto_suggest || suggestOff || prospect || blocked === "AI_CAP_REACHED" || !(await take())) return "skipped";
   let out: Awaited<ReturnType<typeof runAiStep>>;
   try {
-    out = await runAiStep({ kind: "reply", channel: "sms", input, guardrails: facts!.never, facts: facts!.jobs, funding, timeZone: client.timezone, run: aiRun(db, "suggest"), client: providers.ai });
+    out = await runAiStep({ kind: "reply", channel: "sms", input, guardrails: facts!.never, facts: facts!.jobs, rules: await loadRules(db, client.name), funding, timeZone: client.timezone, run: aiRun(db, "suggest"), client: providers.ai });
   } catch (failure) {
     if (!(failure instanceof AiError) || failure.retryable) throw failure;
     if (failure.usage) await spent(failure.usage);

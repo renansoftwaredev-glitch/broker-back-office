@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { AiJobs } from "@/components/ai-jobs";
+import { AiRules, type RuleRow } from "@/components/ai-rules";
 import { AiSwitch } from "@/components/ai-switch";
 import { SettingsHead } from "@/components/page-header";
 import { AI_DOORS, AI_JOBS, AI_RUN_STATUS_WORDS, type AiDoor, type AiJob, runCodeWords } from "@/lib/ai/activity-words";
@@ -26,6 +27,7 @@ export const metadata = { title: "AI settings" };
 // Fix round 2 (correctness F2, F3): Auto-pilot and the suggestion when a text comes in are pressable only where they can turn on, with
 // Settings, AI replies' own values and words (getAiRepliesState); whether the client has a demo line is the service role's read (demo_prospects
 // is the owners' to read), so admins see the Demo line job too.
+// AIO-1 Part B (B2): the standing rules, under the jobs (owners and admins read them; ai_rules' own select policy says so too).
 const SHOWN = 100; // shortcut: the newest 100 runs that match; a page-by-page list when a client runs more in a day
 const STATUSES = Object.keys(AI_RUN_STATUS_WORDS) as AiRunEnd["status"][];
 const dollars = (microcents: number) =>
@@ -48,7 +50,7 @@ export default async function AiSettingsPage({ params, searchParams }: PageProps
     .limit(SHOWN);
   if (door) list = list.eq("door", door);
   if (status) list = list.eq("status", status);
-  const [off, runs, calls, usage, team, jobsOff, replies, demo, entitlements, prospecting, repliesState] = await Promise.all([
+  const [off, runs, calls, usage, team, jobsOff, replies, demo, entitlements, prospecting, repliesState, rules] = await Promise.all([
     supabase.from("client_ai_off").select("turned_off_at, turned_off_by").eq("client_id", client.id).maybeSingle(),
     list,
     supabase.from("ai_runs").select("id", { count: "exact", head: true }).eq("client_id", client.id).eq("month", month),
@@ -60,6 +62,7 @@ export default async function AiSettingsPage({ params, searchParams }: PageProps
     getEntitlements(client.id),
     getOwnAccount(client.id, client.pack_key),
     getAiRepliesState(client),
+    supabase.from("ai_rules").select("id, body, status, active, proposed_by").eq("client_id", client.id).order("id"),
   ]);
   const replied = row(replies, "load Auto-pilot's switch");
   const offJobs = new Set(rows(jobsOff, "load the AI jobs").map((r) => r.job));
@@ -73,12 +76,15 @@ export default async function AiSettingsPage({ params, searchParams }: PageProps
   const who = switched?.turned_off_by ? team.find((m) => m.userId === switched.turned_off_by)?.email || "a former team member" : null;
   const offLine = switched ? `Turned off ${formatDateTime(switched.turned_off_at, client.timezone)}${who ? ` by ${who}` : ""}.` : null;
   const filtered = door !== null || status !== null;
+  const email = (id: string | null) => (id ? team.find((m) => m.userId === id)?.email || "a former team member" : null);
+  const ruleRows: RuleRow[] = rows(rules, "load the AI rules").map((r) => ({ id: r.id, body: r.body, status: r.status === "proposed" ? "proposed" : "confirmed", active: r.active, proposedBy: email(r.proposed_by) }));
 
   return (
     <>
       <SettingsHead slug="ai" />
       <AiSwitch clientId={client.id} off={switched !== null} offLine={offLine} />
       <AiJobs clientId={client.id} jobs={jobs} on={jobOn} autoSuggest={replied?.auto_suggest === true} allOff={switched !== null} unavailable={repliesState.unavailable} sent={repliesState.sent} />
+      <AiRules clientId={client.id} rules={ruleRows} />
       <section aria-labelledby="ai-activity-title" className="flex min-w-0 flex-col gap-4">
         <h3 id="ai-activity-title" className="section-title">AI activity</h3>
         <p className="meta" data-testid="ai-month">

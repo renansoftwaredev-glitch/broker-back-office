@@ -7,7 +7,7 @@ import { dayWords } from "@/lib/format";
 import { cap, money } from "@/lib/funding/headline";
 import type { AdvanceSuggestion } from "@/lib/funding/advances";
 import { figuresWaitingFrom } from "@/lib/funding/hq";
-import { type FigureKey, type OpenPosition, pageRanges, payeeKey, type Proposal, proposeFigures, READ_WORDS, type SavedPeriod } from "@/lib/funding/statements";
+import { type FigureKey, type OpenPosition, pageRanges, payeeKey, payeeWords, type Proposal, proposeFigures, READ_WORDS, type SavedPeriod } from "@/lib/funding/statements";
 import { localDate } from "@/lib/time";
 
 export type ReadRow = { id: number; vault_document_id: number; status: string; error_code: string | null; requested_at: string; read_at: string | null; discarded_at: string | null; page_count: number | null };
@@ -133,7 +133,7 @@ export function review(i: { proposal: Proposal; periods: SavedPeriod[]; confirma
     nsfs_90d: [...counted(datesIn((q) => q.nsf_dates)), ...days(p.figures.nsfs_90d.days), ...noText],
     negative_days_90d: [...counted(datesIn((q) => q.negative_dates)), ...days(p.figures.negative_days_90d.days)],
     positions: [
-      ...p.open_positions.map((o) => `${money(o.typical_cents)} a ${o.cadence === "daily" ? "business day" : "week"} to ${o.payee}`),
+      ...p.open_positions.map((o) => `${money(o.typical_cents)} a ${o.cadence === "daily" ? "business day" : "week"} to ${payeeWords(o.payee)}`),
       ...p.stacking.map((s) => `Possible stacking: a new position started ${dayWords(s.first_date)}`),
       ...noText,
     ],
@@ -230,7 +230,8 @@ export function advanceSuggestions(open: OpenPosition[], listed: string[]): Adva
     return short.every((word, i) => word === long[i] || (i === short.length - 1 && short.length >= 2 && long[i]?.startsWith(word) === true));
   };
   return open
-    .filter((o) => (o.cadence === "daily" || o.cadence === "weekly") && !known.some((k) => same(payeeKey(o.payee), k)))
+    // AIO-1 B16: a payee dropped as unconfirmed is never offered to add (it has no name to save)
+    .filter((o) => o.payee !== "" && (o.cadence === "daily" || o.cadence === "weekly") && !known.some((k) => same(payeeKey(o.payee), k)))
     .map((o) => ({
       payee: o.payee,
       line: `From the statements: ${o.payee}, about ${money(o.typical_cents)} a ${o.cadence === "daily" ? "business day" : "week"} since ${dayWords(o.first_date)}`,

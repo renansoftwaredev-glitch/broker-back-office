@@ -2144,6 +2144,11 @@ export async function seedReplyThread(clientId: number, contactId: number, ai: b
   return must(await admin.from("conversations").select("id").eq("contact_id", contactId).single(), "find the conversation").id;
 }
 // Task R4c-1: how each message out to the contact came from a suggestion, oldest first
+// AIO-1 Part B (B2): a client's standing rules as stored, oldest first
+export async function aiRules(clientId: number): Promise<{ body: string; status: string; active: boolean; from_edit: boolean }[]> {
+  return must(await adminClient().from("ai_rules").select("body, status, active, from_edit").eq("client_id", clientId).order("id"), "read the rules");
+}
+
 export async function aiAssists(contactId: number): Promise<(string | null)[]> {
   return must(await adminClient().from("messages").select("ai_assist").eq("contact_id", contactId).eq("direction", "out").order("id"), "read the messages").map((m) => m.ai_assist);
 }

@@ -7,7 +7,8 @@ import { expect, test } from "vitest";
 // generated types still name the three columns, so a new `.from("messages").select("body")` passes typecheck and fails with 42501 at run
 // time. This guard refuses any PostgREST select of them in src (a nested `messages(body)` too, and `*`). The server's own reads go through
 // scopedDb's `db.select(table, columns)`, which is not a `.from(...).select(...)` chain.
-const HIDDEN: Record<string, readonly string[]> = { messages: ["subject", "body", "*"], conversations: ["preview", "*"] };
+// AIO-1 C610: and scheduled_messages on every column but subject, body and amounts_kept (scheduled_message_texts, withTexts' reader)
+const HIDDEN: Record<string, readonly string[]> = { messages: ["subject", "body", "*"], conversations: ["preview", "*"], scheduled_messages: ["subject", "body", "amounts_kept", "*"] };
 
 // The column names of a PostgREST select list's top level: "id, x:body, contacts(name)" gives id, body, contacts(...)
 function columns(list: string): string[] {
@@ -29,7 +30,7 @@ function columns(list: string): string[] {
 // What a select list reads of the hidden columns, at its top level for `table` and in any nested messages(...) or conversations(...)
 function hiddenIn(table: string | null, list: string): string[] {
   const found = table && HIDDEN[table] ? columns(list).filter((c) => HIDDEN[table]!.includes(c)).map((c) => `${table}.${c}`) : [];
-  for (const nested of list.matchAll(/\b(messages|conversations)(?:![\w]+)?\s*\(([^()]*)\)/g)) {
+  for (const nested of list.matchAll(/\b(scheduled_messages|messages|conversations)(?:![\w]+)?\s*\(([^()]*)\)/g)) {
     found.push(...columns(nested[2]!).filter((c) => HIDDEN[nested[1]!]!.includes(c)).map((c) => `${nested[1]}.${c}`));
   }
   return found;
@@ -59,7 +60,7 @@ function hiddenSelects(file: string, text: string): string[] {
   return found;
 }
 
-test("no PostgREST select in src reads messages.subject, messages.body or conversations.preview", () => {
+test("no PostgREST select in src reads messages.subject, messages.body, conversations.preview or a scheduled message's words", () => {
   const files = globSync("src/**/*.{ts,tsx}").filter((f) => !f.endsWith("database.types.ts"));
   expect(files.length).toBeGreaterThan(100);
   expect(files.flatMap((f) => hiddenSelects(f.replace(/\\/g, "/"), readFileSync(f, "utf8")))).toEqual([]);
@@ -76,7 +77,8 @@ test("the guard catches what it must", () => {
   // what is allowed: other columns, other tables' own columns of the same name, the server's scopedDb reads, the readers
   expect(caught(`supabase.from("messages").select("id, status, body_length:id")`)).toEqual([]);
   expect(caught(`supabase.from("conversation_notes").select("id, body")`)).toEqual([]);
-  expect(caught(`supabase.from("scheduled_messages").select("id, subject, body")`)).toEqual([]);
+  expect(caught(`supabase.from("scheduled_messages").select("id, subject, body")`)).toEqual(["x.ts:1: scheduled_messages.subject", "x.ts:1: scheduled_messages.body"]);
+  expect(caught(`supabase.from("scheduled_messages").select("id, send_at")`)).toEqual([]);
   expect(caught(`db.select("messages", "id, body")`)).toEqual([]);
   expect(caught(`supabase.rpc("message_texts", { p_client_id: 1, p_ids: [1] })`)).toEqual([]);
 });

@@ -42,7 +42,7 @@ const context = (now: number): Context => ({
   payLinks: false, fields: ["contact.first_name", "contact.last_name"], workflows: [], fee: FEE, funding: false, codeTimes: true,
 });
 // DS-8: the services by name, as the live knowledge lists them (knowledge.ts), so the model can name one to find_times
-const system = receptionistSystem({ business: BUSINESS, never: [], script: SCRIPT, knowledge: "Business facts:\n- Services: Furnace repair; Furnace tune-up; Diagnostic visit.", funding: false });
+const system = receptionistSystem({ business: BUSINESS, never: [], rules: [], script: SCRIPT, knowledge: "Business facts:\n- Services: Furnace repair; Furnace tune-up; Diagnostic visit.", funding: false });
 const tools = toolDefs({ transfer: true, texts: false, fields: ["contact.first_name", "contact.last_name"], workflows: [] }) as Anthropic.Tool[];
 const facts = { "business.hours": HOURS };
 

@@ -9,9 +9,13 @@ import type { AddressInfo } from "node:net";
 // `reply` (Audit Task 11): when set, it answers a request instead (its body and status), so a test can return web search usage and
 // citations, or refuse a model; null falls through to the default answer. It may answer later (a promise: a slow model, Task R6b-2 fix round 1).
 type MockReply = { status: number; body: unknown } | null;
+// AIO-1 Part B (B5): Auto-pilot's second check (its system prompt starts with JUDGE_START) gets `judge`, a confident pass by default, so a
+// test about the reply sees it sent; a test about the check sets `judge` (or `reply`).
+export const JUDGE_START = "You check one text message";
 export type AnthropicMock = {
   url: string;
   answer: Record<string, string>;
+  judge: { verdict: string; reason: string; confidence: number };
   requests: { model: string }[];
   bodies: string[];
   reply: ((body: Record<string, unknown>) => MockReply | Promise<MockReply>) | null;
@@ -54,6 +58,7 @@ export async function startAnthropicMock({ port = 0, keepBodies = false }: { por
   const mock: AnthropicMock = {
     url: "",
     answer: { wanted: "A visit for the upstairs AC, which blows warm air.", agreed: "A visit on Thursday between 8 and 10 am.", next_step: "Text the booking." },
+    judge: { verdict: "pass", reason: "It answers the customer and breaks no rule.", confidence: 0.95 },
     requests: [],
     bodies: [],
     reply: null,
@@ -76,7 +81,7 @@ export async function startAnthropicMock({ port = 0, keepBodies = false }: { por
       type: "message",
       role: "assistant",
       model: body.model,
-      content: [{ type: "text", text: JSON.stringify(mock.answer) }],
+      content: [{ type: "text", text: JSON.stringify(String((body as { system?: unknown }).system ?? "").startsWith(JUDGE_START) ? mock.judge : mock.answer) }],
       stop_reason: "end_turn",
       stop_sequence: null,
       usage: { input_tokens: 900, output_tokens: 60 },

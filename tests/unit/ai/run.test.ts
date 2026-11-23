@@ -56,7 +56,7 @@ describe("B3: every door asks its run first and calls nothing while AI is off", 
     }],
     ["streamReceptionist", async (run: ReturnType<typeof testRun>["run"]) => {
       const { client, create } = fakeClaude({ chunks: ["Thanks."] });
-      const system = receptionistSystem({ business: "Harbor Air", never: [], script: "Greet.", knowledge: "", funding: false });
+      const system = receptionistSystem({ business: "Harbor Air", never: [], rules: [], script: "Greet.", knowledge: "", funding: false });
       const code = await codeOf(drain(streamReceptionist({ system, facts: {}, tools: [], turns: [{ who: "caller", text: "Hi" }], funding: false, client: client as unknown as Anthropic, run })));
       return { code, calls: create.mock.calls.length };
     }],
@@ -109,7 +109,7 @@ describe("B4: each call's row gets its result", () => {
     expect(slow.ends[0]).toMatchObject({ status: "timeout", code: "AI_NO_ANSWER" });
   });
   it("the receptionist's turn: worked, or cancelled by a barge-in, with what streamed", async () => {
-    const system = receptionistSystem({ business: "Harbor Air", never: [], script: "Greet.", knowledge: "", funding: false });
+    const system = receptionistSystem({ business: "Harbor Air", never: [], rules: [], script: "Greet.", knowledge: "", funding: false });
     const done = testRun();
     await drain(streamReceptionist({ system, facts: {}, tools: [], turns: [{ who: "caller", text: "Hi" }], funding: false, client: fakeClaude({ chunks: ["Thanks."] }).client as unknown as Anthropic, run: done.run }));
     expect(done.ends[0]).toMatchObject({ status: "ok", code: null });
@@ -121,7 +121,7 @@ describe("B4: each call's row gets its result", () => {
   });
   // fix round 1 (review L3): the turn's `done` reaches the caller first; the result is written once, after it, in finally
   it("the receptionist's turn yields done before its result is written, and writes it once", async () => {
-    const system = receptionistSystem({ business: "Harbor Air", never: [], script: "Greet.", knowledge: "", funding: false });
+    const system = receptionistSystem({ business: "Harbor Air", never: [], rules: [], script: "Greet.", knowledge: "", funding: false });
     const { run, ends } = testRun();
     const seen: number[] = [];
     for await (const event of streamReceptionist({ system, facts: {}, tools: [], turns: [{ who: "caller", text: "Hi" }], funding: false, client: fakeClaude({ chunks: ["Thanks."] }).client as unknown as Anthropic, run })) {

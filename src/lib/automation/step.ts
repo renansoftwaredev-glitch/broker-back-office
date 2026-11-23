@@ -108,6 +108,10 @@ type RunWait = { node?: string; until?: string; event?: string; timeout_at?: str
   // the earliest until the step ends
   key_first_at?: string;
   since?: string; // Task 32: when the run began to wait for an approval
+  // AIO-1 Part B (B1): a person's note with "Needs changes" (wait.fired "approval.changes"), and the mark of an approval escalated to an
+  // owner (who, when and a note, or the code of a new draft that could not be written)
+  note?: string;
+  escalated?: { [key: string]: Json | undefined };
 };
 
 // ---------------------------------------------------------------- errors
@@ -662,7 +666,11 @@ async function passed(ctx: StepContext, node: WaitNode) {
 // was sent, then the step's own timeout steps, which end the run
 // (nextNodeId never takes them back to the main line); with none, the run ends (APPROVAL_TIMEOUT). A run for a review that is no longer kept
 // ends at once (REVIEW_GONE, Task 31b). The decision itself writes the history line and the audit row; texts never go into history.
+// AIO-1 Part B (B1): "Needs changes" (enrollment_send_back) marks the wait fired with CHANGES and a note: each draft the step reviews is
+// written again (redraftApproval) and the run waits for a decision again. An approval escalated to an owner (enrollment_escalate, or a new
+// draft that could not be written) keeps its mark while it waits: only an owner decides it.
 const APPROVAL = "approval.decided";
+const CHANGES = "approval.changes";
 type ApprovalNode = Extract<WorkflowNode, { type: "approval" }>;
 
 async function runApproval(ctx: StepContext, node: ApprovalNode, wait: RunWait) {
@@ -674,6 +682,7 @@ async function runApproval(ctx: StepContext, node: ApprovalNode, wait: RunWait) 
   }
   const armed = wait.node === node.id && wait.event === APPROVAL && typeof wait.timeout_at === "string";
   if (armed && wait.fired === APPROVAL) return void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) }));
+  if (armed && wait.fired === CHANGES) return void (await redraftApproval(ctx, node, wait));
   if (!armed) {
     const timeout = iso(ctx.now + node.timeout_hours * 60 * MINUTE);
     const next: Next = { node_id: node.id, next_run_at: timeout, wait: { node: node.id, event: APPROVAL, timeout_at: timeout, since: iso(ctx.now) } };
@@ -692,7 +701,7 @@ async function runApproval(ctx: StepContext, node: ApprovalNode, wait: RunWait) 
   // woken before its time (a closed-day hold, a person's Retry): it waits on, for the same time
   const timeout = wait.timeout_at!;
   if ((ms(run.next_run_at) ?? Number.POSITIVE_INFINITY) < Date.parse(timeout)) {
-    return void (await apply(ctx, NONE, { node_id: node.id, next_run_at: timeout, wait: { node: node.id, event: APPROVAL, timeout_at: timeout, ...(wait.since && { since: wait.since }) } }));
+    return void (await apply(ctx, NONE, { node_id: node.id, next_run_at: timeout, wait: { node: node.id, event: APPROVAL, timeout_at: timeout, ...(wait.since && { since: wait.since }), ...(wait.escalated && { escalated: wait.escalated }) } }));
   }
   // nobody decided in time: the approver's task is closed, the client's owner gets a task and every owner and admin an alert (review M2,
   // each once per run, visit and person); nothing is sent
@@ -711,6 +720,94 @@ async function runApproval(ctx: StepContext, node: ApprovalNode, wait: RunWait) 
     { kind: "task_create", title, due_at: iso(ctx.now), engine_key: key, ...(owner && { assignee_user_id: owner }) },
     first ? { node_id: first } : { node_id: node.id, wait: { stop: "APPROVAL_TIMEOUT" } },
   );
+}
+
+// AIO-1 Part B (B1): "Needs changes". Each draft the step reviews is written again by the AI draft step that writes it (its inputs, model and
+// instructions), with the draft that was sent back and the person's note; then the run waits for a decision again, with a new task and its
+// time limit from now (an escalated one stays an owner's). The AI never approves: the new drafts wait for a person. A draft step missing,
+// AI or its job off, the month's AI spent, or a failed or blank answer writes no draft: the approval escalates to an owner with the reason,
+// the drafts as they were, and nothing is sent.
+async function redraftApproval(ctx: StepContext, node: ApprovalNode, wait: RunWait) {
+  const note = typeof wait.note === "string" ? wait.note : "";
+  const { drafts } = runDrafts(ctx.run);
+  const written: Record<string, string> = {};
+  let failed: string | null = null;
+  for (const name of node.reviews) {
+    const step = draftStep(ctx.def, name);
+    const out = step ? await redraft(ctx, step, drafts[name] ?? "", note) : { code: "NO_DRAFT_STEP" };
+    if ("code" in out) {
+      failed = out.code;
+      break;
+    }
+    written[`draft_${name}`] = out.text;
+  }
+  const since = iso(ctx.now);
+  const timeout = iso(ctx.now + node.timeout_hours * 60 * MINUTE);
+  const escalated = failed ? { code: failed, at: since } : wait.escalated;
+  const waits: Next = { node_id: node.id, next_run_at: timeout, wait: { node: node.id, event: APPROVAL, timeout_at: timeout, since, ...(escalated && { escalated }) } };
+  const owner = escalated ? await call<string | null>(ctx, "engine_client_owner", {}) : null;
+  if (failed) {
+    line(ctx, "waiting", "APPROVAL_ESCALATED", { code: failed, until: timeout });
+    const task: Effect = { kind: "task_create", title: "An approval needs you: its new draft could not be written", due_at: since, engine_key: `approval:${ctx.run.id}:${ctx.run.visit_no}:${ctx.now}` };
+    return void (await apply(ctx, owner ? { ...task, assignee_user_id: owner } : task, waits));
+  }
+  line(ctx, "waiting", "APPROVAL_REDRAFTED", { until: timeout });
+  const task: Effect = { kind: "task_create", title: await approvalTitle(ctx), due_at: since, engine_key: `approval:${ctx.run.id}:${ctx.run.visit_no}:${ctx.now}` };
+  const assignee = escalated ? owner : "user_id" in node.approver ? node.approver.user_id : null;
+  try {
+    await apply(ctx, assignee ? { ...task, assignee_user_id: assignee } : task, { ...waits, vars: written });
+  } catch (error) {
+    // as on arrival: the person the step names no longer works on this client (EN001), so the task is unassigned
+    if (!assignee || sqlState(error) !== "EN001") throw error;
+    await apply(ctx, task, { ...waits, vars: written });
+  }
+}
+
+// The AI draft step (Task 33, not a prospecting email's) that writes the draft `name`, or null.
+function draftStep(def: WorkflowDefinition, name: string): ActionNode | null {
+  for (const { node } of walkNodes(def)) {
+    if (node.type !== "action" || node.kind !== "ai_draft") continue;
+    const params = objectOf(node.params as Json);
+    if (params.name === name && params.mode !== "outreach") return node;
+  }
+  return null;
+}
+
+// One draft written again (redraftApproval), under every AI guard an AI step meets: the step's own inputs, model and instructions, the
+// draft sent back and the note. The new text, or the code of why there is none (nothing is failed or retried here).
+async function redraft(ctx: StepContext, step: ActionNode, previous: string, note: string): Promise<{ text: string } | { code: string }> {
+  const params = objectOf(step.params as Json);
+  if (ctx.demo) return { text: DEMO_AI.draft };
+  const keys = (Array.isArray(params.inputs) ? params.inputs : []) as AiInputKey[];
+  const job: AiJob = keys.some((key) => key.startsWith("review.")) ? "review_replies" : "workflow";
+  const facts = await aiChecks(ctx, job);
+  if (typeof facts === "string") return { code: facts };
+  const input = await aiInput(ctx, keys);
+  if (input === "REVIEW_GONE") return { code: "REVIEW_GONE" };
+  if (!aiConfigured(ctx.providers.ai)) return { code: "AI_NOT_CONFIGURED" };
+  if (!(await takeReply(ctx, facts))) return { code: "AI_REPLIES_USED_UP" };
+  const own = typeof params.instructions === "string" ? params.instructions.trim() : "";
+  const instructions = `${own} A person sent the last draft back for changes. The last draft: "${previous}" Their note: "${note}" Write the message again with the changes.`.trim();
+  try {
+    const out = await runAiStep({
+      kind: "draft",
+      input,
+      guardrails: facts.never,
+      facts: facts.jobs,
+      instructions,
+      model: params.model === "opus" ? "opus" : "default",
+      funding: ctx.client.packKey === "funding",
+      timeZone: ctx.client.timezone,
+      run: aiRun(ctx.db, job === "review_replies" ? "review_reply" : "workflow"),
+      client: ctx.providers.ai,
+    });
+    await aiSpent(ctx, out);
+    return out.output.trim() ? { text: out.output } : { code: "AI_BAD_OUTPUT" };
+  } catch (failure) {
+    if (!(failure instanceof AiError)) throw failure;
+    if (failure.usage) await aiSpent(ctx, failure.usage);
+    return { code: failure.code };
+  }
 }
 
 // "Approve a message for Ana" (the brief's {{contact.first_name}}), or without a name when the run has none.
@@ -1131,19 +1228,20 @@ async function runAi(ctx: StepContext, node: ActionNode, spec: ActionSpec, param
 // The checks before an AI step reads or calls anything (Task 33): the funding and credit exclusion, then having AI, the pack's healthcare flag
 // and the dollar cap (ai_step_facts). The facts, or null once the step has failed. Ruling EN970 (F2-P): our own funding client has AI.
 async function aiReady(ctx: StepContext, node: ActionNode, spec: ActionSpec, job: AiJob): Promise<AiFacts | null> {
-  if (ctx.statusOnly && !ownFunding(ctx.client.packKey, ctx.own === true)) {
-    await fail(ctx, node, spec, "AI_PACK_EXCLUDED");
-    return null;
-  }
-  const { data, error } = await ctx.db.rpc("ai_step_facts", {});
-  if (error) throw new DbError("read the AI add-on", error.code);
-  const facts = data as AiFacts | null;
-  const blocked = aiBlocked(false, facts, job);
-  if (blocked) {
-    await fail(ctx, node, spec, blocked);
+  const facts = await aiChecks(ctx, job);
+  if (typeof facts === "string") {
+    await fail(ctx, node, spec, facts);
     return null;
   }
   return facts;
+}
+// The same checks, answering the facts or the code of why not (AIO-1 B1: a redraft escalates with it instead of failing the step).
+async function aiChecks(ctx: StepContext, job: AiJob): Promise<AiFacts | string> {
+  if (ctx.statusOnly && !ownFunding(ctx.client.packKey, ctx.own === true)) return "AI_PACK_EXCLUDED";
+  const { data, error } = await ctx.db.rpc("ai_step_facts", {});
+  if (error) throw new DbError("read the AI add-on", error.code);
+  const facts = data as AiFacts | null;
+  return aiBlocked(false, facts, job) ?? facts!;
 }
 
 // EN217: a plan's AI tier counts each call against the plan's written replies, taken under a row lock before the call; at the limit nothing is

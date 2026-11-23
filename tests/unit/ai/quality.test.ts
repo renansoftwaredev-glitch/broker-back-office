@@ -10,6 +10,9 @@ import { AI_MODELS, runAiStep } from "@/lib/ai/step";
 import { CALL_INTENTS, CALL_URGENCIES, callFields } from "@/lib/calls/after-call";
 import { heldReason, JUDGE_MIN_CONFIDENCE, judged, judgeReply } from "@/lib/conversations/judge";
 import { claimProblems } from "@/lib/funding/claims";
+import { payeeWords, verifyPayees } from "@/lib/funding/statements";
+import { answerExcerpt } from "@/lib/business-audit/answers";
+import { type MonthResults, resultsEmail } from "@/lib/results/month";
 import { testRun, TEST_RUN } from "./run-fixture";
 
 function fake(answer: unknown) {
@@ -137,6 +140,30 @@ describe("B11 after-call fields", () => {
   });
 });
 
+describe("B11 the monthly results email counts calls by reason and the urgent ones", () => {
+  const month = (calls: MonthResults["calls"]): MonthResults => ({
+    month: "2026-10-01",
+    money: true,
+    leads: { total: 0, sources: [] },
+    revenue: null,
+    recovered: null,
+    installments: null,
+    done: { messages: 0, messages_one_to_one: 0, texts: 0, text_back: 0, review_replies: 0, review_replies_auto: 0, approvals: 0, appointments: 0 },
+    funding: null,
+    calls,
+  });
+  const email = (now: MonthResults["calls"], before: MonthResults["calls"]) =>
+    resultsEmail({ clientName: "Harbor Air", agencyName: "Trifecta", packKey: "hvac", month: "2026-10", results: month(now), previous: month(before), link: "https://app.example/r" }).body;
+  it("lists each reason the month or the one before has, in the list's order, then the urgent calls", () => {
+    const body = email({ intents: { question: 2, book: 5 }, urgent: 3 }, { intents: { billing: 1 }, urgent: 1 });
+    expect(body).toContain(["Calls by reason:", "- Book a visit: 5 (0)", "- A question: 2 (0)", "- A bill or payment: 0 (1)", "Urgent calls: 3 (1)", ""].join("\n"));
+    expect(claimProblems(body)).toEqual([]);
+  });
+  it("says nothing about calls in a month without any", () => {
+    expect(email({ intents: {}, urgent: 0 }, { intents: {}, urgent: 0 })).not.toContain("Calls by reason");
+  });
+});
+
 describe("B16 quotes checked against their source", () => {
   it("a quote is found only word for word (case, spacing, curly marks and the ends' punctuation aside)", () => {
     const source = "Contact: Hi, my AC is leaking again and it's warm upstairs.";
@@ -157,5 +184,30 @@ describe("B16 quotes checked against their source", () => {
     const { client } = fake({ wanted: 'Said "my AC is leaking".', agreed: 'They said "we come Friday".', next_step: "No next step.", intent: "problem", urgency: "normal", follow_up: false });
     const out = await runAiStep({ kind: "call", input: { "call.transcript": "Contact: my AC is leaking\nTeam: We can look." }, guardrails: [], funding: false, timeZone: "UTC", run: TEST_RUN, client });
     expect(out.output).toBe('Said "my AC is leaking".\nThey said.\nNo next step.');
+  });
+});
+
+describe("B16 in the statement reader and the business audit", () => {
+  const period = (payees: { payee: string; page: number }[]) => ({
+    account_last4: "1234", period_start: "2026-10-01", period_end: "2026-10-31", beginning: null, ending: null, deposits: null, withdrawals: null,
+    daily_balances: [], non_sales: [], nsf: [],
+    lender_payments: payees.map((p, i) => ({ date: `2026-10-${String(i + 1).padStart(2, "0")}`, cents: 50_000, ...p })),
+  });
+  it("a payee its page holds word for word is kept; one it does not (or a page with no text layer) is dropped, never shown, and flagged", () => {
+    const answer = { is_bank_statement: true, unreadable_pages: [], periods: [period([{ payee: "Summit Ridge Capital", page: 1 }, { payee: "Fast Fund Partners", page: 2 }, { payee: "Kapital Now", page: 3 }])] };
+    const texts = ["10/01 ACH DEBIT SUMMIT RIDGE CAPITAL 500.00", "10/02 ACH DEBIT FFP LLC 500.00", ""];
+    const { answer: kept, flag } = verifyPayees(answer, texts);
+    expect(kept.periods[0]!.lender_payments.map((l) => l.payee)).toEqual(["Summit Ridge Capital", "", ""]);
+    expect(flag).toEqual({ kind: "payee_unconfirmed", page: 2, detail: "Lender names not found on their page (pages 2–3), so they are not shown. Check the statement." });
+    expect(verifyPayees({ ...answer, periods: [period([{ payee: "Summit Ridge Capital", page: 1 }])] }, texts).flag).toBeNull();
+    expect([payeeWords("Summit Ridge Capital"), payeeWords("")]).toEqual(["Summit Ridge Capital", "a lender not named on its page"]);
+  });
+  it("an audit answer's quote is its own words, cut at a word", () => {
+    const text = `Harbor Air in Allentown is a well reviewed choice for furnace repair. ${"They answer fast and fix most furnaces the same day. ".repeat(4)}`;
+    const excerpt = answerExcerpt(text);
+    expect(excerpt.length).toBeLessThanOrEqual(200);
+    expect(text.startsWith(excerpt)).toBe(true);
+    expect(excerpt).toMatch(/\w$/);
+    expect(answerExcerpt("Short answer.")).toBe("Short answer.");
   });
 });

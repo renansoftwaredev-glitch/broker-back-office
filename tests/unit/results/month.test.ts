@@ -14,6 +14,7 @@ const results = (over: Partial<MonthResults> = {}): MonthResults => ({
   installments: { cents: 50_000, payments: 2 },
   done: { messages: 214, messages_one_to_one: 150, texts: 120, text_back: 6, review_replies: 9, review_replies_auto: 4, approvals: 3, appointments: 7 },
   funding: null,
+  calls: { intents: {}, urgent: 0 }, // AIO-1 B11
   ...over,
 });
 

@@ -38,7 +38,7 @@ afterAll(async () => {
 
 test("every door: with AI off it calls nothing and writes nothing; on, one row with its result", async () => {
   const db = scopedDb(admin, clientId);
-  const system = receptionistSystem({ business: "Harbor Air", never: [], script: "Greet.", knowledge: "", funding: false });
+  const system = receptionistSystem({ business: "Harbor Air", never: [], rules: [], script: "Greet.", knowledge: "", funding: false });
   const doors: [string, (client: Anthropic & { calls: () => number }) => Promise<unknown>][] = [
     ["runAiStep", (c) => runAiStep({ kind: "summarize", input: { "contact.first_name": "Ana" }, guardrails: [], funding: false, timeZone: "America/Chicago", run: aiRun(db, "workflow"), client: c })],
     ["runAiStructured", (c) => runAiStructured({ kind: "fact_check", system: "S", input: "{}", schema: z.object({ ok: z.boolean() }), funding: false, run: aiRun(db, "fact_check"), client: c })],

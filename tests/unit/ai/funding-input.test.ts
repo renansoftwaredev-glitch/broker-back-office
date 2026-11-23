@@ -216,8 +216,8 @@ describe("runAiStructured and streamReceptionist for a funding client", () => {
   // fix round 2, m5: the receptionist's knowledge (gaps written from contacts' words among it) is stripped for a funding client
   it("receptionistSystem strips the knowledge for a funding client", () => {
     const knowledge = "Gap: my EIN is 12-3456789, can you help?";
-    expect(receptionistSystem({ business: "Our Funding", never: [], script: "Greet.", knowledge, funding: true })).not.toContain("3456789");
-    expect(receptionistSystem({ business: "Harbor Air", never: [], script: "Greet.", knowledge, funding: false })).toContain("12-3456789");
+    expect(receptionistSystem({ business: "Our Funding", never: [], rules: [], script: "Greet.", knowledge, funding: true })).not.toContain("3456789");
+    expect(receptionistSystem({ business: "Harbor Air", never: [], rules: [], script: "Greet.", knowledge, funding: false })).toContain("12-3456789");
   });
   // m6: a JSON number is read as text too
   it("fundingSafeJson strips a number that reads as one, and keeps the rest", () => {
@@ -236,7 +236,7 @@ describe("runAiStructured and streamReceptionist for a funding client", () => {
   });
   it("streamReceptionist strips the caller's turns and the call's facts", async () => {
     const { client, create } = fakeClaude({ chunks: ["Thanks."] });
-    const system = receptionistSystem({ business: "Our Funding", never: [], script: "Greet.", knowledge: "", funding: true });
+    const system = receptionistSystem({ business: "Our Funding", never: [], rules: [], script: "Greet.", knowledge: "", funding: true });
     const turns = [{ who: "caller" as const, text: "My DOB is 01/15/1980 and my SSN is 123 - 45 - 6789" }];
     for await (const _ of streamReceptionist({ run: TEST_RUN, system, facts: { "call.note": "EIN 12-3456789" }, tools: [], turns, funding: true, client: client as unknown as Anthropic })) void _;
     const params = JSON.stringify(create.mock.calls[0]![0]);

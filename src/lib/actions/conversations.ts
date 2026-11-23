@@ -9,6 +9,7 @@ import { refresh } from "next/cache";
 import { z } from "zod";
 import { jobOffCode, jobOffWords } from "@/lib/ai/activity-words";
 import { aiRun } from "@/lib/ai/run";
+import { loadRules } from "@/lib/ai/rules";
 import { AiError, type AiFacts, aiConfigured, runAiStep } from "@/lib/ai/step";
 import { aiOff } from "@/lib/automation/content";
 import { getOwnAgencyClient } from "@/lib/clients/own-agency";
@@ -270,7 +271,8 @@ export async function suggestReply(input: { conversationId: number; channel: "sm
       if (added.error) throw dbFailure(added.error, "count the AI use");
     };
     try {
-      const out = await runAiStep({ kind: "reply", channel: data.channel, input: replyIn, guardrails: ai!.never, facts: ai!.jobs, funding, timeZone: client.timezone, run: aiRun(db, "suggest") });
+      const rules = await loadRules(db, client.name); // AIO-1 B2: the client's confirmed standing rules, read first
+      const out = await runAiStep({ kind: "reply", channel: data.channel, input: replyIn, guardrails: ai!.never, facts: ai!.jobs, rules, funding, timeZone: client.timezone, run: aiRun(db, "suggest") });
       await spent(out);
       return { ok: true, data: { text: out.output, proof: suggestionProof({ userId, contactId, channel: data.channel, text: out.output }) } };
     } catch (failure) {

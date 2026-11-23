@@ -9,10 +9,12 @@ import { control, FormError, SelectField, TextField } from "@/components/text-fi
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { useSubmit } from "@/components/use-submit";
+import { RuleOffer } from "@/components/conversations/rule-offer";
 import { FUNDING_TEXT_HINT, STATUS_ONLY_HINT } from "@/components/request-payment";
 import { recordConsent } from "@/lib/actions/consents";
 import { addConversationNote, suggestReply } from "@/lib/actions/conversations";
 import { scheduleMessage, sendContactMessage } from "@/lib/actions/messages";
+import { draftRule } from "@/lib/ai/rule-words";
 import type { Snippet } from "@/lib/conversations/inbox";
 import { COMPOSE_WORDS, counterWords, laterDefault, laterWords, quietWords, shortenerIn, SUGGEST_WORDS, textsWords } from "@/lib/conversations/compose";
 import { mentionAt, NOTE_WORDS } from "@/lib/conversations/notes";
@@ -43,6 +45,8 @@ import { cityOf, isoToWallClock, wallClockToIso } from "@/lib/time";
 // - Task R4c-2: a suggestion written when a text came in (the client's "Suggest a reply when a text comes in") waits above the box as
 //   "Suggested reply", with Send (it goes as written, marked suggested) and Edit (it fills the message box with its label, as a pressed Suggest
 //   reply does). It shows while it is newer than the thread's newest message (the page decides), and once per page after either button.
+// - Task AIO-1 Part B (B2): once a suggested reply the person changed has gone (Send or Send later), "Save this as a rule?" with one line
+//   drafted from the edit (draftRule), under the composer (RuleOffer).
 
 type Channel = "sms" | "email";
 type Mode = Channel | "note";
@@ -71,7 +75,8 @@ export type ComposerProps = {
   // Task R4c-1: Suggest reply shows (the AI guards pass for this client; past the month's AI it shows and says so when pressed)
   suggest: boolean;
   // Task R4c-2: the waiting auto-suggestion (a text) with this member's proof; null when there is none newer than the newest message
-  waiting?: { text: string; proof: string | null } | null;
+  // AIO-1 B5: `held`, why Auto-pilot held this reply back (its second check), when it did
+  waiting?: { text: string; proof: string | null; held?: string | null } | null;
 };
 type Draft = { body: string; subject: string; cc: string; bcc: string };
 const EMPTY: Draft = { body: "", subject: "", cc: "", bcc: "" };
@@ -105,7 +110,7 @@ function slashAt(text: string, caret: number): { start: number; query: string } 
 
 type Option = { key: string; text: string; title: ReactNode; detail: string | null };
 
-export function Composer(props: ComposerProps) {
+export function Composer(props: ComposerProps & { clientId: number }) {
   const { contactId, conversationId, userId, timeZone, off, numbers, emailFrom, snippets, statusOnly, funding = false, name, team } = props;
   const router = useRouter();
   const id = useId();
@@ -128,6 +133,7 @@ export function Composer(props: ComposerProps) {
   const noteKey = draftKey(userId, conversationId, "note");
   // Suggest reply (Task R4c-1): the words given and their proof, for the channel they were written for
   const [suggested, setSuggested] = useState<{ text: string; proof: string | null; channel: Channel } | null>(null);
+  const [rule, setRule] = useState<string | null>(null); // AIO-1 B2: the rule drafted from an edited suggestion that went
   const [suggesting, setSuggesting] = useState(false);
   const [suggestError, setSuggestError] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
@@ -359,6 +365,8 @@ export function Composer(props: ComposerProps) {
   async function send(by: Channel) {
     if (busy || off[by]) return;
     setNotice("");
+    setRule(null);
+    const edited = suggested?.channel === by ? draftRule(suggested.text, draft.body) : null;
     setOffer(false);
     setAgree(false);
     let emailInstead = false;
@@ -373,7 +381,9 @@ export function Composer(props: ComposerProps) {
     });
     setOffer(emailInstead);
     setAgree(consent);
-    if (done) sent(done.status === "demo" ? "Demo: not sent." : "Sent.");
+    if (!done) return;
+    sent(done.status === "demo" ? "Demo: not sent." : "Sent.");
+    setRule(edited);
   }
 
   // Ruling EN968: the person's word that the contact agreed to texts, recorded as the contact page's consent form records it, then the text
@@ -391,10 +401,12 @@ export function Composer(props: ComposerProps) {
     setNotice("");
     // the suggestion the words came from goes with them (Task R4c-2, EN339)
     const suggestion = suggested?.channel === channel && suggested.proof ? { text: suggested.text, proof: suggested.proof } : null;
+    const edited = suggested?.channel === channel ? draftRule(suggested.text, draft.body) : null;
     const done = await submit(() => scheduleMessage({ ...message(channel), at, suggestion }));
     if (!done) return;
     if ("quietUntil" in done) return setLater({ at, quiet: done.quietUntil });
     sent(COMPOSE_WORDS.scheduled);
+    setRule(edited);
   }
 
   async function saveNote() {
@@ -422,6 +434,7 @@ export function Composer(props: ComposerProps) {
   const counterId = `${id}-counter`;
 
   return (
+    <>
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate aria-label={`Reply to ${name}`} className="flex flex-col gap-2.5">
       {/* a refusal says why above the composer, and the text stays */}
       <FormError id={`${id}-error`} message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
@@ -431,6 +444,7 @@ export function Composer(props: ComposerProps) {
             <Sparkles aria-hidden="true" className="size-3.5" />
             Suggested reply
           </p>
+          {waiting.held && <p className="text-sm text-muted-foreground">{`Auto-pilot did not send this. ${waiting.held}`}</p>}
           <p className="text-sm leading-[1.375rem] whitespace-pre-wrap [overflow-wrap:anywhere]">{waiting.text}</p>
           <div className="flex flex-wrap gap-2">
             <Button type="button" size="sm" disabled={busy} aria-label="Send the suggested reply" onClick={() => void sendWaiting()}>
@@ -707,5 +721,7 @@ export function Composer(props: ComposerProps) {
         </p>
       </div>
     </form>
+    {rule && <RuleOffer key={rule} clientId={props.clientId} draft={rule} onClose={() => setRule(null)} />}
+    </>
   );
 }

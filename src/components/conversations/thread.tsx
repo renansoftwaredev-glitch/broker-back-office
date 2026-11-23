@@ -166,7 +166,7 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
 
       <div className="border-t bg-surface-2 px-4 py-3 md:px-5">
         <h3 className="sr-only">Reply to {name}</h3>
-        {typedDemo ? <p className="meta">{DEMO_WORDS.noLive}</p> : <Composer {...composer} />}
+        {typedDemo ? <p className="meta">{DEMO_WORDS.noLive}</p> : <Composer {...composer} clientId={clientId} />}
       </div>
     </>
   );

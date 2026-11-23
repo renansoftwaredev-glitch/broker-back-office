@@ -135,6 +135,26 @@ isOneToOne: true
       referencedColumns: ["id"]
     }
                   ]
+                },"ai_rules": {
+                  Row: {
+                    "active": boolean,"body": string,"client_id": number,"confirmed_at": string | null,"confirmed_by": string | null,"created_at": string,"from_edit": boolean,"id": number,"proposed_by": string | null,"status": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "active"?: boolean,"body": string,"client_id": number,"confirmed_at"?: string | null,"confirmed_by"?: string | null,"created_at"?: string,"from_edit"?: boolean,"id"?: never,"proposed_by"?: string | null,"status"?: string,"updated_at"?: string
+                  }
+                  Update: {
+                    "active"?: boolean,"body"?: string,"client_id"?: number,"confirmed_at"?: string | null,"confirmed_by"?: string | null,"created_at"?: string,"from_edit"?: boolean,"id"?: never,"proposed_by"?: string | null,"status"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "ai_rules_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"ai_runs": {
                   Row: {
                     "client_id": number,"cost_microcents": number,"created_at": string,"door": string,"error_code": string | null,"finished_at": string | null,"id": number,"input_tokens": number,"model": string,"month": string,"output_tokens": number,"started_at": string,"status": string | null,"updated_at": string
@@ -883,14 +903,14 @@ isOneToOne: false
                   ]
                 },"call_transcripts": {
                   Row: {
-                    "body": string | null,"call_id": number,"client_id": number,"created_at": string,"failure": string | null,"origin": string,"source_ref": string | null,"status": string,"summary": string | null,"summary_skip": string | null,"transcript_sid": string | null,"updated_at": string
+                    "body": string | null,"call_id": number,"client_id": number,"created_at": string,"failure": string | null,"follow_up": boolean | null,"intent": string | null,"origin": string,"source_ref": string | null,"status": string,"summary": string | null,"summary_skip": string | null,"transcript_sid": string | null,"updated_at": string,"urgency": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "body"?: string | null,"call_id": number,"client_id": number,"created_at"?: string,"failure"?: string | null,"origin"?: string,"source_ref"?: string | null,"status"?: string,"summary"?: string | null,"summary_skip"?: string | null,"transcript_sid"?: string | null,"updated_at"?: string
+                    "body"?: string | null,"call_id": number,"client_id": number,"created_at"?: string,"failure"?: string | null,"follow_up"?: boolean | null,"intent"?: string | null,"origin"?: string,"source_ref"?: string | null,"status"?: string,"summary"?: string | null,"summary_skip"?: string | null,"transcript_sid"?: string | null,"updated_at"?: string,"urgency"?: string | null
                   }
                   Update: {
-                    "body"?: string | null,"call_id"?: number,"client_id"?: number,"created_at"?: string,"failure"?: string | null,"origin"?: string,"source_ref"?: string | null,"status"?: string,"summary"?: string | null,"summary_skip"?: string | null,"transcript_sid"?: string | null,"updated_at"?: string
+                    "body"?: string | null,"call_id"?: number,"client_id"?: number,"created_at"?: string,"failure"?: string | null,"follow_up"?: boolean | null,"intent"?: string | null,"origin"?: string,"source_ref"?: string | null,"status"?: string,"summary"?: string | null,"summary_skip"?: string | null,"transcript_sid"?: string | null,"updated_at"?: string,"urgency"?: string | null
                   }
                   Relationships: [
                     {
@@ -1591,14 +1611,14 @@ isOneToOne: false
                   ]
                 },"conversation_suggestions": {
                   Row: {
-                    "body": string,"client_id": number,"conversation_id": number,"created_at": string,"nonce": string,"updated_at": string
+                    "body": string,"client_id": number,"conversation_id": number,"created_at": string,"held_reason": string | null,"nonce": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "body": string,"client_id": number,"conversation_id": number,"created_at"?: string,"nonce": string,"updated_at"?: string
+                    "body": string,"client_id": number,"conversation_id": number,"created_at"?: string,"held_reason"?: string | null,"nonce": string,"updated_at"?: string
                   }
                   Update: {
-                    "body"?: string,"client_id"?: number,"conversation_id"?: number,"created_at"?: string,"nonce"?: string,"updated_at"?: string
+                    "body"?: string,"client_id"?: number,"conversation_id"?: number,"created_at"?: string,"held_reason"?: string | null,"nonce"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -3635,14 +3655,14 @@ isOneToOne: false
                   ]
                 },"scheduled_messages": {
                   Row: {
-                    "ai_assist": string | null,"ai_nonce": string | null,"attempts": number,"bcc": (string)[],"body": string,"cc": (string)[],"channel": string,"client_id": number,"contact_id": number,"conversation_id": number,"created_at": string,"created_by": string,"error_code": string | null,"from_number": string | null,"id": number,"locked_until": string | null,"request_id": string,"send_at": string,"sent_message_id": number | null,"status": string,"subject": string,"updated_at": string
+                    "ai_assist": string | null,"ai_nonce": string | null,"amounts_kept": boolean,"attempts": number,"bcc": (string)[],"body": string,"cc": (string)[],"channel": string,"client_id": number,"contact_id": number,"conversation_id": number,"created_at": string,"created_by": string,"error_code": string | null,"from_number": string | null,"id": number,"locked_until": string | null,"request_id": string,"send_at": string,"sent_message_id": number | null,"status": string,"subject": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "ai_assist"?: string | null,"ai_nonce"?: string | null,"attempts"?: number,"bcc"?: (string)[],"body": string,"cc"?: (string)[],"channel": string,"client_id": number,"contact_id": number,"conversation_id": number,"created_at"?: string,"created_by": string,"error_code"?: string | null,"from_number"?: string | null,"id"?: never,"locked_until"?: string | null,"request_id"?: string,"send_at": string,"sent_message_id"?: number | null,"status"?: string,"subject"?: string,"updated_at"?: string
+                    "ai_assist"?: string | null,"ai_nonce"?: string | null,"amounts_kept"?: boolean,"attempts"?: number,"bcc"?: (string)[],"body": string,"cc"?: (string)[],"channel": string,"client_id": number,"contact_id": number,"conversation_id": number,"created_at"?: string,"created_by": string,"error_code"?: string | null,"from_number"?: string | null,"id"?: never,"locked_until"?: string | null,"request_id"?: string,"send_at": string,"sent_message_id"?: number | null,"status"?: string,"subject"?: string,"updated_at"?: string
                   }
                   Update: {
-                    "ai_assist"?: string | null,"ai_nonce"?: string | null,"attempts"?: number,"bcc"?: (string)[],"body"?: string,"cc"?: (string)[],"channel"?: string,"client_id"?: number,"contact_id"?: number,"conversation_id"?: number,"created_at"?: string,"created_by"?: string,"error_code"?: string | null,"from_number"?: string | null,"id"?: never,"locked_until"?: string | null,"request_id"?: string,"send_at"?: string,"sent_message_id"?: number | null,"status"?: string,"subject"?: string,"updated_at"?: string
+                    "ai_assist"?: string | null,"ai_nonce"?: string | null,"amounts_kept"?: boolean,"attempts"?: number,"bcc"?: (string)[],"body"?: string,"cc"?: (string)[],"channel"?: string,"client_id"?: number,"contact_id"?: number,"conversation_id"?: number,"created_at"?: string,"created_by"?: string,"error_code"?: string | null,"from_number"?: string | null,"id"?: never,"locked_until"?: string | null,"request_id"?: string,"send_at"?: string,"sent_message_id"?: number | null,"status"?: string,"subject"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -4900,6 +4920,12 @@ isOneToOne: false
 "ai_reply_take":
 { Args: { "p_client_id": number,"p_conversation_id": number,"p_key": number,"p_lock": string }; Returns: string
                            },
+"ai_rule_add":
+{ Args: { "p_body": string,"p_client_id": number,"p_from_edit"?: boolean }; Returns: Json
+                           },
+"ai_rule_change":
+{ Args: { "p_action": string,"p_body"?: string,"p_client_id": number,"p_id": number }; Returns: undefined
+                           },
 "ai_run_begin":
 { Args: { "p_client_id": number,"p_door": string,"p_job": string,"p_model": string }; Returns: number
                            },
@@ -4913,7 +4939,7 @@ isOneToOne: false
 { Args: { "p_client_id": number }; Returns: Json
                            },
 "ai_suggestion_store":
-{ Args: { "p_body": string,"p_client_id": number,"p_conversation_id": number,"p_nonce": string }; Returns: undefined
+{ Args: { "p_body": string,"p_client_id": number,"p_conversation_id": number,"p_held"?: string,"p_nonce": string }; Returns: undefined
                            },
 "ai_switch_set":
 { Args: { "p_client_id": number,"p_on": boolean }; Returns: boolean
@@ -4989,7 +5015,7 @@ isOneToOne: false
                            },
 "approvals_waiting":
 { Args: { "p_client_id"?: number }; Returns: {
-              "client_id": number,"contact_id": number,"drafts": Json,"enrollment_id": number,"node_id": string,"reviews": Json,"since": string,"subject_id": number,"subject_type": string,"timeout_at": string,"workflow_id": number
+              "client_id": number,"contact_id": number,"drafts": Json,"enrollment_id": number,"escalated": Json,"node_id": string,"reviews": Json,"since": string,"subject_id": number,"subject_type": string,"timeout_at": string,"workflow_id": number
             }[]
                            },
 "authorization_revoke":
@@ -5780,6 +5806,9 @@ isOneToOne: false
 "enrollment_approve":
 { Args: { "p_approve": boolean,"p_edits": Json,"p_enrollment_id": number,"p_node_id": string,"p_since": string }; Returns: undefined
                            },
+"enrollment_escalate":
+{ Args: { "p_enrollment_id": number,"p_node_id": string,"p_note"?: string,"p_since": string }; Returns: undefined
+                           },
 "enrollment_job_cancel":
 { Args: { "p_job_id": number }; Returns: number
                            },
@@ -5801,6 +5830,9 @@ isOneToOne: false
                            },
 "enrollment_retry":
 { Args: { "p_ids": (number)[] }; Returns: number
+                           },
+"enrollment_send_back":
+{ Args: { "p_enrollment_id": number,"p_node_id": string,"p_note": string,"p_since": string }; Returns: undefined
                            },
 "enrollment_skip":
 { Args: { "p_ids": (number)[] }; Returns: number
@@ -6811,10 +6843,16 @@ isOneToOne: false
 "scheduled_message_edit":
 { Args: { "p_bcc": (string)[],"p_body": string,"p_cc": (string)[],"p_id": number,"p_send_at": string,"p_subject": string }; Returns: Json
                            },
+"scheduled_message_texts":
+{ Args: { "p_client_id": number,"p_ids": (number)[] }; Returns: {
+              "body": string,"id": number,"subject": string
+            }[]
+                           },
 "scheduled_messages_claim":
 { Args: { "p_limit": number }; Returns: {
               "ai_assist": string | null,
 "ai_nonce": string | null,
+"amounts_kept": boolean,
 "attempts": number,
 "bcc": (string)[],
 "body": string,

@@ -8,6 +8,7 @@ export const AI_DOORS = {
   review_reply: "Review AI step",
   suggest: "Suggested reply",
   autopilot: "Auto-pilot",
+  judge: "Auto-pilot second check", // AIO-1 Part B (B5): its own door, under the Auto-pilot job
   call_summary: "Call summary",
   receptionist: "Receptionist",
   demo_chat: "Demo line chat",
@@ -43,6 +44,7 @@ export const AI_DOOR_JOBS: Record<AiDoor, AiJob> = {
   review_reply: "review_replies",
   suggest: "suggest",
   autopilot: "autopilot",
+  judge: "autopilot",
   call_summary: "call_summary",
   receptionist: "receptionist",
   demo_chat: "demo_line",
