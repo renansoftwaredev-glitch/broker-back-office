@@ -25,8 +25,8 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
     return new Response(null, { status: 303, headers: { Location: `/d/${token}?${query}`, "Cache-Control": "no-store" } });
   };
   return linkRoute(createAdminSupabase(), token, "check a code", async (link, db) => {
-    // fix round 2 (N1): the signer link's post limits [A], per link (every token of it) and per address (portalPostTooMany)
-    if (portalPostTooMany(link.linkId, request)) {
+    // fix round 2 (N1): the signer link's post limits [A], per token and per address (portalPostTooMany)
+    if (portalPostTooMany(token, request)) {
       const slow = answer({ error: "SLOW" }, 429);
       slow.headers.set("Retry-After", "60");
       return slow;

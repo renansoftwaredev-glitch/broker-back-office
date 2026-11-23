@@ -89,8 +89,8 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
   const cookie = sessionFrom(request.headers.get("cookie"));
   const session = cookie ? tokenHash(cookie) : null;
   return linkRoute(admin, token, "sign an application", async (link, db) => {
-    // fix round 3 (P1): the signer link's post limits [A], per link and per address, shared with the portal's code step
-    if (portalPostTooMany(link.linkId, request)) {
+    // fix round 3 (P1): the signer link's post limits [A], per token and per address, shared with the portal's code step
+    if (portalPostTooMany(token, request)) {
       const slow = refuse("SLOW", 429);
       slow.headers.set("Retry-After", "60");
       return slow;

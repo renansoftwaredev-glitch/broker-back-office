@@ -189,13 +189,15 @@ const LIMITS = {
   fit: { link: perMinute(POSTS_PER_MINUTE * 2), address: perMinute(IP_POSTS_PER_MINUTE * 2) },
 };
 
-// ES-2a fix round 2 (N1) and 3 (P1): the portal link's posts (/d/<token>/code and /d/<token>/sign) get the same limits, per link (every
-// token of it) and per address, counted once the token is accepted. True when this post is one too many (and then it is not counted).
+// ES-2a fix round 2 (N1) and 3 (P1): the portal link's posts (/d/<token>/code and /d/<token>/sign) get the same limits, per token and per
+// address, counted once the token is accepted. Per token, not per link (F1): the holder of an old, locked token must not use up the
+// applicant's fresh token; guesses are capped per link in the database. True when this post is one too many (and then it is not counted).
 const PORTAL_POSTS = { link: perMinute(POSTS_PER_MINUTE), address: perMinute(IP_POSTS_PER_MINUTE) };
-export function portalPostTooMany(linkId: number, request: Request): boolean {
+export function portalPostTooMany(token: string, request: Request): boolean {
+  const key = tokenHash(token);
   const address = `ip:${caller(request).ip ?? "unknown"}`;
-  if (PORTAL_POSTS.link.full(String(linkId)) || PORTAL_POSTS.address.full(address)) return true;
-  PORTAL_POSTS.link.add(String(linkId));
+  if (PORTAL_POSTS.link.full(key) || PORTAL_POSTS.address.full(address)) return true;
+  PORTAL_POSTS.link.add(key);
   PORTAL_POSTS.address.add(address);
   return false;
 }
