@@ -8,7 +8,7 @@ import { CLASS_LABELS, VaultUpload } from "@/components/funding/vault-upload";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { useSubmit } from "@/components/use-submit";
 import { Button } from "@/components/ui/button";
-import { saveVaultValue } from "@/lib/actions/vault";
+import { recordCallBack, saveVaultValue } from "@/lib/actions/vault";
 import { dayWords } from "@/lib/format";
 import { VALUE_KINDS, VALUE_LABELS, type ValueKind, type VaultClass } from "@/lib/vault/files";
 
@@ -139,6 +139,11 @@ export function VaultPanel({
               </table>
             </div>
           )}
+          {contactId !== null && canOpen && stored.has("account_number") && (
+            <Collapsible flat title="Record a call-back">
+              <CallBackForm clientId={clientId} contactId={contactId} />
+            </Collapsible>
+          )}
           {kinds.length > 0 && (
             <Collapsible flat title="Save a number">
               <ValueForm clientId={clientId} contactId={contactId} kinds={kinds} stored={stored} />
@@ -149,6 +154,38 @@ export function VaultPanel({
 
       {item && <VaultOpenDialog key={`${item.kind}-${item.id}`} item={item} onClose={close} />}
     </div>
+  );
+}
+
+// C603 (EN1000 B14): before a stored account number changes, the person who called the contact back on the number on file records it here
+// (the database keeps who, when and the number); it allows one change in the next 24 hours.
+function CallBackForm({ clientId, contactId }: { clientId: number; contactId: number }) {
+  const { formRef, busy, error, submit } = useSubmit();
+  const [status, setStatus] = useState("");
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setStatus("");
+    const made = await submit(() => recordCallBack({ client_id: clientId, contact_id: contactId }));
+    if (made) setStatus(`Call-back recorded to the number on file ending ${made.phoneLast4}. Save the new account number within 24 hours.`);
+  }
+
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
+      <p className="text-sm">
+        Call the contact back on the number on file, never a number given in the request to change it, and confirm the new account with
+        them. Then record the call-back here and save the new number within 24 hours.
+      </p>
+      <FormError id="vault-callback-error" message={error} />
+      <p role="status" className="meta min-h-5">
+        {status}
+      </p>
+      <div>
+        <Button type="submit" disabled={busy}>
+          Record the call-back
+        </Button>
+      </div>
+    </form>
   );
 }
 

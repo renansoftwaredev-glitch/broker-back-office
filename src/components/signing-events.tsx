@@ -111,7 +111,7 @@ export function SigningEvents({ events, timeZone, hosts = new Map() }: { events:
               <p className="text-sm">{`The link works until ${formatDateTime(e.detail.to, timeZone)}${e.detail.revived === true ? ", again after it had expired" : ""}.`}</p>
             )}
             {e.kind === "identity_passed" && isRecord(e.detail) && (
-              <p className="text-sm">{e.detail.check === "access_code" ? "With the access code the sender gave them" : "With a code emailed to them"}</p>
+              <p className="text-sm">{e.detail.check === "access_code" ? "With the access code the sender gave them" : e.detail.demo === true ? "With a demo code shown on screen" : "With a code emailed to them"}</p>
             )}
             {e.who && <p className="text-sm">{e.who}</p>}
             {host && e.kind === "signed" && <p className="text-sm">{`Signed in person, hosted by ${host}`}</p>}

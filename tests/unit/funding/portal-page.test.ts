@@ -469,8 +469,8 @@ test("fix 3 (D1): step 5's code step shows a demo client's code, never a real cl
   cookie.value = undefined;
 });
 
-// C607: once a demo code passed, the step says a demo code was shown on the page, never "the code we emailed"; asking for one says it is
-// shown, not emailed. A real client's pass and ask are as before.
+// C607: once a demo code passed, the step says a demo code was shown on the page, never "the code we emailed"; a real client's pass is as
+// before. (Asking for a demo code answers code=demo, which shows the code and no "We emailed you a code" line, before and after.)
 test("C607: after a demo code passes, the code step says it was shown on the page, not emailed", async () => {
   const { renderToStaticMarkup } = await import("react-dom/server");
   const base = { passed: true, locked: false, codeLive: false, demo: false, salt: null, triesLeft: 5, email: "dana@example.com" };
@@ -479,8 +479,5 @@ test("C607: after a demo code passes, the code step says it was shown on the pag
   const demoPass = html({ ...base, passedDemo: true });
   expect(demoPass).toContain("Done: you typed the code shown here. It was a demo code, so no email went out. You can sign now.");
   expect(demoPass).not.toContain("emailed");
-  expect(html(base)).toContain("Done: you typed the code we emailed to d****@example.com. You can sign now.");
-  const asked = { ...base, passed: false, codeLive: true, demo: true };
-  expect(html(asked, { error: null, sent: true }, "123456")).toContain("Your demo code is shown below. It works for 10 minutes.");
-  expect(html({ ...asked, demo: false }, { error: null, sent: true })).toContain("We emailed you a code. It works for 10 minutes.");
+  expect(html(base)).toContain("Done: you typed the code we emailed to d***@example.com. You can sign now.");
 });

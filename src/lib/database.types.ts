@@ -4953,6 +4953,9 @@ isOneToOne: false
 "anet_pay_open":
 { Args: { "p_client_id": number,"p_ref": string }; Returns: Json
                            },
+"anet_pay_rekey":
+{ Args: { "p_client_id": number,"p_invoice_id": number,"p_key": string,"p_url": string }; Returns: undefined
+                           },
 "app_error_record":
 { Args: { "p_code": string,"p_digest": string,"p_kind": string,"p_name": string,"p_route": string,"p_source": string,"p_stack": string }; Returns: undefined
                            },
@@ -5846,9 +5849,6 @@ isOneToOne: false
 "estimate_issue_link":
 { Args: { "p_client_id": number,"p_invoice_id": number,"p_key": string,"p_token_hash": string }; Returns: undefined
                            },
-"estimate_issue_token":
-{ Args: { "p_client_id": number,"p_invoice_id": number,"p_token_hash": string }; Returns: undefined
-                           },
 "estimate_view":
 { Args: { "p_token": string }; Returns: Json
                            },
@@ -6000,9 +6000,6 @@ isOneToOne: false
                            },
 "invoice_issue_link":
 { Args: { "p_client_id": number,"p_invoice_id": number,"p_key": string,"p_token_hash": string }; Returns: undefined
-                           },
-"invoice_issue_token":
-{ Args: { "p_client_id": number,"p_invoice_id": number,"p_token_hash": string }; Returns: undefined
                            },
 "invoice_link_renew":
 { Args: { "p_client_id": number,"p_invoice_id": number }; Returns: undefined
@@ -7251,6 +7248,9 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_limit": number,"p_offset": number }; Returns: {
               "action": string,"contact_name": string,"created_at": string,"deal_name": string,"id": number,"item_class": string,"item_kind": string,"item_number": number,"reason": string,"reason_text": string,"refusal": string,"source": string,"user_id": string
             }[]
+                           },
+"vault_callback_record":
+{ Args: { "p_client_id": number,"p_contact_id": number }; Returns: Json
                            },
 "vault_dispose_claim":
 { Args: Record<PropertyKey, never>; Returns: string

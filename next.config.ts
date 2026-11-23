@@ -88,16 +88,14 @@ const nextConfig: NextConfig = {
   // so file tracing cannot see its import of pdfjs-dist: the files it loads are listed here for that route
   // Task ES-2a: the signed copy and the fit check read their fonts and HarfBuzz's subsetter from disk (src/lib/signing/fonts.ts). "/**"
   // puts the Latin and script fonts and the wasm (about 2 MB) in every function, since the send action's dry run can stamp on any page.
-  // The 14 MB CJK font is in /s/** and /d/** by the lines below, and the tracer also follows fonts.ts's own reads into every route that
-  // imports it, which since fix round 2's box and option checks is every send path and the workflow step: 117 of 197 functions in the
-  // Release 10.17 build (2026-11-23; 78 client pages, 1 HQ and 1 agency page, 22 under /s/ and /d/, 8 under /b/, 1 under /e/, 5 under
-  // /api/hooks/, 1 at /api/engine), each 30 MB or more, the largest 35.4 MB. Fonts load lazily, so the copy costs only bundle size, well under
-  // Vercel's 250 MB. Keeping the CJK read out of the shared paths is parked as C606.
+  // C606: the 14 MB CJK font is read only to stamp a signed copy, by src/lib/signing/cjk-font.ts, which only the modules that stamp import
+  // (the send action's dry run and the signer's last step), so the tracer puts it in their routes alone; the fit and print checks on every
+  // other send path read the font's widths table (NotoSansCJKjp-metrics.json, bundled), and fonts.ts names each file by its whole path (the
+  // tracer took a folder's path whole). Traced routes holding the CJK font, 2026-11-23: 118 of 198 before, 15 after (the pages with the send,
+  // template and partner document forms, the contact and deal pages, /d/<token> with its sign route, and /s/<token>'s consent, fit and sign).
   outputFileTracingIncludes: {
     "/api/statement-worker": ["./node_modules/pdfjs-dist/package.json", "./node_modules/pdfjs-dist/legacy/build/*.mjs"],
     "/**": ["./src/assets/fonts/NotoSans-*.ttf", "./src/assets/fonts/GreatVibes-Regular.ttf", "./node_modules/harfbuzzjs/dist/harfbuzz-subset.wasm"],
-    "/s/**": ["./src/assets/fonts/NotoSansCJKjp-Regular.ttf"],
-    "/d/**": ["./src/assets/fonts/NotoSansCJKjp-Regular.ttf"],
   },
   turbopack: {
     rules: {

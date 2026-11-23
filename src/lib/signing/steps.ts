@@ -8,6 +8,7 @@ import { DISCLOSURE_VERSION, disclosureSha256, disclosureText, PORTAL_DISCLOSURE
 import { CHOICE_KINDS, dateSignedText, FILLED_KINDS, type FieldKind, initialsOf, isNumberValue, SIGNED_KINDS } from "./fields";
 import { type SigningLink, signerCode } from "./link";
 import { appUrl } from "@/lib/app-url";
+import { readCjkFont } from "./cjk-font";
 import { measureFaces, unprintable } from "./fonts";
 import { businessEmail, emailTurn, sendSigningDone, sendSigningTurn, tellCopies } from "./mail";
 import { type CertificateEvent, type FitEntry, fits, pageSizes, type StampSigner, stampSigned } from "./pdf";
@@ -481,5 +482,5 @@ async function stampLast(db: ScopedDb, admin: Admin, link: SigningLink, signers:
         prefill: f.prefill, // fix round 1 (I3)
       };
     }),
-  });
+  }, readCjkFont);
 }

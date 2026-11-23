@@ -9,6 +9,7 @@ import { randomBytes } from "node:crypto";
 import { PLACEHOLDERS, type PlaceholderContext } from "@/lib/automation/placeholders";
 import { type Field, type FieldKind, fieldsSchema, missingPrefill, type PREFILL_KEYS, prefillValues, signersWithoutSignature } from "@/lib/signing/fields";
 import { boxProblem, type CheckedBox, resaveWords } from "@/lib/signing/boxes";
+import { readCjkFont } from "@/lib/signing/cjk-font";
 import { checkPdf, checkPng, composePdf, type StampField, stampSigned, textToPdf } from "@/lib/signing/pdf";
 import { MAX_LOGO_BYTES, type WrittenDocument, writtenSchema } from "@/lib/signing/document";
 import { type Copies, copiesSchema, FIXED_SIGNERS, keptByName, MAX_SIGNERS, type Roles, rolesSchema } from "@/lib/signing/signers";
@@ -477,7 +478,7 @@ async function dryRun(bytes: Uint8Array, title: string, client: { name: string; 
         { position: 1, role: "Signer", name: "Signer", email: "signer@example.com", method: "typed", signedAt: new Date(), opened: null, consent: { version: 1, sha256: "0".repeat(64) }, events: [] },
       ],
       fields: sample,
-    });
+    }, readCjkFont);
   } catch {
     throw fail(UNPREPARED);
   }

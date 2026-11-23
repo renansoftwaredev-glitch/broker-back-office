@@ -150,37 +150,6 @@ test.describe.serial("the vault", () => {
     await expect(page.getByLabel("Kind of number").locator("option", { hasText: "SSN" })).toHaveCount(0);
   });
 
-  // C603 (EN1000 B14): a stored account number changes only after someone records a call-back to the contact's number on file
-  test("an owner replaces a stored account number only after recording a call-back to the number on file", async ({ page }) => {
-    localQuery(`update public.contacts set phone = '+13125550147' where client_id = ${clientId} and first_name = 'Robin' and last_name = 'Vault' returning id`);
-    await loginWithMfa(page, owner);
-    await openDeal(page);
-    await page.getByRole("link", { name: "Robin Vault" }).click();
-    await hydrated(page);
-    const documents = page.getByRole("region", { name: "Documents" });
-    await documents.getByText("Save a number", { exact: true }).click();
-    await documents.getByLabel("Kind of number").selectOption({ label: "Account number" });
-    await documents.getByLabel("Number", { exact: true }).fill("12345678");
-    await documents.getByRole("button", { name: "Save number" }).click();
-    const account = documents.getByRole("table", { name: "Numbers" }).getByRole("row").filter({ hasText: "Account number" });
-    await expect(account).toContainText("•••• 5678");
-
-    await documents.getByLabel("Kind of number").selectOption({ label: "Account number (replaces the saved one)" });
-    await documents.getByLabel("Number", { exact: true }).fill("87654321");
-    await documents.getByRole("button", { name: "Save number" }).click();
-    await expect(documents.getByText(/^A stored account number changes only after a call-back\./)).toBeVisible();
-    await expect(account).toContainText("•••• 5678");
-
-    await documents.getByText("Record a call-back", { exact: true }).click();
-    await documents.getByRole("button", { name: "Record the call-back" }).click();
-    await expect(documents.getByRole("status").filter({ hasText: "Call-back recorded" })).toHaveText(
-      "Call-back recorded to the number on file ending 0147. Save the new account number within 24 hours.",
-    );
-    await axe(page);
-    await documents.getByRole("button", { name: "Save number" }).click();
-    await expect(account).toContainText("•••• 4321");
-  });
-
   // Task 36 (FR58): the access log, for owners and admins only (the log's own policy): who, when, which item by class and number, the
   // action and the reason, newest first; never a file name, a value or a stored path
   test("an owner reads the vault access log from Funding HQ; staff, even with the vault grant, get a 404", async ({ page }) => {
@@ -227,5 +196,36 @@ test.describe.serial("the vault", () => {
       expect(response?.status(), `vault grant: ${grant}`).toBe(404);
       await expect(page.getByRole("table", { name: "Vault access log" })).toHaveCount(0);
     }
+  });
+
+  // C603 (EN1000 B14): a stored account number changes only after someone records a call-back to the contact's number on file
+  test("an owner replaces a stored account number only after recording a call-back to the number on file", async ({ page }) => {
+    localQuery(`update public.contacts set phone = '+13125550147' where client_id = ${clientId} and first_name = 'Robin' and last_name = 'Vault' returning id`);
+    await loginWithMfa(page, owner);
+    await openDeal(page);
+    await page.getByRole("link", { name: "Robin Vault" }).click();
+    await hydrated(page);
+    const documents = page.getByRole("region", { name: "Documents" });
+    await documents.getByText("Save a number", { exact: true }).click();
+    await documents.getByLabel("Kind of number").selectOption({ label: "Account number" });
+    await documents.getByLabel("Number", { exact: true }).fill("12345678");
+    await documents.getByRole("button", { name: "Save number" }).click();
+    const account = documents.getByRole("table", { name: "Numbers" }).getByRole("row").filter({ hasText: "Account number" });
+    await expect(account).toContainText("•••• 5678");
+
+    await documents.getByLabel("Kind of number").selectOption({ label: "Account number (replaces the saved one)" });
+    await documents.getByLabel("Number", { exact: true }).fill("87654321");
+    await documents.getByRole("button", { name: "Save number" }).click();
+    await expect(documents.getByText(/^A stored account number changes only after a call-back\./)).toBeVisible();
+    await expect(account).toContainText("•••• 5678");
+
+    await documents.getByText("Record a call-back", { exact: true }).click();
+    await documents.getByRole("button", { name: "Record the call-back" }).click();
+    await expect(documents.getByRole("status").filter({ hasText: "Call-back recorded" })).toHaveText(
+      "Call-back recorded to the number on file ending 0147. Save the new account number within 24 hours.",
+    );
+    await axe(page);
+    await documents.getByRole("button", { name: "Save number" }).click();
+    await expect(account).toContainText("•••• 4321");
   });
 });

@@ -338,6 +338,7 @@ insert into allowed (fn, role, definer, reason) values
   ('vault_open(text, bigint, text, text)', 'authenticated', true, 'definer: rows of clients the caller reaches only (private client-id helpers)'),
   ('vault_open_bursts(bigint)', 'authenticated', false, 'security invoker: runs under the caller''s own grants and row-level security'),
   ('vault_value_review_decide(bigint, boolean)', 'authenticated', true, 'definer: rows of clients the caller reaches only (private client-id helpers)'),
+  ('vault_callback_record(bigint, bigint)', 'authenticated', true, 'C603: a client the caller reaches only (require_client_access), with the vault power (CR007); records a call-back, audited'),
   ('vault_value_set(bigint, bigint, text, text, bytea, bytea, text)', 'authenticated', true, 'definer: a client the caller reaches only (require_client_access)'),
   ('watch_fee_record(bigint, bigint, date, bigint)', 'authenticated', true, 'definer: members with the money grant on the client only (require_money)'),
   ('watch_nothing_found(bigint)', 'authenticated', true, 'definer: a client the caller reaches only (require_client_access)'),

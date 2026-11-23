@@ -129,8 +129,27 @@ export async function saveVaultValue(input: { client_id: number; contact_id: num
       p_wrapped_key: bytea(wrapped),
       p_kek_version: version,
     });
-    if (error) throw vaultFailure(error, "save the number", "Only owners, admins and staff with vault access can replace a stored value.");
+    if (error?.code === "VT001") throw fail(CALL_BACK_FIRST);
+    if (error) throw vaultFailure(error, "save the number", REPLACE_POWER);
     return { ok: true, data: { last4: normal.last4 } };
+  });
+}
+
+// C603 (EN1000 B14): a stored account number changes only after a call-back to the contact's number on file (never a number given in the
+// request to change it), recorded here by the person who called; the database keeps who, when and the number, and allows one change
+// within 24 hours.
+const REPLACE_POWER = "Only owners, admins and staff with vault access can replace a stored value.";
+const CALL_BACK_FIRST =
+  "A stored account number changes only after a call-back. Call the contact on the number on file, confirm the new account with them, press Record the call-back, then save the new number.";
+export async function recordCallBack(input: { client_id: number; contact_id: number }): Promise<ActionResult<{ phoneLast4: string }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(z.object({ client_id: recordId(), contact_id: recordId() }), input);
+    const { data: made, error } = await supabase.rpc("vault_callback_record", { p_client_id: data.client_id, p_contact_id: data.contact_id });
+    if (error?.code === "VT002") {
+      throw fail("This contact has no phone number on file, so no call-back can be recorded. Keep the stored account number until a change is confirmed by phone.");
+    }
+    if (error) throw vaultFailure(error, "record the call-back", REPLACE_POWER);
+    return { ok: true, data: { phoneLast4: String((made as { phone_last4?: unknown } | null)?.phone_last4 ?? "") } };
   });
 }
 

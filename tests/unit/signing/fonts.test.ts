@@ -1,6 +1,7 @@
 import { PDFDict, PDFDocument, PDFName } from "@pdfme/pdf-lib";
 import { expect, test, vi } from "vitest";
 import { dateSignedText, MIN_TEXT_BOX, minTextWidth } from "@/lib/signing/fields";
+import { readCjkFont } from "@/lib/signing/cjk-font";
 import { measureFaces, unprintable } from "@/lib/signing/fonts";
 import { certificateLines, facePen, fitValue, fits, MIN_FIT_SIZE, type StampInput, stampSigned, textToPdf } from "@/lib/signing/pdf";
 
@@ -50,7 +51,7 @@ async function pageText(bytes: Uint8Array): Promise<string> {
 }
 
 test("Polish, Vietnamese, Greek, Cyrillic, Chinese, Japanese and Korean names print as typed, on the signature page and the certificate", async () => {
-  const bytes = await stampSigned(await input(NAMES));
+  const bytes = await stampSigned(await input(NAMES), readCjkFont);
   const text = await pageText(bytes);
   for (const name of NAMES) expect(text.split(name).length - 1, name).toBeGreaterThanOrEqual(2); // typed signature, name line, certificate
   expect(text).not.toContain("?");
@@ -58,7 +59,7 @@ test("Polish, Vietnamese, Greek, Cyrillic, Chinese, Japanese and Korean names pr
 });
 
 test("each font is embedded as a subset: a copy with CJK names stays small, and the typed signature is Great Vibes", async () => {
-  const bytes = await stampSigned(await input(NAMES));
+  const bytes = await stampSigned(await input(NAMES), readCjkFont);
   expect(bytes.length).toBeLessThan(400_000); // the CJK font alone is 14 MB, Noto Sans 430 KB
   const names = await fontNames(bytes);
   expect(names).toMatch(/NotoSans-Regular/);
@@ -67,7 +68,7 @@ test("each font is embedded as a subset: a copy with CJK names stays small, and 
 });
 
 test("a copy of Latin names only never embeds the CJK font", async () => {
-  const bytes = await stampSigned(await input(["Ann Lee"]));
+  const bytes = await stampSigned(await input(["Ann Lee"]), readCjkFont);
   expect(await fontNames(bytes)).not.toMatch(/NotoSansCJK/);
 });
 
@@ -111,7 +112,7 @@ test("item 11: the characters no embedded font prints (Hebrew, Arabic, emoji) ar
 });
 
 test("item 11: a copy with Hebrew or an emoji never embeds the CJK font, and prints each such character as its code, never U+FFFD", async () => {
-  const bytes = await stampSigned(await input(["Dana כהן 😀"]));
+  const bytes = await stampSigned(await input(["Dana כהן 😀"]), readCjkFont);
   expect(await fontNames(bytes)).not.toMatch(/NotoSansCJK/);
   const text = await pageText(bytes);
   expect(text).not.toContain("�");
