@@ -1553,3 +1553,22 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - FR-p: accepted. A brief in flight at deploy has no build_inputs (a one-time window, local only). A rule that loses freshness by date alone fires no trigger, but the save still compares it.
   - FR-q: accepted. The TDD RED gaps are low risk, because the assertions fail on the old bodies.
 - FR-1 fix round 1: brief task-fr1-fix1-brief.md (FR-d, FR-h, FR-j, FR-k, FR-l, FR-m, FR-n, FR-o, I-4, the reuse loop, the notice length). New migration 005210; 005200 is not edited. FIX BASE c40ad98dd. The implementer is resumed.
+- FR-1 fix round 1: DONE_WITH_CONCERNS at 8a441671 (migration 005210). Items 1 to 6 each had a RED run first. Implementer's runs:
+  - pgTAP: 313 files, 15896 tests;
+  - eval:grants: 92 passed, 5 skipped;
+  - npm test: only P5's 2 fail;
+  - typecheck and lint: clean;
+  - grants integration: 218 passed, and 3 failed in the suite run, but each passed alone (EN688). Two of them are timing flakes: handoff "nine blocks" at its 30 s limit, and the watch robots case.
+  - The e2e was not run: the implementer held back because release-10-18 holds the e2e lock (since 08:59Z).
+- Ruling FR-r:
+  - The prompt versions stay. A bump re-runs paid research and changes every cache key, for a change that only lists banned words.
+  - `value: null` on plain funder statements is accepted.
+  - Briefs saved before 005210 have no stored rule, and that is local only.
+  Cost if wrong: one prompt bump later.
+- Ruling FR-s: the e2e lock serializes full e2e runs only. Single specs on our own stack, app port and mock ports (4792/4788) run beside another lane's full run, as FR-1's first round did (EN841). The implementer's test:db and integration runs beside release-10-18 broke no rule. The controller runs grants-strategy and grants-guided-journey now. Cost if wrong: extra load beside their run, which EN841 already accepts.
+- FR-1 fix round 1 re-review dispatched (sonnet; package review-c40ad98dd..8a4416711.diff), and the two e2e specs started (test-runner).
+- FR-1 fix round 1 e2e (controller, test-runner) at 8a441671: grants-strategy and grants-guided-journey ran together at 1 worker on 4792/4788. Result: 22 passed, 0 failed, 0 flaky. The first start stopped at the Next.js upgrade notice; the same command was rerun and upgrade was never run. The ECONNRESET lines in the server log are aborted requests during navigation, not failures.
+- FR-1 fix round 1 re-review (sonnet): approved. All nine items are addressed, and the five re-created functions are whole. There is 1 Minor (fr1-fix1-re-review.md).
+- Ruling FR-t: the Minor stays. A stale reason names only the first lost approval per claim, but the brief is still saved stale and blocked, so only the words are incomplete. The out-of-scope notes (no headroom on redacted titles, shared FR-d test cases, the SQL and JS quote mismatch now staling) are accepted. The one about excluded guidance now being dropped gets a line in phase-4-contract-additions.md (controller edit). Cost if wrong: one extra word list later.
+- Task FR-1: complete (c40ad98d, 8a441671).
+- FR-2: BASE recorded after this ledger commit. Brief task-fr2-brief.md (L-1 to L-6); implementer dispatched (opus).
