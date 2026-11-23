@@ -2,7 +2,7 @@
 // Every model sentence passes sentenceProblem before it becomes audio (a failed one is never spoken); every fixed line passes wordProblem
 // (lines.ts). What a caller says is read here before the model: life-safety phrases, "are you a person?", a request for a person, money.
 // Auto-pilot (RXc-4) and chat (RXd-3a/3b) import these checks and keep their own reply paths.
-import { AMOUNT } from "@/lib/ai/step";
+import { hasAmount } from "@/lib/ai/amounts";
 import { linkLike } from "@/lib/ai/link-like";
 import { cardShaped, DIGIT_RUN, fillerless, maskVoice, type NumberRun, readNumbers, saidDigits, spokenDigits } from "./numbers";
 import { moneyTerms, PERSON_PHRASES, replyProblem, touchesTopic, withoutName } from "@/lib/conversations/autopilot-rules";
@@ -18,7 +18,7 @@ const SPEECH_VENDOR = new RegExp(`(?<![\\p{L}\\p{N}])(?:${RECEPTIONIST_VENDORS.j
 // the receptionist's own words, not TOOL_WORDS ("chatbot" only), which client copy shares
 const BOT = /(?<![\p{L}\p{N}])(?:ro)?bots?(?![\p{L}\p{N}])/iu;
 // M1: an amount said in words: number words next to a money word ("fifty dollars", "two grand", "ninety-nine cents"); digits before "cents"
-// or "grand" too (AMOUNT has the rest: "$40", "40 bucks")
+// or "grand" too (hasAmount has the rest: "$40", "40 bucks", "50k")
 const NUMBER_WORD =
   "(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|few|couple|several|half)";
 const SPOKEN_AMOUNT = new RegExp(`\\b${NUMBER_WORD}(?:[\\s-]+(?:and[\\s-]+)?${NUMBER_WORD})*[\\s-]+(?:dollars?|bucks|cents?|grand)\\b|\\d[\\d,.]*\\s*(?:cents?|grand)\\b`, "i");
@@ -35,7 +35,7 @@ export function wordProblem(text: string, business = "", money = false): WordPro
   if (claimProblems(own).length > 0) return "claims";
   if (vendorProblem(own) || SPEECH_VENDOR.test(own)) return "vendor";
   if (BOT.test(own)) return "bot";
-  if (AMOUNT.test(own) || SPOKEN_AMOUNT.test(own)) return "amount";
+  if (hasAmount(own) || SPOKEN_AMOUNT.test(own)) return "amount";
   if (linkLike(own) !== null) return "link";
   if (money && moneyTerms(own)) return "money";
   return null;

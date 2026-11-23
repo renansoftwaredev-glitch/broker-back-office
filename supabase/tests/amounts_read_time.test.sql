@@ -92,7 +92,7 @@ select is(array[has_function_privilege('authenticated', 'public.message_texts(bi
                 has_function_privilege('service_role', 'private.money_reader(bigint)', 'execute')],
   array[true, true, false, false, false, false, false], 'members call the two readers; anon neither; the mask and its rule are no API role''s');
 select is((select count(*)::int from pg_proc p where p.oid in ('public.message_texts(bigint, bigint[])'::regprocedure, 'public.conversation_previews(bigint, bigint[])'::regprocedure,
-                                                              'public.conversation_search_hits(bigint, text)'::regprocedure)
+                                                              'public.conversation_search_hits(bigint, text, bigint[])'::regprocedure)
              and p.prosecdef and coalesce(p.proconfig @> array['search_path=""'], false)), 3, 'the readers are definers with search_path ''''');
 
 -- ---------------------------------------------------------------- staff without the money grant on our funding client

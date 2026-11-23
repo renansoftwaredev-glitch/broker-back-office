@@ -3,7 +3,7 @@ create extension if not exists pgtap with schema extensions;
 -- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id.
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
-select plan(19);
+select plan(22);
 
 -- Self-contained: every agency deleted inside this file's transaction (own_agency_id goes null with it), put back by the rollback.
 do $$ begin
@@ -65,7 +65,7 @@ select matches(pg_temp.masked_plan(), 'messages_masked_search_idx', 'a match on 
 reset enable_seqscan;
 select is((select p.provolatile from pg_proc p where p.oid = 'private.mask_amounts(text)'::regprocedure), 'i', 'the mask is immutable');
 select ok(obj_description('private.mask_amounts(text)'::regprocedure, 'pg_proc') ~ 'REINDEX', 'its comment says a change to it re-indexes in the same migration');
-select ok((select p.prosrc !~ 'querytree' from pg_proc p where p.oid = 'public.conversation_search_hits(bigint, text)'::regprocedure),
+select ok((select p.prosrc !~ 'querytree' from pg_proc p where p.oid = 'public.conversation_search_hits(bigint, text, bigint[])'::regprocedure),
   'the search no longer narrows by the stored words');
 select is(array[has_function_privilege('service_role', 'private.mask_amounts(text)', 'execute'), has_function_privilege('authenticated', 'private.mask_amounts(text)', 'execute'),
                 has_function_privilege('anon', 'private.mask_amounts(text)', 'execute'), has_schema_privilege('service_role', 'private', 'usage')],
@@ -83,7 +83,17 @@ select is(pg_temp.found((select of_ from fx), 'room'), 'Rm3,Rm4', '... as for a 
 select is(pg_temp.found((select of_ from fx), 'thanks'), 'Ana', 'the masked words are searched through the index');
 select is(pg_temp.found((select of_ from fx), 'can or zz'), 'Ana', '... an "or" too');
 select is(pg_temp.found((select of_ from fx), '-zz'), 'Ana,Rm3,Rm4', '... and a negative term alone');
+select is((select string_agg(k.first_name || '=' || coalesce(h.body, '-'), ',' order by k.first_name)
+           from public.conversation_search_hits((select of_ from fx), 'room', '{}'::bigint[]) h join public.contacts k on k.id = h.contact_id),
+  'Rm3=-,Rm4=-', 'p_snippets empty: the contacts that match, without their words (the inbox''s first call)');
+select is((select string_agg(k.first_name || '=' || coalesce(h.body, '-'), ',' order by k.first_name)
+           from public.conversation_search_hits((select of_ from fx), 'room', array(select id from public.contacts where client_id = (select of_ from fx) and first_name = 'Rm4')) h
+           join public.contacts k on k.id = h.contact_id),
+  'Rm3=-,Rm4=Room 400, pay [amount]', '... and the words of the contacts asked for only, masked (the page''s rows)');
 reset role;
+select is(array[has_function_privilege('authenticated', 'public.conversation_search_hits(bigint, text, bigint[])', 'execute'),
+                has_function_privilege('anon', 'public.conversation_search_hits(bigint, text, bigint[])', 'execute')],
+  array[true, false], 'members call the search helper; anon does not');
 
 -- ---------------------------------------------------------------- item 2: the conversation's flag
 select is((select array_agg(k.first_name || '=' || c.amounts_kept order by k.first_name) from conversations c join contacts k on k.id = c.contact_id where c.client_id = (select of_ from fx)),

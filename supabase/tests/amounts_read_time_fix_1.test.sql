@@ -128,8 +128,10 @@ select is(array[pg_temp.hits((select of_ from fx), 'invoice -400.00'), pg_temp.h
   array['', 'Ana: Your invoice for $1,200.00 is due. Pay $400.00 now.'], 'the money grant: matched on the stored words, as before');
 select is(pg_temp.found((select of_ from fx), '-400.00'), 4, '... so a negative term leaves out the conversation whose only message holds the figure (Pay)');
 reset role;
-select ok((select p.prosrc ~ 'querytree' from pg_proc p where p.oid = 'public.conversation_search_hits(bigint, text)'::regprocedure),
-  'the index still narrows a hidden caller''s search by the query''s positive part');
+-- fix round 2 (EN1002): the masked words' own index replaced the narrowing (amounts_read_time_fix_2.test.sql)
+select ok((select p.prosrc !~ 'querytree' and strpos(p.prosrc, 'private.mask_amounts(m.body)) @@ v_tsq') > 0
+           from pg_proc p where p.oid = 'public.conversation_search_hits(bigint, text, bigint[])'::regprocedure),
+  'a hidden caller''s search matches the masked words, with no narrowing by the stored ones');
 
 -- ---------------------------------------------------------------- L2, M2: cut previews
 select is((select preview from conversations c join contacts k on k.id = c.contact_id where k.client_id = (select of_ from fx) and k.first_name = 'Cut'),

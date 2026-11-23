@@ -22,7 +22,7 @@ function cases(): [string, string][] {
 
 test("the case table is read whole", () => {
   const rows = cases();
-  expect(rows).toHaveLength(75);
+  expect(rows).toHaveLength(76);
   expect(rows[0]).toEqual(["Pay $400.00 now", "Pay [amount] now"]);
   expect(rows.find(([said]) => said.startsWith("Room "))).toBeDefined();
 });

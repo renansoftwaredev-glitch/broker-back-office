@@ -1557,14 +1557,14 @@ isOneToOne: true
                   ]
                 },"conversations": {
                   Row: {
-                    "ai_pause": string | null,"ai_paused_at": string | null,"archived_at": string | null,"client_id": number,"contact_id": number,"created_at": string,"id": number,"inbound_seq": number,"last_at": string,"last_channel": string,"last_direction": string,"last_inbound_at": string | null,"preview": string,"unread": number,"updated_at": string
+                    "ai_pause": string | null,"ai_paused_at": string | null,"amounts_kept": boolean,"archived_at": string | null,"client_id": number,"contact_id": number,"created_at": string,"id": number,"inbound_seq": number,"last_at": string,"last_channel": string,"last_direction": string,"last_inbound_at": string | null,"preview": string,"unread": number,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "ai_pause"?: string | null,"ai_paused_at"?: string | null,"archived_at"?: string | null,"client_id": number,"contact_id": number,"created_at"?: string,"id"?: never,"inbound_seq"?: number,"last_at": string,"last_channel": string,"last_direction": string,"last_inbound_at"?: string | null,"preview"?: string,"unread"?: number,"updated_at"?: string
+                    "ai_pause"?: string | null,"ai_paused_at"?: string | null,"amounts_kept"?: boolean,"archived_at"?: string | null,"client_id": number,"contact_id": number,"created_at"?: string,"id"?: never,"inbound_seq"?: number,"last_at": string,"last_channel": string,"last_direction": string,"last_inbound_at"?: string | null,"preview"?: string,"unread"?: number,"updated_at"?: string
                   }
                   Update: {
-                    "ai_pause"?: string | null,"ai_paused_at"?: string | null,"archived_at"?: string | null,"client_id"?: number,"contact_id"?: number,"created_at"?: string,"id"?: never,"inbound_seq"?: number,"last_at"?: string,"last_channel"?: string,"last_direction"?: string,"last_inbound_at"?: string | null,"preview"?: string,"unread"?: number,"updated_at"?: string
+                    "ai_pause"?: string | null,"ai_paused_at"?: string | null,"amounts_kept"?: boolean,"archived_at"?: string | null,"client_id"?: number,"contact_id"?: number,"created_at"?: string,"id"?: never,"inbound_seq"?: number,"last_at"?: string,"last_channel"?: string,"last_direction"?: string,"last_inbound_at"?: string | null,"preview"?: string,"unread"?: number,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -5406,7 +5406,7 @@ isOneToOne: false
 { Args: { "p_id": number,"p_seen_seq": number }; Returns: number
                            },
 "conversation_search_hits":
-{ Args: { "p_client": number,"p_q": string }; Returns: {
+{ Args: { "p_client": number,"p_q": string,"p_snippets"?: (number)[] }; Returns: {
               "body": string,"contact_id": number
             }[]
                            },

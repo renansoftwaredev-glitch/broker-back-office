@@ -84,13 +84,14 @@ insert into shapes (said, masked) values
 (U&'fifty k', U&'fifty k'),
 (U&'fifty thousand', U&'fifty thousand'),
 (U&'half a million', U&'half a million'),
+(U&'A dollar sign alone: no amount', U&'A dollar sign alone: no amount'),
 -- shapes:end
 (null, null);
 delete from shapes where said is null;
 
 select results_eq('select private.mask_amounts(said) from shapes order by n', 'select masked from shapes order by n',
   'private.mask_amounts gives each case of the table');
-select is((select count(*)::int from shapes), 75, 'the table''s 75 cases');
+select is((select count(*)::int from shapes), 76, 'the table''s 76 cases');
 
 select * from finish();
 rollback;
