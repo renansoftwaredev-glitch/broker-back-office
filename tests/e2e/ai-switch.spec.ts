@@ -9,10 +9,10 @@ const ownerEmail = "e2e-ai-switch-owner@example.com";
 const staffEmail = "e2e-ai-switch-staff@example.com";
 const adminEmail = "e2e-ai-switch-admin@example.com";
 const CLIENT = "E2E AI Switch";
-const SPA = "E2E AI Switch Spa"; // fix round 2 (F2): a healthcare pack, where AI replies are never used
+const CREDIT = "E2E AI Switch Credit"; // fix round 2 (F2): a credit repair client, where AI replies are never used
 const DEMO = "E2E AI Switch Demo"; // fix round 2 (F3): a client with a demo line
 let clientId: number;
-let spaId: number;
+let creditId: number;
 let demoId: number;
 let owner: Awaited<ReturnType<typeof signedUp>>;
 let staff: Awaited<ReturnType<typeof signedUp>>;
@@ -20,12 +20,12 @@ let admin: Awaited<ReturnType<typeof signedUp>>;
 
 test.describe.serial("Settings, AI", () => {
   test.beforeAll(async () => {
-    for (const name of [CLIENT, SPA, DEMO]) await deleteClientsNamed(name);
+    for (const name of [CLIENT, CREDIT, DEMO]) await deleteClientsNamed(name);
     owner = await signedUp(ownerEmail, { role: "owner" });
     clientId = await createPackClient(owner, CLIENT, "hvac");
     staff = await signedUp(staffEmail, { role: "staff", clientIds: [clientId] });
     admin = await signedUp(adminEmail, { role: "admin" });
-    spaId = await createPackClient(owner, SPA, "med-spa");
+    creditId = await createPackClient(owner, CREDIT, "credit-repair");
     demoId = await createPackClient(owner, DEMO, "hvac");
     superuser(`insert into public.demo_prospects (agency_id, client_id, business_name, trade) select agency_id, id, 'Demo Air', 'hvac' from public.clients where id = ${demoId}`);
     // the ledger as the doors write it: three calls this month (the newest a refusal) and the month's use, which the ledger's sums agree with
@@ -36,7 +36,7 @@ test.describe.serial("Settings, AI", () => {
     superuser(`insert into public.ai_usage (client_id, month, cost_microcents, calls) values (${clientId}, private.usage_month(${clientId}), 2000000, 3)`);
   });
   test.afterAll(async () => {
-    for (const name of [CLIENT, SPA, DEMO]) await deleteClientsNamed(name);
+    for (const name of [CLIENT, CREDIT, DEMO]) await deleteClientsNamed(name);
     await deleteUserByEmail(ownerEmail);
     await deleteUserByEmail(staffEmail);
     await deleteUserByEmail(adminEmail);
@@ -148,15 +148,15 @@ test.describe.serial("Settings, AI", () => {
     await expect(jobs.getByRole("switch", { name: "Auto-pilot" })).toBeDisabled();
     await expect(jobs.getByText("0 of 20 suggested replies sent. Auto-pilot unlocks at 20, so the team sees how suggested replies read first.")).toBeVisible();
     await expect(jobs.getByRole("switch", { name: "Suggest a reply when a text comes in" })).toBeEnabled();
-    const health = "AI replies are not used for businesses whose industry pack handles health information.";
-    await page.goto(`/clients/${spaId}/settings/ai`);
+    const never = "AI replies are never used for funding or credit repair businesses.";
+    await page.goto(`/clients/${creditId}/settings/ai`);
     await hydrated(page);
     for (const name of ["Auto-pilot", "Suggest a reply when a text comes in"]) await expect(jobs.getByRole("switch", { name })).toBeDisabled();
-    await expect(jobs.getByText(health)).toHaveCount(2);
+    await expect(jobs.getByText(never)).toHaveCount(2);
     for (const name of ["Suggested replies", "Receptionist", "Call summaries"]) await expect(jobs.getByRole("switch", { name, exact: true })).toBeEnabled();
     await axe(page);
-    await page.goto(`/clients/${spaId}/settings/ai-replies`);
-    await expect(page.getByText(health)).toBeVisible();
+    await page.goto(`/clients/${creditId}/settings/ai-replies`);
+    await expect(page.getByText(never)).toBeVisible();
   });
 
   // AIO-1 fix round 2 (correctness F3): an admin sees the Demo line job too (the page asks the service role, read only, whether the client

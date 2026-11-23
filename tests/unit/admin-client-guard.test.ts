@@ -80,6 +80,10 @@ const ALLOWED = [
   // the client its own getClient already reached, to show the button
   "src/lib/actions/conversations.ts",
   "src/app/(app)/clients/*/conversations/page.tsx", // [clientId] reads as a glob class, so *
+  // AIO-1 fix round 2 (correctness F3): Settings, AI. The member's own session reads the client and the page refuses anyone but owners and
+  // admins first; only then does the service role say, read only and through scopedDb, whether the client has a demo line (demo_prospects is
+  // the owners' to read), so admins see the Demo line job too
+  "src/app/(app)/clients/*/settings/ai/page.tsx",
   // Task 34a: the customer's invoice link has no user, like /s/; its page and view action call invoice_view (service role) with the token,
   // which decides everything (never a draft, never a client in Deleted)
   "src/app/(public)/i/**",
@@ -247,6 +251,16 @@ test("proposals (Audit Task 14): the send reads the draft's audit with the membe
 // Task DS-4 (EN812 M7, DS-2 review): the demo line's setup reaches the service role in one place, the website pre-fill (its AI guard and
 // count), only through scopedDb; its action checks the owner and reads the prospect with the member's own session first. Save and Make live
 // never reach it (tests/unit/demo/prospect-actions.test.ts runs the actions in that order).
+// AIO-1 fix round 2 (correctness F3): Settings, AI asks the service role one thing, after the owners-and-admins check: whether the client
+// has a demo prospect, a read through scopedDb
+test("Settings, AI: after the owners-and-admins check, the service role only reads whether the client has a demo line, through scopedDb", () => {
+  const page = readFileSync("src/app/(app)/clients/[clientId]/settings/ai/page.tsx", "utf8");
+  expect(page.match(/createAdminSupabase()/g)).toHaveLength(1);
+  expect(page).toMatch(/scopedDb(createAdminSupabase(), client.id).select("demo_prospects", "id").limit(1)/);
+  expect(page.indexOf("if (!canManageBilling(await getMemberRoles(), client.agency_id)) notFound();")).toBeGreaterThan(-1);
+  expect(page.indexOf("notFound();")).toBeLessThan(page.indexOf("scopedDb(createAdminSupabase()"));
+});
+
 test("demo line (DS-4): Start checks the owner and reads the prospect as the member before the pre-fill, the one service-role reach, through scopedDb", () => {
   const actions = readFileSync("src/lib/actions/demo-prospects.ts", "utf8");
   const prefill = readFileSync("src/lib/demo/prefill.ts", "utf8");
