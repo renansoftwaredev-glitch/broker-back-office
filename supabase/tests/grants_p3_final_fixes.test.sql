@@ -199,14 +199,14 @@ update grant_strategy_briefs set inputs_hash = null where id = pg_temp.b('K1', '
 set local role service_role;
 select is(grant_brief_reuse(pg_temp.b('K1', 'g-final', 5), repeat('e', 64), '{"applicationId": 1}'), null::bigint, 'call 0 finds no earlier brief built from its inputs');
 reset role;
-select is((select build_inputs from grant_strategy_briefs where id = pg_temp.b('K1', 'g-final', 5)), '{"applicationId": 1}'::jsonb,
+select is((select inputs from grant_brief_build_inputs where brief_id = pg_temp.b('K1', 'g-final', 5)), '{"applicationId": 1}'::jsonb,
   'I-1 (c): and the building brief keeps the inputs call 0 read, which every later call builds from');
 select throws_ok(format($$select grant_brief_reuse(%s, %L, '[]')$$, pg_temp.b('K1', 'g-final', 5), repeat('e', 64)), '22023', null, 'inputs are an object');
 select throws_ok(format($$select grant_brief_save(%s, %L)$$, pg_temp.b('K1', 'g-final', 5), pg_temp.save_p('Located in Texas.', '{"changed": ["weather"]}')),
   '22023', null, 'a change is one of the parts of the inputs');
 select lives_ok(format($$select grant_brief_save(%s, %L)$$, pg_temp.b('K1', 'g-final', 5), pg_temp.save_p('Located in Texas.', '{"changed": ["check", "facts"]}')),
   'a save whose inputs changed since call 0 keeps the paid work');
-select is(array[pg_temp.status(pg_temp.b('K1', 'g-final', 5)), (select build_inputs::text from grant_strategy_briefs where id = pg_temp.b('K1', 'g-final', 5))],
+select is(array[pg_temp.status(pg_temp.b('K1', 'g-final', 5)), (select inputs::text from grant_brief_build_inputs where brief_id = pg_temp.b('K1', 'g-final', 5))],
   array['stale: The eligibility check and the facts it read changed while it was built.', null],
   'and names each change in its stale reason; the kept inputs are cleared');
 select is(pg_temp.told('grant_brief_stale_at_save:' || pg_temp.b('K1', 'g-final', 5) || ':%'),
@@ -232,9 +232,10 @@ select is(pg_temp.status(pg_temp.b('K1', 'g-final', 6)), 'stale: A fact it cites
 
 -- before call 0 nothing was paid: inputs_changed, in words that name what call 0 compares
 select pg_temp.brief('K1', 'g-final', 7, 'building', '55555555-5555-5555-5555-555555555555');
-update grant_strategy_briefs set build_inputs = '{"applicationId": 1}' where id = pg_temp.b('K1', 'g-final', 7);
+insert into grant_brief_build_inputs (brief_id, inputs) values (pg_temp.b('K1', 'g-final', 7), '{"applicationId": 1}');
 select grant_brief_fail(pg_temp.b('K1', 'g-final', 7), 'inputs_changed');
-select is(array[(select status || ' ' || coalesce(build_inputs::text, 'none') from grant_strategy_briefs where id = pg_temp.b('K1', 'g-final', 7)),
+select is(array[(select b.status || ' ' || coalesce((select i.inputs::text from grant_brief_build_inputs i where i.brief_id = b.id), 'none')
+                 from grant_strategy_briefs b where b.id = pg_temp.b('K1', 'g-final', 7)),
                 (pg_temp.told('grant_brief_failed:' || pg_temp.b('K1', 'g-final', 7) || ':%'))[1]],
   array['failed none', '2: The strategy brief for Grant g-final could not be built: the funder research or the grant''s official record changed before it started. Ask for it again.'],
   'a failed brief keeps no inputs, and its words say what changed before it started');

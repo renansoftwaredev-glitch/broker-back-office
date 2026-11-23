@@ -4,6 +4,7 @@
 // (quote-check.ts); the SBA size standard is never read from a document (staff look it up and cite it, spec §7.1).
 import { z } from "zod";
 import { ENTITY_TYPES, FACT_CATALOGUE, type FactKey, STAFF_LOOKED_UP } from "@/lib/grants/facts";
+import { escapeSource } from "@/lib/grants/research/prompts/extract";
 import type { PageText } from "./text";
 
 export const EXTRACT_MAX_FACTS = 60; // [A] spec §16; grant_facts_save_extracted holds the same cap
@@ -88,8 +89,9 @@ export const FACTS_SYSTEM = [
 /**
  * The document's pages as the model reads them, each after its "[page n]" marker, inside <document> delimiters. The wrapper is only a
  * reading aid: the boundary is runAiStructured's input tags, which the document cannot close because step.ts escapes every "<" in the
- * input (this wrapper's own tags included).
+ * input (this wrapper's own tags included). FR-2 L-5: each page goes through escapeSource, as the Phase 3 prompts' sources do (fix I-3),
+ * so a page's own "<" or "<" never looks like the wrapper's tag; checkQuotes reads &lt; back as "<".
  */
 export function factsInput(pages: readonly PageText[]): string {
-  return `<document>\n${pages.map((p) => `[page ${p.page}]\n${p.text}`).join("\n\n")}\n</document>`;
+  return `<document>\n${pages.map((p) => `[page ${p.page}]\n${escapeSource(p.text)}`).join("\n\n")}\n</document>`;
 }

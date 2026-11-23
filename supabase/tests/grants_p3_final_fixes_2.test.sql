@@ -60,14 +60,18 @@ create function pg_temp.app(p_company text, p_grant text) returns bigint languag
 -- a brief as the worker leaves it: building, or built an hour ago (ready or approved), with an inputs hash of its version's digit
 create function pg_temp.brief(p_company text, p_grant text, p_version int, p_status text) returns bigint
 language sql security definer as $$
-  insert into public.grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version, status, inputs_hash, built_at, recommendation_cap,
-                                            requested_by, approved_by, approved_at, recommendation, build_inputs)
-  select a.client_id, a.workspace_id, a.id, a.opportunity_id, p_version, p_status, left(repeat(p_version::text, 64), 64),
-         case when p_status <> 'building' then now() - interval '1 hour' end, 'investigate', '55555555-5555-5555-5555-555555555555',
-         case when p_status = 'approved' then '22222222-2222-2222-2222-222222222222'::uuid end, case when p_status = 'approved' then now() end,
-         case when p_status = 'approved' then 'investigate' end, case when p_status = 'building' then '{"applicationId": 1}'::jsonb end
-  from public.grant_applications a where a.id = pg_temp.app(p_company, p_grant)
-  returning id $$;
+  with b as (
+    insert into public.grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version, status, inputs_hash, built_at, recommendation_cap,
+                                              requested_by, approved_by, approved_at, recommendation)
+    select a.client_id, a.workspace_id, a.id, a.opportunity_id, p_version, p_status, left(repeat(p_version::text, 64), 64),
+           case when p_status <> 'building' then now() - interval '1 hour' end, 'investigate', '55555555-5555-5555-5555-555555555555',
+           case when p_status = 'approved' then '22222222-2222-2222-2222-222222222222'::uuid end, case when p_status = 'approved' then now() end,
+           case when p_status = 'approved' then 'investigate' end
+    from public.grant_applications a where a.id = pg_temp.app(p_company, p_grant)
+    returning id, status),
+  -- FR-2 L-6: a building brief's copy of its inputs lives beside it
+  i as (insert into public.grant_brief_build_inputs (brief_id, inputs) select b.id, '{"applicationId": 1}' from b where b.status = 'building')
+  select id from b $$;
 create function pg_temp.b(p_company text, p_grant text, p_version int) returns bigint language sql security definer as $$
   select id from public.grant_strategy_briefs where application_id = pg_temp.app(p_company, p_grant) and version = p_version $$;
 create function pg_temp.status(p_id bigint) returns text language sql security definer as $$
@@ -215,7 +219,8 @@ insert into grant_jobs (kind, payload, client_id, status, attempts, last_error_c
   values ('build_brief', jsonb_build_object('brief_id', pg_temp.b('K1', 'g-two', 10), 'call', 1), pg_temp.client(), 'failed', 6, 'db_error'),
          ('build_brief', jsonb_build_object('brief_id', pg_temp.b('K1', 'g-two', 10), 'call', 2), pg_temp.client(), 'failed', 6, 'db_error');
 select private.grant_job_failed(j) from grant_jobs j where j.kind = 'build_brief' order by j.id;
-select is((select status || ' ' || fail_code || ' ' || coalesce(build_inputs::text, 'none') from grant_strategy_briefs where id = pg_temp.b('K1', 'g-two', 10)),
+select is((select b.status || ' ' || b.fail_code || ' ' || coalesce((select i.inputs::text from grant_brief_build_inputs i where i.brief_id = b.id), 'none')
+           from grant_strategy_briefs b where b.id = pg_temp.b('K1', 'g-two', 10)),
   'failed job_failed none', 'FR-n: a build_brief job that dies with its brief still building fails the brief, and its inputs go');
 select is(pg_temp.told('grant_brief_failed:' || pg_temp.b('K1', 'g-two', 10) || ':%'),
   array['2: The strategy brief for Grant g-two could not be built. Ask for it again.', '3: The strategy brief for Grant g-two could not be built. Ask for it again.',

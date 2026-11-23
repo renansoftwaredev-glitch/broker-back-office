@@ -402,8 +402,9 @@ it("keeps building when a fact is edited between call 1 and call 2: the brief is
   expect(briefCalls()).toBe(calls + 4); // calls 2 and 3 were made, on what call 0 read
   const brief = (await briefsOf(one.applicationId)).find((b) => b.id === id)!;
   expect(brief).toMatchObject({ status: "stale", fail_code: null, draft_claims: {} });
-  expect(ok(await admin.from("grant_strategy_briefs").select("stale_reason, build_inputs").eq("id", id).single(), "read the reason"))
-    .toEqual({ stale_reason: "The facts it read changed while it was built.", build_inputs: null });
+  // FR-2 L-6: the copy of the inputs lives beside the brief (grant_brief_build_inputs) and goes at the save
+  expect(ok(await admin.from("grant_strategy_briefs").select("stale_reason, build:grant_brief_build_inputs(inputs)").eq("id", id).single(), "read the reason"))
+    .toEqual({ stale_reason: "The facts it read changed while it was built.", build: null });
   expect((await claimsOf(id)).length).toBeGreaterThan(0);
 });
 

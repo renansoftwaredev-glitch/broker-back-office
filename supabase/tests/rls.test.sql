@@ -522,7 +522,7 @@ set local role authenticated;
 select is(
   pg_temp.visible_tables(),
   (select string_agg(tablename, ',' order by tablename) from pg_tables where schemaname = 'public'
-     and tablename not in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs', 'grant_research_cache')), -- grants Task 5: the service role's queue; grants P3 Task 21: the research cache
+     and tablename not in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs', 'grant_research_cache', 'grant_brief_build_inputs')), -- grants Task 5: the service role's queue; grants P3 Task 21: the research cache; P3 FR-2 L-6: a building brief's inputs
   'member with MFA sees rows in every public table (but the partner portal''s service-only tables, Task 94a, and grant_jobs)');
 select is((select count(*) from contacts), 1::bigint, 'member sees only their own agency''s contacts');
 select is(
@@ -552,7 +552,8 @@ select is(
                                                      'grant_program_details', 'grant_program_candidates', 'grant_program_verifications', -- grants P3 Task 43a: a grant's or an agency's, no client_id
                                                      'grant_watched_pages', 'grant_source_checks', -- grants P3 Task 49: a public page's or an agency's, no client_id
                                                      'grant_eligibility_findings', -- grants Task 20: a check's, by its workspace (no client_id)
-                                                     'grant_jobs', 'grant_research_cache')), -- grants Task 5: the service role's queue (members read codes through grant_job_status); grants P3 Task 21: the research cache, no client_id
+                                                     'grant_jobs', 'grant_research_cache', -- grants Task 5: the service role's queue (members read codes through grant_job_status); grants P3 Task 21: the research cache, no client_id
+                                                     'grant_brief_build_inputs')), -- grants P3 FR-2 L-6: a building brief's copy of its inputs, the service role's only
   'the same check finds the member''s own client in every client table');
 
 -- cross-tenant writes
@@ -747,7 +748,7 @@ select is(
    where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p')
      and not exists (select 1 from pg_policies p
                      where p.schemaname = 'public' and p.tablename = c.relname and p.cmd = 'SELECT')
-     and c.relname not in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs', 'grant_research_cache')),
+     and c.relname not in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs', 'grant_research_cache', 'grant_brief_build_inputs')),
   0::bigint, 'every public table has a select policy (but the partner portal''s links, sessions and tries, Task 94a, and grant_jobs, grants Task 5: no privilege, no policy)');
 select is(
   (select count(*) from pg_class c
@@ -809,7 +810,8 @@ select is(
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks',
                                  'grant_eligibility_findings', -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
-              when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs', 'grant_research_cache') then '' -- grants Task 5: the service role's queue
+              when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs', 'grant_research_cache',
+                                 'grant_brief_build_inputs') then '' -- grants Task 5: the service role's queue; P3 FR-2 L-6: a building brief's inputs
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows', 'workflow_folders',
                                  'messaging_settings', 'clients', 'a2p_registrations', 'payment_settings', 'coupons')

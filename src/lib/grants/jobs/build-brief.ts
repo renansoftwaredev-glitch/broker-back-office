@@ -5,8 +5,8 @@ import "server-only";
 //  * Call 0 first holds them to the request's own record (the research, the grant's version) and asks grant_brief_reuse: a ready brief
 //    of the same application built from the same inputs is the answer, and this one is gone (FR-1 fix round 1: never an approved one, which
 //    is not in force at call 0, so a rebuild after Investigate further or a send-back builds). Otherwise the hash and the inputs
-//    are stored (build_inputs), code's claims are held to what the save refuses (fix round 1: else save_refused, before any spend), and the
-//    most the four calls can cost is checked against the monthly limit once (spec §6.7).
+//    are stored (grant_brief_build_inputs, which no member reads: FR-2 L-6), code's claims are held to what the save refuses (fix round 1:
+//    else save_refused, before any spend), and the most the four calls can cost is checked against the monthly limit once (spec §6.7).
 //  * Final review I-1 (c), ruling T42c-d: every later job builds from the inputs call 0 stored, so a change after call 0 never ends the build.
 //    Before the save the inputs are read again, and what changed (briefChanges) goes to grant_brief_save, which keeps the paid work and marks
 //    the brief stale. inputs_changed is left for a change before call 0, where nothing was paid.
@@ -64,7 +64,7 @@ export const buildBrief: GrantJobHandler = async (job, { admin, deadline }) => {
   const clientId = job.client_id;
   const db = scopedDb(admin, clientId); // the paying account's own meter
   const { data: brief, error } = await admin.from("grant_strategy_briefs")
-    .select("id, client_id, workspace_id, application_id, opportunity_id, status, inputs_hash, profile_id, profile_inputs_hash, opportunity_hash, draft_claims, build_inputs, test_data")
+    .select("id, client_id, workspace_id, application_id, opportunity_id, status, inputs_hash, profile_id, profile_inputs_hash, opportunity_hash, draft_claims, test_data, build:grant_brief_build_inputs(inputs)")
     .eq("id", p.brief_id).maybeSingle();
   if (error) throw dbError("read a brief", error);
   if (!brief || brief.status !== "building") return; // reused, built or ended: nothing to do
@@ -80,7 +80,7 @@ export const buildBrief: GrantJobHandler = async (job, { admin, deadline }) => {
   try {
     // final review I-1 (c), ruling T42c-d: the inputs call 0 read, kept on the brief, are what every later call and the save build from
     const first = brief.inputs_hash === null;
-    let inputs = first || brief.build_inputs === null ? await gatherBriefInputs(admin, brief.application_id) : (brief.build_inputs as unknown as BriefInputs);
+    let inputs = first || !brief.build ? await gatherBriefInputs(admin, brief.application_id) : (brief.build.inputs as unknown as BriefInputs);
     const hash = brief.inputs_hash ?? briefInputsHash(inputs);
     const run = (usage: AiUsage | null, outcome: string, code: string | null, extra: Record<string, number> = {}) =>
       addRun(admin, {

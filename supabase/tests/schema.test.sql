@@ -216,7 +216,8 @@ select is(
                 then 'authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
               when c.relname = 'grant_research_cache' then '' -- grants P3 Task 21: no privilege for any role; grant_research_cache_get and _put reach it
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries',
-                                 'grant_jobs') -- grants Task 5: the job queue, the service role's only (members read codes through grant_job_status)
+                                 'grant_jobs', -- grants Task 5: the job queue, the service role's only (members read codes through grant_job_status)
+                                 'grant_brief_build_inputs') -- grants P3 FR-2 L-6: a building brief's copy of its inputs, the service role's only
                 then 'service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
               when c.relname in ('signing_requests', 'signing_signers') then 'authenticated:SELECT,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
               when c.relname in ('sync_jobs', 'proposal_versions', 'consents', 'signing_written_files')

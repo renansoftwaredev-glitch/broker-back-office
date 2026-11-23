@@ -468,6 +468,9 @@ export const CODE_MESSAGES: Record<string, string> = {
   GR057: "A public grant is checked by its own source's sync. Watch a program staff verified, or a list of programs.",
   // Phase 3 final review I-1 (b): grant_brief_request, while a re-check of the application is queued or running (it saves a new check)
   GR058: "Being recalculated. Try again in a minute.",
+  // Phase 3 FR-2 (security review L-4): a removal note, an AI rule's replace note or a knowledge item's summary note naming one of the agency's
+  // customers (every owner, admin and staff member of the agency reads them)
+  GR059: "This note is read by everyone in your agency. Leave out the customer's name.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.
