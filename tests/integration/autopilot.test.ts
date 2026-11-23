@@ -1000,6 +1000,20 @@ test("B5: a failed check, a pass under 0.7, or a check that cannot run sends not
   }
 });
 
+// fix round 1 (correctness L1): a first name longer than the task title has room for is cut, so the handover never fails (and is never retried)
+test("B5: a held reply's handover cuts a long first name", async () => {
+  const c = await client("Judge long name");
+  const name = `Bartholomew${"x".repeat(89)}`;
+  ok(await admin.from("contacts").update({ first_name: name }).eq("id", c.contactId).select("id"), "give a long first name");
+  claude.judge = { verdict: "fail", reason: "It does not answer the question.", confidence: 0.9 };
+  await textIn(c, "Should I clear some space around the unit?");
+  expect(await sweep()).toBe(0);
+  const over = await handedOver(c);
+  expect(over.pause).toBe("doubt");
+  expect(over.tasks.map((t) => t.title)).toEqual([`Reply to ${name.slice(0, 40)}: ${HANDOVER_WORDS.doubt}`]);
+  expect(ok(await admin.from("ai_runs").select("door").eq("client_id", c.clientId).order("id"), "read the AI runs")).toEqual([{ door: "autopilot" }, { door: "judge" }]);
+});
+
 test("B5: the check is told when the contact may not be texted", async () => {
   const c = await client("Judge stopped");
   const real = vi.mocked(runAiStep).getMockImplementation()!;

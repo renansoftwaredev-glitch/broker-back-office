@@ -73,7 +73,7 @@ describe("B5 the second check", () => {
     const { model, system, messages } = sent(create);
     expect(model).toBe("claude-haiku-5-5");
     for (const line of ["names AI", "promises", "amount", "Do not disturb", "does not answer", "standing rules"]) expect(system).toContain(line);
-    expect(system.indexOf("Call it a visit, never an appointment.")).toBeLessThan(system.indexOf("Fail the message"));
+    expect(system.indexOf("Call it a visit, never an appointment.")).toBeGreaterThan(system.indexOf("Fail the message")); // fix round 1 (security L1): after the checklist
     expect(system).not.toMatch(/offer of funding/); // the funding line only on funding
     expect(messages[0]!.content).toContain('"reply":"Yes, Thursday works."');
     expect(messages[0]!.content).toContain('"contact.texts":"allowed"');
@@ -110,16 +110,18 @@ describe("B2 standing rules", () => {
     expect(draftRule("Thanks!", "Thanks! Please have the gate open.")).toBe('Also say "Please have the gate open."');
     expect(draftRule("Sure, we can do that. Our techs are the best!", "Sure, we can do that.")).toBe('Do not say "Our techs are the best!"');
     expect(draftRule("Same words.", "  Same   words. ")).toBeNull();
-    const long = draftRule("Hi.", `Hi. ${"Please keep the dog inside while the technician works on the unit. ".repeat(6)}`);
+    // fix round 1 (correctness I2): more than 6 words on a side is a rewrite, never copied: an empty box
+    expect(draftRule("Hi.", `Hi. ${"Please keep the dog inside while the technician works on the unit. ".repeat(6)}`)).toBe("");
+    const long = draftRule("Hi.", `Hi. ${Array.from({ length: 6 }, (_, i) => `Pleasekeepthedoginsidewhileweworkonit${i}`).join(" ")}`);
     expect(long!.length).toBeLessThanOrEqual(RULE_MAX);
-    expect(long).toMatch(/^Also say "Please keep the dog inside .*\.\.\."$/);
+    expect(long).toMatch(/^Also say "Pleasekeepthedoginside.*\.\.\."$/);
     expect(draftRule('He said "hi".', 'He said "hello".')).toBe(`Write "'hello'." instead of "'hi'."`);
   });
 });
 
 describe("B11 after-call fields", () => {
   it("each is checked against its list; anything else is dropped, never guessed", () => {
-    expect(Object.keys(CALL_INTENTS)).toEqual(["book", "change_booking", "quote", "question", "problem", "billing", "sales", "other"]);
+    expect(Object.keys(CALL_INTENTS)).toEqual(["book", "change_booking", "quote", "apply", "question", "problem", "billing", "sales", "other"]);
     expect(CALL_URGENCIES).toEqual(["low", "normal", "urgent"]);
     expect(callFields({ intent: "book", urgency: "urgent", follow_up: true })).toEqual({ intent: "book", urgency: "urgent", follow_up: true });
     expect(callFields({ intent: "Book", urgency: "URGENT", follow_up: "yes" })).toEqual({ intent: null, urgency: null, follow_up: null });
@@ -206,8 +208,14 @@ describe("B16 in the statement reader and the business audit", () => {
     const answer = { is_bank_statement: true, unreadable_pages: [], periods: [period([{ payee: "Summit Ridge Capital", page: 1 }, { payee: "Fast Fund Partners", page: 2 }, { payee: "Kapital Now", page: 3 }])] };
     const texts = ["10/01 ACH DEBIT SUMMIT RIDGE CAPITAL 500.00", "10/02 ACH DEBIT FFP LLC 500.00", ""];
     const { answer: kept, flag } = verifyPayees(answer, texts);
-    expect(kept.periods[0]!.lender_payments.map((l) => l.payee)).toEqual(["Summit Ridge Capital", "", ""]);
-    expect(flag).toEqual({ kind: "payee_unconfirmed", page: 2, detail: "Lender names not found on their page (pages 2–3), so they are not shown. Check the statement." });
+    // fix round 1 (correctness I1): a dropped name keeps a hidden key of its own, shown as unnamed
+    expect(kept.periods[0]!.lender_payments.map((l) => payeeWords(l.payee))).toEqual(["Summit Ridge Capital", "a lender not named on its page", "a lender not named on its page"]);
+    expect(flag).toEqual({
+      kind: "payee_unconfirmed",
+      page: 2,
+      detail:
+        "Lender names not found on their page (page 2), so they are not shown. Check the statement. Lender names on page 3 cannot be checked: the page has no text layer (a scan), so the names are not shown. Read them off the statement.",
+    });
     expect(verifyPayees({ ...answer, periods: [period([{ payee: "Summit Ridge Capital", page: 1 }])] }, texts).flag).toBeNull();
     expect([payeeWords("Summit Ridge Capital"), payeeWords("")]).toEqual(["Summit Ridge Capital", "a lender not named on its page"]);
   });

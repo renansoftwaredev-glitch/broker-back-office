@@ -148,6 +148,16 @@ const PUBLISH_CASES: [string, WorkflowDefinition, Expected][] = [
     def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"], [draft("n_draft02", "reply")]), send("n_send001", "{{draft.reply}}")]),
     one("n_send001", "AI_NEEDS_APPROVAL"),
   ],
+  // AIO-1 Part B fix round 1 (correctness L2): an approval whose reviewed draft a run can arrive without (AP008 would leave it undecidable)
+  [
+    "APPROVAL_DRAFT_MISSING: the draft is written on one branch only",
+    def([ifElse("n_if00001", [[draft("n_draft01", "reply")]]), approval("n_appr001", ["reply"])]),
+    one("n_appr001", "APPROVAL_DRAFT_MISSING"),
+  ],
+  ["APPROVAL_DRAFT_MISSING: no step writes the draft", def([approval("n_appr001", ["reply"])]), one("n_appr001", "APPROVAL_DRAFT_MISSING")],
+  ["APPROVAL_DRAFT_MISSING: the draft is written after the approval", def([approval("n_appr001", ["reply"]), draft("n_draft01", "reply")]), one("n_appr001", "APPROVAL_DRAFT_MISSING")],
+  ["control: an approval in a branch after that branch's draft", def([ifElse("n_if00001", [[draft("n_draft01", "reply"), approval("n_appr001", ["reply"])]])]), []],
+  ["control: an approval that reviews no draft", def([approval("n_appr001", [])]), []],
   [
     "control: a draft of another name written inside a branch leaves the approval standing",
     def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), ifElse("n_if00001", [[draft("n_draft02", "other")]]), send("n_send001", "{{draft.reply}}")]),
@@ -449,6 +459,9 @@ describe("publishErrors", () => {
     expect(messageOf(def([goTo("n_goto001", "n_gone001")]), "GOTO_TARGET")).toBe("Go back to an earlier step.");
     expect(messageOf(def([exit("n_exit001"), task("n_task001")]), "UNREACHABLE")).toBe("Nothing after this step can run.");
     expect(messageOf(def([draft("n_draft01", "reply"), send("n_send001", "{{draft.reply}}")]), "AI_NEEDS_APPROVAL")).toBe("An AI draft must be approved before it is sent.");
+    expect(messageOf(def([ifElse("n_if00001", [[draft("n_draft01", "reply")]]), approval("n_appr001", ["reply"])]), "APPROVAL_DRAFT_MISSING")).toBe(
+      'This approval step reviews the draft "reply", but a run can reach it without that draft written, and then it could never be approved. Put the AI draft step that writes "reply" before this approval on every path, or take "reply" out of this approval.',
+    );
     expect(messageOf(def([approval("n_appr001", [], [send("n_send001", "Sorry")])]), "APPROVAL_TIMEOUT_SENDS")).toBe("A timed-out approval never sends.");
     expect(messageOf(def([task("n_task001"), approval("n_appr001", [], [goTo("n_goto001", "n_task001")])]), "APPROVAL_TIMEOUT_JOINS")).toBe(
       "A timed-out approval ends the run here: its steps cannot go back to earlier steps.",

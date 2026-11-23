@@ -15,7 +15,7 @@ import { CODE_MESSAGES } from "@/lib/actions/common";
 import type { Database } from "@/lib/database.types";
 import { checkPdf } from "@/lib/funding/statement-scan";
 import { failureCode, RETRY_MINUTES, retryAt, runStatementWorker } from "@/lib/funding/statement-server";
-import { READ_WORDS, summarizeRead, verifyPayees } from "@/lib/funding/statements";
+import { payeeWords, READ_WORDS, summarizeRead, verifyPayees } from "@/lib/funding/statements";
 import { seal, toBase64 } from "@/lib/vault/crypto";
 import { documentContext } from "@/lib/vault/files";
 import { newWrappedKey } from "@/lib/vault/server";
@@ -400,7 +400,7 @@ describe("B16: payees checked against their page's text", () => {
       expect(verified.flag, name).toBeNull();
       if (payees.length === 0) continue;
       const made = { ...answer, periods: answer.periods.map((p) => ({ ...p, lender_payments: p.lender_payments.map((l) => ({ ...l, payee: "Invented Lending Group" })) })) };
-      expect(verifyPayees(made, check.texts).answer.periods.flatMap((p) => p.lender_payments.map((l) => l.payee)), name).toEqual(payees.map(() => ""));
+      expect(verifyPayees(made, check.texts).answer.periods.flatMap((p) => p.lender_payments.map((l) => payeeWords(l.payee))), name).toEqual(payees.map(() => "a lender not named on its page"));
     }
     expect(checked).toBeGreaterThan(0);
   });

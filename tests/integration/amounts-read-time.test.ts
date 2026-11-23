@@ -166,4 +166,11 @@ test("Send later: staff without the money grant read a scheduled message masked;
   expect(ok(await admin.from("scheduled_messages").select("subject, body, send_at").eq("id", ours).single(), "read it")).toEqual({ subject: SUBJECT, body: BODY, send_at: expect.any(String) });
   expect((await staff.client.rpc("scheduled_message_edit", { p_id: ours, p_subject: MASKED.subject, p_body: `${MASKED.body} Thanks!`, p_cc: [], p_bcc: [], p_send_at: later })).error?.code).toBe("CV010");
   expect((await staff.client.rpc("scheduled_message_edit", { p_id: plain, p_subject: SUBJECT, p_body: `${BODY} Thanks!`, p_cc: [], p_bcc: [], p_send_at: later })).error).toBeNull();
+  // fix round 1 (security M1): over a figure they cannot see, the copies stay as they are, or a new bcc would receive the real words
+  for (const copies of [{ p_cc: [], p_bcc: ["staff-own@example.test"] }, { p_cc: ["staff-own@example.test"], p_bcc: [] }]) {
+    expect((await staff.client.rpc("scheduled_message_edit", { p_id: ours, p_subject: MASKED.subject, p_body: MASKED.body, ...copies, p_send_at: later })).error?.code).toBe("CV010");
+  }
+  expect(ok(await admin.from("scheduled_messages").select("cc, bcc").eq("id", ours).single(), "read the copies")).toEqual({ cc: [], bcc: [] });
+  expect((await money.client.rpc("scheduled_message_edit", { p_id: ours, p_subject: SUBJECT, p_body: BODY, p_cc: [], p_bcc: ["books@example.test"], p_send_at: later })).error).toBeNull();
+  expect((await staff.client.rpc("scheduled_message_edit", { p_id: plain, p_subject: SUBJECT, p_body: BODY, p_cc: [], p_bcc: ["staff-own@example.test"], p_send_at: later })).error).toBeNull();
 });

@@ -210,9 +210,12 @@ test("Needs changes: the draft is written again with the note and the draft sent
   expect(await waitingFor(owner, c.id)).toEqual([]); // out of the queue until it is written again
   await tick({ providers: { ai: ai.client } });
   expect(await draftOf(runId)).toBe("Thanks so much for having us today, Ana. See you next spring!");
-  const asked = (ai.create.mock.calls.at(-1)![0] as unknown as { system: string }).system;
-  expect(asked).toContain('Their note: "Mention next spring\'s check."');
-  expect(asked).toContain('The last draft: "Thanks for having us, Ana!"');
+  // fix round 1 (correctness M4): the last draft and the note are input data; the instructions keep only the fixed line
+  const asked = ai.create.mock.calls.at(-1)![0] as unknown as { system: string; messages: { content: string }[] };
+  expect(asked.system).toContain("Thank them for the visit. A person sent the last draft back for changes");
+  expect(asked.system).not.toMatch(/next spring|Thanks for having us/);
+  expect(asked.messages[0]!.content).toContain('"approval.note":"Mention next spring\'s check."');
+  expect(asked.messages[0]!.content).toContain('"approval.last_draft":"Thanks for having us, Ana!"');
   const queue = await waitingFor(owner, c.id);
   expect(queue.map((a) => [a.drafts, a.escalated])).toEqual([[{ reply: "Thanks so much for having us today, Ana. See you next spring!" }, null]]);
   expect((await tasksOf(c.id)).map((t) => [t.title, t.done_at === null])).toEqual([["Approve a message for Ana", false], ["Approve a message for Ana", true]]);

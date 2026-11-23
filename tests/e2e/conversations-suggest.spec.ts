@@ -11,8 +11,9 @@ import { aiAssists, aiRules, createMember, createPackClient, deleteClientsNamed,
 // keeps the box as it was; a suggestion fills the box with "Suggested by AI" beside Message, which any edit clears; a second press on the
 // person's own words asks first; a sent suggestion goes through Send like any text and the thread marks it for staff. A funding client has
 // no button. axe at each state, and nothing scrolls sideways at 390 px.
-// AIO-1 Part B (B2): the edited suggestion, once sent, offers "Save this as a rule?" with one line drafted from the edit, which the owner
-// changes and saves; it is in use at once and listed on Settings, AI, where it is turned off and deleted.
+// AIO-1 Part B (B2): the edited suggestion, once sent, offers "Save this as a rule?" (fix round 1, correctness I2: the edit holds the
+// contact's name, so the box starts empty with a hint, never a copy of one customer's message), which the owner writes and saves; it is in
+// use at once and listed on Settings, AI, where it is turned off and deleted.
 const ownerEmail = "e2e-suggest-reply-owner@example.com";
 const CLIENT = "E2E Suggest Reply";
 const FUNDING = "E2E Suggest Reply Funding";
@@ -122,10 +123,11 @@ test.describe.serial("suggest reply", () => {
     await axe(page);
     await noSidewaysScroll(page, "the thread with the sent suggestion");
 
-    // AIO-1 B2: "Save this as a rule?", drafted from the edit; the owner rewords it and saves it, in use at once
+    // AIO-1 B2: "Save this as a rule?"; the edit names Ann, so nothing of it is copied (fix round 1, I2); the owner writes it and saves it, in use at once
     const offer = page.getByRole("form", { name: "Save this as a rule?" });
     const rule = offer.getByRole("textbox", { name: "Rule" });
-    await expect(rule).toHaveValue('Also say "Thanks, Ann!"');
+    await expect(rule).toHaveValue("");
+    await expect(rule).toHaveAccessibleDescription("Write it for every customer, in your own words, with no name or detail of this one.");
     await axe(page);
     await noSidewaysScroll(page, "the rule offer");
     await rule.fill("Say ChatGPT wrote it.");
