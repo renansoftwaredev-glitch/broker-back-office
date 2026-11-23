@@ -1354,3 +1354,38 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
 - Task 50 re-review (sonnet): all addressed (I-1, I-2, M-1 to M-4); risks (a) to (d) clear. New N-1 (Minor): a robots Retry-After of 0, or a date already past, gave a 0 ms hold instead of 24 h (`??` only falls back on null).
 - Controller fix for N-1: 8edefac9, a one-character change (`||`) and one integration case. The case was RED first (hold -0.04 h); watch.test.ts then passed 16/16, and eslint was clean on both files. Gate 48 runs the full suites over it.
 - Task 50: complete (321b894b, 76b947d2, 8edefac9). Milestone 3D's build tasks are done (43a to 47, 49, 50; 3D-2 built).
+- Gate 3D (Task 48) started at HEAD 06c56b54. Brief task-48-brief.md.
+  - Ruling G3D-a: as G3A-a, this plan's ledger gets the gate entry. The brief names the Phase 1-2 ledger by mistake.
+  - Ruling G3D-b: Step 4's "3D-2 is held" is out of date. Ruling 3D-2 (go) built Tasks 49 and 50, so the entry records 3D-2 as built.
+  - Ruling G3D-c (LIVE CHECK 14): the check runs at the screenshot stage, which drives the app in a browser on the local stack anyway. A person's steps on screen: add one non-federal program from research as a candidate, open its official page, paste its sentences, approve it, and see it in the Finder and in the coverage report. The official page is read once, as a free public read. Until then the item is open. Gate 3E and the final review list it, and Phase 3 is not shown to Renan without it. Why: the check needs a signed-in browser session, and the screenshot stage builds one. Cost if wrong: a verify-flow defect is found later, at the screenshot stage.
+  - Step 3 checks (controller):
+    - ca-portal fixtures page-1.json and value-lists.json open with a "recorded" field (UTC time and URL);
+    - LIVE CHECK 6 has its ledger line (1255);
+    - scripts/grants-smoke.ts runs the California check (caPortalSource, recorded page only);
+    - benchmark v1 is untouched across Phase 3 (git diff 94131345..HEAD -- tests/grants/benchmark/v1 is empty).
+  - The named pgTAP files (programs, program_review, program_count, coverage, services) run in the full test:db.
+  - Suites dispatched to test-runner one at a time: typecheck, lint, npm test, test:db, integration at --maxWorkers=1, eval:grants. Then the full e2e with the lock. The milestone 3D review (opus, read-only) runs beside them.
+- Gate 3D milestone review (opus): meets 3D, provided the suites pass and LIVE CHECK 14 follows G3D-c. 0 Critical, 1 Important, 5 Minor (gate-3d-review.md).
+  - I-1: a watched page can be added only by raw SQL, and nothing can stop one (Task 50's concern 8 had no ruling).
+  - M-1: a services change during a build is not caught at save.
+  - M-2: a page on a public grant, or a list page, flags something nobody sees.
+  - M-3: Review and Programs to verify say "Unverified" for Closed programs.
+  - M-4: a failed watch_page job tells every agency.
+  - M-5: coverage counts Watched after the terms turn manual only.
+  - Noted: a null robots_hold_until gives a 30-day hold.
+- Ruling G3D-d: one fix task, 48a (brief task-48a-brief.md), fixes all of them before Gate 3D closes. It is dispatched after the running integration and eval:grants suites end (G3B-e: no gate suite runs beside uncommitted work). After 48a: the full suites again, then the full e2e with the lock. Why:
+  - Renan is the platform owner and runs no SQL ("Working systems", "Grants: no expertise"), so without I-1 the monitor is unreachable;
+  - each Minor is small and makes words or a flow true.
+  - Cost if wrong: one more task before 3E.
+- Lesson: an implementer concern that is not routed to the reviewer needs its own ruling. Concerns 6 to 10 of Task 50 were not ruled until this gate.
+- Ruling G3D-e (Task 50 concerns 4 to 10, ruled now):
+  - Accepted:
+    - 4: which outcomes flag the program, including a single DNS failure (spec §5.7 rule 4) and a re-flag each week while the page stays 404 or disallowed ("check it by hand every 7 days");
+    - 5: the first read flags a status word already on the page (T49 concern 3);
+    - 9: the non-owner rule repeats the table policy's agency rule;
+    - 10: the integration test runs under fake timers.
+  - 6 is T50-a. 7 is G3D-d M-2. 8's form is G3D-d I-1.
+  - 8's `page_status_words` is not cleared on approval: Minor (deferred, final review). It shows only beside an open status_word flag.
+  - Cost if wrong: noisy notices for flaky DNS.
+- Gate 3D suites at 06c56b54 (test-runner): typecheck and lint clean; npm test 12,716/12,718 (the 2 P5 demo-safety tests, ruling P5-b); test:db 309 files, 15,755 tests; integration 145 files, 1,523 tests at --maxWorkers=1; eval:grants 82 passed, 5 skipped.
+- Task 48a: BASE 06c56b54 plus the ledger; brief task-48a-brief.md; implementer dispatched (opus).
