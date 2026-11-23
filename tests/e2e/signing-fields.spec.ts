@@ -2,7 +2,7 @@ import { PDFDocument } from "@pdfme/pdf-lib";
 import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
-import { axe, type Credentials, expand, hydrated, loginWithMfa } from "./helpers";
+import { axe, type Credentials, expand, hydrated, loginWithMfa, signAndAgree } from "./helpers";
 import { createMember, createPackClient, dealContact, dealStage, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDeal, seedSigningSender } from "./users";
 
 // Documents & Contracts, fields and templates (engine Task 85b): an owner places fields on a PDF with the keyboard alone and saves a
@@ -179,7 +179,7 @@ test.describe.serial("fields and templates", () => {
     await sign.getByLabel(/I agree to use electronic records/).check();
     await sign.getByLabel("Company name, page 1").fill("Casey Co LLC");
     await sign.getByLabel("Type your name").fill("Casey Fields");
-    await sign.getByRole("button", { name: "Sign and agree" }).click();
+    await signAndAgree(sign);
     await expect(sign.getByRole("status").first()).toHaveText("Signed 1 of 2. You will get the signed copy by email when everyone has signed.");
     await client.close();
 
@@ -192,7 +192,7 @@ test.describe.serial("fields and templates", () => {
     await expect(counter.getByText("Filled by signer 1 (Client): Company name, page 1: Casey Co LLC")).toBeVisible();
     await counter.getByLabel(/I agree to use electronic records/).check();
     await counter.getByLabel("Type your name").fill("Owner Countersigner");
-    await counter.getByRole("button", { name: "Sign and agree" }).click();
+    await signAndAgree(counter);
     await expect(counter.getByRole("status").first()).toHaveText("Thank you. You signed this document.");
     await own.close();
 

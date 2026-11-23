@@ -59,7 +59,7 @@ test.describe("the signing field editor", () => {
       await page.keyboard.press("Enter");
       await expect(field).toBeFocused();
     } else {
-      const kind = page.getByRole("group", { name: "Kinds of field to drag onto a page" }).getByText("Signature", { exact: true });
+      const kind = page.getByRole("group", { name: "Kinds of field: press one, then click a page" }).getByRole("button", { name: "Signature", exact: true });
       const firstPage = page.getByRole("list", { name: "Pages of the document" }).getByRole("listitem").first().locator("div.relative");
       await kind.scrollIntoViewIfNeeded();
       const from = (await kind.boundingBox())!;

@@ -1,7 +1,7 @@
 import { PDFDocument } from "@pdfme/pdf-lib";
 import type { Locator } from "@playwright/test";
 import { expect, test } from "@playwright/test";
-import { hydrated } from "./helpers";
+import { hydrated, signAndAgree } from "./helpers";
 import { createClientAsAdmin, deleteClientsNamed, seedSigningRequest, signingMethods } from "./users";
 
 // Task QF-7: QA-3 phase B's PUB-038 (passed), ported as an editor spec (Chromium, Firefox and WebKit, playwright.editors.config.ts): the
@@ -43,7 +43,7 @@ test("a signature drawn with the mouse signs the document, and it reads signed a
   for (let i = 1; i <= 10; i++) await page.mouse.move(box.x + 20 + i * 20, box.y + box.height / 2 + (i % 2 ? 15 : -15), { steps: 2 });
   await page.mouse.up();
   await expect(page.getByText("Drawing ready.")).toBeVisible();
-  await page.getByRole("button", { name: "Sign and agree" }).click();
+  await signAndAgree(page);
   await expect(page).toHaveURL(/\?done=signed$/);
 
   await page.reload(); // the signed page has no form or button left to wait for
@@ -112,7 +112,7 @@ test.describe("at twice the screen's density", () => {
     expect(after).toMatch(/^data:image\/png;base64,/);
     expect(after).not.toBe(before); // the saved drawing is the redrawn canvas
 
-    await page.getByRole("button", { name: "Sign and agree" }).click();
+    await signAndAgree(page);
     await expect(page).toHaveURL(/\?done=signed$/);
     expect((await signingMethods(clientId)).at(-1)).toBe("drawn");
   });

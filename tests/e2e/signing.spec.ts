@@ -4,7 +4,7 @@ import { PDFDocument } from "@pdfme/pdf-lib";
 import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
-import { ageMfa, axe, type Credentials, expand, hydrated, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
+import { ageMfa, axe, type Credentials, expand, hydrated, loginWithMfa, PAGE_LOAD_MS, signAndAgree } from "./helpers";
 import { closeClientToday, createMember, createPackClient, dealContact, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDeal, seedSigningSender } from "./users";
 
 // Documents & Contracts, the staff side (engine Task 84b): an owner sends a PDF from a deal in one form and one click, the contact signs on
@@ -86,7 +86,7 @@ test.describe.serial("signing for staff", () => {
     await hydrated(sign);
     await sign.getByLabel(/I agree to use electronic records/).check();
     await sign.getByLabel("Type your name").fill("Casey Signer");
-    await sign.getByRole("button", { name: "Sign and agree" }).click();
+    await signAndAgree(sign);
     await expect(sign).toHaveURL(/\?done=signed$/);
     await signer.close();
   });
@@ -153,7 +153,8 @@ test.describe.serial("signing for staff", () => {
     const docs = await page.context().newPage();
     await docs.goto(`/clients/${clientId}/documents`);
     await hydrated(docs);
-    const row = docs.getByRole("row").filter({ hasText: "E2E Typed agreement" });
+    // Task ES-2b (item 4): each request is a card
+    const row = docs.getByRole("list", { name: "Documents sent for signature" }).getByRole("listitem").filter({ hasText: "E2E Typed agreement" });
     await expect(row).toContainText("Not sent yet: the business is closed that day");
     await closeClientToday(clientId, false);
     const sent = account.emails.length;
@@ -191,8 +192,9 @@ test.describe.serial("signing for staff", () => {
     await page.getByLabel("Status").selectOption("signed");
     await page.keyboard.press("Tab");
     await page.keyboard.press("Enter");
-    await expect(page).toHaveURL(/\?status=signed$/);
-    await expect(page.getByRole("row").filter({ hasText: TITLE })).toBeVisible();
-    await expect(page.getByRole("row").filter({ hasText: "E2E Typed agreement" })).toHaveCount(0);
+    await expect(page).toHaveURL(/\?status=signed&/); // Task ES-2b: the other filters travel too, empty
+    const cards = page.getByRole("list", { name: "Documents sent for signature" }).getByRole("listitem");
+    await expect(cards.filter({ hasText: TITLE })).toBeVisible();
+    await expect(cards.filter({ hasText: "E2E Typed agreement" })).toHaveCount(0);
   });
 });

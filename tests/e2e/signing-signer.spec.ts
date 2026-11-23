@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { PDFDocument } from "@pdfme/pdf-lib";
 import { expect, test } from "@playwright/test";
-import { axe, hydrated } from "./helpers";
+import { axe, hydrated, signAndAgree } from "./helpers";
 import { addSigningField, corruptSignedCopy, createClientAsAdmin, deleteClientsNamed, makePlatformOwner, restoreOwnAgency, seedSigningRequest, setDemoClient, setSigningAccessCode, setSigningEmailCode, signingEventKinds, signingMethods } from "./users";
 
 // The signer link, /s/<token> (engine Task 84a), opened in fresh browser contexts with no login. Each test seeds its own request with the
@@ -60,7 +60,7 @@ test("a drawn signature signs and the signer downloads the copy", async ({ brows
   for (let i = 1; i <= 10; i += 1) await page.mouse.move(box.x + 20 + i * 20, box.y + box.height / 2 + (i % 2 ? 15 : -15));
   await page.mouse.up();
   await expect(page.getByText("Drawing ready.")).toBeVisible();
-  await page.getByRole("button", { name: "Sign and agree" }).click();
+  await signAndAgree(page);
   await expect(page).toHaveURL(/\?done=signed$/);
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Download signed copy" }).click()]);
   const bytes = readFileSync((await download.path())!);
@@ -96,6 +96,12 @@ test("the signing page works at 375 px, leads with Open the document, and passes
   await page.keyboard.press("Tab");
   await page.keyboard.type("Casey Signer");
   await page.getByRole("button", { name: "Sign and agree" }).focus();
+  await page.keyboard.press("Enter");
+  // Task ES-2b: the Finish dialog lists what will be signed, with Sign now focused, and passes axe; Enter signs
+  const finish = page.getByRole("dialog", { name: "Check before you sign" });
+  await expect(finish).toContainText("You sign as Casey Signer, with your typed name.");
+  await expect(finish.getByRole("button", { name: "Sign now" })).toBeFocused();
+  await axe(page);
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\?done=signed$/);
   await axe(page);

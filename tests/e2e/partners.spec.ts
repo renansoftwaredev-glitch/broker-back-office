@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
-import { axe, type Credentials, hydrated, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
+import { axe, type Credentials, hydrated, loginWithMfa, PAGE_LOAD_MS, signAndAgree } from "./helpers";
 import { clearPartnerSignInTries, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedEmailSender, seedKnownContact, seedPaidReferralFee, setDealValues } from "./users";
 
 // The partner portal (Task 94a; spec ledger design/partner-portal-spec.md): an owner starts the program on a funding client and adds a
@@ -524,7 +524,7 @@ test.describe.serial("partner portal", () => {
     await phone.getByLabel(/I agree to use electronic records/).check();
     await phone.getByLabel(/^Partner business name, page \d+$/).fill("Northgate Growth LLC");
     await phone.getByLabel("Type your name").fill("Marcus Bell");
-    await phone.getByRole("button", { name: "Sign and agree" }).click();
+    await signAndAgree(phone);
     await expect(phone.getByRole("status").first()).toHaveText("Thank you. You signed this document.");
 
     // the taxpayer ID: a refused one is not shown back; a saved one is never on the page
@@ -563,7 +563,7 @@ test.describe.serial("partner portal", () => {
     await phone.getByLabel(/^Address \(number, street, and apt\. or suite\), page \d+$/).fill("200 Harbor Way");
     await phone.getByLabel(/^City, state and ZIP code, page \d+$/).fill("Miami, FL 33101");
     await phone.getByLabel("Type your name").fill("Marcus Bell");
-    await phone.getByRole("button", { name: "Sign and agree" }).click();
+    await signAndAgree(phone);
     await expect(phone.getByRole("status").first()).toHaveText("Thank you. You signed this document.");
     await phone.goto(`/partners/${code}/documents`);
     await expect(phone.getByRole("region", { name: "W-9 tax form" }).getByText("Signed", { exact: true })).toBeVisible();
