@@ -9,6 +9,7 @@ import { ServicesForm } from "@/components/grants/services-form";
 import { SourceApproveForm } from "@/components/grants/source-approve-form";
 import { SourceLink } from "@/components/grants/source-line";
 import { UnscannedPolicyForm } from "@/components/grants/unscanned-policy-form";
+import { WatchedPageForm, WatchedPageToggle } from "@/components/grants/watched-page-form";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
 import { Chip } from "@/components/ui/chip";
@@ -148,7 +149,8 @@ function SourceCard({ s, clientId, timeZone, operator }: { s: SourceView; client
 // AI rules, which the platform owner records, approves and replaces. Phase 3 Task 47 (spec §12.5, §12.6, §20 item 6): the agency's two lists,
 // Services we sell (the filter "May cover our services" and the client disclosure read it) and States to cover (the coverage report's states).
 // Phase 3 Task 50 (spec §5.7, §16.1, §16.2): each watched official page with its last check and next one, or, while checks of it are not
-// automatic (the monitor's identity unset, its robots file or its source's terms forbid them), the words to check it by hand.
+// automatic (the monitor's identity unset, its robots file or its source's terms forbid them), the words to check it by hand. Task 48a
+// (gate-3d-review.md I-1): the platform owner alone also gets Watch a page, and Stop watching or Watch again on each page.
 export default async function SourcesPage({ params }: PageProps<"/clients/[clientId]/grants/sources">) {
   const client = await getClient(parseId((await params).clientId));
   if (client.pack_key !== "funding") notFound();
@@ -156,7 +158,7 @@ export default async function SourcesPage({ params }: PageProps<"/clients/[clien
   if (!admin) notFound();
   if (!(await moduleOn(client.id, "grant_desk"))) return <NotInPlan clientId={client.id} canChange={admin} />;
   const supabase = await createServerSupabase();
-  const [{ sources, failedJobs, costs, workflowCosts, policy, operator, services, states, watched }, aiRules] = await Promise.all([
+  const [{ sources, failedJobs, costs, workflowCosts, policy, operator, services, states, watched, watchSources, watchPrograms }, aiRules] = await Promise.all([
     loadSourcesView(supabase, client.id, client.agency_id, admin),
     loadFunderAiRules(supabase),
   ]);
@@ -182,8 +184,9 @@ export default async function SourcesPage({ params }: PageProps<"/clients/[clien
 
       <Section id="watched-pages" title="Watched pages">
         <p className="max-w-[70ch] text-sm text-muted-foreground">
-          Official program pages checked for changes. A change never edits a program: it shows the program as Unverified and asks staff to check its
-          official page again.
+          Official pages checked for changes: a program&apos;s own page, or a list of programs. A change never edits a program. When a program&apos;s
+          page changes, staff are asked to check it again, and an Open or Upcoming program shows as Unverified in the Grant Finder until it is
+          checked again and approved. When a list of programs changes, the platform owner is asked to look for new programs.
         </p>
         {watched.length === 0 ? (
           <p className="text-sm text-muted-foreground">No official page is watched yet.</p>
@@ -197,10 +200,17 @@ export default async function SourcesPage({ params }: PageProps<"/clients/[clien
                   <Row term="Last check">{w.check ? `${formatDateTime(w.check.at, client.timezone)}: ${watchCheckWords(w.check)}` : watchCheckWords(null)}</Row>
                   {w.automatic && w.active && <Row term="Next check">{formatDateTime(w.nextCheckAt, client.timezone)}</Row>}
                 </dl>
-                {!w.automatic && <p className="text-sm font-medium">{WATCH_OFF}</p>}
+                {!w.automatic && w.active && <p className="text-sm font-medium">{WATCH_OFF}</p>}
+                {operator && <WatchedPageToggle clientId={client.id} pageId={w.id} active={w.active} url={w.url} />}
               </li>
             ))}
           </ul>
+        )}
+        {/* Task 48a (I-1): the platform owner adds a page here; grant_watched_page_add refuses anyone else (GR030) */}
+        {operator && (
+          <Collapsible title="Watch a page" flat>
+            <WatchedPageForm clientId={client.id} sources={watchSources} programs={watchPrograms} />
+          </Collapsible>
         )}
       </Section>
 

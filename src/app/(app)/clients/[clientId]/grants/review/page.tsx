@@ -115,8 +115,15 @@ export default async function ReviewPage({ params }: PageProps<"/clients/[client
         <p className="text-sm text-muted-foreground">Staff checked each program against its official page; what they recorded is beside it. Compare it with that page, then approve it or reject it. Rejecting tells its author what was missing.</p>
         <GrantQueue
           clientId={client.id}
+          // Task 48a (M-3): a waiting program whose page changed says so, so a refused approval's real gap (a newer check) is in view
           items={q.programs.map((g) => ({ id: g.id, title: plainText(g.title), funder: g.funder_name ? plainText(g.funder_name) : null, officialUrl: httpsUrl(g.official_url), when: `Entered ${day(g.created_at)}`,
-            check: checkOf(g.id, g.check), checkHref: checkHref(g.id) }))}
+            check: (
+              <>
+                {g.flag && <p className="text-sm font-medium [overflow-wrap:anywhere]">Flagged {day(g.flag.at)}: {flagWords(g.flag.flags, g.flag.pageSays)}</p>}
+                {checkOf(g.id, g.check)}
+              </>
+            ),
+            checkHref: checkHref(g.id) }))}
           empty="No program waits for review."
         />
       </Section>
@@ -229,7 +236,7 @@ export default async function ReviewPage({ params }: PageProps<"/clients/[client
 
       {/* Task 43b (ruling T43b-b): approved programs whose official page was flagged as changed; a newer check, then an approval, clears it */}
       <Section id="flagged" title={`Programs whose page changed (${q.flagged.length})`}>
-        <p className="text-sm text-muted-foreground">Each program&apos;s official page changed after it was approved, so it shows as Unverified. Staff check the page again; it then waits under Programs waiting for review.</p>
+        <p className="text-sm text-muted-foreground">Each program&apos;s official page changed after it was approved. An Open or Upcoming one shows as Unverified in the Grant Finder until it is checked again and approved. Staff check the page again; it then waits under Programs waiting for review.</p>
         {q.flagged.length === 0 ? (
           <p className="text-sm text-muted-foreground">No program&apos;s page has changed.</p>
         ) : (

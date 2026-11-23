@@ -851,6 +851,12 @@ describe("the services risk (Task 47)", () => {
     expect(briefInputsHash(services(false))).not.toBe(briefInputsHash(inputs()));
     expect(briefInputsHash(services(true))).not.toBe(briefInputsHash(services(false)));
   });
+
+  it("Task 48a (M-1): the save carries the services risk the build read, or null, so grant_brief_save catches a change made while it was built", () => {
+    expect(assembleBrief(services(true), []).services).toEqual({ federal: true, quotesRequired: 3, approvedProvider: "yes" });
+    expect(assembleBrief(inputs(), []).services).toBeNull();
+    expect(assembleBrief(inputs({ services: null }), [])).toHaveProperty("services", null);
+  });
 });
 
 // ---------------------------------------------------------------- the recorded answers

@@ -460,7 +460,8 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
   const [pending, due, rules, reviews, disposals, judgements, research, briefs, knowledge, flagged, leads] = await Promise.all([
     allRows(
       (from, to) =>
-        supabase.from("grant_opportunities").select("id, title, funder_name, official_url, created_at, grant_program_details(opportunity_id)").eq("owner_agency_id", agencyId)
+        // Task 48a (M-3): a waiting program's flag, if its page changed, so Review says so beside the decision
+        supabase.from("grant_opportunities").select("id, title, funder_name, official_url, created_at, grant_program_details(opportunity_id, flagged_at, flags, page_status_words)").eq("owner_agency_id", agencyId)
           .eq("review_state", "pending").order("id").range(from, to),
       "load the grants waiting for review",
     ),
@@ -512,7 +513,10 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
   const checks = await latestChecks(supabase, pending.filter(isProgram).map((g) => g.id));
   return {
     grants: pending.filter((g) => !isProgram(g)),
-    programs: pending.filter(isProgram).map((g) => ({ ...g, check: checks.get(g.id) ?? null })),
+    programs: pending.filter(isProgram).map((g) => {
+      const d = one(g.grant_program_details);
+      return { ...g, check: checks.get(g.id) ?? null, flag: d?.flagged_at ? { at: d.flagged_at, flags: d.flags, pageSays: d.page_status_words } : null };
+    }),
     rechecks: due.filter((g) => !openFlag(g)),
     flagged,
     leads,
@@ -908,6 +912,14 @@ export async function loadSourcesView(supabase: Supabase, clientId: number, agen
     supabase.from("grant_settings").select("service_expense_types, coverage_states").eq("agency_id", agencyId).maybeSingle().then((r) => row(r, "load the services we sell")),
     supabase.rpc("grant_watch_pages").then((r) => rows(r, "load the watched pages")),
   ]);
+  // Task 48a (I-1): the platform owner's Watched pages form offers the staff programs they read (retired and rejected ones aside)
+  const programs = operator
+    ? (await allRows(
+        (from, to) => supabase.from("grant_opportunities").select("id, title, review_state, grant_program_details(retired_at)").eq("source_key", "staff")
+          .order("title").order("id").range(from, to),
+        "load the programs to watch",
+      )).filter((g) => g.review_state !== "rejected" && !one(g.grant_program_details)?.retired_at)
+    : [];
   const monitorOn = monitorAgent({ GRANT_MONITOR_AGENT_NAME: process.env.GRANT_MONITOR_AGENT_NAME, GRANT_MONITOR_CONTACT_URL: process.env.GRANT_MONITOR_CONTACT_URL }) !== null;
   const count = (key: string, origin: string) => Number(counts.find((c) => c.source_key === key && c.data_origin === origin)?.n ?? 0);
   const company = new Map(workspaces.map((w) => [w.id, w.company]));
@@ -936,6 +948,9 @@ export async function loadSourcesView(supabase: Supabase, clientId: number, agen
         check: p.check_fetched_at ? { at: p.check_fetched_at, read: p.check_read, httpStatus: p.check_http_status as number | null, flags: p.check_flags ?? [], errorCode: p.check_error_code as string | null } : null,
       };
     }),
+    // Task 48a (I-1): what the form may watch: sources whose terms are approved for automatic checks (grant_watched_page_add's GR042), and programs
+    watchSources: sources.filter((s) => s.approved_at !== null && s.automation === "allowed").map((s) => ({ key: s.key, name: s.name })),
+    watchPrograms: programs.map((g) => ({ id: g.id, title: g.title })),
   };
 }
 

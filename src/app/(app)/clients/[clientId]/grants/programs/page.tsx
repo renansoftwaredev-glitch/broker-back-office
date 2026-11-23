@@ -82,7 +82,7 @@ export default async function ProgramsPage({ params }: PageProps<"/clients/[clie
 
           {/* spec §15.8: a program whose official page changed shows Unverified in the Finder until staff check it again and it is approved */}
           <Section id="flagged" title={`Programs whose page changed (${q.flagged.length})`}>
-            <p className="text-sm text-muted-foreground">The Grant Finder shows each as Unverified. Open it, check its official page again and save; an owner or admin then approves it on Review.</p>
+            <p className="text-sm text-muted-foreground">An Open or Upcoming one shows as Unverified in the Grant Finder until it is checked again and approved. Open it, check its official page again and save; an owner or admin then approves it on Review.</p>
             {q.flagged.length === 0 ? (
               <p className="text-sm text-muted-foreground">No program&apos;s page has changed.</p>
             ) : (

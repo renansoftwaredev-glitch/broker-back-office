@@ -7454,6 +7454,9 @@ isOneToOne: false
 "grant_watched_page_add":
 { Args: { "p": Json }; Returns: number
                            },
+"grant_watched_page_set":
+{ Args: { "p": Json,"p_id": number }; Returns: undefined
+                           },
 "grant_workspace_archive":
 { Args: { "p_workspace_id": number }; Returns: undefined
                            },

@@ -285,10 +285,20 @@ test.describe.serial("programs to verify", () => {
     const flagged = page.getByRole("region", { name: /^Programs whose page changed/ });
     await expect(flagged.getByRole("link", { name: LEAD, exact: true })).toBeVisible();
     await expect(flagged).toContainText("its status words changed");
+    // Task 48a (M-3): only an Open or Upcoming program shows Unverified (a Closed one stays Closed)
+    await expect(flagged).toContainText("An Open or Upcoming one shows as Unverified in the Grant Finder until it is checked again and approved.");
     await expect(flagged.getByRole("link", { name: `Open its verification screen: ${LEAD}` })).toHaveAttribute("href", `${base}/programs/grant/${programId}`);
     await expect(page.getByRole("region", { name: /^Program leads to check/ }).getByRole("link", { name: LEAD2, exact: true })).toBeVisible();
     await axe(page);
     await shots(page, "programs-review");
+
+    // Task 48a (M-3): a waiting program whose page changed says so beside its decision (set here, then cleared, so the approval below stands)
+    superuser(`update grant_program_details set flagged_at = now(), flags = '{date_changed}' where opportunity_id = ${manualId}`);
+    await open(page, `${base}/review`);
+    await expect(page.getByRole("region", { name: /^Programs waiting for review/ }).getByRole("listitem").filter({ has: page.getByRole("link", { name: MANUAL, exact: true }) }))
+      .toContainText(`Flagged ${dayIn(new Date().toISOString(), TZ)}: its dates changed`);
+    superuser(`update grant_program_details set flagged_at = null, flags = '{}' where opportunity_id = ${manualId}`);
+    await open(page, `${base}/review`);
 
     // carry 11: an approved Open program past its re-check waits for staff's new check, with no Approve again
     const manual = page.getByRole("region", { name: /^Programs waiting for review/ }).getByRole("listitem").filter({ has: page.getByRole("link", { name: MANUAL, exact: true }) });
@@ -314,6 +324,7 @@ test.describe.serial("programs to verify", () => {
     const flagged = page.getByRole("region", { name: /^Programs whose page changed/ });
     await expect(flagged.getByRole("link", { name: LEAD, exact: true })).toHaveAttribute("href", `${base}/programs/grant/${programId}`);
     await expect(flagged).toContainText(`Flagged ${dayIn(new Date().toISOString(), TZ)}: its status words changed`);
+    await expect(flagged).toContainText("An Open or Upcoming one shows as Unverified in the Grant Finder until it is checked again and approved."); // Task 48a (M-3)
     await expect(menu(page).getByRole("link", { name: "Programs to verify (2 waiting)" })).toBeVisible(); // LEAD2 and the flagged program
     await axe(page);
     await shots(page, "programs-queue");

@@ -268,6 +268,8 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_disclosure.review": "Reviewed a disclosure to the client",
   // grants Phase 3 Task 49: grant_watched_page_add (the platform owner)
   "grant_watched_page.add": "Started checking an official page automatically",
+  // grants Phase 3 Task 48a: grant_watched_page_set (the platform owner's Stop watching and Watch again)
+  "grant_watched_page.set": "Changed the automatic checks of an official page",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

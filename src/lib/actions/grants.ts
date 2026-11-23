@@ -93,3 +93,52 @@ export async function registerSource(input: z.input<typeof registerSchema>): Pro
     return { ok: true, data: { key } };
   });
 }
+
+// ---------------------------------------------------------------- watched pages (Phase 3 Task 48a, gate-3d-review.md I-1)
+
+// The platform owner's Watched pages form and its Stop watching and Watch again buttons. Both writers refuse anyone but the platform owner
+// (GR030); grant_watched_page_add also refuses a source whose terms do not allow automatic checks or a page off its site (GR042), and a public
+// grant (22023, M-2, in these words).
+const PUBLIC_GRANT = "A public grant is checked by its own source's sync. Watch a program staff verified, or a list of programs.";
+const PAGE_NEEDED = "Enter the page's address, starting with https://";
+const PAGE_NOT_FOUND = "This page was not found. Open Sources again.";
+
+const watchSchema = z.object({
+  client_id: recordId(),
+  source_key: sourceKey,
+  url: httpsUrl(PAGE_NEEDED),
+  opportunity_id: recordId("Choose the program").nullable(), // null: a list of programs
+});
+
+// "Watch this page": a program's official page, or a list of programs, checked automatically from now on.
+export async function addWatchedPage(input: z.input<typeof watchSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(watchSchema, input);
+    await requireModule(data.client_id, "grant_desk");
+    const { data: id, error } = await supabase.rpc("grant_watched_page_add", {
+      p: { source_key: data.source_key, url: data.url, ...(data.opportunity_id === null ? {} : { opportunity_id: data.opportunity_id }) },
+    });
+    if (error?.code === "22023") throw error.message === PUBLIC_GRANT ? invalid({ opportunity_id: PUBLIC_GRANT }) : invalid({ url: PAGE_NEEDED });
+    if (error?.code === "23514") throw invalid({ url: PAGE_NEEDED });
+    if (error?.code === "23505") throw invalid({ url: "This page is watched already." });
+    if (error?.code === "P0002") throw invalid({ opportunity_id: "This program was not found. Choose another." });
+    if (error) throw dbFailure(error, "add the page"); // GR030 and GR042 in their own words
+    refresh();
+    return { ok: true, data: { id } };
+  });
+}
+
+const watchSetSchema = z.object({ client_id: recordId(), id: recordId(PAGE_NOT_FOUND), active: z.boolean({ error: PAGE_NOT_FOUND }) });
+
+// "Stop watching" (active false) and "Watch again" (active true).
+export async function setWatchedPage(input: z.input<typeof watchSetSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(watchSetSchema, input);
+    await requireModule(data.client_id, "grant_desk");
+    const { error } = await supabase.rpc("grant_watched_page_set", { p_id: data.id, p: { active: data.active } });
+    if (error?.code === "P0002") throw fail(PAGE_NOT_FOUND);
+    if (error) throw dbFailure(error, data.active ? "watch the page again" : "stop watching the page"); // GR030 in its own words
+    refresh();
+    return { ok: true, data: { id: data.id } };
+  });
+}

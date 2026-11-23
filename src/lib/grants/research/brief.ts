@@ -112,6 +112,9 @@ export type BriefSave = {
   award_numbers: PatternNumbers | null;
   /** Task 43b (ruling T43a-e): the funder the build read; grant_brief_save marks the brief stale when grant_funder_of now names another */
   funder_id: number | null;
+  /** Task 48a (M-1): the services risk the build read, or null; grant_brief_save marks the brief stale when the grant's quote and vendor rules
+   * under what the agency sells now differ */
+  services: ServicesRisk | null;
   facts_used: { id: number; state: string; confirmed_at: string | null; evidence_gone: boolean }[];
   awards_used: { award_id: number; rule: string }[];
   missing_keys: string[];
@@ -645,6 +648,7 @@ export function assembleBrief(i: BriefInputs, drafts: readonly DraftRead[]): Bri
     }),
     award_numbers: i.awardNumbers,
     funder_id: i.funderId,
+    services: i.services ?? null,
     facts_used: factsRead(i).map((f) => ({ id: f.id, state: f.state, confirmed_at: f.confirmed_at, evidence_gone: evidenceGone(f) })),
     awards_used: i.comparables,
     missing_keys: [...new Set(claims.flatMap((c) => (c.needed_fact_key === null ? [] : [c.needed_fact_key])))].sort(),
