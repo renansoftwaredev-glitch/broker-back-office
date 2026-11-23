@@ -62,10 +62,11 @@ grant execute on function pg_temp.save(bigint, bigint, text, jsonb, bytea) to au
 -- ---------------------------------------------------------------- the function and the table
 
 select is((select count(*) from pg_proc where proname = 'signing_template_save' and pronamespace = 'public'::regnamespace), 1::bigint, 'only one signing_template_save exists');
-select is(pg_get_function_identity_arguments('public.signing_template_save'::regproc) like '%p_fields jsonb, p_not_excluded boolean, p_content jsonb, p_logo bytea', true,
-  'it takes the written content and the logo last');
+-- Task ES-2b (item 2): then the revision the save started from (20261123170100)
+select is(pg_get_function_identity_arguments('public.signing_template_save'::regproc) like '%p_fields jsonb, p_not_excluded boolean, p_content jsonb, p_logo bytea, p_revision integer', true,
+  'it takes the written content and the logo, then the revision, last');
 select is(
-  (select array_agg(has_function_privilege(rl, 'public.signing_template_save(bigint, bigint, text, text, bigint, bytea, integer, jsonb, integer, integer, jsonb, boolean, jsonb, bytea)', 'execute') order by rl)
+  (select array_agg(has_function_privilege(rl, 'public.signing_template_save(bigint, bigint, text, text, bigint, bytea, integer, jsonb, integer, integer, jsonb, boolean, jsonb, bytea, integer)', 'execute') order by rl)
    from unnest(array['anon', 'authenticated']) rl),
   array[false, true], 'members save templates through it; anon cannot');
 select is((select relrowsecurity from pg_class where oid = 'public.signing_template_contents'::regclass), true, 'the contents table has row-level security');
