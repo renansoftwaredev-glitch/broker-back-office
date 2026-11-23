@@ -9,7 +9,7 @@ import { CHOICE_KINDS, dateSignedText, FILLED_KINDS, type FieldKind, initialsOf,
 import { type SigningLink, signerCode } from "./link";
 import { appUrl } from "@/lib/app-url";
 import { measureFaces, unprintable } from "./fonts";
-import { businessEmail, sendSigningDone, sendSigningTurn, tellCopies } from "./mail";
+import { businessEmail, emailTurn, sendSigningDone, sendSigningTurn, tellCopies } from "./mail";
 import { type CertificateEvent, type FitEntry, fits, pageSizes, type StampSigner, stampSigned } from "./pdf";
 import { sealSigned } from "./seal";
 import { bytea, readSealed, removeSigned, sha256Hex, storeSignature, storeSigned } from "./store";
@@ -54,6 +54,8 @@ type EventRow = {
 type SignerRow = {
   id: number;
   position: number;
+  signing_group: number; // Task ES-2b
+  status: string;
   role: string | null;
   name: string | null;
   email: string | null;
@@ -247,13 +249,15 @@ export async function signStep(
     if (error) return { error: signerCode(error) ?? "RETRY", status: error.code === "SG008" ? 400 : 409 };
   }
 
-  const { data: signerData, error: signersError } = await db
-    .select("signing_signers", "id, position, role, name, email, signed_name, method, signed_at, signature_document_id, expires_at")
-    .eq("request_id", link.requestId)
-    .order("position");
-  if (signersError) throw failure("read the signers", signersError.code);
-  const signers = (signerData ?? []) as unknown as SignerRow[];
-  const next = signers.find((s) => s.position > link.position);
+  const readSigners = async () => {
+    const { data: signerData, error: signersError } = await db
+      .select("signing_signers", "id, position, signing_group, status, role, name, email, signed_name, method, signed_at, signature_document_id, expires_at")
+      .eq("request_id", link.requestId)
+      .order("position");
+    if (signersError) throw failure("read the signers", signersError.code);
+    return (signerData ?? []) as unknown as SignerRow[];
+  };
+  let signers = await readSigners();
   // one time for the signed copy and the record (review M4)
   const signedAt = new Date();
   // fix round 1 (M1): the initials and the date the signed copy shows, made once here and stored as they are
@@ -281,8 +285,26 @@ export async function signStep(
       ...(extra.p_next_token_hash && { p_next_token_hash: extra.p_next_token_hash }),
     });
 
+  // Task ES-2b (item 3): signers of one group sign at the same time. While others of this signer's group still have to, the signer signs
+  // alone (no link, no copy). The group's last opens the next group (the first of it gets the link made here; the others theirs from
+  // emailTurn) or, last of all, makes the signed copy. Two of a group signing at once are taken one after the other by the database: the
+  // one who found the other still signing is told so (SG021) and signs again here with the next link or the copy.
+  for (let attempt = 0; ; attempt += 1) {
+    const mine = signers.find((s) => s.id === link.signerId)?.signing_group ?? link.group;
+    const others = signers.some((s) => s.id !== link.signerId && s.signing_group === mine && s.status !== "signed");
+    if (!others) break;
+    const { error } = await complete({});
+    if (!error) return { done: true };
+    if (error.code !== "SG021" || attempt >= 2) {
+      await removeSigned(db, admin, drawing);
+      return { error: signerCode(error) ?? "RETRY", status: 409 };
+    }
+    signers = await readSigners();
+  }
+  const group = signers.find((s) => s.id === link.signerId)?.signing_group ?? link.group;
+  const next = signers.filter((s) => s.signing_group > group).sort((a, b) => a.signing_group - b.signing_group || a.position - b.position)[0];
   if (next) {
-    // not the last signer: the next one's link, made here and seen only in their email (EN148)
+    // not the last group: the next group's first signer's link, made here and seen only in their email (EN148)
     const { token: nextToken, hash } = newLinkToken();
     const { error } = await complete({ p_next_token_hash: hash });
     if (error) {
@@ -303,6 +325,12 @@ export async function signStep(
       });
     } catch (caught) {
       console.error("signing link: the next signer's email failed", { code: (caught as { code?: unknown })?.code ?? "UNEXPECTED" });
+    }
+    try {
+      // the rest of the next group, each with their own link
+      await emailTurn(db, { requestId: link.requestId, title: link.title, client: { id: link.clientId, name: link.business, timezone: link.timeZone }, except: [next.id] });
+    } catch (caught) {
+      console.error("signing link: a next signer's email failed", { code: (caught as { code?: unknown })?.code ?? "UNEXPECTED" });
     }
     return { done: true };
   }

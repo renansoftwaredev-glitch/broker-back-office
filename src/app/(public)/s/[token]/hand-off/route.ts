@@ -63,7 +63,7 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
         timeZone: link.timeZone,
         handedBy: link.name ?? link.email ?? undefined,
       };
-      emailed = (link.position > 1 ? await sendSigningTurn(db, mail) : await sendSigningRequest(db, mail)).sent;
+      emailed = (link.group > 1 ? await sendSigningTurn(db, mail) : await sendSigningRequest(db, mail)).sent;
     } catch (caught) {
       console.error("signing link: the handed-on email failed", { code: (caught as { code?: unknown })?.code ?? "UNEXPECTED" });
     }

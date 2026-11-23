@@ -20,7 +20,7 @@ import { cancelAtProvider, replacedPlan, SUBSCRIPTION_COLUMNS, type Subscription
 import { newLinkToken } from "@/lib/proposals/token";
 import { type CheckedBox, templateBoxProblem } from "@/lib/signing/boxes";
 import { missingPrefill, prefillValues } from "@/lib/signing/fields";
-import { businessEmail, sendSigningRequest } from "@/lib/signing/mail";
+import { businessEmail, emailTurn, sendSigningRequest } from "@/lib/signing/mail";
 import { localDate } from "@/lib/time";
 import { appointmentOpen, loadAppointment, loadInvoice, loadInvoiceById } from "./conditions";
 import { contentCheck } from "./content";
@@ -371,6 +371,14 @@ const signingSend: Executor = async (ctx, node, key, step) => {
     { clientId: ctx.run.client_id, signerId: signer.id, token, title: (title as { title: string }).title, business: ctx.client.name, name: signer.name, expiresAt, timeZone: ctx.client.timezone },
     sender,
   );
+  // Task ES-2b: a template whose first group has several signers: the others get theirs (a held or failed one goes again with the reminders
+  // sweep, so the step is done either way)
+  try {
+    const client = { id: ctx.run.client_id, name: ctx.client.name, timezone: ctx.client.timezone };
+    await emailTurn(ctx.db, { requestId, title: (title as { title: string }).title, client, except: [signer.id] }, sender);
+  } catch (caught) {
+    console.error("signing step: a first-group signer's email failed", { code: (caught as { code?: unknown })?.code ?? "UNEXPECTED" });
+  }
   return { status: "done", providerRef: `signing:${requestId}`, ...(!mail.sent && mail.code && { code: mail.code }) };
 };
 

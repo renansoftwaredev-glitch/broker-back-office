@@ -2,8 +2,8 @@
 
 import { z } from "zod";
 import { clientCopyProblem, isStatusOnly } from "@/lib/automation/content";
-import { businessEmail, sendSigningRequest, sendSigningTurn, tellCopies, tellStopped } from "@/lib/signing/mail";
-import { issueInPersonLink, issueSigningLink } from "@/lib/signing/link";
+import { businessEmail, emailTurn, tellCopies, tellStopped } from "@/lib/signing/mail";
+import { issueInPersonLink } from "@/lib/signing/link";
 import { ACCESS_CODE_WORDS, codeHash, IDENTITY_CHECKS, type IdentityCheck, isAccessCode } from "@/lib/signing/identity";
 import { randomBytes } from "node:crypto";
 import { PLACEHOLDERS, type PlaceholderContext } from "@/lib/automation/placeholders";
@@ -238,22 +238,14 @@ async function addCopies(supabase: Supabase, clientId: number, requestId: number
   return !error;
 }
 
-// Issues the link of the signer whose turn it is (the server's own token, C1) and sends their email: the request email to the first signer,
-// the turn email to a later one (Send again after someone signed, Task 85a). Whether it went (a hold or block is recorded on the request,
-// and the tick tries again, Task 84b).
-async function emailLink(db: ReturnType<typeof scopedDb>, requestId: number, expiresAt: string, client: { id: number; name: string; timezone: string }, replaces: boolean) {
-  const { data, error } = await db
-    .select("signing_signers", "id, name, email, position, signing_requests!inner(title)")
-    .eq("request_id", requestId)
-    .in("status", ["sent", "viewed", "consented"])
-    .order("position")
-    .limit(1)
-    .maybeSingle();
-  if (error || !data) throw dbFailure(error ?? {}, "read the signer");
-  const signer = data as unknown as { id: number; name: string | null; email: string; position: number; signing_requests: { title: string } };
-  const token = await issueSigningLink(db, signer.id, expiresAt, signer.email);
-  const mail = { clientId: client.id, signerId: signer.id, token, title: signer.signing_requests.title, business: client.name, name: signer.name, expiresAt, timeZone: client.timezone, replaces };
-  return (signer.position > 1 ? await sendSigningTurn(db, mail) : await sendSigningRequest(db, mail)).sent;
+// Issues the link of each signer whose turn it is (the server's own token, C1; Task ES-2b: every signer of a group signing at the same time)
+// and sends their email: the request email to the first group, the turn email to a later one (Send again after someone signed, Task 85a).
+// `only`: one of them (a replaced signer). Whether every email went (a hold or block is recorded on the request, and the tick tries again,
+// Task 84b).
+async function emailLink(db: ReturnType<typeof scopedDb>, requestId: number, expiresAt: string, client: { id: number; name: string; timezone: string }, replaces: boolean, only?: number) {
+  const { data, error } = await db.select("signing_requests", "title").eq("id", requestId).maybeSingle();
+  if (error || !data) throw dbFailure(error ?? {}, "read the request");
+  return emailTurn(db, { requestId, title: (data as { title: string }).title, client, expiresAt, replaces, ...(only !== undefined && { only }) });
 }
 
 const againSchema = z.object({ client_id: recordId(), request_id: recordId() });
@@ -416,7 +408,7 @@ export async function replaceSigner(input: { client_id: number; signer_id: numbe
     if (!replaced.current) return { ok: true, data: { emailed: null as boolean | null } };
     // at least a day (signing_issue_token's floor), as a reminder near the end of a link
     const expiresAt = new Date(Math.max(Date.parse(replaced.expires_at ?? ""), Date.now() + DAY + 60_000) || Date.now() + DAY + 60_000).toISOString();
-    return { ok: true, data: { emailed: await emailLink(db, signer.request_id, expiresAt, client, false) } };
+    return { ok: true, data: { emailed: await emailLink(db, signer.request_id, expiresAt, client, false, data.signer_id) } };
   });
 }
 
