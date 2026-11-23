@@ -180,7 +180,7 @@ describe("checkBrief: an official requirement (§6.4 row 2)", () => {
     expect(verdict(official({ text: "Applications are due March 15, 2027 for awards up to $250,000.", refs: [ref("section", 50, Q_AWARD), ref("section", 50, Q_DUE)] })))
       .toBe("numbers_not_in_sources");
   });
-  it("holds a section quote to its licence before the save does (fix round 1, I-3)", () => {
+  it("holds a section quote to its license before the save does (fix round 1, I-3)", () => {
     const text = "Small businesses in Texas or Oklahoma may get up to $250,000 over two years with a one-to-one cost share.";
     expect(verdict(official({ text, refs: [ref("section", 52, Q_31)] }))).toBe("section_quote_licence");
     expect(verdict(official({ text, refs: [ref("section", 52, Q_30)] }))).toBe("kept");

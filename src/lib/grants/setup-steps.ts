@@ -62,9 +62,9 @@ export const SETUP_STEPS: readonly SetupStep[] = [
   {
     id: "licensed",
     title: "Optional: a licensed grant database (costs money).",
-    lead: "Nothing is bought without your yes. Until a licence is bought, this source shows \"Unavailable: no licence\".",
+    lead: "Nothing is bought without your yes. Until a license is bought, this source shows \"Unavailable: no licence\".",
     items: [
-      "If you buy one, record the agreement on its row on the Sources page: its terms page and what the licence allows.",
+      "If you buy one, record the agreement on its row on the Sources page: its terms page and what the license allows.",
       "Add its key (`CANDID_API_KEY` or `OPENGRANTS_API_KEY`) in Vercel.",
       "Tell the build team: the connector itself is then a build task.",
     ],
@@ -122,7 +122,7 @@ export type SetupOnlyKey = "fac" | "licensed_database";
 export function nextStep(source: SourceKey | SetupOnlyKey | "staff", s: { keyPresent: boolean; errorCode: string | null }): { step: SetupStep; number: number; words: string } | null {
   if (source === "staff") return null;
   if (source === "fac") return { ...stepOf("fac"), words: "Nothing to do for now: no connector is built yet. For later:" }; // FR-3 (L39)
-  if (source === "licensed_database") return { ...stepOf("licensed"), words: "No licence has been bought." };
+  if (source === "licensed_database") return { ...stepOf("licensed"), words: "No license has been bought." };
   if (source === "sam_listings" && !s.keyPresent) return { ...stepOf("sam"), words: "Set the SAM.gov key." };
   if (s.errorCode === "http_401" || s.errorCode === "http_403") {
     if (source === "sam_listings") return { ...stepOf("sam"), words: "Check the SAM.gov key." };

@@ -43,7 +43,7 @@ function Source({ s, day, unread }: { s: ResearchSource; day: (iso: string) => s
           {check && <span className={/^Could not/.test(check) ? "font-medium text-warning" : undefined}>{`${lead ? " · " : ""}${check}`}</span>}
         </p>
       ) : (
-        <p className="text-sm text-muted-foreground">Not stored: its licence lets us link to it only.</p>
+        <p className="text-sm text-muted-foreground">Not stored: its license lets us link to it only.</p>
       )}
       {/* fix round 1 (ruling T28b-a I-3): research stops reading a replaced document once its successor is read, so it says only that */}
       {s.replacedBy ? null : s.agencyOwn
@@ -69,7 +69,7 @@ export function SourcesRead({ sources, timeZone, readVersionIds = null }: { sour
   const funders = sources.filter((s) => s.funderLevel);
   return (
     <>
-      <p className="text-sm text-muted-foreground">The official documents this research reads. Each one&apos;s licence decides what we store and quote from it.</p>
+      <p className="text-sm text-muted-foreground">The official documents this research reads. Each one&apos;s license decides what we store and quote from it.</p>
       {sources.length === 0 ? (
         <p className="text-sm text-muted-foreground">No official document is recorded for this grant yet. Choose Research this funder to fetch them.</p>
       ) : (

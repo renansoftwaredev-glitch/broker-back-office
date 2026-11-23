@@ -36,13 +36,13 @@ test("before any research is built, no document says so", () => {
 // built too, and never "Not read for this grant yet"
 test("a document that can never be read says Cannot be read with its reason, not Not read for this grant yet", () => {
   const markup = (readVersionIds: number[] | null) => renderToStaticMarkup(createElement(SourcesRead, {
-    sources: [source(5, "Own too large", false, 50, "it is longer than 400 pages or 1,500,000 characters"), source(6, "Funder store only", true, 60, "its licence lets us store it but not read it for research")],
+    sources: [source(5, "Own too large", false, 50, "it is longer than 400 pages or 1,500,000 characters"), source(6, "Funder store only", true, 60, "its license lets us store it but not read it for research")],
     timeZone: "UTC",
     readVersionIds,
   }));
   for (const ids of [[10], null]) {
     expect(item(markup(ids), "Own too large")).toContain("Cannot be read: it is longer than 400 pages or 1,500,000 characters");
-    expect(item(markup(ids), "Funder store only")).toContain("Cannot be read: its licence lets us store it but not read it for research");
+    expect(item(markup(ids), "Funder store only")).toContain("Cannot be read: its license lets us store it but not read it for research");
     expect(markup(ids)).not.toContain("Not read for this grant yet");
   }
 });
@@ -52,7 +52,7 @@ test("a document that can never be read says Cannot be read with its reason, not
 test("an agency's own document on a public grant says shared research does not read it, and what to do instead", () => {
   const WORDS = "Your agency&#x27;s own document. Shared research does not read it. Add what it says as a statement by hand."; // as the markup escapes it
   const markup = (readVersionIds: number[] | null) => renderToStaticMarkup(createElement(SourcesRead, {
-    sources: [source(7, "Own agency copy", false, 70, null, true), source(8, "Funder agency copy", true, 80, "its licence lets us link to it only", true)],
+    sources: [source(7, "Own agency copy", false, 70, null, true), source(8, "Funder agency copy", true, 80, "its license lets us link to it only", true)],
     timeZone: "UTC",
     readVersionIds,
   }));
@@ -65,7 +65,7 @@ test("an agency's own document on a public grant says shared research does not r
 });
 
 // Task 28b: a document a newer one replaced says so in its row and never wears the chip of a document in force, research built or not
-test("a replaced document says Replaced by its newer title, with the Replaced chip in place of its licence", () => {
+test("a replaced document says Replaced by its newer title, with the Replaced chip in place of its license", () => {
   const markup = (readVersionIds: number[] | null) => renderToStaticMarkup(createElement(SourcesRead, {
     sources: [source(9, "PAPPG 23-1", true, 90, null, false, "PAPPG 24-1"), source(10, "PAPPG 24-1", true, 100)],
     timeZone: "UTC",
@@ -83,7 +83,7 @@ test("a replaced document says Replaced by its newer title, with the Replaced ch
     expect(item(markup(ids), "PAPPG 24-1")).toContain(LICENCE_WORDS.public_domain_us_gov!.label);
   }
   const unreadable = renderToStaticMarkup(createElement(SourcesRead, {
-    sources: [source(11, "Old store only", true, 110, "its licence lets us store it but not read it for research", true, "New guide")], timeZone: "UTC", readVersionIds: [],
+    sources: [source(11, "Old store only", true, 110, "its license lets us store it but not read it for research", true, "New guide")], timeZone: "UTC", readVersionIds: [],
   }));
   expect(item(unreadable, "Old store only")).toContain("Replaced by New guide");
   expect(item(unreadable, "Old store only")).not.toContain("Cannot be read");

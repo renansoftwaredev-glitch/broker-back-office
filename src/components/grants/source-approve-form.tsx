@@ -40,7 +40,7 @@ export function SourceApproveForm({ clientId, sourceKey, name, termsUrl }: { cli
         hint="The address of the page you read, starting with https://"
         error={fieldErrors.terms_url}
       />
-      <TextField label="What the terms allow (optional)" id={noteId} maxLength={2000} hint="For a bought licence, what it lets us do." error={fieldErrors.license_note} />
+      <TextField label="What the terms allow (optional)" id={noteId} maxLength={2000} hint="For a bought license, what it lets us do." error={fieldErrors.license_note} />
       <FormError id={`${urlId}-form-error`} message={error} />
       <div>
         <Button type="submit" variant="outline" focusableWhenDisabled disabled={busy} aria-label={busy ? undefined : `Terms allow this use: ${name}`}>

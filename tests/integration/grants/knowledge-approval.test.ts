@@ -44,7 +44,7 @@ beforeEach(async () => {
   ok(await admin.from("grant_jobs").update({ status: "failed", last_error_code: "test_set_aside", locked_until: null }).in("status", ["queued", "running"]).select("id"), "set aside");
 });
 
-it("a licence check saved before the source is approved waits for it, and the daily run fetches the document once it is approved", async () => {
+it("a license check saved before the source is approved waits for it, and the daily run fetches the document once it is approved", async () => {
   session.client = owner.client;
   const added = await addKnowledgeItem({ client_id: clientId, title: `Policy guide ${STAMP}`, source_url: DOC_URL, doc_type: "policy_guide", scope: "global", evidence_label: "verified" });
   expect(added).toMatchObject({ ok: true });

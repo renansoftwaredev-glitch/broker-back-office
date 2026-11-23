@@ -54,7 +54,7 @@ test("approved research has no primary action here; the next step is the strateg
 
 // Task 28c (task-26-review.md M-2, spec §8.3 step 3): approving research counts as the licence review, so a review saved without the licence
 // tick is saved again with it first, by anyone; Approve research stays disabled until then and says why
-test("a review saved without the licence tick is saved again with it before anyone approves it", () => {
+test("a review saved without the license tick is saved again with it before anyone approves it", () => {
   for (const role of ["owner", "admin", "staff"] as const) {
     expect(researchState({ ...draft, saved: true, licence: false }, role)).toEqual({
       primary: "save", status: "Draft research: not reviewed",
@@ -63,7 +63,7 @@ test("a review saved without the licence tick is saved again with it before anyo
   }
 });
 
-test("Approve research is disabled until the saved review's licence box is ticked, and its words say why", () => {
+test("Approve research is disabled until the saved review's license box is ticked, and its words say why", () => {
   const form = (licenceChecked: boolean) =>
     renderToStaticMarkup(createElement(ProfileReviewForm, { clientId: 1, profileId: 2, licenceChecked, primary: !licenceChecked, approve: true, approvePrimary: licenceChecked }))
       .replaceAll("&#x27;", "'");

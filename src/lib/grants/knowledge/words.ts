@@ -11,8 +11,8 @@ export const LICENCE_WORDS: Readonly<Record<string, { label: string; tip: string
     tip: "A work of the US federal government (17 U.S.C. 105). We may store, quote and summarize it, always with its citation.",
   },
   open_licence: {
-    label: "Open licence",
-    tip: "Published under an open licence. We store and quote it only when the licence allows commercial use and changes, with its attribution.",
+    label: "Open license",
+    tip: "Published under an open license. We store and quote it only when the license allows commercial use and changes, with its attribution.",
   },
   licensed: { label: "Licensed", tip: "We hold an agreement for it. We use it only as far as the agreement allows, and only until it ends." },
   permission_on_file: {
@@ -25,8 +25,8 @@ export const LICENCE_WORDS: Readonly<Record<string, { label: string; tip: string
 };
 
 export const WAITING_WORDS = {
-  label: "Waiting for licence review",
-  tip: "Nobody has recorded what its licence allows yet. Until an owner or admin records the licence check, it is not searched and no text from it is used.",
+  label: "Waiting for license review",
+  tip: "Nobody has recorded what its license allows yet. Until an owner or admin records the license check, it is not searched and no text from it is used.",
 } as const;
 
 // Task 9 fix round 1 (ruling T9-e): why the licence check of a sample application offers only Link only and Exclude
@@ -34,10 +34,10 @@ export const SAMPLE_WORDS =
   "A sample application belongs to the applicant who wrote it. We keep its title, its link and our own note, and never store or show its text.";
 
 export const REVOKED_WORDS = {
-  label: "Licence withdrawn",
-  tip: "The licence or permission was withdrawn. Its stored text was deleted, and it is no longer searched or used.",
+  label: "License withdrawn",
+  tip: "The license or permission was withdrawn. Its stored text was deleted, and it is no longer searched or used.",
 } as const;
-export const EXPIRED_WORDS = { label: "Licence ended", tip: "Its licence or permission has ended, so it is no longer searched or used." } as const;
+export const EXPIRED_WORDS = { label: "License ended", tip: "Its license or permission has ended, so it is no longer searched or used." } as const;
 // Task 28b: a document superseded by a newer one is never shown as the current one
 export const REPLACED_WORDS = {
   label: "Replaced",
@@ -174,9 +174,9 @@ export function cannotReadReason(
   today: string,
 ): string | null {
   if (item.licence_status === "excluded") return "it is excluded from research";
-  if (neverFetched(item.licence_status, item.doc_type, item.licence_scope)) return "its licence lets us link to it only";
+  if (neverFetched(item.licence_status, item.doc_type, item.licence_scope)) return "its license lets us link to it only";
   if (!licenceAllows(item, "model_processing", today)) {
-    return licenceAllows(item, "store", today) ? "its licence lets us store it but not read it for research" : "its licence or permission has ended";
+    return licenceAllows(item, "store", today) ? "its license lets us store it but not read it for research" : "its license or permission has ended";
   }
   if (version.text_status === "no_text") return "no readable text was found in it";
   if (version.text_status === "too_large") return "it is longer than 400 pages or 1,500,000 characters";

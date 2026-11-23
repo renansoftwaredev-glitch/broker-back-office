@@ -18,7 +18,7 @@ export const COLUMN_TIPS = {
   Known: "Approved official sources registered for this state and kind of program.",
   Watched: "Known sources with a check of their own on time: a data feed synced in the last 72 hours, or a watched page read in the last 14 days.",
   Manual: "Known sources with no automatic check, which people check by hand.",
-  Failing: "Known sources whose last check failed, or that cannot be read (a key not set, no licence).",
+  Failing: "Known sources whose last check failed, or that cannot be read (a key not set, no license).",
   Leads: "Program leads still waiting to be checked on Programs to verify.",
 } as const;
 const TARGET_NOUNS: Readonly<Record<keyof typeof COVERAGE_TARGETS, string>> = { state: "state", economic_development: "economic development", local: "city" };

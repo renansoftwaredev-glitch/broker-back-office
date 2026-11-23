@@ -40,7 +40,7 @@ const POLICY = "TEST DATA: Funder AI policy (synthetic e2e)";
 const SHORT = "TEST DATA: Short-quote notice (synthetic e2e)";
 const STORE_ONLY = "TEST DATA: Store-only agreement (synthetic e2e)";
 const SHORT_TEXT = "Applicants must disclose generative assistance tools in the project narrative.";
-const LICENCE_WORDS = "This document's licence does not let us quote these words. Quote fewer words, or choose another document.";
+const LICENCE_WORDS = "This document's license does not let us quote these words. Quote fewer words, or choose another document.";
 const NOTICE_TEXT = "Use of AI tools. Applications that are substantially written by generative AI tools will not be accepted for the foundation's review.";
 const POLICY_TEXT = "Generative AI tools may not be used to write any part of an application to the foundation.";
 const SEEDED_DAY = "2026-11-02T12:00:00Z"; // the seed's award and listing dates
@@ -432,7 +432,7 @@ test.describe.serial("grant funder research", () => {
 
   // Task 42d fix round 1 (M-4): a rule the daily run marked because its source's licence ended keeps that story after the term is moved later,
   // as the owners were told ("An AI rule needs checking: its source document's licence has ended."); it never reads as a changed document
-  test("a rule marked because its licence ended still says so after the term is moved later", async ({ page }) => {
+  test("a rule marked because its license ended still says so after the term is moved later", async ({ page }) => {
     const item = `(select id from public.grant_knowledge_items where source_url = '${PREFIX}/ai-notice.pdf')`;
     // the term moved later first, then the rule as the daily run left it: marked, with its reason (the run had stopped storing the text)
     superuser(`update public.grant_knowledge_items set licence_expires_on = current_date + 365 where id = ${item}`);
@@ -446,7 +446,7 @@ test.describe.serial("grant funder research", () => {
       await open(page, research(grantId));
       const rule = page.getByRole("region", { name: "Rule on AI-written text" }).getByRole("list", { name: "In force" }).getByRole("listitem")
         .filter({ hasText: "Recorded as Allowed" });
-      await expect(rule).toContainText("Recorded as Allowed. Needs checking: its source document's licence has ended");
+      await expect(rule).toContainText("Recorded as Allowed. Needs checking: its source document's license has ended");
       await expect(rule).not.toContainText("its source document changed");
       await axe(page);
     } finally {
@@ -654,7 +654,7 @@ test.describe.serial("grant funder research", () => {
     await staff.context().close();
   });
 
-  test("staff remove a statement with why, add a missed one in the document's own words, tick the licence and save; the owner approves (H1)", async ({ browser }) => {
+  test("staff remove a statement with why, add a missed one in the document's own words, tick the license and save; the owner approves (H1)", async ({ browser }) => {
     test.setTimeout(240_000);
     const staff = await signIn(browser, s1);
     await open(staff, research(grantId));

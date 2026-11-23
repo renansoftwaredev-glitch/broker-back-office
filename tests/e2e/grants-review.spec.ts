@@ -356,7 +356,7 @@ test.describe.serial("grant review", () => {
   // Task 38 (spec §14, §16.1; ruling T38-f; carries 26b, 28c): Cedar's brief submitted for approval (its application at strategy_approval, the
   // brief ready, written as grant_brief_submit leaves them) and a document the agency added that nobody has checked the licence of are listed on
   // Review, each linking to where it is decided, and the menu's count still equals the page's total.
-  test("Task 38: a brief waiting for approval and a knowledge item waiting for licence review are on Review, and the menu counts them", async ({ page }) => {
+  test("Task 38: a brief waiting for approval and a knowledge item waiting for license review are on Review, and the menu counts them", async ({ page }) => {
     const [app] = localQuery<{ id: number }>(`select id from grant_applications where opportunity_id = ${grantId} and workspace_id = ${workspaceId}`);
     superuser(`do $$ begin
       perform set_config('app.grants_seed', 'on', true);
@@ -374,7 +374,7 @@ test.describe.serial("grant review", () => {
     const brief = briefs.getByRole("listitem").filter({ hasText: TITLE });
     await expect(brief.getByRole("link", { name: TITLE })).toHaveAttribute("href", `${base}/applications/${app!.id}/strategy`);
     await expect(brief).toContainText(CEDAR);
-    const knowledge = page.getByRole("region", { name: /^Knowledge items waiting for licence review \(\d+\)$/ });
+    const knowledge = page.getByRole("region", { name: /^Knowledge items waiting for license review \(\d+\)$/ });
     await expect(knowledge.getByRole("link", { name: KNOWLEDGE })).toHaveAttribute("href", `${base}/knowledge#knowledge-item-${item!.id}`);
     // Task 26b: the menu's count is the page's total, the two new lists included
     const menu = page.getByRole("navigation", { name: "Main" }).locator(`a[href="${base}/review"]`);

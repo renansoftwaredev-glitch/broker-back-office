@@ -112,7 +112,7 @@ test.describe.serial("grant knowledge", () => {
     for (const email of [a1Email, s1Email, ownerEmail]) await deleteUserByEmail(email);
   });
 
-  test("staff search the documents and see each hit's licence and retrieval date; no hit says how to search; staff add nothing", async ({ page }) => {
+  test("staff search the documents and see each hit's license and retrieval date; no hit says how to search; staff add nothing", async ({ page }) => {
     test.setTimeout(90_000); // screenshots at two widths
     await loginWithMfa(page, s1);
     await open(page, `/clients/${clientId}`);
@@ -121,7 +121,7 @@ test.describe.serial("grant knowledge", () => {
     await hydrated(page);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Knowledge");
     await expect(page.getByText("Add a source")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /Record the licence check/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /Record the license check/ })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /Check again/ })).toHaveCount(0);
 
     await search(page, "cost sharing");
@@ -144,7 +144,7 @@ test.describe.serial("grant knowledge", () => {
     await axe(page);
   });
 
-  test("an admin adds a source: it waits for its licence review, and the owner is told", async ({ page }) => {
+  test("an admin adds a source: it waits for its license review, and the owner is told", async ({ page }) => {
     await loginWithMfa(page, a1);
     await open(page, base);
     const documents = page.getByRole("region", { name: "Documents" });
@@ -154,16 +154,16 @@ test.describe.serial("grant knowledge", () => {
     await documents.getByRole("combobox", { name: "Kind of document" }).selectOption({ label: "Policy guide" });
     await axe(page);
     await documents.getByRole("button", { name: "Add the source" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "Added." })).toHaveText("Added. It is in the list below, waiting for its licence review.");
+    await expect(page.getByRole("status").filter({ hasText: "Added." })).toHaveText("Added. It is in the list below, waiting for its license review.");
     const row = page.getByRole("listitem", { name: ADDED });
-    await expect(row.getByRole("button", { name: "Waiting for licence review" })).toBeVisible();
+    await expect(row.getByRole("button", { name: "Waiting for license review" })).toBeVisible();
     await expect(row.getByText("Not fetched yet")).toBeVisible();
     expect(localQuery<{ n: number }>(`select count(*)::int as n from notifications n join auth.users u on u.id = n.user_id
       where u.email = '${ownerEmail}' and n.text = 'A knowledge item is waiting for licence review: ${ADDED}.' and n.link like '%/grants/knowledge'`)[0]!.n).toBe(1);
     await axe(page);
   });
 
-  test("an admin records the licence check of a document that waits: its fetch is queued, and once fetched its words are searchable and quoted", async ({ page }) => {
+  test("an admin records the license check of a document that waits: its fetch is queued, and once fetched its words are searchable and quoted", async ({ page }) => {
     test.setTimeout(90_000); // screenshots at two widths
     await loginWithMfa(page, a1);
     await open(page, base);
@@ -171,13 +171,13 @@ test.describe.serial("grant knowledge", () => {
     await expect(page.locator("[data-slot=empty-state]")).toHaveText(NO_HIT, { useInnerText: true }); // not searched before its licence check
 
     const row = page.getByRole("listitem", { name: NOTICE });
-    await expect(row.getByRole("button", { name: "Waiting for licence review" })).toBeVisible();
-    await row.locator("summary", { hasText: "Record the licence check" }).click();
+    await expect(row.getByRole("button", { name: "Waiting for license review" })).toBeVisible();
+    await row.locator("summary", { hasText: "Record the license check" }).click();
     // a federal body's page starts on Public domain, with its basis written out
     await expect(row.getByRole("radio", { name: /^Public domain/ })).toBeChecked();
     await expect(row.getByRole("textbox", { name: "Basis" })).toHaveValue("17 U.S.C. 105; federal notice from www.nsf.gov");
     await axe(page);
-    await row.getByRole("button", { name: `Record the licence check: ${NOTICE}` }).click();
+    await row.getByRole("button", { name: `Record the license check: ${NOTICE}` }).click();
     await expect(row.getByRole("button", { name: "Public domain" })).toBeVisible();
     await expect(row.getByRole("button", { name: `Check again: ${NOTICE}` })).toBeVisible();
     await expect(row).toBeFocused();
@@ -215,12 +215,12 @@ test.describe.serial("grant knowledge", () => {
     await expect(mirrored.locator(`a[href="${MIRROR_URL}"]`)).toHaveCount(1); // the mirror only under "unofficial mirror"
     // link only: its title, link and our note, never fetched, so no freshness line and no Check again (ruling T8-a)
     await expect(mirrored).not.toContainText(/Not fetched yet|Retrieved/);
-    await expect(mirrored).toContainText("Not stored: its licence lets us link to it only."); // FR-3 (L22): its state, as every other row has one
+    await expect(mirrored).toContainText("Not stored: its license lets us link to it only."); // FR-3 (L22): its state, as every other row has one
     await expect(mirrored.getByRole("button", { name: /^Check again/ })).toHaveCount(0);
     await expect(page.getByRole("listitem", { name: FAILED }).getByRole("button", { name: `Check again: ${FAILED}` })).toBeVisible();
     // Task 9: a seeded CFR item waits for its licence review, its eCFR page the source and the Cornell copy only under "unofficial mirror"
     const seeded = page.getByRole("listitem", { name: "Uniform Guidance, Subpart E: Cost Principles" });
-    await expect(seeded.getByRole("button", { name: "Waiting for licence review" })).toBeVisible();
+    await expect(seeded.getByRole("button", { name: "Waiting for license review" })).toBeVisible();
     await expect(seeded.getByText(/^Source:/).getByRole("link")).toHaveAttribute("href", "https://www.ecfr.gov/api/renderer/v1/content/enhanced/current/title-2?part=200&subpart=E");
     await expect(seeded.getByText(/unofficial mirror/).getByRole("link")).toHaveAttribute("href", "https://www.law.cornell.edu/cfr/text/2/part-200/subpart-E");
     await axe(page);

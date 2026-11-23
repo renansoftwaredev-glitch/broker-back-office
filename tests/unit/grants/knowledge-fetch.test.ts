@@ -92,7 +92,7 @@ describe("hostAllowed (ruling T7-a)", () => {
     expect(hostAllowed("example.com", [])).toBe(false);
   });
 
-  it("takes every host the licence treats as federal, .fed.us too (Task 13b: one federal-host rule)", () => {
+  it("takes every host the license treats as federal, .fed.us too (Task 13b: one federal-host rule)", () => {
     for (const host of ["www.fs.fed.us", "WWW.FS.FED.US", "www.army.mil", ...FEDERAL_DOMAINS, ...FEDERAL_DOMAINS.map((d) => `www.${d}`)]) {
       expect(autoLicence(host).licence_status, host).toBe("public_domain_us_gov");
       expect(hostAllowed(host, []), host).toBe(true);

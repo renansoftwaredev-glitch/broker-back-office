@@ -75,7 +75,7 @@ test("addKnowledgeItem: the same address again, and the database's refusals, in 
   expect(await addKnowledgeItem(ADD)).toEqual({ ok: false, error: CODE_MESSAGES.GR004 });
 });
 
-test("reviewKnowledgeItem: records the licence check, then queues the document's fetch", async () => {
+test("reviewKnowledgeItem: records the license check, then queues the document's fetch", async () => {
   expect(await reviewKnowledgeItem(PUBLIC_DOMAIN)).toEqual({ ok: true, data: { id: 5 } });
   expect(fake.one("rpc.grant_knowledge_item_review").payload).toEqual({
     p_id: 5,
@@ -102,11 +102,11 @@ test("reviewKnowledgeItem: while official documents is not approved, the check i
 test("reviewKnowledgeItem: a mark that cannot be written says the fetch could not be queued", async () => {
   admin.ok("rpc.grant_source_usable", false);
   admin.fail("rpc.grant_knowledge_item_checked", failure("57014"));
-  expect(await reviewKnowledgeItem(PUBLIC_DOMAIN)).toEqual({ ok: false, error: "The licence check was saved, but the document's fetch could not be queued. Choose Check again." });
+  expect(await reviewKnowledgeItem(PUBLIC_DOMAIN)).toEqual({ ok: false, error: "The license check was saved, but the document's fetch could not be queued. Choose Check again." });
   expect(queue).not.toHaveBeenCalled();
 });
 
-test("reviewKnowledgeItem: an open licence that allows nothing (an empty scope) is link only, so no fetch is queued (Gate 3A M-2)", async () => {
+test("reviewKnowledgeItem: an open license that allows nothing (an empty scope) is link only, so no fetch is queued (Gate 3A M-2)", async () => {
   expect(await reviewKnowledgeItem({ ...OPEN, licence_scope: [] })).toEqual({ ok: true, data: { id: 5 } });
   expect(queue).not.toHaveBeenCalled();
   expect(await reviewKnowledgeItem({ ...OPEN, licence_scope: ["store", "quote", "summarize", "model_processing"] })).toEqual({ ok: true, data: { id: 5 } });
@@ -137,7 +137,7 @@ test("reviewKnowledgeItem: GR032 and GR045 in their words, and nothing is queued
 
 test("reviewKnowledgeItem: a fetch that cannot be queued says so; a playbook has none to queue", async () => {
   queue.mockRejectedValueOnce(new Error("down"));
-  expect(await reviewKnowledgeItem(PUBLIC_DOMAIN)).toEqual({ ok: false, error: "The licence check was saved, but the document's fetch could not be queued. Choose Check again." });
+  expect(await reviewKnowledgeItem(PUBLIC_DOMAIN)).toEqual({ ok: false, error: "The license check was saved, but the document's fetch could not be queued. Choose Check again." });
   queue.mockClear();
   fake.ok("grant_knowledge_items.select", { ...ITEM, source_url: null });
   expect(await reviewKnowledgeItem(PUBLIC_DOMAIN)).toEqual({ ok: true, data: { id: 5 } });
@@ -150,7 +150,7 @@ test("reviewKnowledgeItem: a check that leaves the item link only queues no fetc
   expect(queue).not.toHaveBeenCalled();
 });
 
-test("reviewKnowledgeItem: a sample application's check queues no fetch, whatever its licence (Task 13b; ruling T9-e)", async () => {
+test("reviewKnowledgeItem: a sample application's check queues no fetch, whatever its license (Task 13b; ruling T9-e)", async () => {
   fake.ok("grant_knowledge_items.select", { ...ITEM, doc_type: "sample_application" });
   expect(await reviewKnowledgeItem(PUBLIC_DOMAIN)).toEqual({ ok: true, data: { id: 5 } });
   expect(queue).not.toHaveBeenCalled();
@@ -178,9 +178,9 @@ test("recheckKnowledgeItem: owners and admins only, and never an excluded item",
   expect(queue).not.toHaveBeenCalled();
 });
 
-test("recheckKnowledgeItem: only a reviewed document whose licence is in force and not link only is fetched again (T8-a, M-6)", async () => {
+test("recheckKnowledgeItem: only a reviewed document whose license is in force and not link only is fetched again (T8-a, M-6)", async () => {
   fake.ok("agency_members.select", { role: "owner" });
-  const refused = "Only a document whose licence check is recorded and in force, and that is not link only, is fetched again.";
+  const refused = "Only a document whose license check is recorded and in force, and that is not link only, is fetched again.";
   for (const item of [{ ...ITEM, licence_status: "link_only" }, { ...ITEM, licence_status: "excluded", reviewed_at: null }, { ...ITEM, reviewed_at: null },
     { ...ITEM, revoked_at: "2026-11-15T10:00:00Z" }, { ...ITEM, licence_status: "licensed", licence_expires_on: "2020-01-01" }, { ...ITEM, source_url: null },
     { ...ITEM, doc_type: "sample_application" }, // Task 13b: a sample application, whatever its licence (T9-e)

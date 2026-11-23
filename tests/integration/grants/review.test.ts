@@ -405,7 +405,7 @@ it("Refresh analysis queues the asking client's own job: its dedupe key names th
 
 // Task 28c fix round 1 (ruling T28c-a, spec §8.3 step 3): approval counts as the licence review, so the database refuses research whose
 // saved review lacks the licence tick (GR049), whatever page sent it, and the action says it in GR049's words
-it("approving research whose saved review lacks the licence tick is refused in GR049's words (Task 28c fix round 1, T28c-a)", async () => {
+it("approving research whose saved review lacks the license tick is refused in GR049's words (Task 28c fix round 1, T28c-a)", async () => {
   const KS = "Applicants must be located in the state of Kansas.";
   const profileId = await research(KS, ["KS"], false);
   ok(await owner.client.rpc("grant_profile_review_save", { p_profile_id: profileId, p: { licence_checked: false } as Json }), "save the review without the tick");

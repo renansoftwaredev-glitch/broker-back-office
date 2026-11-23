@@ -15,7 +15,7 @@ import { LICENCE_WORDS, SAMPLE_WORDS, SCOPE_USE_WORDS, THIRD_PARTY_WORDS } from 
 // fetched and searchable (a link-only one never is: ruling T8-a); the refreshed page shows its licence and the focus goes to its row.
 const BASIS_LABEL: Partial<Record<ReviewStatus, string>> = {
   public_domain_us_gov: "Basis",
-  open_licence: "Licence name and version",
+  open_licence: "License name and version",
   licensed: "Agreement",
   permission_on_file: "Who gave the permission, and when",
   link_only: "Why link only (optional)",
@@ -61,10 +61,10 @@ export function LicenceReviewForm({ clientId, item }: {
   const agreement = status === "licensed" || status === "permission_on_file";
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} onKeyDown={stopEnterSubmit} noValidate className="flex max-w-2xl flex-col gap-4">
-      <p className="text-sm text-muted-foreground">Open the document and read its terms. Record what its licence lets us do; nothing from it is searched or used until you do.</p>
+      <p className="text-sm text-muted-foreground">Open the document and read its terms. Record what its license lets us do; nothing from it is searched or used until you do.</p>
       {item.docType === "sample_application" && <p className="text-sm">{SAMPLE_WORDS}</p>}
       <fieldset className="flex min-w-0 flex-col gap-2">
-        <legend className="mb-1 text-sm font-medium">Licence</legend>
+        <legend className="mb-1 text-sm font-medium">License</legend>
         {start.statuses.map((s) => (
           <label key={s} className="flex min-h-6 items-start gap-2 text-sm">
             <input type="radio" name={id("status")} value={s} checked={status === s} onChange={() => setStatus(s)} className="mt-0.5 size-4 shrink-0" />
@@ -118,21 +118,21 @@ export function LicenceReviewForm({ clientId, item }: {
           )}
           {(status === "open_licence" || agreement) && (
             <TextField
-              label={status === "open_licence" ? "Licence address" : "Where the signed copy is kept"}
+              label={status === "open_licence" ? "License address" : "Where the signed copy is kept"}
               id={id("reference")}
               maxLength={1000}
               autoComplete="off"
-              hint={status === "open_licence" ? "The licence's own page, starting with https://" : undefined}
+              hint={status === "open_licence" ? "The license's own page, starting with https://" : undefined}
               error={err("licence_reference")}
             />
           )}
           {status === "open_licence" && (
             <>
-              <TextField label="Attribution" id={id("attribution")} maxLength={1000} autoComplete="off" hint="The credit line the licence asks for." error={err("attribution_text")} />
+              <TextField label="Attribution" id={id("attribution")} maxLength={1000} autoComplete="off" hint="The credit line the license asks for." error={err("attribution_text")} />
               <label className="flex min-h-6 items-start gap-2 text-sm">
                 <input type="checkbox" name={id("commercial")} className="mt-0.5 size-4 shrink-0 accent-primary" />
                 <span>
-                  The licence allows commercial use and changes
+                  The license allows commercial use and changes
                   <span className="block text-muted-foreground">Without this, it is treated as link only: nothing from it is stored or shown.</span>
                 </span>
               </label>
@@ -157,8 +157,8 @@ export function LicenceReviewForm({ clientId, item }: {
       )}
       <FormError id={id("form-error")} message={error} />
       <div>
-        <Button type="submit" variant="outline" focusableWhenDisabled disabled={busy} aria-label={busy ? undefined : `${status === "excluded" ? "Exclude it" : "Record the licence check"}: ${item.title}`}>
-          {busy ? "Recording…" : status === "excluded" ? "Exclude it" : "Record the licence check"}
+        <Button type="submit" variant="outline" focusableWhenDisabled disabled={busy} aria-label={busy ? undefined : `${status === "excluded" ? "Exclude it" : "Record the license check"}: ${item.title}`}>
+          {busy ? "Recording…" : status === "excluded" ? "Exclude it" : "Record the license check"}
         </Button>
       </div>
     </form>

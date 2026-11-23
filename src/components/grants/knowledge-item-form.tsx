@@ -53,7 +53,7 @@ export function KnowledgeItemForm({ clientId, funders, operator }: { clientId: n
       formRef.current?.reset();
       setScope("global");
       setWhere("verified");
-      setDone("Added. It is in the list below, waiting for its licence review.");
+      setDone("Added. It is in the list below, waiting for its license review.");
     }
   }
 
@@ -61,7 +61,7 @@ export function KnowledgeItemForm({ clientId, funders, operator }: { clientId: n
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} onKeyDown={stopEnterSubmit} noValidate className="flex max-w-2xl flex-col gap-4">
       <p className="text-sm text-muted-foreground">
-        Add an official document we should search: a funder&apos;s guide, a regulation, a notice. Its licence is recorded next, by an owner or admin who read its terms.
+        Add an official document we should search: a funder&apos;s guide, a regulation, a notice. Its license is recorded next, by an owner or admin who read its terms.
       </p>
       <TextField label="Document name" id={id("title")} maxLength={1000} autoComplete="off" error={err("title")} />
       <TextField
@@ -106,7 +106,7 @@ export function KnowledgeItemForm({ clientId, funders, operator }: { clientId: n
         <TextField label="Mirror address" id={id("mirror_url")} type="url" inputMode="url" autoComplete="off" hint="Shown only as an unofficial mirror; the official address stays the source." error={err("mirror_url")} />
       )}
       {where === "reported" && (
-        <p className="text-sm text-muted-foreground">It is listed, but its licence cannot be recorded until someone reads the official page.</p>
+        <p className="text-sm text-muted-foreground">It is listed, but its license cannot be recorded until someone reads the official page.</p>
       )}
       <TextField label="Publisher (optional)" id={id("publisher")} maxLength={500} autoComplete="off" error={err("publisher")} />
       <TextField label="Version or date (optional)" id={id("version_label")} maxLength={200} autoComplete="off" hint="As the document names it, such as 2024 or Revision 3." error={err("version_label")} />

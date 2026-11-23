@@ -28,7 +28,7 @@ test("quoteSection picks the first section holding the quote word for word, neve
 });
 
 // Fix round 1 (review M1): the AI rule form offers only documents a rule can cite, by the licence rule the writer applies (carry 5).
-test("citableAs: stored text whose licence allows quoting, a link-only document by its attested quote, nothing else", () => {
+test("citableAs: stored text whose license allows quoting, a link-only document by its attested quote, nothing else", () => {
   const item = { licence_status: "public_domain_us_gov", licence_scope: null, licence_expires_on: null, revoked_at: null, superseded_by: null, doc_type: "nofo",
     evidence_label: "verified", text_stored: true };
   const today = "2026-11-17";
