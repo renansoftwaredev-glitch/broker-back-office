@@ -590,3 +590,12 @@ What is actually built and tested (F6). The spec and plan describe targets; this
 - Sync S3b: merge 78b84666 of Phase 3 at 91d9248b. One conflict, `admin-client-guard.test.ts`, resolved as a union in sorted order (37/37). The 4 new Phase 3 migrations (005200, 005210, 005300, 005310) define no function that a Phase 4 migration also defines. `db reset --local` finished; seed:packs 14; gen:types no change (line endings only).
 - Gate 4G: the lock was taken at 19:27Z by "release-10-20" before ours, so the non-e2e suites run first (test-runner). The full e2e at 2 workers runs under the lock when it frees.
 - Gate 4G: took the shared lock "grant-writer gate-4G 2026-11-23T21:40:37Z" while the non-e2e suites run (now at test:int); the full e2e starts when they finish, so e2e rows do not land beside test:int.
+- Gate 4G non-e2e suites at 94701332 (test-runner):
+  - lint clean; the benchmark and hash-test paths are untouched (`git diff 049081f5` empty).
+  - typecheck fails: `compat.ts(26,40)` TS1360. Phase 3 narrowed its types (A9); `RubricNoteView.value` is now `null`, ours `unknown`.
+  - npm test: 13,472 passed, 4 failed. These are the 2 demo-safety baselines; `drafted-rules.test.ts`, a 5,000 ms timeout; and `sql-twins.test.ts:72`, which now hits "winning" where it expected "winning applications".
+  - test:db: 328 files, 16,940 tests, 2 failed. `grants_p4_live` #105 "a stale rule's wording stays out of the join"; `grants_p4_versions` #7, where the SQL banned hit differs on "Read winning applications." and "Winnersville".
+  - test:int: 1,616 passed. `writer-contract.test.ts` did not load (database connect timeout under load).
+  - eval:grants: 130 passed, 1 failed. W10 `w10-07` now hits "winning" where it expected "winning application".
+  - Cause: Phase 3's final review M-2 widened `AWARD_WORDING` to `/\bwinn(?:ing|ers?)\b|successful (?:proposal|application)s?/i`, and c40ad98d changed AI rule staleness.
+- Lock released (not held idle through a fix task). Sync S3b fix dispatched (fresh opus implementer), brief `sync-s3b-fix-brief.md`, report `sync-s3b-fix-report.md`. Phase 3 defects are to be reported, not patched.
