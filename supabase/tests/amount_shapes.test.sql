@@ -2,6 +2,14 @@ begin;
 create extension if not exists pgtap with schema extensions;
 select plan(2);
 
+-- Self-contained, as every file (tests/unit/scripts/pgtap-guard.test.ts): every agency deleted inside this file's transaction, put back by the rollback.
+do $$ begin
+  if statement_timestamp() = transaction_timestamp() then
+    raise exception 'run inside the test file''s transaction';
+  end if;
+  delete from public.agencies;
+end $$;
+
 -- C600 fix round 2 (ruling EN1002, item 4): the one case table of the amount shapes. private.mask_amounts must give `masked` for each `said`
 -- (here), and the AI text check (hasAmount in src/lib/ai/amounts.ts) must find an amount exactly where `masked` differs from `said`
 -- (tests/unit/ai/amount-shapes.test.ts reads the rows between the two markers). One row a line, two U& strings (\XXXX and \+XXXXXX escapes).
