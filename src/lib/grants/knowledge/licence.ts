@@ -6,6 +6,16 @@
 export const LICENCE_USES = ["store", "quote", "summarize", "model_processing"] as const;
 export type LicenceUse = (typeof LICENCE_USES)[number];
 
+/** grant_knowledge_items.licence_status, the table's own list (20261115000500; handoff-types.test.ts compares them). */
+export const LICENCE_STATUSES = ["public_domain_us_gov", "open_licence", "licensed", "permission_on_file", "agency_owned", "link_only", "excluded"] as const;
+export type LicenceStatus = (typeof LICENCE_STATUSES)[number];
+/** FR-1 fix round 1 (ruling FR-k): a licence the writer's packet names. Never "excluded": an excluded document is never cited, retrieved or
+ *  quoted. */
+export type SentLicenceStatus = Exclude<LicenceStatus, "excluded">;
+/** The licence a packet may name, or null for an excluded document or a value outside the table's list. */
+export const sentLicence = (status: string): SentLicenceStatus | null =>
+  status !== "excluded" && (LICENCE_STATUSES as readonly string[]).includes(status) ? (status as SentLicenceStatus) : null;
+
 // The columns of grant_knowledge_items the rule reads; licence_status is a string, as the database types give it.
 export type LicenceFields = {
   licence_status: string;

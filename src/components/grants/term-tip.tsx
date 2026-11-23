@@ -41,10 +41,13 @@ export function Termed({ text, terms }: { text: string; terms: Readonly<Record<s
   if (!found) return <>{text}</>;
   const term = names.find((n) => n.toLowerCase() === found[1]!.toLowerCase())!;
   const rest = text.slice(found.index + found[0].length);
+  // FR-3 (L50): punctuation that opens on the term ("(Assistance Listing") stays on its line, so no line ends on a lone "("
+  const before = text.slice(0, found.index);
+  const lead = /\S+$/.exec(before)?.[0] ?? "";
   return (
     <>
-      {text.slice(0, found.index)}
-      <TermTip term={found[0]} tip={terms[term]!} />
+      {before.slice(0, before.length - lead.length)}
+      {lead ? <span className="whitespace-nowrap">{lead}<TermTip term={found[0]} tip={terms[term]!} /></span> : <TermTip term={found[0]} tip={terms[term]!} />}
       <Termed text={rest} terms={Object.fromEntries(Object.entries(terms).filter(([n]) => n !== term))} />
     </>
   );

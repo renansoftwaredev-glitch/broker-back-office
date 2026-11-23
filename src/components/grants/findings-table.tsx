@@ -76,13 +76,14 @@ export function FindingsTable({ findings, facts, checkedStates, links }: {
           },
         },
         { header: "Explanation", phone: "below", className: "md:min-w-56", cell: (f) => <span className="[overflow-wrap:anywhere]">{f.explanation}</span> },
-        { header: "Missing", phone: "below", cell: (f) => f.missing ?? <span className="text-muted-foreground">Nothing</span> },
+        // FR-3 (L42): on a phone the cells stack without their headings, so these two say what they are
+        { header: "Missing", phone: "below", cell: (f) => <><span className="font-medium md:hidden">Missing: </span>{f.missing ?? <span className="text-muted-foreground">Nothing</span>}</> },
         {
           header: "Next step",
           phone: "below",
           className: "md:min-w-44",
           cell: (f) => {
-            if (!f.action) return <span className="text-muted-foreground">None</span>;
+            if (!f.action) return <><span className="font-medium md:hidden">Next step: </span><span className="text-muted-foreground">None</span></>;
             if (f.kind === "review" || f.kind === "eligibility_text") return <AppLink href={links.requirements}>{f.action}</AppLink>;
             // T23-e: an `other` rule is judged under "Judged by hand" on this page
             if (f.kind === "other" && f.requirement_id !== null) return <a href={`#judge-${f.requirement_id}`} className={APP_LINK}>{f.action}</a>;
@@ -90,7 +91,7 @@ export function FindingsTable({ findings, facts, checkedStates, links }: {
             const step = key ? ONBOARDING_STEPS[stepOf(key)] : undefined;
             return (
               <span className="flex min-w-0 flex-col gap-0.5">
-                <span className="[overflow-wrap:anywhere]">{f.action}</span>
+                <span className="[overflow-wrap:anywhere]"><span className="font-medium md:hidden">Next step: </span>{f.action}</span>
                 {step ? (
                   <AppLink href={`${links.workspace}/onboarding/${step.key}`} className="w-fit">Add in {step.words}</AppLink>
                 ) : f.action.includes("Confirm this fact") ? (

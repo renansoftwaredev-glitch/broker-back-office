@@ -1,8 +1,8 @@
 // Phase 3 Task 8 (spec §7.2, §7.3, §15.6, §16.2): the Knowledge page's words. Pure and client-safe: the page, its forms and searchKnowledge
 // read the same tables. The one table of a document check's code to words is CHECK_WORDS (ruling T7-h), read by checkWords: a fetch that
 // failed (the codes fetchOfficial in fetch.ts returns with status failed or too_large) reads "Could not re-check on <date>" once a version
-// exists and "Could not fetch on <date>" before one does (fix round 1, M-5); blocked_terms, save_failed and the parse codes of
-// fetch-official-document.ts have their own words.
+// exists and "Could not fetch on <date>" before one does (fix round 1, M-5); blocked_terms, blocked_robots (FR-2), save_failed and the parse
+// codes of fetch-official-document.ts have their own words.
 import { type LicenceFields, licenceAllows, neverFetched } from "./licence";
 
 export const LICENCE_WORDS: Readonly<Record<string, { label: string; tip: string }>> = {
@@ -117,6 +117,8 @@ export const CHECK_WORDS: Readonly<Record<string, readonly [fetchFailed: boolean
   http_410: [true, "the page was removed"],
   http_429: [true, "the site asked us to slow down"],
   blocked_terms: [false, "Not fetched: this site's terms allow manual use only"],
+  // FR-2 L-2: a scheduled fetch of a path the site's robots file refuses (or a Crawl-delay past what a worker run can wait)
+  blocked_robots: [false, "Not fetched: this site's robots file does not allow automated reads. Check it by hand"],
   source_not_approved: [false, "Not fetched: the official documents source is not approved yet. The platform owner approves it on the Sources page"],
   save_failed: [false, "Fetched, but it could not be saved. It is tried again shortly"],
   no_text: [false, "Fetched, but no readable text"],

@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(45);
+select plan(46);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -212,6 +212,9 @@ select public.grant_requirement_decide(pg_temp.rule('agency-a', 'Applicants may 
 select is(pg_temp.state('agency-a', 'Applicants may have no more than fifty employees in total.'), 'approved true: -',
   'an admin approves the employee limit again, though version 2 no longer states it');
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
+select throws_ok($$select public.grant_profile_item_remove(pg_temp.item(pg_temp.profile(2), 1), 'K-FA has more pages than this allows.')$$,
+  'GR059', 'This note is read by everyone in your agency. Leave out the customer''s name.',
+  'FR-2 L-4: a removal note, which every owner, admin and staff member of the agency reads, may not name one of its customers (GR059)');
 select lives_ok($$select public.grant_profile_item_remove(pg_temp.item(pg_temp.profile(2), 1), 'The page limit is not a rule here.')$$,
   'staff remove the page-limit statement');
 select is(pg_temp.state('agency-a', 'Applicants may have no more than fifty employees in total.'), 'approved true: -',

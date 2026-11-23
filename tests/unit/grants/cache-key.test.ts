@@ -5,8 +5,8 @@ import { cacheKey, canonicalJson, type BriefKey, type ExtractKey } from "@/lib/g
 const extract: ExtractKey = { step: "extract", prompt_version: "p1", schema_version: "s1", model: "m", effort: "medium", section_hash: "h", origin: "live" };
 const brief: BriefKey = {
   step: "brief", prompt_version: "p1", schema_version: "s1", model: "m", effort: "high", profile_id: 1, profile_inputs_hash: "ph", opportunity_hash: "oh",
-  eligibility_check_id: 5, awards: [3, 1, 2], facts: [{ fact_id: 9, state: "confirmed", confirmed_at: "2026-11-01", evidence_gone: false }],
-  documents: ["support_letter", "business_plan"], funder_id: 7,
+  check: "c".repeat(64), awards: [3, 1, 2], facts: [{ fact_id: 9, state: "confirmed", confirmed_at: "2026-11-01", evidence_gone: false }],
+  documents: ["support_letter", "business_plan"], funder_id: 7, ai_rule: { id: null, rule: "not_stated" },
 };
 
 describe("canonicalJson", () => {

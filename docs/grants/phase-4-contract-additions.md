@@ -35,8 +35,11 @@ The link stays in the licence object.
 | `requirements.submission[].value.unit`, `.name`; `requirements.budgetRules[].value.pct` | never `""`; `pct` only 0 to 100, else `null` | Phase 3 sends `null` for an empty unit or name and for a share out of range. A budget rule with an empty kind has a `null` value. |
 | `WriterBlocked.blocked` | `"brief_not_approved"` for an approved brief whose application is not between `strategy_approval` and `ready_to_submit` | Rulings T51-b and T51-d (M-8): moved back to strategy work, or submitted, awarded, declined or withdrawn. No new value. |
 | `WriterBlocked.blocked` | `"profile_not_approved"`, with the research step, for research that states neither criteria nor that none are published | Ruling T51-d (M-9): a typed block, never an error. |
-| `getSection(db, sectionId, applicationId)` | a third argument | The section is returned only when the application's agency may retrieve its item (not superseded, reviewed, licence in term), and on the client's date (ruling T51-d M-3). |
+| `getSection(db, sectionId, applicationId)` | a third argument | The section is returned only when the application's agency may retrieve its item (not superseded, reviewed, licence in term), as `grant_packet_flags` reads it on the database's `current_date`. Only the cut of its text to the licence uses the client's day (ruling FR-l, correcting T51-d M-3). For a few hours at a day boundary the two dates can differ; check the section again on your side. |
+| `getSection(db, sectionId, applicationId)` | not retrievable for a section of an older version of its item | A section of an older version of its item (the item was fetched again) comes back as not retrievable; load the packet again for the current sections. |
+| `citation` on a statement (`rubric.criteria[]`, `requirements.*[]`, `funder.*[]`) | may be `null` where a quote was stored | Its stored quote is cut to its document's licence as it is today (M-3, ruling FR-j). When the licence now withholds the quote (ended, revoked, no quoting or no `model_processing`), the citation is `null`, so the statement has no source to cite. A cut quote keeps its citation. |
 | `readDocumentPages` | refuses a file the scan rule does not let be read | Extraction's rule: never an infected or failed scan (42501); an unscanned file under the agency's block rule (GR010), or under ask until someone chose Read it anyway (GR009). `client.documents` lists only files that pass. |
+| `guidance.examples[]`, `guidance.sections[]` | can hold fewer items than the agency stored | An item whose licence is `excluded` is left out entirely, not sent as a link with `text: null` (spec: never cited, retrieved or quoted; ruling FR-k). |
 | `guidance.examples[].url` | may be `null` | Information only (you already allow it): a playbook has no address. |
 | `strategy.approvedBy` | the approver's user id | Information only (a string, as you read it). |
 | `requirements.deadline.basis` | `"stated"` when the agency's reviewed deadline is used | Information only (in your enum). Otherwise it is the grant record's `close_time_basis`. |
@@ -50,4 +53,6 @@ stale disclosure rule, or a guidance item superseded or its licence ended, chang
 ## Phase 3's own flags (not in the packet)
 
 `public.grant_packet_flags` returns two keys beyond the four of spec §18.1, for the packet's own use: `disclosure_rule_ids` (every fresh
-disclosure rule, T51-b) and `stored_document_ids` (the workspace's documents whose file is stored, T51-d M-2). Phase 4 does not read them.
+disclosure rule, T51-b) and `stored_document_ids` (the workspace's documents whose file is stored, T51-d M-2). Phase 4 reads
+`disclosure_rule_ids` in its currency check (A10, ruling FR-u), so renaming or reshaping that key is a contract change. Phase 4 does not
+read `stored_document_ids`.

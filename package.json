@@ -15,6 +15,7 @@
     "test:e2e": "playwright test",
     "test:e2e:writer": "playwright test -c playwright.writer.config.ts",
     "eval:grants": "vitest run --config vitest.evals.config.ts",
+    "eval:grants:live": "tsx --require ./scripts/server-only-preload.cjs scripts/grants-eval-live.ts",
     "gen:types": "supabase gen types typescript --local > src/lib/database.types.ts",
     "seed:packs": "tsx scripts/seed-packs.ts",
     "seed:grants": "tsx scripts/seed-grants-fixtures.ts",

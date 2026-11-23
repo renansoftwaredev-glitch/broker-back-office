@@ -10,7 +10,11 @@
 // text was kept out by its licence is fetched in full once the licence lets us store it (I-2's twin, review I-1), so the search then quotes it.
 // Task 9 fix round 1 (ruling T9-e, spec §7.3): a sample application is never requested, whatever licence its row holds. Task 13b: a .fed.us
 // attachment is fetched (the licence and the fetcher read one federal-host rule), so host_not_allowed is shown on an agency's licensed page.
-import { createHash } from "node:crypto";
+// FR-2 (security review L-2, L-3): a scheduled fetch reads robots.txt first, with the monitor's identity (set for the whole file), and never
+// asks for a path it disallows (blocked_robots); a person's Check again does not, and sends the generic agent; a manual_only source with
+// only its home page blocks that host and its www. twin. Fix round 1 (fr2-review.md Minors 1 and 3): robots.txt is read for each redirect
+// too, so a redirect to a disallowed path is never asked for; an address the fetcher refuses asks nothing of the site and books no turn.
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { PDFDocument, StandardFonts } from "@pdfme/pdf-lib";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
@@ -36,6 +40,7 @@ const HUGE_URL = `https://www.nsf.gov/${STAMP}/huge.html`;
 const INFO_URL = `https://www.nsf.gov/${STAMP}/info.html`;
 const ODD_URL = `https://nsf.gov./${STAMP}/odd.pdf`; // a trailing dot: the URL parser keeps it, the knowledge tables refuse it
 const MODIFIED = "Mon, 02 Nov 2026 10:00:00 GMT";
+const AGENT = "TestGrantMonitor (+https://agency.example.com/monitor)"; // the monitor's identity, monitorAgent's form
 let docs: OfficialDocsMock;
 let grantId = 0;
 let registrationJob = 0;
@@ -58,6 +63,11 @@ const sections = async (versionId: number) =>
   ok(await admin.from("grant_knowledge_sections").select("section_no, section_kind, section_hash, text, page_from").eq("version_id", versionId).order("section_no"), "read the sections");
 const job = async (key: string) => ok(await admin.from("grant_jobs").select("status, last_error_code").eq("dedupe_key", key).order("id", { ascending: false }).limit(1).single(), "read the job");
 const requested = (path: string) => docs.requests.filter((r) => r.path === path);
+const agentOf = (path: string) => docs.agents[docs.requests.findLastIndex((r) => r.path === path)];
+// an item registered as registerDocuments registers one (a federal host: public domain), not yet fetched
+const itemOn = async (url: string, title: string): Promise<number> =>
+  ok(await admin.rpc("grant_knowledge_item_auto", { p: { opportunity_id: grantId, source_url: url, title, data_origin: "simulated", retrieved_from: new URL(docs.url).origin } }),
+    "register an item");
 const sql = (v: string | null) => (v === null ? "null" : `'${v}'`);
 // as grant_source_approve leaves it (approved_by and approved_at are set together); the platform owner's own approval is Task 3's to test
 const approve = () =>
@@ -71,6 +81,8 @@ const page = (path: string, html: string, type = "text/html; charset=utf-8") => 
 beforeAll(async () => {
   docs = await startOfficialDocsMock();
   vi.stubEnv("GRANT_DOCS_BASE_URL", docs.url);
+  vi.stubEnv("GRANT_MONITOR_AGENT_NAME", "TestGrantMonitor");
+  vi.stubEnv("GRANT_MONITOR_CONTACT_URL", "https://agency.example.com/monitor");
   before = (superuserQuery("select approved_at, approved_by, automation from public.grant_sources where key = 'official_documents'") as (typeof before)[])[0]!;
   approve();
   superuserExec("update public.grant_sources set automation = 'allowed' where key = 'official_documents'");
@@ -303,6 +315,79 @@ it("a host a manual_only source lists is blocked_terms, a .gov one too: recorded
   expect(await job(`fetch_doc:${ecfr.id}`)).toEqual({ status: "done", last_error_code: null });
   expect((await item(ECFR_URL)).last_check_code).toBe("blocked_terms");
   expect(requested(`/${STAMP}/part-200.html`)).toHaveLength(sent);
+});
+
+it("FR-2 L-2: a scheduled fetch reads robots.txt first, with the monitor's identity, and never asks for a path it disallows (blocked_robots)", async () => {
+  const host = `robots-${STAMP}.nsf.gov`; // a host nothing read before, so its robots.txt is read here
+  const [closedUrl, openUrl] = [`https://${host}/${STAMP}/closed/rules.pdf`, `https://${host}/${STAMP}/open/rules.pdf`];
+  docs.pages.set("/robots.txt", { type: "text/plain", body: `User-agent: *
+Disallow: /${STAMP}/closed/
+` });
+  docs.pages.set(`/${STAMP}/closed/rules.pdf`, { body: NOFO });
+  docs.pages.set(`/${STAMP}/open/rules.pdf`, { body: NOFO });
+  try {
+    const [closed, open] = [await itemOn(closedUrl, "Closed rules"), await itemOn(openUrl, "Open rules")];
+    const robots = requested("/robots.txt").length;
+    await fetchAgain(closed);
+    await fetchAgain(open);
+    expect(requested(`/${STAMP}/closed/rules.pdf`)).toEqual([]);
+    expect([(await item(closedUrl)).last_check_code, (await job(`fetch_doc:${closed}`)).status, (await item(closedUrl)).current_version_id])
+      .toEqual(["blocked_robots", "done", null]);
+    expect((await item(openUrl)).last_check_code).toBe("ok");
+    expect(requested("/robots.txt")).toHaveLength(robots + 1); // read once, then kept for the host
+    expect([agentOf("/robots.txt"), agentOf(`/${STAMP}/open/rules.pdf`)]).toEqual([AGENT, AGENT]);
+  } finally {
+    docs.pages.delete("/robots.txt"); // a 404 again: no rules, for the other tests' hosts
+  }
+});
+
+it("FR-2 L-2: a person's Check again reads no robots.txt and sends the generic agent, as before", async () => {
+  const url = `https://asked-${STAMP}.nsf.gov/${STAMP}/asked/rules.pdf`; // a host nothing read before
+  docs.pages.set(`/${STAMP}/asked/rules.pdf`, { body: NOFO });
+  const id = await itemOn(url, "Asked rules");
+  const robots = requested("/robots.txt").length;
+  await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { item_id: id, requested_by: randomUUID() }, dedupeKey: `fetch_doc:${id}` });
+  await work();
+  expect([requested("/robots.txt").length, agentOf(`/${STAMP}/asked/rules.pdf`), (await item(url)).last_check_code]).toEqual([robots, "TrifectaCRM-grants/1.0", "ok"]);
+});
+
+it("FR-2 L-3: a manual_only source with only its home page blocks that page's host and its www. twin, a .gov one too, with nothing asked", async () => {
+  const home = `rd-${STAMP}.usda.gov`;
+  const sent = docs.requests.length;
+  superuserExec(`insert into public.grant_sources (key, name, coverage, jurisdiction, retrieval, home_url, automation, status)
+                 values ('fr_home_only_test', 'Home page only', 'local', 'CA', 'watched_page', 'https://www.${home}/programs', 'manual_only', 'available')`);
+  try {
+    for (const url of [`https://www.${home}/${STAMP}/a.pdf`, `https://${home}/${STAMP}/b.pdf`]) {
+      await fetchAgain(await itemOn(url, "Home page rules"));
+      expect((await item(url)).last_check_code, url).toBe("blocked_terms");
+    }
+  } finally {
+    superuserExec("delete from public.grant_sources where key = 'fr_home_only_test'");
+  }
+  expect(docs.requests).toHaveLength(sent);
+});
+
+it("FR-2 fix round 1: a scheduled fetch reads robots.txt for each redirect, so a 302 to a disallowed path is never asked for (blocked_robots)", async () => {
+  const url = `https://hop-${STAMP}.nsf.gov/${STAMP}/hop/start.pdf`; // a host nothing read before
+  docs.pages.set("/robots.txt", { type: "text/plain", body: `User-agent: *\nDisallow: /${STAMP}/closed/\n` });
+  docs.pages.set(`/${STAMP}/hop/start.pdf`, { status: 302, location: `/${STAMP}/closed/moved.pdf` });
+  docs.pages.set(`/${STAMP}/closed/moved.pdf`, { body: NOFO });
+  try {
+    await fetchAgain(await itemOn(url, "Moved rules"));
+    expect([requested(`/${STAMP}/hop/start.pdf`).length, requested(`/${STAMP}/closed/moved.pdf`).length, (await item(url)).last_check_code])
+      .toEqual([1, 0, "blocked_robots"]);
+  } finally {
+    docs.pages.delete("/robots.txt");
+  }
+});
+
+it("FR-2 fix round 1: an address the fetcher refuses asks nothing of the site, robots.txt included, and books no turn (port_not_allowed)", async () => {
+  const host = `port-${STAMP}.nsf.gov`;
+  const url = `https://${host}:8443/${STAMP}/port.pdf`; // the knowledge tables take a port; the fetcher does not
+  const sent = docs.requests.length;
+  await fetchAgain(await itemOn(url, "Port rules"));
+  expect([(await item(url)).last_check_code, docs.requests.length]).toEqual(["port_not_allowed", sent]);
+  expect(superuserQuery(`select host from private.grant_host_turns where host = '${host}'`)).toEqual([]);
 });
 
 it("a version whose text the licence kept out is fetched in full once the licence allows store, and the search then quotes it (Task 8 I-1)", async () => {

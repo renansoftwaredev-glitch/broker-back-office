@@ -279,13 +279,13 @@ test.describe.serial("grant funder research", () => {
     }
     const patterns = awards.getByRole("list", { name: "Patterns in these records" }).getByRole("listitem");
     expect(await patterns.count()).toBeGreaterThan(3);
-    for (const p of await patterns.all()) await expect(p).toContainText(PATTERN_LINE);
-    await expect(patterns.filter({ hasText: "a small business" })).toContainText(
-      "In the 12 award records retrieved (Assistance Listing 47.084, fiscal years 2023 to 2026), 4 had a recipient recorded as a small business. 3 records had no recipient type.",
-    );
+    // FR-3 (L32): the set of records is said once above the patterns, and what they show once under them
+    await expect(awards.getByText("In the 12 award records retrieved (Assistance Listing 47.084, fiscal years 2023 to 2026):", { exact: true })).toHaveCount(1);
+    await expect(awards.getByText(PATTERN_LINE, { exact: true })).toHaveCount(1);
+    await expect(patterns.filter({ hasText: "a small business" })).toHaveText("4 had a recipient recorded as a small business. 3 records had no recipient type.");
     await expect(awards.getByRole("heading", { name: "What award records cannot tell us" })).toBeVisible();
     await expect(awards).toContainText("They hold no application text, no reviewer scores or comments, no count of applicants");
-    await expect(awards).toContainText("Typical award size from SAM.gov: unavailable, key not set");
+    await expect(awards).toContainText("Typical award size is not available yet: SAM.gov is not connected."); // FR-3 (L33)
     await expect(awards.getByRole("link", { name: "Setup on the Sources page" })).toHaveAttribute("href", `/clients/${clientId}/grants/sources#source-sam_listings`);
 
     const rule = page.getByRole("region", { name: "Rule on AI-written text" });
@@ -602,7 +602,7 @@ test.describe.serial("grant funder research", () => {
     const unclear = published.getByRole("list", { name: "Submission rules" }).getByRole("listitem");
     await expect(unclear).toHaveCount(1);
     await expect(unclear).toContainText("The narrative is at most 10 pages.");
-    await expect(unclear.getByRole("button", { name: "Not confirmed by the support check" })).toBeVisible();
+    await expect(unclear.getByRole("button", { name: "Our check could not match this to the quote" })).toBeVisible(); // FR-3 (L30)
     await expect(unclear.locator("blockquote")).toHaveText("“The narrative is at most 10 pages.”");
     await expect(unclear.getByRole("link", { name: NOFO })).toHaveAttribute("href", ATTACHMENT);
     await expect(published.getByRole("list", { name: "What these documents do not say" })).not.toContainText("Submission rules");
@@ -612,7 +612,7 @@ test.describe.serial("grant funder research", () => {
     // what the award records show: computed by code over every linked record
     const patterns = page.getByRole("region", { name: "What the award records show" });
     await expect(patterns).toContainText("Award numbers as of Nov 2, 2026");
-    for (const p of await patterns.getByRole("listitem").all()) await expect(p).toContainText(PATTERN_LINE);
+    await expect(patterns.getByText(PATTERN_LINE, { exact: true })).toHaveCount(1); // FR-3 (L32): once, under the list
     await expect(patterns.getByRole("button", { name: "Refresh analysis" })).toHaveCount(0);
     // our analysis: what each builds on; the item that stated odds was dropped
     const analysis = page.getByRole("region", { name: "Our analysis, not the funder's words" });

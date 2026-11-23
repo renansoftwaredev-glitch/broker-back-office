@@ -481,13 +481,18 @@ export const CODE_MESSAGES: Record<string, string> = {
   GR119: "Tick each item that must be checked by hand before approval.",
   GR120: "Writing cannot start yet: the research handoff is not switched on in this build.",
   // Phase 3 Task 43a fix round 1 (M-4): grant_program_verify, for a program's quote over 30 words (Open's own evidence keeps GR039)
-  GR054: "A quote from a program's page can be at most 30 words. Paste only the sentence that says it.",
+  GR054: "A quote from a program's page can be up to 30 words. Paste the part that says this.", // FR-3 (L51): the fields' hint says the same
   // Phase 3 Task 43a fix round 1 (M-8): the program writers, for a staff note naming one of the agency's customers
   GR055: "A note on a program is read by everyone in your agency. Leave out the customer's name.",
   // Phase 3 Task 43b fix round 1 (I-2): grant_opportunity_review, for an Upcoming staff grant without its evidence (Open keeps GR039)
   GR056: "A program can be marked upcoming only with its official page, the sentence that gives its dates, and the date you saw it.",
   // Phase 3 Task 48a fix round 1 (m-3): grant_watched_page_add, for a grant that is not a staff program (its own source's sync checks it)
   GR057: "A public grant is checked by its own source's sync. Watch a program staff verified, or a list of programs.",
+  // Phase 3 final review I-1 (b): grant_brief_request, while a re-check of the application is queued or running (it saves a new check)
+  GR058: "Being recalculated. Try again in a minute.",
+  // Phase 3 FR-2 (security review L-4): a removal note, an AI rule's replace note or a knowledge item's summary note naming one of the agency's
+  // customers (every owner, admin and staff member of the agency reads them)
+  GR059: "This note is read by everyone in your agency. Leave out the customer's name.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

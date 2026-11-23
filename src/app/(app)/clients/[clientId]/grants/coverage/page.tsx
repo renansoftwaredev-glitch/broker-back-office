@@ -5,7 +5,7 @@ import { AppLink } from "@/components/app-link";
 import { Collapsible } from "@/components/collapsible";
 import { EmptyState } from "@/components/empty-state";
 import { FilterForm } from "@/components/filter-form";
-import { Termed } from "@/components/grants/term-tip";
+import { Termed, TermTip } from "@/components/grants/term-tip";
 import { TestDataTag } from "@/components/grants/test-data-note";
 import { NotInPlan } from "@/components/not-in-plan";
 import { PageHeader } from "@/components/page-header";
@@ -15,7 +15,7 @@ import { canManageBilling, getClient, getMemberRoles, param, parseId } from "@/l
 import { formatCount } from "@/lib/format";
 import { stateName } from "@/lib/funding/rules";
 import { loadCoverage } from "@/lib/grants/data";
-import { type CoverageRow, KNOWN_NOTE, LEVEL_WORDS } from "@/lib/grants/discovery/coverage";
+import { COLUMN_TIPS, type CoverageRow, KNOWN_NOTE, LEVEL_HINT, LEVEL_WORDS } from "@/lib/grants/discovery/coverage";
 import { COVERAGE_WORDS } from "@/lib/grants/program-words";
 import { dateWords } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -40,7 +40,9 @@ const none = (
 );
 const NA_CELL = "max-md:has-[.na]:hidden";
 const sourceRow = (r: CoverageRow) => !r.testData && r.kind !== "may_cover_services";
-const count = (header: string, unit: (n: number) => string, value: (r: CoverageRow) => number, applies: (r: CoverageRow) => boolean = () => true): DataColumn<CoverageRow> => ({
+// FR-3 (L18): a column heading of the report's own terms carries its meaning (TermTip), so it reads without opening How to read this report
+const tipped = (term: keyof typeof COLUMN_TIPS) => <TermTip term={term} tip={COLUMN_TIPS[term]} />;
+const count = (header: ReactNode, unit: (n: number) => string, value: (r: CoverageRow) => number, applies: (r: CoverageRow) => boolean = () => true): DataColumn<CoverageRow> => ({
   header, phone: "meta", num: true, wrapHeader: true, className: NA_CELL, cell: (r) => (applies(r) ? formatCount(value(r)) : none),
   unit: (r) => (applies(r) ? unit(value(r)) : ""),
 });
@@ -59,21 +61,21 @@ const COLUMNS: DataColumn<CoverageRow>[] = [
     ),
   },
   {
-    header: "Level",
+    header: <TermTip term="Level" tip={LEVEL_HINT} />,
     phone: "aside",
     className: NA_CELL,
     cell: (r) => (sourceRow(r) ? <span className="flex flex-col whitespace-nowrap md:gap-0.5 max-md:flex-row max-md:gap-1"><span>Level {r.level}</span><span className="text-muted-foreground">{LEVEL_WORDS[r.level]}</span></span> : none),
   },
-  count("Known", () => "known", (r) => r.known, sourceRow),
+  count(tipped("Known"), () => "known", (r) => r.known, sourceRow),
   // ruling T46-a: a data feed that synced within 72 hours is checked automatically, and (Task 50) a source whose watched page was read within 14 days
-  count("Watched", () => "watched", (r) => r.watched, sourceRow),
-  count("Manual", () => "manual", (r) => r.manual, sourceRow),
-  count("Failing", () => "failing", (r) => r.failing, sourceRow),
+  count(tipped("Watched"), () => "watched", (r) => r.watched, sourceRow),
+  count(tipped("Manual"), () => "manual", (r) => r.manual, sourceRow),
+  count(tipped("Failing"), () => "failing", (r) => r.failing, sourceRow),
   count("Open", () => "open", (r) => r.open),
   count("Upcoming", () => "upcoming", (r) => r.upcoming),
   count("Closed", () => "closed", (r) => r.closed),
   count("Unverified", () => "unverified", (r) => r.unverified),
-  count("Leads", (n) => (n === 1 ? "lead" : "leads"), (r) => r.candidates, sourceRow),
+  count(tipped("Leads"), (n) => (n === 1 ? "lead" : "leads"), (r) => r.candidates, sourceRow),
   {
     header: "Oldest check",
     phone: "below",
@@ -89,13 +91,13 @@ const LEGEND: [string, ReactNode][] = [
   ["Level 1, known", "At least one official source is registered."],
   ["Level 2, watched", "Most of the known sources have a check of their own that is on time."],
   ["Level 3, verified", "Level 2, and at least one Open program, every one of them seen at its official source in the last 7 days."],
-  ["Checked sources", "For now only an official data feed that synced in the last 72 hours counts as checked. Checks of official pages come later, so a kind of program whose sources are all Manual stays at level 1."],
-  ["Known", "Approved official sources registered for the state and kind of program."],
-  ["Watched", "Known sources checked automatically: an official data feed that synced in the last 72 hours."],
-  ["Manual", "Known sources with no automatic check, which people check by hand."],
-  ["Failing", "Known sources whose last check failed, or that cannot be read (a key not set, no licence)."],
+  ["Checked sources", "Only a source with a check of its own counts as checked: an official data feed that synced in the last 72 hours, or a watched official page read in the last 14 days. A kind of program whose sources are all Manual stays at level 1."],
+  ["Known", COLUMN_TIPS.Known],
+  ["Watched", COLUMN_TIPS.Watched],
+  ["Manual", COLUMN_TIPS.Manual],
+  ["Failing", COLUMN_TIPS.Failing],
   ["Open to Unverified", "Programs by the status the Grant Finder shows today."],
-  ["Leads", "Program leads still waiting to be checked on Programs to verify."],
+  ["Leads", COLUMN_TIPS.Leads],
   ["Oldest check", "The day the Open program seen longest ago was last seen at its official source: its official page, or for an official data feed its last sync."],
   ["Test data", "Records from a test server or test files, counted apart. They are never real programs."],
 ];

@@ -99,7 +99,8 @@ export async function startStrategy(input: z.input<typeof applicationSchema>): P
 // a brief waiting at strategy_approval that is out of date, or was approved as Investigate further, is built again by the database itself,
 // which moves the application back to strategy work in the same transaction once every guard passed, so a refused request moves nothing.
 // Refusals (carry 6): no decision yet ("Check eligibility before starting strategy work."), not in strategy work or nothing to build again,
-// and the request's own codes in their words: GR050 (research not approved), GR051 (test research on a live grant), GR034, GR006.
+// and the request's own codes in their words: GR050 (research not approved), GR051 (test research on a live grant), GR034, GR006, and GR058
+// (final review I-1 (b): a re-check of the application waits, "Being recalculated. Try again in a minute.").
 export async function requestBrief(input: z.input<typeof applicationSchema>): Promise<ActionResult<{ brief_id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(applicationSchema, input);
@@ -107,7 +108,7 @@ export async function requestBrief(input: z.input<typeof applicationSchema>): Pr
     if (app.eligibility_decision === null) throw fail(NO_DECISION);
     const { data: id, error } = await supabase.rpc("grant_brief_request", { p_application_id: app.id });
     if (error?.code === "22023") throw fail(app.stage === "strategy_approval" ? NOTHING_TO_REBUILD : NOT_IN_STRATEGY);
-    if (error) throw dbFailure(error, "ask for the strategy brief"); // GR050, GR051, GR034, GR006
+    if (error) throw dbFailure(error, "ask for the strategy brief"); // GR050, GR051, GR034, GR006, GR058
     refresh();
     return { ok: true, data: { brief_id: id! } };
   });

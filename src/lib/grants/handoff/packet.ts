@@ -24,13 +24,14 @@ import { documentPages } from "../extract/text";
 import { guideFor, nextStep, packetBlock } from "../guide/steps";
 import { PACKET_BLOCK_WORDS } from "../guide/words";
 import type { Admin } from "../jobs/queue";
-import { autoLicence, type LicenceFields, licenceAllows, STATE_LOCAL_QUOTE_WORDS } from "../knowledge/licence";
+import { autoLicence, type LicenceFields, licenceAllows, sentLicence, STATE_LOCAL_QUOTE_WORDS } from "../knowledge/licence";
 import type { AiUseRule } from "../research/ai-rule";
 import { BRIEF_SECTIONS, type BriefSectionKey, type ClaimType, type ProfilePart } from "../research/claims";
 import { scanFile, scanVerdict } from "../scan";
 import type {
-  AwardView, BudgetRuleView, Citation, ClaimView, CriterionView, DocumentRef, FactView, FindingView, InstructionView, KnowledgeRef, PacketVersions, PageText,
-  ProfileItemView, QuoteLicence, RequirementView, SectionRef, SectionView, SubmissionView, WriterBlocked, WriterPacket,
+  AnalysisView, AwardView, BudgetRuleView, Citation, ClaimView, CriterionView, DocumentRef, FactView, FindingView, InstructionView, KnowledgeRef, PacketVersions,
+  PageText, PatternView, ProfileItemView, QuoteLicence, RequirementView, ReviewerGuidanceView, RubricNoteView, SectionRef, SectionView, StatementView,
+  SubmissionView, WriterBlocked, WriterPacket,
 } from "./types";
 
 type Db = SupabaseClient<Database>;
@@ -63,6 +64,18 @@ function cutWords(text: string | null, max: number | null): string | null {
 export const quotedUnder = (text: string | null, l: LicenceRecord, today: string): string | null => cutWords(text, usableQuoteWords(l, today));
 
 const licenceOf = (l: LicenceRecord, url: string | null, today: string): QuoteLicence => ({ licenceStatus: l.licence_status, maxQuoteWords: usableQuoteWords(l, today), url });
+
+/** A statement's citation in the packet. Final review M-3: its stored quote is held to its document's licence today (quotedUnder), as every
+ *  other quoted field is; a quote the licence now withholds (ended, revoked, no quoting or model processing) withholds the citation. */
+export function packetCitation(
+  s: { id: number; page_from: number | null } | undefined, version: { final_url: string | null; retrieved_at: string } | null,
+  doc: (LicenceRecord & { title: string; source_url: string | null }) | undefined, quote: string | null, page: number | null, today: string,
+): Citation | null {
+  const shown = doc ? quotedUnder(quote, doc, today) : null;
+  const licenceStatus = doc ? sentLicence(doc.licence_status) : null; // FR-k: never an excluded document's
+  if (!s || !version || !doc || shown === null || licenceStatus === null) return null;
+  return { sectionId: s.id, quote: shown, page: page ?? s.page_from, title: doc.title, url: version.final_url ?? doc.source_url, retrievedAt: version.retrieved_at, licenceStatus };
+}
 
 /** Ruling T51-e: the licence of a deadline sentence quoted from the grant record. A federal host's record is public domain and quoted whole; any
  *  other is a short quote kept on the program record (at most STATE_LOCAL_QUOTE_WORDS, spec §7.2), not the source page's link_only. */
@@ -178,7 +191,6 @@ const ITEM_LICENCE = "id, scope, doc_type, title, source_url, summary_note, lice
 const FACT_COLUMNS = "id, field_key, value, state, created_at, valid_until, supersedes_id, claim, source, document_id, location, quote, extraction_confidence, confirmed_by, confirmed_at, confirm_note, rejected_by, rejected_at, reject_note, created_by";
 const EXAMPLE_DOCS = ["sample_application", "playbook"];
 const GUIDANCE_DOCS = ["reviewer_guidance", "form_instructions"];
-const PUBLISHED = { mission: "mission", priorities: "priority", purpose: "program_purpose", restrictions: "restriction", reviewerGuidance: "reviewer_guidance", outcomes: "outcome_information" } as const;
 
 async function buildPacket(db: Db, st: Awaited<ReturnType<typeof stateOf>>): Promise<WriterPacket | WriterBlocked> {
   const { app, client, record, check, brief, profile, flags } = st;
@@ -216,7 +228,11 @@ async function buildPacket(db: Db, st: Awaited<ReturnType<typeof stateOf>>): Pro
   const aiRules = ruleIds.length === 0 ? []
     : rows(await db.from("grant_ai_use_rules").select("id, section_id, quote, source_url, disclosure_text, item_id").in("id", ruleIds).order("id"), "load the AI rules");
   const rule = aiRules.find((r) => r.id === gate?.rule_id) ?? null;
-  const guides = knowledge.filter((k) => EXAMPLE_DOCS.includes(k.doc_type) || (GUIDANCE_DOCS.includes(k.doc_type) && k.scope !== "global"));
+  // FR-k: an excluded document is never sent (sentLicence)
+  const guides = knowledge.flatMap((k) => {
+    const licenceStatus = sentLicence(k.licence_status);
+    return licenceStatus !== null && (EXAMPLE_DOCS.includes(k.doc_type) || (GUIDANCE_DOCS.includes(k.doc_type) && k.scope !== "global")) ? [{ ...k, licenceStatus }] : [];
+  });
   const cited = [...new Set([...itemRows.map((i) => i.section_id), ...refRows.map((r) => r.section_id), rule?.section_id ?? null]
     .filter((x): x is number => x !== null))];
   const ruleItemIds = [...new Set(aiRules.map((r) => r.item_id))];
@@ -240,10 +256,7 @@ async function buildPacket(db: Db, st: Awaited<ReturnType<typeof stateOf>>): Pro
   const sectionBy = new Map(citedSections.map((s) => [s.id, s]));
   const citation = (sectionId: number | null, quote: string | null, page: number | null = null): Citation | null => {
     const s = sectionId === null ? undefined : sectionBy.get(sectionId);
-    const version = one(s?.version ?? null);
-    const doc = s ? itemBy.get(s.item_id) : undefined;
-    if (!s || !version || !doc || quote === null) return null;
-    return { sectionId: s.id, quote, page: page ?? s.page_from, title: doc.title, url: version.final_url ?? doc.source_url, retrievedAt: version.retrieved_at, licenceStatus: doc.licence_status };
+    return packetCitation(s, one(s?.version ?? null), s ? itemBy.get(s.item_id) : undefined, quote, page, today);
   };
 
   // findings, rules and the research's statements as the agency sees them (a removed statement is never returned)
@@ -270,7 +283,8 @@ async function buildPacket(db: Db, st: Awaited<ReturnType<typeof stateOf>>): Pro
     return { ...(i as InstructionView), value: typeof name === "string" && name.trim() ? { name } : null };
   });
   const criteria = official("criterion") as CriterionView[];
-  const note = items.find((i) => i.part === "criterion" && i.claim_type === "missing_evidence");
+  const statements = <P extends ProfilePart>(part: P) => official(part).map((i) => ({ ...i, value: null })) as StatementView<P>[];
+  const note = items.find((i) => i.part === "criterion" && i.claim_type === "missing_evidence") as RubricNoteView | undefined;
   // T51-d M-9: research that states neither criteria nor that none are published is not research the writer can use: its step again
   if (criteria.length === 0 && !note) {
     const research = guideFor(st.s).find((x) => x.key === "research")!;
@@ -311,14 +325,14 @@ async function buildPacket(db: Db, st: Awaited<ReturnType<typeof stateOf>>): Pro
     });
     sections[c.section as BriefSectionKey]?.push({
       id: c.id, claim_type: c.claim_type as ClaimType, text: c.text, needs: c.needs as ClaimView["needs"], neededFactKey: c.needed_fact_key,
-      neededDocKind: c.needed_doc_kind, neededOther: c.needed_other, refs,
+      neededDocKind: c.needed_doc_kind as GrantDocKind | null, neededOther: c.needed_other, refs, // grant_brief_claims holds GRANT_DOC_KINDS
       citations: own.flatMap((r) => (r.kind === "section" ? [citation(r.section_id, r.quote)].filter((x): x is Citation => x !== null) : [])),
     });
   }
 
   // the customer's facts: usable ones that are their key's newest (citableFacts, built on usableFacts), and those whose document was disposed of
   const facts = factRows as FactRecord[];
-  const factView = (claim_type: FactView["claim_type"]) => (f: FactRecord): FactView => ({
+  const factView = <T extends FactView["claim_type"]>(claim_type: T) => (f: FactRecord): FactView & { claim_type: T } => ({
     id: f.id, claim_type, fieldKey: f.field_key, value: f.value, claim: f.claim, source: f.source, documentId: f.document_id, location: f.location, quote: f.quote,
     confirmedAt: f.confirmed_at!,
   });
@@ -335,7 +349,7 @@ async function buildPacket(db: Db, st: Awaited<ReturnType<typeof stateOf>>): Pro
   const maxWords = (k: (typeof knowledge)[number]) => usableQuoteWords(k, today);
   const sectionsOf = (k: (typeof knowledge)[number]) => guideSections.filter((s) => s.item_id === k.id);
   const examples = guides.filter((k) => EXAMPLE_DOCS.includes(k.doc_type)).flatMap((k): KnowledgeRef[] => {
-    const base = { itemId: k.id, title: k.title, licenceStatus: k.licence_status, url: k.source_url, summaryNote: k.summary_note, maxQuoteWords: maxWords(k) };
+    const base = { itemId: k.id, title: k.title, licenceStatus: k.licenceStatus, url: k.source_url, summaryNote: k.summary_note, maxQuoteWords: maxWords(k) };
     const own = sectionsOf(k);
     return own.length === 0 ? [{ ...base, sectionId: null, heading: null, text: null }]
       : own.map((s) => ({ ...base, sectionId: s.id, heading: s.heading, url: one(s.version)?.final_url ?? k.source_url, text: textOf(k, s.text) }));
@@ -349,16 +363,18 @@ async function buildPacket(db: Db, st: Awaited<ReturnType<typeof stateOf>>): Pro
     eligibility: { decision: "eligible", checkedAt: check.checked_at, findings },
     requirements: { rules, submission, instructions, budgetRules: official("budget_rule") as BudgetRuleView[], deadline },
     rubric: criteria.length > 0 ? { published: true, criteria } : { published: false, note: note! },
+    // FR-k: each list holds its one part; these parts store no typed value (VALUE_SHAPES), so none is sent
     funder: {
-      ...(Object.fromEntries(Object.entries(PUBLISHED).map(([key, part]) => [key, official(part)])) as Omit<WriterPacket["funder"], "analysis">),
-      analysis: items.filter((i) => i.claim_type === "reasonable_analysis"),
+      mission: statements("mission"), priorities: statements("priority"), purpose: statements("program_purpose"), restrictions: statements("restriction"),
+      reviewerGuidance: official("reviewer_guidance") as ReviewerGuidanceView[], outcomes: statements("outcome_information"),
+      analysis: items.filter((i) => i.claim_type === "reasonable_analysis").map((i) => ({ ...i, value: null })) as AnalysisView[],
     },
     awards: {
       comparables: awardRows.map((a): AwardView => ({
         id: a.id, claim_type: "verified_fact", title: a.title, recipientName: a.recipient_name, amountObligatedCents: a.amount_obligated_cents, awardDate: a.award_date,
         officialUrl: a.official_url, retrievedAt: a.retrieved_at,
       })),
-      patterns: items.filter((i) => i.claim_type === "historical_pattern"),
+      patterns: items.filter((i) => i.claim_type === "historical_pattern" && i.part === "historical_award") as PatternView[], // code's patterns
       note: AWARD_NOTE,
     },
     strategy: {
@@ -381,9 +397,9 @@ async function buildPacket(db: Db, st: Awaited<ReturnType<typeof stateOf>>): Pro
 }
 
 type SectionRow = { id: number; heading: string | null; page_from: number | null; version: { retrieved_at: string; final_url: string | null } | { retrieved_at: string; final_url: string | null }[] | null };
-const sectionRef = (k: { title: string; licence_status: string; source_url: string | null }, s: SectionRow, text: string | null, maxQuoteWords: number | null): SectionRef => {
+const sectionRef = (k: { title: string; licenceStatus: SectionRef["licenceStatus"]; source_url: string | null }, s: SectionRow, text: string | null, maxQuoteWords: number | null): SectionRef => {
   const version = one(s.version);
-  return { id: s.id, title: k.title, heading: s.heading, licenceStatus: k.licence_status, url: version?.final_url ?? k.source_url, retrievedAt: version?.retrieved_at ?? "",
+  return { id: s.id, title: k.title, heading: s.heading, licenceStatus: k.licenceStatus, url: version?.final_url ?? k.source_url, retrievedAt: version?.retrieved_at ?? "",
     page: s.page_from, maxQuoteWords, text };
 };
 
@@ -396,14 +412,18 @@ export async function getSection(db: Db, sectionId: number, applicationId: numbe
   const [client, flags, s] = await Promise.all([
     db.from("clients").select("timezone").eq("id", app.client_id).maybeSingle().then((r) => row(r, "load the client")),
     db.rpc("grant_packet_flags", { p_application_id: app.id }).then((r) => row(r, "load the packet's flags") as Flags | null),
-    db.from("grant_knowledge_sections").select(`${KNOWLEDGE_SECTION}, item:grant_knowledge_items!grant_knowledge_sections_item_id_fkey(${ITEM_LICENCE})`)
+    db.from("grant_knowledge_sections").select(`${KNOWLEDGE_SECTION}, version_id, item:grant_knowledge_items!grant_knowledge_sections_item_id_fkey(${ITEM_LICENCE})`)
       .eq("id", sectionId).maybeSingle().then((r) => row(r, "load the section")),
   ]);
   const k = one(s?.item ?? null);
-  if (!client || !flags || !s || !k || !flags.retrievable_item_ids.includes(k.id)) throw new Error(`The knowledge section ${sectionId} was not found`);
+  const licenceStatus = k ? sentLicence(k.licence_status) : null; // FR-k: never an excluded document's
+  // ruling FR-v: a section of an older version of its item (the item was fetched again) is not retrievable; the packet names the current ones
+  if (!client || !flags || !s || !k || licenceStatus === null || !flags.retrievable_item_ids.includes(k.id) || s.version_id !== k.current_version_id) {
+    throw new Error(`The knowledge section ${sectionId} was not found`);
+  }
   const today = localDate(new Date(), client.timezone);
   const words = usableQuoteWords(k, today);
-  return { ...sectionRef(k, s, words === 0 ? null : s.text, words), itemId: k.id, docType: k.doc_type };
+  return { ...sectionRef({ ...k, licenceStatus }, s, words === 0 ? null : s.text, words), itemId: k.id, docType: k.doc_type };
 }
 
 /**

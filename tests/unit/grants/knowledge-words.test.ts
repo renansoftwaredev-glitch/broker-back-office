@@ -38,6 +38,9 @@ describe("checkWords", () => {
       expect(checkWords(code, DAY, true), code).not.toMatch(/Could not/);
     }
     expect(checkWords("blocked_terms", DAY, false)).toBe("Not fetched: this site's terms allow manual use only (Nov 16, 2026)");
+    // FR-2 L-2: a scheduled fetch of a path the site's robots file refuses
+    expect([isFetchFailure("blocked_robots"), checkWords("blocked_robots", DAY, true)])
+      .toEqual([false, "Not fetched: this site's robots file does not allow automated reads. Check it by hand (Nov 16, 2026)"]);
     expect(checkWords("no_text", DAY, true)).toBe("Fetched, but no readable text (Nov 16, 2026)");
     expect(checkWords("docx_macro", DAY, true)).toBe("Fetched, but the file could not be read (Nov 16, 2026)");
     expect(checkWords("save_failed", DAY, true)).toBe("Fetched, but it could not be saved. It is tried again shortly (Nov 16, 2026)");

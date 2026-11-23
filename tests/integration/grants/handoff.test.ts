@@ -430,14 +430,19 @@ it("carries every fresh disclosure rule's wording in id order, each with its lic
     expect(p.aiUse).toMatchObject({ rule: "disclosure_required", ruleId: second }); // the gate's strictest rule is the newer one
     expect(p.aiUse.disclosures.map((d) => [d.ruleId, d.text])).toEqual([[first, DISCLOSURE], [second, DISCLOSURE_TWO]]);
     expect(p.aiUse.disclosureText).toBe(`${DISCLOSURE}\n\n${DISCLOSURE_TWO}`);
-    // the newer rule's source changed: it is stale, so only the fresh one's wording
+    // the newer rule's source changed: it is stale, so only the fresh one's wording. Final review I-2: the brief, which states the rule in force,
+    // is out of date until it is built and approved again (here restored as approved)
     sql(`update public.grant_ai_use_rules set source_changed_at = now(), source_changed_reason = 'source_changed' where id = ${second}`);
+    expect(superuserQuery(`select status, stale_reason from public.grant_strategy_briefs where id = ${id.brief}`))
+      .toEqual([{ status: "stale", stale_reason: "The funder's rule on AI-written text changed." }]);
+    restoreBrief();
     const stale = await packet();
     expect(stale.aiUse.disclosures.map((d) => d.ruleId)).toEqual([first]);
     expect(stale.aiUse.disclosureText).toBe(DISCLOSURE);
   } finally {
     seed(`delete from public.grant_ai_use_rules where opportunity_id = ${id.grant} and id <> ${first}`);
     sql(`update public.grant_ai_use_rules set rule = 'disclosure_required' where id = ${first}`);
+    restoreBrief();
   }
 });
 
@@ -594,6 +599,27 @@ it("getSection gives a section's text only where its licence allows quoting", as
   // T51-d M-3: a superseded item's section, or one whose licence ended, is not retrievable
   await expect(getSection(reader, of("Old reviewer guide"), id.app!)).rejects.toThrow(/not found/);
   await expect(getSection(reader, of("Ended form guide"), id.app!)).rejects.toThrow(/not found/);
+});
+
+it("FR-v: a section of an older version of its item (the item was fetched again) is not retrievable; the current version's is", async () => {
+  const guide = ok(await admin.from("grant_knowledge_items").select("id, current_version_id").eq("opportunity_id", id.grant!).eq("title", "Reviewer guide").single(), "read the guide");
+  const old = ok(await admin.from("grant_knowledge_sections").select("id").eq("version_id", guide.current_version_id!).single(), "read its section").id;
+  superuserExec(`do $$ declare v bigint; begin
+    insert into public.grant_knowledge_versions (item_id, owner_agency_id, text_hash, text_status, text_stored, page_starts, retrieved_from, data_origin)
+    select id, owner_agency_id, repeat('f', 64), 'read', true, '{0}', 'https://www.grants.gov', 'live' from public.grant_knowledge_items where id = ${guide.id}
+    returning id into v;
+    insert into public.grant_knowledge_sections (version_id, item_id, owner_agency_id, section_no, heading, char_start, char_end, section_hash, text, page_from)
+    select v, id, owner_agency_id, 1, 'Part 1', 0, 40, repeat('e', 64), 'New guidance text of Reviewer guide.', 3 from public.grant_knowledge_items where id = ${guide.id};
+    update public.grant_knowledge_items set current_version_id = v where id = ${guide.id};
+  end $$`);
+  try {
+    await expect(getSection(reader, old, id.app!)).rejects.toThrow(/not found/);
+    const current = ok(await admin.from("grant_knowledge_sections").select("id").eq("item_id", guide.id).neq("id", old).single(), "read the new section").id;
+    expect(await getSection(reader, current, id.app!)).toMatchObject({ text: "New guidance text of Reviewer guide.", page: 3 });
+  } finally {
+    superuserExec(`update public.grant_knowledge_items set current_version_id = ${guide.current_version_id} where id = ${guide.id}`);
+    superuserExec(`delete from public.grant_knowledge_versions where item_id = ${guide.id} and id <> ${guide.current_version_id}`); // its section goes with it
+  }
 });
 
 it("readDocumentPages (worker only) decrypts the file, gives the pages asked for and logs the read", async () => {

@@ -58,10 +58,11 @@ test("Phase 3's codes say exactly what the Phase 3 global constraints say", () =
     GR051: "This grant's funder research is test data. Build briefs from live research only.", // Task 29 fix round 1 (T29-a, M-3)
     GR052: "This permission cannot be recorded. Choose the client's signed permission form from this customer's documents, and confirm the client received this as the applicant.", // Task 39 (T39-a)
     GR053: "Write only what the funder's document says. This statement names one of your customers.", // Task 42a (Gate 3C I-6)
-    GR054: "A quote from a program's page can be at most 30 words. Paste only the sentence that says it.", // Task 43a fix round 1 (M-4)
+    GR054: "A quote from a program's page can be up to 30 words. Paste the part that says this.", // Task 43a fix round 1 (M-4); FR-3 (L51)
     GR055: "A note on a program is read by everyone in your agency. Leave out the customer's name.", // Task 43a fix round 1 (M-8)
     GR056: "A program can be marked upcoming only with its official page, the sentence that gives its dates, and the date you saw it.", // Task 43b fix round 1 (I-2)
     GR057: "A public grant is checked by its own source's sync. Watch a program staff verified, or a list of programs.", // Task 48a fix round 1 (m-3)
+    GR058: "Being recalculated. Try again in a minute.", // final review I-1 (b)
   };
   for (const [code, text] of Object.entries(words)) expect(CODE_MESSAGES[code], code).toBe(text);
   expect(raised).toContain("GR048"); // T15-h: the AI-rule writers raise it for a link-only document
@@ -74,6 +75,7 @@ test("Phase 3's codes say exactly what the Phase 3 global constraints say", () =
   expect(raised).toContain("GR055"); // Task 43a fix round 1 (M-8): a staff note on a program naming one of the agency's customers
   expect(raised).toContain("GR056"); // Task 43b fix round 1 (I-2): grant_opportunity_review, for an Upcoming staff grant without its evidence
   expect(raised).toContain("GR057"); // Task 48a fix round 1 (m-3): grant_watched_page_add, for a grant that is not a staff program
+  expect(raised).toContain("GR058"); // final review I-1 (b): grant_brief_request, while a re-check of the application is queued or running
 });
 
 // Phase 4 (writer spec §16.6): GR100 to GR120, each with its exact words

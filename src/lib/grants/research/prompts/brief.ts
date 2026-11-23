@@ -51,8 +51,8 @@ export const SYSTEM = [
     "objectives: measurable objectives the confirmed facts make realistic; the customer confirms each one, so never promise them.",
     `Never say that the funder ${PREFERENCE_WORDS.join(", ")} something unless the claim also cites an official requirement that states it.`,
     'Never write a word that promises an award or states a chance of winning ("guarantee", "will win", "likely to win", "chance", "odds", ' +
-      '"probability", a success, funding or award rate, a share of applicants or proposals funded), and never call an award record a ' +
-      '"winning application" or a "successful proposal", or its recipients "winners".',
+      '"probability", a success, funding or award rate, a share of applicants or proposals funded), and never write "winning", "winner" or ' +
+      '"winners", or "successful proposal" or "successful application" (one or more), of an award record, its recipients or anything else.',
     'confidence: "low", "medium" or "high": how firmly the sources support the claim.',
     "text: one plain sentence of at most 600 characters, in our own words.",
     `At most ${BRIEF_MAX_CLAIMS_PER_SECTION} claims a section, the most useful first. When the input gives no ground for a claim, write ` +

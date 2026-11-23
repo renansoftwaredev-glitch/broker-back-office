@@ -54,7 +54,7 @@ export default async function ProgramsPage({ params }: PageProps<"/clients/[clie
       ) : (
         <>
           <Section id="leads" title={`Program leads to check (${q.leads.length})`}>
-            <p className="text-sm text-muted-foreground">Any staff member opens a lead, checks it against the program&apos;s own official page and saves what it says. An owner or admin then approves it on Review.</p>
+            <p className="text-sm text-muted-foreground">Any staff member opens a lead, checks it against the program&apos;s own official page and saves what it says. <ApprovedOn admin={admin} review={`${base}/review`} /></p>
             {q.leads.length === 0 ? (
               <p className="text-sm text-muted-foreground">No program lead waits to be checked.</p>
             ) : (
@@ -82,7 +82,7 @@ export default async function ProgramsPage({ params }: PageProps<"/clients/[clie
 
           {/* spec §15.8: a program whose official page changed shows Unverified in the Finder until staff check it again and it is approved */}
           <Section id="flagged" title={`Programs whose page changed (${q.flagged.length})`}>
-            <p className="text-sm text-muted-foreground">An Open or Upcoming one shows as Unverified in the Grant Finder until it is checked again and approved. Open it, check its official page again and save; an owner or admin then approves it on Review.</p>
+            <p className="text-sm text-muted-foreground">An Open or Upcoming one shows as Unverified in the Grant Finder until it is checked again and approved. Open it, check its official page again and save. <ApprovedOn admin={admin} review={`${base}/review`} /></p>
             {q.flagged.length === 0 ? (
               <p className="text-sm text-muted-foreground">No program&apos;s page has changed.</p>
             ) : (
@@ -124,4 +124,9 @@ export default async function ProgramsPage({ params }: PageProps<"/clients/[clie
       </Section>
     </div>
   );
+}
+
+// FR-3 (L25): who approves a checked program, and where: Review is a link for owners and admins, the only ones who can open it
+function ApprovedOn({ admin, review }: { admin: boolean; review: string }) {
+  return admin ? <>An owner or admin then approves it on <AppLink href={review}>Review</AppLink>.</> : <>An owner or admin then approves it.</>;
 }

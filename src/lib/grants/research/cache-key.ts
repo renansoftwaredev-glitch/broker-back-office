@@ -14,7 +14,8 @@ export type BriefKey = Common & {
   profile_id: number;
   profile_inputs_hash: string;
   opportunity_hash: string;
-  eligibility_check_id: number | null;
+  /** final review I-1 (a): the check's decision, status and findings (checkDigest), never its id, so a re-check that changes nothing is no change */
+  check: string;
   facts: readonly { fact_id: number; state: string; confirmed_at: string | null; evidence_gone: boolean }[];
   awards: readonly number[];
   /** Task 42c (Gate 3C M-4): the document kinds in hand, which the check reads */
@@ -23,6 +24,8 @@ export type BriefKey = Common & {
   funder_id: number | null;
   /** Task 47 (spec §12.6): the program's buying rules, only when the grant may cover our services (absent otherwise, so other keys stay as they were) */
   services?: { federal: boolean; quotesRequired: number | null; approvedProvider: string };
+  /** final review I-2: the effective AI-use rule (grant_ai_drafting_scope) and its row, which the risk claim and the professional points read */
+  ai_rule: { id: number | null; rule: string };
 };
 
 /** JSON with every object's keys sorted, so key order never changes a key. */

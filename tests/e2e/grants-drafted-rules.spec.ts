@@ -50,9 +50,11 @@ const SHOTS = ".superpowers/sdd/2026-11-15-grant-intelligence-phase-3/screens";
 async function shot(region: Locator, name: string) {
   const page = region.page();
   const size = page.viewportSize();
-  await region.screenshot({ path: `${SHOTS}/${name}.png`, animations: "disabled" });
+  // FR-3 (L9): Next.js's dev indicator (its <nextjs-portal> element) is hidden for the capture, as the other grant specs' shots do
+  const style = "nextjs-portal { display: none !important; }";
+  await region.screenshot({ path: `${SHOTS}/${name}.png`, animations: "disabled", style });
   await page.setViewportSize({ width: 390, height: 844 });
-  await region.screenshot({ path: `${SHOTS}/${name}-phone.png`, animations: "disabled" });
+  await region.screenshot({ path: `${SHOTS}/${name}-phone.png`, animations: "disabled", style });
   if (size) await page.setViewportSize(size);
 }
 const sql = (v: unknown) => `'${JSON.stringify(v).replaceAll("'", "''")}'::jsonb`;

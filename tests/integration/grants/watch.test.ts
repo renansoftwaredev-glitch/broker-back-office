@@ -7,6 +7,8 @@
 // approved sources only) are grants_p3_watch_cron.test.sql's.
 // Fix round 1 (rulings T50-b, T50-c, M-1, M-3): a redirect is recorded, never followed; a robots hold (24 hours, or the Retry-After as given)
 // is stored on the page; a closed program's notice says its check is due; a refusal that never reached the network keeps its own code.
+// FR-2 (security review L-1, L-3): a host's turns are the database's (grant_host_turn), so a turn another worker booked holds the job off and
+// two runs at once ask a gap apart; a manual_only source with only its home page blocks that host's www. twin too.
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { robotsVerdict } from "@/lib/grants/discovery/robots";
 import { watchPage } from "@/lib/grants/jobs/watch-page";
@@ -34,15 +36,17 @@ const PAGES = {
   cache: ["/grants/cache", null], agent: ["/grants/agent", null], delay: ["/grants/delay", null], disallow: ["/private/page", null], down: ["/grants/down", null],
   down2: ["/grants/down-two", null], busy: ["/grants/busy", null], off: ["/grants/off", null], exhausted: ["/grants/exhausted", "P"], opened: ["/grants/opened", "Q"],
   recovery: ["/grants/recovery", null], throws: ["/grants/throws", null], movedIn: ["/grants/moved-in", null], movedOut: ["/grants/moved-out", null],
-  terms: ["/grants/terms", null], busyNow: ["/grants/busy-now", null],
+  terms: ["/grants/terms", null], busyNow: ["/grants/busy-now", null], shared: ["/grants/shared", null], shared2: ["/grants/shared-two", null],
+  homeOnly: ["/grants/home-only", null],
 } as const;
 type PageName = keyof typeof PAGES;
 const HOSTS: Record<PageName, string> = {
   cache: host("cache"), agent: host("agent"), delay: host("delay"), disallow: host("disallow"), down: host("down"), down2: host("down"), busy: host("busy"), off: host("off"),
   exhausted: host("exhausted"), opened: host("opened"), recovery: host("recovery"), throws: host("throws"), movedIn: host("movedin"), movedOut: host("movedout"),
-  terms: host("terms"), busyNow: host("busynow"),
+  terms: host("terms"), busyNow: host("busynow"), shared: host("shared"), shared2: host("shared"), homeOnly: host("homeonly"),
 };
 const TERMS_SOURCE = "watch_job_terms"; // a manual_only source that lists the terms page's host
+const HOME_SOURCE = "watch_job_home_only"; // FR-2 L-3: a manual_only source with only its home page, the www. twin of the home-only page's host
 const urlOf = (name: PageName) => `https://${HOSTS[name]}${PAGES[name][0]}`;
 let site: WatchedSiteMock;
 let fx: Fixture;
@@ -56,14 +60,16 @@ const page = {} as Record<PageName, number>;
 const run = (name: PageName) =>
   watchPage({ id: 0, kind: "watch_page", payload: { watched_page_id: page[name] }, client_id: null, attempts: 1 }, { admin, deadline: Date.now() + 35_000 });
 // moves the fake clock on in steps of STEP ms, letting the real I/O (the database, the mock) run between them, until the job ends. The mock dates
-// a request when it arrives, up to one step after it was sent, so a gap between two requests reads at least its length less one step.
+// a request when it arrives, up to one step after it was sent, so a gap between two requests reads at least its length less one step. FR-2 L-1:
+// the clock moves only while a timer waits (a host's turn, a fetch's deadline), so a database call, such as the host turn the database counts
+// in real time, takes no fake time.
 const STEP = 100;
 async function drive(job: Promise<void>): Promise<void> {
   let done = false;
   const out = job.finally(() => void (done = true));
   out.catch(() => undefined);
   while (!done) {
-    await vi.advanceTimersByTimeAsync(STEP);
+    if (vi.getTimerCount() > 0) await vi.advanceTimersByTimeAsync(STEP);
     await new Promise((resolve) => setImmediate(resolve));
   }
   return out;
@@ -94,7 +100,9 @@ beforeAll(async () => {
   adminMember = await fx.member("admin");
   staff = await fx.member("staff", [clientId]);
   superuserExec(`delete from public.grant_watched_pages where source_key = '${SOURCE}'`); // left by an interrupted run
-  superuserExec(`delete from public.grant_sources where key in ('${SOURCE}', '${TERMS_SOURCE}')`);
+  superuserExec(`delete from public.grant_sources where key in ('${SOURCE}', '${TERMS_SOURCE}', '${HOME_SOURCE}')`);
+  superuserExec(`insert into public.grant_sources (key, name, coverage, jurisdiction, retrieval, home_url, automation, status)
+                 values ('${HOME_SOURCE}', 'Watch test home page', 'local', 'CA', 'watched_page', 'https://www.${host("homeonly")}/', 'manual_only', 'available')`);
   superuserExec(`insert into public.grant_sources (key, name, coverage, jurisdiction, retrieval, home_url, allowed_hosts, automation, status, approved_at, approved_by)
                  values ('${TERMS_SOURCE}', 'Watch test terms', 'local', 'CA', 'watched_page', 'https://${host("terms")}/', array['${host("terms")}'], 'manual_only', 'available', now(), gen_random_uuid())`);
   superuserExec(`insert into public.grant_sources (key, name, coverage, jurisdiction, retrieval, home_url, automation, check_interval_hours, status, approved_at, approved_by)
@@ -123,7 +131,7 @@ afterAll(async () => {
   vi.unstubAllEnvs();
   await site?.close();
   superuserExec(`delete from public.grant_watched_pages where source_key = '${SOURCE}'`); // their checks go with them
-  superuserExec(`delete from public.grant_sources where key in ('${SOURCE}', '${TERMS_SOURCE}')`);
+  superuserExec(`delete from public.grant_sources where key in ('${SOURCE}', '${TERMS_SOURCE}', '${HOME_SOURCE}')`);
   await fx?.cleanup(); // the agency's programs, their details and verifications go with it
 });
 beforeEach(() => {
@@ -352,4 +360,27 @@ it("M-3: a refusal that never reached the network keeps its own code, with no re
   expect((await checks("terms")).map((c) => [c.http_status, c.flags, c.error_code])).toEqual([[null, [], "blocked_terms"]]);
   const w = await watched("terms");
   expect([w.robots_status, w.robots_hold_until]).toEqual(["not_checked", null]);
+});
+
+it("FR-2 L-3: a manual_only source with only its home page blocks that host's www. twin as well: blocked_terms, nothing asked", async () => {
+  site.pages.set(PAGES.homeOnly[0], { body: OPEN_TEXT() });
+  await drive(run("homeOnly")); // the page is on the host the source's home page names without www.
+  expect(site.requests).toEqual([]);
+  // fix round 1 (fr2-review.md Minor 3): a refused host books no turn, so nobody waits for a request that is never made
+  expect(superuserQuery(`select host from private.grant_host_turns where host in ('${HOSTS.homeOnly}', 'www.${HOSTS.homeOnly}')`)).toEqual([]);
+  expect((await checks("homeOnly")).map((c) => [c.http_status, c.flags, c.error_code])).toEqual([[null, [], "blocked_terms"]]);
+});
+
+it("FR-2 L-1: a host's turns are the database's: a turn another worker booked holds the job off, and two runs at once ask a gap apart", async () => {
+  site.pages.set(PAGES.shared[0], { body: OPEN_TEXT() });
+  site.pages.set(PAGES.shared2[0], { body: OPEN_TEXT() });
+  const { error } = await admin.rpc("grant_host_turn", { p_host: HOSTS.shared, p_gap_ms: 10_000 }); // another worker's request to the host, now
+  expect(error).toBeNull();
+  const booked = Date.now();
+  await drive(Promise.all([run("shared"), run("shared2")]).then(() => undefined));
+  // both runs missed the robots cache, so each read robots.txt: four requests in all, each at least 10 s after the one before
+  expect(paths().sort()).toEqual([PAGES.shared[0], PAGES.shared2[0], "/robots.txt", "/robots.txt"]);
+  const at = site.requests.map((r) => r.at).sort((a, b) => a - b);
+  expect(at[0]! - booked).toBeGreaterThanOrEqual(10_000 - STEP);
+  for (let i = 1; i < at.length; i++) expect(at[i]! - at[i - 1]!, `request ${i}`).toBeGreaterThanOrEqual(10_000 - STEP);
 });

@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { APP_ROUTES } from "@/lib/monitoring/app-routes";
 import { guideFor, nextStep, packetBlock, type GuideSnapshot } from "@/lib/grants/guide/steps";
-import { BRIEF_AGAIN_LABEL } from "@/lib/grants/guide/words";
+import { BRIEF_AGAIN_LABEL, PACKET_BLOCK_WORDS } from "@/lib/grants/guide/words";
 
 const BASE = "/clients/7/grants/applications/42";
 const ready: GuideSnapshot = {
@@ -87,7 +87,46 @@ describe("guideFor", () => {
     const s = snap({ brief: { state: "approved", recommendation: "decline" } });
     expect(packetBlock(s)).toBe("recommendation_not_proceed");
     expect(nextStep(s)?.key).toBe("writing");
-    expect(nextStep(s)?.blockedBy).toBeTruthy();
+  });
+  // final review I-4: the words are true in every state. Blocked, the step says so and why (the block's words); after Decline it offers Withdraw
+  it("titles the writing step Not ready for writing, with the block's words as its reason, while a block stands", () => {
+    expect(step(ready, "writing")).toMatchObject({ title: "Ready for writing", why: "Everything the writer needs is stored.", action: null, blockedBy: null });
+    const cases: [Partial<GuideSnapshot>, string][] = [
+      [{ brief: { state: "approved", recommendation: "investigate" } }, PACKET_BLOCK_WORDS.recommendation_not_proceed],
+      [{ decision: "needs_verification" }, PACKET_BLOCK_WORDS.not_eligible],
+      [{ testData: true }, PACKET_BLOCK_WORDS.test_data],
+      [{ brief: { state: "ready", recommendation: "proceed" } }, PACKET_BLOCK_WORDS.brief_not_approved],
+    ];
+    for (const [c, words] of cases) {
+      expect(step(snap(c), "writing"), JSON.stringify(c)).toMatchObject({ title: "Not ready for writing", why: words, blockedBy: null });
+      expect(step(snap(c), "writing").why).not.toContain("Everything the writer needs");
+    }
+    expect(nextStep(snap({ testData: true }))).toMatchObject({ key: "writing", state: "current", title: "Not ready for writing", why: PACKET_BLOCK_WORDS.test_data, action: null });
+  });
+  it("offers Withdraw on the writing step after a brief approved as Decline", () => {
+    const declined = snap({ brief: { state: "approved", recommendation: "decline" } });
+    expect(nextStep(declined)).toMatchObject({
+      key: "writing", title: "Not ready for writing", why: PACKET_BLOCK_WORDS.recommendation_not_proceed, action: { label: "Withdraw", href: BASE },
+    });
+    // not before it is in force (moved back to strategy work), and not for Investigate further
+    expect(step(snap({ stage: "strategy_in_progress", brief: { state: "approved", recommendation: "decline" } }), "writing").action).toBeNull();
+    expect(step(snap({ brief: { state: "approved", recommendation: "investigate" } }), "writing").action).toBeNull();
+  });
+  // FR-1 fix round 1 (re-review I-4): a Decline offers Withdraw whatever block comes first: a closed grant ("Only Decline is possible now"), a
+  // customer not marked eligible, test data
+  it("offers Withdraw after an approved Decline whatever the packet block is", () => {
+    const decline = { brief: { state: "approved" as const, recommendation: "decline" as const } };
+    const cases: [Partial<GuideSnapshot>, string][] = [
+      [{ ...decline, closed: true }, PACKET_BLOCK_WORDS.grant_closed],
+      [{ ...decline, decision: "needs_verification" }, PACKET_BLOCK_WORDS.not_eligible],
+      [{ ...decline, testData: true }, PACKET_BLOCK_WORDS.test_data],
+    ];
+    for (const [c, words] of cases) {
+      expect(step(snap(c), "writing"), JSON.stringify(c)).toMatchObject({
+        title: "Not ready for writing", why: words, action: { label: "Withdraw", href: BASE },
+      });
+    }
+    expect(nextStep(snap({ ...decline, closed: true }))).toMatchObject({ key: "writing", action: { label: "Withdraw" } });
   });
   it("points every action at a real app route", () => {
     const patterns = APP_ROUTES.map((r) => new RegExp(`^${r.replace(/\[[^\]]+\]/g, "[^/]+")}$`));

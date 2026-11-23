@@ -247,14 +247,16 @@ test.describe.serial("programs to verify", () => {
     await expect(item).toContainText(`, seen ${dayIn(new Date().toISOString(), TZ)}`);
     await expect(item).toContainText(`Who may apply: “${WHO}”`);
     await expect(item.getByRole("link", { name: "Open its verification screen" })).toHaveAttribute("href", `${base}/programs/grant/${programId}`);
-    // carry 9: a grant with no check is refused in GR039's words, which say where staff record it, with the link
+    // carry 9: a grant with no check says where staff record it, with the link; FR-3 (L26): the database refuses its approval (GR039), so
+    // Approve is off and says why, and Reject still works
     const grants = page.getByRole("region", { name: /^Grants waiting for review/ });
     const unchecked = grants.getByRole("listitem").filter({ has: page.getByRole("link", { name: UNCHECKED, exact: true }) });
     await expect(unchecked).toContainText("No check of its official page is recorded yet.");
-    await unchecked.getByLabel("Note").fill("Looked at the official page (synthetic).");
-    await unchecked.getByRole("button", { name: "Approve" }).click();
-    await expect(unchecked.getByRole("alert")).toHaveText(`${GR039} Staff record that check on its verification screen.`);
-    await expect(unchecked.getByRole("link", { name: "Open its verification screen" })).toHaveCount(2); // beside the check, and under the refusal
+    const approve = unchecked.getByRole("button", { name: "Approve" });
+    await expect(approve).toBeDisabled();
+    await expect(approve).toHaveAccessibleDescription("Approve opens once staff record a check of its official page.");
+    await expect(unchecked.getByRole("button", { name: "Reject" })).toBeEnabled();
+    await expect(unchecked.getByRole("link", { name: "Open its verification screen" })).toHaveCount(1);
     // the leads say who checks them and open their verification screen
     const leads = page.getByRole("region", { name: /^Program leads to check/ });
     await expect(leads).toContainText("Any staff member checks each one on Programs to verify");
@@ -332,7 +334,7 @@ test.describe.serial("programs to verify", () => {
     await expect(page).toHaveURL(new RegExp(`${base}/programs/grant/${programId}$`));
     await hydrated(page);
     const now = page.getByRole("region", { name: "The program now" });
-    await expect(now).toContainText("Its page was flagged as changed on");
+    await expect(now).toContainText("Needs a new check: its page was flagged as changed on"); // FR-3 (L23): its one lead line
     await expect(now).toContainText("its status words changed");
     await expect(now.locator("[data-slot=grant-status]")).toHaveText("Unverified");
     await axe(page);

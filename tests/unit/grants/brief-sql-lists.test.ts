@@ -64,8 +64,9 @@ const asSql = (source: string) =>
 const tsSource = readFileSync("src/lib/grants/research/claims.ts", "utf8");
 const tsPattern = (name: string) => tsSource.match(new RegExp(`const ${name} = /(.+)/i;`))?.[1];
 
-// Task 34 fix rounds 1 and 2 (rulings T34-a M-3, T34-b): the twin is re-created whole, with the funding-rate words only
-const rates = readFileSync("supabase/migrations/20261115003420_grants_banned_words_narrow.sql", "utf8");
+// Task 34 fix rounds 1 and 2 (rulings T34-a M-3, T34-b): the twin is re-created whole, with the funding-rate words only; final review M-2:
+// and again with the award wording widened
+const rates = readFileSync("supabase/migrations/20261115005200_grants_final_fixes.sql", "utf8");
 
 describe("private.grant_banned_words is bannedWords in SQL", () => {
   it("has the same words as PROMISE and AWARD_WORDING", () => {

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(10);
+select plan(11);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -117,6 +117,22 @@ create temp table known_cases as select c from jsonb_array_elements($known_cases
   {"name":"unconfirmed, rejected and expired facts are none; an older confirmed one beside them stays","today":"2026-11-20","facts":[{"id":9,"field_key":"desired_amount","value":4000000,"state":"confirmed","created_at":"2026-11-01T00:00:00Z","valid_until":null,"supersedes_id":null,"document_id":null,"quote":null},{"id":10,"field_key":"desired_amount","value":5000000,"state":"unconfirmed","created_at":"2026-11-02T00:00:00Z","valid_until":null,"supersedes_id":null,"document_id":null,"quote":null},{"id":11,"field_key":"desired_amount","value":6000000,"state":"rejected","created_at":"2026-11-03T00:00:00Z","valid_until":null,"supersedes_id":null,"document_id":null,"quote":null},{"id":12,"field_key":"naics","value":"541511","state":"confirmed","created_at":"2026-11-01T00:00:00Z","valid_until":null,"supersedes_id":null,"document_id":null,"quote":null},{"id":13,"field_key":"naics","value":"541512","state":"confirmed","created_at":"2026-11-02T00:00:00Z","valid_until":"2026-11-19","supersedes_id":null,"document_id":null,"quote":null}],"known":[9,12]},
   {"name":"two facts of one time: the higher id is the newer; a staff judgement has no key","today":"2026-11-20","facts":[{"id":14,"field_key":"founded_on","value":"2009-06-15","state":"confirmed","created_at":"2026-11-01T00:00:00Z","valid_until":null,"supersedes_id":null,"document_id":null,"quote":null},{"id":15,"field_key":"founded_on","value":"2010-06-15","state":"confirmed","created_at":"2026-11-01T00:00:00Z","valid_until":null,"supersedes_id":null,"document_id":null,"quote":null},{"id":16,"field_key":null,"value":{"outcome":"met"},"state":"confirmed","created_at":"2026-11-01T00:00:00Z","valid_until":null,"supersedes_id":null,"document_id":null,"quote":null}],"known":[15]}
 ]$known_cases$::jsonb) c;
+-- final review M-2: bannedWords and private.grant_banned_words on award wording
+create temp table award_word_cases as select c from jsonb_array_elements($award_word_cases$[
+  {"name":"a winning proposal","text":"Read a winning proposal first.","banned":true},
+  {"name":"a winner","text":"The winner was a rural firm.","banned":true},
+  {"name":"winners","text":"Past winners include three firms.","banned":true},
+  {"name":"a winning grant","text":"This could be a winning grant for the bakery.","banned":true},
+  {"name":"a successful application","text":"A successful application from 2024 is on file.","banned":true},
+  {"name":"successful applications","text":"Two successful applications were read.","banned":true},
+  {"name":"successful proposals, capitalised","text":"Successful proposals are kept here.","banned":true},
+  {"name":"a winner after an accented letter","text":"\u00e9winner","banned":true},
+  {"name":"a place name","text":"Winnipeg is in the service area.","banned":false},
+  {"name":"inside a longer word","text":"The towns are twinning their programs.","banned":false},
+  {"name":"after a digit","text":"1winner and _winner","banned":false},
+  {"name":"a successful project","text":"A successful project ends on time and on budget.","banned":false},
+  {"name":"an award record","text":"The award records show 12 recipients in 2025.","banned":false}
+]$award_word_cases$::jsonb) c;
 
 select ok((select count(*) >= 8 from name_cases) and (select count(*) >= 8 from date_cases), 'both tables are copied in');
 select is(array(select c ->> 'name' from name_cases
@@ -153,6 +169,8 @@ select is(array(select c ->> 'name' from known_cases
                 where private.grant_known_fact_ids(c -> 'facts', (c ->> 'today')::date)
                       is distinct from array(select x::bigint from jsonb_array_elements_text(c -> 'known') x order by 1)),
   '{}'::text[], 'grant_known_fact_ids keeps the facts knownFacts keeps');
+select is(array(select c ->> 'name' from award_word_cases where private.grant_banned_words(c ->> 'text') is distinct from (c ->> 'banned')::boolean),
+  '{}'::text[], 'grant_banned_words refuses exactly the award wording bannedWords refuses');
 
 select * from finish();
 rollback;

@@ -2,9 +2,8 @@ import { CircleCheck, CircleDashed, CircleDot, Lock, type LucideIcon } from "luc
 import Link from "next/link";
 import { Section } from "@/components/contact-sections";
 import { buttonVariants } from "@/components/ui/button";
-import { plural } from "@/lib/format";
 import type { GuideStep } from "@/lib/grants/guide/steps";
-import { TERM_TOOLTIPS } from "@/lib/grants/guide/words";
+import { openItemsWords, TERM_TOOLTIPS } from "@/lib/grants/guide/words";
 import { Termed } from "./term-tip";
 
 const STATE: Readonly<Record<GuideStep["state"], { words: string; Icon: LucideIcon; tone: string }>> = {
@@ -36,7 +35,7 @@ export function GuideSteps({ steps, here, anchors, primary, openEvidence = null,
   return (
     <Section id="guide" title="What to do next">
       <p className="max-w-[70ch] text-sm text-muted-foreground">
-        The steps for this application, in order. Each one says who acts and why; the one marked Do this now is next.
+        The steps for this application, in order. Each one says who acts and why.
       </p>
       <ol className="flex flex-col" aria-label="Steps">
         {steps.map((s, i) => {
@@ -51,12 +50,13 @@ export function GuideSteps({ steps, here, anchors, primary, openEvidence = null,
                 <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   <span className={open ? "font-medium text-foreground" : ""}>{steps.length > 1 && <span className="tabular-nums">{i + 1}. </span>}{s.title}</span>
                   <span className={`text-xs font-medium ${look.tone}`}>{look.words}</span>
-                  {open && s.who && <span className="text-xs text-muted-foreground">{WHO[s.who]}</span>}
+                  {/* FR-3 (L46): never a tag that repeats the step's own title ("Ask the client") */}
+                  {open && s.who && WHO[s.who] !== s.title && <span className="text-xs text-muted-foreground">{WHO[s.who]}</span>}
                 </p>
                 {open && <p className="max-w-[70ch] text-sm text-muted-foreground"><Termed text={s.why} terms={TERM_TOOLTIPS} /></p>}
                 {s.blockedBy && <p className="text-sm font-medium text-warning">{s.blockedBy}</p>}
                 {s.key === "ask_client" && openEvidence !== null && (
-                  <p className="text-sm">{openEvidence === 0 ? "No missing item is still open." : `${plural(openEvidence, "missing item")} still open.`}</p>
+                  <p className="text-sm">{openItemsWords(openEvidence)}</p>
                 )}
                 {s.key === "ask_client" && open && questions.length > 0 && (
                   <div className="flex flex-col gap-1 text-sm text-foreground">

@@ -121,7 +121,7 @@ export type SetupOnlyKey = "fac" | "licensed_database";
  */
 export function nextStep(source: SourceKey | SetupOnlyKey | "staff", s: { keyPresent: boolean; errorCode: string | null }): { step: SetupStep; number: number; words: string } | null {
   if (source === "staff") return null;
-  if (source === "fac") return { ...stepOf("fac"), words: "No connector is built yet." };
+  if (source === "fac") return { ...stepOf("fac"), words: "Nothing to do for now: no connector is built yet. For later:" }; // FR-3 (L39)
   if (source === "licensed_database") return { ...stepOf("licensed"), words: "No licence has been bought." };
   if (source === "sam_listings" && !s.keyPresent) return { ...stepOf("sam"), words: "Set the SAM.gov key." };
   if (s.errorCode === "http_401" || s.errorCode === "http_403") {

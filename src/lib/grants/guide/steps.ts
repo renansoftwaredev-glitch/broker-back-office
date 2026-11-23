@@ -2,7 +2,7 @@
 import type { PacketBlock } from "@/lib/grants/handoff/types";
 import {
   ACTION_LABELS, BLOCKED_BY_ELIGIBILITY, BRIEF_AGAIN_LABEL, BRIEF_BUILDING_LABEL, CLOSED_DECIDE_NOTE, DECLINE_LABEL, GUIDE_WORDS, INELIGIBLE_STEP,
-  PACKET_BLOCK_WORDS, WITHDRAW_LABEL,
+  NOT_READY_FOR_WRITING, PACKET_BLOCK_WORDS, WITHDRAW_LABEL,
 } from "./words";
 
 export const GUIDE_STEP_KEYS = ["profile", "documents", "rules", "eligibility", "disclosure", "research", "brief", "ask_client", "professional", "decide", "writing"] as const;
@@ -79,8 +79,13 @@ export function guideFor(s: GuideSnapshot): GuideStep[] {
   };
   const keys = GUIDE_STEP_KEYS.filter((k) => k !== "disclosure" || s.mayCoverServices);
   const currentAt = keys.findIndex((k) => !done[k]);
+  // final review I-4: while the packet is blocked the writing step says so, with the block's words as its reason; after an approved Decline in
+  // force its action is Withdraw (on the application page), whatever block comes first (FR-1 fix round 1: a closed grant, test data)
+  const block = packetBlock(s);
+  const words = (key: GuideStepKey) => (key === "writing" && block !== null ? { title: NOT_READY_FOR_WRITING, why: PACKET_BLOCK_WORDS[block] } : GUIDE_WORDS[key]);
+  const declined = s.brief.state === "approved" && s.brief.recommendation === "decline" && BRIEF_IN_FORCE.includes(s.stage);
   return keys.map((key, i): GuideStep => {
-    let { why } = GUIDE_WORDS[key];
+    let { why } = words(key);
     let label = ACTION_LABELS[key];
     let state: GuideStep["state"] = i < currentAt || currentAt === -1 ? "done" : i === currentAt ? "current" : "upcoming";
     let blockedBy: string | null = null;
@@ -89,8 +94,8 @@ export function guideFor(s: GuideSnapshot): GuideStep[] {
     if (s.closed && i > keys.indexOf("eligibility") && key !== "writing") why = `${why} ${CLOSED_DECIDE_NOTE}`;
     if (key === "decide" && s.closed) label = DECLINE_LABEL;
     if (state === "upcoming" && s.decision === null && (key === "research" || key === "brief")) { state = "blocked"; blockedBy = BLOCKED_BY_ELIGIBILITY; }
-    if (key === "writing" && state === "current") { const b = packetBlock(s); blockedBy = b && PACKET_BLOCK_WORDS[b]; }
-    return { key, title: GUIDE_WORDS[key].title, why, state, who: WHO[key], action: key === "writing" ? null : { label, href: HREF[key] }, blockedBy };
+    const action = key !== "writing" ? { label, href: HREF[key] } : declined ? { label: WITHDRAW_LABEL, href: app } : null;
+    return { key, title: words(key).title, why, state, who: WHO[key], action, blockedBy };
   });
 }
 

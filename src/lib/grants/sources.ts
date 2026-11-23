@@ -89,6 +89,8 @@ const ERROR_WORDS: Readonly<Record<string, string>> = {
   network: "the source could not be reached",
   unreachable: "the source could not be reached",
   lock_expired: "the job ran out of time",
+  source_not_approved: "the source's terms are not approved yet", // FR-3 (L37)
+  test_set_aside: "a test run set it aside",
 };
 
 /** A job's or a source's error code in words, lower case ("the source refused the key"); the page shows the code beside it. */
@@ -114,14 +116,49 @@ export function sourceStateView(s: SourceRow, key: { needsKey: boolean; keyPrese
 }
 
 /**
- * How many sources the Sources page header says need attention: those shown warning or failing. Never the licensed database, a licence the
- * owner may never buy (ruling T3-a, spec §22 Q6); the Federal Audit Clearinghouse with no key counts, as SAM.gov with no key does.
+ * Whether the Sources page header names a source as needing attention (FR-3, L35: named, not only counted): one shown warning or failing.
+ * Never the licensed database, a licence the owner may never buy (ruling T3-a, spec §22 Q6), nor the Federal Audit Clearinghouse, whose card
+ * says there is nothing to do until its connector is built (FR-3 fix round 1, M-2).
  */
-export const attentionCount = (sources: readonly (SourceRow & { key: string; needsKey: boolean; keyPresent: boolean })[]): number =>
-  sources.filter((s) => s.key !== "licensed_database" && ["warning", "danger"].includes(sourceStateView(s, s).tone)).length;
+const NOTHING_TO_DO: readonly string[] = ["licensed_database", "fac"];
+export const needsAttention = (s: SourceRow & { key: string; needsKey: boolean; keyPresent: boolean }): boolean =>
+  !NOTHING_TO_DO.includes(s.key) && ["warning", "danger"].includes(sourceStateView(s, s).tone);
 
 export type FailedJobRow = { kind: string; attempts: number; last_error_code: string | null; finished_at: string | null; client_job: boolean };
 export type FailureGroup = { kind: string; code: string | null; clientJob: boolean; count: number; lastAt: string | null; attempts: number };
+
+// FR-3 (L37): a failed job as what it was, why it stopped and what to do. The research kinds' next steps are FR-1 M-1's notice words; a code
+// that only the setup or the terms can clear says so, and one that clears on its own says nothing is to be done.
+const JOB_WORDS: Readonly<Record<string, string>> = {
+  sync_grants_gov: "Grants.gov sync", sync_sam: "SAM.gov sync", sync_ca_portal: "California Grants Portal sync", sync_awards: "Award records sync",
+  fetch_detail: "Grants.gov record read again", extract_document: "Document fact reading", expire_facts: "Marking expired facts", recheck: "Eligibility re-check",
+  fetch_official_document: "Official document fetch", extract_section: "Reading a section of a grant's documents", infer_profile: "Finishing the funder research",
+  build_brief: "Strategy brief build", watch_page: "Official page check",
+};
+const DAILY = "Nothing to do: the next daily sync tries again.";
+const KIND_NEXT: Readonly<Record<string, string>> = {
+  sync_grants_gov: DAILY, sync_sam: DAILY, sync_ca_portal: DAILY, fetch_detail: "Nothing to do: the record is read again at the next daily sync.",
+  sync_awards: "Nothing to do: funder research reads the award records again when it next runs.",
+  fetch_official_document: "Open the grant's Funder research page to check its documents, and add what a document says by hand from the official page.",
+  extract_section: "Open the grant's Funder research page to try again, or add the items by hand.",
+  infer_profile: "Open the grant's Funder research page to start it again.",
+  build_brief: "Build the brief again on its Strategy page.", recheck: "Choose Check eligibility again on the application.",
+  extract_document: "Open the customer's Documents page and choose Try again.", watch_page: "Nothing to do: the page is checked again at its next check.",
+};
+const CODE_NEXT: Readonly<Record<string, string>> = {
+  http_401: "The source's key needs checking: see its card above.", http_403: "The source's key needs checking: see its card above.",
+  quota_exceeded: DAILY, // a page cap is each sync's own, so its next step is keyed by kind and code
+  "sync_sam:too_many_pages": "A SAM.gov role raises the number of pages read: see SAM.gov's setup above.",
+  "sync_ca_portal:too_many_pages": "The grants on the pages read are kept. Reading more pages is a change to the sync: contact support.",
+  source_not_approved: "The platform owner approves its terms on its card above. Nothing is read from it until then.", test_set_aside: "Nothing to do: it was test data.",
+};
+const SUPPORT = "If it keeps failing, contact support.";
+export function failureWords(kind: string, code: string | null): { job: string; cause: string; next: string } {
+  const known = code !== null && (/^http_5\d\d$/.test(code) || Object.hasOwn(ERROR_WORDS, code));
+  const cause = code === null ? "It stopped with no error code." : known ? `${errorWords(code)}.` : "It stopped on an error with no plain words yet.";
+  const next = (code !== null && (CODE_NEXT[`${kind}:${code}`] ?? CODE_NEXT[code])) || [KIND_NEXT[kind], !known && !KIND_NEXT[kind]?.startsWith("Nothing") ? SUPPORT : null].filter(Boolean).join(" ") || SUPPORT;
+  return { job: JOB_WORDS[kind] ?? "A grant job", cause: cause.charAt(0).toUpperCase() + cause.slice(1), next };
+}
 
 /** Failed jobs (newest first) grouped by kind, code and whose they are, each with how many and the newest one's time and tries. Pure. */
 export function groupFailures(jobs: readonly FailedJobRow[]): FailureGroup[] {

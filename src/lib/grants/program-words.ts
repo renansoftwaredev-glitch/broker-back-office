@@ -50,6 +50,9 @@ export const CHECK_PURPOSE = "Check this program against its official page, step
 // what Review's refusal of an Open or Upcoming grant without staff's check adds to GR039's and GR056's words (Task 44 carry 9); the link to the
 // verification screen shows under that refusal only (fix round 1, M-4)
 export const CHECK_WHERE = "Staff record that check on its verification screen.";
+/** FR-3 (L26): an Open or Upcoming grant entered by hand with no check is refused approval (GR039, GR056), so Review turns Approve off with why. */
+export const approveOff = (sourceStatus: string | null): string | null =>
+  sourceStatus === "open" || sourceStatus === "upcoming" ? "Approve opens once staff record a check of its official page." : null;
 
 export const keysOf = <T extends Record<string, string>>(words: T) => Object.keys(words) as [keyof T & string, ...(keyof T & string)[]];
 // `pageSays`: the status words its page newly said (grant_program_details.page_status_words, Task 50), named in place of status_word's words

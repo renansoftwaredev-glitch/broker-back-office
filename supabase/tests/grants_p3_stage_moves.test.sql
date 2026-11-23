@@ -334,6 +334,10 @@ set local role authenticated;
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select lives_ok($$select grant_application_stage_move(pg_temp.app('g-el'), 'strategy_in_progress', 'Rebuild the brief')$$,
   'a brief gone stale at strategy_approval: the application moves back to strategy_in_progress');
+-- final review I-1 (b): the approval's re-check has run by now (no brief is asked for while one waits, GR058)
+reset role;
+update grant_jobs set status = 'done' where kind = 'recheck';
+set local role authenticated;
 select lives_ok($$insert into ids select 'b2', grant_brief_request(pg_temp.app('g-el'))$$, 'and a new brief can be requested');
 reset role;
 select is((select version from grant_strategy_briefs where id = pg_temp.id('b2')), 2, 'its next version');

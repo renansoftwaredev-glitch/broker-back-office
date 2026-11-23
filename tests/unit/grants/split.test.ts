@@ -99,7 +99,19 @@ describe("split on messy documents", () => {
     const sections = split(text, [0]);
     expect(sections).toHaveLength(8);
     expect(sections.map((s) => s.section_kind)).toEqual(base);
-    expect(sections[2]!.heading.startsWith("Section C. Eligibility Information Counties")).toBe(true);
+    expect(sections[2]!.heading).toBe("Section C. Eligibility Information");
+  });
+  it("FR-3 (L10): a heading label is the section's title only, never the first words of its text, with no trailing punctuation", () => {
+    expect(split(NOFO, [0]).map((s) => s.heading)).toEqual([
+      "Section A. Program Description", "Section B. Federal Award Information", "Section C. Eligibility Information",
+      "Section D. Application and Submission Information", "Section E. Application Review Information",
+      "Section F. Federal Award Administration Information", "Section G. Federal Awarding Agency Contacts", "Section H. Other Information",
+    ]);
+    // a title the standard list does not hold: its run of capitalized words, a sentence's opening word left out, its full stop dropped
+    expect(split("Section A. Rural Water Goals. Funds go far. Section B. Applicant Duties The applicant reports. Section C. Money", [0]).map((s) => s.heading))
+      .toEqual(["Section A. Rural Water Goals", "Section B. Applicant Duties", "Section C. Money"]);
+    expect(split("Subpart A — General x Subpart B — Eligibility y Subpart C — Review and Selection z", [0]).map((s) => s.heading))
+      .toEqual(["Subpart A — General", "Subpart B — Eligibility", "Subpart C — Review and Selection"]);
   });
   it("one plain-text 'Section I. The applicant.' gives one Document section, and so does a pair", () => {
     for (const text of ["Intro. Section I. The applicant. Pays.", "Section I. The applicant. Section II. Then."]) {
@@ -113,9 +125,9 @@ describe("split on messy documents", () => {
     const text = "Section A. X Section B. Awards Section C. Eligibility";
     expect(split(text, [0])[0]!.heading).toBe("Section A. X");
   });
-  it("cuts a heading label over 70 characters at the last whole word", () => {
-    const text = "Section A. Program Description and Requirements for Applicants and Their Partners Statewide Section B. Awards Section C. Eligibility";
-    expect(split(text, [0])[0]!.heading).toBe("Section A. Program Description and Requirements for Applicants and");
+  it("cuts a heading label over 70 characters at the last whole word, never on a joining word", () => {
+    const text = "Section A. Rural Description and Requirements for Applicants and Their Partners Statewide Section B. Awards Section C. Eligibility";
+    expect(split(text, [0])[0]!.heading).toBe("Section A. Rural Description and Requirements for Applicants");
   });
   it("splits a 60,000-character section whole and a 60,001 one into windows, with a short last window", () => {
     const head = "Section A. Program Description ";

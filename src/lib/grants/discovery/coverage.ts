@@ -12,6 +12,15 @@ export const COVERAGE_TARGETS = { state: 1, economic_development: 1, local: 5 } 
 export const NO_SOURCE = "Not covered. No official source is registered for this state and kind of program.";
 export const KNOWN_NOTE = "Known counts the sources we have listed. It says nothing about programs we have not found.";
 export const LEVEL_WORDS = ["none", "known", "watched", "verified"] as const;
+// FR-3 (L18): what each column means and what raises a level, in one line each (the report's column tooltips and the Finder's coverage list)
+export const LEVEL_HINT = "From 0 (none) to 3 (verified). Registering an official source raises it to 1. Checks on time of most of those sources raise it to 2. Every Open program seen at its official source in the last 7 days raises it to 3.";
+export const COLUMN_TIPS = {
+  Known: "Approved official sources registered for this state and kind of program.",
+  Watched: "Known sources with a check of their own on time: a data feed synced in the last 72 hours, or a watched page read in the last 14 days.",
+  Manual: "Known sources with no automatic check, which people check by hand.",
+  Failing: "Known sources whose last check failed, or that cannot be read (a key not set, no licence).",
+  Leads: "Program leads still waiting to be checked on Programs to verify.",
+} as const;
 const TARGET_NOUNS: Readonly<Record<keyof typeof COVERAGE_TARGETS, string>> = { state: "state", economic_development: "economic development", local: "city" };
 
 export type CoverageRow = {
@@ -52,7 +61,13 @@ function levelOf(known: number, watched: number, programs: readonly ProgramIn[],
   return open.length > 0 && open.every((p) => p.seenAt !== null && p.seenAt.slice(0, 10) >= week) ? 3 : 2;
 }
 
-function gapOf(kind: CoverageKind, known: number): string | null {
+// FR-3 (L8): with no source registered but programs or leads staff found, the gap says both, beside the counts
+const counted = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+function gapOf(kind: CoverageKind, known: number, found: { programs: number; leads: number }): string | null {
+  if (known === 0 && found.programs + found.leads > 0) {
+    const what = [found.programs > 0 && counted(found.programs, "program"), found.leads > 0 && counted(found.leads, "lead")].filter(Boolean).join(" and ");
+    return `No official source registered; ${what} found by staff.`;
+  }
   if (known === 0) return NO_SOURCE;
   const target = (COVERAGE_TARGETS as Readonly<Record<string, number>>)[kind];
   return target !== undefined && known < target ? `Not covered: ${target - known} of ${target} ${TARGET_NOUNS[kind as keyof typeof COVERAGE_TARGETS]} sources missing` : null;
@@ -82,10 +97,11 @@ export function coverageRows(input: {
       const manual = counts.reduce((n, s) => n + s.manual, 0);
       const failing = counts.reduce((n, s) => n + s.failing, 0);
       const watched = Math.max(0, known - manual - failing);
+      const programs = programCounts(live.filter(shown));
+      const candidates = input.candidates.filter((c) => c.state === state && c.coverage === kind).length;
       const row: CoverageRow = {
-        state, kind, known, watched, manual, failing, ...programCounts(live.filter(shown)),
-        candidates: input.candidates.filter((c) => c.state === state && c.coverage === kind).length,
-        level: levelOf(known, watched, live, input.today), gap: gapOf(kind, known), testData: false,
+        state, kind, known, watched, manual, failing, ...programs, candidates, level: levelOf(known, watched, live, input.today), testData: false,
+        gap: gapOf(kind, known, { programs: programs.open + programs.upcoming + programs.closed + programs.unverified, leads: candidates }),
       };
       // F4 (fix round 1, M-4): a test record is never checked against its source, so its row shows no oldest check
       return test.length === 0 ? [row] : [row, { state, kind, ...empty, ...programCounts(test.filter(shown)), oldestCheck: null, testData: true }];

@@ -1,7 +1,7 @@
 // Phase 3 Task 19 (spec §4.4, §8): the claim labels, the answer schemas, typed item values and the banned words. Pure.
 import { describe, expect, it } from "vitest";
 import {
-  bannedWords, briefAnswerSchema, CLAIM_LABELS, CLAIM_TYPES, extractAnswerSchema, GATING_PARTS, hasNumberOrNumberWord, inferAnswerSchema, itemValue,
+  AWARD_RECORD_LABEL, bannedWords, briefAnswerSchema, CLAIM_LABELS, CLAIM_TYPES, claimLabel, dollarsWithCommas, extractAnswerSchema, GATING_PARTS, hasNumberOrNumberWord, inferAnswerSchema, itemValue,
   numbersOf, PROFILE_PARTS, supportAnswerSchema,
 } from "@/lib/grants/research/claims";
 
@@ -107,5 +107,31 @@ describe("numbers", () => {
     expect(hasNumberOrNumberWord("in 3 of")).toBe(true);
     expect(hasNumberOrNumberWord("recipients were often small firms")).toBe(false);
     expect(hasNumberOrNumberWord("someone helped")).toBe(false);
+  });
+});
+
+// FR-3 (L49): a statement resting on award records only is an award record on screen, never "Verified fact" (its stored label is unchanged,
+// as the database and its twin check it); amounts read with thousands separators
+describe("claimLabel", () => {
+  it("shows an award record's statement as Award record, and every other statement by its own label", () => {
+    expect(claimLabel("verified_fact", ["award"])).toEqual(AWARD_RECORD_LABEL);
+    expect(claimLabel("verified_fact", ["award", "award"]).term).toBe("Award record");
+    expect(claimLabel("verified_fact", ["fact"]).term).toBe("Verified fact");
+    expect(claimLabel("verified_fact", ["award", "fact"]).term).toBe("Verified fact");
+    expect(claimLabel("verified_fact", []).term).toBe("Verified fact");
+    expect(claimLabel("historical_pattern", ["award"]).term).toBe("Historical pattern");
+  });
+  // FR-3 fix round 1 (M-3): a comparable award whose record cannot be read has no source left, and still shows as an award record; a statement
+  // in that section that cites a customer fact stays a verified fact
+  it("shows a comparable-awards statement with no readable source as Award record", () => {
+    expect(claimLabel("verified_fact", [], "comparable_awards").term).toBe("Award record");
+    expect(claimLabel("verified_fact", ["award"], "comparable_awards").term).toBe("Award record");
+    expect(claimLabel("verified_fact", ["fact"], "comparable_awards").term).toBe("Verified fact");
+    expect(claimLabel("verified_fact", [], "budget").term).toBe("Verified fact");
+    expect(claimLabel("reasonable_analysis", [], "comparable_awards").term).toBe("Analysis, not a published rule");
+  });
+  it("adds thousands separators to dollar amounts that have none", () => {
+    expect(dollarsWithCommas("TEST DATA: Cedar Recipient 1, TX, $40000, fiscal year 2025.")).toBe("TEST DATA: Cedar Recipient 1, TX, $40,000, fiscal year 2025.");
+    expect(dollarsWithCommas("$1234567.50 and $500 and $45,000")).toBe("$1,234,567.50 and $500 and $45,000");
   });
 });

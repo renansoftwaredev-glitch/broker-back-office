@@ -35,8 +35,9 @@ function Source({ s, day, unread }: { s: ResearchSource; day: (iso: string) => s
       <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
         {DOC_TYPE_WORDS[s.docType] ?? "Document"} · Source: <SourceLink href={s.sourceUrl}>{host(s.sourceUrl)}</SourceLink>
       </p>
-      {/* a link-only or excluded document is never fetched (ruling T8-a): it has no freshness line */}
-      {!neverFetched(s.licenceStatus, s.docType, s.licenceScope) ? (
+      {/* a reviewed link-only or excluded document is never fetched (ruling T8-a): it has no freshness line. FR-3 (L31): one still waiting
+          for its licence check shows what was fetched, as the Knowledge page does, never the licence it was registered with */}
+      {(!s.reviewed && s.licenceStatus !== "excluded") || !neverFetched(s.licenceStatus, s.docType, s.licenceScope) ? (
         <p className="text-sm text-muted-foreground">
           {lead}
           {check && <span className={/^Could not/.test(check) ? "font-medium text-warning" : undefined}>{`${lead ? " · " : ""}${check}`}</span>}

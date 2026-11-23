@@ -71,8 +71,9 @@ function Comparables({ n, m, children }: { n: number; m: number; children: React
 // The brief itself (spec §10.1, §16.1): the twelve sections in order, each with its statements, or why it has none ("No supported content
 // for this section." and the reason); how many statements the checks removed; the comparables under Award records; the recommendation the
 // brief proposes and the most it allows, with the line that it predicts nothing. `editable`: the brief is ready, so staff add a statement or
-// remove one with a note.
-export function BriefSections({ claims, sectionNotes, dropped, comparables, retrieved, proposed, cap, today, timeZone, researchHref, applicationHref, evidenceHref, programHref, editable, briefId, options }: {
+// remove one with a note. `accepted`: what the client accepted since the brief was built (acceptedSinceBuilt; FR-3 L48), said under the
+// recommendation it qualifies (fix round 1).
+export function BriefSections({ claims, sectionNotes, dropped, comparables, retrieved, proposed, cap, today, timeZone, researchHref, applicationHref, evidenceHref, programHref, editable, briefId, options, accepted = null }: {
   claims: readonly ClaimView[];
   sectionNotes: Readonly<Record<string, string>>;
   dropped: number;
@@ -92,6 +93,7 @@ export function BriefSections({ claims, sectionNotes, dropped, comparables, retr
   editable: boolean;
   briefId: number;
   options: { items: readonly { id: number; text: string }[]; facts: readonly { id: number; text: string }[] };
+  accepted?: string | null;
 }) {
   const statements = (key: BriefSectionKey) => claims.filter((c) => c.section === key);
   const rows = (list: readonly ClaimView[]) => (
@@ -116,6 +118,7 @@ export function BriefSections({ claims, sectionNotes, dropped, comparables, retr
             )}
             {key === "recommendation" && (
               <div className="flex flex-col gap-1 text-sm">
+                {accepted && <p role="note" className="max-w-[75ch] font-medium text-warning [overflow-wrap:anywhere]">{accepted}</p>}
                 {proposed && <p>Proposed in the brief: <span className="font-medium">{OUTCOMES[proposed].label}</span>.</p>}
                 {cap && <p>The most this brief allows: <span className="font-medium">{OUTCOMES[cap].label}</span>. A person chooses at approval, never above it.</p>}
                 <p className="font-medium">{NOT_PREDICTION}</p>

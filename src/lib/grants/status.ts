@@ -1,5 +1,6 @@
 // What a grant shows as its status, how its deadline reads, and whether there is time to prepare (spec section 6, F2, F4, R3).
 // Pure: no I/O, and `now` is always passed in.
+import { plural } from "@/lib/format";
 import { DAY_MS, localDate } from "@/lib/time";
 import { dateWords, unknownTimeWindow, zonedInstant, zonedWords } from "./time";
 
@@ -109,6 +110,32 @@ export function readiness(r: Pick<StatusInput, "close_date" | "close_at" | "clos
   const daysLeft = Math.floor((target.getTime() - now.getTime()) / DAY_MS);
   if (target < now) return { level: null, daysLeft };
   return { level: daysLeft >= prepDays ? "on_track" : daysLeft >= prepDays / 2 ? "tight" : "not_enough_time", daysLeft };
+}
+
+/** FR-3 (L13, L41): the days left with the deadline they count to (readiness's: the rules review's deadline, else the grant record's), and the days needed with their unit. */
+export const preparationWords = (daysLeft: number, prepDays: number, reviewed: boolean): string =>
+  `${plural(daysLeft, "day")} left to ${reviewed ? "the deadline recorded in the rules review" : "the close date on the grant's record"}; this application usually needs ${plural(prepDays, "day")}`;
+
+const TRIGGER_WORDS: Readonly<Record<string, string>> = {
+  manual: "run by a person", fact_change: "the customer's facts changed", opportunity_change: "the grant's record changed", fact_expired: "a fact expired",
+  review_approved: "the grant's rules were reviewed", scheduled: "the daily re-check",
+};
+/**
+ * FR-3 fix round 1 (M-1): what ran a check, from its trigger. checked_by is null only for the worker (no foreign key clears it), and the
+ * worker saves "manual" when it runs again a first check or an assessment that could not finish (grant-applications.ts, build-brief.ts).
+ */
+export const triggerWords = (trigger: string, checkedBy: string | null): string =>
+  trigger === "manual" && checkedBy === null ? "run again automatically after a step could not finish" : (TRIGGER_WORDS[trigger] ?? "re-check");
+
+export const NO_REASON_RECORDED = "This check recorded no reason, and every finding below is met. Next: choose Check eligibility again.";
+/**
+ * FR-3 (L11): what a NEEDS VERIFICATION check left to settle when it recorded no reason (the engine always records one; an older or hand-saved
+ * check may not), from its own findings: each one not met or not known, with what is missing and its next step; with none, that it runs again.
+ */
+export function unsettledWords(findings: readonly { outcome: string; requirement_text: string; missing: string | null; action: string | null }[]): string[] {
+  const open = findings.filter((f) => f.outcome !== "met");
+  if (open.length === 0) return [NO_REASON_RECORDED];
+  return open.map((f) => `${f.requirement_text}: ${f.missing ? `${f.missing} is missing` : "not settled yet"}.${f.action ? ` Next: ${f.action.replace(/\.$/, "")}.` : ""}`);
 }
 
 // Task 23a (spec §9.4, R3): whether a grant is closed, as grant_application_start refuses it (private.grant_opportunity_closed: archived

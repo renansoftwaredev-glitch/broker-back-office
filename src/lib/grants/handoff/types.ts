@@ -5,13 +5,15 @@
 import type { PageText } from "@/lib/grants/extract/text";
 import type { GrantDocKind } from "@/lib/grants/documents";
 import type { GuideStep } from "@/lib/grants/guide/steps";
+import type { PatternValue } from "@/lib/grants/awards/patterns";
+import type { SentLicenceStatus } from "@/lib/grants/knowledge/licence";
 import type { AiUseRule } from "@/lib/grants/research/ai-rule";
 import type { BriefSectionKey, ClaimType, ProfilePart } from "@/lib/grants/research/claims";
 
 export type { PageText };
 
 /** Where an official statement was read: the section, the words, the page, the document's title and link, when it was read, its licence. */
-export type Citation = { sectionId: number; quote: string; page: number | null; title: string; url: string | null; retrievedAt: string; licenceStatus: string };
+export type Citation = { sectionId: number; quote: string; page: number | null; title: string; url: string | null; retrievedAt: string; licenceStatus: SentLicenceStatus };
 
 /** One finding of the application's current eligibility check. */
 export type FindingView = {
@@ -54,6 +56,17 @@ export type BudgetRuleView = ProfileItemView & {
   part: "budget_rule"; claim_type: "official_requirement"; value: { kind: string; amount_cents: number | null; pct: number | null } | null;
 };
 
+/** FR-1 fix round 1 (ruling FR-k): an official statement of one part that stores no typed value (VALUE_SHAPES), as the funder lists hold it. */
+export type StatementView<P extends ProfilePart> = ProfileItemView & { part: P; claim_type: "official_requirement"; value: null };
+/** What reviewers are told: its value names the criterion it explains, or null. */
+export type ReviewerGuidanceView = ProfileItemView & { part: "reviewer_guidance"; claim_type: "official_requirement"; value: { criterion_item_id: number | null } | null };
+/** The research's analysis: any part, never a typed value. */
+export type AnalysisView = ProfileItemView & { claim_type: "reasonable_analysis"; value: null };
+/** A pattern code computed over the award records (spec §9.5), with its computation. */
+export type PatternView = ProfileItemView & { part: "historical_award"; claim_type: "historical_pattern"; value: PatternValue };
+/** The research's note that the funder publishes no scoring criteria. */
+export type RubricNoteView = ProfileItemView & { part: "criterion"; claim_type: "missing_evidence"; value: null };
+
 /** A public record of money awarded (spec §9.1): never an application. Its citation is its official page and retrieval date. */
 export type AwardView = {
   id: number; claim_type: "verified_fact"; title: string | null; recipientName: string | null; amountObligatedCents: number | null; awardDate: string | null;
@@ -65,7 +78,7 @@ export type ClaimView = {
   id: number; claim_type: ClaimType; text: string;
   /** "agency": the agency's own work, never the client's (T42b-a) */
   needs: "none" | "ask_client" | "grant_professional" | "agency";
-  neededFactKey: string | null; neededDocKind: string | null; neededOther: string | null;
+  neededFactKey: string | null; neededDocKind: GrantDocKind | null; neededOther: string | null;
   refs: { kind: "fact" | "finding" | "requirement" | "profile_item" | "award" | "claim" | "program"; id: number }[];
   citations: Citation[];
 };
@@ -84,13 +97,13 @@ export type DocumentRef = { id: number; kind: GrantDocKind; pages: number | null
  *  fetched): text only where the licence allows quoting and model_processing (never for link_only), whole; maxQuoteWords is the usable limit
  *  (0 where either is banned, null for none) and bounds what the writer may print (§18.4). */
 export type KnowledgeRef = {
-  itemId: number; sectionId: number | null; title: string; heading: string | null; licenceStatus: string; url: string | null; summaryNote: string | null;
+  itemId: number; sectionId: number | null; title: string; heading: string | null; licenceStatus: SentLicenceStatus; url: string | null; summaryNote: string | null;
   maxQuoteWords: number | null; text: string | null;
 };
 
 /** One section of this funder's reviewer guidance or form instructions: text and maxQuoteWords as KnowledgeRef's. */
 export type SectionRef = {
-  id: number; title: string; heading: string | null; licenceStatus: string; url: string | null; retrievedAt: string; page: number | null;
+  id: number; title: string; heading: string | null; licenceStatus: SentLicenceStatus; url: string | null; retrievedAt: string; page: number | null;
   maxQuoteWords: number | null; text: string | null;
 };
 /** getSection: one knowledge section with its document. */
@@ -126,21 +139,24 @@ export type WriterPacket = {
     /** text cut to its licence (A8); textLicence: the licence of the record it quotes, null when there is no text */
     deadline: { closeAt: string | null; basis: "stated" | "source_default" | "unknown"; text: string | null; textLicence: QuoteLicence | null };
   };
-  rubric: { published: true; criteria: CriterionView[] } | { published: false; note: ProfileItemView };
+  rubric: { published: true; criteria: CriterionView[] } | { published: false; note: RubricNoteView };
   funder: {
-    mission: ProfileItemView[]; priorities: ProfileItemView[]; purpose: ProfileItemView[]; restrictions: ProfileItemView[];
-    reviewerGuidance: ProfileItemView[]; outcomes: ProfileItemView[];
+    mission: StatementView<"mission">[]; priorities: StatementView<"priority">[]; purpose: StatementView<"program_purpose">[];
+    restrictions: StatementView<"restriction">[]; reviewerGuidance: ReviewerGuidanceView[]; outcomes: StatementView<"outcome_information">[];
     /** reasonable_analysis items only; no published list holds one */
-    analysis: ProfileItemView[];
+    analysis: AnalysisView[];
   };
   /** note: the §9.1 line */
-  awards: { comparables: AwardView[]; patterns: ProfileItemView[]; note: string };
+  awards: { comparables: AwardView[]; patterns: PatternView[]; note: string };
   strategy: {
     briefId: number; approvedAt: string; approvedBy: string; recommendation: "proceed"; sections: Record<BriefSectionKey, ClaimView[]>;
     /** null: the brief listed no professional points, so none was needed */
     professionalReview: "recorded" | "waived" | null;
   };
-  client: { facts: FactView[]; claimsWithoutEvidence: FactView[]; documents: DocumentRef[]; ownPastApplications: DocumentRef[] };
+  client: {
+    facts: (FactView & { claim_type: "verified_fact" })[]; claimsWithoutEvidence: (FactView & { claim_type: "missing_evidence" })[];
+    documents: DocumentRef[]; ownPastApplications: DocumentRef[];
+  };
   guidance: { examples: KnowledgeRef[]; sections: SectionRef[] };
   /** null while the assessment of the current check is being recalculated */
   assessments: AssessmentView | null;

@@ -133,7 +133,8 @@ describe("loadNextSteps", () => {
   it("chooses a step with an action, then the nearest close date, none last (T38-b), and leaves out a workspace with no open application (T38-d)", async () => {
     const { loadGuideSnapshot, loadNextSteps } = await import("@/lib/grants/data");
     const writing = nextStep(await loadGuideSnapshot(fakeDb(TABLES).client as never, 1, 64));
-    expect(writing).toMatchObject({ key: "writing", state: "current", action: null, blockedBy: "The approved recommendation is not Proceed." }); // it closes soonest, but has no action
+    // it closes soonest, but has no action; final review I-4: blocked, it says so, with the block's words as its reason
+    expect(writing).toMatchObject({ key: "writing", state: "current", title: "Not ready for writing", action: null, why: "The approved recommendation is not Proceed.", blockedBy: null });
     const steps = await loadNextSteps(fakeDb(TABLES).client as never, 1, WORKSPACES);
     expect(steps.get(106)?.applicationId).toBe(62);
     expect(steps.has(105)).toBe(false);

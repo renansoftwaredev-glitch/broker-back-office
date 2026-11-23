@@ -16,7 +16,7 @@ import { formatCount, plural } from "@/lib/format";
 import { stateName } from "@/lib/funding/rules";
 import { BULK_MAX, type BulkGroup, bulkCheck, type BulkRow, GROUP_ORDER, REASON_WORDS } from "@/lib/grants/bulk";
 import { getWorkspace, loadCoverage, loadFacts, loadLastSeen, loadServiceMatches } from "@/lib/grants/data";
-import { COVERAGE_KINDS, type CoverageRow, LEVEL_WORDS } from "@/lib/grants/discovery/coverage";
+import { COVERAGE_KINDS, type CoverageRow, LEVEL_HINT, LEVEL_WORDS } from "@/lib/grants/discovery/coverage";
 import { type PaymentBasis, paymentWords } from "@/lib/grants/discovery/services";
 import { buildProfile } from "@/lib/grants/profile";
 import { COVERAGE_WORDS } from "@/lib/grants/program-words";
@@ -32,7 +32,8 @@ export async function generateMetadata({ params }: PageProps<"/clients/[clientId
 }
 
 const GROUPS: readonly BulkGroup[] = ["eligible", ...GROUP_ORDER];
-const groupWords = (g: BulkGroup) => (g === "eligible" ? "Eligible" : REASON_WORDS[g]);
+// FR-3 (L17): a group to verify says so first, as the summary counts it ("6 to verify"); the record's own reason says what its group covers
+const groupWords = (g: BulkGroup) => (g === "eligible" ? "Eligible" : `To verify: ${g === "source_stale" ? "the grant's record needs a check" : REASON_WORDS[g].charAt(0).toLowerCase() + REASON_WORDS[g].slice(1)}`);
 
 // Find grants for one customer (grant spec §9.5, §10; R2, R3, F4; rulings T21-a, T23-a, T23-b): "Check all open and upcoming grants" runs
 // the bounded bulk check (bulkCheck) and lists the eligible ones, then those that need verification grouped by why, each once; Ineligible
@@ -88,10 +89,10 @@ export default async function FindGrantsPage({ params, searchParams }: PageProps
             Up to {formatCount(BULK_MAX)} are checked, closing soonest first. Only grants whose listed applicant types certainly leave out its confirmed
             type of organization are skipped. Nothing is saved until you choose Save, which starts the application in Applications.
           </p>
-          <label className="flex min-h-6 items-center gap-2 text-sm">
-            <input type="checkbox" name="services" value="1" defaultChecked={servicesOn} className="size-4 accent-primary" />
-            May cover our services
-            <span className="text-muted-foreground">(programs that pay for what we sell)</span>
+          {/* FR-3 (L16): the label and its hint are one text, so a phone wraps the hint under the label, never into a second column */}
+          <label className="flex min-h-6 items-start gap-2 text-sm">
+            <input type="checkbox" name="services" value="1" defaultChecked={servicesOn} className="mt-0.5 size-4 shrink-0 accent-primary" />
+            <span>May cover our services <span className="text-muted-foreground">(programs that pay for what we sell)</span></span>
           </label>
           <div>
             <Button type="submit">{run ? "Check all open and upcoming grants again" : "Check all open and upcoming grants"}</Button>
@@ -145,6 +146,7 @@ function Coverage({ home, rows, company, clientId, evidence }: { home: string | 
   return (
     <Section id="coverage" title={home ? `How well we cover ${stateName(home)}` : `How well we cover ${company}'s state`}>
       <p className="max-w-[70ch] text-sm text-muted-foreground">Coverage differs by state and by type of program. The coverage report shows what we watch.</p>
+      <p className="max-w-[70ch] text-sm text-muted-foreground">Level: {LEVEL_HINT}</p>
       {home ? (
         <ul aria-label="Coverage by kind of program" className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
           {levels.map((r) => (

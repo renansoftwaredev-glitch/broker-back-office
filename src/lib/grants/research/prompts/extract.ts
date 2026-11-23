@@ -135,7 +135,8 @@ export const SYSTEM = [
       "states: a field the quote does not state is null, or left out where the form says so. Amounts in value_json are whole numbers of " +
       "cents ($50,000 is 5000000).",
     'Never write in text a word that promises an award or states a chance of winning ("guarantee", "will win", "chance", "odds", ' +
-      '"probability"), and never call an award or its recipient a "winning application", a "successful proposal" or "winners".',
+      '"probability"), and never write "winning", "winner" or "winners", or "successful proposal" or "successful application" (one or more), ' +
+      'of an award, its recipient or anything else, even where the section says it.',
     "Never write an ID number (Social Security, EIN, UEI, account or card number) in text or value_json.",
     "At most 60 items: those that decide who may apply, what must be submitted and by when (deadlines), how applications are scored, and the " +
       "funder's rule on applications written with AI come first.",

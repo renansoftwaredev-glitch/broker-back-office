@@ -676,7 +676,9 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/fetch-detail.ts: handed to sourceCloseDefault",
   // Phase 3 Task 7: official documents. Public data and shared or agency-owned knowledge rows only, written through the service role's
   // definers (grant_knowledge_item_auto, grant_knowledge_version_save, grant_knowledge_item_checked); the reads are the job's one grant or
-  // item and the approved sources' allowed hosts; the queue through enqueueGrantJob
+  // item and the approved sources' allowed hosts; the queue through enqueueGrantJob. FR-2 (security review L-1, L-2): the fetch options carry the
+  // client to fetchOfficial for each request's host turn (grant_host_turn) and to the robots read of each hop (robotsOf, fix round 1)
+  "src/lib/grants/jobs/fetch-official-document.ts: ShorthandPropertyAssignment", // FR-2 L-1: the fetch options ({ admin, ... }), for the host turns
   "src/lib/grants/jobs/fetch-official-document.ts: from grant_knowledge_items", // the job's one item and its current version's ETag
   "src/lib/grants/jobs/fetch-official-document.ts: from grant_opportunities", // the job's one grant: its page, attachments and linked page
   "src/lib/grants/jobs/fetch-official-document.ts: from grant_sources", // the approved sources' allowed hosts
@@ -808,10 +810,13 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/sync-sam.ts: handed to sourceFailed", // a failed page
   "src/lib/grants/jobs/sync-sam.ts: handed to sourceFailed", // a page whose every listing was refused (fix round 1)
   "src/lib/grants/jobs/sync-sam.ts: handed to sourceRecords",
-  // Phase 3 Task 50: the page, its last read's address and the sources' hosts read, then the check written (its writer flags the program)
+  // Phase 3 Task 50: the page, its last read's address and the sources' hosts read, then the check written (its writer flags the program).
+  // FR-2 L-1: each request's host turn (grant_host_turn), the page's here, the robots read's and a redirect's through the fetch options
+  "src/lib/grants/jobs/watch-page.ts: ShorthandPropertyAssignment", // the fetch options ({ admin, ... }), for the host turns
   "src/lib/grants/jobs/watch-page.ts: from grant_source_checks",
   "src/lib/grants/jobs/watch-page.ts: from grant_sources",
   "src/lib/grants/jobs/watch-page.ts: from grant_watched_pages",
+  "src/lib/grants/jobs/watch-page.ts: handed to hostTurn", // the page's turn: 10 s, or the site's Crawl-delay
   "src/lib/grants/jobs/watch-page.ts: rpc grant_source_check_save",
   "src/lib/grants/jobs/worker.ts: ShorthandPropertyAssignment", // the handler's context ({ admin, deadline }) for the job it claimed
   "src/lib/grants/jobs/worker.ts: handed to runOne", // the one claimed job, below
@@ -827,6 +832,10 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/write-section.ts: rpc grant_ai_drafting_scope",
   "src/lib/grants/jobs/write-section.ts: rpc grant_section_version_save_model",
   "src/lib/grants/jobs/write-section.ts: rpc grant_writing_run_add",
+  // FR-2 L-1: the fetcher's host turns, shared by every worker (grant_host_turn: a host name and a gap in, a wait out; no client data)
+  "src/lib/grants/knowledge/fetch.ts: handed to hostTurn", // fetchOfficial: each hop's turn, unless the caller took the first
+  "src/lib/grants/knowledge/fetch.ts: handed to hostTurn", // robotsOf: the robots read's turn
+  "src/lib/grants/knowledge/fetch.ts: rpc grant_host_turn",
   // Task 26 (fix round 1, I-1): the Funder research page's progress (loadResearchProgress), after the member's own session read the client and
   // the grant; it writes nothing
   "src/lib/grants/progress.ts: from grant_knowledge_items", // the grant's own documents with a read version, for the documents not read yet in the figure

@@ -59,6 +59,18 @@ export function openGapIds(
   return gaps.filter((g) => forClient(g) && !o.accepted.has(`evidence:${g.id}`) && !fixed(g)).map((g) => g.id);
 }
 
+/**
+ * FR-3 (L48): accepting a missing item is a sign-off, which spec §4.7 leaves out of the changes that stale a brief, so the brief keeps the
+ * words it was built with. One line under it names what the client accepted since (`confirmed`: this build's sign-offs, evidence:<claim id>).
+ */
+export function acceptedSinceBuilt(gaps: readonly { id: number; text: string }[], confirmed: ReadonlySet<string>): string | null {
+  const accepted = gaps.filter((g) => confirmed.has(`evidence:${g.id}`));
+  if (accepted.length === 0) return null;
+  if (accepted.length > 1) return `Built before the client accepted going without ${accepted.length} missing items. The brief's words may still ask for them.`;
+  const text = accepted[0]!.text.trim();
+  return `Built before the client accepted going without this: ${text}${/[.!?]$/.test(text) ? "" : "."} The brief's words may still ask for it.`;
+}
+
 export type StrategyInput = {
   stage: string;
   decision: "eligible" | "ineligible" | "needs_verification" | null;

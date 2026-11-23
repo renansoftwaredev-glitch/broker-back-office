@@ -113,6 +113,11 @@ describe("checkQuotes", () => {
   it("reads a quote that came back with the step's escaped <", () => {
     expect(checkQuotes([fact("a \\u003c b holds for")], [{ page: 1, text: "where a < b holds for every case" }]).kept[0]).toMatchObject({ quote: "a < b holds for", page: 1 });
   });
+
+  it("FR-2 L-5: reads &lt; back as <, as verifyQuotes does, so a quote of a page factsInput escaped is found; a page's own \\u003c is not", () => {
+    expect(checkQuotes([fact("a &lt; b holds for")], [{ page: 1, text: "where a < b holds for every case" }]).kept[0]).toMatchObject({ quote: "a < b holds for", page: 1 });
+    expect(checkQuotes([fact("a &lt; b holds for")], [{ page: 1, text: "where a \\u003c b holds for every case" }]).kept).toEqual([]);
+  });
 });
 
 // Fix wave C, F-C1 (security review M1): spaced and dashed card and ID numbers are withheld too (findSensitive beside the T7-l patterns)

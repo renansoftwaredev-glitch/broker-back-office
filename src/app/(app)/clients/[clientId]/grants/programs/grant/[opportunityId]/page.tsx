@@ -51,6 +51,8 @@ export default async function ProgramCheckPage({ params }: PageProps<"/clients/[
         meta={[g.funder_name && plainText(g.funder_name), lead ? `from a lead added ${day(lead.created_at)}` : "entered by hand"].filter(Boolean).join(" · ")}
       />
       <Section id="program" title="The program now">
+        {/* FR-3 (L23): a flagged program leads with the one thing to do, before its badge and its earlier review */}
+        {d?.flagged_at && <p className="text-sm font-medium text-warning [overflow-wrap:anywhere]">Needs a new check: its page was flagged as changed on {day(d.flagged_at)}: {flagWords(d.flags)}. Check it again below and save.</p>}
         <StatusBadge status={status} lastVerifiedAt={g.last_verified_at} timeZone={client.timezone} />
         {/* fix round 1 (M-11): Save sends an approved program back to Review; said before, not after */}
         {g.review_state === "approved" && status.shown !== "unverified" && !d?.flagged_at && (
@@ -61,9 +63,9 @@ export default async function ProgramCheckPage({ params }: PageProps<"/clients/[
             ? `Approved by an owner or admin${g.reviewed_at ? ` on ${day(g.reviewed_at)}` : ""}.${g.recheck_due ? ` Its re-check is due ${day(g.recheck_due)}.` : ""}`
             : g.review_state === "rejected"
               ? `Rejected in review${g.reviewed_at ? ` on ${day(g.reviewed_at)}` : ""}${g.review_note ? `: ${g.review_note.replace(/[.!?]?$/, (end) => end || ".")}` : "."} Check its official page again and save.`
-              : "Waiting for an owner or admin to approve it on Review."}
+              // FR-3 (L24): with no check recorded, the next step is staff's, below; only a checked one waits for approval
+              : check ? "Waiting for an owner or admin to approve it on Review." : "Next: check its official page below and save."}
         </p>
-        {d?.flagged_at && <p className="text-sm font-medium text-warning [overflow-wrap:anywhere]">Its page was flagged as changed on {day(d.flagged_at)}: {flagWords(d.flags)}. Check it again.</p>}
         {d?.retired_at && <p className="text-sm [overflow-wrap:anywhere]">Retired on {day(d.retired_at)}: {d.retired_reason}. Saving a new check brings it back for review.</p>}
         {check ? (
           <div className="flex min-w-0 flex-col gap-1 border-t pt-3 text-sm">

@@ -237,6 +237,10 @@ export default async function KnowledgePage({ params, searchParams }: PageProps<
                       {check && <span className={/^Could not/.test(check) ? "font-medium text-warning" : undefined}>{`${lead ? " · " : ""}${check}`}</span>}
                     </p>
                   )}
+                  {/* FR-3 (L22): a reviewed link-only or excluded one has no fetch state, so it says why nothing is stored */}
+                  {i.sourceUrl && !waiting && neverFetched(i.licenceStatus, i.docType, i.licenceScope) && (
+                    <p className="text-sm text-muted-foreground">{i.licenceStatus === "excluded" ? "Not stored: it is excluded." : "Not stored: its licence lets us link to it only."}</p>
+                  )}
                   {i.supersededBy && <p className="text-sm font-medium text-warning">{replacedLine(i.supersededBy)}</p>}
                   {waiting && mayChange(i) && (
                     <Collapsible title="Record the licence check" label={`Record the licence check: ${i.title}`} flat>
@@ -246,8 +250,13 @@ export default async function KnowledgePage({ params, searchParams }: PageProps<
                       />
                     </Collapsible>
                   )}
-                  {waiting && !mayChange(i) && admin && i.ownerAgencyId === null && (
-                    <p className="text-sm text-muted-foreground">The platform owner records the licence check of a shared document.</p>
+                  {/* FR-3 (L20, L21): whoever cannot record the check is told who does, and where, so nobody waits on it as their own */}
+                  {waiting && !mayChange(i) && (
+                    <p className="text-sm text-muted-foreground">
+                      {i.ownerAgencyId === null
+                        ? `${admin ? "Nothing to do for your agency: the" : "The"} platform owner records the licence check of a shared document, on this page.`
+                        : "An owner or admin of your agency records its licence check, on this page."}
+                    </p>
                   )}
                   {admin && mayFetchAgain({ hasUrl: i.sourceUrl !== null, reviewed: i.reviewed, licenceStatus: i.licenceStatus, licenceScope: i.licenceScope, docType: i.docType, revoked: i.revoked, expired: i.expired }) && (
                     <RecheckButton clientId={client.id} itemId={i.id} title={i.title} />

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 import type { Database } from "@/lib/database.types";
-import { computePatterns, formatDollars, PATTERN_KINDS, type PatternValue, refreshOffered } from "@/lib/grants/awards/patterns";
+import { computePatterns, formatDollars, PATTERN_KINDS, type PatternValue, patternScope, refreshOffered } from "@/lib/grants/awards/patterns";
 
 type Row = { source_id: string; recipient_uei: string; recipient_state: string | null; recipient_classes: string[]; amount_obligated_cents: number | null; fiscal_year: number };
 const rows: Row[] = JSON.parse(readFileSync("tests/fixtures/grants/awards/pattern-set.json", "utf8"));
@@ -265,5 +265,23 @@ describe("refreshOffered", () => {
     expect(refreshOffered([1, 2], null)).toBe(false);
     expect(refreshOffered([], null)).toBe(false);
     expect(refreshOffered([1, 2, 3], null)).toBe(true);
+  });
+});
+
+// FR-3 (L32): patterns over one set of records say that set once, above the list, and each pattern only what it found
+describe("patternScope", () => {
+  const scope = "In the 12 award records retrieved (Assistance Listing 47.084, fiscal years 2023 to 2026)";
+  it("states a shared opening once and keeps each pattern's own words, capitalized", () => {
+    expect(patternScope([`${scope}, 5 had a recipient in TX.`, `${scope}, the records fell in these fiscal years: 2024 (12 records).`])).toEqual({
+      scope: `${scope}:`, items: ["5 had a recipient in TX.", "The records fell in these fiscal years: 2024 (12 records)."],
+    });
+    expect(patternScope(["In the 500 most recent award records retrieved (Assistance Listing 10.351), 9 had a recipient in TX."]))
+      .toEqual({ scope: "In the 500 most recent award records retrieved (Assistance Listing 10.351):", items: ["9 had a recipient in TX."] });
+  });
+  it("keeps every sentence whole when the openings differ or one has none", () => {
+    const texts = [`${scope}, 5 had a recipient in TX.`, "In the 5 award records retrieved, 5 had an amount obligated."];
+    expect(patternScope(texts)).toEqual({ scope: null, items: texts });
+    expect(patternScope(["Five records."])).toEqual({ scope: null, items: ["Five records."] });
+    expect(patternScope([])).toEqual({ scope: null, items: [] });
   });
 });

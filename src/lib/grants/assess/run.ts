@@ -25,7 +25,7 @@ import { canonicalJson } from "../research/cache-key";
 import { criteriaPoints, type ProfileItemDraft, PUBLISHES_NO } from "../research/profile";
 import { sha256Hex } from "../research/split";
 import { currentBriefs, documentInHand, forClient, openGapIds } from "../strategy-state";
-import { assess, type ConfidenceInput, type MatchInput, packageCount, type PackageInput, recipientClassOf, researchConfidence } from "./index";
+import { assess, type ConfidenceInput, costShareRequired, type MatchInput, packageCount, type PackageInput, recipientClassOf, researchConfidence } from "./index";
 import type { Support } from "./match";
 
 /**
@@ -168,7 +168,7 @@ export async function runAssessment(admin: Admin, applicationId: number): Promis
     },
     grant: {
       floorCents: record.award_floor_cents, ceilingCents: record.award_ceiling_cents, locations: record.locations,
-      costSharing: engine.some((r) => r.approved && r.kind === "cost_share") ? true : record.cost_sharing,
+      costSharing: costShareRequired(engine.filter((r) => r.approved), record.cost_sharing), // FR-3 (L14): the brief's point reads the same
       requiredShareCents: shares.length > 0 && desired !== null ? Math.ceil((desired * Math.max(...shares)) / 100) : null,
     },
     customer: { desiredAmountCents: desired, state: fact<string>("state"), matchingFundsCents: fact<number>("matching_funds") },

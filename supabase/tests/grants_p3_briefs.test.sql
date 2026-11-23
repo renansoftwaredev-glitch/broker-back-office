@@ -275,6 +275,8 @@ insert into grant_eligibility_findings (workspace_id, check_id, kind, outcome, s
 
 -- ---------------------------------------------------------------- grant_brief_request
 
+-- final review I-1 (b): the facts above queued re-checks, which the worker has run by now (no brief is asked for while one waits, GR058)
+update grant_jobs set status = 'done' where kind = 'recheck';
 set local role authenticated;
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select lives_ok($$select grant_brief_request(pg_temp.app('K1', 'b-pub'))$$, 'the assigned staff member asks for a brief');
@@ -556,7 +558,8 @@ reset role;
 select is((select array[b.status, b.fail_code] from grant_strategy_briefs b where b.id = (select failed from fb)), array['failed', 'inputs_changed'],
   'it is failed, with why');
 select is((select text from notifications where engine_key = 'grant_brief_failed:' || (select failed from fb) || ':55555555-5555-5555-5555-555555555555'),
-  'The strategy brief for A test grant could not be built: its facts or research changed while it was being built. Ask for it again.',
+  -- final review I-1 (c): inputs_changed is left for a change before call 0, where the research and the grant's record are compared
+  'The strategy brief for A test grant could not be built: the funder research or the grant''s official record changed before it started. Ask for it again.',
   'its requester is told, with the next step');
 -- fix round 2 (ruling T29-b, N-2): the owners and admins hear of every failure, not only the AI limit (spec §15.1)
 select is((select array_agg(n.user_id::text order by n.user_id) from notifications n where n.engine_key like 'grant_brief_failed:' || (select failed from fb) || ':%'),

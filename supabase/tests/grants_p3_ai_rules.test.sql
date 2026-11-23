@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(84);
+select plan(85);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -429,6 +429,10 @@ select throws_ok($$select public.grant_ai_rule_supersede(pg_temp.rule_id('prohib
   'section_id', pg_temp.section('AIR top policy'), 'quote', 'Applicants must disclose any use of AI tools in a statement attached to the application.'),
   'Again.')$$, '22023', null, 'a rule already replaced cannot be replaced again');
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select throws_ok($$select public.grant_ai_rule_supersede(pg_temp.rule_id('allowed', 'air-1'), jsonb_build_object('rule', 'disclosure_encouraged',
+  'section_id', pg_temp.section('AIR leaf grant NOFO'), 'quote', 'Applicants may use AI tools to help prepare any part of this application.'),
+  'K-FA told us the program office changed it.')$$, 'GR059', 'This note is read by everyone in your agency. Leave out the customer''s name.',
+  'FR-2 L-4: the note on a replaced rule, read across the agency, may not name one of its customers (GR059)');
 select ok(public.grant_ai_rule_supersede(pg_temp.rule_id('allowed', 'air-1'), jsonb_build_object('rule', 'disclosure_encouraged',
   'section_id', pg_temp.section('AIR leaf grant NOFO'), 'quote', 'Applicants may use AI tools to help prepare any part of this application.'),
   'The program office asks applicants to say how AI tools were used.') > 0, 'an admin of the agency supersedes the agency''s program-level rule');

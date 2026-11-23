@@ -18,6 +18,21 @@ export const CLAIM_LABELS: Record<ClaimType, string> = {
   missing_evidence: "Missing evidence",
 };
 
+// FR-3 (L49): a statement that rests on award records alone is shown as an award record (spec §9.1), never as a verified fact about the
+// customer. Display only: its stored label stays verified_fact (spec §6.4), which the database and its twin check.
+export const AWARD_RECORD_LABEL = {
+  term: "Award record",
+  tip: "A public record of money awarded, read from official award data. It is not an application, and it does not show why the recipient was chosen.",
+} as const;
+// Fix round 1 (M-3): a comparable award whose record cannot be read has no source left, so its section says what it is.
+export function claimLabel(claimType: ClaimType, sourceKinds: readonly string[], section: string | null = null): { term: string; tip: string | null } {
+  const awards = sourceKinds.length > 0 ? sourceKinds.every((k) => k === "award") : section === "comparable_awards";
+  return claimType === "verified_fact" && awards ? AWARD_RECORD_LABEL : { term: CLAIM_LABELS[claimType], tip: null };
+}
+
+/** FR-3 (L49): "$40000" reads "$40,000"; an amount that already has its separators, or under 1,000, is left as written. */
+export const dollarsWithCommas = (text: string): string => text.replace(/\$(\d{4,})\b/g, (_, d: string) => `$${d.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}`);
+
 export const PROFILE_PARTS = [
   "mission", "priority", "program_purpose", "eligibility", "application_instruction", "submission_rule", "restriction", "criterion",
   "budget_rule", "reviewer_guidance", "historical_award", "outcome_information", "ai_use_rule",
@@ -131,9 +146,10 @@ export const briefAnswerSchema = z.strictObject({
 
 // No promise, no odds, no "winner" language for an award record (global constraints; GR044). Task 34 fix rounds 1 and 2 (rulings T34-a M-3,
 // T34-b): nor a funding rate ("success rate", "funding rate", "award rate", "20% of proposals", "20 percent of the applicants"); a cost share
-// ("Applicants must provide a 20% match") stays. private.grant_banned_words (20261115003420) is the SQL twin.
+// ("Applicants must provide a 20% match") stays. Final review M-2: award wording is the word "winning", "winner" or "winners", and "successful
+// proposal(s)" or "successful application(s)". private.grant_banned_words (20261115005200) is the SQL twin.
 const PROMISE = /guarantee|will win|likely to win|\bchances?\b|\bodds\b|probability|success rate|funding rate|award rate|%.{0,40}(?:success|approval)|(?:success|approval).{0,40}%|(?:%|percent).{0,12}\bof (?:the )?(?:proposals|applications|applicants|submissions)/i;
-const AWARD_WORDING = /winning application|successful proposal|winners/i;
+const AWARD_WORDING = /\bwinn(?:ing|ers?)\b|successful (?:proposal|application)s?/i;
 export function bannedWords(text: string): "promise" | "award_wording" | null {
   if (PROMISE.test(text)) return "promise";
   return AWARD_WORDING.test(text) ? "award_wording" : null;

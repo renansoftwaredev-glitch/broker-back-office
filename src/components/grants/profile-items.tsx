@@ -8,7 +8,7 @@ import type { ProfileItemView, UnclearItemView } from "@/lib/grants/data";
 import { replacedLine } from "@/lib/grants/knowledge/words";
 import { CLAIM_LABELS, PART_LABELS, PROFILE_PARTS } from "@/lib/grants/research/claims";
 import { NOT_CONFIRMED } from "@/lib/grants/research/profile";
-import { NO_LINKS, PATTERN_LINE } from "./award-records";
+import { NO_LINKS, Patterns } from "./award-records";
 import { RemoveStatement } from "./profile-review-form";
 import { SourceLink } from "./source-line";
 import { TermTip } from "./term-tip";
@@ -19,7 +19,9 @@ export const NO_CRITERIA = "This funder publishes no scoring criteria in the doc
 const STALE_TIP = "Its document's stored text no longer reads as this quote, so the quote is not shown. Check the official page and add the sentence again if it still says it.";
 const ADDED_TIP = "Added by a member of your agency from the document's own words. Other agencies do not see it.";
 const CONFIDENCE_TIP = "How firmly the published statements it builds on support this reading: low, medium or high. It says nothing about the funder's decision.";
-const UNCLEAR_TIP = "The support check could not confirm that the sentence says this. Read it in the document: if it does, add it with Add a missed statement.";
+// FR-3 (L30): plain words for the support check
+export const UNCLEAR_LABEL = "Our check could not match this to the quote";
+const UNCLEAR_TIP = "Our check could not confirm that the sentence says this. Read it in the document: if it does, add it with Add a missed statement.";
 const CONFIDENCE: Readonly<Record<string, string>> = { low: "Low confidence", medium: "Medium confidence", high: "High confidence" };
 
 function Remove({ clientId, item }: { clientId: number; item: ProfileItemView }) {
@@ -68,7 +70,7 @@ function Unclear({ item }: { item: UnclearItemView }) {
     <li aria-label={item.text.slice(0, 120)} className="flex min-w-0 flex-col gap-1.5 border-b py-3 first:pt-0 last:border-b-0 last:pb-0">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <p className="min-w-0 max-w-[75ch] font-medium [overflow-wrap:anywhere]">{item.text}</p>
-        <TermTip term="Not confirmed by the support check" tip={UNCLEAR_TIP} tone="warning" />
+        <TermTip term={UNCLEAR_LABEL} tip={UNCLEAR_TIP} tone="warning" />
       </div>
       <blockquote className="max-w-[75ch] text-sm [overflow-wrap:anywhere]">“{item.quote}”</blockquote>
       {item.url && item.title && (
@@ -102,8 +104,8 @@ export function PublishedSection({ items, unclear, clientId, timeZone, add, comp
       <p className="text-sm text-muted-foreground">Each statement is in our words, with the funder&apos;s own sentence under it. Check each one against its sentence, and remove any that is wrong.</p>
       {unclear.length > 0 && (
         <p className="text-sm text-muted-foreground">
-          Statements marked Not confirmed by the support check may not say what the sentence says. Read each in its document; if the document does
-          state it, add it with Add a missed statement.
+          Statements marked {UNCLEAR_LABEL} may not say what the sentence says. Read each in its document; if the document does state it, add
+          it with Add a missed statement.
         </p>
       )}
       {said.length === 0 && unclear.length === 0 && (
@@ -167,14 +169,7 @@ export function PatternSection({ items, asOf, linked, refresh }: {
             : `No pattern can be described from the ${formatCount(linked)} award records linked: too few of them record the same details.`}
         </p>
       ) : (
-        <ul aria-label="What the award records show" className="flex flex-col">
-          {items.map((i) => (
-            <li key={i.id} className="flex max-w-[75ch] flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
-              <p className="text-sm">{i.text}</p>
-              <p className="text-xs text-muted-foreground">{PATTERN_LINE(i.m ?? 0)}</p>
-            </li>
-          ))}
-        </ul>
+        <Patterns texts={items.map((i) => i.text)} counts={items.map((i) => i.m ?? 0)} label="What the award records show" />
       )}
     </Section>
   );

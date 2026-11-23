@@ -20,15 +20,28 @@ import "server-only";
 //    saved a new version, or when a person asked (requested_by, from "Research this funder", carried by registerDocuments) even for an
 //    unchanged one or a 304. A scheduled refresh of an unchanged document reads nothing again (fix round 1, I-2: spec §6.7, no automatic
 //    re-billing). A fetch with no client (a shared document) has no account to pay, so its batch waits until a grant's research asks.
+//    FR-2 (security review L-2, L-3): a scheduled fetch (no requested_by) reads the host's robots.txt first (robotsOf and robotsGap, the
+//    page monitor's own read), with the monitor's identity when it is set, and never asks for a path the file refuses: the item records
+//    blocked_robots. A robots file that did not answer is as a document that did not answer: its code, retried when transient. A person's
+//    one-off Check again reads no robots.txt and sends the generic agent, as before. A manual_only source blocks its home page's host and its
+//    www. twin as well as its listed hosts (manualOnlyHosts).
+//    FR-2 fix round 1 (fr2-review.md Minors 1 to 3): the robots read runs for each request through fetchOfficial's hop check, so a redirect
+//    to a path or host the robots file refuses is never asked for either (blocked_robots), and it runs only after the address passed the
+//    fetcher's own refusals (a port, a refused host: nothing is asked, no turn is booked). Each turn is waited only while the request can still
+//    end inside the route's run (the handler's deadline, the route's room after it, less one fetch); a later one is a transient retry.
 // Fetched bytes are never executed or written to disk. Logs hold codes and ids only.
 import { createHash } from "node:crypto";
 import type { Json } from "@/lib/database.types";
+import { monitorAgent } from "../discovery/watch";
 import { documentPages, OFFICIAL_LIMITS, type PageTextResult } from "../extract/text";
-import { docsOrigin, fetchOfficial, officialUrl } from "../knowledge/fetch";
+import {
+  docsOrigin, FETCH_TIMEOUT_MS, fetchOfficial, manualOnlyHosts, officialUrl, robotsAnswered, robotsGap, robotsOf, USER_AGENT,
+} from "../knowledge/fetch";
 import { licenceAllows, neverFetched } from "../knowledge/licence";
 import { normalizeText, sha256Hex, split } from "../research/split";
 import { sourceText } from "../search";
 import { reviewSources } from "../sentences";
+import { CALL_ROOM_MS } from "./extract-document";
 import { queueExtractBatch } from "./extract-section";
 import { researchDocuments } from "./infer-profile";
 import { type Admin, enqueueGrantJob, type GrantJobHandler, JobError } from "./queue";
@@ -38,7 +51,7 @@ const isId = (v: unknown): v is number => typeof v === "number" && Number.isSafe
 const dbError = (what: string, error: { code?: string }) => new Error(`Could not ${what} (database error ${error.code ?? "unknown"})`);
 const fits = (value: string | null, max: number) => (value !== null && value.length <= max ? value : null);
 
-export const fetchOfficialDocument: GrantJobHandler = async (job, { admin }) => {
+export const fetchOfficialDocument: GrantJobHandler = async (job, { admin, deadline }) => {
   const requestedBy = typeof job.payload.requested_by === "string" ? job.payload.requested_by : null; // a person's request, not the schedule's
   if (isId(job.payload.opportunity_id)) return registerDocuments(admin, job.payload.opportunity_id, job.client_id, requestedBy);
   if (!isId(job.payload.item_id)) throw new JobError("bad_payload", false);
@@ -65,20 +78,40 @@ export const fetchOfficialDocument: GrantJobHandler = async (job, { admin }) => 
     throw new JobError("source_not_approved", false);
   }
   // an approved source lends the fetcher its hosts; a source whose terms allow no automated reads (manual_only, approved or not) blocks
-  // its hosts, a .gov or .mil one too (fix round 2: blocked_terms)
-  const { data: sources, error: sourcesError } = await admin.from("grant_sources").select("allowed_hosts, automation, approved_at");
+  // its hosts and its home page's (FR-2 L-3), a .gov or .mil one too (fix round 2: blocked_terms)
+  const { data: sources, error: sourcesError } = await admin.from("grant_sources").select("home_url, allowed_hosts, automation, approved_at");
   if (sourcesError) throw dbError("read the sources", sourcesError);
-  const hostsOf = (keep: (s: NonNullable<typeof sources>[number]) => boolean) => sources.filter(keep).flatMap((s) => s.allowed_hosts ?? []);
+  const unread = async (code: string) => {
+    await checked(code);
+    if (TRANSIENT.test(code)) throw new JobError(code, true);
+  };
+  // FR-2 L-2: the schedule's fetch names the monitor's operator when it is set (monitorAgent); a person's sends the generic agent
+  const agent = requestedBy === null
+    ? monitorAgent({ GRANT_MONITOR_AGENT_NAME: process.env.GRANT_MONITOR_AGENT_NAME, GRANT_MONITOR_CONTACT_URL: process.env.GRANT_MONITOR_CONTACT_URL })
+    : null;
+  const opts = {
+    admin,
+    turnUntil: deadline + CALL_ROOM_MS - FETCH_TIMEOUT_MS, // fix round 1 (Minor 2): a request starts in time to end inside the route's run
+    allowedHosts: sources.filter((s) => s.approved_at !== null && s.automation !== "manual_only").flatMap((s) => s.allowed_hosts ?? []),
+    blockedHosts: manualOnlyHosts(sources),
+    ...(agent ? { userAgent: agent } : {}),
+  };
+  // FR-2 L-2 and fix round 1 (Minor 1): before each request of a scheduled fetch, its redirects' too, robots.txt as the page monitor reads it:
+  // the request's gap (10 s, or the Crawl-delay), or blocked_robots for a refused path or a Crawl-delay past a worker run; a robots file
+  // that did not answer gives its own code, as a document that did not answer (retried when transient)
+  const hop = async (url: URL): Promise<number | string> => {
+    const robots = await robotsOf(url.hostname, opts);
+    if (!robotsAnswered(robots.status)) return robots.code ?? "network";
+    const gap = robotsGap(robots, url.pathname + url.search, agent ?? USER_AGENT);
+    return typeof gap === "string" ? "blocked_robots" : gap;
+  };
 
   // a 304 keeps what is stored, so it is asked for only when that is all the licence wants: a version that was not read, or whose text a
   // narrower licence kept out and the licence now lets us store (I-1), is fetched in full again
   const today = new Date().toISOString().slice(0, 10);
   const read = item.version?.text_status === "read" && (item.version.text_stored || !licenceAllows(item, "store", today));
   const result = await fetchOfficial(item.source_url, {
-    allowedHosts: hostsOf((s) => s.approved_at !== null && s.automation !== "manual_only"),
-    blockedHosts: hostsOf((s) => s.automation === "manual_only"),
-    etag: read ? item.version?.etag : null,
-    lastModified: read ? item.version?.last_modified : null,
+    ...opts, ...(requestedBy === null ? { hop } : {}), etag: read ? item.version?.etag : null, lastModified: read ? item.version?.last_modified : null,
   });
   const research = async (versionId: number | null) => {
     if (versionId !== null && job.client_id !== null && item.opportunity_id !== null) {
@@ -90,11 +123,7 @@ export const fetchOfficialDocument: GrantJobHandler = async (job, { admin }) => 
     if (requestedBy !== null) await research(item.current_version_id);
     return;
   }
-  if (result.status !== "ok") {
-    await checked(result.code);
-    if (TRANSIENT.test(result.code)) throw new JobError(result.code, true);
-    return;
-  }
+  if (result.status !== "ok") return await unread(result.code);
 
   const pages = await pagesOf(result.bytes, result.mime, result.charset).catch((): PageTextResult => ({ status: "failed", code: "parse_crashed" }));
   const { text, pageStarts } = pages.status === "read" ? normalizeText(pages.pages.map((p) => p.text)) : { text: "", pageStarts: [] };

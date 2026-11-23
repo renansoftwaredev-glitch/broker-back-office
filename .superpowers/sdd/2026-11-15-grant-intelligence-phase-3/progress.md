@@ -1465,3 +1465,251 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
 - Task 51 re-review (sonnet): all addressed (I-1 to I-4, M-1 to M-9, T51-e). Risks clear: TypeScript scanVerdict and the SQL gate agree on all 24 combinations; no citation quote comes from the knowledge store; applicationId is required and opens no new read; the re-created functions are whole.
 - Minors (deferred, final review): a citation quote saved earlier is not re-checked when its licence later ends; getSection called from plain JS without applicationId fails with a database error (it still fails closed).
 - Task 51: complete (231adfc1, 49ccf425, 8bf3bdf5). The Phase 4 note is docs/grants/phase-4-contract-additions.md, relayed at their S3.
+- Task 52: BASE d2e9d0e0; brief task-52-brief.md; carries task-52-carries.md (no paid call, CRLF-normalized hashes, async scoreSet, guardLiveRun importable by Phase 4, never .env.local, no overwrite). Implementer dispatched (sonnet: complete spec, mostly test and script files).
+- Phase 4 sync S3 (message from the Phase 4 session): they merged d2e9d0e0 (through Task 51) into claude/grant-writer-p4 as 05ab5c75, resolving 9 conflicts as unions, with database.types.ts taking this branch's side. They read docs/grants/phase-4-contract-additions.md as the S3 schema list. They add one Writing link after Strategy on the application page, on their branch only (spec §2, P4-2). No objection, so no reply (they asked for a reply only on objection).
+- Task 52: 45070c3a (DONE_WITH_CONCERNS). Unit 9/9; eval:grants 92 passed, 5 skipped; npm test 12,755 (only P5 fails); typecheck and lint clean. Phase 4 imports guardLiveRun from scripts/grants-eval-live-plan.ts. The worst-case `--plan` figures are L1 $30.25, L2 $9.32, L3 $3.01, L4 $2.28 and L5 $27.84.
+- Ruling T52-a (concerns): accepted.
+  - The script runs with a server-only preload (`tsx --require ./scripts/server-only-preload.cjs`).
+  - Only L1 has a runner. L2 to L5 get a runner in Task 54 when Renan approves that run, and each has its `--plan` figure now.
+  - Live answers go one file per call. Task 54 assembles the recorded-set files.
+  - The estimates use the hand-written fixtures as stand-in inputs.
+  - RED was shown by moving the scripts aside; this is a recorded deviation.
+  - Cost if wrong: a runner is built at the moment of the paid run.
+- Task 52 review: dispatched (sonnet), package d2e9d0e03..45070c3ab.
+- Task 52 review (sonnet): spec ✅; quality: changes requested. 0 Critical, 1 Important, 3 Minor (task-52-review.md).
+  - I-1: a paid answer is lost when its file already exists, because the write is refused after the call.
+  - Minor: NaN fails open in both guard layers; no test covers the mid-run spend stop; a malformed --budget gives an unclear message.
+  - Risks clear: the guard, side-effect-free import, the hash, the exclusive `wx` create, and no .env.local read.
+- Ruling T52-b: everything is fixed in fix round 1. The NaN fail-open is raised to Important: a money guard must fail closed on any non-finite or negative number (estimate or budget), giving "no_budget" or "over_budget", never "ok".
+  - I-1: refuse the run before any request when the live-<date> folder already holds a file for any planned call.
+  - Add a unit test for the mid-run stop.
+  - A malformed --budget prints a plain message.
+  - Cost if wrong: none; it only tightens the guard.
+- Task 52 fix round 1: implementer resumed.
+- Task 52 fix round 1: 24144bbd (DONE). Unit 13/13; eval:grants 92 passed, 5 skipped; npm test 12,759 (only P5 fails); typecheck and lint clean.
+- Controller re-review (the diff is 3 files and 52 lines, read whole). Guard: a non-finite or negative estimate gives over_budget, and a bad budget gives no_budget. --budget must match ^\d+$. The run refuses before any request when a planned file exists, keeping wx as the second line. A non-finite worst case or cost stops the run. All four findings are addressed.
+- Task 52: complete (45070c3a, 24144bbd).
+- Paid runs: one question sent to the parent for Renan, asking which of L1 to L5 may run (worst case L1 $30.25, L2 $9.32, L3 $3.01, L4 $2.28, L5 $27.84; $72.70 in all). Until his yes is in this ledger, each run stays "pending owner approval" (Task 54 Steps 3 to 8).
+- Task 54 Step 2 (controller), all pass:
+  - tests/grants/evals/v1/baseline.json is stored;
+  - handoff.test.ts covers the full packet and each block (Task 51);
+  - grants-guided-journey.spec.ts waits on the test_data block;
+  - `grep -rliE trifecta supabase/migrations/2026111500*` finds nothing (PI-2);
+  - `git diff 34647e62 --stat` over tests/grants/benchmark/v1 and grants_hash_content_only.test.sql is empty.
+- Ruling G3E-a: the whole-branch review (fable, read-only), the security-review pass (security-reviewer agent, read-only) and the Phase 3 report draft (docs only) start now, beside the wait for the e2e lock. Why: none of them changes app code, and EN841 says never wait idle. The report gets its paid-run lines updated if Renan says yes. Cost if wrong: a report edit.
+- Dispatched under G3E-a: the final whole-branch review (fable), range 94131345..c630422b, to final-review.md; the security review (security-reviewer, opus) to security-review.md; and the Phase 3 report draft (sonnet), docs/grants/phase-3-report.md, with the paid runs pending owner approval.
+- Phase 3 report draft: 9262ba44, then a controller fix (P3-12 is ruled in the Phase 1-2 ledger at line 601: funder-level profiles deferred). LIVE CHECK 7 is written as settled (the rule is still proposed), 11 to 13 as open (403). Spec §22 has no Q12 or Q16 row. The report waits for the Gate 3D and 3E e2e counts, the paid-run answer and LIVE CHECK 14.
+- Final whole-branch review (fable): with fixes; 0 Critical, 4 Important, 5 Minor (final-review.md).
+  - I-1: a re-check during a brief build fails the brief and discards paid calls, and approving the research queues that re-check itself.
+  - I-2: an AI rule change never stales a brief.
+  - I-3: the stale notice reaches only assigned staff, so a solo owner is not told, and the brief decision tells nobody.
+  - I-4: the guide says "Ready for writing" when writing is blocked.
+  - M-1: research and brief job failures get the generic notice.
+  - M-2: award wording is not covered by the banned phrases.
+  - M-3: a stored citation quote ignores a licence that ended.
+  - M-4 and M-5: can stay.
+  - Deferred-minor verdicts: all can stay except ledger 1466 (= M-3).
+- Ruling FR-a (the final fix wave, waiting for the security review so both go in one dispatch):
+  - Fix I-1 (a), (b) and (c). (c) is binding by T42c-d, which says never throw away paid work: a real change after call 0 is built from what call 0 read and the save marks the brief stale, and fact_not_usable at the save becomes a stale reason.
+  - Fix I-2, I-3 and I-4, M-1, M-2 and M-3, and recommendation 5 (a journey e2e with the worker running: approve the research, build at once, expect a ready brief).
+  - M-4 and M-5 go to the merge notes.
+  - Cost if wrong: one more fix round before the screenshots.
+- Security review (security-reviewer, opus): 0 Critical, 0 High, 0 Medium, 5 Low (security-review.md). RLS on 26 tables, the definer functions, the fetcher, jobs, prompt injection, the AI-rule gate and document reads were all checked clean.
+  - L-1: the per-host gap is per process while the worker runs in several instances.
+  - L-2: scheduled official-document fetches read no robots.txt and send no contact.
+  - L-3: a manual_only source blocks only allowed_hosts, not its home host.
+  - L-4: agency-wide notes have no customer-name check (removed_notes, superseded_note, summary_note).
+  - L-5: the facts prompt lacks escapeSource.
+- Ruling FR-b: all five are fixed. L-1's shortcut condition (more than one worker) is already met in production, and L-2 and L-3 are politeness rules that must hold. L-4 and L-5 are small. Cost if wrong: one small migration.
+- Ruling FR-c: the final wave is two fix tasks run one after another, FR-1 (the final review; brief task-fr1-brief.md) and then FR-2 (security; brief task-fr2-brief.md). Their files barely overlap, but they share one database stack for test:db and e2e, and the skill's "one fix dispatch" would overload one context. Each gets one scoped re-review. After both: the full suites, then one full e2e with the lock. That run covers Gate 3D, the 3E gate run and the final fixes, unless the lock frees earlier (G3D-h).
+- FR-1: BASE 4a84e2e5 plus the ledger; implementer dispatched (opus).
+- The e2e lock freed while FR-1's implementer was mid-edit, with uncommitted app files in the tree. Ruling G3D-i: the lock is not taken now. next dev would serve the half-edited tree, so the run would not test a commit (G3B-e). Per FR-c, one full e2e runs after FR-1 and FR-2 land, and it closes Gate 3D and the 3E gate run together; the parent is told. Cost if wrong: the 3D e2e evidence comes about 3 hours later, and lane 1 may hold the lock again by then.
+- FR-1: DONE_WITH_CONCERNS at c40ad98d (one commit on BASE 1c56f7df). GR058 "Being recalculated. Try again in a minute." Implementer's runs: pgTAP 312 files, 15872 tests; grants integration 220; eval:grants 92 passed, 5 skipped; e2e grants-strategy 13, grants-guided-journey 9, grants-journey 12, grants-review 6; npm test only P5's 2; typecheck and lint clean. Report task-fr1-report.md.
+- Rulings on FR-1's concerns:
+  - FR-d (concern 1): requirement_not_approved, profile_item_not_approved and section_not_in_research at the save after paid calls become stale reasons, as fact_not_usable did. T42c-d binds: never throw away paid work. A stale brief cannot be approved or reused, so nothing unapproved reaches writing. Fixed in FR-1 fix round 1. Cost if wrong: one more stale reason to word.
+  - FR-e (concern 2): the about-1-second window between the worker's last read and the save stays. Before FR-1 it was the whole last model call. Cost if wrong: a rare brief built on inputs one second old.
+  - FR-f (concern 3): build_inputs goes to FR-2 as L-6. Members must not read it, and it must not outlive the build (save, fail, or a build_brief job that dies). Cost if wrong: a small table move.
+  - FR-g (concern 4): GR058's words stay. A re-check in backoff is rare and the words still tell the next step. Cost if wrong: a wait longer than a minute.
+  - FR-h (concern 5): the I-2 trigger stales only briefs whose effective rule (as the save resolves it) differs from the rule the brief read. A needless stale costs a paid rebuild and gives a false reason. This narrows the brief's own text; fixed in FR-1 fix round 1. Cost if wrong: a missed stale where rule resolution is wrong, which the save's own rule compare still catches for building briefs.
+  - FR-i (concerns 6, 7, 9): accepted. The actor is not told of their own move, as with every other notice. The banned words hold on our words; the funder's quote stays in the citation. The journey steps follow Rec 5.
+  - FR-j (concern 8): M-3's null citation goes into docs/grants/phase-4-contract-additions.md in fix round 1.
+- Phase 4 note (A9 and the getSection date), from the Phase 4 session. Neither blocks them.
+  - Ruling FR-k: A9 is done in FR-1 fix round 1. src/lib/grants/handoff/types.ts narrows four things to what the builder sends:
+    - `licenceStatus` on Citation, KnowledgeRef and SectionRef becomes the six licence values;
+    - the funder lists, funder.analysis, awards.patterns and rubric.note each hold their one part, with its claim_type and value type;
+    - `client.facts[].claim_type` becomes `"verified_fact"`;
+    - `ClaimView.neededDocKind` becomes a GRANT_DOC_KINDS value or null.
+    Why: Phase 4's compile check can then run in the plan's direction. Cost if wrong: a type error at a call site, which typecheck shows.
+  - Ruling FR-l: the contract note is corrected to match the code. Retrievability comes from grant_packet_flags on current_date; only the text cut uses the client's day. Phase 4 already adds the client's day on top. Cost if wrong: for a few hours at a day boundary, the flag and the cut can disagree, and Phase 4's own check covers that.
+  - No reply is sent: the session rule allows messages only to the parent. Phase 4 reads phase-4-contract-additions.md.
+- FR-1 re-review (opus): with fixes (fr1-re-review.md). I-1a to I-3, M-1 to M-3 and Rec 5 are addressed, and all 11 re-created functions are whole. Still open:
+  - I-4 (Important): Withdraw shows only when the recommendation is the block.
+  - New, Important: after an Investigate approval or a send-back, a rebuild reuses the approved brief, so the brief loops and never reaches Proceed.
+  - New, Minor: a notice past grant_notify's 300 characters loses its next step.
+- Rulings on the re-review's out-of-scope notes:
+  - FR-m: section_quote_licence and section_quote_not_found join FR-d. They are the same class.
+  - FR-n: a build_brief job that dies fails its brief and tells the same people. The M-1 early return made that silent.
+  - FR-o: the prompts' award-phrase lists name the new banned wording, so no paid claims are dropped.
+  - FR-p: accepted. A brief in flight at deploy has no build_inputs (a one-time window, local only). A rule that loses freshness by date alone fires no trigger, but the save still compares it.
+  - FR-q: accepted. The TDD RED gaps are low risk, because the assertions fail on the old bodies.
+- FR-1 fix round 1: brief task-fr1-fix1-brief.md (FR-d, FR-h, FR-j, FR-k, FR-l, FR-m, FR-n, FR-o, I-4, the reuse loop, the notice length). New migration 005210; 005200 is not edited. FIX BASE c40ad98dd. The implementer is resumed.
+- FR-1 fix round 1: DONE_WITH_CONCERNS at 8a441671 (migration 005210). Items 1 to 6 each had a RED run first. Implementer's runs:
+  - pgTAP: 313 files, 15896 tests;
+  - eval:grants: 92 passed, 5 skipped;
+  - npm test: only P5's 2 fail;
+  - typecheck and lint: clean;
+  - grants integration: 218 passed, and 3 failed in the suite run, but each passed alone (EN688). Two of them are timing flakes: handoff "nine blocks" at its 30 s limit, and the watch robots case.
+  - The e2e was not run: the implementer held back because release-10-18 holds the e2e lock (since 08:59Z).
+- Ruling FR-r:
+  - The prompt versions stay. A bump re-runs paid research and changes every cache key, for a change that only lists banned words.
+  - `value: null` on plain funder statements is accepted.
+  - Briefs saved before 005210 have no stored rule, and that is local only.
+  Cost if wrong: one prompt bump later.
+- Ruling FR-s: the e2e lock serializes full e2e runs only. Single specs on our own stack, app port and mock ports (4792/4788) run beside another lane's full run, as FR-1's first round did (EN841). The implementer's test:db and integration runs beside release-10-18 broke no rule. The controller runs grants-strategy and grants-guided-journey now. Cost if wrong: extra load beside their run, which EN841 already accepts.
+- FR-1 fix round 1 re-review dispatched (sonnet; package review-c40ad98dd..8a4416711.diff), and the two e2e specs started (test-runner).
+- FR-1 fix round 1 e2e (controller, test-runner) at 8a441671: grants-strategy and grants-guided-journey ran together at 1 worker on 4792/4788. Result: 22 passed, 0 failed, 0 flaky. The first start stopped at the Next.js upgrade notice; the same command was rerun and upgrade was never run. The ECONNRESET lines in the server log are aborted requests during navigation, not failures.
+- FR-1 fix round 1 re-review (sonnet): approved. All nine items are addressed, and the five re-created functions are whole. There is 1 Minor (fr1-fix1-re-review.md).
+- Ruling FR-t: the Minor stays. A stale reason names only the first lost approval per claim, but the brief is still saved stale and blocked, so only the words are incomplete. The out-of-scope notes (no headroom on redacted titles, shared FR-d test cases, the SQL and JS quote mismatch now staling) are accepted. The one about excluded guidance now being dropped gets a line in phase-4-contract-additions.md (controller edit). Cost if wrong: one extra word list later.
+- Task FR-1: complete (c40ad98d, 8a441671).
+- FR-2: BASE recorded after this ledger commit. Brief task-fr2-brief.md (L-1 to L-6); implementer dispatched (opus).
+- Phase 4 note 2 (A10 and re-fetched guidance), from the Phase 4 session. Neither blocks them.
+  - Ruling FR-u: A10 is done (controller doc edit). phase-4-contract-additions.md now lists `disclosure_rule_ids` as a key Phase 4 reads, so renaming or reshaping it is a contract change.
+  - Ruling FR-v: re-fetched guidance gets a version check in `getSection` (handoff/packet.ts, near lines 398-402), not a new PacketVersions entry. The contract's types stay as they are. A section whose version is not its item's `current_version_id` comes back as a section that cannot be retrieved, and the note says so. This is a small code change, so it waits until FR-2 lands: the tree is shared and FR-2's suites must not run beside uncommitted code (G3B-e). It goes in FR-2's fix round 1, or in a controller fix with a test before the gate if FR-2 needs no round. Cost if wrong: a writer drafting from an old guidance section until the next packet load.
+- FR-2: DONE_WITH_CONCERNS at 37614a4c (migration 005300). Implementer's runs:
+  - test:db: 314 files, 15918 tests;
+  - grants integration: 168 in 10 files;
+  - e2e grants-sources and grants-knowledge: 12 passed;
+  - npm test: P5's 2 fail, plus one outreach load timeout that passes alone;
+  - typecheck and lint: clean.
+- Ruling FR-w on FR-2's concerns:
+  - A blocked robots path goes on last_check_code, as blocked_terms does. A version row would become current and drop text already read.
+  - Disposal scrubs the build-input copy's quote instead of deleting it. That keeps T42c-d and meets "the copy holds no quote text".
+  - The new table joins the house rls and schema tests as service-role only.
+  - Crawl-delay is waited above 10 s and blocks above 120 s.
+  - The note-name check on shared items reads the platform agency's customers only. Checking every agency would let one agency probe another agency's customer names.
+  - grant_host_turns is not pruned.
+  Cost if wrong: one more small migration.
+- FR-2 review (opus) dispatched, with package review-96193b9dd..37614a4c5.diff.
+- FR-2 review (opus): approved. L-1 to L-6 are addressed and the six re-created functions are whole. Open: 3 Minor (fr2-review.md).
+- Ruling FR-x: all three Minors are fixed in FR-2 fix round 1:
+  - robots is read on each redirect hop (L-2's politeness must hold, ruling FR-b);
+  - turn waits are bounded by the handler deadline or 120 s, with a transient retry;
+  - the URL's own refusal runs before robots.
+  The out-of-scope sibling `grant_knowledge_playbook_save` summary_note gets the GR059 check (the same class as L-4), and the facts-prompt comment is fixed. FR-v (getSection version check) rides in the same round. Accepted:
+  - grant_host_turn's strict host pattern, an edge case that ends as a retried job;
+  - robots that does not answer is held per process (RFC 9309).
+  Cost if wrong: one more round.
+- FR-2 fix round 1: brief task-fr2-fix1-brief.md, FIX BASE 37614a4c; the implementer was resumed.
+- FR-2 fix round 1: DONE_WITH_CONCERNS at 39e0fafc (migration 005310). Runs:
+  - test:db: 314 files, 15923 tests;
+  - grants integration: 17 files, 229 tests;
+  - e2e grants-sources and grants-knowledge: 12/12 on a rerun. The first run timed out at grants-sources:172 on the scan-rule Save, which this round does not touch (EN688).
+  - npm test: 12795 passed, P5's 2 failed;
+  - typecheck and lint: clean.
+- Ruling FR-y on its concerns: all accepted.
+  - A turn's wait limit is the handler deadline plus the route's remaining time, less one fetch. Otherwise most late turns would burn retry attempts.
+  - A turn past the limit is not booked; it becomes a host_busy retry. A turn booked anyway would hold the host's other requests off for nothing.
+  - The comment's wording is accurate as it is.
+  - Under the docs mock, Crawl-delay is not waited (test only).
+  - A redirect to a new host reads its robots.txt within the fetch deadline.
+  Cost if wrong: one-line changes.
+- FR-2 fix round 1 re-review dispatched (sonnet, package review-79f6e418f..39e0fafca.diff).
+- FR-2 fix round 1 re-review (sonnet): approved. All six items are addressed: 0 Critical, 0 Important, 0 Minor (fr2-fix1-re-review.md). Two test-coverage notes are accepted:
+  - host_busy through every attempt is tested by unit only;
+  - a redirect to a second host in the same registrable domain is tested by unit with a fake hop.
+- Task FR-2: complete (37614a4c, 39e0fafc).
+- Gate 3D suites (the final run) dispatched to test-runner at HEAD 39e0fafc. The tree is clean apart from the ledger folder. It runs a clean reset, then seed:packs, demo:seed and seed:grants, then typecheck, lint, npm test, test:db, test:int --maxWorkers=1 and eval:grants, one at a time. The full e2e follows with the lock.
+- Gate 3D suites, final run at 39e0fafc (app code; HEAD 09d67715), from a clean reset and the three seeds (test-runner): typecheck and lint clean; npm test 12,795/12,797 (P5's 2 demo-safety tests, which fail alone too; ruling P5-b); test:db 314 files, 15,923 tests; test:int 146 files, 1,550 tests at --maxWorkers=1; eval:grants 92 passed, 5 skipped.
+- Gate 3D e2e: release-10-19 has held the lock since 12:58:47Z. A background watcher signals when it frees, and the controller then takes it with noclobber. The parent was asked once whether lane 1 leaves us the next free slot (binding note: lane 1 waits for us if we need the lock).
+- Screenshot stage: the grant specs write their shots at 1440 and 390 px into this folder's screens/. The full e2e run refreshes them at the final code, and the controller reviews them after the run. LIVE CHECK 14 is done by hand at that stage.
+- Gate 3D e2e: the lock freed and was taken at 2026-11-23T14:48:44Z (line "grant-intelligence-8d6ac1 gate-3D 2026-11-23T14:48:44Z"). The tree is clean at 9f23ce7c (app code 39e0fafc). Next: demo:seed, then the full e2e at --workers=1 on 4792/4788. No implementer runs beside it (G3C-i).
+- Gate 3D full e2e (test-runner) at app code 39e0fafc, HEAD 9f23ce7c, --workers=1 on 4792/4788 (Resend 4796): 754 passed, 3 failed, 0 flaky, 1 skipped, 31 did not run, in 2.1 h. Tries 1 and 2 stopped at the Next.js security notice before any test ran; the same command was rerun and the upgrade was never run.
+  - The 3 failures are exactly the G3A-h baseline (design:375, loading:100, navigation:47). Each also failed alone. The 31 that did not run sit behind those three in their serial files (design 19, navigation 16 after the failing line).
+  - No grant spec failed. demo:seed answered "already exists" (the data was present from the gate reset).
+  - Compared with Gate 3C: 707 passed, 11 failed, 62 did not run.
+  - The lock was released at 17:07:31Z (it held our line). The screenshots in screens/ were refreshed in this run (all 44).
+- Gate 3D: closed. Suites at 39e0fafc as in the line above (typecheck, lint, npm test bar P5's 2, test:db 15,923, test:int 1,550, eval:grants 92/5). The full e2e is as above. FR-1 and FR-2 are complete, with all their findings fixed or ruled. This run also serves as the 3E gate run (FR-c).
+- Ruling FR-z (LIVE CHECK 14): the check runs as a one-off Playwright spec, not with hand clicks. It drives the same signed-in screens, with a screenshot at each step at 1440 and 390 px. The program is Ohio TechCred, a real state program. Its official page is read once (a free public read), and the sentences on it are pasted exactly. The spec is deleted after the run and kept as a .txt copy in this folder; it is never committed, so no suite holds a real program. Why: the same steps a person takes, but repeatable, with proof per step. Cost if wrong: one rerun by hand in the browser pane.
+- Screenshot review (opus, medium) dispatched over the 44 shots refreshed by the Gate 3D run. LIVE CHECK 14 dispatched (sonnet).
+- LIVE CHECK 14: the agent's fetch tool got 404 and 403 from ohio.gov and michigan.gov, so it invented nothing and stopped. The controller read TechCred's official page once in the app's browser pane (https://development.ohio.gov/business/workforce-development/tech-cred/apply; techcred.ohio.gov redirects there). The sentences, copied exactly, are in live-check-14-page.md. The round closed on 2026-10-30, so the check enters the program as Closed. The agent is resumed with the file.
+- Screenshot review (opus, medium): 8 Important and 35 Minor findings (screens-review.md). It found no forbidden words, vendor names, promises or odds. 5 shots are clean.
+  - The Important findings: the phone tab row hides the active tab; coverage says "not covered" beside counts; the dev indicator covers Approve; research section headings run into the body; "Needs verification" names nothing; two missing counts differ; two deadlines differ (947 days against 20); cost share is contradicted.
+- Ruling FR-aa: one more fix task, FR-3 (brief task-fr3-brief.md, opus), runs after LIVE CHECK 14's run ends, because the tree is shared.
+  - All 8 Important findings are fixed, or shown with evidence not to be defects.
+  - All Minors are fixed except the ruled ones: L19 is a screenshot artifact; "licence" stays as the spec's word and Renan is asked; L46's step title stays per FR-a.
+  - L26, L48 and L49 may be real logic gaps (Approve with no check; a missing item accepted after the brief; award records labelled "Verified fact"). Each gets a test.
+  - Then one playwright run of every grant spec plus design and navigation refreshes every shot. That run is not the full suite, so it needs no lock (FR-s).
+  - Why: Renan sees these screens first (memories "Grants: show me first" and "UX priority"), and a contradiction on screen breaks "deliver what we promise".
+  - Cost if wrong: about 3 hours before the look.
+- Gate 3D's evidence stands for code before FR-3. FR-3's own runs (unit, typecheck, lint, integration, test:db if SQL changes, and every grant spec) cover its change.
+- LIVE CHECK 14: settled (2026-11-23).
+  - The program was TechCred, a State of Ohio program, run through a temporary Playwright spec. Its text was the controller's browser read, live-check-14-page.md.
+  - It was entered as Closed, because the round closed on 2026-10-30.
+  - All six steps passed: lead, official page, pasted sentences, admin approval on Review, the Finder (the default view shows it Closed, with "date given by staff"), and coverage (the State program row reads "1 closed").
+  - Run 3 exited 0 with 2 tests passed. The spec is deleted, a copy is kept as live-check-14.spec.ts.txt, nothing is committed, and the shots are screens/live-check-14-*.
+  - Finding: the form refuses quotes over 30 words. That is the spec's limit for state and local pages, so the 58-word who-may-apply sentence went in as its first 27-word clause.
+- Ruling FR-ab: the 30-word limit stays (spec). The form now states it before typing (FR-3, L51). Cost if wrong: none to data; the operator pastes a clause.
+- FR-3: BASE recorded after this ledger commit. Implementer dispatched (opus).
+- Phase 4 asked whether any real program's research and an approved brief can be loaded without a model call, for their WL2, which Renan approved with a $12 writer cap. Ruling FR-ac: one factual reply was sent. Renan's approved WL2 waits on the answer, and only this session holds it. This is a one-off; the no-chatter rule stands. The answer was no. There are no live model recordings (L1 pending). seed:grants rows are all fixture data, so the packet blocks them as test_data. TechCred has no research. The nearest paid path is L4 ($2.28), not checked for leaving a brief in a workspace. Cost if wrong: one message.
+- Phase 4 relays that Renan chose 'Pay for both' in their session: Phase 3 builds one real approved brief on one real grant (about $2.28, exact cap confirmed first), then WL2 writes on it. Ruling FR-ad: a peer's relay is not Renan's yes in this session, so this session makes no paid call. Phase 4 runs the paid steps under its own session's approval, following a procedure that this session writes. A read-only agent (opus, medium) writes wl2-brief-procedure.md: the exact call count and cap from the code, the steps in the app, a real federal grant with an open notice and a rubric, and which later commits (FR-1's I-1 above all) must be on Phase 4's branch first. No call is spent. Cost if wrong: Renan's yes gets asked again here.
+- wl2-brief-procedure.md was written by a read-only agent with no call made. A clean pass is 2N+5 calls and the hard cap is 6N+15. For EPA-OLEM-OBLR-26-02 (about 6 sections, closes 2027-01-21, 155 points), that is about $12.68 clean and $38.03 at the cap, not $2.28 (L4 is eval fixtures only and leaves no brief). Phase 4's branch needs c40ad98d and 8a441671 first (FR-1 I-1); 37614a4c and 39e0fafc are recommended. The answer went to Phase 4 with the cap, so they take it back to Renan before spending. This session spends nothing (FR-ad). The agent briefly put a calculation script in scripts/ and deleted it; the tree is clean apart from the ledger and the report.
+- FR-3: DONE_WITH_CONCERNS at 67da4f92 and faf31b51. No SQL changed. Runs:
+  - unit: RED 22 failing in 10 files, then GREEN 265 in 14 files;
+  - npm test: only P5's 2 fail;
+  - grants integration: 229 of 229;
+  - typecheck and lint: clean;
+  - one playwright run of every grant spec plus design and navigation: 140 passed, 3 failed, 33 did not run (all behind the failures). design:375 and navigation:47 are the baseline. grants-applications:282 used the old group name (L17); after the fix it passed 7 of 7 alone.
+  - grants-coverage and grants-research were retaken: 17 of 17.
+- Ruling FR-ae on FR-3's concerns:
+  - L48's words, L20 with no link (agency admins have no such page), L13's two named deadlines (one source would change every stored readiness), GR054's internal text and the heading rule of thumb are all accepted.
+  - Concern 1 goes to the review: the seeded data still contradicts itself on the retakes (cost share, "An LLC", the readiness count). The reviewer judges each one: is it data the screen reports truly, or a screen that still misleads?
+  Cost if wrong: one more fix round before the look.
+- FR-3 review (opus, medium): approved with minor follow-ups. 0 Important, 6 Minor (fr3-review.md). Every Important finding (L7 to L14) is fixed or ruled with evidence. The three seeded contradictions are in the test data only: real code builds cost share, the org type and the package counts from one source each.
+- Ruling FR-af: FR-3 fix round 1 fixes all six Minors and the review's three out-of-scope notes (brief task-fr3-fix1-brief.md).
+  - M-1: "A former team member" was shown for a re-check the system queued.
+  - M-2: the Sources header disagreed with the Clearinghouse card.
+  - M-3: three ways "Verified fact" could still show on an award record.
+  - M-4: a question could be asked twice.
+  - M-5: two loosened deadline assertions.
+  - M-6: the strategy spec's seed is made self-consistent. This is test data only: the code is right, and Renan cannot tell seeded nonsense from a defect.
+  - The out-of-scope notes: the spec §6.4 line for the "Award record" display name, the L8 data-feed wording check, and the L48 note's place.
+  Then six specs retake their shots.
+  Cost if wrong: about 1.5 hours before the look.
+- FR-3 fix round 1: DONE_WITH_CONCERNS at e4123acb. No SQL changed. Runs:
+  - unit: RED 7 failing in 5 files, then GREEN 108;
+  - npm test: only P5's 2 fail;
+  - grants integration: 229/229;
+  - typecheck and lint: clean;
+  - e2e, six specs: 51/51.
+  Concerns:
+  - the t37 seed's check (manual, no person) now truly reads "run again automatically after a step could not finish";
+  - M-6 also changed the brief's professional points to what real code gives the seed: three points, with no cost share;
+  - grants-review.spec still has "An LLC", but none of its screens goes to Renan.
+- Ruling FR-ag: the strategy seed's check gets checked_by = the spec's staff user, because a person runs a first check. This is a follow-up commit, and grants-strategy is retaken. The points change and grants-review's "An LLC" are accepted. Cost if wrong: one wording on test screens.
+- FR-ag follow-up: 3a33969e. grants-strategy passed 13/13 alone, and its shots were retaken. FR-3 fix round 1 re-review (sonnet) dispatched with package review-faf31b51d..3a33969e9.diff.
+- The merge notes (docs/grants/merge-notes.md) gain a Phase 3 section: GR codes to GR059; migration order 005200 to 005310; Phase 4 needs c40ad98d and 8a441671 before a paid run; the host gap in the database and the robots cache per process (M-5); grant_claim_valid's open references (M-4); the build-inputs copy; shared mock ports; demo:seed after a reset; lock scope; the shared files; the baseline failures.
+- FR-3 fix round 1 re-review (sonnet): approved; 0 Important, 1 Minor (fr3-fix1-re-review.md). M-1, M-3 to M-6, 7a to 7c and FR-ag are fixed. M-2 is fixed in code, but the sources-ai-rules shots are stale: grants-research.spec writes them, and it was not in the six-spec run. The controller is rerunning grants-research alone to retake them.
+- grants-research retake: 15/15 on the second start; the first stopped at the Next.js notice, and the upgrade was never run. sources-ai-rules shots retaken at e4123acb+. M-2 is closed.
+- Task FR-3: complete (67da4f92, faf31b51, e4123acb, 3a33969e). The screens are final. Next: walkthrough-phase-3.md (an agent writes it from the final screens and runs it through no-ai-slop), then Gate 3E, then finishing-a-development-branch. No push or merge.
+- The walkthrough draft (docs/grants/walkthrough-phase-3.md, 8 steps, 56 shots linked) was checked by the controller: no banned words, no vendor names, true to the shots. It found two gaps:
+  - the LIVE CHECK 14 shots predate FR-3, so the coverage shot still reads "Not covered. No official source is registered" beside "1 closed", and the 30-word hint (L51) is missing;
+  - the desktop shots are 1280 px wide, not 1440.
+- Ruling FR-ah:
+  - LIVE CHECK 14 is retaken at the final code from the kept spec copy. The spec is restored to tests/e2e for the run and deleted after it; it is never committed.
+  - The 1280 px desktop width stays. It is the house screenshot width every grant spec uses, and it is narrower than 1440, so a layout break shows sooner. The walkthrough states the widths.
+  Cost if wrong: retaking every grant spec at 1440, about 1 hour.
+- LIVE CHECK 14 retaken at the final code: 2/2 on the second start (the first stopped at the Next.js notice, and the upgrade was never run). The temporary spec was deleted again. The coverage shot now reads "No official source registered; 1 program found by staff." (coverage.ts:69), and the quote boxes show the 30-word hint. The walkthrough was updated to match.
+- Gate 3E (Task 54):
+  - Step 2 checks pass (ledger, Task 54 Step 2).
+  - Steps 3 to 8, the paid runs L1 to L5 and LIVE CHECK 15, stay "pending owner approval". There is no yes from Renan in this ledger; Phase 4's relay is not one (FR-ad).
+  - Step 9: the report is updated, at docs/grants/phase-3-report.md. It now covers the last review round, the screen fixes, the final test runs, LIVE CHECK 14 settled, the known limits from FR-e and FR-g, and the licence spelling question.
+  - The gate run is the Gate 3D full e2e (FR-c), with FR-3's own runs on top.
+- Gate 3E: closed.
+- Finishing (finishing-a-development-branch) on the final tree, HEAD 368966a0:
+  - npm test: 12,820 of 12,822 pass. The 2 failures are P5's demo-safety tests, which fail alone too (ruling P5-b): the test expects port 54321, and this stack runs on 58321.
+  - typecheck: clean.
+  - Environment: a named-branch worktree.
+  - The menu (merge locally, push and open a PR, or keep as is) goes to Renan, after his look at the screenshots and the walkthrough. Until he answers, the branch is kept as is.
+  - Nothing has been pushed or merged.
+- Phase 3: done, waiting for the owner's look. For Renan: docs/grants/walkthrough-phase-3.md, docs/grants/phase-3-report.md, the screenshots in screens/, and docs/grants/merge-notes.md.
+- Owner's choice at finishing (2026-11-23): keep the branch as is. It is not merged, pushed or opened as a PR, and the worktree is kept.

@@ -2171,6 +2171,26 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"grant_brief_build_inputs": {
+                  Row: {
+                    "brief_id": number,"created_at": string,"inputs": NonNullable<Json>,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "brief_id": number,"created_at"?: string,"inputs": NonNullable<Json>,"updated_at"?: string
+                  }
+                  Update: {
+                    "brief_id"?: number,"created_at"?: string,"inputs"?: NonNullable<Json>,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grant_brief_build_inputs_brief_id_fkey"
+      columns: ["brief_id"]
+isOneToOne: true
+      referencedRelation: "grant_strategy_briefs"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"grant_brief_claim_refs": {
                   Row: {
                     "award_id": number | null,"brief_id": number,"char_end": number | null,"char_start": number | null,"claim_id": number,"client_id": number,"created_at": string,"fact_id": number | null,"finding_id": number | null,"id": number,"kind": string,"profile_item_id": number | null,"program_id": number | null,"quote": string | null,"ref_claim_id": number | null,"requirement_id": number | null,"section_id": number | null,"updated_at": string,"workspace_id": number
@@ -3549,14 +3569,14 @@ isOneToOne: false
                   ]
                 },"grant_strategy_briefs": {
                   Row: {
-                    "application_id": number,"approved_at": string | null,"approved_by": string | null,"awards_used": NonNullable<Json>,"built_at": string | null,"client_id": number,"created_at": string,"draft_claims": NonNullable<Json>,"dropped": number,"eligibility_check_id": number | null,"facts_used": NonNullable<Json>,"fail_code": string | null,"id": number,"inputs_hash": string | null,"missing_keys": (string)[],"opportunity_hash": string | null,"opportunity_id": number,"professional_points": NonNullable<Json>,"professional_review": string | null,"profile_id": number | null,"profile_inputs_hash": string | null,"prompt_version": string | null,"recommendation": string | null,"recommendation_cap": string | null,"recommendation_note": string | null,"recommendation_proposed": string | null,"requested_by": string | null,"research_run_id": number | null,"schema_version": string | null,"section_notes": NonNullable<Json>,"stale_reason": string | null,"status": string,"submitted_at": string | null,"submitted_by": string | null,"test_data": boolean,"updated_at": string,"version": number,"workspace_id": number
+                    "ai_rule": Json | null,"application_id": number,"approved_at": string | null,"approved_by": string | null,"awards_used": NonNullable<Json>,"built_at": string | null,"client_id": number,"created_at": string,"draft_claims": NonNullable<Json>,"dropped": number,"eligibility_check_id": number | null,"facts_used": NonNullable<Json>,"fail_code": string | null,"id": number,"inputs_hash": string | null,"missing_keys": (string)[],"opportunity_hash": string | null,"opportunity_id": number,"professional_points": NonNullable<Json>,"professional_review": string | null,"profile_id": number | null,"profile_inputs_hash": string | null,"prompt_version": string | null,"recommendation": string | null,"recommendation_cap": string | null,"recommendation_note": string | null,"recommendation_proposed": string | null,"requested_by": string | null,"research_run_id": number | null,"schema_version": string | null,"section_notes": NonNullable<Json>,"stale_reason": string | null,"status": string,"submitted_at": string | null,"submitted_by": string | null,"test_data": boolean,"updated_at": string,"version": number,"workspace_id": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "application_id": number,"approved_at"?: string | null,"approved_by"?: string | null,"awards_used"?: NonNullable<Json>,"built_at"?: string | null,"client_id": number,"created_at"?: string,"draft_claims"?: NonNullable<Json>,"dropped"?: number,"eligibility_check_id"?: number | null,"facts_used"?: NonNullable<Json>,"fail_code"?: string | null,"id"?: never,"inputs_hash"?: string | null,"missing_keys"?: (string)[],"opportunity_hash"?: string | null,"opportunity_id": number,"professional_points"?: NonNullable<Json>,"professional_review"?: string | null,"profile_id"?: number | null,"profile_inputs_hash"?: string | null,"prompt_version"?: string | null,"recommendation"?: string | null,"recommendation_cap"?: string | null,"recommendation_note"?: string | null,"recommendation_proposed"?: string | null,"requested_by"?: string | null,"research_run_id"?: number | null,"schema_version"?: string | null,"section_notes"?: NonNullable<Json>,"stale_reason"?: string | null,"status"?: string,"submitted_at"?: string | null,"submitted_by"?: string | null,"test_data"?: boolean,"updated_at"?: string,"version": number,"workspace_id": number
+                    "ai_rule"?: Json | null,"application_id": number,"approved_at"?: string | null,"approved_by"?: string | null,"awards_used"?: NonNullable<Json>,"built_at"?: string | null,"client_id": number,"created_at"?: string,"draft_claims"?: NonNullable<Json>,"dropped"?: number,"eligibility_check_id"?: number | null,"facts_used"?: NonNullable<Json>,"fail_code"?: string | null,"id"?: never,"inputs_hash"?: string | null,"missing_keys"?: (string)[],"opportunity_hash"?: string | null,"opportunity_id": number,"professional_points"?: NonNullable<Json>,"professional_review"?: string | null,"profile_id"?: number | null,"profile_inputs_hash"?: string | null,"prompt_version"?: string | null,"recommendation"?: string | null,"recommendation_cap"?: string | null,"recommendation_note"?: string | null,"recommendation_proposed"?: string | null,"requested_by"?: string | null,"research_run_id"?: number | null,"schema_version"?: string | null,"section_notes"?: NonNullable<Json>,"stale_reason"?: string | null,"status"?: string,"submitted_at"?: string | null,"submitted_by"?: string | null,"test_data"?: boolean,"updated_at"?: string,"version": number,"workspace_id": number
                   }
                   Update: {
-                    "application_id"?: number,"approved_at"?: string | null,"approved_by"?: string | null,"awards_used"?: NonNullable<Json>,"built_at"?: string | null,"client_id"?: number,"created_at"?: string,"draft_claims"?: NonNullable<Json>,"dropped"?: number,"eligibility_check_id"?: number | null,"facts_used"?: NonNullable<Json>,"fail_code"?: string | null,"id"?: never,"inputs_hash"?: string | null,"missing_keys"?: (string)[],"opportunity_hash"?: string | null,"opportunity_id"?: number,"professional_points"?: NonNullable<Json>,"professional_review"?: string | null,"profile_id"?: number | null,"profile_inputs_hash"?: string | null,"prompt_version"?: string | null,"recommendation"?: string | null,"recommendation_cap"?: string | null,"recommendation_note"?: string | null,"recommendation_proposed"?: string | null,"requested_by"?: string | null,"research_run_id"?: number | null,"schema_version"?: string | null,"section_notes"?: NonNullable<Json>,"stale_reason"?: string | null,"status"?: string,"submitted_at"?: string | null,"submitted_by"?: string | null,"test_data"?: boolean,"updated_at"?: string,"version"?: number,"workspace_id"?: number
+                    "ai_rule"?: Json | null,"application_id"?: number,"approved_at"?: string | null,"approved_by"?: string | null,"awards_used"?: NonNullable<Json>,"built_at"?: string | null,"client_id"?: number,"created_at"?: string,"draft_claims"?: NonNullable<Json>,"dropped"?: number,"eligibility_check_id"?: number | null,"facts_used"?: NonNullable<Json>,"fail_code"?: string | null,"id"?: never,"inputs_hash"?: string | null,"missing_keys"?: (string)[],"opportunity_hash"?: string | null,"opportunity_id"?: number,"professional_points"?: NonNullable<Json>,"professional_review"?: string | null,"profile_id"?: number | null,"profile_inputs_hash"?: string | null,"prompt_version"?: string | null,"recommendation"?: string | null,"recommendation_cap"?: string | null,"recommendation_note"?: string | null,"recommendation_proposed"?: string | null,"requested_by"?: string | null,"research_run_id"?: number | null,"schema_version"?: string | null,"section_notes"?: NonNullable<Json>,"stale_reason"?: string | null,"status"?: string,"submitted_at"?: string | null,"submitted_by"?: string | null,"test_data"?: boolean,"updated_at"?: string,"version"?: number,"workspace_id"?: number
                   }
                   Relationships: [
                     {
@@ -7658,7 +7678,7 @@ isOneToOne: false
 { Args: { "p_application_id": number }; Returns: number
                            },
 "grant_brief_reuse":
-{ Args: { "p_brief_id": number,"p_inputs_hash": string }; Returns: number
+{ Args: { "p_brief_id": number,"p_inputs"?: Json,"p_inputs_hash": string }; Returns: number
                            },
 "grant_brief_save":
 { Args: { "p": Json,"p_brief_id": number }; Returns: undefined
@@ -7804,6 +7824,9 @@ isOneToOne: false
                            },
 "grant_funder_upsert":
 { Args: { "p": Json }; Returns: number
+                           },
+"grant_host_turn":
+{ Args: { "p_gap_ms": number,"p_host": string,"p_max_ms"?: number }; Returns: number
                            },
 "grant_infer_begin":
 { Args: { "p_id": number }; Returns: boolean

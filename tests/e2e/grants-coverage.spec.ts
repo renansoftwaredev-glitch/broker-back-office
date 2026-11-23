@@ -112,7 +112,7 @@ test.describe.serial("coverage report", () => {
     superuser(`insert into grant_workspace_staff (client_id, workspace_id, user_id) select ${clientId}, ${workspaceId}, id from auth.users where email = '${staffEmail}'`);
     superuser(`insert into grant_facts (client_id, workspace_id, field_key, claim, value, source, state, confirmed_by, confirmed_at, confirm_note)
       select ${clientId}, ${workspaceId}, f.k, f.claim, f.v::jsonb, 'staff_entry', 'confirmed', u.id, now(), 'Checked against the state filing (synthetic)'
-      from auth.users u, (values ('entity_type', 'An LLC', '"llc"'), ('state', 'Based in Vermont', '"VT"')) f (k, claim, v)
+      from auth.users u, (values ('entity_type', 'Type of organization: LLC', '"llc"'), ('state', 'Based in Vermont', '"VT"')) f (k, claim, v)
       where u.email = '${ownerEmail}'`);
   });
   test.afterAll(async () => {
@@ -137,7 +137,8 @@ test.describe.serial("coverage report", () => {
     await expect(vermont.getByRole("row")).toHaveCount(1 + KINDS.length + 1 + 1); // the header, each kind, May cover our services, the test-data row
 
     const workforce = kindRow(vermont, "Workforce training");
-    await expect(workforce).toContainText(NO_SOURCE); // no official source registered for Vermont
+    await expect(workforce).toContainText("No official source registered; 1 program and 1 lead found by staff."); // FR-3 (L8): both truths
+    await expect(kindRow(vermont, "State program")).toContainText(NO_SOURCE); // nothing found there either
     await expect(workforce).toContainText("0 known");
     await expect(workforce).toContainText("1 open");
     await expect(workforce).toContainText("1 lead");

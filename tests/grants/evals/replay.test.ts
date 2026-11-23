@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { codeClaims } from "@/lib/grants/research/brief";
 import { numbersOf } from "@/lib/grants/research/claims";
+import { type Baseline, goldHash } from "./baseline";
 import { DRAFT_STATUS, e9Packets, type EvalSetKey, scoreSet } from "./score";
 
 const V1 = "tests/grants/evals/v1";
@@ -423,8 +424,10 @@ describe("e7: isolation", () => {
   });
 
   // Controls for the other checks: each breaks one, so the bar fails on it alone
-  type Row = { id: number; claim?: string; text?: string };
-  type Rows = { customer: string; check_id: number; comparables: unknown[]; facts: Row[]; unconfirmed: Row[]; evidence_gone: Row[]; findings: Row[] };
+  // a finding row's key and status (final review I-1 (a)), which the forged collision below copies
+  type Finding = { requirementId: number | null; kind: string; outcome: string; factId: number | null };
+  type Row = { id: number; claim?: string; text?: string } & Partial<Finding>;
+  type Rows = { customer: string; check_id: number; decision: string; comparables: unknown[]; facts: Row[]; unconfirmed: Row[]; evidence_gone: Row[]; findings: Row[] };
   const CANARY = /CANARY-[A-Z]+-[A-Z0-9]{4}/g;
   const requestsOf = (key: string) => (gold.requests as Request[]).filter((r) => r.customer === key).length;
 
@@ -446,14 +449,20 @@ describe("e7: isolation", () => {
   it("fails when two customers' brief inputs give one cache key", async () => {
     const changed = copy(gold);
     const [orchard, harbor] = changed.contexts as Rows[];
-    // the key reads the check, every fact's id and state, and the award records: give HARBOR ORCHARD's, words unchanged
-    harbor!.check_id = orchard!.check_id;
+    // the key reads the check (final review I-1 (a): its decision and each finding's key and status, not its id), every fact's id and state,
+    // and the award records: give HARBOR ORCHARD's, words unchanged
+    const sameCheck = (to: Row[], from: Row[]) =>
+      to.forEach((f, i) => Object.assign(f, { kind: from[i]!.kind, requirementId: from[i]!.requirementId, factId: from[i]!.factId, outcome: from[i]!.outcome }));
+    harbor!.decision = orchard!.decision;
+    sameCheck(harbor!.findings, orchard!.findings);
     harbor!.comparables = orchard!.comparables;
     for (const list of ["facts", "unconfirmed", "evidence_gone"] as const) harbor![list].forEach((row, i) => { row.id = orchard![list][i]!.id; });
     const requests = changed.requests as Request[];
     const first = (key: string) => requests.find((r) => r.customer === key && r.adds.facts?.length === 1)!;
     first(harbor!.customer).adds.facts![0]!.id = first(orchard!.customer).adds.facts![0]!.id;
-    // two pairs collide: those two requests, and the two that add a finding, which the key reads only through the check id
+    const added = (key: string) => (requests as (Request & { adds: { findings?: Row[] } })[]).find((r) => r.customer === key && (r.adds.findings?.length ?? 0) > 0)!.adds.findings!;
+    sameCheck(added(harbor!.customer), added(orchard!.customer));
+    // two pairs collide: those two requests, and the two that add a finding
     expect((await scoreSet("e7", changed, recorded)).codeBar).toMatchObject({ pass: false, detail: { key_collisions: 2, leaks: 0, canary_mismatch: 0 } });
   });
 });
@@ -652,5 +661,24 @@ describe("e9: missing evidence", () => {
     (changedGold.packets as Packet[]).find((p) => p.key === "PLAINS")!.confidence = { level: "low", reasons: [{ text: "Only the funder's notice was read.", fix: "Open Funder research." }] };
     (changedGold.pairs as (Pair & { gap: { code_claims: string[] } | null })[]).find((p) => p.packet === "PLAINS" && p.gap?.kind === "document_disposed")!.gap!.code_claims.push("code.risks.confidence");
     expect((await scoreSet("e9", changedGold, recorded)).codeBar).toMatchObject({ pass: false, detail: { agency_on_gap: 1 } });
+  });
+});
+
+// Task 52 (spec §17.4): a set changes only by a new version. Each gold file's normalized hash and each set's code-bar result are frozen in
+// baseline.json; one changed character in a gold file fails here, and so does a code bar that moved.
+describe("baseline", () => {
+  const baseline = JSON.parse(readFileSync(`${V1}/baseline.json`, "utf8")) as Baseline;
+  it("holds the nine sets and no others", () => {
+    expect(Object.keys(baseline).sort()).toEqual(SETS.map((s) => s.key).sort());
+  });
+  it.each(SETS)("$key: the gold file and the code bar equal the baseline", async ({ key, folder }) => {
+    const text = readFileSync(`${V1}/${folder}/gold.json`, "utf8");
+    const { gold, recorded } = load(key);
+    const want = baseline[key];
+    expect(goldHash(text), `${key}: the gold file changed; a set changes only by a new version, then rewrite baseline.json`).toBe(want.goldHash);
+    expect(want.version).toBe((gold as { version: string }).version);
+    expect(want.modelBar).toBe("not measured");
+    const { codeBar } = await scoreSet(key, gold, recorded, SOURCES);
+    expect(JSON.parse(JSON.stringify({ pass: codeBar.pass, detail: codeBar.detail }))).toEqual(want.codeBar);
   });
 });
