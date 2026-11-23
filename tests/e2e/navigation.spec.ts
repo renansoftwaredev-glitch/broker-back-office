@@ -521,6 +521,7 @@ test.describe.serial("find your way", () => {
       "Business",
       "Sales setup",
       "Messages and connections",
+      "AI", // AIO-1 B3, B4: Settings, AI (src/lib/nav.ts SETTINGS_GROUPS)
       "Receptionist", // Task RXc-1
       "Payments",
       "Team and access",
