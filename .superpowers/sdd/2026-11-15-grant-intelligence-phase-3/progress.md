@@ -1691,3 +1691,17 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
 - FR-3 fix round 1 re-review (sonnet): approved; 0 Important, 1 Minor (fr3-fix1-re-review.md). M-1, M-3 to M-6, 7a to 7c and FR-ag are fixed. M-2 is fixed in code, but the sources-ai-rules shots are stale: grants-research.spec writes them, and it was not in the six-spec run. The controller is rerunning grants-research alone to retake them.
 - grants-research retake: 15/15 on the second start; the first stopped at the Next.js notice, and the upgrade was never run. sources-ai-rules shots retaken at e4123acb+. M-2 is closed.
 - Task FR-3: complete (67da4f92, faf31b51, e4123acb, 3a33969e). The screens are final. Next: walkthrough-phase-3.md (an agent writes it from the final screens and runs it through no-ai-slop), then Gate 3E, then finishing-a-development-branch. No push or merge.
+- The walkthrough draft (docs/grants/walkthrough-phase-3.md, 8 steps, 56 shots linked) was checked by the controller: no banned words, no vendor names, true to the shots. It found two gaps:
+  - the LIVE CHECK 14 shots predate FR-3, so the coverage shot still reads "Not covered. No official source is registered" beside "1 closed", and the 30-word hint (L51) is missing;
+  - the desktop shots are 1280 px wide, not 1440.
+- Ruling FR-ah:
+  - LIVE CHECK 14 is retaken at the final code from the kept spec copy. The spec is restored to tests/e2e for the run and deleted after it; it is never committed.
+  - The 1280 px desktop width stays. It is the house screenshot width every grant spec uses, and it is narrower than 1440, so a layout break shows sooner. The walkthrough states the widths.
+  Cost if wrong: retaking every grant spec at 1440, about 1 hour.
+- LIVE CHECK 14 retaken at the final code: 2/2 on the second start (the first stopped at the Next.js notice, and the upgrade was never run). The temporary spec was deleted again. The coverage shot now reads "No official source registered; 1 program found by staff." (coverage.ts:69), and the quote boxes show the 30-word hint. The walkthrough was updated to match.
+- Gate 3E (Task 54):
+  - Step 2 checks pass (ledger, Task 54 Step 2).
+  - Steps 3 to 8, the paid runs L1 to L5 and LIVE CHECK 15, stay "pending owner approval". There is no yes from Renan in this ledger; Phase 4's relay is not one (FR-ad).
+  - Step 9: the report is updated, at docs/grants/phase-3-report.md. It now covers the last review round, the screen fixes, the final test runs, LIVE CHECK 14 settled, the known limits from FR-e and FR-g, and the licence spelling question.
+  - The gate run is the Gate 3D full e2e (FR-c), with FR-3's own runs on top.
+- Gate 3E: closed.

@@ -18,6 +18,7 @@ A fresh reviewer read the whole branch, and a security reviewer checked it separ
 - **An AI-use rule change** marks a brief out of date only when it changes the rule that applies to that application.
 - **Polite fetching.** Every worker shares one gap per site. Scheduled document reads check robots.txt on every redirect, and they never wait past their time. A program marked "manual only" also blocks its home page's site.
 - **Privacy.** A note shared across the agency is refused if it names a customer (GR059). The copy a brief build keeps of its inputs is out of members' reach and is removed when the build ends.
+- **Screens.** A review of every new screen at desktop and phone size found 8 important problems and 35 small ones. Examples: two different deadlines for one grant, two missing-item counts that disagreed, "Needs verification" with nothing named, award records labelled "Verified fact", and the active tab hidden on a phone. All are fixed, or kept with a reason in the ledger. The screenshots were taken again after the fixes. [Ledger, FR-aa to FR-ag]
 
 ### The final test runs
 
@@ -27,6 +28,12 @@ On the final code (commit `39e0fafc`), from a clean database and the three seed 
 - Unit tests: 12,795 of 12,797 pass. The 2 that fail are the demo-safety tests (ruling P5-b), which fail on every branch with this stack.
 - Database tests: 314 files, 15,923 tests, all pass. Integration tests: 146 files, 1,550 tests, all pass. Grant evals: 92 pass, 5 skipped.
 - Full browser run: 754 passed, 3 failed, 1 skipped, 31 did not run, in 2.1 hours. The 3 failures are the Next.js overlay tests named in section 7, and the 31 that did not run sit behind them. No grant test failed. [Ledger, Gate 3D]
+- The screen fixes came after that run and changed no database code. Their own runs:
+  - unit tests: only the 2 demo-safety tests fail;
+  - integration tests: 229 of 229;
+  - typecheck and lint: clean;
+  - every grant browser test, with the design and navigation tests: all pass except the 2 overlay tests and the tests behind them.
+  [Ledger, FR-3]
 
 ## 2. The eval sets
 
@@ -180,6 +187,7 @@ One packet, sent when the build is done.
 - **California rows with an http link.** The portal column takes https only. 3 of 100 rows on the recorded page were skipped, and 2 of them were active. [Ledger, T45-c]
 - **Instruction names (T51-c).** The Phase 4 packet shows the instruction name as null until extraction stores it. Phase 4 keeps its fallback. [Ledger, T51-c]
 - **Playbook editor and a Revoke button.** Both are backlog items. [Ledger, T8-b]
+- **"Licence" or "license".** The screens use the British spelling "licence", as the spec and the database do. Say if you want "license" on screen. [Ledger, FR-aa]
 
 ## 8. Held, deferred, not built
 
