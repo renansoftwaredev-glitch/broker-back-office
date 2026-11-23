@@ -1489,3 +1489,12 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
 - Task 52 fix round 1: 24144bbd (DONE). Unit 13/13; eval:grants 92 passed, 5 skipped; npm test 12,759 (only P5 fails); typecheck and lint clean.
 - Controller re-review (the diff is 3 files and 52 lines, read whole). Guard: a non-finite or negative estimate gives over_budget, and a bad budget gives no_budget. --budget must match ^\d+$. The run refuses before any request when a planned file exists, keeping wx as the second line. A non-finite worst case or cost stops the run. All four findings are addressed.
 - Task 52: complete (45070c3a, 24144bbd).
+- Paid runs: one question sent to the parent for Renan, asking which of L1 to L5 may run (worst case L1 $30.25, L2 $9.32, L3 $3.01, L4 $2.28, L5 $27.84; $72.70 in all). Until his yes is in this ledger, each run stays "pending owner approval" (Task 54 Steps 3 to 8).
+- Task 54 Step 2 (controller), all pass:
+  - tests/grants/evals/v1/baseline.json is stored;
+  - handoff.test.ts covers the full packet and each block (Task 51);
+  - grants-guided-journey.spec.ts waits on the test_data block;
+  - `grep -rliE trifecta supabase/migrations/2026111500*` finds nothing (PI-2);
+  - `git diff 34647e62 --stat` over tests/grants/benchmark/v1 and grants_hash_content_only.test.sql is empty.
+- Ruling G3E-a: the whole-branch review (fable, read-only), the security-review pass (security-reviewer agent, read-only) and the Phase 3 report draft (docs only) start now, beside the wait for the e2e lock. Why: none of them changes app code, and EN841 says never wait idle. The report gets its paid-run lines updated if Renan says yes. Cost if wrong: a report edit.
+- Dispatched under G3E-a: the final whole-branch review (fable), range 94131345..c630422b, to final-review.md; the security review (security-reviewer, opus) to security-review.md; and the Phase 3 report draft (sonnet), docs/grants/phase-3-report.md, with the paid runs pending owner approval.
