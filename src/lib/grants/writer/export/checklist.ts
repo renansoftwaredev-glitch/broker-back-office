@@ -40,9 +40,11 @@ const plural = (n: number, word: string) => `${n.toLocaleString("en-US")} ${n ==
 export function exportFormat(input: WriterInputV1): { format: { fontSizePt: number; marginPt: number }; handChecks: HandCheck[] } {
   const format = { ...DEFAULT_FORMAT };
   const set = new Set<keyof typeof format>();
-  const rules: { id: number; text: string; applied: boolean }[] = [];
+  const rules: { id: number; text: string; applied: boolean; untyped?: true }[] = [];
   for (const r of input.packet.requirements.submission) {
     const v = r.value;
+    // ruling T26b-c: a rule the research stored no typed value for may be a format rule: the files are checked against it by hand
+    if (v === null) rules.push({ id: r.id, text: r.text, applied: false, untyped: true });
     if (v?.kind !== "format") continue;
     const unit = fold(v.unit ?? "");
     const key = INCHES.has(unit) || /margin/i.test(`${v.name ?? ""} ${r.text}`) ? "marginPt" : "fontSizePt";
@@ -59,9 +61,9 @@ export function exportFormat(input: WriterInputV1): { format: { fontSizePt: numb
   const uses = `The narrative uses ${format.fontSizePt} pt type with ${inches(format.marginPt)}-inch margins: Times New Roman in narrative.docx, ` +
     `Times Roman in narrative.pdf. The budget files use ${DEFAULT_FORMAT.fontSizePt} pt type with ${inches(DEFAULT_FORMAT.marginPt)}-inch margins, ` +
     "with Helvetica in the PDF tables.";
-  const handChecks = rules.map(({ id, text, applied }) => ({
+  const handChecks = rules.map(({ id, text, applied, untyped }) => ({
     key: `format:item:${id}`,
-    words: `Check by hand that the files follow this format rule of the funder${applied ? "" : ", which the files do not apply"}: "${text}" ${uses}`,
+    words: `Check by hand that the files follow this ${untyped ? "rule" : "format rule"} of the funder${applied ? "" : ", which the files do not apply"}: "${text}" ${uses}`,
   }));
   return { format, handChecks };
 }

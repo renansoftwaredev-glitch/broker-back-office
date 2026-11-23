@@ -116,6 +116,17 @@ describe("buildSkeleton", () => {
     expect(s.sections[0]!.limit).toEqual({ kind: "words", value: 400, refKey: "item:-5401" });
     expect(s.handChecks).toEqual([{ refKey: "item:-5402", reason: "second_limit" }]);
   });
+  // ruling T26b-c: a rule the research stored no typed value for is the funder's rule still: a plan hand check, its statement shown
+  it("a submission rule or a budget rule with no typed value goes to the hand checks", () => {
+    const i = load("nsf-rubric-full");
+    const before = buildSkeleton(i).handChecks;
+    const [submission] = i.packet.requirements.submission;
+    const [budget] = i.packet.requirements.budgetRules;
+    submission!.value = null;
+    budget!.value = null;
+    expect(buildSkeleton(i).handChecks).toEqual([...before, { refKey: `item:${submission!.id}`, reason: "no_typed_value" },
+      { refKey: `item:${budget!.id}`, reason: "no_typed_value" }]);
+  });
   it("budgetNeeded from a rule or an award range", () => {
     expect(buildSkeleton(load("cost-share-indirect")).budgetNeeded).toBe(true);
     const i = load("no-parts");

@@ -3,7 +3,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 import type { Database } from "@/lib/database.types";
-import { type InputRow, inputCurrent } from "@/lib/grants/writer/contract/currency";
+import { disclosureRuleIds, type InputRow, inputCurrent } from "@/lib/grants/writer/contract/currency";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 
 const db = {} as SupabaseClient<Database>; // a fixture's currency, and a superseded input's, read no row
@@ -22,6 +22,14 @@ describe("inputCurrent", () => {
 
   it("a superseded Phase 3 input is not current, and nothing is read", async () => {
     expect(await inputCurrent(db, row("phase3", "2026-11-18T10:00:00Z"))).toBe(false);
+  });
+
+  // review M2: the flags' disclosure_rule_ids (asked of Phase 3 as contract row A10) are read by one helper, which names what is wrong
+  it("reads the flags' fresh disclosure rules, and throws named words, never a TypeError, when the list is missing or malformed", () => {
+    expect(disclosureRuleIds({ disclosure_rule_ids: [3, 12] })).toEqual([3, 12]);
+    expect(disclosureRuleIds({ disclosure_rule_ids: [] })).toEqual([]);
+    for (const flags of [{}, null, { disclosure_rule_ids: "3" }, { disclosure_rule_ids: [3, "12"] }, { disclosure_rule_ids: [1.5] }])
+      expect(() => disclosureRuleIds(flags), JSON.stringify(flags)).toThrow(/^The research's flags hold no list of fresh disclosure rules\.$/);
   });
 
   it("a worker's ScopedDb asks public.grant_writer_input_current for the input, and a database error throws with its code only", async () => {

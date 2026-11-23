@@ -8,7 +8,9 @@
 // upload), Phase 3's packet parses through phase3Source.take; each block gives GR100 with Phase 3's step; refsOf covers every id the packet
 // holds, and the take's SQL check (private.grant_writer_input_check) finds every ref text equal to its row; public.grant_writer_input_current
 // called as the service role equals inputCurrent under the member's session on every state named in the brief; every disclosure rule's
-// wording reaches the input word for word; a test-data grant's packet never arrives.
+// wording reaches the input word for word; a test-data grant's packet never arrives. Fix round 1: the equality test adds Phase 3's five
+// blocks the versions do not show (T26b-a), a guidance licence narrowed (I1) and a fresh rule whose wording is withheld (M1); the Writing
+// page reads three fields of the stored packet (M4); the SQL list of stages a brief is in force in is Phase 3's BRIEF_IN_FORCE.
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { Json } from "@/lib/database.types";
@@ -20,6 +22,7 @@ import { nextStep } from "@/lib/grants/guide/steps";
 import { getWriterPacket, quotedUnder } from "@/lib/grants/handoff/packet";
 import type { PacketBlock, WriterPacket } from "@/lib/grants/handoff/types";
 import { inputCurrent, type InputRow } from "@/lib/grants/writer/contract/currency";
+import { loadWriting } from "@/lib/grants/writer/data";
 import { loadOpportunityHeader } from "@/lib/grants/writer/contract/extras";
 import { parseWriterInput, type WriterInputV1 } from "@/lib/grants/writer/contract/packet-v1";
 import { refsOf } from "@/lib/grants/writer/contract/refs";
@@ -526,6 +529,44 @@ it("public.grant_writer_input_current (the service role) equals inputCurrent (th
       sql(`update public.grant_knowledge_items set superseded_by = null where id = ${id.guide}`);
       restoreBrief();
     }],
+    // fix round 1, ruling T26b-a: Phase 3's blocks the versions do not show
+    ["the grant closed", () => seed(`update public.grant_opportunities set source_status = 'closed' where id = ${id.grant}`), () => {
+      seed(`update public.grant_opportunities set source_status = 'posted' where id = ${id.grant}`);
+      restoreBrief();
+    }],
+    ["the brief out of force", () => sql(`update public.grant_applications set stage = 'strategy_in_progress' where id = ${id.app}`),
+      () => sql(`update public.grant_applications set stage = 'strategy_approval' where id = ${id.app}`)],
+    ["the recommendation not Proceed", () => briefSet("recommendation = 'investigate'"), restoreBrief],
+    ["the disclosure missing", () => {
+      sql(`insert into public.grant_settings (agency_id, service_expense_types) values (${fx.agencyId}, '{equipment}')
+        on conflict (agency_id) do update set service_expense_types = excluded.service_expense_types`);
+      restoreBrief(); // the services change made the brief stale (T47-b): put it back to reach the disclosure
+    }, () => {
+      sql(`update public.grant_settings set service_expense_types = '{}' where agency_id = ${fx.agencyId}`);
+      restoreBrief();
+    }],
+    ["test data", () => briefSet("test_data = true"), () => briefSet("test_data = false")],
+    // fix round 1, I1: the guide's licence now allows five words of it, so the words the input may quote from it are no longer its licence's
+    ["a guidance licence narrowed", () => sql(`update public.grant_knowledge_items set max_quote_words = 5 where id = ${id.guide}`), () => {
+      sql(`update public.grant_knowledge_items set max_quote_words = null where id = ${id.guide}`);
+      restoreBrief();
+    }],
+    // and the playbook example's licence narrowed to storing only: no quoting or model processing, so none of its words
+    ["an example's licence narrowed", () => sql(`update public.grant_knowledge_items set licence_status = 'licensed', licence_scope = '{store}'
+      where opportunity_id = ${id.grant} and title = 'Narrative playbook'`), () => {
+      sql(`update public.grant_knowledge_items set licence_status = 'agency_owned', licence_scope = null where opportunity_id = ${id.grant} and title = 'Narrative playbook'`);
+      restoreBrief();
+    }],
+    // fix round 1, M1: a new fresh rule whose source withholds its wording changes the rules the input lists, not the joined wording
+    ["a fresh rule whose wording is withheld", () => seed(`insert into public.grant_ai_use_rules (opportunity_id, owner_agency_id, rule, section_id, quote, source_url,
+        disclosure_text, item_id, approved_at)
+      select r.opportunity_id, r.owner_agency_id, 'disclosure_encouraged', r.section_id, r.quote, ${lit(`https://www.grants.gov/${SRC}/store-only`)},
+             'Say which tools helped.', i.id, now()
+      from public.grant_ai_use_rules r, public.grant_knowledge_items i where r.opportunity_id = ${id.grant} and i.opportunity_id = ${id.grant}
+        and i.title = 'Store-only form guide'`), () => {
+      seed(`delete from public.grant_ai_use_rules where opportunity_id = ${id.grant} and rule = 'disclosure_encouraged'`);
+      restoreBrief();
+    }],
     // last: a new check cannot be put back, so nothing follows it
     ["a new check", async () => void (await runCheck(admin, id.app!, "manual", null)), () => undefined],
   ];
@@ -578,7 +619,8 @@ it("every disclosure rule's wording reaches the input word for word, a wording o
 
 it("the SQL twin of quotedUnder cuts as Phase 3's does, on JavaScript's whitespace", () => {
   const licence = { licence_status: "licensed", licence_scope: ["store", "quote", "model_processing"], licence_expires_on: null, revoked_at: null };
-  const cases: [string, number | null][] = [[" One  two\u00a0three\u2003four ", 2], ["One two three", 3], ["One two", null], ["Tab\tand\nline\u2028end here", 4], ["x", 0]];
+  const cases: [string, number | null][] = [[" One  two\u00a0three\u2003four ", 2], ["One two three", 3], ["One two", null], ["Tab\tand\nline\u2028end here", 4], ["x", 0],
+    ["", 2], [" \t\u3000 ", 2], ["", 0]]; // fix round 1 (M6): no word at all
   for (const [t, max] of cases) {
     const want = quotedUnder(t, { ...licence, max_quote_words: max }, "2026-11-23");
     const { got } = sql1<{ got: string | null }>(`select private.grant_writer_cut_words(${lit(t)}, ${max === null ? "null" : max}) as got`);
@@ -594,4 +636,26 @@ it("a test-data grant's packet never arrives (Phase 3's test_data block)", async
   const app = sql1<{ id: number }>(`select a.id from public.grant_applications a join public.grant_opportunities o on o.id = a.opportunity_id
     where o.source_id = ${lit(`${SRC}-fixture`)}`).id;
   expect(await phase3Source.take(liveStaff.client, app)).toMatchObject({ ok: false, code: "GR100", blocked: "test_data" });
+});
+
+// fix round 1 (M4): the Writing page reads the stored packet's versions, AI rule and guidance only, and its currency holds on them
+it("loadWriting reads three fields of the stored packet, and inputCurrent answers on them as on the whole packet", async () => {
+  const row = store(await taken());
+  const found = await loadWriting(liveStaff.client as never, clientId, id.app!);
+  const packetOf = (found!.input as unknown as { packet: { packet: Record<string, unknown> } }).packet;
+  expect(Object.keys(packetOf)).toEqual(["packet"]);
+  expect(Object.keys(packetOf.packet).sort()).toEqual(["aiUse", "guidance", "versions"]);
+  expect(packetOf.packet).toEqual({ versions: (row.packet as { packet: WriterPacket }).packet.versions, aiUse: (row.packet as { packet: WriterPacket }).packet.aiUse,
+    guidance: (row.packet as { packet: WriterPacket }).packet.guidance });
+  expect(await inputCurrent(liveStaff.client, found!.input as never)).toBe(true);
+});
+
+// ruling T26b-a: the SQL's stages in which an approved brief is in force are Phase 3's BRIEF_IN_FORCE (src/lib/grants/guide/steps.ts)
+it("private.grant_writer_brief_in_force lists Phase 3's BRIEF_IN_FORCE", () => {
+  const source = readFileSync("src/lib/grants/guide/steps.ts", "utf8");
+  const listed = /const BRIEF_IN_FORCE = \[([^\]]*)\]/.exec(source)?.[1];
+  expect(listed).toBeDefined();
+  const phase3 = [...listed!.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]);
+  expect(phase3.length).toBeGreaterThan(0);
+  expect(sql1<{ stages: string[] }>("select private.grant_writer_brief_in_force() as stages").stages).toEqual(phase3);
 });

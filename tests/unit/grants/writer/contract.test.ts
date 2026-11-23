@@ -230,6 +230,17 @@ describe("Phase 3's note: every row parses, and nothing more", () => {
     refuses((raw) => delete raw.packet.requirements.deadline.textLicence, /^packet\.requirements\.deadline\.textLicence: /m);
     refuses((raw) => (raw.packet.requirements.deadline.textLicence.cut = true), /^packet\.requirements\.deadline\.textLicence: Unrecognized key: "cut"/m);
   });
+  it("ruling T26b-d: a licence link is an http or https URL; any other scheme, or a relative link, is refused", () => {
+    for (const url of ["http://www.grants.ca.gov/notice", "https://www.grants.gov/notice"]) {
+      accepts((raw) => Object.assign(raw.packet.aiUse, { disclosures: [{ ruleId: -1006, text: null, licence: { ...licence, url } }] }));
+      accepts((raw) => (raw.packet.requirements.deadline.textLicence = { ...licence, url }));
+    }
+    for (const url of ["javascript:alert(1)", "/fixtures/notice", "ftp://example.org/notice"]) {
+      refuses((raw) => Object.assign(raw.packet.aiUse, { disclosures: [{ ruleId: -1006, text: null, licence: { ...licence, url } }] }),
+        /^packet\.aiUse\.disclosures\.0\.licence\.url: /m);
+      refuses((raw) => (raw.packet.requirements.deadline.textLicence = { ...licence, url }), /^packet\.requirements\.deadline\.textLicence\.url: /m);
+    }
+  });
   it("A5: an instruction names a part or has no value; an empty or null name is refused", () => {
     accepts((raw) => (raw.packet.requirements.instructions[0].value = null));
     refuses((raw) => (raw.packet.requirements.instructions[0].value = { name: null }), /^packet\.requirements\.instructions\.0\.value\.name: /m);

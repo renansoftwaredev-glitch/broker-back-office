@@ -31,11 +31,12 @@ export const POINT_WORDS: Record<PointKey, string> = {
 const NIH_NSF = /\b(nih|nsf)\b|national institutes? of health|national science foundation/i;
 
 export function professionalPoints(input: WriterInputV1, state: PointsState): { key: string; words: string }[] {
-  const rules = input.packet.requirements.budgetRules.flatMap((r) => (r.value === null ? [] : [r.value.kind]));
+  // each budget rule's kind; ruling T26b-c: a rule with no typed value is read by its statement's words
+  const rules = input.packet.requirements.budgetRules.map((r) => (r.value === null ? r.text.toLowerCase() : r.value.kind));
   const holds: Record<PointKey, boolean> = {
     budget: state.budgetCategories !== null,
     federal: state.federal,
-    cost_share: input.opportunity.costSharing === true || rules.some((k) => /cost_share|match/.test(k)),
+    cost_share: input.opportunity.costSharing === true || rules.some((k) => /cost.?shar|match/.test(k)),
     indirect: (state.budgetCategories ?? []).includes("indirect") || rules.some((k) => k.includes("indirect")),
     nih_nsf: NIH_NSF.test(input.opportunity.funderName ?? ""),
     ai_rule: state.aiRule !== "allowed",

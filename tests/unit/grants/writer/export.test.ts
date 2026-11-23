@@ -455,6 +455,18 @@ describe("checklistBlocks", () => {
     expect(texts(checklistBlocks(at({ closeDateText: null, closeAt: null }), fixtureRows))).toContain("Deadline: no closing date stated.");
   });
 
+  // ruling T26b-c (review Minor 9): a submission rule with no typed value may be a format rule: the files are checked against it by hand
+  it("a submission rule with no typed value is an export hand check, its statement word for word", () => {
+    const input: WriterInputV1 = { ...nsf, packet: { ...nsf.packet, requirements: { ...nsf.packet.requirements, submission: [...nsf.packet.requirements.submission, {
+      id: -9050, part: "submission_rule", claim_type: "official_requirement", text: "Use one-inch margins on every page.", value: null, citation: null, awardIds: [],
+      buildsOn: [], requirementFindingId: null,
+    }] } } };
+    expect(exportFormat(input)).toEqual({ format: { fontSizePt: 12, marginPt: 72 }, handChecks: [{ key: "format:item:-9050",
+      words: "Check by hand that the files follow this rule of the funder, which the files do not apply: \"Use one-inch margins on every page.\" " +
+        "The narrative uses 12 pt type with 1-inch margins: Times New Roman in narrative.docx, Times Roman in narrative.pdf. " +
+        "The budget files use 12 pt type with 1-inch margins, with Helvetica in the PDF tables." }] });
+  });
+
   it("ruling T20-c: a funder format inside the bounds sets the PDF format; any other value falls back to the default and is a hand check", () => {
     const withFormats = (items: { number: number | null; unit: string | null; name: string | null; text: string }[]): WriterInputV1 => ({
       ...nsf,

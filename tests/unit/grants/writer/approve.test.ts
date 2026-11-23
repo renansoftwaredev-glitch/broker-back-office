@@ -53,6 +53,17 @@ describe("professionalPoints", () => {
       .toEqual(["budget", "federal", "cost_share", "hand_checks"]);
   });
 
+  // ruling T26b-c (review Minor 9): a budget rule with no typed value raises the point its statement names
+  it("a budget rule with no typed value raises the cost share or indirect point its statement names", () => {
+    const plain = load("state-no-rubric");
+    const untyped = (text: string): WriterInputV1 => ({ ...plain, packet: { ...plain.packet, requirements: { ...plain.packet.requirements,
+      budgetRules: [{ ...plain.packet.requirements.budgetRules[0]!, id: -9100, text, value: null }] } } });
+    expect(keysOf(untyped("Applicants must match one quarter of the amount asked for."), none)).toEqual(["cost_share"]);
+    expect(keysOf(untyped("Cost sharing of 10 percent is required."), none)).toEqual(["cost_share"]);
+    expect(keysOf(untyped("The indirect cost rate may not exceed 10 percent."), none)).toEqual(["indirect"]);
+    expect(keysOf(untyped("Equipment over $5,000 needs a quote."), none)).toEqual([]);
+  });
+
   it("every point in POINT_KEYS order, in words with no banned or vendor word, none twice", () => {
     const all = professionalPoints(load("nih-review-only"), {
       federal: true, aiRule: "not_stated", budgetCategories: ["indirect"], humanJudgement: true, handChecks: ["pages:1"],

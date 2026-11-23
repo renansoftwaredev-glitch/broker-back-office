@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(123);
+select plan(125);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -719,6 +719,18 @@ select throws_ok($$insert into grant_writer_signoffs (client_id, workspace_id, p
                    from grant_proposals where id = pg_temp.id('pf')$$,
   'GR102', 'Test data cannot be released to the client or exported as a client package.', 'nor approved for the client, by the database owner either');
 select is((select a.stage from grant_applications a where a.id = (select af from fx)), 'internal_review', 'it stays at internal review');
+
+-- ---------------------------------------------------------------- Task 26b fix round 1 (ruling T26b-c): a rule with no typed value
+
+-- Af's research with one budget rule and one submission rule the research stored no typed value for (as the database owner)
+update grant_writer_inputs set packet = jsonb_set(jsonb_set(packet, '{packet,requirements,budgetRules}',
+    '[{"id": -32, "text": "Applicants must match one quarter of the amount asked for.", "value": null}]'),
+  '{packet,requirements,submission}', '[{"id": -23, "text": "Use one-inch margins on every page.", "value": null}]')
+where id = (select input_id from grant_proposals where id = pg_temp.id('pf'));
+select is(private.grant_writer_hand_checks(pg_temp.id('pf')), array['format:item:-23'],
+  'T26b-c: a submission rule with no typed value is a hand check, as exportFormat makes it (the twin)');
+select is(private.grant_writer_points(pg_temp.id('pf')), array['federal', 'cost_share', 'hand_checks', 'strategy_waived'],
+  'T26b-c: a budget rule with no typed value raises the point its statement names (cost share), as professionalPoints does');
 
 -- ---------------------------------------------------------------- who reads (the five-role read test)
 

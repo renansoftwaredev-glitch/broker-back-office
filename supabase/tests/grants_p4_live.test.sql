@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(97);
+select plan(115);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -169,9 +169,9 @@ select jsonb_build_object(
         'claim', 'Legal name: Live Test LLC', 'quote', null)),
       'documents', jsonb_build_array(jsonb_build_object('id', x.doc, 'kind', 'business_plan', 'docDate', null))),
     'guidance', jsonb_build_object(
-      'examples', jsonb_build_array(jsonb_build_object('sectionId', x.s2, 'title', 'Live NOFO', 'heading', 'Sample',
+      'examples', jsonb_build_array(jsonb_build_object('sectionId', x.s2, 'title', 'Live NOFO', 'heading', 'Sample', 'maxQuoteWords', null,
         'text', 'A sample narrative opens with the need it meets.')),
-      'sections', jsonb_build_array(jsonb_build_object('id', x.s1, 'title', 'Live NOFO', 'heading', 'Program rules',
+      'sections', jsonb_build_array(jsonb_build_object('id', x.s1, 'title', 'Live NOFO', 'heading', 'Program rules', 'maxQuoteWords', null,
         'text', 'Only small businesses located in the United States may apply. Projects must serve rural communities.'))))) as j
 from fx x join grant_opportunities o on o.id = x.grant_id;
 grant select on fx, pk to authenticated;
@@ -267,7 +267,8 @@ update grant_writer_inputs set superseded_at = now() where origin = 'phase3'; --
 insert into grant_writer_inputs (client_id, workspace_id, application_id, contract_version, origin, data_origin, versions, packet, packet_hash, ai_scope, ai_rule)
   select client_id, workspace_id, application_id, contract_version, origin, data_origin, versions,
          jsonb_set(packet, '{packet,aiUse}', jsonb_build_object('rule', 'disclosure_required', 'ruleId', (select id from grant_ai_use_rules), 'citation', null,
-                   'scope', 'full_drafting', 'disclosureText', 'This application was drafted with help from software.')),
+                   'scope', 'full_drafting', 'disclosureText', 'This application was drafted with help from software.',
+                   'disclosures', jsonb_build_array(jsonb_build_object('ruleId', (select id from grant_ai_use_rules))))),
          packet_hash, 'full_drafting', 'disclosure_required'
   from grant_writer_inputs where origin = 'phase3';
 select is(pg_temp.current(), true, 'an input that froze that rule and its wording is current');
@@ -525,7 +526,9 @@ create temp table cur as
   select i.id as input, a.client_id as own, (select c.id from clients c where c.name = 'G') as other
   from grant_writer_inputs i join grant_applications a on a.id = i.application_id where i.origin = 'phase3' and i.superseded_at is null;
 grant select on cur to service_role;
+select set_config('test.claims', current_setting('request.jwt.claims', true), true), set_config('request.jwt.claims', '{"role": "service_role"}', true); -- fix round 1 (M5): a worker's call names no member
 set local role service_role;
+select is(current_setting('request.jwt.claims', true)::jsonb ->> 'sub', null, 'fix round 1 (M5): the service-role cases carry no member''s claims');
 select is(public.grant_writer_input_current(own, input), true, 'the service role, for an input of the client it names: the private answer (current)') from cur;
 select is(public.grant_writer_input_current(other, input), false, 'the service role, naming another client: false') from cur;
 select is(public.grant_writer_input_current(own, -1), false, 'the service role, for an input that does not exist: false') from cur;
@@ -535,12 +538,15 @@ set local role service_role;
 select is(public.grant_writer_input_current(own, input), false, 'the service role, for a superseded input: the private answer (not current)') from cur;
 reset role;
 update grant_writer_inputs set superseded_at = null where id = (select input from cur);
+select set_config('request.jwt.claims', current_setting('test.claims'), true); -- the staff member's claims again, as the cases below were written
 
 -- the twin of Phase 3's cutWords: JavaScript's whitespace, "…" on the last word kept
 select is(private.grant_writer_cut_words(e' One  two\u00a0three\tfour ', 2), 'One two…', 'cut to two words: any JavaScript whitespace splits, the mark joins the last word');
 select is(private.grant_writer_cut_words('One two', 2), 'One two', 'a text within the limit comes whole');
 select is(private.grant_writer_cut_words('One two', null), 'One two', 'no limit: whole');
 select is(private.grant_writer_cut_words('One two', 0), null, 'a limit of 0: none');
+select is(array[private.grant_writer_cut_words('', 2), private.grant_writer_cut_words(e' \t ', 2), private.grant_writer_cut_words('', 0)], array['', e' \t ', null],
+  'fix round 1 (M6): an empty or whitespace-only text has no word, so it comes whole; at 0, none');
 
 -- assessVersion as the builder shows it: 'none' while the current check has no assessment shown
 update grant_applications set latest_assessment_id = null where id = (select app from fx);
@@ -565,8 +571,10 @@ insert into grant_ai_use_rules (opportunity_id, owner_agency_id, rule, item_id, 
 create temp table ai as
   select (select id from grant_ai_use_rules where rule = 'disclosure_required' and opportunity_id = pg_temp.g()) as required,
          (select id from grant_ai_use_rules where rule = 'disclosure_encouraged' and opportunity_id = pg_temp.g()) as encouraged;
-create function pg_temp.ai_use(p_rule_id bigint, p_scope text, p_text text) returns jsonb language sql as $$
-  select jsonb_build_object('rule', 'disclosure_required', 'ruleId', p_rule_id, 'citation', null, 'scope', p_scope, 'disclosureText', p_text)
+create function pg_temp.ai_use(p_rule_id bigint, p_scope text, p_text text, p_sent bigint[] default null) returns jsonb language sql as $$
+  select jsonb_build_object('rule', 'disclosure_required', 'ruleId', p_rule_id, 'citation', null, 'scope', p_scope, 'disclosureText', p_text,
+    'disclosures', coalesce((select jsonb_agg(jsonb_build_object('ruleId', r) order by r) from unnest(coalesce(p_sent, array[a.required, a.encouraged])) r), '[]'))
+  from ai a
 $$;
 select is(pg_temp.current_as('{packet,aiUse}', pg_temp.ai_use(required, 'full_drafting',
             e'Say which software helped write the application.\n\nName each software tool in…')), true,
@@ -581,14 +589,14 @@ select is(pg_temp.current_as('{packet,aiUse}', pg_temp.ai_use(encouraged, 'full_
 select is(pg_temp.current_as('{packet,aiUse}', pg_temp.ai_use(required, 'strategy_outline_review_only',
             e'Say which software helped write the application.\n\nName each software tool in…')), false, 'another scope than the gate''s') from ai;
 update grant_ai_use_rules set source_changed_at = now(), source_changed_reason = 'source_changed' where id = (select encouraged from ai);
-select is(pg_temp.current_as('{packet,aiUse}', pg_temp.ai_use(required, 'full_drafting', 'Say which software helped write the application.')), true,
+select is(pg_temp.current_as('{packet,aiUse}', pg_temp.ai_use(required, 'full_drafting', 'Say which software helped write the application.', array[required])), true,
   'a stale rule''s wording stays out of the join') from ai;
 select pg_temp.restore();
 delete from grant_knowledge_items where title = 'Licensed funder notice';
 
 -- (c) every guidance section the input holds is still one getSection returns, its licence in term on the client's day
 select is(pg_temp.current_as('{packet,guidance,examples}', jsonb_build_array(jsonb_build_object('itemId', pg_temp.k(), 'sectionId', null, 'title', 'Live NOFO',
-            'heading', null, 'text', null), jsonb_build_object('sectionId', x.s2, 'title', 'Live NOFO', 'heading', 'Sample',
+            'heading', null, 'text', null), jsonb_build_object('sectionId', x.s2, 'title', 'Live NOFO', 'heading', 'Sample', 'maxQuoteWords', null,
             'text', 'A sample narrative opens with the need it meets.'))), true, 'an example with no section is no section to check') from fx x;
 update grant_knowledge_items set superseded_by = (select id from grant_knowledge_items where title = 'Current policy') where id = pg_temp.k();
 select is(pg_temp.current(), false, 'a guidance section whose item a newer one superseded: not current');
@@ -611,6 +619,99 @@ from pk, fx x;
 select is(pg_temp.check(jsonb_set(jsonb_set(pk.j, '{packet,guidance,examples,0,text}', 'null'), '{packet,guidance,sections,0,text}', 'null')), 'ok',
   'the same sections as the builder sends them, with no text') from pk;
 update grant_knowledge_items set max_quote_words = null where id = pg_temp.k();
+
+-- ---------------------------------------------------------------- Task 26b fix round 1 (rulings T26b-a, T26b-c; review I1, I2, M1 to M3)
+
+select pg_temp.restore();
+select is(pg_temp.current(), true, 'fix round 1: every row as it was written: current');
+-- T26b-a: the five blocks of Phase 3's packetIsCurrent the versions do not show, each false, then put back
+select set_config('app.grants_seed', 'on', true);
+update grant_opportunities set source_status = 'closed' where id = pg_temp.g();
+select is(pg_temp.current(), false, 'T26b-a: the funder closed the grant (Phase 3''s grant_closed)');
+update grant_opportunities set source_status = 'posted' where id = pg_temp.g();
+select pg_temp.restore();
+update grant_applications set stage = 'strategy_in_progress' where id = (select app from fx);
+select is(pg_temp.current(), false, 'T26b-a: the application moved back to strategy work, so its approved brief is not in force');
+update grant_applications set stage = 'strategy_approval' where id = (select app from fx);
+update grant_strategy_briefs set recommendation = 'investigate' where id = (select brief from fx);
+select is(pg_temp.current(), false, 'T26b-a: the brief''s recommendation is not Proceed');
+update grant_strategy_briefs set recommendation = 'proceed' where id = (select brief from fx);
+update grant_strategy_briefs set test_data = true where id = (select brief from fx);
+select is(pg_temp.current(), false, 'T26b-a: the brief is test data');
+update grant_strategy_briefs set test_data = false where id = (select brief from fx);
+insert into grant_settings (agency_id, service_expense_types) select agency, '{software}' from fx
+  on conflict (agency_id) do update set service_expense_types = excluded.service_expense_types;
+insert into grant_program_details (opportunity_id, eligible_expense_types) values (pg_temp.g(), '{software}');
+select pg_temp.restore(); -- the services change made the brief stale (T47-b): put it back to reach the disclosure
+select is(pg_temp.current(), false, 'T26b-a: the grant may cover the agency''s services and the disclosure has no second review');
+update grant_settings set service_expense_types = '{}' where agency_id = (select agency from fx);
+delete from grant_program_details where opportunity_id = pg_temp.g();
+select pg_temp.restore();
+insert into grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version, status)
+  select client_id, workspace_id, application_id, opportunity_id, 2, 'building' from grant_strategy_briefs where id = (select brief from fx);
+select is(pg_temp.current(), false, 'a newer brief being built: the guide''s brief is the one building (Phase 3''s brief_missing)');
+delete from grant_strategy_briefs where application_id = (select app from fx) and version = 2;
+select set_config('app.grants_seed', 'off', true);
+select pg_temp.restore();
+select is(pg_temp.current(), true, 'T26b-a: every block put back: current');
+
+-- I1: the words the input may quote from a guidance section are the words its licence allows now
+update grant_knowledge_items set max_quote_words = 7 where id = pg_temp.k();
+select is(pg_temp.current(), false, 'I1: a guidance section''s licence now allows other words than the input holds: not current');
+update grant_knowledge_items set max_quote_words = null where id = pg_temp.k();
+select is(pg_temp.current(), true, 'I1: the licence as it was: current');
+
+-- M1: a new fresh disclosure rule whose wording its source withholds (text null) changes the rules the input must list
+insert into grant_knowledge_items (scope, opportunity_id, owner_agency_id, doc_type, title, source_url, licence_status, licence_scope, licence_basis, evidence_label,
+                                   reviewed_by, data_origin, retrieved_from)
+  select 'program', pg_temp.g(), x.agency, 'nofo', 'Store-only notice', 'https://grants.gov/p4-live/store-only', 'licensed', '{store}', 'Recorded for the test',
+         'verified', '11111111-1111-1111-1111-111111111111', 'live', 'https://grants.gov' from fx x;
+insert into grant_ai_use_rules (opportunity_id, owner_agency_id, rule, item_id, section_id, quote, source_url, disclosure_text, recorded_by, approved_by, approved_at)
+  select pg_temp.g(), x.agency, 'disclosure_encouraged', (select id from grant_knowledge_items where title = 'Store-only notice'), x.s1,
+         'Only small businesses located in the United States may apply.', 'https://grants.gov/p4-live/store-only', 'Say which tools helped.',
+         '11111111-1111-1111-1111-111111111111', '11111111-1111-1111-1111-111111111111', now() from fx x;
+create temp table withheld as select id from grant_ai_use_rules where opportunity_id = pg_temp.g() and rule = 'disclosure_encouraged';
+select is(pg_temp.current_as('{packet,aiUse}', jsonb_build_object('rule', 'disclosure_encouraged', 'ruleId', w.id, 'citation', null, 'scope', 'full_drafting',
+            'disclosureText', null, 'disclosures', '[]'::jsonb)), false, 'M1: a fresh rule the input does not list, its wording withheld: not current') from withheld w;
+select is(pg_temp.current_as('{packet,aiUse}', jsonb_build_object('rule', 'disclosure_encouraged', 'ruleId', w.id, 'citation', null, 'scope', 'full_drafting',
+            'disclosureText', null, 'disclosures', jsonb_build_array(jsonb_build_object('ruleId', w.id)))), true, 'M1: the input that lists it: current') from withheld w;
+
+-- M2: the flags' disclosure_rule_ids through one helper; missing or malformed, the answer is not current
+select is(array[private.grant_writer_disclosure_rule_ids('{"disclosure_rule_ids": [3, 12]}')::text, private.grant_writer_disclosure_rule_ids('{"disclosure_rule_ids": []}')::text,
+                private.grant_writer_disclosure_rule_ids('{}')::text, private.grant_writer_disclosure_rule_ids('{"disclosure_rule_ids": ["3"]}')::text,
+                private.grant_writer_disclosure_rule_ids('{"disclosure_rule_ids": [1.5]}')::text, private.grant_writer_disclosure_rule_ids(null)::text],
+  array['{3,12}', '{}', null, null, null, null], 'M2: the fresh disclosure rules read from the flags; null when the list is missing or malformed');
+select is(array[private.grant_writer_research_current(x.app, i.packet, public.grant_packet_flags(x.app)),
+                private.grant_writer_research_current(x.app, i.packet, public.grant_packet_flags(x.app) - 'disclosure_rule_ids')],
+  array[true, false], 'M2: the same input, with the flags whole and without their disclosure rules') from fx x
+  join grant_writer_inputs i on i.application_id = x.app and i.superseded_at is null;
+delete from grant_ai_use_rules where id = (select id from withheld);
+delete from grant_knowledge_items where title = 'Store-only notice';
+select pg_temp.restore();
+
+-- I2, M3: how often the packet's flags are computed, counted by a stand-in that calls Phase 3's own (rolled back, like every row here)
+insert into grant_ai_use_rules (opportunity_id, owner_agency_id, rule, item_id, section_id, quote, source_url, disclosure_text, recorded_by, approved_by, approved_at)
+  select pg_temp.g(), x.agency, 'prohibited', pg_temp.k(), x.s1, 'Only small businesses located in the United States may apply.', 'https://grants.gov/p4-live/nofo',
+         null, '11111111-1111-1111-1111-111111111111', '11111111-1111-1111-1111-111111111111', now()
+  from fx x, generate_series(1, 3);
+alter function public.grant_packet_flags(bigint) rename to grant_packet_flags_counted;
+create function public.grant_packet_flags(p_application_id bigint) returns jsonb language plpgsql volatile set search_path = '' as $$
+begin
+  perform set_config('test.flag_calls', (coalesce(nullif(current_setting('test.flag_calls', true), ''), '0')::int + 1)::text, true);
+  return public.grant_packet_flags_counted(p_application_id);
+end $$;
+create function pg_temp.flag_calls(p_input bigint) returns int language plpgsql as $$
+begin
+  perform set_config('test.flag_calls', '0', true);
+  perform private.grant_writer_input_current(p_input);
+  return current_setting('test.flag_calls')::int;
+end $$;
+select is(pg_temp.flag_calls((select max(id) from grant_writer_inputs where origin = 'phase3')), 1,
+  'I2: one currency call computes the packet''s flags once, with three AI-use rules recorded');
+select is(pg_temp.flag_calls((select id from grant_writer_inputs where origin = 'fixture')), 0, 'M3: a fixture input''s currency computes no flags');
+drop function public.grant_packet_flags(bigint);
+alter function public.grant_packet_flags_counted(bigint) rename to grant_packet_flags;
+delete from grant_ai_use_rules where opportunity_id = pg_temp.g() and rule = 'prohibited';
 
 -- the refs walk: an example with no section is no ref (refsOf skips it too)
 select is(array(select r.ref_key from private.grant_writer_refs_of(jsonb_set(pk.j, '{packet,guidance,examples,0,sectionId}', 'null')) r),

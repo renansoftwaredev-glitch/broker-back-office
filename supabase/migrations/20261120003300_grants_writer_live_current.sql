@@ -25,6 +25,12 @@
 --  * public.grant_writer_input_current(p_client_id, p_input_id) (ruling S3-g): the worker's question (inputCurrent with a ScopedDb: the
 --    service role may not read the packet's flags), answered by the private function for an input of p_client_id, false for any other.
 --    Service role only.
+-- Fix round 1 (rulings T26b-a to T26b-d; review I1, I2, M1 to M3; task-26b-round1-findings.md), edited in place:
+--  * research_current takes the packet flags as an argument (computed once by each caller) and adds Phase 3's blocks the versions do not show
+--    (T26b-a), the disclosures' rule list (M1), and the flags' disclosure rules through private.grant_writer_disclosure_rule_ids (M2);
+--  * input_current reads the flags only for a phase3 input (M3) and compares each guidance section's maxQuoteWords with the words its licence
+--    allows now (I1);
+--  * grant_plan_build, grant_writer_hand_checks and grant_writer_points take a rule with no typed value as a hand check (T26b-c).
 -- Phase 3's helpers called here (grant_packet_flags, grant_ai_drafting_scope) keep their own current_date; every date test written here uses
 -- the client's day, (now() at time zone clients.timezone)::date, as Phase 3's SQL computes it. inputCurrent
 -- (src/lib/grants/writer/contract/currency.ts) is the TypeScript twin; tests/integration/grants/writer-contract.test.ts holds the two equal.
@@ -63,11 +69,44 @@ revoke execute on function private.grant_writer_quoted_under(text, public.grant_
 
 -- ---------------------------------------------------------------- currency (contract §8.2)
 
--- As 20261120003200; new: assessVersion as the builder shows it, the gate's scope and rule id, and the fresh disclosure rules' join (the top
--- of this file). Otherwise as 3200: true only when every versions field still equals its row and the funder's AI rule and its disclosure
--- wording are the ones the input froze. False for an application that does not exist. Read-only. Fields are compared as JSON values, so a
--- field of the wrong type is unequal, never a cast error.
-create or replace function private.grant_writer_research_current(p_application_id bigint, p_input jsonb) returns boolean
+-- Fix round 1 (review M2): grant_packet_flags' disclosure_rule_ids, every fresh disclosure rule's id (asked of Phase 3 as contract row A10;
+-- disclosureRuleIds in src/lib/grants/writer/contract/currency.ts is the TypeScript twin). Null when the list is missing or holds anything
+-- but whole numbers: the callers then answer not current.
+create function private.grant_writer_disclosure_rule_ids(p_flags jsonb) returns bigint[]
+language sql immutable set search_path = ''
+as $$
+  select case when jsonb_typeof(p_flags -> 'disclosure_rule_ids') = 'array'
+                   and not exists (select 1 from jsonb_array_elements(p_flags -> 'disclosure_rule_ids') e
+                                   where jsonb_typeof(e) <> 'number' or e::text !~ '^[0-9]{1,18}$')
+              then array(select e::text::bigint from jsonb_array_elements(p_flags -> 'disclosure_rule_ids') e) end
+$$;
+revoke execute on function private.grant_writer_disclosure_rule_ids(jsonb) from public, anon, authenticated, service_role;
+
+-- Ruling T26b-a: the stages in which an approved brief is in force, as BRIEF_IN_FORCE in Phase 3's src/lib/grants/guide/steps.ts lists them
+-- (tests/integration/grants/writer-contract.test.ts holds the two equal).
+create function private.grant_writer_brief_in_force() returns text[]
+language sql immutable set search_path = ''
+as $$
+  select array['strategy_approval', 'drafting', 'internal_review', 'client_review', 'ready_to_submit']
+$$;
+revoke execute on function private.grant_writer_brief_in_force() from public, anon, authenticated, service_role;
+
+-- As 20261120003200, now with p_flags, the application's public.grant_packet_flags, read once here (fix round 1, I2); new in Task 26b:
+-- assessVersion as the builder shows it, the gate's scope and rule id, and the fresh disclosure rules' join (the top of this file); new in
+-- fix round 1:
+--  * ruling T26b-a: the blocks of Phase 3's packetBlock the versions do not show, each from the rows Phase 3's guide reads (guideSnapshotOf,
+--    currentBriefs): the grant is live and not closed (private.grant_application_closed, GR006's rule, which the guide's closedOn twins); the
+--    brief the guide reads (the newest ready, approved or stale one, with no newer one building) is the packet's, approved, Proceed and not
+--    test data, and the application's stage keeps it in force (private.grant_writer_brief_in_force); and the disclosure is reviewed wherever
+--    the grant may cover the agency's services (the flags' may_cover_services and disclosure_reviewed). The approved brief compare of 3200
+--    becomes the guide's brief compare.
+--  * M1: the input's disclosures list the fresh rules the builder sends (a rule with its source joined), in id order, so a new rule whose
+--    wording its licence withholds makes the input not current too.
+--  * M2: the fresh rules come from private.grant_writer_disclosure_rule_ids; a list missing or malformed is not current.
+-- Otherwise as 3200: true only when every versions field still equals its row and the funder's AI rule and its disclosure wording are the
+-- ones the input froze. False for an application that does not exist. Read-only. Fields are compared as JSON values, so a field of the
+-- wrong type is unequal, never a cast error.
+create function private.grant_writer_research_current(p_application_id bigint, p_input jsonb, p_flags jsonb) returns boolean
 language sql stable set search_path = ''
 as $$
   select coalesce((
@@ -77,37 +116,58 @@ as $$
        and v -> 'engineVersion' = to_jsonb(c.engine_version)
        and v -> 'assessVersion' = to_jsonb(case when a.latest_check_id is not null and a.latest_assessment_id is not null
                                                      and s.eligibility_check_id = a.latest_check_id then s.engine_version else 'none' end)
-       and exists (select 1 from public.grant_strategy_briefs b
-                   where b.application_id = a.id and p_input #> '{packet,strategy,briefId}' = to_jsonb(b.id) and b.status = 'approved'
-                     and v -> 'briefInputsHash' = to_jsonb(b.inputs_hash))
+       -- T26b-a: the brief the guide reads, in force, Proceed, live; no newer one building; the grant live and open; the disclosure reviewed
+       and b.status = 'approved' and p_input #> '{packet,strategy,briefId}' = to_jsonb(b.id) and v -> 'briefInputsHash' = to_jsonb(b.inputs_hash)
+       and b.recommendation = 'proceed' and not b.test_data and n.status <> 'building'
+       and a.stage = any (private.grant_writer_brief_in_force())
+       and o.data_origin = 'live' and not coalesce(private.grant_application_closed(a.id), true)
+       and not ((fl.f ->> 'may_cover_services')::boolean and not (fl.f ->> 'disclosure_reviewed')::boolean)
        and private.grant_profile_approved(f.id, k.agency_id)
        and v -> 'profileInputsHash' = to_jsonb(f.inputs_hash)
        and p_input #> '{packet,aiUse,rule}' = to_jsonb(g.rule)
        and p_input #> '{packet,aiUse,scope}' = to_jsonb(g.scope)
        and p_input #> '{packet,aiUse,ruleId}' = coalesce(to_jsonb(g.rule_id), 'null'::jsonb)
+       and dr.ids is not null
        and p_input #> '{packet,aiUse,disclosureText}' = coalesce(to_jsonb(d.text), 'null'::jsonb)
+       and jsonb_path_query_array(p_input, '$.packet.aiUse.disclosures[*].ruleId') = d.sent
     from public.grant_applications a
     join public.clients k on k.id = a.client_id
     join public.grant_opportunities o on o.id = a.opportunity_id
+    cross join lateral (select p_flags as f) fl
+    cross join lateral (select private.grant_writer_disclosure_rule_ids(fl.f) as ids) dr
     left join public.grant_eligibility_checks c on c.id = a.latest_check_id
     -- the assessment the builder reads: the application's newest
     left join lateral (select s.engine_version, s.eligibility_check_id from public.grant_assessments s where s.application_id = a.id
                        order by s.id desc limit 1) s on true
+    -- the brief the guide reads (currentBriefs): the newest built one, and the newest of all
+    left join lateral (select b.id, b.status, b.inputs_hash, b.recommendation, b.test_data from public.grant_strategy_briefs b
+                       where b.application_id = a.id and b.status in ('ready', 'approved', 'stale') order by b.version desc limit 1) b on true
+    left join lateral (select b.status from public.grant_strategy_briefs b where b.application_id = a.id order by b.version desc limit 1) n on true
     left join public.grant_funder_profiles f on f.id = public.grant_profile_current(a.opportunity_id)
     cross join lateral public.grant_ai_drafting_scope(a.id) g
     cross join lateral (
-      select string_agg(t.text, E'\n\n' order by t.id) as text
+      select string_agg(t.text, E'\n\n' order by t.id) filter (where t.text is not null) as text, coalesce(jsonb_agg(t.id order by t.id), '[]') as sent
       from (select r.id, private.grant_writer_quoted_under(r.disclosure_text, i, (now() at time zone k.timezone)::date) as text
             from public.grant_ai_use_rules r join public.grant_knowledge_items i on i.id = r.item_id
-            where to_jsonb(r.id) <@ (public.grant_packet_flags(a.id) -> 'disclosure_rule_ids')) t
-      where t.text is not null) d
+            where r.id = any (dr.ids)) t) d
     cross join lateral (select p_input #> '{packet,versions}' as v) x
     where a.id = p_application_id), false)
+$$;
+revoke execute on function private.grant_writer_research_current(bigint, jsonb, jsonb) from public, anon, authenticated, service_role;
+
+-- As 20261120003200's two-argument function, which private.grant_writer_input_check calls: the application's packet flags, read once, then
+-- the function above.
+create or replace function private.grant_writer_research_current(p_application_id bigint, p_input jsonb) returns boolean
+language sql stable set search_path = ''
+as $$
+  select private.grant_writer_research_current(p_application_id, p_input, public.grant_packet_flags(p_application_id))
 $$;
 revoke execute on function private.grant_writer_research_current(bigint, jsonb) from public, anon, authenticated, service_role;
 
 -- As 20261120003200; new: (c), every guidance section the input holds is still retrievable for the application's agency on the client's day
--- (the top of this file). Otherwise as 3200: no newer input supersedes it, and, for origin phase3, its research is the application's now
+-- (the top of this file), and (fix round 1, I1) the words the input may quote from it (maxQuoteWords) are the ones its licence allows now
+-- (private.grant_writer_usable_words, the twin of usableQuoteWords); fix round 1: the packet flags are read once, and only for a phase3
+-- input (I2, M3). Otherwise as 3200: no newer input supersedes it, and, for origin phase3, its research is the application's now
 -- (private.grant_writer_research_current); a fixture input is current while nothing supersedes it, the same answer as inputCurrent. False
 -- for an input that does not exist. Read-only.
 create or replace function private.grant_writer_input_current(p_input_id bigint) returns boolean
@@ -116,22 +176,24 @@ as $$
   select coalesce((
     select i.superseded_at is null
        and (i.origin = 'fixture'
-            or (private.grant_writer_research_current(i.application_id, i.packet)
-                and not exists (
-                  select 1
-                  from (select e -> 'sectionId' as id from jsonb_array_elements(coalesce(i.packet #> '{packet,guidance,examples}', '[]')) e
-                        where e -> 'sectionId' <> 'null'::jsonb
-                        union all
-                        select e -> 'id' from jsonb_array_elements(coalesce(i.packet #> '{packet,guidance,sections}', '[]')) e) h
-                  where not exists (
-                    select 1 from public.grant_knowledge_sections s join public.grant_knowledge_items k on k.id = s.item_id
-                    where jsonb_typeof(h.id) = 'number' and h.id #>> '{}' ~ '^-?[0-9]{1,18}$' and s.id = (h.id #>> '{}')::bigint
-                      and (fl.f -> 'retrievable_item_ids') @> to_jsonb(k.id)
-                      and (k.licence_expires_on is null or k.licence_expires_on >= (now() at time zone c.timezone)::date)))))
+            or (select private.grant_writer_research_current(i.application_id, i.packet, fl.f)
+                       and not exists (
+                         select 1
+                         from (select e -> 'sectionId' as id, e -> 'maxQuoteWords' as words
+                               from jsonb_array_elements(coalesce(i.packet #> '{packet,guidance,examples}', '[]')) e
+                               where e -> 'sectionId' <> 'null'::jsonb
+                               union all
+                               select e -> 'id', e -> 'maxQuoteWords' from jsonb_array_elements(coalesce(i.packet #> '{packet,guidance,sections}', '[]')) e) h
+                         where not exists (
+                           select 1 from public.grant_knowledge_sections s join public.grant_knowledge_items k on k.id = s.item_id
+                           where jsonb_typeof(h.id) = 'number' and h.id #>> '{}' ~ '^-?[0-9]{1,18}$' and s.id = (h.id #>> '{}')::bigint
+                             and (fl.f -> 'retrievable_item_ids') @> to_jsonb(k.id)
+                             and (k.licence_expires_on is null or k.licence_expires_on >= (now() at time zone c.timezone)::date)
+                             and h.words = coalesce(to_jsonb(private.grant_writer_usable_words(k, (now() at time zone c.timezone)::date)), 'null'::jsonb)))
+                from (select public.grant_packet_flags(i.application_id) as f) fl))
     from public.grant_writer_inputs i
     join public.grant_applications a on a.id = i.application_id
     join public.clients c on c.id = a.client_id
-    cross join lateral (select public.grant_packet_flags(i.application_id) as f) fl
     where i.id = p_input_id), false)
 $$;
 revoke execute on function private.grant_writer_input_current(bigint) from public, anon, authenticated, service_role;
@@ -146,6 +208,126 @@ as $$
 $$;
 revoke execute on function public.grant_writer_input_current(bigint, bigint) from public, anon, authenticated;
 grant execute on function public.grant_writer_input_current(bigint, bigint) to service_role;
+
+-- ---------------------------------------------------------------- ruling T26b-c: a rule with no typed value is checked by hand
+
+-- As 20261120001200; new: a hand check's reason may be no_typed_value (skeleton.ts: a submission or budget rule the research stored no
+-- typed value for). Otherwise as 1200.
+create or replace function public.grant_plan_build(p_proposal_id bigint, p_skeleton jsonb) returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_p public.grant_proposals := private.grant_plan_proposal(p_proposal_id);
+  v_before int;
+  v_n int;
+  v_me uuid := (select auth.uid());
+begin
+  if exists (select 1 from public.grant_proposal_sections s where s.proposal_id = v_p.id and s.current_version_id is not null) then
+    raise exception 'Some sections already have text, so the plan cannot be built again. Edit it instead.' using errcode = '22023';
+  end if;
+  if jsonb_typeof(p_skeleton) is distinct from 'object'
+     or not private.grant_json_texts(p_skeleton -> 'unplacedCriteria', 200, 100)
+     or jsonb_typeof(p_skeleton -> 'handChecks') is distinct from 'array'
+     or exists (select 1 from jsonb_array_elements(case when jsonb_typeof(p_skeleton -> 'handChecks') = 'array' then p_skeleton -> 'handChecks' else '[]' end) h
+                where jsonb_typeof(h) <> 'object' or h ->> 'reason' is null or h ->> 'reason' not in ('unknown_unit', 'no_matching_section', 'second_limit', 'no_typed_value')) then
+    raise exception 'This plan is not in the expected form.' using errcode = '22023';
+  end if;
+  perform private.grant_plan_sections_check(v_p.input_id, p_skeleton -> 'sections');
+  perform private.grant_plan_refs_require(v_p.input_id,
+    array(select jsonb_array_elements_text(p_skeleton -> 'unplacedCriteria')) || array(select h ->> 'refKey' from jsonb_array_elements(p_skeleton -> 'handChecks') h));
+
+  select count(*) into v_before from public.grant_proposal_sections s where s.proposal_id = v_p.id;
+  delete from public.grant_proposal_sections s where s.proposal_id = v_p.id;
+  insert into public.grant_proposal_sections (client_id, workspace_id, proposal_id, position, section_key, title, required, source_ref_keys,
+                                              criterion_ref_keys, limit_kind, limit_value, limit_ref_key, word_budget)
+  select v_p.client_id, v_p.workspace_id, v_p.id, e.n::int, s."sectionKey", s.title, coalesce(s.required, true), s."sourceRefKeys",
+         coalesce(s."criterionRefKeys", '{}'), private.grant_writer_limit(v_p.input_id, s."limit" ->> 'refKey') ->> 'kind',
+         (private.grant_writer_limit(v_p.input_id, s."limit" ->> 'refKey') ->> 'value')::int, s."limit" ->> 'refKey', nullif(s."wordBudget", 'null')
+  from jsonb_array_elements(p_skeleton -> 'sections') with ordinality e (v, n),
+    jsonb_to_record(e.v) s ("sectionKey" text, title text, required boolean, "sourceRefKeys" text[], "criterionRefKeys" text[], "limit" jsonb,
+                            "wordBudget" jsonb);
+  get diagnostics v_n = row_count;
+  update public.grant_proposals p
+  set plan_unplaced = coalesce((select jsonb_agg(jsonb_build_object('refKey', u.k, 'note', null) order by u.n)
+                                from jsonb_array_elements_text(p_skeleton -> 'unplacedCriteria') with ordinality u (k, n)), '[]'),
+      plan_hand_checks = coalesce((select jsonb_agg(jsonb_build_object('refKey', h ->> 'refKey', 'reason', h ->> 'reason') order by n)
+                                   from jsonb_array_elements(p_skeleton -> 'handChecks') with ordinality x (h, n)), '[]'),
+      plan_confirmed_by = null, plan_confirmed_at = null, plan_hash = null, plan_changed_refs = '[]'
+  where p.id = v_p.id;
+  perform private.audit((select c.agency_id from public.clients c where c.id = v_p.client_id), v_p.client_id, 'grant_plan.build',
+    'grant_proposal', v_p.id::text, jsonb_build_object('sections', v_before, 'confirmed', v_p.plan_confirmed_at is not null),
+    jsonb_build_object('sections', v_n, 'unplaced', jsonb_array_length(p_skeleton -> 'unplacedCriteria'),
+                       'hand_checks', jsonb_array_length(p_skeleton -> 'handChecks')), v_me);
+end;
+$$;
+revoke execute on function public.grant_plan_build(bigint, jsonb) from public, anon;
+grant execute on function public.grant_plan_build(bigint, jsonb) to authenticated;
+
+-- As 20261120002300; new: a submission rule with no typed value is a format:item:<id> hand check, as exportFormat makes it (it may be a
+-- format rule). Otherwise as 2300.
+create or replace function private.grant_writer_hand_checks(p_proposal_id bigint) returns text[]
+language sql stable set search_path = ''
+as $$
+  select array(select 'plan:' || (e.v ->> 'refKey') from jsonb_array_elements(p.plan_hand_checks) with ordinality e (v, n) order by e.n)
+      || array(select 'format:item:' || (r.v ->> 'id')
+               from jsonb_array_elements(coalesce(i.packet #> '{packet,requirements,submission}', '[]')) with ordinality r (v, n)
+               where r.v #>> '{value,kind}' = 'format' or r.v -> 'value' = 'null'::jsonb order by r.n)
+      || array(select 'pages:' || s.id from public.grant_proposal_sections s
+               where s.proposal_id = p.id and s.limit_kind = 'pages' and s.limit_value is not null and s.limit_ref_key is not null order by s.position, s.id)
+  from public.grant_proposals p join public.grant_writer_inputs i on i.id = p.input_id
+  where p.id = p_proposal_id
+$$;
+
+-- As 20261120002300; new: a budget rule with no typed value is read by its statement's words, and cost share is matched as
+-- professionalPoints matches it now (cost.?shar|match). Otherwise as 2300.
+create or replace function private.grant_writer_points(p_proposal_id bigint) returns text[]
+language plpgsql stable set search_path = ''
+as $$
+declare
+  v_p public.grant_proposals;
+  v_packet jsonb;
+  v_opportunity bigint;
+  v_funders bigint[];
+  v_budget bigint;
+  v_rules text[];
+  v_out text[] := '{}';
+begin
+  select p.* into v_p from public.grant_proposals p where p.id = p_proposal_id;
+  select i.packet into v_packet from public.grant_writer_inputs i where i.id = v_p.input_id;
+  select a.opportunity_id into v_opportunity from public.grant_applications a where a.id = v_p.application_id;
+  v_funders := public.grant_funder_chain(public.grant_funder_of(v_opportunity));
+  select b.id into v_budget from public.grant_budgets b where b.proposal_id = v_p.id and b.current;
+  -- fix round 1 (T26b-c): a rule with no typed value is read by its statement's words
+  v_rules := array(select case when r.v -> 'value' = 'null'::jsonb then lower(coalesce(r.v ->> 'text', '')) else coalesce(r.v #>> '{value,kind}', '') end
+                   from jsonb_array_elements(coalesce(v_packet #> '{packet,requirements,budgetRules}', '[]')) r (v));
+
+  if v_budget is not null then v_out := array_append(v_out, 'budget'); end if;
+  if coalesce(cardinality(v_funders), 0) = 0
+     or exists (select 1 from public.grant_funders f where f.id = any (v_funders) and f.kind in ('federal_agency', 'federal_subagency')) then
+    v_out := array_append(v_out, 'federal');
+  end if;
+  if v_packet #>> '{opportunity,costSharing}' = 'true' or exists (select 1 from unnest(v_rules) k where k ~ '(cost.?shar|match)') then
+    v_out := array_append(v_out, 'cost_share');
+  end if;
+  if exists (select 1 from public.grant_budget_lines l where l.budget_id = v_budget and l.category = 'indirect')
+     or exists (select 1 from unnest(v_rules) k where k ~ 'indirect') then
+    v_out := array_append(v_out, 'indirect');
+  end if;
+  if coalesce(v_packet #>> '{opportunity,funderName}', '') ~* '\y(nih|nsf)\y|national institutes? of health|national science foundation' then
+    v_out := array_append(v_out, 'nih_nsf');
+  end if;
+  if (select s.rule from public.grant_ai_drafting_scope(v_p.application_id) s) is distinct from 'allowed' then v_out := array_append(v_out, 'ai_rule'); end if;
+  if exists (select 1 from public.grant_review_findings f
+             where f.review_id = (select r.id from public.grant_reviews r where r.proposal_id = v_p.id and r.status = 'done' order by r.round_no desc limit 1)
+               and f.severity = 'human_judgement') then
+    v_out := array_append(v_out, 'human_judgement');
+  end if;
+  if cardinality(private.grant_writer_hand_checks(v_p.id)) > 0 then v_out := array_append(v_out, 'hand_checks'); end if;
+  if v_packet #>> '{packet,strategy,professionalReview}' = 'waived' then v_out := array_append(v_out, 'strategy_waived'); end if;
+  return v_out;
+end;
+$$;
+revoke execute on function private.grant_writer_hand_checks(bigint), private.grant_writer_points(bigint) from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------- the take's checks (S-M1, the second lock)
 

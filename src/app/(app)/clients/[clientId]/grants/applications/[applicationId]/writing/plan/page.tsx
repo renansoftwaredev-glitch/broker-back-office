@@ -41,6 +41,7 @@ const HAND_CHECK: Readonly<Record<string, string>> = {
   unknown_unit: "Its unit is not words, characters or pages, so it is not counted here.",
   no_matching_section: "It names no section of this plan.",
   second_limit: "Its section already has a limit. Check both.",
+  no_typed_value: "The research does not say what kind of rule it is, so it is not applied here.",
   not_applied: "No section applies it now.",
 };
 // Task 7 fix round 1 (I2): a section without a limit never says none exists while one of the funder's limits waits under Check by hand

@@ -41,8 +41,12 @@ export async function loadWriting(supabase: Supabase, clientId: number, applicat
       .eq("application_id", app.id).eq("workspace_id", app.workspace_id).maybeSingle(),
     "load the proposal",
   );
-  const inputs = supabase.from("grant_writer_inputs").select("id, application_id, packet, origin, taken_at, data_origin, ai_rule, ai_scope, superseded_at").eq("workspace_id", app.workspace_id);
-  const input = row(await (proposal ? inputs.eq("id", proposal.input_id) : inputs.eq("application_id", app.id).is("superseded_at", null)).maybeSingle(), "load the research");
+  // Task 26b fix round 1 (M4): of the stored packet, only what inputCurrent reads
+  const inputs = supabase.from("grant_writer_inputs")
+    .select("id, application_id, origin, taken_at, data_origin, ai_rule, ai_scope, superseded_at, versions:packet->packet->versions, aiUse:packet->packet->aiUse, guidance:packet->packet->guidance")
+    .eq("workspace_id", app.workspace_id);
+  const read = row(await (proposal ? inputs.eq("id", proposal.input_id) : inputs.eq("application_id", app.id).is("superseded_at", null)).maybeSingle(), "load the research");
+  const input = read && (({ versions, aiUse, guidance, ...rest }) => ({ ...rest, packet: { packet: { versions, aiUse, guidance } } }))(read);
   const sections = proposal === null ? [] : rows(
     await supabase.from("grant_proposal_sections").select(SECTION_COLUMNS).eq("proposal_id", proposal.id).eq("workspace_id", app.workspace_id).order("position").order("id"),
     "load the plan",
@@ -153,6 +157,7 @@ const HAND_CHECK_WHY: Readonly<Record<string, string>> = {
   unknown_unit: "Its unit is not words, characters or pages, so the plan does not count it.",
   no_matching_section: "It names no section of the plan.",
   second_limit: "Its section has another limit already.",
+  no_typed_value: "The research does not say what kind of rule it is, so the plan does not apply it.",
 };
 export async function loadExportRows(supabase: Supabase, m: Manifest, timeZone: string): Promise<ExportRows | null> {
   const proposal = row(

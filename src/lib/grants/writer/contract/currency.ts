@@ -2,7 +2,7 @@
 // requests ask before any spend, and stop (stale, GR101) when it is not. Task 26b (rulings S3-d, S3-e, S3-g): a phase3 input asks Phase 3.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Tables } from "@/lib/database.types";
-import { packetIsCurrent, quotedUnder } from "@/lib/grants/handoff/packet";
+import { packetIsCurrent, quotedUnder, usableQuoteWords } from "@/lib/grants/handoff/packet";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { localDate } from "@/lib/time";
 import type { WriterInputV1 } from "./packet-v1";
@@ -17,12 +17,22 @@ function read<T>(r: { data: T | null; error: { code?: string } | null }, what: s
   return r.data as NonNullable<T>;
 }
 
+/** Fix round 1 (review M2): grant_packet_flags' disclosure_rule_ids, every fresh disclosure rule's id (asked of Phase 3 as contract row A10;
+ *  private.grant_writer_disclosure_rule_ids is the SQL twin). Missing or malformed, it throws named words, never a TypeError. */
+export function disclosureRuleIds(flags: unknown): number[] {
+  const ids = flags !== null && typeof flags === "object" ? (flags as { disclosure_rule_ids?: unknown }).disclosure_rule_ids : undefined;
+  if (!Array.isArray(ids) || !ids.every((x) => Number.isSafeInteger(x) && x >= 0)) throw new Error("The research's flags hold no list of fresh disclosure rules.");
+  return ids as number[];
+}
+
 // A fixture input is current while no newer input supersedes it: its versions name hand-written negative ids that match no row. A phase3
-// input is current only while (a) Phase 3's packetIsCurrent holds for the versions it froze, (b) the funder's AI gate gives the same rule,
-// scope and rule id, and its disclosure wording is the join of every fresh disclosure rule's wording cut to its source's licence, as Phase
-// 3's builder joins it, and (c) every guidance section it holds is still one Phase 3's getSection returns (grant_packet_flags'
-// retrievable_item_ids), its licence in term on the client's day. A worker's ScopedDb (the service role, which may not read the packet's
-// flags) asks the SQL twin, public.grant_writer_input_current; tests/integration/grants/writer-contract.test.ts holds the two equal.
+// input is current only while (a) Phase 3's packetIsCurrent holds for the versions it froze, which also reads its nine blocks (ruling T26b-a
+// puts them in the SQL twin too); (b) the funder's AI gate gives the same rule, scope and rule id, its disclosure wording is the join of
+// every fresh disclosure rule's wording cut to its source's licence, as Phase 3's builder joins it, and (fix round 1, M1) those rules are the
+// ones the input lists; and (c) every guidance section it holds is still one Phase 3's getSection returns (grant_packet_flags'
+// retrievable_item_ids), its licence in term on the client's day, and (fix round 1, I1) with the words the input may quote from it unchanged.
+// A worker's ScopedDb (the service role, which may not read the packet's flags) asks the SQL twin, public.grant_writer_input_current;
+// tests/integration/grants/writer-contract.test.ts holds the two equal.
 export async function inputCurrent(db: SupabaseClient<Database> | ScopedDb, input: InputRow): Promise<boolean> {
   if (input.superseded_at !== null) return false;
   if (input.origin === "fixture") return true;
@@ -33,38 +43,46 @@ export async function inputCurrent(db: SupabaseClient<Database> | ScopedDb, inpu
   }
   const appId = input.application_id;
   const p = (input.packet as { packet: Frozen }).packet;
-  const sectionIds = [...p.guidance.examples.flatMap((e) => (e.sectionId === null ? [] : [e.sectionId])), ...p.guidance.sections.map((s) => s.id)];
+  // each guidance section the input holds, with the words it may quote from it (an example with no section is no section)
+  const held = [...p.guidance.examples.flatMap((e) => (e.sectionId === null ? [] : [{ id: e.sectionId, words: e.maxQuoteWords }])),
+    ...p.guidance.sections.map((s) => ({ id: s.id, words: s.maxQuoteWords }))];
   const [current, client, gate, flags, sections] = await Promise.all([
     packetIsCurrent(db, appId, p.versions),
     db.from("grant_applications").select("client_id").eq("id", appId).single().then((r) => read(r, "read the application"))
       .then(async (a) => read<{ timezone: string }>(await db.from("clients").select("timezone").eq("id", a.client_id).single(), "read the client")),
     db.rpc("grant_ai_drafting_scope", { p_application_id: appId }).then((r) => read(r, "read the AI rule")),
-    db.rpc("grant_packet_flags", { p_application_id: appId }).then((r) => read(r, "read the packet's flags") as { retrievable_item_ids: number[]; disclosure_rule_ids: number[] }),
-    sectionIds.length === 0 ? []
-      : db.from("grant_knowledge_sections").select("id, item:grant_knowledge_items!grant_knowledge_sections_item_id_fkey(id, licence_expires_on)").in("id", sectionIds)
-        .then((r) => read(r, "read the guidance sections")),
+    db.rpc("grant_packet_flags", { p_application_id: appId }).then((r) => read(r, "read the packet's flags") as { retrievable_item_ids: number[] }),
+    held.length === 0 ? []
+      : db.from("grant_knowledge_sections").select(`id, item:grant_knowledge_items!grant_knowledge_sections_item_id_fkey(${ITEM_LICENCE})`)
+        .in("id", held.map((h) => h.id)).then((r) => read(r, "read the guidance sections")),
   ]);
   if (!current) return false;
   const today = localDate(new Date(), client.timezone);
   const now = gate[0];
   if (!now || now.rule !== p.aiUse.rule || now.scope !== p.aiUse.scope || now.rule_id !== p.aiUse.ruleId) return false;
-  const inTerm = (expires: string | null) => expires === null || expires >= today;
-  const fresh = new Map(sections.map((s) => [s.id, Array.isArray(s.item) ? s.item[0] : s.item]));
-  if (!sectionIds.every((id) => { const k = fresh.get(id); return k && flags.retrievable_item_ids.includes(k.id) && inTerm(k.licence_expires_on); })) return false;
-  return p.aiUse.disclosureText === (await disclosureJoin(db, flags.disclosure_rule_ids, today));
+  const items = new Map(sections.map((s) => [s.id, Array.isArray(s.item) ? s.item[0] : s.item]));
+  const inForce = (h: (typeof held)[number]) => {
+    const k = items.get(h.id);
+    return !!k && flags.retrievable_item_ids.includes(k.id) && (k.licence_expires_on === null || k.licence_expires_on >= today)
+      && usableQuoteWords(k, today) === h.words;
+  };
+  if (!held.every(inForce)) return false;
+  const disclosures = await disclosuresNow(db, disclosureRuleIds(flags), today);
+  return p.aiUse.disclosureText === disclosures.text && sameList(p.aiUse.disclosures.map((d) => d.ruleId), disclosures.ruleIds);
 }
 
-// The disclosure wording Phase 3's builder sends now (aiUse.disclosureText): each fresh rule's wording, in id order, cut to its source's
-// licence on the client's day (quotedUnder), the nulls left out, joined by a blank line; null when none is left. A rule whose source the
-// caller cannot read gives no wording, as there.
-async function disclosureJoin(db: SupabaseClient<Database>, ruleIds: number[], today: string): Promise<string | null> {
-  if (ruleIds.length === 0) return null;
+const sameList = (a: number[], b: number[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+// The disclosures Phase 3's builder sends now: each fresh rule whose source the caller reads, in id order (ruleIds), and their wordings,
+// each cut to its source's licence on the client's day (quotedUnder), the nulls left out, joined by a blank line; null when none is left.
+async function disclosuresNow(db: SupabaseClient<Database>, ruleIds: number[], today: string): Promise<{ text: string | null; ruleIds: number[] }> {
+  if (ruleIds.length === 0) return { text: null, ruleIds: [] };
   const rules = read(await db.from("grant_ai_use_rules").select("id, disclosure_text, item_id").in("id", ruleIds).order("id"), "read the AI rules");
   const items = read(await db.from("grant_knowledge_items").select(ITEM_LICENCE).in("id", [...new Set(rules.map((r) => r.item_id))]), "read the AI rules' sources");
-  const worded = rules.flatMap((r) => {
+  const sent = rules.flatMap((r) => {
     const source = items.find((k) => k.id === r.item_id);
-    const text = source ? quotedUnder(r.disclosure_text, source, today) : null;
-    return text === null ? [] : [text];
+    return source ? [{ id: r.id, text: quotedUnder(r.disclosure_text, source, today) }] : [];
   });
-  return worded.length === 0 ? null : worded.join("\n\n");
+  const worded = sent.flatMap((d) => (d.text === null ? [] : [d.text]));
+  return { text: worded.length === 0 ? null : worded.join("\n\n"), ruleIds: sent.map((d) => d.id) };
 }

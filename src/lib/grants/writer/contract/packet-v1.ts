@@ -181,8 +181,11 @@ const AssessmentView = z.strictObject({
   reasons: z.array(words(1000)).max(50),
 });
 
-// A8: the licence of the record a quoted field quotes, and its link (kept when the text is cut or withheld)
-const QuoteLicence = z.strictObject({ licenceStatus: words(100), maxQuoteWords: z.int().min(0).nullable(), url: Https.nullable() });
+// A8: the licence of the record a quoted field quotes, and its link (kept when the text is cut or withheld). Ruling T26b-d: some state
+// agencies' pages are plain http, so either scheme; any other (javascript:, a relative link) is refused
+const QuoteLicence = z.strictObject({
+  licenceStatus: words(100), maxQuoteWords: z.int().min(0).nullable(), url: z.url({ protocol: /^https?$/ }).max(2000).nullable(),
+});
 
 const claims = list(ClaimView);
 const BriefSections = z.strictObject(Object.fromEntries(BRIEF_SECTION_KEYS.map((k) => [k, claims])) as Record<BriefSectionKey, typeof claims>);

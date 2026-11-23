@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(95);
+select plan(97);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -175,6 +175,18 @@ select is((select array[p.plan_unplaced, p.plan_hand_checks] from grant_proposal
   array['[{"note": null, "refKey": "item:3"}]', '[{"reason": "second_limit", "refKey": "item:8"}]']::jsonb[],
   'the unplaced criteria and the hand checks go on the proposal');
 select is((select count(*) from audit_log where action = 'grant_plan.build' and object_id = (select px from fx)::text), 1::bigint, 'one audit row');
+-- Task 26b fix round 1 (ruling T26b-c): a rule the research stored no typed value for is a hand check of its own reason
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select lives_ok($$select grant_plan_build(px, pg_temp.sk_with('{handChecks}', '[{"refKey": "item:8", "reason": "second_limit"}, {"refKey": "item:7", "reason": "no_typed_value"}]'))
+                  from fx$$, 'T26b-c: a hand check for a rule with no typed value is taken');
+reset role;
+select is((select p.plan_hand_checks from grant_proposals p where p.id = (select px from fx)),
+  '[{"reason": "second_limit", "refKey": "item:8"}, {"reason": "no_typed_value", "refKey": "item:7"}]'::jsonb, 'T26b-c: and stored with its reason');
+set local role authenticated;
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select grant_plan_build(px, (select j from sk where name = 'x')) from fx; -- the plan as built above, for the cases below
+reset role;
 create temp table ysec as select id from grant_proposal_sections where proposal_id = (select py from fx); -- Py's section, for the save below
 grant select on ysec to authenticated;
 

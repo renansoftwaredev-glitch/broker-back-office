@@ -18,7 +18,7 @@ export type SkeletonSection = {
 export type Skeleton = {
   sections: SkeletonSection[];
   unplacedCriteria: string[];
-  handChecks: { refKey: string; reason: "unknown_unit" | "no_matching_section" | "second_limit" }[];
+  handChecks: { refKey: string; reason: "unknown_unit" | "no_matching_section" | "second_limit" | "no_typed_value" }[];
   attachments: string[];
   budgetNeeded: boolean;
 };
@@ -101,7 +101,10 @@ export function buildSkeleton(input: WriterInputV1): Skeleton {
   const attachments: string[] = [];
   for (const r of req.submission) {
     const v = r.value;
-    if (v === null) continue; // the research stored no typed value: no limit or attachment to place
+    if (v === null) {
+      handChecks.push({ refKey: key(r.id), reason: "no_typed_value" }); // ruling T26b-c: still the funder's rule, checked by hand
+      continue;
+    }
     if (v.kind === "attachment") {
       attachments.push(v.name ?? r.text);
       continue;
@@ -118,6 +121,7 @@ export function buildSkeleton(input: WriterInputV1): Skeleton {
     else if (s.limit === null) s.limit = limit;
     else handChecks.push({ refKey: key(r.id), reason: "second_limit" });
   }
+  for (const r of req.budgetRules) if (r.value === null) handChecks.push({ refKey: key(r.id), reason: "no_typed_value" }); // T26b-c
 
   for (const s of sections) s.wordBudget = wordBudgetOf(input, s.criterionRefKeys, s.limit);
 
