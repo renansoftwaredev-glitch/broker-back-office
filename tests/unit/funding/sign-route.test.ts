@@ -7,6 +7,9 @@ import { FakeSupabase } from "../actions/fake-supabase";
 process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // FC7: this run's own KEK
 const admin = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => admin.client }));
+// ES-2a fix round 3 (P1): the route's post limit is counted per link and address in the integration tests (funding-signing); here every
+// post is the first of its minute
+vi.mock("@/lib/signing/link", async (actual) => ({ ...(await actual<typeof import("@/lib/signing/link")>()), portalPostTooMany: () => false }));
 
 import { POST } from "@/app/(public)/d/[token]/sign/route";
 import { APPLICATION_TITLE, CERTIFICATION } from "@/lib/funding/application-pdf";

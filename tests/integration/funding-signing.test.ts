@@ -897,3 +897,11 @@ test("fix 3: staff asking for an owner's link while that owner presses Sign: one
     expect(asked.error === null ? asked.data : asked.error.message).toSatisfy((v: unknown) => v === linkId || /already signed the application/.test(String(v)));
   }
 });
+
+// P1: Sign and send has the signer link's post limits, shared with the code step: 30 a minute per link [A]
+test("fix 3 (P1): Sign and send takes at most 30 posts a minute per link", async () => {
+  const f = await file("Lim2", false);
+  for (let n = 0; n < 30; n += 1) expect((await sign(f, { eRecords: false })).status).toBe(400);
+  const slow = await sign(f, { eRecords: false });
+  expect([slow.status, slow.headers.get("retry-after"), ((await slow.json()) as { error: string }).error]).toEqual([429, "60", "SLOW"]);
+});
