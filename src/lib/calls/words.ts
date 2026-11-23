@@ -1,5 +1,6 @@
 // Calls out by ring-my-phone (Task R4b-1): the rules and words the Call button, the thread, Settings > My calls and the actions share. Pure,
 // with no server imports. call_outcome_set (supabase/migrations/20261017212339_calls_outbound.sql) holds the same outcome rules.
+import { jobOffCode } from "@/lib/ai/activity-words";
 import type { CallReady } from "@/lib/calls/ready";
 import { normalizePhone } from "@/lib/contacts/phone";
 import { DEMO_WORDS } from "@/lib/demo/words";
@@ -268,6 +269,8 @@ const SKIP_WORDS: Record<string, string> = {
   AI_HEALTHCARE_EXCLUDED: "No AI summary: AI is off for healthcare clients.",
   AI_ADDON_NEEDED: "No AI summary: this client's plan has no AI.",
   AI_OFF: "No AI summary: AI is off for this client.", // AIO-1 B3
+  // AIO-1 fix round 1, item 12
+  [jobOffCode("call_summary")]: 'No AI summary: the AI job "Call summaries" is off for this client. An owner or admin can turn it back on in Settings, AI.',
   AI_CAP_REACHED: "No AI summary: this month's AI spending cap is reached.",
   AI_REPLIES_USED_UP: "No AI summary: this month's written replies are used up.",
   AI_NOT_CONFIGURED: "No AI summary: AI is not set up yet.",

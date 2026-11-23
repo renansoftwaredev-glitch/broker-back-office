@@ -99,9 +99,10 @@ export const clientFooter = (clientId: number): NavItem[] => [
   { href: "/hq", label: "Agency HQ", icon: Gauge },
 ];
 
-/** The agency's menu. `offer`: an owner or admin somewhere (Plans and prices, Team, Records and compliance); `owner`: Incidents too, and
- *  the Sales group's Demo line (Task DS-4, demo-sprint-spec.md §2 D-b, D-c: owners only; the home of every page under /agency/demo). */
-export function agencyMenu({ offer, owner }: { offer: boolean; owner: boolean }): NavGroup[] {
+/** The agency's menu. `offer`: an owner or admin somewhere (Plans and prices, Team, Records and compliance); `owner`: Incidents too.
+ *  `demoLine`: the Sales group's Demo line (Task DS-4, demo-sprint-spec.md §2 D-b, D-c: owners only; the home of every page under
+ *  /agency/demo), only for an owner of our own agency (AIO-1 fix round 1: demo_line_open, as the page and Start ask it). */
+export function agencyMenu({ offer, owner, demoLine = false }: { offer: boolean; owner: boolean; demoLine?: boolean }): NavGroup[] {
   return [
     {
       label: null,
@@ -111,7 +112,7 @@ export function agencyMenu({ offer, owner }: { offer: boolean; owner: boolean })
         { href: "/tasks", label: "My tasks", icon: ListChecks },
       ],
     },
-    ...(owner ? [{ label: "Sales", items: [{ href: "/agency/demo", label: "Demo line", icon: Headset, below: true }] }] : []),
+    ...(owner && demoLine ? [{ label: "Sales", items: [{ href: "/agency/demo", label: "Demo line", icon: Headset, below: true }] }] : []),
     {
       label: "Run the agency",
       items: [

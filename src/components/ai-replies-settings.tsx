@@ -113,7 +113,7 @@ export function AiRepliesSettings({ clientId, admin, unavailable, autoPilot, aut
   );
 }
 
-function Switch({ id, label, note, checked, disabled, onChange }: { id: string; label: string; note: string; checked: boolean; disabled: boolean; onChange: (on: boolean) => void }) {
+export function Switch({ id, label, note, checked, disabled, onChange }: { id: string; label: string; note: string; checked: boolean; disabled: boolean; onChange: (on: boolean) => void }) {
   return (
     <div className="flex items-start justify-between gap-4">
       <div className="flex min-w-0 flex-col gap-1">

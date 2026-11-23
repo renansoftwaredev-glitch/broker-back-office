@@ -1,6 +1,7 @@
 // Shared plumbing for the CRM server actions. Not a "use server" file: a server-action file may only export
 // async functions, and none of this is callable from the browser.
 import { z } from "zod";
+import { JOB_OFF_WORDS } from "@/lib/ai/activity-words";
 import { stripBidi } from "@/lib/bidi";
 import { normalizePhone } from "@/lib/contacts/phone";
 import { DEMO_WORDS } from "@/lib/demo/words";
@@ -403,6 +404,10 @@ export const CODE_MESSAGES: Record<string, string> = {
   DM006: "The demo line is only for Trifecta's own agency, so it is not available for your agency.",
   // AIO-1 B3: every model door refuses while an owner or admin has turned AI off for the client
   AI001: "AI is off for this client. An owner or admin can turn it back on in Settings, AI.",
+  // AIO-1 fix round 1, item 12: one AI job off (ai_run_begin, message_begin, ai_suggestion_store, receptionist_live); a door's own refusal
+  // names its job (JOB_OFF_WORDS)
+  AI002: "An AI job this needs is off for this client. An owner or admin can turn it back on in Settings, AI.",
+  ...JOB_OFF_WORDS,
 };
 
 // Plain messages only: the database error text is never passed on to the user.

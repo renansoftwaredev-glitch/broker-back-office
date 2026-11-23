@@ -62,7 +62,7 @@ export function replyInput(p: { messages: ThreadMessage[]; firstName: string | n
 /** Whether Suggest reply may run for this client: null yes; "used_up" past the month's AI (the button shows and says so); "off" never (a
  *  funding or credit client, a healthcare pack, no AI). The plan's count of written replies is taken when one is asked for (usage_take). */
 export function replyBlocked(statusOnly: boolean, facts: AiFacts | null): "off" | "used_up" | null {
-  const blocked = aiBlocked(statusOnly, facts);
+  const blocked = aiBlocked(statusOnly, facts, "suggest");
   return blocked === null ? null : blocked === "AI_CAP_REACHED" ? "used_up" : "off";
 }
 

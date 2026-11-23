@@ -4,10 +4,11 @@
 // agency only, aal2, its client not in Deleted), and only then reaches that prospect's client through scopedDb for the service-role definers.
 // A prospect the member cannot read answers as one that does not exist. Each returns only what the Try it screen shows.
 import { z } from "zod";
-import { attempt, begin, dbFailure, fail, recordId } from "@/lib/actions/common";
+import { attempt, begin, CODE_MESSAGES, dbFailure, fail, recordId } from "@/lib/actions/common";
 import type { ActionResult } from "@/lib/actions/result";
 import { type AfterChat, type ChatOpen, type ChatStep, type DemoLine, endChat, resumeChat, sayLine, startChat } from "@/lib/demo/chat";
 import { DEMO_WORDS, LINE_MAX } from "@/lib/demo/context";
+import { isOwnAgencyClient } from "@/lib/clients/own-agency";
 import { loadProspect } from "@/lib/demo/prospect";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -37,7 +38,10 @@ async function demoLine<S extends z.ZodType<{ prospectId: number }>>(schema: S, 
   if (error) throw dbFailure(error, "read the demo client");
   if (!client) throw fail(DEMO_WORDS.unavailable);
   const line: DemoLine = { prospect, zone: client.timezone, packKey: client.pack_key, userId };
-  return { data, line, db: scopedDb(createAdminSupabase(), prospect.client_id) };
+  const db = scopedDb(createAdminSupabase(), prospect.client_id);
+  // AIO-1 fix round 1 (security side note): a prospect outside our own agency (a chat opened before C608) takes no line, as demo_chat_begin
+  if (!(await isOwnAgencyClient(db))) throw fail(CODE_MESSAGES.DM005!);
+  return { data, line, db };
 }
 
 /** Try it opened: the chat to resume (its last line under 30 minutes old), or null; any other open chat of this prospect is ended first. */

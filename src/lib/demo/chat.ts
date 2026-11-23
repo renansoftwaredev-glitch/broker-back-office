@@ -8,6 +8,7 @@
 import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import { dbFailure, fail } from "@/lib/actions/common";
+import { jobOffCode, jobOffWords } from "@/lib/ai/activity-words";
 import { aiRun } from "@/lib/ai/run";
 import { AiError, type AiFacts, type AiUsage, aiBlocked, aiConfigured, type ReceptionistEvent, streamReceptionist } from "@/lib/ai/step";
 import { isStatusOnly } from "@/lib/automation/content";
@@ -141,7 +142,9 @@ const failureCode = (error: unknown) =>
   (error instanceof Error ? error.name : "unknown");
 
 // an AI guard's refusal, in the words the screen shows (§7)
-const blockedWords = (code: string) => (code === "AI_CAP_REACHED" ? DEMO_WORDS.aiCap : code === "AI_NOT_CONFIGURED" ? DEMO_WORDS.aiKey : DEMO_WORDS.aiOff);
+// AIO-1 fix round 1, item 12: the Demo line's job off says so by its name
+const blockedWords = (code: string) =>
+  code === "AI_CAP_REACHED" ? DEMO_WORDS.aiCap : code === "AI_NOT_CONFIGURED" ? DEMO_WORDS.aiKey : code === jobOffCode("demo_line") ? jobOffWords("demo_line") : DEMO_WORDS.aiOff;
 
 /** One typed line (Flow B): the text runner on the stored state with the real model and the live tools, saved; the cards and notifications for
  *  the on-call hand-off, a gas call and a message taken; the chat ended when the brain ends it or at 40 caller lines. A line that needs the
@@ -165,7 +168,7 @@ export async function sayLine(db: ScopedDb, line: DemoLine, input: { session: st
     const read = await db.rpc("ai_step_facts", {});
     if (read.error) throw dbFailure(read.error, "read the AI add-on");
     const ai = read.data as AiFacts | null;
-    const blocked = aiBlocked(isStatusOnly(line.packKey), ai) ?? (aiConfigured(opts.client) ? null : "AI_NOT_CONFIGURED");
+    const blocked = aiBlocked(isStatusOnly(line.packKey), ai, "demo_line") ?? (aiConfigured(opts.client) ? null : "AI_NOT_CONFIGURED");
     if (blocked) {
       refused = blockedWords(blocked);
       throw new AiError("AI_NOT_CONFIGURED");

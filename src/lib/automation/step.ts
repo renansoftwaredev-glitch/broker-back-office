@@ -22,6 +22,7 @@ import { issueInvoiceLink } from "@/lib/payments/invoice-link";
 import { ESTIMATE_TEXTS, RETRY_TEXTS } from "@/lib/payments/spec";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { addDays, DAY_MS, isoToWallClock, localDate, wallClockToIso } from "@/lib/time";
+import type { AiJob } from "@/lib/ai/activity-words";
 import { aiRun } from "@/lib/ai/run";
 import { AI_TIMEOUT_MS, AiError, type AiFacts, type AiKind, aiBlocked, aiConfigured, runAiStep } from "@/lib/ai/step";
 import { runChecks, saveCheck } from "@/lib/outreach/checks-pipeline";
@@ -1074,9 +1075,11 @@ const DEMO_AI = { draft: "Thank you for taking the time to share this. We are gl
 async function runAi(ctx: StepContext, node: ActionNode, spec: ActionSpec, params: Record<string, unknown>) {
   const { run } = ctx;
   const kind = AI_KINDS[node.kind]!;
-  const facts = await aiReady(ctx, node, spec);
-  if (!facts) return;
   const keys = kind === "classify" ? [params.source as AiInputKey] : (params.inputs as AiInputKey[]);
+  // AIO-1 fix round 1, item 12: a step that reads a review is the Review replies job, every other one Workflow AI steps
+  const job: AiJob = keys.some((key) => key.startsWith("review.")) ? "review_replies" : "workflow";
+  const facts = await aiReady(ctx, node, spec, job);
+  if (!facts) return;
   const input = await aiInput(ctx, keys);
   if (input === "REVIEW_GONE") return void (await stop(ctx, "exited", "REVIEW_GONE"));
   if (kind !== "draft" && !Object.values(input).some((value) => value.trim() !== "")) return fail(ctx, node, spec, "AI_NO_INPUT");
@@ -1101,7 +1104,7 @@ async function runAi(ctx: StepContext, node: ActionNode, spec: ActionSpec, param
         model: params.model === "opus" ? "opus" : "default",
         funding: ctx.client.packKey === "funding", // Ruling EN970: our own funding client's values reach the model stripped
         timeZone: ctx.client.timezone, // AIO-1 B12: "today" in a draft's or a summary's prompt
-        run: aiRun(ctx.db, "workflow"), // AIO-1 B3, B4: the client's ledger and AI switch
+        run: aiRun(ctx.db, job === "review_replies" ? "review_reply" : "workflow"), // AIO-1 B3, B4: the client's ledger, AI switch and job
         client: ctx.providers.ai,
       });
       await aiSpent(ctx, out);
@@ -1127,7 +1130,7 @@ async function runAi(ctx: StepContext, node: ActionNode, spec: ActionSpec, param
 
 // The checks before an AI step reads or calls anything (Task 33): the funding and credit exclusion, then having AI, the pack's healthcare flag
 // and the dollar cap (ai_step_facts). The facts, or null once the step has failed. Ruling EN970 (F2-P): our own funding client has AI.
-async function aiReady(ctx: StepContext, node: ActionNode, spec: ActionSpec): Promise<AiFacts | null> {
+async function aiReady(ctx: StepContext, node: ActionNode, spec: ActionSpec, job: AiJob): Promise<AiFacts | null> {
   if (ctx.statusOnly && !ownFunding(ctx.client.packKey, ctx.own === true)) {
     await fail(ctx, node, spec, "AI_PACK_EXCLUDED");
     return null;
@@ -1135,7 +1138,7 @@ async function aiReady(ctx: StepContext, node: ActionNode, spec: ActionSpec): Pr
   const { data, error } = await ctx.db.rpc("ai_step_facts", {});
   if (error) throw new DbError("read the AI add-on", error.code);
   const facts = data as AiFacts | null;
-  const blocked = aiBlocked(false, facts);
+  const blocked = aiBlocked(false, facts, job);
   if (blocked) {
     await fail(ctx, node, spec, blocked);
     return null;
@@ -1190,7 +1193,7 @@ async function runOutreach(ctx: StepContext, node: ActionNode, spec: ActionSpec,
     return void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id), vars: { ...texts(first.body, first.subject), approved } }));
   }
 
-  const facts = await aiReady(ctx, node, spec);
+  const facts = await aiReady(ctx, node, spec, "outreach");
   if (!facts) return;
   if (!ctx.demo && !aiConfigured(ctx.providers.ai)) return fail(ctx, node, spec, "AI_NOT_CONFIGURED");
   const key = { kind: "draft" as const, enrollmentId: run.id, nodeId: node.id, visitNo: run.visit_no };

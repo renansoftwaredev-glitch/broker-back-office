@@ -933,6 +933,26 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
+                },"client_ai_jobs_off": {
+                  Row: {
+                    "client_id": number,"created_at": string,"job": string,"turned_off_at": string,"turned_off_by": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"job": string,"turned_off_at"?: string,"turned_off_by"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"job"?: string,"turned_off_at"?: string,"turned_off_by"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "client_ai_jobs_off_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"client_ai_off": {
                   Row: {
                     "client_id": number,"created_at": string,"turned_off_at": string,"turned_off_by": string | null,"updated_at": string
@@ -4856,6 +4876,9 @@ isOneToOne: false
 "agency_set_alert_client":
 { Args: { "p_client_id": number }; Returns: undefined
                            },
+"ai_job_set":
+{ Args: { "p_client_id": number,"p_job": string,"p_on": boolean }; Returns: boolean
+                           },
 "ai_replies_set":
 { Args: { "p_auto_pilot": boolean,"p_auto_suggest": boolean,"p_client_id": number }; Returns: undefined
                            },
@@ -4878,7 +4901,7 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_conversation_id": number,"p_key": number,"p_lock": string }; Returns: string
                            },
 "ai_run_begin":
-{ Args: { "p_client_id": number,"p_door": string,"p_model": string }; Returns: number
+{ Args: { "p_client_id": number,"p_door": string,"p_job": string,"p_model": string }; Returns: number
                            },
 "ai_run_finish":
 { Args: { "p_client_id": number,"p_cost": number,"p_error": string,"p_id": number,"p_input": number,"p_model": string,"p_output": number,"p_status": string }; Returns: boolean

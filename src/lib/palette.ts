@@ -35,7 +35,7 @@ const OTHER_WORDS: Record<string, string> = {
 };
 
 // `own`: Trifecta's own account (Prospecting, and the own account's settings pages; Task R6a-7)
-type PageContext = { clientId: number | null; funding: boolean; admin: boolean; packKey: string | null; offer: boolean; owner: boolean; access?: ModuleAccess; own?: boolean };
+type PageContext = { clientId: number | null; funding: boolean; admin: boolean; packKey: string | null; offer: boolean; owner: boolean; demoLine?: boolean; access?: ModuleAccess; own?: boolean };
 
 const fromItem = (item: NavItem, detail: string): PaletteEntry => ({
   id: `page:${item.href}`,
@@ -49,7 +49,7 @@ const fromItem = (item: NavItem, detail: string): PaletteEntry => ({
 
 /** Every page and setting the member can open from here, and the things to do. `access`: the client's plan (gated items need it). */
 export function pageEntries(ctx: PageContext): PaletteEntry[] {
-  const agency = agencyMenu({ offer: ctx.offer, owner: ctx.owner }).flatMap((g) => g.items.map((item) => fromItem(item, "Agency")));
+  const agency = agencyMenu({ offer: ctx.offer, owner: ctx.owner, demoLine: ctx.demoLine }).flatMap((g) => g.items.map((item) => fromItem(item, "Agency")));
   if (ctx.clientId === null) {
     return [...agency, ...(ctx.offer ? [{ id: "do:new-client", group: "Do something" as const, label: "New client", href: "/clients/new", icon: "plus" as const }] : [])];
   }

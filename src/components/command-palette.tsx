@@ -48,7 +48,7 @@ export function Kbd({ children, className }: { children: React.ReactNode; classN
 const inField = (target: EventTarget | null) =>
   target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 
-export function CommandPalette({ clients, offer, owner }: { clients: SidebarClient[]; offer: boolean; owner: boolean }) {
+export function CommandPalette({ clients, offer, owner, demoLine }: { clients: SidebarClient[]; offer: boolean; owner: boolean; demoLine: boolean }) {
   const pathname = usePathname();
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -134,11 +134,11 @@ export function CommandPalette({ clients, offer, owner }: { clients: SidebarClie
   const local = useMemo(
     () => [
       // owner-and-admin settings only for an owner or admin of this client's agency (review M5); the agency's pages by role anywhere
-      ...pageEntries({ clientId, funding: client?.packKey === "funding", admin: client?.admin === true, packKey: client?.packKey ?? null, offer, owner, access: client?.entitlements, own: client?.trifecta === true }),
+      ...pageEntries({ clientId, funding: client?.packKey === "funding", admin: client?.admin === true, packKey: client?.packKey ?? null, offer, owner, demoLine, access: client?.entitlements, own: client?.trifecta === true }),
       ...(clientId !== null && workflows?.clientId === clientId ? workflowEntries(clientId, workflows.list) : []),
       ...(scope === null ? clientEntries(clients) : []),
     ],
-    [clientId, client, offer, owner, workflows, scope, clients],
+    [clientId, client, offer, owner, demoLine, workflows, scope, clients],
   );
   const remote = searchKey && found?.key === searchKey ? found.entries : [];
   const searching = !!searchKey && found?.key !== searchKey;

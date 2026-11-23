@@ -378,7 +378,7 @@ export async function draftOutreachForLead(
   const demo = await isDemo(db, leadId);
   if (!demo && !aiConfigured(opts.client)) throw new AiError("AI_NOT_CONFIGURED");
   const facts = await aiFacts(db);
-  const blocked = aiBlocked(false, facts);
+  const blocked = aiBlocked(false, facts, "outreach");
   if (blocked) throw new OutreachDraftError(blocked);
   const context = await outreachContext(db, leadId, step, { now: opts.now });
   if (demo) {
@@ -574,7 +574,7 @@ export async function saveFactCheck(people: SupabaseClient<Database>, db: Scoped
   if (error) throw new DbError("read the account", error.code);
   const agency = (data as { agencies: { is_demo: boolean } | { is_demo: boolean }[] | null } | null)?.agencies;
   if ((Array.isArray(agency) ? agency[0] : agency)?.is_demo === true) return demoFactCheck;
-  if (aiBlocked(false, await aiFacts(db))) return async () => ({ result: "unavailable", reasons: [FACT_UNAVAILABLE] });
+  if (aiBlocked(false, await aiFacts(db), "outreach")) return async () => ({ result: "unavailable", reasons: [FACT_UNAVAILABLE] });
   return (sheet, r) => factCheck(sheet, r, { run: aiRun(db, "fact_check"), spend: spendOn(db) });
 }
 
@@ -582,7 +582,7 @@ export async function saveFactCheck(people: SupabaseClient<Database>, db: Scoped
 // model; no AI for the account (or its cap) is unavailable and calls nothing; else on Trifecta's key (no key: factCheck calls nothing).
 export async function serviceFactCheck(db: ScopedDb, leadId: number, client?: Anthropic): Promise<FactCheck> {
   if (await isDemo(db, leadId)) return demoFactCheck;
-  if (aiBlocked(false, await aiFacts(db))) return async () => ({ result: "unavailable", reasons: [FACT_UNAVAILABLE] });
+  if (aiBlocked(false, await aiFacts(db), "outreach")) return async () => ({ result: "unavailable", reasons: [FACT_UNAVAILABLE] });
   return (sheet, r) => factCheck(sheet, r, { run: aiRun(db, "fact_check"), spend: spendOn(db), ...(client && { client }) });
 }
 

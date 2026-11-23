@@ -14,6 +14,7 @@ import { AI_INPUT_KEYS, AUTOPILOT_INPUT_KEYS, REPLY_INPUT_KEYS } from "@/lib/aut
 import { testBase } from "@/lib/connectors/test-override";
 import { KNOWLEDGE_BUDGET } from "@/lib/receptionist/knowledge-words";
 import { todayWords } from "@/lib/time";
+import { type AiJob, type AiJobOffCode, jobOffCode } from "./activity-words";
 import { hasAmount } from "./amounts";
 import { fundingSafe, fundingSafeJson } from "./funding-input";
 import { linkLike, SCHEME_LINK } from "./link-like";
@@ -66,6 +67,7 @@ export const AI_TIMEOUT_MS = 20_000;
 export type AiCode =
   | "AI_NOT_CONFIGURED"
   | "AI_OFF" // AIO-1 B3: an owner or admin turned all AI off for the client (ai_run_begin's AI001)
+  | AiJobOffCode // AIO-1 fix round 1, item 12: the door's own job turned off (ai_run_begin's AI002)
   | "AI_REFUSED"
   | "AI_AMOUNT"
   | "AI_BAD_OUTPUT"
@@ -96,14 +98,17 @@ export class AiError extends Error {
 // What ai_step_facts answers (migration 20261015010906_ai_plan_tier): `addon` is having AI at all (the plan's tier, Stripe's add-on or the
 // agency's own client); `plan_counts`: the plan counts each call against its written replies (usage_take 'ai_messages'). Ruling EN970
 // (F2-P): a client of Trifecta's own agency has AI with no add-on and `cap_cents` null, no monthly cap.
-// AIO-1: `ai_off`, an owner or admin turned all AI off for the client (B3); `timezone`, the client's, for today's date in a prompt (B12).
-export type AiFacts = { addon: boolean; tier: string | null; plan_counts: boolean; hipaa: boolean; never: string[]; jobs: string[]; used_microcents: number; cap_cents: number | null; ai_off?: boolean; timezone?: string };
+// AIO-1: `ai_off`, an owner or admin turned all AI off for the client (B3); `timezone`, the client's, for today's date in a prompt (B12);
+// `jobs_off` (fix round 1, item 12), the jobs an owner or admin turned off (Auto-pilot's own switch is client_ai_replies').
+export type AiFacts = { addon: boolean; tier: string | null; plan_counts: boolean; hipaa: boolean; never: string[]; jobs: string[]; used_microcents: number; cap_cents: number | null; ai_off?: boolean; timezone?: string; jobs_off?: string[] };
 
 /** Why an AI step may not call anything for this client, or null. `off` first, before any read: a status-only (funding or credit) client
- *  but a funding client of our own agency (aiOff, Ruling EN970). Then AIO-1 B3's switch (every door's run refuses it too, fail closed). */
-export function aiBlocked(off: boolean, facts: AiFacts | null): "AI_PACK_EXCLUDED" | "AI_OFF" | "AI_ADDON_NEEDED" | "AI_HEALTHCARE_EXCLUDED" | "AI_CAP_REACHED" | null {
+ *  but a funding client of our own agency (aiOff, Ruling EN970). Then AIO-1 B3's switch, then the caller's own job's (item 12; every door's
+ *  run refuses both too, fail closed). */
+export function aiBlocked(off: boolean, facts: AiFacts | null, job: AiJob): "AI_PACK_EXCLUDED" | "AI_OFF" | AiJobOffCode | "AI_ADDON_NEEDED" | "AI_HEALTHCARE_EXCLUDED" | "AI_CAP_REACHED" | null {
   if (off) return "AI_PACK_EXCLUDED";
   if (facts?.ai_off === true) return "AI_OFF";
+  if (facts?.jobs_off?.includes(job)) return jobOffCode(job);
   if (!facts?.addon) return "AI_ADDON_NEEDED";
   if (facts.hipaa) return "AI_HEALTHCARE_EXCLUDED";
   // Review M8: the count of written replies is taken atomically (usage_take, row lock) before each call; this dollar backstop is read
@@ -290,38 +295,47 @@ export function anthropic(given?: Anthropic): Anthropic {
   return new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY?.trim(), baseURL, maxRetries: 0, timeout: AI_TIMEOUT_MS });
 }
 
-// One call with structured output (the documented form: output_config.format from the zod schema, no beta header for it): the answer's JSON,
-// not yet checked against the schema, and what the call cost. A refusal (stop_reason first), a cut-off or unreadable answer and an API
-// failure throw AiError, with the usage of a billed call.
-async function ask(p: { client?: Anthropic; model: string; system: string; data: string; schema: z.ZodType; maxTokens: number; timeoutMs?: number }): Promise<Answered> {
-  const client = anthropic(p.client);
-  let message: Awaited<ReturnType<Anthropic["beta"]["messages"]["create"]>>;
-  try {
-    message = await client.beta.messages.create({
-      model: p.model,
-      max_tokens: p.maxTokens,
-      system: p.system,
-      // Review M1: "<" escaped (JSON keeps its meaning), so a value that types </input> never closes the data tag
-      messages: [{ role: "user", content: `<input>\n${p.data.replace(/</g, "\\u003c")}\n</input>` }],
-      output_config: { effort: "low", format: betaZodOutputFormat(p.schema) },
-      ...(p.model !== "claude-haiku-5-5" && { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
-      stream: false,
-    }, p.timeoutMs === undefined ? undefined : { timeout: p.timeoutMs, maxRetries: 0 }); // Task R6b-3: a caller's own time limit, never retried
-  } catch (error) {
-    throw failure(error);
-  }
-  if (!("content" in message)) throw new AiError("AI_NO_ANSWER");
-  // Review M7: the model that served the turn (a fallback may have), for the log and the price of a hop that names none
-  const served = typeof message.model === "string" && message.model ? message.model : p.model;
-  const usage = usageOf(served, message.usage as Usage);
-  if (message.stop_reason === "refusal") throw new AiError("AI_REFUSED", null, null, usage);
-  if (message.stop_reason === "max_tokens") throw new AiError("AI_BAD_OUTPUT", null, null, usage);
-  const text = message.content.find((block) => block.type === "text")?.text;
-  try {
-    return { raw: JSON.parse(text ?? ""), usage, out: { model: served, tokens: usage.tokens, costMicrocents: usage.costMicrocents } };
-  } catch {
-    throw new AiError("AI_BAD_OUTPUT", null, null, usage);
-  }
+// One call with structured output (the documented form: output_config.format from the zod schema, no beta header for it) under its run:
+// begun first (AI or its job off: nothing is sent), then the answer's JSON and what the call cost go to `read`, which checks them; its
+// result, or the failure, is written to the run. A refusal (stop_reason first), a cut-off or unreadable answer and an API failure throw
+// AiError, with the usage of a billed call. Fix round 1 (security M1, M2): the run is asked here, beside the call, so no helper reaches the
+// model without one.
+async function ask<T extends Answered["out"]>(
+  p: { client?: Anthropic; model: string; system: string; data: string; schema: z.ZodType; maxTokens: number; timeoutMs?: number; run: AiRun },
+  read: (answered: Answered) => T,
+): Promise<T> {
+  return metered(p.run, p.model, async () => {
+    const client = anthropic(p.client);
+    let message: Awaited<ReturnType<Anthropic["beta"]["messages"]["create"]>>;
+    try {
+      message = await client.beta.messages.create({
+        model: p.model,
+        max_tokens: p.maxTokens,
+        system: p.system,
+        // Review M1: "<" escaped (JSON keeps its meaning), so a value that types </input> never closes the data tag
+        messages: [{ role: "user", content: `<input>\n${p.data.replace(/</g, "\\u003c")}\n</input>` }],
+        output_config: { effort: "low", format: betaZodOutputFormat(p.schema) },
+        ...(p.model !== "claude-haiku-5-5" && { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
+        stream: false,
+      }, p.timeoutMs === undefined ? undefined : { timeout: p.timeoutMs, maxRetries: 0 }); // Task R6b-3: a caller's own time limit, never retried
+    } catch (error) {
+      throw failure(error);
+    }
+    if (!("content" in message)) throw new AiError("AI_NO_ANSWER");
+    // Review M7: the model that served the turn (a fallback may have), for the log and the price of a hop that names none
+    const served = typeof message.model === "string" && message.model ? message.model : p.model;
+    const usage = usageOf(served, message.usage as Usage);
+    if (message.stop_reason === "refusal") throw new AiError("AI_REFUSED", null, null, usage);
+    if (message.stop_reason === "max_tokens") throw new AiError("AI_BAD_OUTPUT", null, null, usage);
+    const text = message.content.find((block) => block.type === "text")?.text;
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text ?? "");
+    } catch {
+      throw new AiError("AI_BAD_OUTPUT", null, null, usage);
+    }
+    return read({ raw, usage, out: { model: served, tokens: usage.tokens, costMicrocents: usage.costMicrocents } });
+  }, outUsage);
 }
 
 // Task R6b-2 (EN428 C11): a prospecting email's structure is the longest answer (up to 20 sentences); room for it after the low-effort thinking
@@ -350,12 +364,11 @@ export async function runAiStructured<T>(step: {
   costMicrocents: number;
 }> {
   const data = step.funding ? safeJson(step.input) : step.input;
-  return metered(step.run, AI_MODELS[step.kind], async () => {
-    const answered = await ask({ client: step.client, model: AI_MODELS[step.kind], system: step.system, data, schema: step.schema, maxTokens: STRUCTURED_MAX_TOKENS, timeoutMs: step.timeoutMs });
+  return ask({ client: step.client, model: AI_MODELS[step.kind], system: step.system, data, schema: step.schema, maxTokens: STRUCTURED_MAX_TOKENS, timeoutMs: step.timeoutMs, run: step.run }, (answered) => {
     const parsed = step.schema.safeParse(answered.raw);
     if (!parsed.success) throw new AiError("AI_BAD_OUTPUT", null, null, answered.usage);
     return { ...answered.out, output: parsed.data };
-  }, outUsage);
+  });
 }
 
 // AIO-1 B12: the kinds whose prompt depends on dates (a follow-up, a reminder, a booking, a summary's "today", a deadline): their input
@@ -366,10 +379,6 @@ const TODAY_RULE = '"today" is today\'s weekday and date where the business is: 
 type StepOut = { output: string; model: string; tokens: { input: number; output: number }; costMicrocents: number; handover?: AutoHandover | null };
 export function runAiStep(step: RunAiStepInput): Promise<StepOut> {
   const model = step.model === "opus" ? AI_MODELS.opus : AI_MODELS[step.kind];
-  return metered(step.run, model, () => stepCall(step, model), outUsage);
-}
-
-async function stepCall(step: RunAiStepInput, model: string): Promise<StepOut> {
   const labels = (step.labels ?? []).map((label) => label.trim().toLowerCase());
   const safe = step.funding ? fundingSafe : (text: string) => text;
   // F2-P fix round 1 (review M2): a draft's instructions are stripped too before they enter the system prompt
@@ -389,7 +398,11 @@ async function stepCall(step: RunAiStepInput, model: string): Promise<StepOut> {
   const cap = (name: string) => (step.kind === "call" ? TRANSCRIPT_MAX : name === "business.knowledge" ? KNOWLEDGE_MAX : INPUT_MAX);
   const input = Object.fromEntries(keys.flatMap((name) => (typeof step.input[name] === "string" ? [[name, safe(step.input[name]).slice(0, cap(name))]] : [])));
   if (DATED_KINDS.has(step.kind)) input.today = todayWords(step.timeZone); // code's, never a caller's value
-  const { raw, usage, out } = await ask({ client: step.client, model, system, data: JSON.stringify(input), schema: SCHEMAS[step.kind], maxTokens: MAX_TOKENS });
+  return ask({ client: step.client, model, system, data: JSON.stringify(input), schema: SCHEMAS[step.kind], maxTokens: MAX_TOKENS, run: step.run }, (answered) => checked(step, labels, answered));
+}
+
+// A step's answer checked for its kind (AI_BAD_OUTPUT, AI_AMOUNT, each with the call's cost): the label, the summary's lines, the handover or the text
+function checked(step: RunAiStepInput, labels: string[], { raw, usage, out }: Answered): StepOut {
   const bad = () => new AiError("AI_BAD_OUTPUT", null, null, usage);
 
   if (step.kind === "classify") {
@@ -491,99 +504,93 @@ export async function* streamReceptionist(p: {
   signal?: AbortSignal;
 }): AsyncGenerator<ReceptionistEvent> {
   const client = anthropic(p.client);
-  // AIO-1 B3, B4: the run first (AI off: nothing is called); its result once, whichever way the turn ends (a consumer that stops early too)
+  // AIO-1 B3, B4: the run first (AI or its job off: nothing is called), beside the call (fix round 1, security M2). Review L3: `done` is
+  // yielded first and the result written once, in finally, whichever way the turn ends (a consumer that stops early: cancelled)
   const finish = await p.run.begin(AI_MODELS.receptionist);
-  let ended: AiRunEnd | null = null;
-  const end = async (result: AiRunEnd) => {
-    if (ended) return;
-    ended = result;
-    await finish(result);
-  };
-  try {
-    for await (const event of receptionistTurn(p, client)) {
-      if (event.type === "done") await end({ status: event.cancelled ? "cancelled" : "ok", model: event.usage.model, tokens: event.usage.tokens, costMicrocents: event.usage.costMicrocents, code: null });
-      yield event;
-    }
-  } catch (error) {
-    await end(failedEnd(error, AI_MODELS.receptionist));
-    throw error;
-  } finally {
-    await end({ status: "cancelled", model: AI_MODELS.receptionist, tokens: { input: 0, output: 0 }, costMicrocents: 0, code: null });
-  }
-}
-
-async function* receptionistTurn(p: Parameters<typeof streamReceptionist>[0], client: Anthropic): AsyncGenerator<ReceptionistEvent> {
-  // the conversation starts and ends with the caller (Haiku 5.5 takes no prefill): the opener before it and a line played after it are dropped
-  const first = p.turns.findIndex((turn) => turn.who === "caller");
-  const last = p.turns.findLastIndex((turn) => turn.who === "caller");
-  if (first === -1) throw new AiError("AI_BAD_OUTPUT");
-  const messages: Anthropic.MessageParam[] = p.turns
-    .slice(first, last + 1)
-    .map((turn) => (turn.who === "caller" ? { role: "user", content: `<input>\n${(p.funding ? fundingSafe(turn.text) : turn.text).replace(/</g, "\\u003c")}\n</input>` } : { role: "assistant", content: turn.text }));
-  const facts = p.funding ? Object.fromEntries(Object.entries(p.facts).map(([key, value]) => [key, fundingSafe(value)])) : p.facts;
+  let pending: AiRunEnd | null = null;
   let model: string = AI_MODELS.receptionist;
   const usage: Usage = {};
   let streamed = 0; // characters of text and tool input, to estimate the output of a cancelled call
   const cost = () => usageOf(model, { ...usage, output_tokens: Math.max(count(usage.output_tokens), Math.ceil(streamed / 3)) });
-  let stream: AsyncIterable<Anthropic.RawMessageStreamEvent>;
+  const done = (cancelled: boolean): ReceptionistEvent => {
+    const used = cost();
+    pending = { status: cancelled ? "cancelled" : "ok", model: used.model, tokens: used.tokens, costMicrocents: used.costMicrocents, code: null };
+    return { type: "done", usage: used, cancelled };
+  };
   try {
-    stream = await client.messages.create(
-      {
-        model,
-        max_tokens: RECEPTIONIST_MAX_TOKENS,
-        system: [{ type: "text", text: p.system, cache_control: { type: "ephemeral" } }, { type: "text", text: asData(facts) }],
-        messages,
-        tools: p.tools,
-        tool_choice: { type: "auto", disable_parallel_tool_use: true },
-        thinking: { type: "disabled" },
-        output_config: { effort: "low" },
-        stream: true,
-      },
-      { signal: p.signal, timeout: RECEPTIONIST_TIMEOUT_MS, maxRetries: 0 },
-    );
-  } catch (error) {
-    if (p.signal?.aborted) return yield { type: "done", usage: cost(), cancelled: true };
-    throw failure(error);
-  }
-  let text = "";
-  let tool: { index: number; name: string; json: string } | null = null;
-  let toolSent = false;
-  let stop: string | null = null;
-  try {
-    for await (const event of stream) {
-      if (event.type === "message_start") {
-        model = event.message.model || model;
-        Object.assign(usage, event.message.usage);
-      } else if (event.type === "message_delta") {
-        stop = event.delta.stop_reason ?? stop;
-        for (const [key, value] of Object.entries(event.usage)) if (value !== null && value !== undefined) Object.assign(usage, { [key]: value });
-      } else if (event.type === "content_block_start" && event.content_block.type === "tool_use" && !tool) {
-        tool = { index: event.index, name: event.content_block.name, json: "" };
-      } else if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
-        text += event.delta.text;
-        streamed += event.delta.text.length;
-        for (let found = SENTENCE_END.exec(text); found; found = SENTENCE_END.exec(text)) {
-          const sentence = text.slice(0, found.index + found[0].length).trim();
-          text = text.slice(found.index + found[0].length);
-          if (sentence) yield { type: "sentence", text: sentence };
-        }
-      } else if (event.type === "content_block_delta" && event.delta.type === "input_json_delta" && tool?.index === event.index) {
-        tool.json += event.delta.partial_json;
-        streamed += event.delta.partial_json.length;
-      } else if (event.type === "content_block_stop" && tool?.index === event.index && !toolSent) {
-        toolSent = true;
-        let input: unknown = null; // unreadable JSON: toolCall refuses it
-        try {
-          input = tool.json.trim() ? JSON.parse(tool.json) : {};
-        } catch {}
-        yield { type: "tool", name: tool.name, input };
-      }
+    // the conversation starts and ends with the caller (Haiku 5.5 takes no prefill): the opener before it and a line played after it are dropped
+    const first = p.turns.findIndex((turn) => turn.who === "caller");
+    const last = p.turns.findLastIndex((turn) => turn.who === "caller");
+    if (first === -1) throw new AiError("AI_BAD_OUTPUT");
+    const messages: Anthropic.MessageParam[] = p.turns
+      .slice(first, last + 1)
+      .map((turn) => (turn.who === "caller" ? { role: "user", content: `<input>\n${(p.funding ? fundingSafe(turn.text) : turn.text).replace(/</g, "\\u003c")}\n</input>` } : { role: "assistant", content: turn.text }));
+    const facts = p.funding ? Object.fromEntries(Object.entries(p.facts).map(([key, value]) => [key, fundingSafe(value)])) : p.facts;
+    let stream: AsyncIterable<Anthropic.RawMessageStreamEvent>;
+    try {
+      stream = await client.messages.create(
+        {
+          model,
+          max_tokens: RECEPTIONIST_MAX_TOKENS,
+          system: [{ type: "text", text: p.system, cache_control: { type: "ephemeral" } }, { type: "text", text: asData(facts) }],
+          messages,
+          tools: p.tools,
+          tool_choice: { type: "auto", disable_parallel_tool_use: true },
+          thinking: { type: "disabled" },
+          output_config: { effort: "low" },
+          stream: true,
+        },
+        { signal: p.signal, timeout: RECEPTIONIST_TIMEOUT_MS, maxRetries: 0 },
+      );
+    } catch (error) {
+      if (p.signal?.aborted) return yield done(true);
+      throw failure(error);
     }
+    let text = "";
+    let tool: { index: number; name: string; json: string } | null = null;
+    let toolSent = false;
+    let stop: string | null = null;
+    try {
+      for await (const event of stream) {
+        if (event.type === "message_start") {
+          model = event.message.model || model;
+          Object.assign(usage, event.message.usage);
+        } else if (event.type === "message_delta") {
+          stop = event.delta.stop_reason ?? stop;
+          for (const [key, value] of Object.entries(event.usage)) if (value !== null && value !== undefined) Object.assign(usage, { [key]: value });
+        } else if (event.type === "content_block_start" && event.content_block.type === "tool_use" && !tool) {
+          tool = { index: event.index, name: event.content_block.name, json: "" };
+        } else if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
+          text += event.delta.text;
+          streamed += event.delta.text.length;
+          for (let found = SENTENCE_END.exec(text); found; found = SENTENCE_END.exec(text)) {
+            const sentence = text.slice(0, found.index + found[0].length).trim();
+            text = text.slice(found.index + found[0].length);
+            if (sentence) yield { type: "sentence", text: sentence };
+          }
+        } else if (event.type === "content_block_delta" && event.delta.type === "input_json_delta" && tool?.index === event.index) {
+          tool.json += event.delta.partial_json;
+          streamed += event.delta.partial_json.length;
+        } else if (event.type === "content_block_stop" && tool?.index === event.index && !toolSent) {
+          toolSent = true;
+          let input: unknown = null; // unreadable JSON: toolCall refuses it
+          try {
+            input = tool.json.trim() ? JSON.parse(tool.json) : {};
+          } catch {}
+          yield { type: "tool", name: tool.name, input };
+        }
+      }
+    } catch (error) {
+      if (p.signal?.aborted) return yield done(true);
+      throw failure(error);
+    }
+    if (stop === "refusal") throw new AiError("AI_REFUSED", null, null, cost());
+    if (text.trim()) yield { type: "sentence", text: text.trim() };
+    yield done(false);
   } catch (error) {
-    if (p.signal?.aborted) return yield { type: "done", usage: cost(), cancelled: true };
-    throw failure(error);
+    pending ??= failedEnd(error, AI_MODELS.receptionist);
+    throw error;
+  } finally {
+    await finish(pending ?? { status: "cancelled", model: AI_MODELS.receptionist, tokens: { input: 0, output: 0 }, costMicrocents: 0, code: null });
   }
-  if (stop === "refusal") throw new AiError("AI_REFUSED", null, null, cost());
-  if (text.trim()) yield { type: "sentence", text: text.trim() };
-  yield { type: "done", usage: cost(), cancelled: false };
 }

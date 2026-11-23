@@ -8,6 +8,7 @@
 import "server-only";
 import { z } from "zod";
 import type { Supabase } from "@/lib/actions/common";
+import { jobOffCode, jobOffWords } from "@/lib/ai/activity-words";
 import { aiRun } from "@/lib/ai/run";
 import { AiError, type AiFacts, aiBlocked, aiConfigured, FIXED_RULES, runAiStructured } from "@/lib/ai/step";
 import { stripBidi } from "@/lib/bidi";
@@ -144,8 +145,12 @@ export async function prefillFromSite(p: { supabase: Supabase; clientId: number;
   const db = scopedDb(createAdminSupabase(), p.clientId);
   const ai = await db.rpc("ai_step_facts", {});
   if (ai.error) throw new Error(`could not read the AI add-on (${ai.error.code})`);
-  const blocked = aiBlocked(false, ai.data as AiFacts | null);
-  if (blocked) return failed(blocked === "AI_CAP_REACHED" ? "This demo's monthly limit is reached." : blocked === "AI_OFF" ? "AI is off for this demo." : "This demo can't pick out facts.", saved);
+  const blocked = aiBlocked(false, ai.data as AiFacts | null, "demo_line");
+  if (blocked) {
+    const words = blocked === "AI_CAP_REACHED" ? "This demo's monthly limit is reached." : blocked === "AI_OFF" ? "AI is off for this demo."
+      : blocked === jobOffCode("demo_line") ? jobOffWords("demo_line") : "This demo can't pick out facts."; // item 12: the Demo line's job off
+    return failed(words, saved);
+  }
   if (!aiConfigured()) return failed("Picking out facts is not set up on this server.", saved);
   const spent = async (usage: { model: string; costMicrocents: number }) => {
     const added = await db.rpc("ai_usage_add", { p_model: usage.model, p_cost: usage.costMicrocents });

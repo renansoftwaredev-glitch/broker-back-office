@@ -4,18 +4,25 @@
 // failure throws DbError, nothing called either), else writes the row (client, door, model, started_at). After the call the row gets its
 // result (status, tokens, cost, error code; ai_run_finish). No prompt or answer text is passed or kept. tests/unit/ai/funding-input.test.ts
 // pins that every call of a door names its run, and that each door file asks a run for each call to the model.
+// Fix round 1, item 12: each door names its job (AI_DOOR_JOBS); ai_run_begin refuses AI002 while that job is off for the client, which the
+// door throws as the job's own code (jobOffCode), so its words name the job. A door with no job is refused there (22023, DbError: fail closed).
 import "server-only";
 import { DbError } from "@/lib/automation/errors";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
-import type { AiDoor } from "./activity-words";
+import { AI_DOOR_JOBS, type AiDoor, jobOffCode } from "./activity-words";
 import { AiError, type AiRun } from "./step";
 
 /** The client's run ledger for one door, through the client's own scopedDb. */
 export function aiRun(db: ScopedDb, door: AiDoor): AiRun {
+  const job = AI_DOOR_JOBS[door];
   return {
     async begin(model) {
-      const begun = await db.rpc("ai_run_begin", { p_door: door, p_model: model });
-      if (begun.error) throw begun.error.code === "AI001" ? new AiError("AI_OFF") : new DbError("start the AI run", begun.error.code);
+      const begun = await db.rpc("ai_run_begin", { p_door: door, p_job: job, p_model: model });
+      if (begun.error) {
+        if (begun.error.code === "AI001") throw new AiError("AI_OFF");
+        if (begun.error.code === "AI002") throw new AiError(jobOffCode(job));
+        throw new DbError("start the AI run", begun.error.code);
+      }
       const id = begun.data as number;
       return async (end) => {
         const { error } = await db.rpc("ai_run_finish", {

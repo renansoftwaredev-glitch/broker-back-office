@@ -1,6 +1,7 @@
 // The run log in plain words (spec 9, like src/lib/sync/describe.ts): a sentence for every reason code the engine writes, one for every
 // history line, why a run started, and the names of steps and triggers. Names are joined in when a page renders, never stored.
 // No server imports: the run log (server), the builder's test panel (client) and the executor's task titles (step.ts) read it.
+import { AI_JOBS, type AiJob, jobOffCode } from "@/lib/ai/activity-words";
 import { formatCount } from "@/lib/format";
 import { actionSpec, triggerSpec } from "./catalog";
 import type { WorkflowDefinition, WorkflowNode, WorkflowTrigger } from "./definition";
@@ -290,6 +291,8 @@ export const REASON_TEXT: Record<string, string> = {
   NO_PAYMENT: "the invoice has no payment to refund",
   REFUND_NOT_SUPPORTED: "the payment's provider does not refund from a workflow",
   REFUND_IN_STRIPE: "the payment was recorded while Stripe could not be reached, so it has no Stripe payment to refund here; refund it in Stripe",
+  // AIO-1 fix round 1 (security L2): Stripe answers the same refund the same way for 24 hours
+  REFUND_REFUSED: "Stripe refused this refund, and trying again within a day gets the same answer; check the payment in Stripe and refund it there by hand if it is still owed",
   // subscriptions (Task 37)
   NO_SUBSCRIPTION: "there is no subscription to work from",
   NO_OTHER_SUBSCRIPTION: "the contact has no other running subscription at that provider",
@@ -378,7 +381,7 @@ export const REASON_TEXT: Record<string, string> = {
   STRIPE_DISCONNECTING: "Stripe is being disconnected for this client",
   STRIPE_ANSWER_INVALID: "Stripe's answer could not be read",
   // Task 41: the client's own Authorize.net account
-  ANET_OUTCOME_UNKNOWN: "it is not known whether Authorize.net made this refund, so it is not sent again; check the payment in Authorize.net",
+  ANET_OUTCOME_UNKNOWN: "it is not known whether Authorize.net made this refund, so it is not sent again; check the payment in Authorize.net and refund it there by hand if it is still owed",
   ANET_PARTIAL_BEFORE_SETTLEMENT: "Authorize.net can only cancel the whole payment before it settles; refund part of it after it settles (usually the next day)",
   ANET_NOT_REFUNDABLE: "Authorize.net cannot refund this payment as it is now",
   ANET_E00007: "Authorize.net no longer accepts the saved keys; it waits for Authorize.net to be connected again",
@@ -403,7 +406,10 @@ export const REASON_TEXT: Record<string, string> = {
   // the AI steps (Task 33)
   AI_PACK_EXCLUDED: "AI steps are off for funding and credit clients",
   AI_OFF: "AI is off for this client (an owner or admin turned it off in Settings, AI)", // AIO-1 B3
+  // AIO-1 fix round 1, item 12: one job off, by its name (jobOffCode: a door's refusal and aiBlocked's early answer)
+  ...Object.fromEntries((Object.keys(AI_JOBS) as AiJob[]).map((job) => [jobOffCode(job), `the AI job "${AI_JOBS[job].name}" is off for this client (an owner or admin can turn it back on in Settings, AI)`])),
   AI001: "the assistant is switched off for this client (an owner or admin turned it off in Settings)", // AIO-1 B3: ai_run_begin's code (a run keeps AI_OFF)
+  AI002: "the assistant's job this step needs is switched off for this client (an owner or admin can turn it back on in Settings)", // item 12: a run keeps its job's own code
   AI_ADDON_NEEDED: "this client has no AI on its plan and no AI add-on",
   AI_HEALTHCARE_EXCLUDED: "AI steps are off for healthcare clients",
   AI_CAP_REACHED: "this month's AI spending cap is reached (Sending rules)",

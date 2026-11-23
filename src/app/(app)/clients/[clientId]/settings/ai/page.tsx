@@ -1,11 +1,14 @@
 import { notFound } from "next/navigation";
+import { AiJobs } from "@/components/ai-jobs";
 import { AiSwitch } from "@/components/ai-switch";
 import { SettingsHead } from "@/components/page-header";
-import { AI_DOORS, AI_RUN_STATUS_WORDS, type AiDoor, runCodeWords } from "@/lib/ai/activity-words";
+import { AI_DOORS, AI_JOBS, AI_RUN_STATUS_WORDS, type AiDoor, type AiJob, runCodeWords } from "@/lib/ai/activity-words";
 import type { AiRunEnd } from "@/lib/ai/step";
-import { canManageBilling, getClient, getMemberRoles, param, parseId, row, rows } from "@/lib/data/load";
+import { canManageBilling, getClient, getMemberRoles, getOwnAccount, param, parseId, row, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { formatCount, formatDateTime, plural } from "@/lib/format";
+import { hasAudits } from "@/lib/nav";
+import { getEntitlements } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
 
@@ -15,6 +18,8 @@ export const metadata = { title: "AI settings" };
 // shows staff no ledger row either). The one-press switch, then AI activity: what ran, newest first, filtered by what and by result, with this
 // month's total. No prompt or answer is kept, so none is shown. The month's cost is the client's ai_usage row, which the run ledger's sums
 // agree with (tests/integration/ai-runs.test.ts); the calls are the ledger's rows of the month.
+// Fix round 1, item 12: under the switch, one switch per AI job this client has (AI_JOBS' `shown`: every client, a funding client, the audit
+// account, Trifecta's own prospecting account, or a client with a demo line).
 const SHOWN = 100; // shortcut: the newest 100 runs that match; a page-by-page list when a client runs more in a day
 const STATUSES = Object.keys(AI_RUN_STATUS_WORDS) as AiRunEnd["status"][];
 const dollars = (microcents: number) =>
@@ -37,13 +42,23 @@ export default async function AiSettingsPage({ params, searchParams }: PageProps
     .limit(SHOWN);
   if (door) list = list.eq("door", door);
   if (status) list = list.eq("status", status);
-  const [off, runs, calls, usage, team] = await Promise.all([
+  const [off, runs, calls, usage, team, jobsOff, replies, demo, entitlements, prospecting] = await Promise.all([
     supabase.from("client_ai_off").select("turned_off_at, turned_off_by").eq("client_id", client.id).maybeSingle(),
     list,
     supabase.from("ai_runs").select("id", { count: "exact", head: true }).eq("client_id", client.id).eq("month", month),
     supabase.from("ai_usage").select("cost_microcents").eq("client_id", client.id).eq("month", month).maybeSingle(),
     getClientTeam(client.id),
+    supabase.from("client_ai_jobs_off").select("job").eq("client_id", client.id),
+    supabase.from("client_ai_replies").select("auto_pilot, auto_suggest").eq("client_id", client.id).maybeSingle(),
+    supabase.from("demo_prospects").select("id").eq("client_id", client.id).limit(1),
+    getEntitlements(client.id),
+    getOwnAccount(client.id, client.pack_key),
   ]);
+  const replied = row(replies, "load Auto-pilot's switch");
+  const offJobs = new Set(rows(jobsOff, "load the AI jobs").map((r) => r.job));
+  const has = { every: true, funding: client.pack_key === "funding", audits: hasAudits(client.pack_key, entitlements), prospecting, demo: rows(demo, "load the demo line").length > 0 };
+  const jobs = (Object.keys(AI_JOBS) as AiJob[]).filter((job) => has[AI_JOBS[job].shown]);
+  const jobOn = Object.fromEntries((Object.keys(AI_JOBS) as AiJob[]).map((job) => [job, job === "autopilot" ? replied?.auto_pilot === true : !offJobs.has(job)])) as Record<AiJob, boolean>;
   const switched = row(off, "load the AI switch");
   const shown = rows(runs, "load the AI activity");
   row(calls, "count the AI activity"); // throws on an error; the count comes with the response
@@ -56,6 +71,7 @@ export default async function AiSettingsPage({ params, searchParams }: PageProps
     <>
       <SettingsHead slug="ai" />
       <AiSwitch clientId={client.id} off={switched !== null} offLine={offLine} />
+      <AiJobs clientId={client.id} jobs={jobs} on={jobOn} autoSuggest={replied?.auto_suggest === true} allOff={switched !== null} />
       <section aria-labelledby="ai-activity-title" className="flex min-w-0 flex-col gap-4">
         <h3 id="ai-activity-title" className="section-title">AI activity</h3>
         <p className="meta" data-testid="ai-month">

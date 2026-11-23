@@ -186,7 +186,7 @@ export async function summarizeCall(db: ScopedDb, callId: number, opts: { status
     const facts = await db.rpc("ai_step_facts", {});
     if (facts.error) throw new DbError("read the AI add-on", facts.error.code);
     const ai = facts.data as AiFacts | null;
-    const blocked = aiBlocked(false, ai);
+    const blocked = aiBlocked(false, ai, "call_summary");
     if (blocked) return void (await skip(blocked));
     if (!aiConfigured(opts.ai)) return void (await skip("AI_NOT_CONFIGURED"));
     if (ai!.plan_counts) {

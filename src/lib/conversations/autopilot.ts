@@ -26,6 +26,7 @@
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { aiOffCode } from "@/lib/ai/activity-words";
 import { aiRun } from "@/lib/ai/run";
 import { AiError, type AiFacts, aiBlocked, aiConfigured, runAiStep } from "@/lib/ai/step";
 import { aiOff } from "@/lib/automation/content";
@@ -104,9 +105,12 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
   const switches = must(await db.select("client_ai_replies", "auto_pilot, auto_suggest").maybeSingle(), "read the switches") as { auto_pilot: boolean; auto_suggest: boolean } | null;
   if (!switches?.auto_pilot && !switches?.auto_suggest) return "skipped";
   const facts = must(await db.rpc("ai_step_facts", {}), "read the AI add-on") as AiFacts | null;
-  const blocked = aiBlocked(false, facts);
+  const blocked = aiBlocked(false, facts, "autopilot");
   // AIO-1 B3: AI turned off for the client: nothing is written, sent or handed over (the doors refuse it too)
   if (blocked === "AI_OFF" || blocked === "AI_ADDON_NEEDED" || blocked === "AI_HEALTHCARE_EXCLUDED" || !aiConfigured(providers.ai)) return "skipped";
+  // AIO-1 fix round 1, item 12: Auto-pilot's job is its own switch (above); the auto-suggestion is the Suggested replies job's
+  const suggestOff = facts?.jobs_off?.includes("suggest") === true;
+  if (!switches.auto_pilot && suggestOff) return "skipped";
 
   const contactId = row.contact_id;
   const now = new Date();
@@ -210,7 +214,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
       out = await runAiStep({ kind: "autopilot", input: asked, guardrails: facts!.never, facts: facts!.jobs, funding, timeZone: client.timezone, run: aiRun(db, "autopilot"), client: providers.ai });
     } catch (failure) {
       if (!(failure instanceof AiError) || failure.retryable) throw failure; // Claude did not answer: the lease runs out, tried again
-      if (failure.code === "AI_OFF") return "skipped"; // AIO-1 B3: turned off since the facts were read; no handover
+      if (aiOffCode(failure.code)) return "skipped"; // AIO-1 B3, item 12: AI or Auto-pilot turned off since the facts were read; no handover
       if (failure.usage) await spent(failure.usage);
       return handover("checks");
     }
@@ -227,6 +231,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     if (word) return handover(word === "amount" || word === "link" ? "checks" : "claim");
     const to = await readRecipient(admin, contactId);
     if (!to || to.clientId !== row.client_id) return "skipped";
+    // AIO-1 fix round 1 (security L1): AI or Auto-pilot turned off while it was writing: message_begin refuses (AI001, AI002), nothing is sent
     const result = await sendOneOff(
       db,
       to,
@@ -244,7 +249,11 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
         aiSources: { keys: Object.keys(asked), messages: threadIds(lines, funding) }, // review m1: the messages the AI read
       },
       { sms: providers.sms },
-    );
+    ).catch((failure: unknown) => {
+      if (failure instanceof DbError && (failure.code === "AI001" || failure.code === "AI002")) return null;
+      throw failure;
+    });
+    if (result === null) return "skipped";
     if (result.ok) return "sent";
     // review m2a: a gate's refusal (consent, a cap, a zone) or a failed send: nothing went and nothing is retried, so a person is told; a
     // team member's reply since (STAFF_REPLIED, review I3) already answered it
@@ -255,7 +264,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     return handover(UNSENT.has(result.code) ? "unsent" : "blocked");
   }
 
-  if (!switches.auto_suggest || prospect || blocked === "AI_CAP_REACHED" || !(await take())) return "skipped";
+  if (!switches.auto_suggest || suggestOff || prospect || blocked === "AI_CAP_REACHED" || !(await take())) return "skipped";
   let out: Awaited<ReturnType<typeof runAiStep>>;
   try {
     out = await runAiStep({ kind: "reply", channel: "sms", input, guardrails: facts!.never, facts: facts!.jobs, funding, timeZone: client.timezone, run: aiRun(db, "suggest"), client: providers.ai });
@@ -269,6 +278,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
   const stored = await db.rpc("ai_suggestion_store", { p_conversation_id: row.conversation_id, p_body: out.output, p_nonce: randomUUID() });
   // C600 fix round 1 (L4): on our own funding client a suggestion with an amount is refused (AR005, as AI_AMOUNT) and none is offered
   if (stored.error?.code === "AR005") return "skipped";
+  if (stored.error?.code === "AI001" || stored.error?.code === "AI002") return "skipped"; // AIO-1 fix round 1 (security L1): turned off meanwhile
   must(stored, "store the suggestion");
   return "suggested";
 }

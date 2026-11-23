@@ -50,13 +50,26 @@ export function answerClient(): Anthropic | null {
 type Message = Anthropic.Beta.Messages.BetaMessage;
 const count = (n: unknown) => (typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0);
 
-// AIO-1 (B3, B4): each question asks the run first (AI off: nothing is asked) and gets its own ledger row, with what it cost
+// AIO-1 (B3, B4): each question asks the run first (AI or its job off: nothing is asked) and gets its own ledger row, with what it cost.
+// Fix round 1 (security M2): the run is asked here, beside the call (the one function that calls the model)
 async function ask(client: Anthropic, model: string, question: string, where: AnswerInput, timeout: number, run: AiRun): Promise<Message> {
   const finish = await run.begin(model);
   const none = { input: 0, output: 0 };
-  let message: Awaited<ReturnType<typeof create>>;
+  let message: Awaited<ReturnType<Anthropic["beta"]["messages"]["create"]>>;
   try {
-    message = await create(client, model, question, where, timeout);
+    message = await client.beta.messages.create({
+      model,
+      max_tokens: MAX_TOKENS,
+      system: SYSTEM,
+      messages: [{ role: "user", content: question }],
+      tools: [{
+        type: "web_search_20250305", name: "web_search", max_uses: ANSWER_MAX_USES,
+        user_location: { type: "approximate", city: where.city, region: where.region, country: "US", timezone: where.timezone },
+      }],
+      output_config: { effort: "low" },
+      ...(model !== ANSWER_MODEL && { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
+      stream: false,
+    }, { timeout });
   } catch (error) {
     await finish({ status: error instanceof APIConnectionTimeoutError ? "timeout" : "error", model, tokens: none, costMicrocents: 0, code: failure(error).code });
     throw error;
@@ -77,21 +90,6 @@ async function ask(client: Anthropic, model: string, question: string, where: An
   });
   return message;
 }
-
-const create = (client: Anthropic, model: string, question: string, where: AnswerInput, timeout: number) =>
-  client.beta.messages.create({
-    model,
-    max_tokens: MAX_TOKENS,
-    system: SYSTEM,
-    messages: [{ role: "user", content: question }],
-    tools: [{
-      type: "web_search_20250305", name: "web_search", max_uses: ANSWER_MAX_USES,
-      user_location: { type: "approximate", city: where.city, region: where.region, country: "US", timezone: where.timezone },
-    }],
-    output_config: { effort: "low" },
-    ...(model !== ANSWER_MODEL && { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
-    stream: false,
-  }, { timeout });
 
 // The answer's text, the pages it cited (web search citations, in order, once each) and what the turn cost.
 function readAnswer(message: Message, model: string): { text: string; cited: string[]; searches: number; cost: number; served: string; finished: boolean } {

@@ -16,6 +16,7 @@ import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import { APIError } from "@anthropic-ai/sdk";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { jobOffCode } from "@/lib/ai/activity-words";
 import { readStatement, statementReaderBlocked } from "@/lib/ai/statement";
 import { aiRun } from "@/lib/ai/run";
 import { AiError, type AiUsage } from "@/lib/ai/step";
@@ -127,8 +128,10 @@ async function readOne(admin: Admin, read: Claimed, deadline: number, client?: A
   const file = { sha256: check.sha256, pageCount: check.pageCount, pagesScanned: scanned };
   const { data: facts, error: factsError } = await db.rpc("ai_step_facts", {});
   if (factsError) throw dbError("read the AI limit", factsError);
-  const limit = facts as { used_microcents?: number; cap_cents?: number | null; ai_off?: boolean } | null;
+  const limit = facts as { used_microcents?: number; cap_cents?: number | null; ai_off?: boolean; jobs_off?: string[] } | null;
   if (limit?.ai_off === true) return fail("AI001", null, null); // AIO-1 B3: AI turned off for the client (CODE_MESSAGES.AI001; the door refuses it too)
+  // AIO-1 fix round 1, item 12: Bank statement reading turned off (CODE_MESSAGES names the job; the door refuses it too)
+  if (limit?.jobs_off?.includes("statement")) return fail(jobOffCode("statement"), null, null);
   // Ruling EN970 (F2-P): a null cap is none (our own agency's client); a missing one is $0 (fail closed)
   const cap = limit?.cap_cents === undefined ? 0 : limit.cap_cents;
   const blocked = statementReaderBlocked({ lenderHub: read.lender_hub, pages: check.pageCount, used_microcents: limit?.used_microcents ?? 0, cap_cents: cap }, client);

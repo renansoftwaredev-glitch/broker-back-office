@@ -186,7 +186,7 @@ export async function labelReply(db: ScopedDb, text: string, client?: Anthropic)
   if (rule) return rule;
   if (text.trim() === "") return null;
   const facts = must(await db.rpc("ai_step_facts", {}), "read the AI add-on") as AiFacts | null;
-  if (aiBlocked(false, facts) || !aiConfigured(client)) return null;
+  if (aiBlocked(false, facts, "outreach") || !aiConfigured(client)) return null;
   if (facts!.plan_counts && must(await db.rpc("usage_take", { p_metric: "ai_messages", p_qty: 1, p_always: false }), "count the written replies") === "limit") return null;
   const spend = async (usage: { model: string; costMicrocents: number }) => must(await db.rpc("ai_usage_add", { p_model: usage.model, p_cost: usage.costMicrocents }), "count the AI use");
   try {

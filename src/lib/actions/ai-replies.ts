@@ -5,6 +5,7 @@
 // Auto-pilot only at 20 suggested replies sent). Both are definer functions the member's own session calls; they check the member again.
 import { refresh } from "next/cache";
 import { z } from "zod";
+import { AI_JOBS, type AiJob } from "@/lib/ai/activity-words";
 import { attempt, begin, dbFailure, invalid, recordId } from "./common";
 import type { ActionResult } from "./result";
 
@@ -54,6 +55,20 @@ export async function setAiSwitch(input: z.input<typeof aiSwitchSchema>): Promis
     const { data, supabase } = await begin(aiSwitchSchema, input);
     const { error } = await supabase.rpc("ai_switch_set", { p_client_id: data.clientId, p_on: data.on });
     if (error) throw dbFailure(error, data.on ? "turn AI back on" : "turn AI off");
+    refresh();
+    return { ok: true, data: true };
+  });
+}
+
+const aiJobSchema = z.object({ clientId: recordId(), job: z.enum(Object.keys(AI_JOBS).filter((job) => job !== "autopilot") as [AiJob, ...AiJob[]]), on: z.boolean() });
+
+/** AIO-1 fix round 1, item 12: one AI job off or back on for the client; owners and admins only (ai_job_set checks it again and audits who
+ *  and which job). Auto-pilot's job is setAiReplies' own switch. The all-off switch above still wins. */
+export async function setAiJob(input: z.input<typeof aiJobSchema>): Promise<ActionResult<true>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(aiJobSchema, input);
+    const { error } = await supabase.rpc("ai_job_set", { p_client_id: data.clientId, p_job: data.job, p_on: data.on });
+    if (error) throw dbFailure(error, data.on ? `turn ${AI_JOBS[data.job].name} back on` : `turn ${AI_JOBS[data.job].name} off`);
     refresh();
     return { ok: true, data: true };
   });

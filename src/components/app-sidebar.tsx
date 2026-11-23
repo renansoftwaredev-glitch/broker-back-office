@@ -22,13 +22,13 @@ import { askAttention, askProspecting, askUnread } from "@/lib/shell-client";
 // `clients`: null when the shell read failed (an unknown list, not an empty one: fix round 1, M2).
 // `navGroups`: the groups the person folded or opened (UI-1, EN858: the nav-groups cookie, read by the layout so the menu is drawn as they
 // left it).
-export function AppSidebar({ clients, offer, owner, navGroups }: { clients: SidebarClient[] | null; offer: boolean; owner: boolean; navGroups: Record<string, boolean> }) {
+export function AppSidebar({ clients, offer, owner, demoLine, navGroups }: { clients: SidebarClient[] | null; offer: boolean; owner: boolean; demoLine: boolean; navGroups: Record<string, boolean> }) {
   return (
     // The column stretches to the page's full height (its ink reaches the bottom of a long page); the menu inside stays in view as the page
     // scrolls.
     <aside className="hidden w-18 shrink-0 self-stretch border-r border-sidebar-border bg-sidebar md:block xl:w-64">
       <div className="sticky top-0 h-dvh">
-        <SidebarContent clients={clients} rail offer={offer} owner={owner} navGroups={navGroups} />
+        <SidebarContent clients={clients} rail offer={offer} owner={owner} demoLine={demoLine} navGroups={navGroups} />
       </div>
     </aside>
   );
@@ -97,11 +97,12 @@ const watchFolds = (watcher: () => void) => {
   return () => void foldWatchers.delete(watcher);
 };
 
-export function SidebarContent({ clients, rail, offer, owner, navGroups }: {
+export function SidebarContent({ clients, rail, offer, owner, demoLine, navGroups }: {
   clients: SidebarClient[] | null;
   rail: boolean;
   offer: boolean;
   owner: boolean;
+  demoLine: boolean; // AIO-1 fix round 1: the Demo line only for an owner of our own agency (demo_line_open)
   navGroups: Record<string, boolean>;
 }) {
   const pathname = usePathname();
@@ -149,7 +150,7 @@ export function SidebarContent({ clients, rail, offer, owner, navGroups }: {
   // Inside a client: its groups, each with only what the client's plan holds (clientNav); a group left empty is not drawn.
   const groups =
     id === undefined
-      ? agencyMenu({ offer, owner }).map((g) => ({ label: g.label, items: g.items.map(draw) }))
+      ? agencyMenu({ offer, owner, demoLine }).map((g) => ({ label: g.label, items: g.items.map(draw) }))
       : clientMenu(id, { funding: client?.packKey === "funding", audits: hasAudits(client?.packKey, client?.entitlements), prospecting: client?.trifecta === true })
           .map((g) => ({ label: g.label, items: clientNav(g.items, client).map(draw) }))
           .filter((g) => g.items.length > 0);

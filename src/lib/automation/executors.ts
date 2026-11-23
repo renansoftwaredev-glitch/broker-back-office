@@ -517,9 +517,20 @@ const refundPayment: Executor = async (ctx, _node, _key, step) => {
   if (provider.key !== payment.provider || !provider.refund || !isPaymentProvider(provider.key) || !CAPABILITIES[provider.key].refunds)
     throw new ProviderError("REFUND_NOT_SUPPORTED", 400, false, null);
   const cents = payment.amount_cents - payment.refunded_cents;
-  await provider.refund(payContext(ctx), payment.provider_payment_id, cents, paymentRefundKey(ctx.run.client_id, payment.id, cents));
+  try {
+    await provider.refund(payContext(ctx), payment.provider_payment_id, cents, paymentRefundKey(ctx.run.client_id, payment.id, cents));
+  } catch (error) {
+    throw refundFailure(error);
+  }
   return { status: "done", providerRef: payment.provider_payment_id };
 };
+// AIO-1 fix round 1 (security L2): Stripe keeps a refused refund's answer for 24 hours under its key, so trying again says the same:
+// REFUND_REFUSED tells the owner to check the payment and refund it by hand (Authorize.net's unknown outcome says so too). Busy and
+// timed-out answers (408, 409, 423, 429) and Stripe's own failures keep their codes.
+export const refundFailure = (error: unknown): unknown =>
+  error instanceof ProviderError && /^STRIPE_HTTP_4\d\d$/.test(error.code) && ![408, 409, 423, 429].includes(error.status ?? 0)
+    ? new ProviderError("REFUND_REFUSED", error.status, true, null)
+    : error;
 
 // ---------------------------------------------------------------- subscriptions (Task 37)
 
