@@ -13,7 +13,7 @@ import { RENEWAL_WORDS } from "../../src/lib/funding/renewals";
 import { MATCH_WORDS, PACKAGE_WORDS, SEND_WORDS } from "../../src/lib/funding/submissions";
 import { WATCH_WORDS } from "../../src/lib/funding/watch";
 import { ANTHROPIC_MOCK_PORT } from "./app-url";
-import { axe, type Credentials, expand, hydrated, localQuery, loginWithMfa, openMarkFunded, openPhase, PAGE_LOAD_MS, PDF, phase, script } from "./helpers";
+import { axe, type Credentials, expand, hydrated, localQuery, loginWithMfa, openMarkFunded, openPhase, PAGE_LOAD_MS, passPortalCode, PDF, phase, script } from "./helpers";
 import { addMemberToAgency, deleteUserByEmail, enrollTotp } from "./users";
 
 // Task W-1 (rulings EN936 to EN940; funding F-2 spec §16 as amended): the 10/10 walk-through, kept as a test. The co-owner walks §16's 12 steps
@@ -260,6 +260,7 @@ for (const width of WIDTHS) {
         await client.getByRole("button", { name: LINK_COPY.continue }).last().click();
         // step 5: the application and the fee agreement's 7 points, initialled; the permission boxes; the e-records box; the name
         await expect(client.getByRole("heading", { level: 2, name: LINK_COPY.signTitle })).toBeVisible({ timeout: PAGE_LOAD_MS });
+        await passPortalCode(client, new URL(url).pathname.split("/").pop()!); // ES-2a fix round 1 (item 1): the emailed code first (no email sender here)
         const sign = client.getByRole("form", { name: LINK_COPY.signTitle });
         const initials = sign.getByLabel(LINK_COPY.agreementInitials);
         await expect(initials).toHaveCount(7);
@@ -305,6 +306,7 @@ for (const width of WIDTHS) {
         await seen(luis, width, "03-owner-id");
         await luis.getByRole("button", { name: LINK_COPY.continue }).click();
         await expect(luis.getByRole("heading", { level: 2, name: LINK_COPY.signTitle })).toBeVisible({ timeout: PAGE_LOAD_MS });
+        await passPortalCode(luis, new URL(url).pathname.split("/").pop()!); // ES-2a fix round 1 (item 1): the emailed code first (no email sender here)
         const sign = luis.getByRole("form", { name: LINK_COPY.signTitle });
         for (const box of await sign.getByRole("checkbox").all()) await box.check(); // each permission box, and the e-records box
         await sign.getByLabel(LINK_COPY.eRecords).check();
