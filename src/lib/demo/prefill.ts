@@ -44,7 +44,7 @@ const plain = (text: string) => stripBidi(text).replace(/\s+/g, " ").trim();
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 const clean = (text: string, max: number, business: string): string | null => {
   const value = plain(text);
-  return value && value.length <= max && !CONTROL.test(text.replace(/[\t\n\r ]/g, " ")) && wordProblem(value, business, true) === null ? value : null;
+  return value && value.length <= max && !CONTROL.test(text.replace(/[\t\n\r ]/g, " ")) && wordProblem(value, business, true, false) === null ? value : null; // C600 fix 2b: a demo prospect is never a funding client
 };
 
 /** The facts kept of the model's answer: each time, service and the area checked on its own, a bad one dropped. */
@@ -114,10 +114,10 @@ export async function prefillFromSite(p: { supabase: Supabase; clientId: number;
   const reader = siteReader({ maxCrawlDelayMs: KNOWLEDGE_MAX_CRAWL_DELAY_MS });
   const home = await reader.page(url, notAfter);
   if (home.html === null) return failed(readFailureWords(home.code ?? `READER_HTTP_${home.status}`));
-  const first = keptPage(home.html, p.business); // what readPage keeps; the home page's links are read from the same answer
+  const first = keptPage(home.html, p.business, false); // C600 fix 2b: a demo prospect is never on funding; what readPage keeps; the home page's links are read from the same answer
   const reads = [first.body ? { url: home.final_url, ...first } : null];
   for (const link of siteLinks(home.final_url, parsePage(home.final_url, home.html).links)) {
-    const read = await readPage(reader, link, p.business, notAfter);
+    const read = await readPage(reader, link, p.business, notAfter, false);
     reads.push(read.ok ? read : null);
   }
   const pages = reads.filter((r) => r !== null);

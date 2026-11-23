@@ -23,13 +23,14 @@ import { KNOWLEDGE_BUDGET, type KnowledgeKind, lengthWords, PAGE_CHARS, TITLE_MA
 // ---------------------------------------------------------------- the checks
 
 // Ruling EN584 (RXc-4 review C1): every check of what the knowledge keeps (an entry on save and on load, a page's sentences, the facts' names)
-// is wordProblem with its money and offer terms: no discount, special, offer, percentage or financing ever enters the knowledge
-const problemOf = (text: string, business: string) => wordProblem(text, business, true);
+// is wordProblem with its money and offer terms: no discount, special, offer, percentage or financing ever enters the knowledge. C600 fix 2b:
+// `funding`, the client is on funding (a bare figure such as "50k" counts there too); a caller that does not know leaves it out (true)
+const problemOf = (text: string, business: string, funding: boolean) => wordProblem(text, business, true, funding);
 
 /** The first word problem among an entry's texts (RC009), or null. The business's own name is not checked. */
-export function entryProblem(texts: readonly (string | null | undefined)[], business: string): WordProblem | null {
+export function entryProblem(texts: readonly (string | null | undefined)[], business: string, funding = true): WordProblem | null {
   for (const text of texts) {
-    const problem = text ? problemOf(text, business) : null;
+    const problem = text ? problemOf(text, business, funding) : null;
     if (problem) return problem;
   }
   return null;
@@ -102,7 +103,7 @@ function cut(text: string, max: number): string {
  * repeated in the content) is kept once. Fix round 1 (EN537, I1): each sentence is checked with the text kept so far, as the loader checks
  * the whole text, so a match across two sentences (a phone-like run of digits, a number then a money word) never takes the page out.
  */
-export function keptPage(html: string, business: string): { title: string | null; body: string } {
+export function keptPage(html: string, business: string, funding = true): { title: string | null; body: string } {
   const { title, lines } = pageLines(html);
   const seen = new Set<string>();
   let body = "";
@@ -113,13 +114,13 @@ export function keptPage(html: string, business: string): { title: string | null
     let started = false; // a sentence of this line is kept: the next joins it with a space, else it starts a new line
     for (const sentence of sentences(line)) {
       const next = body ? `${body}${started ? " " : "\n"}${sentence}` : sentence;
-      if (next.length > PAGE_CHARS || problemOf(next, business)) continue;
+      if (next.length > PAGE_CHARS || problemOf(next, business, funding)) continue;
       body = next;
       started = true;
     }
   }
   const named = title ? cut(title, TITLE_MAX) : null;
-  return { title: named && !problemOf(named, business) ? named : null, body };
+  return { title: named && !problemOf(named, business, funding) ? named : null, body };
 }
 
 export type PageRead = { ok: true; url: string; title: string | null; body: string } | { ok: false; code: string };
@@ -129,10 +130,10 @@ export type PageRead = { ok: true; url: string; title: string | null; body: stri
  * keptPage keeps it. `url` is where the page was read (the address after any redirect within the site). A page that gives nothing usable
  * is KNOWLEDGE_EMPTY. A page cut at 2 MB or broken off is read for what came.
  */
-export async function readPage(reader: Reader, url: string, business: string, notAfter: number): Promise<PageRead> {
+export async function readPage(reader: Reader, url: string, business: string, notAfter: number, funding = true): Promise<PageRead> {
   const page = await reader.page(url, notAfter);
   if (page.html === null) return { ok: false, code: page.code ?? `READER_HTTP_${page.status}` };
-  const kept = keptPage(page.html, business);
+  const kept = keptPage(page.html, business, funding);
   return kept.body ? { ok: true, url: page.final_url, ...kept } : { ok: false, code: "KNOWLEDGE_EMPTY" };
 }
 
@@ -145,12 +146,13 @@ export type BusinessFacts = {
   hours: HoursRange[];
   services: { name: string; duration_min: number }[];
   calendars: { name: string; location_kind: string }[];
+  funding?: boolean; // C600 fix 2b: the client is on funding (left out: true)
 };
 
 /** The facts the brain gets: a service or a calendar whose name fails a word check is left out. Fix round 1 (EN537, m7): the Knowledge
  *  screen shows these same ones. */
 export function keptFacts(facts: BusinessFacts): BusinessFacts {
-  const ok = (name: string) => problemOf(name, facts.business) === null;
+  const ok = (name: string) => problemOf(name, facts.business, facts.funding ?? true) === null;
   return { ...facts, services: facts.services.filter((s) => ok(s.name)), calendars: facts.calendars.filter((c) => ok(c.name)) };
 }
 
@@ -171,7 +173,7 @@ export function knowledgeText(given: BusinessFacts, entries: readonly KnowledgeE
   let used = 0;
   const kept = entries.filter((e) => {
     const size = (e.title?.length ?? 0) + (e.question?.length ?? 0) + e.body.length;
-    if (used + size > KNOWLEDGE_BUDGET || entryProblem([e.title, e.question, e.body], facts.business)) return false;
+    if (used + size > KNOWLEDGE_BUDGET || entryProblem([e.title, e.question, e.body], facts.business, facts.funding ?? true)) return false;
     used += size;
     return true;
   });
@@ -190,7 +192,7 @@ const KIND_ORDER: Record<KnowledgeKind, number> = { faq: 0, note: 1, page: 2 };
  * The seam the brain reads (receptionistSystem's `knowledge`): the client's facts and its entries that are on, read through its own
  * scopedDb (the driver's, RXa-3b; the text runner's, RXc-3), as knowledgeText writes them. A failed read throws; nothing is logged.
  */
-export async function loadKnowledge(db: ScopedDb, client: { business: string; timeZone: string }): Promise<string> {
+export async function loadKnowledge(db: ScopedDb, client: { business: string; timeZone: string; funding?: boolean }): Promise<string> {
   const [hours, services, calendars, entries] = await Promise.all([
     db.select("client_business_hours", "weekday, opens, closes"),
     db.select("services", "name, duration_min").eq("active", true).order("sort").order("name"),
@@ -204,6 +206,7 @@ export async function loadKnowledge(db: ScopedDb, client: { business: string; ti
     {
       business: client.business,
       timeZone: client.timeZone,
+      funding: client.funding ?? true,
       hours: (hours.data ?? []) as unknown as HoursRange[],
       services: (services.data ?? []) as unknown as BusinessFacts["services"],
       calendars: (calendars.data ?? []) as unknown as BusinessFacts["calendars"],

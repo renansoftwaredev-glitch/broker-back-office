@@ -344,7 +344,7 @@ export async function runAiStep(
     if (!parsed.success) throw bad();
     const lines = [parsed.data.wanted, parsed.data.agreed, parsed.data.next_step].map((line) => line.replace(/\t/g, " ").trim());
     if (lines.some((line) => line === "" || line.length > CALL_LINE_MAX || /[\r\n]/.test(line) || CONTROL.test(line) || SCHEME_LINK.test(line))) throw bad();
-    if (lines.some((line) => hasAmount(line))) throw new AiError("AI_AMOUNT", null, null, usage);
+    if (lines.some((line) => hasAmount(line, { funding: step.funding }))) throw new AiError("AI_AMOUNT", null, null, usage);
     return { ...out, output: lines.join("\n") };
   }
   if (step.kind === "autopilot") {
@@ -364,7 +364,7 @@ export async function runAiStep(
   const max = texted ? REPLY_SMS_MAX : step.kind === "reply" || step.kind === "draft" ? DRAFT_MAX : NOTE_MAX;
   if (written === "" || written.length > max || CONTROL.test(written) || (texted ? linkLike(written) !== null : SCHEME_LINK.test(written))) throw bad();
   if ((step.kind === "reply" || step.kind === "autopilot") && written.includes("[removed]")) throw bad(); // re-review f3: a hidden number or address is never written back
-  if (hasAmount(written)) throw new AiError("AI_AMOUNT", null, null, usage);
+  if (hasAmount(written, { funding: step.funding })) throw new AiError("AI_AMOUNT", null, null, usage);
   return { ...out, output: written, ...(step.kind === "autopilot" && { handover: null }) };
 }
 

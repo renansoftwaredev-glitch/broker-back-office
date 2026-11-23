@@ -73,6 +73,7 @@ export function demoContext(prospect: Prospect, client: DemoClient, now: Date): 
     fields: DEMO_FIELDS,
     workflows: [],
     fee: demoFee(prospect),
+    funding: false, // C600 fix 2b: a typed demo is a demo prospect's line, never a funding client's (demoSystem's funding: false)
     codeTimes: true, // DS-8 round 3 (EN831): code asks the times for a visit line
   };
 }

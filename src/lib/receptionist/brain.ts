@@ -90,6 +90,7 @@ export type Context = {
   fields: readonly string[]; // allowed_fields, "contact.<key>"
   workflows: readonly number[]; // allowed_workflows
   fee: Fee | null; // DS-1 (EN808): set only by the demo driver (risk 5); every other driver passes null (EN514 Q2: no price is spoken)
+  funding: boolean; // C600 fix 2b: the client is on funding (a bare figure such as "50k" is an amount there too; the word checks read it)
   // DS-8 round 3 (EN831): code asks find_times itself for a visit line (the typed demo); voice leaves it to the model until it is checked
   codeTimes?: boolean;
 };
@@ -311,7 +312,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
   // EN547 I2: the owner's service name only when it passes the word checks (no amount, link or vendor is ever spoken or given the model)
   const visitName = (id: number | null) => {
     const name = serviceName(ctx.services, id);
-    return name !== null && wordProblem(name, ctx.business) === null ? name : null;
+    return name !== null && wordProblem(name, ctx.business, false, ctx.funding) === null ? name : null;
   };
   const services = ctx.services.map((service) => service.name);
   // what set_field's guard reads about the call's contact (§8.4, §10.10)
@@ -443,7 +444,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         // 6b (EN574 point 2): what is held and spoken is the address alone, without the caller's leading yes, correction or filler words.
         // DS-10 fix round 2 (EN855): nor "I'm at" and the like, and of a line that names a time too, only its address
         const held = askedAddress(event.text);
-        const unspeakable = card || (read === "address" && addressProblem(held, ctx.business) !== null);
+        const unspeakable = card || (read === "address" && addressProblem(held, ctx.business, ctx.funding) !== null);
         // fix rounds 1 and 2 (EN556 M1, EN559 R1, R2): the caller is looking it up: the address stays open, with one short line
         if (read === "stall") {
           say(LINES.takeYourTime);
@@ -553,7 +554,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
             // C357 item 5 (N-e): a unit said with the yes ("Yes, but the apartment is 4B") joins the address, and the joined one is read back
             // (the unit the address holds is never said twice); fix round 1 (EN613 M1): only words that name a place are read back as one
             const next = read === "address" && unitOnly(held) ? (sameUnit(held, pending.address) ? pending.address : `${pending.address}, ${held}`) : held;
-            if (read === "address" && namesPlace(next) && addressProblem(next, ctx.business) === null) {
+            if (read === "address" && namesPlace(next) && addressProblem(next, ctx.business, ctx.funding) === null) {
               s.address = next;
               bookChoice(pending.choice);
             } else {
@@ -632,8 +633,8 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         // the address said with it is held as an asked one is (the same checks, masking and read-back), else bookChoice asks for it. DS-10
         // fix round 1 (EN852 R1): it replaces one kept from before (the offer after a no), on voice too. Fix round 2 (re-review m1): whatever
         // the visit's place, so a visit at the business's place carries the latest address the caller gave in its notes, never an older one
-        const held = lineAddress(event.text);
-        if (held !== null && addressProblem(held, ctx.business) === null) s.address = held;
+        const held = lineAddress(event.text, ctx.funding);
+        if (held !== null && addressProblem(held, ctx.business, ctx.funding) === null) s.address = held;
         bookChoice(pick);
       } else if (ctx.codeTimes && s.slots.length === 0 && !s.waiting.includes("find_times") && danger === null && asksForVisit(event.text)) {
         // DS-8 round 3 (EN831): the typed demo's visit line gets its times from code, whatever the model would ask (Haiku 5.5 asked none, or
@@ -665,7 +666,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       }
       const thread = [...s.turns, ...s.unplayed].map((turn) => turn.text).join("\n");
       // DS-1 fix round 2 (EN815 Minor 1): while the demo's fee is set, a sentence naming its figure fails as a check does
-      if (sentenceProblem(text, { business: ctx.business, thread, hours: ctx.hours, services }) !== null || (fee !== null && namesFee(text, fee.cents))) {
+      if (sentenceProblem(text, { business: ctx.business, thread, hours: ctx.hours, services, funding: ctx.funding }) !== null || (fee !== null && namesFee(text, fee.cents))) {
         handover("checks");
         break;
       }

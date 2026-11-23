@@ -49,6 +49,7 @@ export default async function ReceptionistKnowledgePage({ params }: PageProps<"/
   const facts = keptFacts({
     business: client.name,
     timeZone: client.timezone,
+    funding: client.pack_key === "funding", // C600 fix 2b
     hours: rows(hours, "load the business hours"),
     services: rows(services, "load the services"),
     calendars: rows(calendars, "load the calendars"),

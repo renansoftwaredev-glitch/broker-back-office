@@ -202,7 +202,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     if ((must(await db.select("messages", "id").eq("request_id", requestId).limit(1), "check the reply") as unknown[]).length > 0) return "skipped"; // a claim before this one answered
     if (blocked === "AI_CAP_REACHED" || !(await take())) return handover("used_up");
     // Task RXc-4: the receptionist's knowledge through its own loader (a failed read throws: the claim is tried again, never answered without it)
-    const asked = { ...autoInput, "business.knowledge": await loadKnowledge(db, { business: client.name, timeZone: client.timezone }) };
+    const asked = { ...autoInput, "business.knowledge": await loadKnowledge(db, { business: client.name, timeZone: client.timezone, funding }) };
     let out: Awaited<ReturnType<typeof runAiStep>>;
     try {
       out = await runAiStep({ kind: "autopilot", input: asked, guardrails: facts!.never, facts: facts!.jobs, funding, client: providers.ai });
@@ -220,7 +220,7 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     // review I1: nothing AI-related reaches the customer, and no claim (the client-copy rules every client-facing string passes). Ruling EN584
     // (C1, spec §8.1): the receptionist's word checks (checks.ts), one set: a claim, a tool or AI word, a vendor or "bot" is a claim; an amount
     // in digits or words, a link, an email or a phone number breaks a rule
-    const word = wordProblem(out.output, client.name);
+    const word = wordProblem(out.output, client.name, false, funding); // C600 fix 2b: a bare figure counts only on funding
     if (word) return handover(word === "amount" || word === "link" ? "checks" : "claim");
     const to = await readRecipient(admin, contactId);
     if (!to || to.clientId !== row.client_id) return "skipped";

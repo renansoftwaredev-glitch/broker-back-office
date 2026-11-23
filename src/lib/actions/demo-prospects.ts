@@ -157,8 +157,9 @@ const saveSchema = z
 // The words the receptionist reads (the services and the area) pass its word checks, as every stored fact does (RC009).
 function checkWords(data: { services: string[]; area: string }, business: string): void {
   const errors: Record<string, string> = {};
-  if (data.services.some((s) => wordProblem(s, business, true))) errors.services = "Use plain service names: no prices, offers, links, phone numbers or promises";
-  if (wordProblem(data.area, business, true)) errors.area = "Use plain words for the area: no prices, offers, links, phone numbers or promises";
+  // C600 fix 2b: a demo prospect is never a funding client (the demo line refuses one), so a bare figure ("50k BTU") is plain words
+  if (data.services.some((s) => wordProblem(s, business, true, false))) errors.services = "Use plain service names: no prices, offers, links, phone numbers or promises";
+  if (wordProblem(data.area, business, true, false)) errors.area = "Use plain words for the area: no prices, offers, links, phone numbers or promises";
   if (Object.keys(errors).length > 0) throw invalid(errors);
 }
 

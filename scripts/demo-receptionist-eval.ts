@@ -35,7 +35,7 @@ const context = (now: number): Context => ({
   services: [{ id: 1, name: "Furnace repair", priceCents: null, deposit: false }, { id: 2, name: "Furnace tune-up", priceCents: null, deposit: false },
     { id: 3, name: "Diagnostic visit", priceCents: null, deposit: false }],
   caller: { verified: false, firstName: null, nameGreeting: false }, contact: { existed: false }, team: true, onCall: true, texting: false,
-  payLinks: false, fields: ["contact.first_name", "contact.last_name"], workflows: [], fee: FEE, codeTimes: true,
+  payLinks: false, fields: ["contact.first_name", "contact.last_name"], workflows: [], fee: FEE, funding: false, codeTimes: true,
 });
 // DS-8: the services by name, as the live knowledge lists them (knowledge.ts), so the model can name one to find_times
 const system = receptionistSystem({ business: BUSINESS, never: [], script: SCRIPT, knowledge: "Business facts:\n- Services: Furnace repair; Furnace tune-up; Diagnostic visit.", funding: false });

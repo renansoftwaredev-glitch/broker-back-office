@@ -29,13 +29,15 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** The first word check a line fails, or null: a promise or a tool word (claimProblems, TOOL_WORDS), a vendor, "bot" or "robot", an amount
  *  in digits or words, a link, email or phone number; with `money` (what the knowledge keeps, Ruling EN584 C1), then a money or offer term
- *  (moneyTerms, the test every check shares). The business's own name is not checked (as Auto-pilot: "Gemini Hair Studio"). */
-export function wordProblem(text: string, business = "", money = false): WordProblem | null {
+ *  (moneyTerms, the test every check shares). The business's own name is not checked (as Auto-pilot: "Gemini Hair Studio"). C600 fix 2b:
+ *  `funding`, whether the client is on funding: there a bare figure ("50k") is an amount too, elsewhere only one with a money mark; a caller
+ *  that does not know the client's pack leaves it out (true, fail closed). */
+export function wordProblem(text: string, business = "", money = false, funding = true): WordProblem | null {
   const own = withoutName(text, business);
   if (claimProblems(own).length > 0) return "claims";
   if (vendorProblem(own) || SPEECH_VENDOR.test(own)) return "vendor";
   if (BOT.test(own)) return "bot";
-  if (hasAmount(own) || SPOKEN_AMOUNT.test(own)) return "amount";
+  if (hasAmount(own, { funding }) || SPOKEN_AMOUNT.test(own)) return "amount";
   if (linkLike(own) !== null) return "link";
   if (money && moneyTerms(own)) return "money";
   return null;
@@ -55,9 +57,12 @@ const MARKUP = /[[\]<>{}_*]/;
 
 /** §8.3: the first problem of one model sentence, or null: markup (m4), the word checks, then replyProblem with the voice topic test (no day
  *  or time the call, the hours or a tool result do not hold; VISIT and C178's phrases feed only its hours rule, NI8). */
-export function sentenceProblem(sentence: string, p: { business: string; thread: string; hours: string; services: readonly string[] }): WordProblem | "markup" | "unsure" | "topic" | null {
+export function sentenceProblem(
+  sentence: string,
+  p: { business: string; thread: string; hours: string; services: readonly string[]; funding?: boolean },
+): WordProblem | "markup" | "unsure" | "topic" | null {
   if (MARKUP.test(sentence)) return "markup";
-  return wordProblem(sentence, p.business) ?? replyProblem(sentence, p.thread, p.hours, voiceTopic(p.services, p.business));
+  return wordProblem(sentence, p.business, false, p.funding ?? true) ?? replyProblem(sentence, p.thread, p.hours, voiceTopic(p.services, p.business));
 }
 
 // ---------------------------------------------------------------- what the caller says (code reads it first, never the model)
@@ -462,14 +467,14 @@ export function pickedSlot(text: string, starts: readonly string[], zone: string
  *  Round 3 (EN832 I2, M3): nothing from a line holding a card, an SSN or a card word (addressProblem on the whole line, as the asked path
  *  reads its whole turn); no house number with digits right before it (a card's, phone's or SSN's last group); a sentence ends at . ! ? or ;
  *  before a space or the end, never after a road or unit short form ("12 Main St. Apt 4") or inside an email. */
-export function lineAddress(text: string): string | null {
+export function lineAddress(text: string, funding = true): string | null {
   const plain = text.replace(/[’]/g, "'");
-  if (addressProblem(plain) === "sensitive") return null;
+  if (addressProblem(plain, "", funding) === "sensitive") return null;
   for (const sentence of plain.split(/(?<!\b(?:st|rd|ave|ln|dr|blvd|ct|pl|apt|ste))[.!?;]+(?=\s|$)/i)) {
     const rest = sentence.replace(MENTION, " ");
     const at = rest.search(/(?<!\d[\s.-]*)\b\d{1,6}[a-z]?\s+\p{L}/iu);
     const held = at === -1 ? "" : rest.slice(at).replace(/[\s,.]+$/, "").trim();
-    if (held && namesPlace(held) && addressTurn(held) === "address" && addressProblem(held) === null) return held;
+    if (held && namesPlace(held) && addressTurn(held) === "address" && addressProblem(held, "", funding) === null) return held;
   }
   return null;
 }
@@ -591,9 +596,9 @@ const FOUR_FOUR = new RegExp(`\\b\\d{4}[\\s.-]+\\d{4}\\b(?!\\s*(?:${ROAD_AFTER})
  *  and street number, "12345 67th Ave", reads as 7 digits). Amounts, links, emails, domains and vendor names still fail; a card is S1's
  *  (cardScan, before this). linkLike gives "phone" only when the text holds no link, email or domain. C357 item 7: first, no SSN or card
  *  number (sensitiveSaid), and no part of a card (M1). */
-export function addressProblem(text: string, business = ""): WordProblem | "sensitive" | null {
+export function addressProblem(text: string, business = "", funding = true): WordProblem | "sensitive" | null {
   if (sensitiveSaid(text) || CARD_WORD.test(text) || FOUR_FOUR.test(text)) return "sensitive";
-  const problem = wordProblem(text, business);
+  const problem = wordProblem(text, business, false, funding);
   return problem === "link" && linkLike(text) === "phone" && phoneRuns(text) ? null : problem;
 }
 // fix round 7 (EN576 point 2): the phone exemption holds only for runs a phone number can be: no joined run (spaces, dashes, dots) of more than
