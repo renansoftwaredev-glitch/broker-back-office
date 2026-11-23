@@ -150,6 +150,14 @@ export function publishErrors(def: WorkflowDefinition, fields?: { object: string
       if (node.paths.reduce((sum, path) => sum + path.percent, 0) !== 100) add(node.id, "SPLIT_TOTAL", SPLIT_TOTAL_WORDS);
     } else if (node.type === "approval") {
       if (walkNodes({ nodes: node.on_timeout }).some((inner) => inner.node.type === "action" && actionSpec(inner.node.kind)?.sends)) add(node.id, "APPROVAL_TIMEOUT_SENDS", "A timed-out approval never sends.");
+      // AIO-1 Part B fix round 1 (correctness L2): a run that reaches it without a draft it reviews could never be approved (AP008)
+      const missing = node.reviews.find((name) => !scope.drafts.has(name));
+      if (missing !== undefined)
+        add(
+          node.id,
+          "APPROVAL_DRAFT_MISSING",
+          `This approval step reviews the draft "${missing}", but a run can reach it without that draft written, and then it could never be approved. Put the AI draft step that writes "${missing}" before this approval on every path, or take "${missing}" out of this approval.`,
+        );
     } else if (node.type === "action") {
       const spec = actionSpec(node.kind);
       const params = paramsOf(node);

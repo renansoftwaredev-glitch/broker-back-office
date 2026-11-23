@@ -99,7 +99,7 @@ const PUBLISH_CASES: [string, WorkflowDefinition, Expected][] = [
   ["UNREACHABLE: a step after an exit", def([exit("n_exit001"), task("n_task001")]), one("n_exit001", "UNREACHABLE")],
   ["a step after a go_to is reachable (EN22: past its max the go_to takes the next step), so no error", def([task("n_task001"), goTo("n_goto001", "n_task001"), task("n_task002")]), []],
   ["UNREACHABLE: a step after an exit inside a branch", def([ifElse("n_if00001", [[exit("n_exit001"), task("n_task001")]])]), one("n_exit001", "UNREACHABLE")],
-  ["UNREACHABLE: a step after an exit inside a timeout list", def([approval("n_appr001", ["x"], [exit("n_exit001"), task("n_task001")])]), one("n_exit001", "UNREACHABLE")],
+  ["UNREACHABLE: a step after an exit inside a timeout list", def([approval("n_appr001", [], [exit("n_exit001"), task("n_task001")])]), one("n_exit001", "UNREACHABLE")],
   // AI_NEEDS_APPROVAL
   ["AI_NEEDS_APPROVAL: a draft sent with no approval", def([draft("n_draft01", "reply"), send("n_send001", "{{draft.reply}}")]), one("n_send001", "AI_NEEDS_APPROVAL")],
   // ledger l.59 (Task 33): a step that is not a text or an email but reaches the public, a Google review reply
@@ -246,11 +246,11 @@ const PUBLISH_CASES: [string, WorkflowDefinition, Expected][] = [
   ["UNKNOWN_PLACEHOLDER: broken braces in a task title", def([task("n_task001", "Call {{contact.first_name}")]), one("n_task001", "UNKNOWN_PLACEHOLDER")],
   ["control: single braces are plain text", def([send("n_send001", "Call {us} at {{business.phone}} or {text}")]), []],
   // APPROVAL_TIMEOUT_SENDS
-  ["APPROVAL_TIMEOUT_SENDS: a send in the timeout list", def([approval("n_appr001", ["reply"], [send("n_send001", "Sorry for the wait")])]), one("n_appr001", "APPROVAL_TIMEOUT_SENDS")],
-  ["APPROVAL_TIMEOUT_SENDS: a text in the timeout list", def([approval("n_appr001", ["reply"], [text("n_text001", "Sorry for the wait")])]), one("n_appr001", "APPROVAL_TIMEOUT_SENDS")],
+  ["APPROVAL_TIMEOUT_SENDS: a send in the timeout list", def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"], [send("n_send001", "Sorry for the wait")])]), one("n_appr001", "APPROVAL_TIMEOUT_SENDS")],
+  ["APPROVAL_TIMEOUT_SENDS: a text in the timeout list", def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"], [text("n_text001", "Sorry for the wait")])]), one("n_appr001", "APPROVAL_TIMEOUT_SENDS")],
   [
     "APPROVAL_TIMEOUT_SENDS: a send deeper in the timeout list, reported once for the approval",
-    def([approval("n_appr001", ["reply"], [ifElse("n_if00001", [[send("n_send001", "Sorry")], [text("n_text001", "Sorry")]])])]),
+    def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"], [ifElse("n_if00001", [[send("n_send001", "Sorry")], [text("n_text001", "Sorry")]])])]),
     one("n_appr001", "APPROVAL_TIMEOUT_SENDS"),
   ],
   // APPROVAL_TIMEOUT_JOINS (Task 32): a timed-out approval's steps end the run; going back would reach the main line unapproved

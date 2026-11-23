@@ -169,7 +169,7 @@ const CALL_EMPTY = ["Not clear from the call.", "Nothing agreed.", "No next step
 export type AutoHandover = "person" | "unsure" | "topic";
 
 const INTENT_HELP =
-  "book (book a visit or an appointment), change_booking (change or cancel one), quote (a price or an estimate), question (a question about the business), problem (a problem with work done, or a complaint), billing (a bill or a payment), sales (someone selling to the business), or other";
+  "book (book a visit or an appointment), change_booking (change or cancel one), quote (a price or an estimate), apply (apply, or ask about an application), question (a question about the business), problem (a problem with work done, or a complaint), billing (a bill or a payment), sales (someone selling to the business), or other";
 const TASKS = {
   classify: (labels: string[]) => `Sort the input into exactly one of these labels: ${labels.join(", ")}. Answer with that label, or with "none" when no label fits.`,
   draft: (instructions: string) =>
@@ -406,6 +406,9 @@ const TODAY_RULE = '"today" is today\'s weekday and date where the business is: 
 
 type StepOut = { output: string; model: string; tokens: { input: number; output: number }; costMicrocents: number; handover?: AutoHandover | null; call?: CallFields };
 // AIO-1 Part B (B2): how the business's standing rules are given, first after the fixed rules, which still win
+// AIO-1 fix round 1 (correctness M4): a draft written again after a person sent it back (src/lib/automation/step.ts redraft) reads the last
+// draft and their note as input data, never as instructions; only code sets these two, a workflow's ticks never offer them
+const DRAFT_INPUT_KEYS: readonly string[] = [...AI_INPUT_KEYS, "approval.last_draft", "approval.note"];
 const RULES_HEAD = "The business's own standing rules, set by its owner (follow each one, unless it breaks a rule above):";
 export async function runAiStep(step: RunAiStepInput): Promise<StepOut> {
   const model = step.model === "opus" ? AI_MODELS.opus : AI_MODELS[step.kind];
@@ -425,7 +428,8 @@ export async function runAiStep(step: RunAiStepInput): Promise<StepOut> {
     ...(DATED_KINDS.has(step.kind) ? [TODAY_RULE] : []),
   ].join("\n");
   // a call summary reads its transcript only; a reply its own keys; every other kind the whitelisted values only (never a transcript)
-  const keys: readonly string[] = step.kind === "call" ? ["call.transcript"] : step.kind === "autopilot" ? AUTOPILOT_INPUT_KEYS : step.kind === "reply" ? REPLY_INPUT_KEYS : AI_INPUT_KEYS;
+  const keys: readonly string[] =
+    step.kind === "call" ? ["call.transcript"] : step.kind === "autopilot" ? AUTOPILOT_INPUT_KEYS : step.kind === "reply" ? REPLY_INPUT_KEYS : step.kind === "draft" ? DRAFT_INPUT_KEYS : AI_INPUT_KEYS;
   const cap = (name: string) => (step.kind === "call" ? TRANSCRIPT_MAX : name === "business.knowledge" ? KNOWLEDGE_MAX : INPUT_MAX);
   const input = Object.fromEntries(keys.flatMap((name) => (typeof step.input[name] === "string" ? [[name, safe(step.input[name]).slice(0, cap(name))]] : [])));
   if (DATED_KINDS.has(step.kind)) input.today = todayWords(step.timeZone); // code's, never a caller's value

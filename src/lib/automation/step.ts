@@ -787,11 +787,12 @@ async function redraft(ctx: StepContext, step: ActionNode, previous: string, not
   if (!aiConfigured(ctx.providers.ai)) return { code: "AI_NOT_CONFIGURED" };
   if (!(await takeReply(ctx, facts))) return { code: "AI_REPLIES_USED_UP" };
   const own = typeof params.instructions === "string" ? params.instructions.trim() : "";
-  const instructions = `${own} A person sent the last draft back for changes. The last draft: "${previous}" Their note: "${note}" Write the message again with the changes.`.trim();
+  // fix round 1 (correctness M4): the draft and the note go in as input data; the instructions keep the step's own and this fixed line only
+  const instructions = `${own} A person sent the last draft back for changes: "approval.last_draft" is that draft and "approval.note" their note. Write the message again with the changes.`.trim();
   try {
     const out = await runAiStep({
       kind: "draft",
-      input,
+      input: { ...input, "approval.last_draft": previous, "approval.note": note },
       guardrails: facts.never,
       facts: facts.jobs,
       instructions,

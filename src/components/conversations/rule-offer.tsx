@@ -9,7 +9,8 @@ import { RULE_MAX } from "@/lib/ai/rule-words";
 
 // Task AIO-1 Part B (B2): after a person sends a suggested reply they changed, "Save this as a rule?" with one line drafted from the edit
 // (draftRule), which they can change. An owner's or admin's rule is used at once; anyone else's waits for an owner or admin to confirm it in
-// Settings, AI. "Not now" closes it; nothing is saved.
+// Settings, AI. "Not now" closes it; nothing is saved. Fix round 1 (correctness I2): a draft of "" (a big edit, or one naming the contact)
+// is an empty box with a hint, so one customer's details never become a rule by a press.
 export function RuleOffer({ clientId, draft, onClose }: { clientId: number; draft: string; onClose: () => void }) {
   const id = useId();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
@@ -41,7 +42,15 @@ export function RuleOffer({ clientId, draft, onClose }: { clientId: number; draf
     >
       <p id={`${id}-title`} className="text-sm font-semibold">Save this as a rule?</p>
       <p className="meta">You changed the suggested reply. Save the change as a rule, and the AI follows it in every reply from now on.</p>
-      <TextField id={`${id}-rule`} name="rule" label="Rule" defaultValue={draft} maxLength={RULE_MAX} error={fieldErrors.body ?? null} />
+      <TextField
+        id={`${id}-rule`}
+        name="rule"
+        label="Rule"
+        defaultValue={draft}
+        maxLength={RULE_MAX}
+        error={fieldErrors.body ?? null}
+        hint={draft ? undefined : "Write it for every customer, in your own words, with no name or detail of this one."}
+      />
       <div className="flex flex-wrap gap-2">
         <Button type="submit" size="sm" disabled={busy}>Save rule</Button>
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onClose}>Not now</Button>

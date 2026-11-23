@@ -46,7 +46,8 @@ import { cityOf, isoToWallClock, wallClockToIso } from "@/lib/time";
 //   "Suggested reply", with Send (it goes as written, marked suggested) and Edit (it fills the message box with its label, as a pressed Suggest
 //   reply does). It shows while it is newer than the thread's newest message (the page decides), and once per page after either button.
 // - Task AIO-1 Part B (B2): once a suggested reply the person changed has gone (Send or Send later), "Save this as a rule?" with one line
-//   drafted from the edit (draftRule), under the composer (RuleOffer).
+//   drafted from the edit (draftRule), under the composer (RuleOffer). Fix round 1 (I2): only a small edit with no word of the contact's
+//   name is drafted; otherwise the box starts empty with a hint.
 
 type Channel = "sms" | "email";
 type Mode = Channel | "note";
@@ -366,7 +367,7 @@ export function Composer(props: ComposerProps & { clientId: number }) {
     if (busy || off[by]) return;
     setNotice("");
     setRule(null);
-    const edited = suggested?.channel === by ? draftRule(suggested.text, draft.body) : null;
+    const edited = suggested?.channel === by ? draftRule(suggested.text, draft.body, name) : null;
     setOffer(false);
     setAgree(false);
     let emailInstead = false;
@@ -401,7 +402,7 @@ export function Composer(props: ComposerProps & { clientId: number }) {
     setNotice("");
     // the suggestion the words came from goes with them (Task R4c-2, EN339)
     const suggestion = suggested?.channel === channel && suggested.proof ? { text: suggested.text, proof: suggested.proof } : null;
-    const edited = suggested?.channel === channel ? draftRule(suggested.text, draft.body) : null;
+    const edited = suggested?.channel === channel ? draftRule(suggested.text, draft.body, name) : null;
     const done = await submit(() => scheduleMessage({ ...message(channel), at, suggestion }));
     if (!done) return;
     if ("quietUntil" in done) return setLater({ at, quiet: done.quietUntil });
@@ -721,7 +722,7 @@ export function Composer(props: ComposerProps & { clientId: number }) {
         </p>
       </div>
     </form>
-    {rule && <RuleOffer key={rule} clientId={props.clientId} draft={rule} onClose={() => setRule(null)} />}
+    {rule !== null && <RuleOffer key={rule} clientId={props.clientId} draft={rule} onClose={() => setRule(null)} />}
     </>
   );
 }

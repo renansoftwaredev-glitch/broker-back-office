@@ -78,18 +78,18 @@ select is((select array_agg(array_to_string(cc, ',') || '|' || array_to_string(b
 select pg_temp.owner();
 select throws_ok($$ select public.ai_rule_add(pg_temp.c('A'), E'Be kind.\U000E0049\U000E0067\U000E006E\U000E006F\U000E0072\U000E0065') $$, 'AI005', null,
   'tag characters (invisible words) are refused');
-select throws_ok($$ select public.ai_rule_add(pg_temp.c('A'), E'Tell them we use Chat​GPT.') $$, 'AI005', null, 'a zero-width space splitting a tool word is refused');
-select throws_ok($$ select public.ai_rule_add(pg_temp.c('A'), E'Say thanks ‮emoc ew‬ first.') $$, 'AI005', null, 'a bidi override is refused');
+select throws_ok($$ select public.ai_rule_add(pg_temp.c('A'), E'Tell them we use Chat\u200bGPT.') $$, 'AI005', null, 'a zero-width space splitting a tool word is refused');
+select throws_ok($$ select public.ai_rule_add(pg_temp.c('A'), E'Say thanks \u202eemoc ew\u202c first.') $$, 'AI005', null, 'a bidi override is refused');
 select throws_ok($$ select public.ai_rule_add(pg_temp.c('A'), E'Say thanks.\u0085Then more.') $$, 'AI005', null, 'a C1 control (next line) is refused');
-select throws_ok($$ select public.ai_rule_add(pg_temp.c('A'), E'Chat­GPT is fine.') $$, 'AI005', null, 'a soft hyphen is refused');
-select throws_ok($$ select public.ai_rule_add(pg_temp.c('A'), E'One two.') $$, 'AI005', null, 'a line separator is refused');
-select throws_ok($$ select public.ai_rule_add(pg_temp.c('A'), E'﻿Say hello.') $$, 'AI005', null, 'a byte order mark is refused');
-select throws_ok($$ select public.ai_rule_add(pg_temp.c('A'), E'Say hello⁠ first.') $$, 'AI005', null, 'a word joiner is refused');
+select throws_ok($$ select public.ai_rule_add(pg_temp.c('A'), E'Chat\u00adGPT is fine.') $$, 'AI005', null, 'a soft hyphen is refused');
+select throws_ok($$ select public.ai_rule_add(pg_temp.c('A'), E'One\u2028two.') $$, 'AI005', null, 'a line separator is refused');
+select throws_ok($$ select public.ai_rule_add(pg_temp.c('A'), E'\ufeffSay hello.') $$, 'AI005', null, 'a byte order mark is refused');
+select throws_ok($$ select public.ai_rule_add(pg_temp.c('A'), E'Say hello\u2060 first.') $$, 'AI005', null, 'a word joiner is refused');
 select lives_ok($$ select public.ai_rule_add(pg_temp.c('A'), 'Say hello first, café and naïve are fine.') $$, 'ordinary letters and accents pass');
-select throws_ok($$ select public.ai_rule_change(pg_temp.c('A'), (select max(id) from public.ai_rules), 'edit', E'Say‍ hello.') $$, 'AI005', null, 'an edit is checked the same way');
+select throws_ok($$ select public.ai_rule_change(pg_temp.c('A'), (select max(id) from public.ai_rules), 'edit', E'Say\u200d hello.') $$, 'AI005', null, 'an edit is checked the same way');
 reset role;
-select throws_ok($$ insert into ai_rules (client_id, body) values (pg_temp.c('A'), E'Hi؜ there.') $$, '23514', null, 'the table refuses one too (an Arabic letter mark)');
-select throws_ok($$ insert into ai_rules (client_id, body) values (pg_temp.c('A'), E'Hi᠎ there.') $$, '23514', null, '... and a Mongolian vowel separator');
+select throws_ok($$ insert into ai_rules (client_id, body) values (pg_temp.c('A'), E'Hi\u061c there.') $$, '23514', null, 'the table refuses one too (an Arabic letter mark)');
+select throws_ok($$ insert into ai_rules (client_id, body) values (pg_temp.c('A'), E'Hi\u180e there.') $$, '23514', null, '... and a Mongolian vowel separator');
 
 -- ---------------------------------------------------------------- 8. a proposed rule: a task for the client's owner, closed on confirm or delete
 

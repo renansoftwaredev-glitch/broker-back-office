@@ -8,6 +8,7 @@ export const CALL_INTENTS = {
   book: "Book a visit",
   change_booking: "Change or cancel a booking",
   quote: "Price or estimate",
+  apply: "Apply, or ask about an application", // fix round 1 (correctness M3): a funding client's callers
   question: "A question",
   problem: "A problem or complaint",
   billing: "A bill or payment",

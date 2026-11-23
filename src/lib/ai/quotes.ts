@@ -40,16 +40,30 @@ export function verifiedQuotes(text: string, source: string): string {
   return dropped ? kept.replace(/\s{2,}/g, " ").replace(/\s+([.,!?;:])/g, "$1").trim() : text;
 }
 
-/** A name read off a printed line (a statement's payee): every word of `quote`, in order, on one line of `source`; words may sit between
- *  them (the reader leaves out reference and ID numbers: "NORTHWIND MERCHANT CASH ADVANCE ID 4455667788" holds "NORTHWIND MERCHANT CASH
- *  ADVANCE 4455667788"), but none is reworded, added or taken from another line. An empty quote is none. */
+// At most this many words with a letter may sit between two words of a name (fix round 1, security L3): numbers never count, since the
+// reader leaves out reference and ID numbers and a wrapped description has the amounts between its two halves
+const BETWEEN_MAX = 1;
+const HAS_LETTER = /\p{L}/u;
+
+/** A name read off a printed line (a statement's payee): every word of `quote`, in order, on one line of `source` or on a line joined with
+ *  the next (a description that wraps, fix round 1 I1); between two of them at most BETWEEN_MAX words with a letter, and any number (the
+ *  reader leaves out reference and ID numbers: "NORTHWIND MERCHANT CASH ADVANCE ID 4455667788" holds "NORTHWIND MERCHANT CASH ADVANCE
+ *  4455667788"), but none is reworded, added or taken from elsewhere. A name of fewer than two words ("CAPITAL", "ACH") is none. */
 export function wordsInOrder(quote: string, source: string): boolean {
   const words = (text: string) => fold(text).match(/[\p{L}\p{N}]+/gu) ?? [];
   const wanted = words(quote);
-  if (wanted.length === 0) return false;
-  return source.split("\n").some((line) => {
-    let at = 0;
-    for (const word of words(line)) if (word === wanted[at] && ++at === wanted.length) return true;
+  if (wanted.length < 2) return false;
+  // whether wanted[i + 1..] follow line[at] (where wanted[i] is), each within the words allowed between
+  const follows = (line: string[], at: number, i: number): boolean => {
+    if (i === wanted.length - 1) return true;
+    let between = 0;
+    for (let j = at + 1; j < line.length; j++) {
+      if (line[j] === wanted[i + 1] && follows(line, j, i + 1)) return true;
+      if (HAS_LETTER.test(line[j]!) && ++between > BETWEEN_MAX) return false;
+    }
     return false;
-  });
+  };
+  const holds = (line: string[]) => line.some((word, at) => word === wanted[0] && follows(line, at, 0));
+  const lines = source.split("\n");
+  return lines.some((line, i) => holds(words(line)) || (i + 1 < lines.length && holds(words(`${line} ${lines[i + 1]}`))));
 }

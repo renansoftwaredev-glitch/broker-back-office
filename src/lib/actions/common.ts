@@ -126,6 +126,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   AP006: "This step has no draft to write again. Approve or reject it.",
   AP007: "This message is already with an owner.",
   AP008: "A draft this step reviews is missing or blank, so it cannot be approved. Choose Needs changes for a new draft, or reject it.",
+  // fix round 1 (security L2): a send-back or escalation note on our own funding client (its run's wait is read by every member)
+  AR005: "On this client a note cannot hold an amount of money. Take the amount out.",
   // connecting an outside account for a client of the demo agency (engine Task 20, oauth_state_create)
   EN004: "A demo client never connects to an outside account.",
   // a member recording email marketing consent after the contact unsubscribed by link (Task 21, carry 4)

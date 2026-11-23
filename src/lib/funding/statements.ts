@@ -120,28 +120,50 @@ export function pageLines(items: TextItem[]): string[] {
   return rows.map((row) => row.parts.sort((a, b) => a.x - b.x).map((part) => part.text).join(" "));
 }
 
-/** AIO-1 B16: each lender payment's payee is a quote of the statement, so it is kept only when one line of its page's text layer holds
- *  its words in order (wordsInOrder: the reader leaves out reference and ID numbers, never rewords); otherwise it is dropped (an empty
- *  name, never shown: payeeWords) and the read gets one flag naming the pages. A page with no text layer cannot show it, so its payees are
- *  dropped too. `texts`: each page's text, the first page first. */
+/** AIO-1 B16: each lender payment's payee is a quote of the statement, so it is kept only when a line of its page's text layer (or a line
+ *  joined with the next) holds its words in order (wordsInOrder: the reader leaves out reference and ID numbers, never rewords); otherwise
+ *  it is dropped (a hidden key, never shown: payeeWords) and the read gets one flag naming the pages. A page with no text layer (a scan)
+ *  cannot show it, so its payees are dropped too, and the flag says their names cannot be checked. `texts`: each page's text, the first
+ *  page first. Fix round 1 (correctness I1): a dropped name keeps a key of its own (unnamedKey), so two lenders stay two positions. */
 export function verifyPayees(answer: StatementAnswer, texts: readonly string[]): { answer: StatementAnswer; flag: Flag | null } {
-  const dropped = new Set<number>();
+  const unfound = new Set<number>();
+  const scanned = new Set<number>();
   const periods = answer.periods.map((p) => ({
     ...p,
     lender_payments: p.lender_payments.map((l) => {
-      if (l.payee === "" || wordsInOrder(l.payee, texts[l.page - 1] ?? "")) return l;
-      dropped.add(l.page);
-      return { ...l, payee: "" };
+      const text = texts[l.page - 1] ?? "";
+      if (l.payee === "" || wordsInOrder(l.payee, text)) return l;
+      (text.trim() === "" ? scanned : unfound).add(l.page);
+      return { ...l, payee: unnamedKey(l.payee) };
     }),
   }));
-  const pages = [...dropped].sort((a, b) => a - b);
+  const sorted = (pages: Set<number>) => [...pages].sort((a, b) => a - b);
+  const [notFound, noText] = [sorted(unfound), sorted(scanned)];
+  const detail = [
+    ...(notFound.length ? [`${FLAG_WORDS.payee_unconfirmed} (${pagesWords(notFound)}), so they are not shown. Check the statement.`] : []),
+    ...(noText.length
+      ? [`Lender names on ${pagesWords(noText)} cannot be checked: ${noText.length === 1 ? "the page has" : "those pages have"} no text layer (a scan), so the names are not shown. Read them off the statement.`]
+      : []),
+  ].join(" ");
   return {
     answer: { ...answer, periods },
-    flag: pages.length ? { kind: "payee_unconfirmed", page: pages[0]!, detail: `${FLAG_WORDS.payee_unconfirmed} (${pagesWords(pages)}), so they are not shown. Check the statement.` } : null,
+    flag: detail ? { kind: "payee_unconfirmed", page: Math.min(...notFound, ...noText), detail } : null,
   };
 }
+
+// fix round 1 (correctness I1): a dropped payee is "#" and 8 letters, from a hash of its name's joining key (as positionsOf joins names)
+const UNNAMED = /^#[a-z]{8}$/;
+function unnamedKey(payee: string): string {
+  let hash = 0x811c9dc5; // FNV-1a, 32 bits: a few lenders a deal, so a clash is far off; never shown, never stored as a name
+  for (const ch of payeeKey(maskPayee(payee))) hash = Math.imul(hash ^ ch.codePointAt(0)!, 0x01000193) >>> 0;
+  let key = "#";
+  for (let i = 0; i < 8; i++, hash = Math.floor(hash / 26)) key += String.fromCharCode(97 + (hash % 26));
+  return key;
+}
+/** Whether a payee is one its page did not show (verifyPayees): never offered to add, never shown by name. */
+export const payeeUnnamed = (payee: string) => payee === "" || UNNAMED.test(payee);
 /** A payee as staff read it: a dropped name (verifyPayees) says so. */
-export const payeeWords = (payee: string) => payee || "a lender not named on its page";
+export const payeeWords = (payee: string) => (payeeUnnamed(payee) ? "a lender not named on its page" : payee);
 
 // ---------------------------------------------------------------- what is kept of one read
 

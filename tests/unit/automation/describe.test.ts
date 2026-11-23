@@ -163,7 +163,8 @@ const NOT_REASONS: Record<string, string> = {
   AR004: "an AI reply's claim lost before its written reply was counted",
   // AIO-1 fix round 1 (20261123080644): ai_suggestion_store, re-created, keeps C600's AR005 (the auto-suggestion with an amount; the sweep
   // skips it), and the run ledger's sweep closes a run with NO_RESULT (AI activity's words, AI_RUN_CODE_WORDS); never a run's reason
-  AR005: "an auto-suggestion on our own funding client that holds an amount",
+  // AIO-1 Part B fix round 1 (20261123140327): enrollment_send_back and enrollment_escalate refuse a note with an amount there too
+  AR005: "an auto-suggestion, or an approval note, on our own funding client that holds an amount",
   NO_RESULT: "an AI call with no result 30 minutes after it began, on AI activity",
   // message_begin's refusal of an Auto-pilot send after a team member replied (review I3): the sweep skips it; never a run's reason
   STAFF_REPLIED: "an Auto-pilot reply stopped because a team member answered while it was being written",

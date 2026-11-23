@@ -23,7 +23,9 @@ export function ruleProblem(text: string, business = ""): string | null {
   const rule = text.trim();
   if (!rule) return "Write the rule.";
   if (rule.length > RULE_MAX) return `Use ${RULE_MAX} characters or fewer.`;
-  if (/[\u0000-\u001f\u007f]/.test(rule)) return "Keep the rule on one line.";
+  // fix round 1 (security M2): no control, format (zero-width, bidi, tag) or line and paragraph separator character, as sending.ts; the
+  // owner confirms what they see, so nothing may hide in a rule or split a tool word past the checks
+  if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(rule)) return "Keep the rule on one line, with no hidden characters.";
   const problem = wordProblem(rule, business, false, true);
   return problem ? PROBLEM_WORDS[problem] : null;
 }
@@ -36,9 +38,14 @@ function clip(text: string, room: number): string {
   return `${(at > room / 2 ? cut.slice(0, at) : cut).trimEnd()}...`;
 }
 
+/** At most this many words changed on each side for an edit to be drafted as a rule; more is a rewrite of one customer's reply. */
+const DRAFT_WORDS_MAX = 6;
+
 /** One line from a person's edit of a suggested reply: what they put in place of what, what they added, or what they took out; null
- *  when the words did not change. Double quote marks in the words become single ones, so the rule's own quotes read clearly. */
-export function draftRule(suggested: string, sent: string): string | null {
+ *  when the words did not change. Double quote marks in the words become single ones, so the rule's own quotes read clearly. Fix round 1
+ *  (correctness I2): a rule is read in every reply to every customer, so only a small change (DRAFT_WORDS_MAX words or fewer on each side)
+ *  with no word of the contact's `name` is drafted; anything else is "" (an empty box with a hint), never a copy of one customer's details. */
+export function draftRule(suggested: string, sent: string, name = ""): string | null {
   const words = (text: string) => text.replace(/"/g, "'").trim().split(/\s+/).filter(Boolean);
   const a = words(suggested);
   const b = words(sent);
@@ -47,8 +54,11 @@ export function draftRule(suggested: string, sent: string): string | null {
   while (start < a.length && start < b.length && a[start] === b[start]) start++;
   let end = 0;
   while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
-  const removed = a.slice(start, a.length - end).join(" ");
-  const added = b.slice(start, b.length - end).join(" ");
+  const changed = [a.slice(start, a.length - end), b.slice(start, b.length - end)];
+  const plain = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  const named = new Set(name.split(/\s+/).map(plain).filter((word) => word.length > 1));
+  if (changed.some((side) => side.length > DRAFT_WORDS_MAX || side.some((word) => named.has(plain(word))))) return "";
+  const [removed, added] = changed.map((side) => side.join(" ")) as [string, string];
   if (removed && added) {
     const room = Math.floor((RULE_MAX - 'Write "" instead of ""'.length) / 2);
     return `Write "${clip(added, room)}" instead of "${clip(removed, room)}"`;

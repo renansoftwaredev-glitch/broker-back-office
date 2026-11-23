@@ -7,7 +7,7 @@ import { dayWords } from "@/lib/format";
 import { cap, money } from "@/lib/funding/headline";
 import type { AdvanceSuggestion } from "@/lib/funding/advances";
 import { figuresWaitingFrom } from "@/lib/funding/hq";
-import { type FigureKey, type OpenPosition, pageRanges, payeeKey, payeeWords, type Proposal, proposeFigures, READ_WORDS, type SavedPeriod } from "@/lib/funding/statements";
+import { type FigureKey, type OpenPosition, pageRanges, payeeKey, payeeUnnamed, payeeWords, type Proposal, proposeFigures, READ_WORDS, type SavedPeriod } from "@/lib/funding/statements";
 import { localDate } from "@/lib/time";
 
 export type ReadRow = { id: number; vault_document_id: number; status: string; error_code: string | null; requested_at: string; read_at: string | null; discarded_at: string | null; page_count: number | null };
@@ -231,7 +231,7 @@ export function advanceSuggestions(open: OpenPosition[], listed: string[]): Adva
   };
   return open
     // AIO-1 B16: a payee dropped as unconfirmed is never offered to add (it has no name to save)
-    .filter((o) => o.payee !== "" && (o.cadence === "daily" || o.cadence === "weekly") && !known.some((k) => same(payeeKey(o.payee), k)))
+    .filter((o) => !payeeUnnamed(o.payee) && (o.cadence === "daily" || o.cadence === "weekly") && !known.some((k) => same(payeeKey(o.payee), k)))
     .map((o) => ({
       payee: o.payee,
       line: `From the statements: ${o.payee}, about ${money(o.typical_cents)} a ${o.cadence === "daily" ? "business day" : "week"} since ${dayWords(o.first_date)}`,

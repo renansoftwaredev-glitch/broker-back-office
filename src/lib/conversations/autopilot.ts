@@ -58,6 +58,8 @@ export const AI_REPLY_BATCH = 5; // [A] conversations claimed per tick
 // [A] the time one is given: a tick claims no more than its time left allows. ponytail: a reply started just before the deadline may run
 // AI_TIMEOUT_MS (20 s) and its send past it, inside the route's 60 s; a per-call deadline if replies get slow
 const AI_REPLY_MS = 3_000;
+// fix round 1 (correctness L1): the most of a first name a handover's task title holds ("Reply to " + this + ": " + the longest words, 120)
+const NAME_MAX = 40;
 
 /** Task R4c-2: the send's request id for the burst ending at the newest text: a retried claim finds the message already made and never sends twice. */
 export function autoRequestId(clientId: number, newestTextId: number): string {
@@ -197,7 +199,8 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
     // Ruling EN584 (RXc-4 review I1): `gap` false for a failed check (replyProblem's refusal): handed over the same, never a gap
     const handover = async (reason: HandoverReason, gap = reason === "unsure"): Promise<Outcome> => {
       must(
-        await db.rpc("ai_reply_handover", { p_conversation_id: row.conversation_id, p_reason: reason, p_title: `Reply to ${firstName ?? "this contact"}: ${HANDOVER_WORDS[reason]}`, p_key: String(newest.id) }),
+        // fix round 1 (correctness L1): a long first name is cut, so the title stays inside its 200 characters and the handover never fails
+        await db.rpc("ai_reply_handover", { p_conversation_id: row.conversation_id, p_reason: reason, p_title: `Reply to ${firstName?.slice(0, NAME_MAX).trimEnd() || "this contact"}: ${HANDOVER_WORDS[reason]}`, p_key: String(newest.id) }),
         "hand the conversation over",
       );
       // Task RXc-2: the question it could not answer, as a knowledge gap: the texts since the business last wrote, oldest first (fix round 1,
@@ -262,7 +265,8 @@ async function answer(admin: SupabaseClient<Database>, db: ScopedDb, row: Claime
       const stored = await db.rpc("ai_suggestion_store", { p_conversation_id: row.conversation_id, p_body: out.output, p_nonce: randomUUID(), p_held: held });
       if (stored.error?.code === "AI001" || stored.error?.code === "AI002") return "skipped"; // turned off meanwhile
       if (stored.error?.code !== "AR005") must(stored, "keep the held reply"); // C600 L4: one with an amount on our funding client is not kept
-      return handover("doubt", false);
+      // fix round 1 (correctness L1): then no reply waits above the message box, so the words say a rule stopped it, never that one waits
+      return handover(stored.error?.code === "AR005" ? "checks" : "doubt", false);
     }
     const to = await readRecipient(admin, contactId);
     if (!to || to.clientId !== row.client_id) return "skipped";

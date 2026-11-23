@@ -500,6 +500,7 @@ export const REASON_TEXT: Record<string, string> = {
   OB048: "only a domain gate 1 stopped, and not retired, is kept or retired",
   APPROVAL_TIMEOUT_SENDS: "a timed-out approval never sends",
   APPROVAL_TIMEOUT_JOINS: "a timed-out approval's steps go back to earlier steps",
+  APPROVAL_DRAFT_MISSING: "an approval step can be reached without a draft it reviews", // AIO-1 Part B fix round 1 (publish check)
   UNKNOWN_FIELD: "a condition uses a field that does not exist",
   UNKNOWN_TRIGGER: "a condition names a trigger the workflow no longer has",
   CONDITION_EMPTY: "a condition has no value",
