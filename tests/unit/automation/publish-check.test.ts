@@ -158,6 +158,33 @@ const PUBLISH_CASES: [string, WorkflowDefinition, Expected][] = [
   ["APPROVAL_DRAFT_MISSING: the draft is written after the approval", def([approval("n_appr001", ["reply"]), draft("n_draft01", "reply")]), one("n_appr001", "APPROVAL_DRAFT_MISSING")],
   ["control: an approval in a branch after that branch's draft", def([ifElse("n_if00001", [[draft("n_draft01", "reply"), approval("n_appr001", ["reply"])]])]), []],
   ["control: an approval that reviews no draft", def([approval("n_appr001", [])]), []],
+  // AIO-1 Part B fix round 2 (re-review note): a draft every branch writes counts after the join; a branch that ends the run counts as having it
+  [
+    "join: good review gets a thank-you draft, a bad one an apology, then one approval, then the reply is posted",
+    def([
+      ifElse("n_if00001", [[draft("n_draft01", "reply")]], [draft("n_draft02", "reply")], condition("review.rating", "gte", 4)),
+      approval("n_appr001", ["reply"]),
+      reply("n_rply001", "{{draft.reply}}"),
+    ]),
+    [],
+  ],
+  ["join: every path of a split writes it", def([split("n_split01", [50, 50], [[draft("n_draft01", "reply")], [draft("n_draft02", "reply")]]), approval("n_appr001", ["reply"])]), []],
+  ["join: a branch that ends the run counts as having it", def([ifElse("n_if00001", [[exit("n_exit001")]], [draft("n_draft01", "reply")]), approval("n_appr001", ["reply"])]), []],
+  [
+    "join: a draft two levels down on every path",
+    def([ifElse("n_if00001", [[ifElse("n_if00002", [[draft("n_draft01", "reply")]], [draft("n_draft02", "reply")])]], [draft("n_draft03", "reply")]), approval("n_appr001", ["reply"])]),
+    [],
+  ],
+  [
+    "join: one branch without it is still refused, and so is its placeholder",
+    def([ifElse("n_if00001", [[draft("n_draft01", "reply")]], [task("n_task001")]), approval("n_appr001", ["reply"]), reply("n_rply001", "{{draft.reply}}")]),
+    [{ nodeId: "n_appr001", code: "APPROVAL_DRAFT_MISSING" }, { nodeId: "n_rply001", code: "UNKNOWN_PLACEHOLDER" }],
+  ],
+  [
+    "join: a placeholder after the join is known now, and still needs its approval (approved stays strict)",
+    def([ifElse("n_if00001", [[draft("n_draft01", "reply"), approval("n_appr001", ["reply"])]], [draft("n_draft02", "reply"), approval("n_appr002", ["reply"])]), reply("n_rply001", "{{draft.reply}}")]),
+    one("n_rply001", "AI_NEEDS_APPROVAL"),
+  ],
   [
     "control: a draft of another name written inside a branch leaves the approval standing",
     def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), ifElse("n_if00001", [[draft("n_draft02", "other")]]), send("n_send001", "{{draft.reply}}")]),

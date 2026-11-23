@@ -15,7 +15,7 @@ import { attachTwilioNumbers, connectTwilio } from "@/lib/actions/connections";
 import { recordConsent } from "@/lib/actions/consents";
 import { scheduleMessage, sendContactMessage } from "@/lib/actions/messages";
 import { drainScheduled } from "@/lib/conversations/drain";
-import { deliveryWords } from "@/lib/conversations/status";
+import { deliveryWords, scheduledWords } from "@/lib/conversations/status";
 import { isoToWallClock } from "@/lib/time";
 import { Fixture, localAdmin, type Member, ok } from "./db";
 import { type MockAccount, startTwilioMock, type TwilioMock } from "./mocks/twilio";
@@ -111,6 +111,25 @@ test("a scheduled text goes once, from the chosen number, as the member who sche
   // later drains find nothing more to send
   expect(await drain()).toBe(0);
   expect(sendsOf(account)).toHaveLength(1);
+});
+
+// AIO-1 Part B fix round 2 (EN1016, security F2): a message whose words hold a figure goes only to the address it was scheduled for; once the
+// contact's phone changed it fails RECIPIENT_CHANGED and nothing goes, while words with no figure go to the new number
+test("Send later: a figure never goes to a number the contact got after it was scheduled", async () => {
+  const { clientId, contactId, account, number } = await texting("Send later moved");
+  const figure = await scheduleDue(clientId, contactId, number, "Your payment of $45.00 cleared, {{contact.first_name}}.");
+  const plain = await scheduleDue(clientId, contactId, number, "See you Friday, {{contact.first_name}}.");
+  ok(await admin.from("contacts").update({ phone: "+12125550199" }).eq("id", contactId).select("id"), "change the contact's phone");
+  expect(await drain()).toBe(1);
+  expect(account.messages.map((m) => [m.to, m.body.includes("See you Friday, Ana.")])).toEqual([["+12125550199", true]]);
+  const rows = ok(await admin.from("scheduled_messages").select("id, status, error_code").in("id", [figure, plain]).order("id"), "read the rows");
+  expect(rows).toEqual([
+    { id: figure, status: "failed", error_code: "RECIPIENT_CHANGED" },
+    { id: plain, status: "sent", error_code: null },
+  ]);
+  expect(scheduledWords({ send_at: new Date().toISOString(), ...rows[0]! }, new Date(), "America/Chicago")).toBe(
+    "Failed: the contact's address changed since this was scheduled; schedule it again",
+  );
 });
 
 // F2-N fix round 1 (Ruling EN968; Renan: "Yes i should be able to text call anyone i want"): a person's own text on a funding account goes
