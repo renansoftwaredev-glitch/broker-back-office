@@ -81,10 +81,11 @@ async function readBody(response: Response): Promise<unknown> {
   }
 }
 
-// Seconds ("7") or an HTTP date, as a finite number of ms of at most 72 h (RETRY_TOTAL_MS); null for anything else, a date that does not
-// exist ("31 Zzz") and a number too long to be finite.
-export function retryAfterMs(header: string | null): number | null {
+// Seconds ("7") or an HTTP date, as a finite number of ms of at most `maxMs` (72 h, RETRY_TOTAL_MS, unless the caller keeps longer ones: the
+// grant page monitor's robots hold, Task 50 ruling T50-c); null for anything else, a date that does not exist ("31 Zzz") and a number too long
+// to be finite.
+export function retryAfterMs(header: string | null, maxMs = RETRY_TOTAL_MS): number | null {
   const value = header?.trim() ?? "";
   const ms = /^\d+$/.test(value) ? Number(value) * 1_000 : HTTP_DATE.test(value) ? Date.parse(value) - Date.now() : Number.NaN;
-  return Number.isFinite(ms) ? Math.min(Math.max(0, ms), RETRY_TOTAL_MS) : null;
+  return Number.isFinite(ms) ? Math.min(Math.max(0, ms), maxMs) : null;
 }

@@ -16,6 +16,8 @@ it("says what a check read and found, or why it read nothing", () => {
   expect(watchCheckWords({ read: false, flags: ["robots_disallow"], errorCode: "robots_disallow", httpStatus: null }))
     .toBe("Not read: its site's robots file does not allow automatic checks");
   expect(watchCheckWords({ read: false, flags: ["not_found"], errorCode: "http_404", httpStatus: 404 })).toBe("Not read: it could not be found");
+  // Task 50 fix round 1 (M-3): a terms refusal reads as a robots one
+  expect(watchCheckWords({ read: false, flags: [], errorCode: "blocked_terms", httpStatus: null })).toBe("Not read: its site's terms do not allow automatic checks");
   expect(watchCheckWords({ read: false, flags: [], errorCode: "http_503", httpStatus: 503 })).toBe("Not read: the page answered 503");
   expect(watchCheckWords({ read: false, flags: [], errorCode: "timeout", httpStatus: null })).toBe("Not read: error timeout");
 });

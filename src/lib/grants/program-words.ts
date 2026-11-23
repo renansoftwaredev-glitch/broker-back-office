@@ -62,6 +62,7 @@ export const WATCH_OFF = "Automatic checks are off for this page. Check it by ha
 // why a check read nothing, by its code (grant_source_checks.error_code, from the watch_page job)
 const NOT_READ: Readonly<Record<string, string>> = {
   robots_disallow: "its site's robots file does not allow automatic checks", crawl_delay_too_long: "its site asks for more than 2 minutes between requests",
+  blocked_terms: "its site's terms do not allow automatic checks", // M-3: as a robots disallow
   robots_unreachable: "its site's robots file did not answer, so nothing more is asked of the site for a day", unreachable: "its site could not be reached",
   not_html: "it is not a web page", too_large: "it is too large to read",
 };

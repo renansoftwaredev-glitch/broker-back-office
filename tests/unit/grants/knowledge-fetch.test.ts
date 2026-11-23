@@ -350,6 +350,28 @@ describe("fetchOfficial limits", () => {
     });
   });
 
+  it("Task 50 fix round 1 (T50-b): with noFollow a redirect is reported, never followed: its status and where it points, one request", async () => {
+    const [first, second] = [fresh(), fresh()];
+    const { request, calls } = fakeRequest(({ host }): Reply => (host === first ? { status: 302, headers: { location: "/apply/login?x=1" } } : PDF));
+    expect(await fetchOfficial(`https://${first}/grants/x`, { allowedHosts: [], request, lookup: PUBLIC(), noFollow: true })).toEqual({
+      status: "failed", code: "http_302", httpStatus: 302, finalUrl: `https://${first}/apply/login?x=1`, retryAfterMs: null,
+    });
+    const away = fakeRequest((): Reply => ({ status: 301, headers: { location: `https://${second}/elsewhere` } }));
+    expect(await fetchOfficial(`https://${fresh()}/p`, { allowedHosts: [], request: away.request, lookup: PUBLIC(), noFollow: true }))
+      .toMatchObject({ status: "failed", code: "http_301", httpStatus: 301, finalUrl: `https://${second}/elsewhere` });
+    const odd = fakeRequest((): Reply => ({ status: 302, headers: { location: "mailto:someone@example.gov" } })); // not an address a check stores
+    expect(await fetchOfficial(`https://${fresh()}/p`, { allowedHosts: [], request: odd.request, lookup: PUBLIC(), noFollow: true }))
+      .toEqual({ status: "failed", code: "http_302", httpStatus: 302, finalUrl: undefined, retryAfterMs: null });
+    expect([calls.length, away.calls.length, odd.calls.length]).toEqual([1, 1, 1]);
+  });
+
+  it("Task 50 fix round 1 (T50-c): a Retry-After is kept as given up to 30 days", async () => {
+    const reply = (seconds: number) => fakeRequest((): Reply => ({ status: 429, headers: { "retry-after": String(seconds) } })).request;
+    const day = 86_400;
+    expect(await fetchOfficial(`https://${fresh()}/robots.txt`, { allowedHosts: [], request: reply(10 * day), lookup: PUBLIC() })).toMatchObject({ retryAfterMs: 10 * day * 1000 });
+    expect(await fetchOfficial(`https://${fresh()}/robots.txt`, { allowedHosts: [], request: reply(60 * day), lookup: PUBLIC() })).toMatchObject({ retryAfterMs: 30 * day * 1000 });
+  });
+
   it("Task 50: sends the user agent it is given (the page monitor's identified one), else the generic one", async () => {
     const { request, calls } = fakeRequest(() => PDF);
     await fetchOfficial(`https://${fresh()}/a.pdf`, { allowedHosts: [], request, lookup: PUBLIC(), userAgent: "TestGrantMonitor (+https://agency.example.com/monitor)" });

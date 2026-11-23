@@ -9,6 +9,8 @@ import "server-only";
 // to 25 MB and is only ever returned as bytes: never executed, never written to disk. Failures are codes, never a URL.
 // Phase 3 Task 50: the page monitor sends its own identified agent (userAgent), and an error status also gives the status, the address the
 // redirects ended at and a 429's or 503's Retry-After, so the monitor can tell a moved page and back off (task-50-carries.md carries 9, 11).
+// Fix round 1 (ruling T50-b): with noFollow a redirect is never followed but reported, as its status and where it points; every other guard
+// (https, port, host, addresses, deadline) stays. A Retry-After is kept up to 30 days (ruling T50-c).
 import dns from "node:dns";
 import http, { type IncomingMessage } from "node:http";
 import https from "node:https";
@@ -22,6 +24,7 @@ export const FETCH_MAX_BYTES = 25 * 1024 * 1024; // [A] spec §5.5
 export const FETCH_TIMEOUT_MS = 30_000; // the whole fetch, from its first lookup to its last byte
 export const FETCH_MAX_REDIRECTS = 3;
 export const HOST_GAP_MS = 10_000;
+const RETRY_AFTER_MAX_MS = 30 * 24 * 3_600_000; // ruling T50-c: a robots hold is honoured as given, up to 30 days
 const USER_AGENT = "TrifectaCRM-grants/1.0"; // the generic agent every grants connector sends (spec §5)
 
 type Origin = { data_origin: "live" | "simulated"; retrieved_from: string };
@@ -38,6 +41,7 @@ type FetchOptions = {
   request?: typeof https.request;
   lookup?: (host: string) => Promise<string[]>;
   userAgent?: string; // Task 50: the page monitor's identified agent instead of the generic one
+  noFollow?: boolean; // Task 50 fix round 1 (T50-b): a redirect ends the fetch as failed http_3xx, with where it points as finalUrl
 };
 
 /** False for private, loopback, link-local, CGNAT, unique-local, unspecified and IPv4-mapped private addresses (the webhook guard's list). */
@@ -82,6 +86,13 @@ class Refused extends Error {
 }
 const failed = (code: string): FetchResult => ({ status: "failed", code });
 
+// Where a redirect points, when a check can store it (grant_source_checks.final_url: http or https, printable ASCII, at most 2000), else undefined
+const CHECKED_URL = /^https?:\/\/[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*(:[0-9]{1,5})?([/?#][!-~]*)?$/;
+const pointsTo = (location: string, from: URL): string | undefined => {
+  const href = URL.canParse(location, from) ? new URL(location, from).href : "";
+  return href.length <= 2000 && CHECKED_URL.test(href) ? href : undefined;
+};
+
 // Why an address may not be requested, or null when it may.
 function refusal(url: URL | null, opts: FetchOptions): string | null {
   if (url && url.protocol !== "https:") return "not_https";
@@ -113,6 +124,7 @@ export async function fetchOfficial(url: string, opts: FetchOptions): Promise<Fe
       const location = res.headers.location;
       if (status !== 304 && status >= 300 && status < 400 && location) {
         res.destroy();
+        if (opts.noFollow) return { status: "failed", code: `http_${status}`, httpStatus: status, finalUrl: pointsTo(location, target!), retryAfterMs: null };
         if (redirects === FETCH_MAX_REDIRECTS) return failed("too_many_redirects");
         target = URL.canParse(location, target!) ? new URL(location, target!) : null;
         continue;
@@ -122,7 +134,7 @@ export async function fetchOfficial(url: string, opts: FetchOptions): Promise<Fe
         if (status === 304) return { status: "not_modified" };
         const retry = typeof res.headers["retry-after"] === "string" ? res.headers["retry-after"] : null;
         return status >= 100 && status <= 599
-          ? { status: "failed", code: `http_${status}`, httpStatus: status, finalUrl: target!.href, retryAfterMs: retryAfterMs(retry) }
+          ? { status: "failed", code: `http_${status}`, httpStatus: status, finalUrl: target!.href, retryAfterMs: retryAfterMs(retry, RETRY_AFTER_MAX_MS) }
           : failed(`http_${status}`);
       }
       const bytes = await body(res);

@@ -4,10 +4,14 @@ import "server-only";
 // monitor's identity (GRANT_MONITOR_AGENT_NAME and GRANT_MONITOR_CONTACT_URL) is unset it makes no request at all, and it asks nothing of a page
 // whose source is no longer approved with automation allowed. Every request goes through fetchOfficial (https only, the source's hosts, public
 // addresses) with the identified agent, at least 10 s after the last one to its host, or the site's Crawl-delay when longer.
-//  * robots.txt first, kept 24 hours per host. A 4xx means no rules. A 5xx, a 429 or no answer means complete disallow: nothing more is asked
-//    of that host for 24 hours, or for its Retry-After when longer (robots_unreachable). A disallowed path, or rules that throw when read for
-//    the address (carry 13), is never requested: the page becomes a manual check (robots_disallow). So is a Crawl-delay longer than a worker
-//    run can wait (crawl_delay_too_long).
+//  * robots.txt first, kept 24 hours per host. A 4xx means no rules. A 5xx, a 429 or no answer means complete disallow (robots_unreachable):
+//    nothing more is asked of that host for 24 hours, or for its Retry-After as given up to 30 days, a hold stored on the page for
+//    grant_watch_due (fix round 1, ruling T50-c). A refusal that never reached the network (a host the source does not list, or one a manual_only
+//    source lists: blocked_terms) keeps its own code and holds nothing (M-3). A disallowed path, or rules that throw when read for the address
+//    (carry 13), is never requested: the page becomes a manual check (robots_disallow). So is a Crawl-delay longer than a worker run can wait
+//    (crawl_delay_too_long, ruling T50-d).
+//  * The page's redirect is never followed (ruling T50-b): a 3xx is a check with the redirect flag and where it points, and nothing more is asked.
+//    robots.txt's own redirects are followed inside its site, as RFC 9309 §2.3.1.2 asks.
 //  * A page read keeps only its main text's hash and fingerprint, never the text (carry 4). Its flags (changeFlags) compare it with the last read,
 //    whose final address is that of the latest check that read the page (carry 9). grant_source_check_save writes the check and, for a program's
 //    page, flags the program (down only: never a status, a date or an amount) and tells people, in one transaction (carries 2 and 5).
@@ -22,10 +26,13 @@ import { type GrantJobHandler, JobError } from "./queue";
 
 export const WATCH_GAP_MS = 10_000; // spec §5.7 rule 3: one request per host every 10 seconds, or the Crawl-delay when longer
 const ROBOTS_KEEP_MS = 24 * 3_600_000; // RFC 9309 §2.4: a robots.txt is kept at most 24 hours
-const MAX_DELAY_MS = 120_000; // a worker run (route maxDuration 300 s) can wait this long between the two requests, and no longer
+// ruling T50-d: a longer Crawl-delay is a manual check, because the in-process wait would outlive the worker run (route maxDuration 300 s)
+const MAX_DELAY_MS = 120_000;
 const ROBOTS_MAX_BYTES = 512_000; // what robotsVerdict reads (RFC 9309 §2.5)
 
 type Robots = { status: number; body: string; code: string | null; until: number };
+// fetchOfficial's refusals before any request: nothing answered, nothing was asked, so no robots status and no hold (M-3)
+const REFUSED = new Set(["bad_url", "not_https", "port_not_allowed", "host_not_allowed", "blocked_terms", "private_address"]);
 // shortcut: the robots cache and the host turns live in this process, as fetchOfficial's host gap does. A new process reads robots.txt again;
 // grant_watch_due holds a host whose robots file did not answer for 24 hours, so only a longer Retry-After is held here alone. Move both to the
 // database when more than one worker runs.
@@ -43,20 +50,23 @@ async function turn(host: string, gapMs: number): Promise<void> {
   if (at > Date.now()) await new Promise((resolve) => setTimeout(resolve, at - Date.now()));
 }
 
-// The host's robots.txt answer: its HTTP status (0 when nothing answered), its body and the fetch's failure code, kept until `until`.
+// RFC 9309 §2.3.1.3: a 4xx (but a 429) is no rules; anything else that is not a 2xx is complete disallow (§2.3.1.4, ruling T49-c)
+const answered = (status: number) => (status >= 200 && status < 300) || (status >= 400 && status < 500 && status !== 429);
+
+// The host's robots.txt answer: its HTTP status (0 when nothing answered), its body and the fetch's failure code, kept until `until`. An answer
+// is kept 24 hours; no answer holds the host for its Retry-After as given (up to 30 days, T50-c), else 24 hours. A refusal is not kept.
 async function robotsOf(host: string, opts: Parameters<typeof fetchOfficial>[1]): Promise<Robots> {
   const kept = robotsByHost.get(host);
   if (kept && Date.now() < kept.until) return kept;
   await turn(host, WATCH_GAP_MS);
   const r = await fetchOfficial(`https://${host}/robots.txt`, opts);
   const failed = r.status === "failed" || r.status === "too_large" || r.status === "blocked_terms" ? r : null;
+  const status = r.status === "ok" ? r.httpStatus : (failed?.httpStatus ?? 0);
   const robots: Robots = {
-    status: r.status === "ok" ? r.httpStatus : (failed?.httpStatus ?? 0),
-    body: r.status === "ok" ? new TextDecoder().decode(r.bytes.subarray(0, ROBOTS_MAX_BYTES)) : "",
-    code: failed?.code ?? null,
-    until: Date.now() + Math.max(ROBOTS_KEEP_MS, failed?.retryAfterMs ?? 0), // carry 11: never read again before its Retry-After
+    status, body: r.status === "ok" ? new TextDecoder().decode(r.bytes.subarray(0, ROBOTS_MAX_BYTES)) : "", code: failed?.code ?? null,
+    until: Date.now() + (answered(status) ? ROBOTS_KEEP_MS : (failed?.retryAfterMs ?? ROBOTS_KEEP_MS)), // carry 11: never read again before its Retry-After
   };
-  robotsByHost.set(host, robots);
+  if (!REFUSED.has(robots.code ?? "")) robotsByHost.set(host, robots);
   return robots;
 }
 
@@ -100,10 +110,10 @@ export const watchPage: GrantJobHandler = async (job, { admin }) => {
 
   const url = new URL(page.url);
   const robots = await robotsOf(url.hostname, opts);
-  if (robots.code === "unreachable") return save({ flags: ["dns_failure"], error_code: "unreachable", robots_status: "unreachable" }); // no address
-  // RFC 9309 §2.3.1.3: a 4xx (but a 429) is no rules; anything else that is not a 2xx is complete disallow (§2.3.1.4, ruling T49-c)
-  const answered = (robots.status >= 200 && robots.status < 300) || (robots.status >= 400 && robots.status < 500 && robots.status !== 429);
-  if (!answered) return save({ error_code: "robots_unreachable", robots_status: "unreachable" });
+  if (REFUSED.has(robots.code ?? "")) return save({ error_code: robots.code }); // M-3: nothing was asked of the site
+  const hold = { robots_status: "unreachable", robots_hold_until: new Date(robots.until).toISOString() }; // T50-c: for every process
+  if (robots.code === "unreachable") return save({ flags: ["dns_failure"], error_code: "unreachable", ...hold }); // the host has no address
+  if (!answered(robots.status)) return save({ error_code: "robots_unreachable", ...hold });
   let verdict: ReturnType<typeof robotsVerdict> | null;
   try {
     verdict = robotsVerdict(robots.status, robots.body, url.pathname + url.search, agent);
@@ -116,7 +126,7 @@ export const watchPage: GrantJobHandler = async (job, { admin }) => {
   }
 
   await turn(url.hostname, Math.max(WATCH_GAP_MS, delayMs));
-  const result = await fetchOfficial(page.url, opts);
+  const result = await fetchOfficial(page.url, { ...opts, noFollow: true }); // T50-b: a redirect's target is never asked for
   const before = page.last_hash === null ? null : {
     datesHash: page.last_dates_hash!, amountsHash: page.last_amounts_hash!, statusWords: page.last_status_words ?? [], finalUrl: lastRead?.final_url ?? page.url,
   };
@@ -132,10 +142,12 @@ export const watchPage: GrantJobHandler = async (job, { admin }) => {
       flags: changeFlags(before, { text, finalUrl: result.finalUrl, httpStatus: result.httpStatus }),
     });
   }
-  // an error status: not_found for a 404 or a 410, redirect when it was answered elsewhere; no answer from a host with no address: dns_failure
-  const flags: WatchFlag[] = result.status === "failed" && result.httpStatus !== undefined && result.finalUrl !== undefined
-    ? changeFlags(before, { text: "", finalUrl: result.finalUrl, httpStatus: result.httpStatus })
-    : result.code === "unreachable" ? ["dns_failure"] : result.code === "redirect_not_allowed" ? ["redirect"] : [];
+  // a redirect (T50-b: recorded with where it points, never followed; the fingerprint stays the last read's); an error status: not_found for a
+  // 404 or a 410; no answer from a host with no address: dns_failure
+  const status = result.status === "failed" ? result.httpStatus : undefined;
+  const flags: WatchFlag[] = status !== undefined && status >= 300 && status < 400 ? ["redirect"]
+    : status !== undefined ? changeFlags(before, { text: "", finalUrl: page.url, httpStatus: status })
+    : result.code === "unreachable" ? ["dns_failure"] : [];
   return save({
     http_status: result.status === "failed" ? (result.httpStatus ?? null) : null, final_url: result.status === "failed" ? (result.finalUrl ?? null) : null,
     flags, error_code: result.code, robots_status: "allowed",

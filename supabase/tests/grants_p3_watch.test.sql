@@ -81,7 +81,8 @@ select is((select array_agg(column_name::text order by ordinal_position) from in
 select is((select array_agg(column_name::text order by ordinal_position) from information_schema.columns
            where table_schema = 'public' and table_name = 'grant_watched_pages'),
   array['id', 'source_key', 'url', 'opportunity_id', 'owner_agency_id', 'interval_hours', 'last_checked_at', 'next_check_at', 'last_hash', 'last_status',
-        'robots_status', 'consecutive_failures', 'active', 'created_by', 'created_at', 'updated_at', 'last_dates_hash', 'last_amounts_hash', 'last_status_words'],
+        'robots_status', 'consecutive_failures', 'active', 'created_by', 'created_at', 'updated_at', 'last_dates_hash', 'last_amounts_hash', 'last_status_words',
+        'robots_hold_until'], -- Task 50 fix round 1 (T50-c): the host's robots hold
   'fix round 1 (T49-a): a page keeps the last read''s fingerprint (two hashes and the status words), and no column for its text');
 select is(array[has_table_privilege('authenticated', 'public.grant_watched_pages', 'insert'), has_table_privilege('service_role', 'public.grant_watched_pages', 'update'),
                 has_table_privilege('service_role', 'public.grant_source_checks', 'insert')],

@@ -5,6 +5,8 @@
 // Fixtures: agency A with a funding client, its owner, an admin and a staff member (the programs' last verifier); a registry source approved
 // with automation allowed; program P (Open) and program Q (Closed), A's staff grants. The cron's own rules (one page per host, due pages of
 // approved sources only) are grants_p3_watch_cron.test.sql's.
+// Fix round 1 (rulings T50-b, T50-c, M-1, M-3): a redirect is recorded, never followed; a robots hold (24 hours, or the Retry-After as given)
+// is stored on the page; a closed program's notice says its check is due; a refusal that never reached the network keeps its own code.
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { robotsVerdict } from "@/lib/grants/discovery/robots";
 import { watchPage } from "@/lib/grants/jobs/watch-page";
@@ -31,13 +33,16 @@ const OPEN_TEXT = (extra = "") => `<html><body><nav>Menu</nav><main><h1>Small Bu
 const PAGES = {
   cache: ["/grants/cache", null], agent: ["/grants/agent", null], delay: ["/grants/delay", null], disallow: ["/private/page", null], down: ["/grants/down", null],
   down2: ["/grants/down-two", null], busy: ["/grants/busy", null], off: ["/grants/off", null], exhausted: ["/grants/exhausted", "P"], opened: ["/grants/opened", "Q"],
-  recovery: ["/grants/recovery", null], throws: ["/grants/throws", null],
+  recovery: ["/grants/recovery", null], throws: ["/grants/throws", null], movedIn: ["/grants/moved-in", null], movedOut: ["/grants/moved-out", null],
+  terms: ["/grants/terms", null],
 } as const;
 type PageName = keyof typeof PAGES;
 const HOSTS: Record<PageName, string> = {
   cache: host("cache"), agent: host("agent"), delay: host("delay"), disallow: host("disallow"), down: host("down"), down2: host("down"), busy: host("busy"), off: host("off"),
-  exhausted: host("exhausted"), opened: host("opened"), recovery: host("recovery"), throws: host("throws"),
+  exhausted: host("exhausted"), opened: host("opened"), recovery: host("recovery"), throws: host("throws"), movedIn: host("movedin"), movedOut: host("movedout"),
+  terms: host("terms"),
 };
+const TERMS_SOURCE = "watch_job_terms"; // a manual_only source that lists the terms page's host
 const urlOf = (name: PageName) => `https://${HOSTS[name]}${PAGES[name][0]}`;
 let site: WatchedSiteMock;
 let fx: Fixture;
@@ -67,7 +72,12 @@ const paths = () => site.requests.map((r) => r.path);
 const checks = async (name: PageName) =>
   ok(await admin.from("grant_source_checks").select("http_status, final_url, content_hash, changed, flags, error_code").eq("watched_page_id", page[name]).order("id"), "read the checks");
 const watched = async (name: PageName) =>
-  ok(await admin.from("grant_watched_pages").select("robots_status, last_hash, last_status_words, last_status, consecutive_failures").eq("id", page[name]).single(), "read the page");
+  ok(await admin.from("grant_watched_pages").select("robots_status, robots_hold_until, last_hash, last_status_words, last_status, consecutive_failures").eq("id", page[name]).single(), "read the page");
+// the page's robots hold, in hours from now (the fake clock)
+const holdHours = async (name: PageName) => {
+  const hold = (await watched(name)).robots_hold_until;
+  return hold === null ? null : (new Date(hold).getTime() - Date.now()) / HOUR;
+};
 const program = async (key: "P" | "Q") =>
   ok(await admin.from("grant_opportunities").select("id, content_hash, source_key, record_type, data_origin, source_status, close_date, close_at, close_tz, close_time_basis, rolling, archive_date, last_verified_at, review_state, recheck_due, award_ceiling_cents").eq("id", grant[key]).single(), "read the program");
 const details = async (key: "P" | "Q") =>
@@ -84,7 +94,9 @@ beforeAll(async () => {
   adminMember = await fx.member("admin");
   staff = await fx.member("staff", [clientId]);
   superuserExec(`delete from public.grant_watched_pages where source_key = '${SOURCE}'`); // left by an interrupted run
-  superuserExec(`delete from public.grant_sources where key = '${SOURCE}'`);
+  superuserExec(`delete from public.grant_sources where key in ('${SOURCE}', '${TERMS_SOURCE}')`);
+  superuserExec(`insert into public.grant_sources (key, name, coverage, jurisdiction, retrieval, home_url, allowed_hosts, automation, status, approved_at, approved_by)
+                 values ('${TERMS_SOURCE}', 'Watch test terms', 'local', 'CA', 'watched_page', 'https://${host("terms")}/', array['${host("terms")}'], 'manual_only', 'available', now(), gen_random_uuid())`);
   superuserExec(`insert into public.grant_sources (key, name, coverage, jurisdiction, retrieval, home_url, automation, check_interval_hours, status, approved_at, approved_by)
                  values ('${SOURCE}', 'Watch test city', 'local', 'CA', 'watched_page', 'https://${host("cache")}/grants', 'allowed', 168, 'available', now(), gen_random_uuid())`);
   for (const [key, status, title] of [["P", "open", "Main Street Grant"], ["Q", "closed", "Storefront Grant"]] as const) {
@@ -111,7 +123,7 @@ afterAll(async () => {
   vi.unstubAllEnvs();
   await site?.close();
   superuserExec(`delete from public.grant_watched_pages where source_key = '${SOURCE}'`); // their checks go with them
-  superuserExec(`delete from public.grant_sources where key = '${SOURCE}'`);
+  superuserExec(`delete from public.grant_sources where key in ('${SOURCE}', '${TERMS_SOURCE}')`);
   await fx?.cleanup(); // the agency's programs, their details and verifications go with it
 });
 beforeEach(() => {
@@ -203,6 +215,7 @@ it("a 5xx robots answer stops every request to that host", async () => {
     expect((await checks(name)).map((c) => [c.http_status, c.flags, c.error_code])).toEqual([[null, [], "robots_unreachable"]]);
     expect((await watched(name)).robots_status).toBe("unreachable");
   }
+  expect(await holdHours("down")).toBeCloseTo(24, 0); // T50-c: no Retry-After, so the 24-hour hold, stored for grant_watch_due
 });
 
 it("carry 11: a 429 is a complete disallow, and its Retry-After holds the next robots read off", async () => {
@@ -210,6 +223,7 @@ it("carry 11: a 429 is a complete disallow, and its Retry-After holds the next r
   site.pages.set(PAGES.busy[0], { body: OPEN_TEXT() });
   await drive(run("busy"));
   expect(paths()).toEqual(["/robots.txt"]);
+  expect(await holdHours("busy")).toBeCloseTo(48, 0); // T50-c: stored as given, so a fresh process (grant_watch_due) holds the host too
   vi.setSystemTime(Date.now() + 25 * HOUR); // past the 24-hour cache, inside the 48 hours asked for
   await drive(run("busy"));
   expect(paths()).toEqual(["/robots.txt"]);
@@ -218,6 +232,7 @@ it("carry 11: a 429 is a complete disallow, and its Retry-After holds the next r
   await drive(run("busy"));
   expect(paths()).toEqual(["/robots.txt", "/robots.txt", PAGES.busy[0]]);
   expect((await checks("busy")).map((c) => c.error_code)).toEqual(["robots_unreachable", "robots_unreachable", null]);
+  expect(await holdHours("busy")).toBeLessThan(0); // over: robots.txt was read again
 });
 
 it("a page that now says funds exhausted flags its program (Unverified), and its last verifier, owners and admins are told once", async () => {
@@ -274,10 +289,11 @@ it("a page that now says now open only flags: source_status never moves up", asy
   expect(new Date(after.recheck_due!).getTime()).toBeLessThanOrEqual(Date.now());
   expect(grantStatus({ ...after, reviewed_deadline: null } as unknown as StatusInput, new Date()).shown).toBe("closed"); // never Open
   expect((await details("Q")).page_status_words).toEqual(["now open"]);
-  expect((await notices("Q"))[0]!.text).toContain('now says "now open"');
+  // M-1: a closed program reads Closed, not Unverified: its notice says its check is due
+  expect((await notices("Q"))[0]!.text).toBe('The official page of Storefront Grant (synthetic) now says "now open". Its check is due now. Check the official page again; an owner or admin then approves it on Review.');
 });
 
-it("carry 9: before's final address is the last read's, so a 404 at /404 then a 200 at the page's own address is no redirect", async () => {
+it("carry 9: before's final address is the last read's, so a redirect to /404 then a 200 at the page's own address is no redirect", async () => {
   site.pages.set(PAGES.recovery[0], { body: OPEN_TEXT() });
   await drive(run("recovery"));
   site.pages.set(PAGES.recovery[0], { status: 302, headers: { location: "/404" } });
@@ -285,10 +301,44 @@ it("carry 9: before's final address is the last read's, so a 404 at /404 then a 
   await drive(run("recovery"));
   site.pages.set(PAGES.recovery[0], { body: OPEN_TEXT() });
   await drive(run("recovery"));
-  expect(paths()).toEqual(["/robots.txt", PAGES.recovery[0], PAGES.recovery[0], "/404", PAGES.recovery[0]]);
+  expect(paths()).toEqual(["/robots.txt", PAGES.recovery[0], PAGES.recovery[0], PAGES.recovery[0]]); // T50-b: /404 is never asked for
   expect((await checks("recovery")).map((c) => [c.http_status, c.final_url, c.flags])).toEqual([
     [200, urlOf("recovery"), []],
-    [404, `https://${HOSTS.recovery}/404`, ["not_found", "redirect"]],
+    [302, `https://${HOSTS.recovery}/404`, ["redirect"]],
     [200, urlOf("recovery"), []],
   ]);
+});
+
+it("T50-b: a redirect is never followed: a 302 into a disallowed path is one request to the page, none to its target, and the fingerprint stays", async () => {
+  site.pages.set("/robots.txt", { type: "text/plain", body: "User-agent: *\nDisallow: /apply/\n" });
+  site.pages.set(PAGES.movedIn[0], { body: OPEN_TEXT() });
+  await drive(run("movedIn")); // a read first, so the page has a fingerprint to keep
+  const before = await watched("movedIn");
+  site.pages.set(PAGES.movedIn[0], { status: 302, headers: { location: "/apply/login" } });
+  site.pages.set("/apply/login", { body: OPEN_TEXT("<p>Sign in</p>") });
+  await drive(run("movedIn"));
+  expect(paths()).toEqual(["/robots.txt", PAGES.movedIn[0], PAGES.movedIn[0]]);
+  expect((await checks("movedIn"))[1]).toEqual({
+    http_status: 302, final_url: `https://${HOSTS.movedIn}/apply/login`, content_hash: null, changed: false, flags: ["redirect"], error_code: "http_302",
+  });
+  const after = await watched("movedIn");
+  expect([after.last_hash, after.last_status_words]).toEqual([before.last_hash, before.last_status_words]);
+});
+
+it("T50-b: a 302 to another host is one request to the page and none to the other host", async () => {
+  const other = `https://other.${STAMP}.example.gov/grants/new`;
+  site.pages.set(PAGES.movedOut[0], { status: 302, headers: { location: other } });
+  site.pages.set("/grants/new", { body: OPEN_TEXT() });
+  await drive(run("movedOut"));
+  expect(paths()).toEqual(["/robots.txt", PAGES.movedOut[0]]);
+  expect((await checks("movedOut")).map((c) => [c.http_status, c.final_url, c.content_hash, c.flags])).toEqual([[302, other, null, ["redirect"]]]);
+});
+
+it("M-3: a refusal that never reached the network keeps its own code, with no request, no robots status and no hold", async () => {
+  site.pages.set(PAGES.terms[0], { body: OPEN_TEXT() });
+  await drive(run("terms")); // its host is one a manual_only source lists: blocked_terms before any request
+  expect(site.requests).toEqual([]);
+  expect((await checks("terms")).map((c) => [c.http_status, c.flags, c.error_code])).toEqual([[null, [], "blocked_terms"]]);
+  const w = await watched("terms");
+  expect([w.robots_status, w.robots_hold_until]).toEqual(["not_checked", null]);
 });
