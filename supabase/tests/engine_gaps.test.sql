@@ -46,8 +46,8 @@ select (select id from clients where name = 'A') as a, (select id from clients w
        (select id from invoices where description = 'estimate open') as est, (select id from invoices where description = 'estimate draft') as est_draft,
        repeat('e', 43) as token, repeat('d', 43) as token_draft;
 grant select on fx to authenticated, service_role;
-select public.estimate_issue_token(a, est, sha256(convert_to(token, 'UTF8'))) from fx;
-select public.estimate_issue_token(a, est_draft, sha256(convert_to(token_draft, 'UTF8'))) from fx;
+select public.estimate_issue_link(a, est, sha256(convert_to(token, 'UTF8')), null) from fx;
+select public.estimate_issue_link(a, est_draft, sha256(convert_to(token_draft, 'UTF8')), null) from fx;
 
 -- ---------------------------------------------------------------- 2. a deposit is no job done
 

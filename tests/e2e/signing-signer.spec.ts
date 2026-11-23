@@ -285,6 +285,7 @@ test("the code step shows a demo client's code on the page, and never a real cli
     await page.getByRole("button", { name: "Email me a code" }).click();
     const shown = page.getByText(/^This is a demo client, so no email goes out\. Your code is \d{6}\. A real client gets it by email\.$/);
     await expect(shown).toBeVisible();
+    await expect(page.getByRole("status")).toHaveText("Your demo code is shown below. It works for 10 minutes."); // C607: never "we emailed"
     const code = /\d{6}/.exec(await shown.innerText())![0];
     await page.getByLabel("The 6-digit code shown above").fill(code);
     await page.getByRole("button", { name: "Open the document" }).first().click();

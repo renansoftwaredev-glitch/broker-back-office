@@ -30,7 +30,7 @@ vi.mock("@/lib/supabase/admin", () => ({
   }),
 }));
 
-import { beginVaultUpload, finishVaultUpload, openVaultItem, saveVaultValue } from "@/lib/actions/vault";
+import { beginVaultUpload, finishVaultUpload, openVaultItem, recordCallBack, saveVaultValue } from "@/lib/actions/vault";
 import { kek } from "@/lib/vault/server";
 import { fake, failure } from "./fake-supabase";
 
@@ -182,6 +182,25 @@ test("replacing a stored value without the vault power gets the vault message; a
   const other = await saveVaultValue({ client_id: 7, contact_id: 3, kind: "ssn", value: "123456789" });
   expect(other).toEqual({ ok: false, error: "Could not save the number. Please try again." });
   expect(JSON.stringify([log.mock.calls, other])).not.toContain("123456789");
+});
+
+// C603 (EN1000 B14): a stored account number changes only after a call-back to the contact's number on file is recorded by a person
+test("C603: replacing a stored account number before its call-back gets plain words; the call-back is recorded and names the number", async () => {
+  fake.fail("rpc.vault_value_set", failure("VT001"));
+  expect(await saveVaultValue({ client_id: 7, contact_id: 3, kind: "account_number", value: "12345678" })).toEqual({
+    ok: false,
+    error: "A stored account number changes only after a call-back. Call the contact on the number on file, confirm the new account with them, press Record the call-back, then save the new number.",
+  });
+  fake.ok("rpc.vault_callback_record", { phone_last4: "0101", called_at: "2026-11-23T15:00:00Z" });
+  expect(await recordCallBack({ client_id: 7, contact_id: 3 })).toEqual({ ok: true, data: { phoneLast4: "0101" } });
+  expect(payload("rpc.vault_callback_record")).toEqual({ p_client_id: 7, p_contact_id: 3 });
+  fake.fail("rpc.vault_callback_record", failure("VT002"));
+  expect(await recordCallBack({ client_id: 7, contact_id: 3 })).toEqual({
+    ok: false,
+    error: "This contact has no phone number on file, so no call-back can be recorded. Keep the stored account number until a change is confirmed by phone.",
+  });
+  fake.fail("rpc.vault_callback_record", failure("CR007"));
+  expect(await recordCallBack({ client_id: 7, contact_id: 3 })).toEqual({ ok: false, error: "Only owners, admins and staff with vault access can replace a stored value." });
 });
 
 // ---------------------------------------------------------------- opening

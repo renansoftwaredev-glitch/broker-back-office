@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(17);
+select plan(19);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds.
 do $$ begin
@@ -98,6 +98,15 @@ select is((select (st - 'email' - 'salt') ->> 'demo' || ':' || (st ->> 'code_liv
 select is((select (out ->> 'go')::boolean and out ? 'message_id' and out ->> 'to' = 'dee-f@example.test' and not out ? 'demo' from f1), true,
   'an outside client: the code is emailed');
 select is((select (st - 'email' - 'salt') ->> 'demo' || ':' || (st ->> 'code_live') from st where n = 'F'), 'false:true', '... and its live code is never a demo one');
+
+-- ---------------------------------------------------------------- C607: the page reads which kind of code passed
+
+set local role service_role;
+select is((pg_temp.state('X') ->> 'passed') || ':' || (pg_temp.state('X') ->> 'passed_demo'), 'true:true', 'after a demo pass, the page reads that the code was a demo one');
+create temp table o2 as select pg_temp.try('O', '111111') as t; -- a statement of its own, before the state is read
+select is((select t from o2) || ':' || (pg_temp.state('O') ->> 'passed') || ':' || (pg_temp.state('O') ? 'passed_demo')::text, 'passed:true:false',
+  'after an emailed code passes, it reads no such thing');
+reset role;
 
 select * from finish();
 rollback;
