@@ -23,13 +23,14 @@ import { parseArgs } from "node:util";
 import Anthropic, { APIError } from "@anthropic-ai/sdk";
 import { aiCostMicrocents } from "@/lib/ai/prices";
 import { checkAnswer, PAGE_TOKENS_MAX, PROMPT_TOKENS, type ReadPeriod, readStatement, STATEMENT_MAX_TOKENS, type StatementAnswer, type StatementModel, timeoutUsage } from "@/lib/ai/statement";
-import { AiError, type AiRun, type AiUsage } from "@/lib/ai/step";
+import { scriptRun } from "@/lib/ai/run";
+import { AiError, type AiUsage } from "@/lib/ai/step";
 import { checkPdf } from "@/lib/funding/statement-scan";
 import { type FlagKind, proposeFigures, READ_WORDS, readFailureWords, summarizeRead } from "@/lib/funding/statements";
 import { FIXTURE_DIR, type Truth } from "./statement-fixtures";
 
 // shortcut: an eval run belongs to no client, so it writes no ledger row and has no AI switch (AIO-1); it runs on the operator's own key
-const EVAL_RUN: AiRun = { begin: async () => async () => {} };
+const EVAL_RUN = scriptRun(); // AIO-1 fix round 2 (security L2): AiRun is nominal; scriptRun is the eval scripts' own
 
 export type Fixture = { name: string; truth: Truth; bytes: Uint8Array };
 export type FixtureResult = {

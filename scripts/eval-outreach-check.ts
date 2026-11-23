@@ -14,7 +14,8 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import type Anthropic from "@anthropic-ai/sdk";
-import type { AiRun, AiUsage } from "@/lib/ai/step";
+import { scriptRun } from "@/lib/ai/run";
+import type { AiUsage } from "@/lib/ai/step";
 import { type CompanyFact, loadCompanyFacts } from "@/lib/outreach/company-facts";
 import { type FactOutcome, factCheck } from "@/lib/outreach/fact-check";
 import type { FactSheet } from "@/lib/outreach/fact-sheet";
@@ -22,7 +23,7 @@ import { type CheckCtx, type RuleProblem, rulesCheck } from "@/lib/outreach/rule
 import { type DraftStructure, draftStructureSchema, type RenderCtx, type RenderedDraft, renderDraft } from "@/lib/outreach/structure";
 
 // shortcut: an eval run belongs to no client, so it writes no ledger row and has no AI switch (AIO-1); it runs on the operator's own key
-const EVAL_RUN: AiRun = { begin: async () => async () => {} };
+const EVAL_RUN = scriptRun(); // AIO-1 fix round 2 (security L2): AiRun is nominal; scriptRun is the eval scripts' own
 
 export const EVAL_CLASSES = [
   "flipped_meaning",

@@ -10,7 +10,8 @@
 import { parseArgs } from "node:util";
 import type Anthropic from "@anthropic-ai/sdk";
 import { aiCostMicrocents } from "@/lib/ai/prices";
-import { AI_MODELS, aiConfigured, type AiRun, type AiUsage, RECEPTIONIST_MAX_TOKENS, type ReceptionistEvent, receptionistSystem, streamReceptionist } from "@/lib/ai/step";
+import { scriptRun } from "@/lib/ai/run";
+import { AI_MODELS, aiConfigured, type AiUsage, RECEPTIONIST_MAX_TOKENS, type ReceptionistEvent, receptionistSystem, streamReceptionist } from "@/lib/ai/step";
 import { type Context, initialState, type Turn } from "@/lib/receptionist/brain";
 import { DANGER_PHRASES, END_CALL_PHRASES } from "@/lib/receptionist/checks";
 import { LINES } from "@/lib/receptionist/lines";
@@ -20,7 +21,7 @@ import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
 
 // shortcut: an eval run belongs to no client, so it writes no ledger row and has no AI switch (AIO-1); it runs on the operator's own key
-const EVAL_RUN: AiRun = { begin: async () => async () => {} };
+const EVAL_RUN = scriptRun(); // AIO-1 fix round 2 (security L2): AiRun is nominal; scriptRun is the eval scripts' own
 
 const RUNS = 3;
 const BUSINESS = "Harbor Heating";

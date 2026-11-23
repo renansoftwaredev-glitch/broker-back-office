@@ -21,7 +21,7 @@ export function plants(real: AiRun) {
   // @ts-expect-error a literal with a do-nothing begin
   accept({ begin: async () => async () => {} });
   // @ts-expect-error a literal whose begin takes an optional second parameter
-  accept({ begin: async (_model: string, _x?: number) => async () => {} });
+  accept({ begin: async (model: string, x?: number) => async () => void [model, x] });
   // @ts-expect-error a symbol of its own is not the brand
   accept({ [Symbol("AiRun")]: true, begin: async () => async () => {} });
   // the review's pass-through wrapper compiles, but only a real run can be handed to it

@@ -19,6 +19,11 @@ import { hasAmount } from "./amounts";
 import { fundingSafe, fundingSafeJson } from "./funding-input";
 import { linkLike, SCHEME_LINK } from "./link-like";
 import { aiCostMicrocents } from "./prices";
+import { AI_RUN } from "./run-brand";
+
+// AIO-1 fix round 2 (security L1): only this file and the audit's answers.ts load the SDK's code; the statement reader takes its format
+// helper from here (tests/unit/ai/funding-input.test.ts)
+export { betaZodOutputFormat };
 
 // Task R4b-3: "call" is a call's three-line summary (what they wanted, what was agreed, the next step) on Claude Haiku 5.5 (the brief;
 // verified current 2026-10-18 at https://platform.claude.com/docs/en/about-claude/models/overview), read from the masked transcript only.
@@ -232,8 +237,10 @@ export function usageOf(model: string, usage: Usage): AiUsage {
 /** A call's result for the ledger: never the prompt or the answer. `code` is the AiError's code, null for a call that worked or was cancelled. */
 export type AiRunEnd = { status: "ok" | "refused" | "error" | "timeout" | "cancelled"; model: string; tokens: { input: number; output: number }; costMicrocents: number; code: string | null };
 /** A door's ledger for one client (run.ts aiRun): `begin` before each call to the model, refused with AiError AI_OFF while AI is off for the
- *  client (nothing is called), and answering the function that writes the call's result. */
-export type AiRun = { begin(model: string): Promise<(end: AiRunEnd) => Promise<void>> };
+ *  client (nothing is called), and answering the function that writes the call's result. Fix round 2 (security L2): nominal, by its brand
+ *  (./run-brand.ts, which only run.ts and this file load), so TypeScript refuses every run but run.ts's (aiRun, and scriptRun for the eval
+ *  scripts); `begin` is read-only, so no real run's can be swapped. */
+export type AiRun = { readonly [AI_RUN]: true; readonly begin: (model: string) => Promise<(end: AiRunEnd) => Promise<void>> };
 
 /** A failed call's result: a refusal, a timeout, or an error with its code; the cost of a billed call (the AiError's usage). */
 export function failedEnd(error: unknown, model: string): AiRunEnd {

@@ -6,16 +6,20 @@
 // pins that every call of a door names its run, and that each door file asks a run for each call to the model.
 // Fix round 1, item 12: each door names its job (AI_DOOR_JOBS); ai_run_begin refuses AI002 while that job is off for the client, which the
 // door throws as the job's own code (jobOffCode), so its words name the job. A door with no job is refused there (22023, DbError: fail closed).
+// Fix round 2 (security L2): AiRun is nominal; its brand (./run-brand.ts) is loaded only here and in step.ts, so the runs below are the only
+// ones (the door pin keeps scriptRun in scripts/).
 import "server-only";
 import { DbError } from "@/lib/automation/errors";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { AI_DOOR_JOBS, type AiDoor, jobOffCode } from "./activity-words";
+import { AI_RUN } from "./run-brand";
 import { AiError, type AiRun } from "./step";
 
 /** The client's run ledger for one door, through the client's own scopedDb. */
 export function aiRun(db: ScopedDb, door: AiDoor): AiRun {
   const job = AI_DOOR_JOBS[door];
   return {
+    [AI_RUN]: true,
     async begin(model) {
       const begun = await db.rpc("ai_run_begin", { p_door: door, p_job: job, p_model: model });
       if (begun.error) {
@@ -39,4 +43,10 @@ export function aiRun(db: ScopedDb, door: AiDoor): AiRun {
       };
     },
   };
+}
+
+/** The eval scripts' run (scripts/ only; the door pin holds it there): it belongs to no client, so it writes no ledger row and asks no switch.
+ *  shortcut: an eval's calls show in no client's AI activity; give the scripts a ledger of their own if that is ever wanted. */
+export function scriptRun(): AiRun {
+  return { [AI_RUN]: true, begin: async () => async () => {} };
 }

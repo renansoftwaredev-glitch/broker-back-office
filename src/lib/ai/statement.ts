@@ -10,11 +10,11 @@
 // first, Sonnet 5.5 when the totals do not add up" (spec §16.3); until then a cascade is a second model to tune and measure.
 import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
-import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { MAX_VALUE_CENTS } from "@/lib/money";
 import { aiCostMicrocents } from "./prices";
-import { AI_MODELS, type AiFacts, type AiRun, type AiUsage, AiError, aiConfigured, anthropic, apiFailure, metered, usageOf } from "./step";
+// AIO-1 fix round 2 (security L1): the SDK's format helper through step.ts, which with answers.ts is all that loads the SDK's code
+import { AI_MODELS, type AiFacts, type AiRun, type AiUsage, AiError, aiConfigured, anthropic, apiFailure, betaZodOutputFormat, metered, usageOf } from "./step";
 
 export type StatementModel = typeof AI_MODELS.draft | typeof AI_MODELS.classify;
 export const STATEMENT_MODEL: StatementModel = AI_MODELS.draft;

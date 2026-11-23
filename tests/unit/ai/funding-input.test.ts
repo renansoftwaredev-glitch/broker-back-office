@@ -265,8 +265,7 @@ const FUNDING_FALSE: Record<string, string> = {
   // fix round 2 (m5): receptionistSystem takes the flag too; a typed demo is never a funding client's (aiBlocked refuses status-only lines first)
   "src/lib/demo/context.ts": "a typed demo's system prompt: a demo prospect's line, never a funding client's",
 };
-// fix round 2 (m7): the files that may import step.ts's client factory (`anthropic`), and the one file that may name Anthropic's API host
-const FACTORY_IMPORTERS = ["src/lib/ai/statement.ts"];
+// fix round 2 (m7): the one file that may name Anthropic's API host (who takes the client factory: CLIENTS, below)
 const API_HOST_NAMED = { "src/lib/connectors/test-override.ts": "the real origin an override is checked against, never fetched" };
 
 // The argument text of each call of `name(` in `text` (not its definition, not a comment), by matching the parentheses
@@ -494,12 +493,19 @@ function runCasts(s: Source): string[] {
   });
   return found;
 }
+// a begin that needs two arguments or more can never be an AiRun's (begin(model)): the signing mail's claims (src/lib/signing/mail.ts)
+const required = (fn: ts.SignatureDeclaration) => fn.parameters.filter((p) => !p.questionToken && !p.initializer && !p.dotDotDotToken).length;
 function beginMembers(s: Source): string[] {
   if (s.file === RUN) return [];
   const found: string[] = [];
   walk(tree(s), (node) => {
-    const members: readonly { name?: ts.Node }[] = ts.isObjectLiteralExpression(node) ? node.properties : ts.isClassLike(node) ? node.members : [];
-    for (const m of members) if (m.name && /^\[?["'`]?begin["'`]?\]?$/.test(m.name.getText())) found.push(lineOf(s, m.name));
+    const members: readonly ts.Node[] = ts.isObjectLiteralExpression(node) ? node.properties : ts.isClassLike(node) ? node.members : [];
+    for (const m of members) {
+      const name = (m as { name?: ts.Node }).name;
+      if (!name || !/^\[?["'`]?begin["'`]?\]?$/.test(name.getText())) continue;
+      const fn = ts.isMethodDeclaration(m) ? m : (ts.isPropertyAssignment(m) || ts.isPropertyDeclaration(m)) && m.initializer && ts.isFunctionLike(m.initializer) ? m.initializer : null;
+      if (!fn || required(fn) < 2) found.push(lineOf(s, name));
+    }
   });
   return found;
 }
@@ -569,7 +575,7 @@ describe("the doors to the model", { timeout: 30_000 }, () => {
   it("only step.ts and answers.ts load the SDK's code; only the statement reader takes the factory, only the audit's services the answer client; the key and the API in one place each", () => {
     for (const check of [sdkLoaded, clientTaken, keyNamed, looseResources]) expect(SRC.flatMap(check), check.name).toEqual([]);
     expect(SRC.filter((s) => loads(s).some((l) => sdk(l.from) && l.names.length > 0)).map((s) => s.file).sort()).toEqual([...Object.keys(SDK_LOADERS), ...Object.keys(SDK_ERROR_ONLY)].sort());
-    for (const file of KEY_READERS) expect(text(file), file).toMatch(/ANTHROPIC_API_KEY/);
+    for (const file of KEY_READERS) expect(text(file), file).toMatch(/\bANTHROPIC_API_KEY\b/);
     // AIO-1 fix round 1 (security M1): answerClient hands out a live client
     expect(SRC.filter((s) => /\banswerClient\b/.test(s.text)).map((s) => s.file).sort()).toEqual([ANSWERS, SERVICES]);
     expect(SRC.filter((s) => /AnthropicBedrock|AnthropicVertex|@anthropic-ai\/(?:bedrock|vertex)-sdk/.test(s.text)).map((s) => s.file)).toEqual([]);
