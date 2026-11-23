@@ -163,7 +163,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
   const invoiceList = rows(invoices, "load the invoices") as InvoiceRecord[]; // lines, discount and taxes: jsonb the database checks (invoices_money_guard)
   const contactDocs = rows(vaultDocs, "load the documents");
   const [sentMessages, callRows, signingTitles, invoiceRows, signTeam, contracts, callReady, bookingCalendars, viewer, inUse, copyNames] = await Promise.all([
-    timelineMessages(supabase, timeline), // the engine's texts and emails on it (EF20)
+    timelineMessages(supabase, clientId, timeline), // the engine's texts and emails on it (EF20)
     timelineCalls(supabase, clientId, timeline), // its calls (Task 83)
     timelineSignings(supabase, clientId, timeline), // its documents sent for signature (Task 84b)
     // Task 35: the installments and repeating invoices behind the listed invoices

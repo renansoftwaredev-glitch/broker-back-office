@@ -17,8 +17,9 @@ import { loadBrowserSupabase } from "@/lib/supabase/lazy-browser";
 // - Unsubscribed when the inbox unmounts or the client changes. `live` says whether changes are being heard (data-live="on" on the list).
 const WAIT_MS = 500;
 
-/** The columns of a changed conversation the list compares with what it shows. */
-export type LiveRow = { id: number; unread: number; last_at: string; inbound_seq: number; preview: string; archived_at: string | null };
+/** The columns of a changed conversation the list compares with what it shows. C600: Realtime sends only the columns a member may read,
+ *  never the preview (its words come through conversation_previews), so a change is known by updated_at. */
+export type LiveRow = { id: number; unread: number; last_at: string; inbound_seq: number; updated_at: string; archived_at: string | null };
 /** Rows that changed, or "all": the subscription (re)started and anything may have changed meanwhile. */
 export type LiveChange = LiveRow[] | "all";
 type Listener = { changed: (change: LiveChange) => void; live: (on: boolean) => void };

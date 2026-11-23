@@ -107,7 +107,7 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
   const shows = (r: LiveRow) => {
     const row = pageRows.current.get(r.id);
     if ((r.archived_at !== null) !== (filters.tab === "archived")) return !row; // it belongs out of this view
-    return !!row && row.unread === r.unread && Date.parse(row.lastAt) === Date.parse(r.last_at) && row.inboundSeq === r.inbound_seq && row.preview === r.preview;
+    return !!row && row.unread === r.unread && Date.parse(row.lastAt) === Date.parse(r.last_at) && row.inboundSeq === r.inbound_seq && Date.parse(row.updatedAt) === Date.parse(r.updated_at);
   };
   // "all": the subscription (re)started (fix round 1, I-3), so read the page again if any conversation changed after it was drawn
   const drawn = useRef(drawnAt);

@@ -249,12 +249,32 @@ export const getPackNames = cache(
     ),
 );
 
+export type MessageWords = { subject: string | null; body: string | null };
+
+// C600 (rulings EN994, EN998): members read a message's subject and body only through message_texts, which shows "[amount]" for each figure
+// to a member without the money grant on our own agency's funding client. The rows come back with their words (null for one no longer
+// there); one call per PAGE ids.
+export async function withTexts<T extends { id: number }>(
+  supabase: Awaited<ReturnType<typeof createServerSupabase>>,
+  clientId: number,
+  found: T[],
+): Promise<(T & MessageWords)[]> {
+  const words = new Map<number, MessageWords>();
+  for (let from = 0; from < found.length; from += PAGE) {
+    const ids = found.slice(from, from + PAGE).map((m) => m.id);
+    for (const t of rows(await supabase.rpc("message_texts", { p_client_id: clientId, p_ids: ids }), "load the messages' words"))
+      words.set(t.id, { subject: t.subject ?? null, body: t.body ?? null });
+  }
+  return found.map((m) => ({ ...m, ...(words.get(m.id) ?? { subject: null, body: null }) }));
+}
+
 // The engine's messages the timeline's text and email activities point at ({"message_id": n}, engine Task 21, EF20), read with the
-// member's own row-level security: by id, for the timeline to show the subject or the first words and the status. A message retention
-// removed is simply not in the map (the timeline says so).
+// member's own row-level security: by id, for the timeline to show the subject or the first words (withTexts) and the status. A message
+// retention removed is simply not in the map (the timeline says so).
 export type TimelineMessage = { channel: string; subject: string | null; body: string | null; status: string };
 export async function timelineMessages(
   supabase: Awaited<ReturnType<typeof createServerSupabase>>,
+  clientId: number,
   activities: { type: string; body: unknown }[],
 ): Promise<Map<number, TimelineMessage>> {
   const ids = activities.flatMap(({ type, body }) => {
@@ -262,8 +282,8 @@ export async function timelineMessages(
     return typeof id === "number" ? [id] : [];
   });
   if (ids.length === 0) return new Map();
-  const found = rows(await supabase.from("messages").select("id, channel, subject, body, status").in("id", ids), "load the timeline's messages");
-  return new Map(found.map(({ id, ...message }) => [id, message]));
+  const found = rows(await supabase.from("messages").select("id, channel, status").eq("client_id", clientId).in("id", ids), "load the timeline's messages");
+  return new Map((await withTexts(supabase, clientId, found)).map(({ id, ...message }) => [id, message]));
 }
 
 // F2-J (ruling EN941, 7): the documents lists' names for a signing's copies (copyTitles), by document id, read with the member's own session

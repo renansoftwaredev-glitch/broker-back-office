@@ -45,7 +45,7 @@ function fakeClient({ session = true, failSession = false } = {}) {
     status: (s: string) => status!(s),
   };
 }
-const row = (id: number) => ({ id, unread: 1, last_at: "2026-10-17T12:00:00Z", inbound_seq: 1, preview: "Hi", archived_at: null });
+const row = (id: number) => ({ id, unread: 1, last_at: "2026-10-17T12:00:00Z", inbound_seq: 1, updated_at: "2026-10-17T12:00:00Z", archived_at: null });
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
 beforeEach(() => {

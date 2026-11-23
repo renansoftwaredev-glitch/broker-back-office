@@ -5385,7 +5385,7 @@ isOneToOne: false
                            },
 "conversation_list":
 { Args: { "p_awaiting"?: boolean,"p_before"?: string,"p_before_id"?: number,"p_channel"?: string,"p_client": number,"p_limit"?: number,"p_q"?: string,"p_starred"?: boolean,"p_tab"?: string,"p_tag"?: string,"p_unread"?: boolean }; Returns: {
-              "archived_at": string,"contact_id": number,"email": string,"first_name": string,"id": number,"inbound_seq": number,"last_at": string,"last_channel": string,"last_direction": string,"last_inbound_at": string,"last_name": string,"match": string,"owner_user_id": string,"phone": string,"preview": string,"starred": boolean,"tags": (string)[],"unread": number
+              "archived_at": string,"contact_id": number,"email": string,"first_name": string,"id": number,"inbound_seq": number,"last_at": string,"last_channel": string,"last_direction": string,"last_inbound_at": string,"last_name": string,"match": string,"owner_user_id": string,"phone": string,"preview": string,"starred": boolean,"tags": (string)[],"unread": number,"updated_at": string
             }[]
                            },
 "conversation_note_add":
@@ -5396,6 +5396,11 @@ isOneToOne: false
                            },
 "conversation_note_edit":
 { Args: { "p_body": string,"p_id": number,"p_mentions"?: (string)[] }; Returns: undefined
+                           },
+"conversation_previews":
+{ Args: { "p_client_id": number,"p_ids": (number)[] }; Returns: {
+              "id": number,"preview": string
+            }[]
                            },
 "conversation_read":
 { Args: { "p_id": number,"p_seen_seq": number }; Returns: number
@@ -6046,6 +6051,11 @@ isOneToOne: false
                            },
 "message_finish":
 { Args: { "p_client_id": number,"p_error_code": string,"p_message_id": number,"p_provider_ref": string,"p_status": string }; Returns: boolean
+                           },
+"message_texts":
+{ Args: { "p_client_id": number,"p_ids": (number)[] }; Returns: {
+              "body": string,"id": number,"subject": string
+            }[]
                            },
 "move_opportunity":
 { Args: { "p_opportunity_id": number,"p_stage_id": number }; Returns: undefined

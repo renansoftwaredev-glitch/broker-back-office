@@ -1,5 +1,6 @@
 import { contactName } from "@/lib/contacts/phone";
 import { EXPORT_CAP, type ExportEntry, exportRows } from "@/lib/conversations/export";
+import { withTexts } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { positiveInt } from "@/lib/ids";
 import { csvText } from "@/lib/payments/invoice-list";
@@ -58,7 +59,7 @@ export async function POST(request: Request, { params }: RouteContext<"/clients/
         (from, to) =>
           supabase
             .from("messages")
-            .select("channel, direction, status, error_code, subject, body, created_at, sent_by, client_number")
+            .select("id, channel, direction, status, error_code, created_at, sent_by, client_number")
             .match(mine)
             .order("created_at", { ascending: false })
             .order("id", { ascending: false })
@@ -91,8 +92,10 @@ export async function POST(request: Request, { params }: RouteContext<"/clients/
     ]);
     const emails = new Map(team.map((m) => [m.userId, m.email]));
     const who = (user: string) => emails.get(user) ?? "someone no longer on this client";
+    // C600: the subject and body through message_texts ("[amount]" for a member without the money grant on our own funding client)
+    const worded = await withTexts(supabase, clientId, messages);
     entries = [
-      ...messages.map((m): ExportEntry => ({
+      ...worded.map((m): ExportEntry => ({
         kind: "message",
         at: m.created_at,
         channel: m.channel === "email" ? "email" : "sms",

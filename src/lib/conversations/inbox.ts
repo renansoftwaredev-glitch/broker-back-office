@@ -1,7 +1,7 @@
 import "server-only";
 import type { Supabase } from "@/lib/actions/common";
 import { contactName } from "@/lib/contacts/phone";
-import { row, rows } from "@/lib/data/load";
+import { row, rows, withTexts } from "@/lib/data/load";
 import { type Channel, type InboxFilters, whenWords } from "./words";
 
 // The inbox's reads (Task R4a-1), each with the member's own session: conversation_list and conversation_counts are security invoker, and
@@ -25,6 +25,7 @@ export type InboxRow = {
   // matched (masked as stored), for the snippet under the preview
   inboundSeq: number;
   match: string | null;
+  updatedAt: string; // C600: when the row last changed, which the live updates compare (Realtime sends no preview)
 };
 export type Cursor = { at: string; id: number };
 
@@ -65,6 +66,7 @@ export async function readInbox(
       starred: r.starred,
       inboundSeq: r.inbound_seq,
       match: r.match ?? null,
+      updatedAt: r.updated_at,
     })),
   };
 }
@@ -94,7 +96,7 @@ export async function readThread(supabase: Supabase, clientId: number, conversat
     supabase.from("contacts").select("id, first_name, last_name, phone, email, tags, owner_user_id, source").eq("client_id", clientId).eq("id", conversation.contact_id).maybeSingle(),
     supabase
       .from("messages")
-      .select("id, channel, direction, status, error_code, subject, body, created_at, enrollment_id, step_run_id, sent_by, client_number, cc, bcc, ai_assist, ai_sources")
+      .select("id, channel, direction, status, error_code, created_at, enrollment_id, step_run_id, sent_by, client_number, cc, bcc, ai_assist, ai_sources")
       .match(mine)
       .order("created_at", { ascending: false })
       .order("id", { ascending: false })
@@ -135,7 +137,8 @@ export async function readThread(supabase: Supabase, clientId: number, conversat
   ]);
   if (contact.error) throw new Error(`could not load the contact (${contact.error.code})`);
   if (!contact.data) return null; // deleted meanwhile (C163): not found, like a missing conversation
-  const messageRows = rows(messages, "load the messages");
+  // C600: the subject and body through message_texts ("[amount]" for a member without the money grant on our own funding client)
+  const messageRows = await withTexts(supabase, clientId, rows(messages, "load the messages"));
   const callRows = rows(calls, "load the calls");
   const noteRows = rows(notes, "load the notes");
   return {

@@ -15,7 +15,7 @@ import { readInbox, type InboxRow } from "@/lib/conversations/inbox";
 import { mentionsIn } from "@/lib/conversations/notes";
 import { replyBlocked, replyInput, SUGGEST_WORDS, suggestionProof, THREAD_MESSAGES } from "@/lib/conversations/suggest";
 import { BULK_MAX, CHANNELS } from "@/lib/conversations/words";
-import { getClient } from "@/lib/data/load";
+import { getClient, withTexts } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -233,7 +233,7 @@ export async function suggestReply(input: { conversationId: number; channel: "sm
     const [messages, contact, deal, hours, closed] = await Promise.all([
       supabase
         .from("messages")
-        .select("direction, body")
+        .select("id, direction")
         .match(mine)
         .not("status", "in", "(failed,blocked,undelivered)")
         .order("created_at", { ascending: false })
@@ -247,7 +247,8 @@ export async function suggestReply(input: { conversationId: number; channel: "sm
     for (const read of [messages, contact, deal, hours, closed]) if (read.error) throw dbFailure(read.error, "read the conversation");
     const stage = (deal.data?.[0]?.pipeline_stages as { name: string } | null | undefined)?.name ?? null;
     const replyIn = replyInput({
-      messages: (messages.data ?? []).map((m) => ({ direction: m.direction === "in" ? "in" : "out", body: m.body })),
+      // C600: the words through message_texts, as the member reads them ("[amount]" without the money grant on our own funding client)
+      messages: (await withTexts(supabase, clientId, messages.data ?? [])).map((m) => ({ direction: m.direction === "in" ? "in" : "out", body: m.body })),
       firstName: contact.data?.first_name ?? null,
       stage,
       business: client.name,

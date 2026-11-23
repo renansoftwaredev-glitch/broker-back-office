@@ -312,7 +312,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   applicationsP?.catch(() => {});
   const [sentMessages, signingTitles, invoiceRows, signTeam, contracts, bookingCalendars, viewer, lenderHub, powers, team, link, tradelineRows, dealLenders, money, readinessCard, offer, creditRows, funding, watchRead, renewalRead, copyNames] = await Promise.all([
     // the engine's texts and emails of the deal's runs (EF20) and the documents its signing lines name (Task 84b)
-    timelineMessages(supabase, historyRows),
+    timelineMessages(supabase, clientId, historyRows),
     timelineSignings(supabase, clientId, historyRows),
     // Task 35: the installments (they carry no deal) and repeating invoices behind the listed invoices
     withPlanRows(supabase, invoiceList),
