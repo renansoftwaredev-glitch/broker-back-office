@@ -95,6 +95,16 @@ test.describe.serial("ES-2b: groups, the signer layer, the editor and Documents"
     await form.getByLabel("From top (%)").fill("80");
     await add("Signature", 3, 2);
     await expect(form.getByText("Fields placed: 5 of at most 100")).toBeVisible();
+    // fix round 1 (correctness 9): the placed fields live only in this form until Send: a link to another page asks first, and staying keeps them
+    let asked = "";
+    page.once("dialog", (dialog) => {
+      asked = dialog.message();
+      void dialog.dismiss();
+    });
+    await page.getByRole("navigation", { name: "Main" }).getByRole("link").first().click();
+    await expect.poll(() => asked).toBe("Leave this page? The fields you placed on the pages are not sent yet, and they would be lost.");
+    await expect(page).toHaveURL(new RegExp(`/opportunities/${dealId}$`));
+    await expect(form.getByText("Fields placed: 5 of at most 100")).toBeVisible();
     await form.getByLabel(/This document is none of the kinds listed below/).check();
     await form.getByRole("button", { name: "Send for signature" }).click();
     await expect(form.getByRole("status").first()).toHaveText("Sent for signature.", { timeout: PAGE_LOAD_MS });
@@ -110,6 +120,8 @@ test.describe.serial("ES-2b: groups, the signer layer, the editor and Documents"
     await docs.getByRole("link", { name: TITLE }).click();
     await expect(docs).toHaveURL(/\/documents\/\d+$/);
     await expect(docs.getByRole("region", { name: "Signers" })).toContainText("Signer 1 and signer 2 sign at the same time, then signer 3 signs.");
+    // fix round 1 (correctness 5): a new deadline reaches both owners, and says so
+    await expect(docs.getByText("The last day the links of the signers whose turn it is work, tomorrow to 60 days from now.", { exact: false })).toBeVisible();
     requestPath = new URL(docs.url()).pathname;
     await docs.close();
   });
@@ -127,6 +139,14 @@ test.describe.serial("ES-2b: groups, the signer layer, the editor and Documents"
     await expect(sign.getByRole("button", { name: /Signature, page 1/ })).toHaveCount(1); // never Bo's or Cy's
     await expect(sign.getByText("5 left", { exact: true })).toBeVisible(); // the company name, the name, two boxes, the consent
     expect(await sign.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    // fix round 1 (correctness 2): each Sign here box takes a finger (44 by 44 px or more), its words whole
+    for (const name of ["Sign here: Signature, page 1", "Sign here: Initials, page 2"]) {
+      const box = sign.getByRole("button", { name, exact: true });
+      await box.scrollIntoViewIfNeeded();
+      const at = (await box.boundingBox())!;
+      expect(Math.min(at.width, at.height)).toBeGreaterThanOrEqual(44);
+      expect(await box.evaluate((b) => [...b.querySelectorAll("span")].every((t) => t.scrollWidth <= t.clientWidth + 1 && t.scrollHeight <= b.clientHeight))).toBe(true);
+    }
     await shot(sign, "signer-390");
     await axe(sign);
 
@@ -147,7 +167,10 @@ test.describe.serial("ES-2b: groups, the signer layer, the editor and Documents"
     // a press each: the same signature, never silently
     await sign.getByRole("button", { name: "Sign here: Signature, page 1", exact: true }).click();
     await expect(sign.getByRole("button", { name: "Signature, page 1: signed. Press to take your signature out." })).toHaveAttribute("aria-pressed", "true");
-    await sign.getByRole("button", { name: "Sign here: Initials, page 2", exact: true }).click();
+    // the bar's Next presses the next box (a small one on a phone), and says it
+    await sign.getByRole("button", { name: "Next: Sign here: Initials, page 2" }).click();
+    await expect(sign.getByRole("button", { name: "Initials, page 2: signed. Press to take your signature out." })).toHaveAttribute("aria-pressed", "true");
+    await expect(sign.getByText("Signed here: Initials, page 2. Ready to sign.")).toBeVisible();
     await expect(sign.getByText("Ready to sign", { exact: true })).toBeVisible();
     await shot(sign, "signer-ready-390");
 
@@ -224,6 +247,32 @@ test.describe.serial("ES-2b: groups, the signer layer, the editor and Documents"
     }
   });
 
+  test("fix round 1: when the pages cannot be shown, signing does not wait on them: the signature goes in each box when they sign", async ({ browser }) => {
+    test.setTimeout(120_000);
+    const token = await seedSigningRequest(clientId, await contract());
+    addSigningField(token, "signature", { x: 0.1, y: 0.8, w: 0.3, h: 0.06 });
+    addSigningField(token, "initials", { x: 0.7, y: 0.9, w: 0.12, h: 0.04 });
+    const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const sign = await phone.newPage();
+    await sign.route(/\/document\?in=page$/, (route) => route.fulfill({ status: 500, contentType: "text/plain", body: "" }));
+    await sign.goto(`/s/${token}`);
+    await hydrated(sign);
+    await expect(sign.getByText("The pages could not be shown.")).toBeVisible({ timeout: PAGE_LOAD_MS });
+    await expect(sign.getByText("When you sign, your signature goes in each signature box. You can sign without the pages.")).toBeVisible();
+    await expect(sign.getByRole("button", { name: /^Sign here: / })).toHaveCount(0);
+    await expect(sign.getByText("2 left", { exact: true })).toBeVisible(); // the consent and the name: no box to press
+    await sign.getByLabel(/I agree to use electronic records/).check();
+    await sign.getByLabel("Type your name").fill("Casey Signer");
+    await expect(sign.getByText("Ready to sign", { exact: true })).toBeVisible();
+    await sign.getByRole("button", { name: "Sign and agree" }).click();
+    const finish = sign.getByRole("dialog", { name: "Check before you sign" });
+    await expect(finish).toContainText("Signature, page 1: Casey Signer, your typed name");
+    await expect(finish).toContainText("Initials, page 1: CS");
+    await finish.getByRole("button", { name: "Sign now" }).click();
+    await expect(sign).toHaveURL(/\?done=signed$/, { timeout: PAGE_LOAD_MS });
+    await phone.close();
+  });
+
   test("Documents shows each request as a card, with filters", async ({ page }) => {
     await loginWithMfa(page, owner);
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -265,6 +314,13 @@ test.describe.serial("ES-2b: groups, the signer layer, the editor and Documents"
     await page.getByRole("button", { name: "Save as a template" }).click();
     await page.getByLabel("Template name").fill("Two owners then the accountant");
     await page.getByLabel(/This document is none of the kinds listed below/).check();
+    // fix round 1 (security M1): each signer it keeps by name and email is named, with a tick of its own; the pages are copied as they are
+    await expect(page.getByText("Whatever is printed on the pages is copied as it is, into every document sent from this template.")).toBeVisible();
+    await page.getByRole("button", { name: "Save as a template" }).click();
+    await expect(page.getByText("Tick each signer named here: each one will be asked to sign every document sent from this template.")).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`${requestPath}$`));
+    await page.getByLabel(`Bo Owner, ${BO} will be asked to sign every document sent from this template.`).check();
+    await page.getByLabel(`Cy Accountant, ${CY} will be asked to sign every document sent from this template.`).check();
     await page.getByRole("button", { name: "Save as a template" }).click();
     await expect(page).toHaveURL(/\/documents\/templates\/\d+\?saved=1$/, { timeout: PAGE_LOAD_MS });
     const templatePath = new URL(page.url()).pathname;

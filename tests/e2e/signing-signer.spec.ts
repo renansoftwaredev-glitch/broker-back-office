@@ -108,6 +108,38 @@ test("the signing page works at 375 px, leads with Open the document, and passes
   await context.close();
 });
 
+// ES-2b fix round 1 (correctness 4): keyboard only through the Sign here boxes: a box by Enter on it, the next by Enter on the bar's Next,
+// which then hands the focus to the sign button; the Finish dialog; Enter signs
+test("keyboard only, through the Sign here boxes", async ({ browser }) => {
+  const token = await seedSigningRequest(clientId, await contract());
+  addSigningField(token, "signature", { x: 0.1, y: 0.8, w: 0.3, h: 0.06 });
+  addSigningField(token, "initials", { x: 0.6, y: 0.9, w: 0.15, h: 0.05 });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  await page.goto(`/s/${token}`);
+  await hydrated(page);
+  await expect(page.getByText("Page 2 of 2")).toBeVisible({ timeout: 60_000 });
+  await page.getByLabel(/I agree to use electronic records/).focus();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("Casey Signer");
+  await page.getByRole("button", { name: "Sign here: Signature, page 1", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Signature, page 1: signed. Press to take your signature out." })).toHaveAttribute("aria-pressed", "true");
+  const next = page.getByRole("button", { name: "Next: Sign here: Initials, page 1" });
+  await next.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Initials, page 1: signed. Press to take your signature out." })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Sign and agree" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  const finish = page.getByRole("dialog", { name: "Check before you sign" });
+  await expect(finish).toContainText("Initials, page 1: CS");
+  await expect(finish.getByRole("button", { name: "Sign now" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\?done=signed$/);
+  await context.close();
+});
+
 test("the signer page and the document carry their header sets", async ({ request }) => {
   const token = await seedSigningRequest(clientId, await contract());
   const pageHeaders = (await request.get(`/s/${token}`)).headers();
