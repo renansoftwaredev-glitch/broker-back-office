@@ -3,7 +3,7 @@ create extension if not exists pgtap with schema extensions;
 -- QF-3 SA2: the access helpers need the token's session alive (auth.sessions), as in demo_line.test.sql. Rolled back with the file.
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
-select plan(47);
+select plan(49);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds.
 do $$ begin
@@ -163,6 +163,11 @@ select ai_switch_set(pg_temp.c('O'), false);
 reset role;
 select throws_ok(format($$ select private.receptionist_live(%s, %L, 1) $$, pg_temp.c('O'), (select b ->> 'session' from chat)), 'AI001', null,
                  'nor once AI is off');
+-- only the tools stop: the call's lines are still saved and the call still closed (20261123092447)
+select lives_ok(format($$ select public.receptionist_text_save(%s, %L, 1, '[]'::jsonb, '{}'::jsonb) $$, pg_temp.c('O'), (select b ->> 'session' from chat)),
+                'a line is still saved once AI is off');
+select is(public.receptionist_session_end(pg_temp.c('O'), (select (b ->> 'session')::uuid from chat), 1, '{"outcome": "answered"}'::jsonb), (select (b ->> 'call')::bigint from chat),
+          'and the call is still closed');
 
 -- ---------------------------------------------------------------- correctness L1, L2: stuck runs and the indexes
 
