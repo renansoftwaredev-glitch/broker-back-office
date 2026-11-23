@@ -6,16 +6,17 @@ import { unreadDocumentCalls } from "@/lib/grants/jobs/extract-section";
 import { analysisCall } from "@/lib/grants/jobs/infer-profile";
 import { inferInput } from "@/lib/grants/research/prompts/infer";
 import { batchReserve, capAllows, runReserve, worstCaseMicrocents } from "@/lib/grants/research/reserve";
-import { SECTION_MAX_CHARS, WINDOW_CHARS } from "@/lib/grants/research/split";
+import { OFFICIAL_LIMITS } from "@/lib/grants/extract/text";
+import { SECTION_MAX_CHARS, split, WINDOW_CHARS } from "@/lib/grants/research/split";
 
 const CENT = 1_000_000; // microcents
 const OPUS = "claude-opus-5-5"; // $4 in, $20 out per million tokens
-// FR-4 (L1, LIVE CHECK 15): the largest extract call is a 20,000-character section at 8,000 max tokens and 150 s
+// FR-4 (L1, LIVE CHECK 15): a whole section is at most 20,000 characters, read at 8,000 max tokens and 240 s (fix round 1, I-1)
 const section = { systemChars: 0, inputChars: SECTION_MAX_CHARS, maxTokens: GRANT_RESEARCH_MAX_TOKENS.grant_extract };
 
 describe("worstCaseMicrocents", () => {
   it("counts every character, the system prompt's included, as an input token and every max token as output", () => {
-    expect([SECTION_MAX_CHARS, GRANT_RESEARCH_MAX_TOKENS.grant_extract, GRANT_RESEARCH_TIMEOUT_MS.grant_extract]).toEqual([20_000, 8_000, 150_000]);
+    expect([SECTION_MAX_CHARS, GRANT_RESEARCH_MAX_TOKENS.grant_extract, GRANT_RESEARCH_TIMEOUT_MS.grant_extract]).toEqual([20_000, 8_000, 240_000]);
     expect(worstCaseMicrocents(section, OPUS)).toBe(24 * CENT); // 20,000 × $4/M = 8¢, 8,000 × $20/M = 16¢
     expect(worstCaseMicrocents({ systemChars: 1_000, inputChars: 0, maxTokens: 0 }, OPUS)).toBe(400_000);
     expect(worstCaseMicrocents({ systemChars: 0, inputChars: 0, maxTokens: 1 }, OPUS)).toBe(2_000);
@@ -68,6 +69,7 @@ describe("runReserve", () => {
     expect(unread.extract).toHaveLength(81); // 1,500,000 characters in windows of 20,000 that overlap by 1,500
     expect(unread.support).toHaveLength(81);
     expect(unread.extract.every((c) => c.inputChars >= WINDOW_CHARS && c.maxTokens === GRANT_RESEARCH_MAX_TOKENS.grant_extract)).toBe(true);
+    expect(unread.extract).toHaveLength(split("x".repeat(OFFICIAL_LIMITS.maxChars), [0]).length); // fix round 1 (M-6): the count is split's own
   });
   it("sizes the analysis call by the statements every section can give, so more sections never cost less", () => {
     expect(analysisCall(8).maxTokens).toBe(GRANT_RESEARCH_MAX_TOKENS.grant_infer);
@@ -75,5 +77,9 @@ describe("runReserve", () => {
     expect(analysisCall(0).inputChars).toBe(inferInput([], []).length + 15 * 640);
     expect(analysisCall(1).inputChars - analysisCall(0).inputChars).toBe(60 * 640); // 60 statements of 640 characters a section
     expect(analysisCall(9).inputChars).toBeGreaterThan(analysisCall(8).inputChars);
+    // fix round 1 (M-4): no call takes more than the model's 1,000,000-token context, so the counted input stops there, less the answer's room
+    const most = analysisCall(81);
+    expect(most.systemChars + most.inputChars + most.maxTokens).toBe(1_000_000);
+    expect(analysisCall(500)).toEqual(most);
   });
 });

@@ -324,7 +324,7 @@ export const versionCalls = (admin: Admin, ctx: VersionContext, reads: readonly 
 export function unreadDocumentCalls(): { extract: CallSize[]; support: CallSize[] } {
   const section = { id: 0, section_no: 0, heading: "", section_kind: "other" as SectionKind, char_start: 0, char_end: 0, page_from: 1, page_to: 1, section_hash: "", text: "x".repeat(WINDOW_CHARS) };
   const doc = { title: "x".repeat(1_000), doc_type: "other" };
-  const n = 1 + Math.ceil((OFFICIAL_LIMITS.maxChars - WINDOW_CHARS) / (WINDOW_CHARS - WINDOW_OVERLAP));
+  const n = 1 + Math.ceil((OFFICIAL_LIMITS.maxChars - WINDOW_CHARS - WINDOW_OVERLAP) / (WINDOW_CHARS - WINDOW_OVERLAP)); // split's own count
   return { extract: Array.from({ length: n }, () => extractCall(doc, section)), support: Array.from({ length: n }, () => supportCall(section, null)) };
 }
 

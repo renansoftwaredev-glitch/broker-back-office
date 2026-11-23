@@ -136,11 +136,16 @@ describe("split on messy documents", () => {
     const text = "Section A. Rural Description and Requirements for Applicants and Their Partners Statewide Section B. Awards Section C. Eligibility";
     expect(split(text, [0])[0]!.heading).toBe("Section A. Rural Description and Requirements for Applicants");
   });
-  it("splits a 20,000-character section whole and a 20,001 one into windows, with a short last window", () => {
+  // FR-4 fix round 1 (M-2): a rest past a window of no more than the overlap joins that window, so no call reads 1,500 repeated characters for a few new ones
+  it("keeps a section whole up to 20,000 characters plus the overlap, and never ends on a window of overlap only", () => {
     const head = "Section A. Program Description ";
-    expect(split(head + "a".repeat(20_000 - head.length), [0])).toHaveLength(1);
-    const over = split(head + "a".repeat(20_001 - head.length), [0]);
-    expect(over.map((s) => [s.char_start, s.char_end])).toEqual([[0, 20_000], [18_500, 20_001]]);
+    const spans = (n: number) => split(head + "a".repeat(n - head.length), [0]).map((s) => [s.char_start, s.char_end]);
+    expect(spans(20_000)).toEqual([[0, 20_000]]);
+    expect(spans(20_001)).toEqual([[0, 20_001]]);
+    expect(spans(21_500)).toEqual([[0, 21_500]]);
+    expect(spans(21_501)).toEqual([[0, 20_000], [18_500, 21_501]]);
+    expect(spans(40_000)).toEqual([[0, 20_000], [18_500, 40_000]]);
+    expect(spans(40_001)).toEqual([[0, 20_000], [18_500, 38_500], [37_000, 40_001]]);
   });
   it("reports pages by the last start at or before an offset when a page is empty", () => {
     expect(normalizeText(["a", "", "b"]).pageStarts).toEqual([0, 1, 2]);

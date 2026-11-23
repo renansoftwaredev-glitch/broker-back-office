@@ -16,7 +16,7 @@ Every task's requirements include this section. An implementer sees only this se
 
 **House rules (carried from Phases 1–2, all still bind)**
 - Read `AGENTS.md`, then the guide for what you touch in `node_modules/next/dist/docs/`, before writing Next.js code. This Next.js has breaking changes.
-- Every model call uses `claude-opus-5-5` through `runAiStructured` in `src/lib/ai/step.ts` (ruling P3-2). No other model, no direct SDK call, no tools, no web search or fetch tool. Each step takes its model from one constant. **One model call per job** (ruling P3-12): every call passes `timeoutMs` from `GRANT_RESEARCH_TIMEOUT_MS` (extract 150_000, support 60_000, infer 240_000, brief 240_000) and first passes the `no_time` guard of `src/lib/grants/jobs/extract-document.ts` (`Date.now() + timeout > deadline + CALL_ROOM_MS` re-queues the job). A job run twice after its lock expired makes no second call for work already stored. Tests never call the real model or a paid API: they use recorded fixtures and the `ANTHROPIC_BASE_URL` mock (`tests/integration/mocks/anthropic.ts`).
+- Every model call uses `claude-opus-5-5` through `runAiStructured` in `src/lib/ai/step.ts` (ruling P3-2). No other model, no direct SDK call, no tools, no web search or fetch tool. Each step takes its model from one constant. **One model call per job** (ruling P3-12): every call passes `timeoutMs` from `GRANT_RESEARCH_TIMEOUT_MS` (extract 240_000 from FR-4 fix round 1, support 60_000, infer 240_000, brief 240_000) and first passes the `no_time` guard of `src/lib/grants/jobs/extract-document.ts` (`Date.now() + timeout > deadline + CALL_ROOM_MS` re-queues the job). A job run twice after its lock expired makes no second call for work already stored. Tests never call the real model or a paid API: they use recorded fixtures and the `ANTHROPIC_BASE_URL` mock (`tests/integration/mocks/anthropic.ts`).
 - No new npm dependency. Document text is read through `src/lib/grants/extract/text.ts`: PDF by `pdfPageTexts` in `src/lib/funding/statement-scan.ts` (unchanged; the only file that loads pdfjs-dist), DOCX by the isolated parse worker (`extract/parse-worker.ts`: `resourceLimits.maxOldGenerationSizeMb = 256`, hard timeout 20 s). No headless browser, no OCR, no CSV parser.
 - Client-facing and staff-facing words promise no results, give no win probability, percent chance or odds, and name no AI vendor or model. An award record is never called a "winning application", "successful proposal", "winners" or "example".
 - Logs hold codes and ids only, never document text, prompts, model output, facts or keys.
@@ -90,7 +90,7 @@ Every task's requirements include this section. An implementer sees only this se
 | `FETCH_MAX_BYTES`; `FETCH_TIMEOUT_MS`; `FETCH_MAX_REDIRECTS`; `HOST_GAP_MS` | 25 MB; 30_000; 3; 10_000 |
 | `SECTION_MAX_CHARS`; `WINDOW_CHARS`; `WINDOW_OVERLAP` | 20_000; 20_000; 1_500 (FR-4, measured in L1; were 60_000; 30_000) |
 | `QUOTE_MIN_CHARS`; `QUOTE_MIN_WORDS`; `STATE_LOCAL_QUOTE_WORDS` | 30; 4; 30 |
-| `GRANT_RESEARCH_TIMEOUT_MS` | `grant_extract` 150_000, `grant_support` 60_000, `grant_infer` 240_000, `grant_brief` 240_000 |
+| `GRANT_RESEARCH_TIMEOUT_MS` | `grant_extract` 240_000 (FR-4 fix round 1; was 150_000), `grant_support` 60_000, `grant_infer` 240_000, `grant_brief` 240_000 |
 | `FEDERAL_DOMAINS` | A closed list in `knowledge/licence.ts` of the registrable domains of federal bodies (grants.gov, nsf.gov, nih.gov, hhs.gov, energy.gov, usda.gov, sba.gov, ed.gov, commerce.gov, eda.gov, osti.gov, ftc.gov, ecfr.gov, govinfo.gov, federalregister.gov, sam.gov, usaspending.gov). Only these, `.mil` and `.fed.us` are `public_domain_us_gov`; any other `.gov` host is `link_only` with 30 words (ruling P3-12). |
 | `max_tokens` per kind | `grant_extract` 8_000, `grant_support` 1_500, `grant_infer` 12_000, `grant_brief` 12_000 |
 | Efforts | extract `medium`, support `low`, infer `high`, brief `high` |
@@ -182,7 +182,7 @@ Milestone 3.0 (the foundation check) is done once the FC-1 residual round is com
   - `GrantJobKind` gains `"fetch_official_document" | "extract_section" | "infer_profile" | "build_brief" | "sync_awards" | "sync_ca_portal"`; the `grant_jobs.kind` check gains the same six.
   - `runAiStructured` `kind` gains `"grant_extract" | "grant_support" | "grant_infer" | "grant_brief"`; `AI_MODELS[kind] = "claude-opus-5-5"` for each.
   - `export const GRANT_RESEARCH_MAX_TOKENS = { grant_extract: 8_000, grant_support: 1_500, grant_infer: 12_000, grant_brief: 12_000 } as const`.
-  - `export const GRANT_RESEARCH_TIMEOUT_MS = { grant_extract: 150_000, grant_support: 60_000, grant_infer: 240_000, grant_brief: 240_000 } as const` (ruling P3-12). Every Phase 3 call passes its kind's value as `timeoutMs`; without it the SDK default of 20 s applies.
+  - `export const GRANT_RESEARCH_TIMEOUT_MS = { grant_extract: 240_000, grant_support: 60_000, grant_infer: 240_000, grant_brief: 240_000 } as const` (ruling P3-12). Every Phase 3 call passes its kind's value as `timeoutMs`; without it the SDK default of 20 s applies.
   - `SourceKey` gains `"ca_grants_portal" | "usaspending" | "nih_reporter" | "nsf_awards" | "official_documents"`.
   - `TEST_OVERRIDES` gains `USASPENDING_BASE_URL` (`https://api.usaspending.gov`), `NIH_REPORTER_BASE_URL` (`https://api.reporter.nih.gov`), `NSF_AWARDS_BASE_URL` (`https://api.nsf.gov`), `CA_GRANTS_BASE_URL` (`https://data.ca.gov`), and `GRANT_DOCS_BASE_URL` (`origins: []`: it has no vendor origin). `originFor` accepts the first four; the fetcher of Task 7 sets its own origin.
   - `CODE_MESSAGES` gains GR029 to GR046 with the words of Global Constraints.
@@ -299,7 +299,7 @@ Flow: starts on Sources; lands on the source row; owners and admins see the new 
 - [ ] **Step 1: Write the failing tests.**
   - `normalizeText(["A “quote”\u00ad here", "next  page"]).text === 'A "quote" here next page'`; `["inter-", "national"]` gives "inter- national"; `pageStarts` is `[0, <length of page 1 + 1>]`.
   - A fixture NOFO text with headings "Section A" to "Section H" gives 8 sections with kinds from the layout table; numbered sub-headings ("A.1", "2.3") start no section; changing one paragraph changes exactly one `section_hash`.
-  - A 130_000-character section gives windows whose `char_start` values are 0, 28_500, 57_000, … and whose union covers every character; no text is lost.
+  - A 130_000-character section gives windows whose `char_start` values are 0, 18_500, 37_000, … (FR-4) and whose union covers every character; no text is lost.
   - `readingOrder` puts `eligibility` before `program_description` whatever the document order.
   - `fold("  Two\n WORDS ") === "two words"`.
   - `documentPages` with a 300-page PDF generated in the test with `@pdfme/pdf-lib` is `too_large` at the default limits and `ok` with `OFFICIAL_LIMITS`; the customer path still refuses at 150 pages.
@@ -652,7 +652,7 @@ Flow (spec §15.10): the AI rule starts here; lands on the grant page; owners an
   - **No customer data in a public step** (Review Focus 4): each of the three builders takes exactly the parameters above (asserted on `Function.length` and on the parameter names read from the source), and no parameter is named like `workspace`, `clientId` or `facts`.
   - The hand-written fixtures parse with their schemas.
   - The extract `SYSTEM` names every `PROFILE_PARTS` value, every rule kind of spec §8.3 and every `GRANT_DOC_KINDS` value.
-  - `batchReserve` of 6 calls of 60_000 input characters and 8_000 max tokens at the Opus list prices ($4 in, $20 out per million) with `systemChars: 0` is exactly 240 cents; `capAllows` is false when used plus reserve passes the cap; a batch that is fully cached (no calls) reserves 0.
+  - `batchReserve` of 6 calls of 20_000 input characters (FR-4) and 8_000 max tokens at the Opus list prices ($4 in, $20 out per million) with `systemChars: 0` is exactly 144 cents; `capAllows` is false when used plus reserve passes the cap; a batch that is fully cached (no calls) reserves 0.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4:** Run. Expected: PASS.
@@ -735,7 +735,7 @@ Flow (spec §15.10): the AI rule starts here; lands on the grant page; owners an
   - `sectionResult(extract: ExtractOutput, support: SupportOutput | null): { kept: ExtractedItem[]; unclear: UnclearItem[]; dropped_unsupported: number; dropped_unclear: number }` (pure; a gating item with no `yes` leaves the kept set).
   - `queueExtractBatch(admin: Admin, input: { versionId: number; opportunityId: number; batch: number; clientId: number; requestedBy: string | null }): Promise<"queued" | "cap_reached" | "done">`. It takes the batch's sections (6, in reading order), sums the worst case of every call not in the cache, and checks the limit **once**. Over the limit: one `cap_reached` run, one notice to owners and admins, nothing queued. Otherwise one `extract_section` job per section. With no section left it queues `infer_profile` with `final: true` and returns `done`.
   - `extractSection: GrantJobHandler`, payload `{ version_id: number; section_id: number; opportunity_id: number; batch: number; requested_by: string | null; step: "extract" | "support" }`; the job's `client_id` is the account that pays. Dedupe keys `extract:<version_id>:<section_id>` and `support:<version_id>:<section_id>`.
-    - `extract`: a cache hit makes no call. A miss makes one call with `timeoutMs = 150_000`, in the order guard, call, `ai_usage_add`, run row, `verifyQuotes`, cache row.
+    - `extract`: a cache hit makes no call. A miss makes one call with `timeoutMs = 240_000` (FR-4 fix round 1), in the order guard, call, `ai_usage_add`, run row, `verifyQuotes`, cache row.
     - `support`: the support check is **always its own job** (plan fix round 2, revising P3-12): an `extract` job whose section has gating items ends by queuing one `support` job for it, and never makes the support call itself. That job makes one call with `timeoutMs = 60_000` and stores it under the support key. A section with no gating item queues none.
     - When every section of the batch has its extract output and, where it has gating items, its support output, the job queues `infer_profile` with `{ opportunity_id, final: false, requested_by }` (dedupe `infer:<opportunity_id>:<version_id>:<batch>`) and calls `queueExtractBatch` for the next batch.
 
