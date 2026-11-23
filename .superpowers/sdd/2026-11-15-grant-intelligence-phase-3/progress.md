@@ -1498,3 +1498,28 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - `git diff 34647e62 --stat` over tests/grants/benchmark/v1 and grants_hash_content_only.test.sql is empty.
 - Ruling G3E-a: the whole-branch review (fable, read-only), the security-review pass (security-reviewer agent, read-only) and the Phase 3 report draft (docs only) start now, beside the wait for the e2e lock. Why: none of them changes app code, and EN841 says never wait idle. The report gets its paid-run lines updated if Renan says yes. Cost if wrong: a report edit.
 - Dispatched under G3E-a: the final whole-branch review (fable), range 94131345..c630422b, to final-review.md; the security review (security-reviewer, opus) to security-review.md; and the Phase 3 report draft (sonnet), docs/grants/phase-3-report.md, with the paid runs pending owner approval.
+- Phase 3 report draft: 9262ba44, then a controller fix (P3-12 is ruled in the Phase 1-2 ledger at line 601: funder-level profiles deferred). LIVE CHECK 7 is written as settled (the rule is still proposed), 11 to 13 as open (403). Spec §22 has no Q12 or Q16 row. The report waits for the Gate 3D and 3E e2e counts, the paid-run answer and LIVE CHECK 14.
+- Final whole-branch review (fable): with fixes; 0 Critical, 4 Important, 5 Minor (final-review.md).
+  - I-1: a re-check during a brief build fails the brief and discards paid calls, and approving the research queues that re-check itself.
+  - I-2: an AI rule change never stales a brief.
+  - I-3: the stale notice reaches only assigned staff, so a solo owner is not told, and the brief decision tells nobody.
+  - I-4: the guide says "Ready for writing" when writing is blocked.
+  - M-1: research and brief job failures get the generic notice.
+  - M-2: award wording is not covered by the banned phrases.
+  - M-3: a stored citation quote ignores a licence that ended.
+  - M-4 and M-5: can stay.
+  - Deferred-minor verdicts: all can stay except ledger 1466 (= M-3).
+- Ruling FR-a (the final fix wave, waiting for the security review so both go in one dispatch):
+  - Fix I-1 (a), (b) and (c). (c) is binding by T42c-d, which says never throw away paid work: a real change after call 0 is built from what call 0 read and the save marks the brief stale, and fact_not_usable at the save becomes a stale reason.
+  - Fix I-2, I-3 and I-4, M-1, M-2 and M-3, and recommendation 5 (a journey e2e with the worker running: approve the research, build at once, expect a ready brief).
+  - M-4 and M-5 go to the merge notes.
+  - Cost if wrong: one more fix round before the screenshots.
+- Security review (security-reviewer, opus): 0 Critical, 0 High, 0 Medium, 5 Low (security-review.md). RLS on 26 tables, the definer functions, the fetcher, jobs, prompt injection, the AI-rule gate and document reads were all checked clean.
+  - L-1: the per-host gap is per process while the worker runs in several instances.
+  - L-2: scheduled official-document fetches read no robots.txt and send no contact.
+  - L-3: a manual_only source blocks only allowed_hosts, not its home host.
+  - L-4: agency-wide notes have no customer-name check (removed_notes, superseded_note, summary_note).
+  - L-5: the facts prompt lacks escapeSource.
+- Ruling FR-b: all five are fixed. L-1's shortcut condition (more than one worker) is already met in production, and L-2 and L-3 are politeness rules that must hold. L-4 and L-5 are small. Cost if wrong: one small migration.
+- Ruling FR-c: the final wave is two fix tasks run one after another, FR-1 (the final review; brief task-fr1-brief.md) and then FR-2 (security; brief task-fr2-brief.md). Their files barely overlap, but they share one database stack for test:db and e2e, and the skill's "one fix dispatch" would overload one context. Each gets one scoped re-review. After both: the full suites, then one full e2e with the lock. That run covers Gate 3D, the 3E gate run and the final fixes, unless the lock frees earlier (G3D-h).
+- FR-1: BASE 4a84e2e5 plus the ledger; implementer dispatched (opus).
