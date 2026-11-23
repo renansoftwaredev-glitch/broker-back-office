@@ -574,6 +574,10 @@ const GRANT_WORKER_DIRECT_CALLS = [
   // Task 21: a grant page's detail fetch, once per record per DETAIL_MAX_AGE_HOURS (public records only: the job's key and the record id)
   "src/lib/grants/detail-fetch.ts: from grant_jobs",
   "src/lib/grants/detail-fetch.ts: handed to enqueueGrantJob",
+  // Phase 3 Task 51: the writer's page read (readDocumentPages, worker only): grant_page_read_open logs the read and refuses reviewer comments,
+  // a disposed document and a past application without permission; then the file from the vault bucket, after checkPath, read in memory
+  "src/lib/grants/handoff/packet.ts: rpc grant_page_read_open",
+  "src/lib/grants/handoff/packet.ts: storage (not a literal name)",
   // Phase 3 Task 35: one call of a workspace's strategy brief (workflow strategy_brief). It reads its brief and the queue's own rows by dedupe
   // key (the brief's next job, once), writes through the service role's brief writers (reuse, draft, save, fail: P7), records each call's
   // run, and reads the brief's inputs and computes the assessments through the job's own helpers. The spend goes through scopedDb.
