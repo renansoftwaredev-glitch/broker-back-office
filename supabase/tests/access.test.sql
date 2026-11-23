@@ -212,6 +212,8 @@ insert into client_ai_off (client_id) select id from clients;
 insert into ai_runs (client_id, door, model, month) select id, 'workflow', 'claude-haiku-5-5', date_trunc('month', now())::date from clients;
 -- AIO-1 fix round 1, item 12: a job switched off (owners and admins read it), written by ai_job_set only
 insert into client_ai_jobs_off (client_id, job) select id, 'call_summary' from clients;
+-- AIO-1 B2: a confirmed standing rule (owners and admins read it), written by ai_rule_add and ai_rule_change only
+insert into ai_rules (client_id, body, status, confirmed_at) select id, 'Call it a visit.', 'confirmed', now() from clients;
 -- client messages (Task 72; queued by client_message_queue, written by the engine): one per contact
 insert into client_messages (client_id, contact_id, template, content_class, fallback_title, due_at)
   select client_id, id, 'status_update', 'status', 'Send the client: An update on your file', now() from contacts;
@@ -403,7 +405,8 @@ create function pg_temp.admin_only() returns text[] language sql as $$
                     'proposals', 'signing_template_contents', 'usage_counters', 'vault_access_log', 'vault_value_reviews',
                     'statement_figures', 'statement_flags', 'statement_periods', 'statement_reads', -- F1-3b: the vault grant's (G1)
                     'ai_runs', -- AIO-1: the AI activity ledger is owners' and admins' (staff see only that AI is off, client_ai_off)
-                    'client_ai_jobs_off']) t -- AIO-1 fix round 1, item 12: the job switches are Settings, AI's (owners and admins)
+                    'client_ai_jobs_off', -- AIO-1 fix round 1, item 12: the job switches are Settings, AI's (owners and admins)
+                    'ai_rules']) t -- AIO-1 B2: the standing rules are Settings, AI's (owners and admins); members propose through ai_rule_add
   where to_regclass('public.' || t) is not null
 $$;
 

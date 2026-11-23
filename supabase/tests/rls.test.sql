@@ -241,6 +241,8 @@ insert into client_ai_off (client_id) select id from clients;
 insert into ai_runs (client_id, door, model, month) select id, 'workflow', 'claude-haiku-5-5', date_trunc('month', now())::date from clients;
 -- AIO-1 fix round 1, item 12: a job switched off (owners and admins read it), written by ai_job_set only
 insert into client_ai_jobs_off (client_id, job) select id, 'call_summary' from clients;
+-- AIO-1 B2: a confirmed standing rule (owners and admins read it), written by ai_rule_add and ai_rule_change only
+insert into ai_rules (client_id, body, status, confirmed_at) select id, 'Call it a visit.', 'confirmed', now() from clients;
 -- the partner portal (Task 94a): a program, a partner and its person per client (its links, sessions and tries are the service role's only)
 insert into partner_programs (client_id, name) select id, 'Program' from clients;
 insert into partners (client_id, code, name, kind) select id, 'P-0001', 'Partner', 'iso' from clients;
@@ -678,6 +680,7 @@ select is(
                                  'signing_copies', -- ES-2a (item 10): written by its definers only
                                  'client_ai_off', 'ai_runs', -- AIO-1: written by ai_switch_set, ai_run_begin and ai_run_finish only
                                  'client_ai_jobs_off', -- AIO-1 fix round 1, item 12: written by ai_job_set only
+                                 'ai_rules', -- AIO-1 B2: written by ai_rule_add and ai_rule_change only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'

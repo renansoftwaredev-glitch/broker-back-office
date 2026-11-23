@@ -186,6 +186,7 @@ const PROMPTS: Record<string, { today: boolean; why: string }> = {
   outreach_draft: { today: false, why: "a prospecting email or follow-up: no date, weekday or time but its bound facts'; a follow-up's day is code's slot (previous_send_day)" },
   fact_check: { today: false, why: "judges an email's sentences against their sources only" },
   site_facts: { today: false, why: "reads weekly hours and services off a prospect's own pages" },
+  judge: { today: false, why: "AIO-1 B5: checks one Auto-pilot reply against the thread it answers and the checklist; it writes no date" },
   receptionist: { today: true, why: "booking and times: brain.ts gives call.today (todayWords) on every ask" },
   statement: { today: false, why: "reads the periods printed on a statement; the reader's checks bound the dates, not the prompt" },
   audit_answers: { today: false, why: "asks the industry's question as a customer would; the answer is a sample, never steered" },

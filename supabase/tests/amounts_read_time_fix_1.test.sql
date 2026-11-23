@@ -204,7 +204,7 @@ select is((select count(*)::int from conversation_suggestions where client_id in
 -- ---------------------------------------------------------------- grants
 select is(array[has_function_privilege('authenticated', 'private.money_reader(bigint)', 'execute'), has_function_privilege('service_role', 'private.money_reader(bigint)', 'execute'),
                 has_function_privilege('authenticated', 'private.message_amounts_kept()', 'execute'), has_function_privilege('authenticated', 'private.mask_amounts(text)', 'execute'),
-                has_function_privilege('authenticated', 'public.ai_suggestion_store(bigint, bigint, text, uuid)', 'execute')],
+                has_function_privilege('authenticated', 'public.ai_suggestion_store(bigint, bigint, text, uuid, text)', 'execute')],
   array[false, false, false, false, false], 'the new helpers are no API role''s, and members still cannot store a suggestion');
 select is((select count(*)::int from pg_proc where proname = 'amounts_hidden'), 0, 'the client-only rule is gone (the readers use the row''s flag too)');
 
