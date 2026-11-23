@@ -2220,6 +2220,28 @@ export async function sentMarks(contactId: number): Promise<{ ai_assist: string 
   return must(await adminClient().from("messages").select("ai_assist, body").eq("contact_id", contactId).eq("direction", "out").order("id"), "read the messages");
 }
 
+// C600 (rulings EN994, EN998): Ana's invoice email out, stored with its figures as our own funding client's copy keeps them since F2-P, its
+// timeline line as message_finish writes one, and her text in with a figure. Returns her id and the conversation's.
+export const AMOUNT_TEXTS = { subject: "Invoice INV-7 for $1,200.00", body: "Hi Ana, your invoice for $1,200.00 is due Friday.", in: "I can send 50 dollars today" };
+export async function seedAmountThread(clientId: number): Promise<{ contactId: number; conversationId: number }> {
+  const admin = adminClient();
+  const contactId = must(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ana", last_name: "Amounts", phone: "+13125550177" }).select("id").single(), "add Ana").id;
+  const out = must(
+    await admin
+      .from("messages")
+      .insert({ client_id: clientId, contact_id: contactId, channel: "email", direction: "out", purpose: "transactional", status: "sent", provider: "resend", subject: AMOUNT_TEXTS.subject, body: AMOUNT_TEXTS.body, created_at: new Date(Date.now() - 120_000).toISOString() })
+      .select("id")
+      .single(),
+    "store the invoice email",
+  ).id;
+  must(await admin.from("activities").insert({ client_id: clientId, contact_id: contactId, type: "email", body: { message_id: out } }).select("id"), "its timeline line");
+  must(
+    await admin.from("messages").insert({ client_id: clientId, contact_id: contactId, channel: "sms", direction: "in", status: "received", provider: "twilio", body: AMOUNT_TEXTS.in, created_at: new Date(Date.now() - 60_000).toISOString() }).select("id"),
+    "store her text",
+  );
+  return { contactId, conversationId: must(await admin.from("conversations").select("id").eq("contact_id", contactId).single(), "find the conversation").id };
+}
+
 // Task R6a-6: a spec's own ai-agency account made Trifecta's own account (private.platform_settings names its agency; no API role writes it),
 // and put back to what it was after; the do-not-call lists a person uploaded go with them (the registry is the platform's).
 const superuserRows = (sql: string) =>

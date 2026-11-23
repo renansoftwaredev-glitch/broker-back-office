@@ -292,6 +292,35 @@ test("our own funding client gets a suggestion from a stripped thread, and sendi
   }
 });
 
+// C600 (rulings EN994, EN998): the thread reaches the AI as the member reads it: [amount] for staff without the money grant on our own
+// funding client, the figure for staff with it
+test("our funding client's thread reaches the AI with [amount] for staff without the money grant, and the figure with it", async () => {
+  const restore = asOwnAgency(fx.agencyId);
+  try {
+    const t = await thread("Our funding amounts");
+    ok(await admin.from("clients").update({ pack_key: "funding" }).eq("id", t.clientId).select("id"), "make it a funding client");
+    ok(
+      await admin
+        .from("messages")
+        .insert({ client_id: t.clientId, contact_id: t.contactId, channel: "email", direction: "out", purpose: "transactional", status: "sent", provider: "resend", subject: "Invoice", body: "Your invoice for $1,200.00 is due." })
+        .select("id"),
+      "the invoice email, as our funding client's copy keeps it",
+    );
+    const plain = await fx.member("staff", [t.clientId]);
+    const granted = await fx.member("staff", [t.clientId]);
+    ok(await admin.from("client_grants").insert({ client_id: t.clientId, user_id: granted.id, kind: "money" }).select("client_id"), "give the money grant");
+    session.client = plain.client;
+    expect(await suggestReply({ conversationId: t.conversationId, channel: "sms" })).toMatchObject({ ok: true, data: { text: REPLY } });
+    expect(claude.bodies.at(-1)).toContain("Your invoice for [amount] is due.");
+    expect(claude.bodies.at(-1)).not.toContain("1,200.00");
+    session.client = granted.client;
+    expect(await suggestReply({ conversationId: t.conversationId, channel: "sms" })).toMatchObject({ ok: true, data: { text: REPLY } });
+    expect(claude.bodies.at(-1)).toContain("Your invoice for $1,200.00 is due.");
+  } finally {
+    restore();
+  }
+});
+
 test("another client's conversation answers as one that does not exist; staff reach only their clients; 10 a minute per member", async () => {
   const mine = await thread("Mine", { ai: false });
   const theirs = await thread("Theirs", { fixture: other });
