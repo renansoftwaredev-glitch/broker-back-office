@@ -1664,3 +1664,14 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - L48's words, L20 with no link (agency admins have no such page), L13's two named deadlines (one source would change every stored readiness), GR054's internal text and the heading rule of thumb are all accepted.
   - Concern 1 goes to the review: the seeded data still contradicts itself on the retakes (cost share, "An LLC", the readiness count). The reviewer judges each one: is it data the screen reports truly, or a screen that still misleads?
   Cost if wrong: one more fix round before the look.
+- FR-3 review (opus, medium): approved with minor follow-ups. 0 Important, 6 Minor (fr3-review.md). Every Important finding (L7 to L14) is fixed or ruled with evidence. The three seeded contradictions are in the test data only: real code builds cost share, the org type and the package counts from one source each.
+- Ruling FR-af: FR-3 fix round 1 fixes all six Minors and the review's three out-of-scope notes (brief task-fr3-fix1-brief.md).
+  - M-1: "A former team member" was shown for a re-check the system queued.
+  - M-2: the Sources header disagreed with the Clearinghouse card.
+  - M-3: three ways "Verified fact" could still show on an award record.
+  - M-4: a question could be asked twice.
+  - M-5: two loosened deadline assertions.
+  - M-6: the strategy spec's seed is made self-consistent. This is test data only: the code is right, and Renan cannot tell seeded nonsense from a defect.
+  - The out-of-scope notes: the spec §6.4 line for the "Award record" display name, the L8 data-feed wording check, and the L48 note's place.
+  Then six specs retake their shots.
+  Cost if wrong: about 1.5 hours before the look.
