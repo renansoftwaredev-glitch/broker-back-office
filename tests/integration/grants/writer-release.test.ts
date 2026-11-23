@@ -116,12 +116,14 @@ beforeAll(async () => {
     values (a.client_id, a.workspace_id, a.id, a.opportunity_id, 1, 'approved', repeat('c', 64), now(), 'h-release', v_profile, repeat('b', 64), v_check, '[]',
             'proceed', 'waived', '${owner.id}', now());
   end $$`);
-  const { check } = sql1<{ check: number }>(`select a.latest_check_id as check from public.grant_applications a join public.grant_opportunities o on o.id = a.opportunity_id
-    where o.source_id = 'release-live-${stamp}'`);
+  const { check, brief } = sql1<{ check: number; brief: number }>(`select a.latest_check_id as check, b.id as brief from public.grant_applications a
+    join public.grant_opportunities o on o.id = a.opportunity_id join public.grant_strategy_briefs b on b.application_id = a.id where o.source_id = 'release-live-${stamp}'`);
   Object.assign(raw.packet as Record<string, unknown>, {
     versions: { opportunityHash: "h-release", profileInputsHash: "b".repeat(64), briefInputsHash: "c".repeat(64), checkId: check, engineVersion: "grants-eligibility-1",
                 assessVersion: "none" },
     guidance: { examples: [], sections: [] },
+    // Task 26c: the release asks the SQL currency check, which also holds the packet's brief to the one the guide reads (T26b-a)
+    strategy: { ...((raw.packet as Record<string, unknown>).strategy as Record<string, unknown>), briefId: brief },
   });
   const parsed = parseWriterInput(raw);
   if (!parsed.ok) throw new Error(parsed.issues.join("; "));

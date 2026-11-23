@@ -3,12 +3,13 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 import type { Json } from "@/lib/database.types";
+import type { GuideStep } from "@/lib/grants/guide/steps";
 import { APPLICATION_NOT_FOUND, moveRefusal, NO_PROPOSAL as START_FIRST, OUTSIDE_PLATFORM } from "@/lib/grants/writer/approve/refusals";
 import { type BudgetCheck, budgetCheckOf } from "@/lib/grants/writer/budget/reconcile";
 import { inputCurrent } from "@/lib/grants/writer/contract/currency";
 import { parseWriterInput, type WriterInputV1 } from "@/lib/grants/writer/contract/packet-v1";
 import { namesOf, quoteLimitsOf, type Ref, refsOf } from "@/lib/grants/writer/contract/refs";
-import { phase3Source } from "@/lib/grants/writer/contract/source";
+import { type PacketTake, phase3Source } from "@/lib/grants/writer/contract/source";
 import { type SectionBody, SectionBodySchema, type Sentence } from "@/lib/grants/writer/draft/body";
 import { checkDraft, type Flag } from "@/lib/grants/writer/draft/check";
 import { rebaseBody } from "@/lib/grants/writer/draft/rebase";
@@ -18,6 +19,8 @@ import { failureWords } from "@/lib/grants/writer/export/integrity";
 import { gapOk, NOTE_TEXT_MAX, type PlanGap } from "@/lib/grants/writer/plan/notes";
 import { buildSkeleton, type Limit, limitOf, wordBudgetOf } from "@/lib/grants/writer/plan/skeleton";
 import { requireModule } from "@/lib/plans/entitlements";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+import { scopedDb } from "@/lib/sync/scoped-db";
 import { attempt, begin, CODE_MESSAGES, dbFailure, fail, recordId, requiredText, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
@@ -45,12 +48,49 @@ async function reachable(supabase: Supabase, clientId: number, applicationId: nu
 
 const startSchema = z.object({ client_id: recordId(), application_id: recordId() });
 
+// Task 26c (ruling T26a-c): Phase 3's research for the application, read under the member's session (phase3Source.take; the caller ran
+// reachable, or proposalOf, first), then stored through the service-role take with the member as its actor: take.input, which supabase-js
+// re-serializes, never the raw packet (Task 3 M1). The take checks the actor's reach and the packet against the rows again. null when it
+// is stored; otherwise GR100, with Phase 3's block and guide step when Phase 3 blocked the packet.
+async function takeResearch(supabase: Supabase, clientId: number, applicationId: number, userId: string): Promise<Extract<PacketTake, { ok: false }> | null> {
+  const take = await phase3Source.take(supabase, applicationId);
+  if (!take.ok) return take;
+  const { error } = await scopedDb(createAdminSupabase(), clientId).rpc("grant_writer_input_take", {
+    p_application_id: applicationId, p_input: take.input as unknown as Json, p_actor: userId,
+  });
+  if (error?.code === "42501") throw fail(NOT_FOUND);
+  if (error?.code === "GR100") return { ok: false, code: "GR100" }; // the rows changed since the read, or the packet does not match them
+  if (error) throw dbFailure(error, "take the research");
+  return null;
+}
+
+// Whether the application is live and has no current input yet: its first research is then taken before the writing starts. A fixture
+// application starts on the input the seed wrote.
+async function firstResearchDue(supabase: Supabase, applicationId: number): Promise<boolean> {
+  const { data: input, error } = await supabase.from("grant_writer_inputs").select("id").eq("application_id", applicationId).is("superseded_at", null).maybeSingle();
+  if (error) throw dbFailure(error, "read the research");
+  if (input) return false;
+  const { data: app, error: appError } = await supabase.from("grant_applications").select("grant_opportunities(data_origin)").eq("id", applicationId).single();
+  if (appError) throw dbFailure(appError, "read the grant application");
+  return app.grant_opportunities?.data_origin === "live";
+}
+
+/** The research was not taken: GR100 in its words, with Phase 3's guide step when Phase 3 blocked it. */
+export type ResearchNotReady = { ok: false; error: string; code: "GR100"; step?: GuideStep };
+
 // Starts the writing (strategy_approval to drafting). The same call again returns the same proposal. GR100 (research not ready) reads in
-// its own words.
-export async function startWriting(clientId: number, applicationId: number): Promise<ActionResult<{ proposal_id: number }>> {
+// its own words. Task 26c: a live application's first research is taken first (takeResearch); refused, the code and Phase 3's step come back.
+export async function startWriting(clientId: number, applicationId: number): Promise<ActionResult<{ proposal_id: number }> | ResearchNotReady> {
   return attempt(async () => {
-    const { data, supabase } = await begin(startSchema, { client_id: clientId, application_id: applicationId });
+    const { data, supabase, userId } = await begin(startSchema, { client_id: clientId, application_id: applicationId });
     await reachable(supabase, data.client_id, data.application_id);
+    if (await firstResearchDue(supabase, data.application_id)) {
+      const refused = await takeResearch(supabase, data.client_id, data.application_id, userId);
+      if (refused) {
+        const notReady: ResearchNotReady = { ok: false, error: CODE_MESSAGES.GR100!, code: refused.code, step: refused.step };
+        return notReady;
+      }
+    }
     const { data: id, error } = await supabase.rpc("grant_writing_start", { p_application_id: data.application_id });
     if (error?.code === "42501") throw fail(NOT_FOUND);
     if (error?.code === "22023") throw fail(OUTSIDE);
@@ -468,26 +508,19 @@ const SECTION_WRITING = "A section is being written. Take the new research when 
 // GR046; "Start this section over by hand" is the way on), or text that changed since it was read here (22023)
 const LEFT_BEHIND = ["GR043", "GR046", "22023"];
 
-// Takes the new research for an application ("Take the new research"): Phase 3's packet through phase3Source (GR120 until Task 26c
-// switches the handoff on), or, for a fixture, the input the seed wrote last (tests only). The writing then moves onto it
+// Takes the new research for an application ("Take the new research"): Phase 3's packet, taken through takeResearch (Task 26c; GR100 when
+// it is refused), or, for a fixture, the input the seed wrote last (tests only). The writing then moves onto it
 // (grant_writing_input_move, which waits while a section is being written, and tells the workspace's staff), and each section whose text
 // is on earlier research is rebased onto it (rebaseBody, one transaction each: a cite whose source changed is removed and its sentence
 // flagged source_changed). A section whose rebase is refused keeps its text and comes back with the code; taking again rebases it later.
 export async function takeNewResearch(clientId: number, applicationId: number)
   : Promise<ActionResult<{ input_id: number; rebased: number; refused: { section_id: number; code: string }[] }>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(appSchema, { client_id: clientId, application_id: applicationId });
+    const { data, supabase, userId } = await begin(appSchema, { client_id: clientId, application_id: applicationId });
     const proposal = await proposalOf(supabase, data.client_id, data.application_id);
     const { data: taken, error: takenError } = await supabase.from("grant_writer_inputs").select("origin").eq("id", proposal.input_id).single();
     if (takenError) throw dbFailure(takenError, "read the research");
-    if (taken.origin === "phase3") {
-      // shortcut: a packet taken is still refused (GR120) until Task 26c writes it here through grant_writer_input_take.
-      // Task 3 M1: the take is passed take.input (parseWriterInput's output, which supabase-js re-serializes with JSON.stringify), never the
-      // provider's raw JSON; its SQL (private.grant_writer_input_check, then grant_writer_input_add) walks the refs that refsOf lists only
-      // on JS-serialized JSON (tests/integration/grants/writer-contract.test.ts)
-      const take = await phase3Source.take(supabase, data.application_id);
-      throw fail(CODE_MESSAGES[take.ok ? "GR120" : take.code]!);
-    }
+    if (taken.origin === "phase3" && (await takeResearch(supabase, data.client_id, data.application_id, userId))) throw fail(CODE_MESSAGES.GR100!);
     const { data: inputId, error } = await supabase.rpc("grant_writing_input_move", { p_application_id: data.application_id });
     if (error?.code === "42501") throw fail(NOT_FOUND);
     if (error?.code === "55000") throw fail(SECTION_WRITING);

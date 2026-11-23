@@ -11,8 +11,16 @@
 // wording reaches the input word for word; a test-data grant's packet never arrives. Fix round 1: the equality test adds Phase 3's five
 // blocks the versions do not show (T26b-a), a guidance licence narrowed (I1) and a fresh rule whose wording is withheld (M1); the Writing
 // page reads three fields of the stored packet (M4); the SQL list of stages a brief is in force in is Phase 3's BRIEF_IN_FORCE.
+// Task 26c (rulings T26a-c, S3-d): on the same rows, as staff on the workspace, startWriting takes the research through the service-role take
+// and starts the writing; a fact edit makes inputCurrent false and the model save refuses GR101; takeNewResearch takes it again.
 import { readFileSync } from "node:fs";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+
+const session = vi.hoisted(() => ({ client: null as unknown }));
+vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+vi.mock("next/cache", () => ({ refresh: () => undefined }));
+
+import { buildPlan, startWriting, takeNewResearch } from "@/lib/actions/grant-writing";
 import type { Json } from "@/lib/database.types";
 import { patternNumbers, patternsOf } from "@/lib/grants/awards/patterns";
 import { runAssessment } from "@/lib/grants/assess/run";
@@ -118,6 +126,11 @@ function store(input: WriterInputV1): InputRow {
   return sql1<InputRow>(`select id, application_id, origin, superseded_at, packet from public.grant_writer_inputs
     where application_id = ${id.app} and superseded_at is null`);
 }
+/** An action as staff on the workspace (the member's own session). */
+const as = <T>(run: () => Promise<T>) => {
+  session.client = liveStaff.client;
+  return run();
+};
 /** The input's currency both ways: SQL as the service role (ruling S3-g), TypeScript under the member's session. */
 async function currency(row: InputRow): Promise<{ sql: boolean; ts: boolean }> {
   const viaSql = ok(await admin.rpc("grant_writer_input_current", { p_client_id: clientId, p_input_id: row.id }), "ask the SQL twin");
@@ -659,3 +672,61 @@ it("private.grant_writer_brief_in_force lists Phase 3's BRIEF_IN_FORCE", () => {
   expect(phase3.length).toBeGreaterThan(0);
   expect(sql1<{ stages: string[] }>("select private.grant_writer_brief_in_force() as stages").stages).toEqual(phase3);
 });
+
+// ---------------------------------------------------------------- Task 26c: the live journey through the actions (rulings T26a-c, S3-d)
+
+it("a forged packet (one fact text changed) is refused by the service-role take, and nothing is stored (contract §10.2, S-M1)", async () => {
+  const input = await taken();
+  const fact = input.packet.client.facts[0]!;
+  const forged = { ...input, packet: { ...input.packet, client: { ...input.packet.client, facts: [{ ...fact, claim: `${fact.claim} and Invented Holdings` },
+    ...input.packet.client.facts.slice(1)] } } };
+  const before = sql1<{ n: number }>(`select count(*)::int as n from public.grant_writer_inputs where application_id = ${id.app}`).n;
+  const { error } = await admin.rpc("grant_writer_input_take", { p_client_id: clientId, p_application_id: id.app!, p_input: forged as unknown as Json, p_actor: liveStaff.id });
+  expect(error).toMatchObject({ code: "GR100", hint: "refs", details: `fact:${fact.id}` });
+  expect(sql1<{ n: number }>(`select count(*)::int as n from public.grant_writer_inputs where application_id = ${id.app}`).n).toBe(before);
+  // a member's own call is refused: only the service role executes the take (T26a-c)
+  expect((await liveStaff.client.rpc("grant_writer_input_take", { p_client_id: clientId, p_application_id: id.app!, p_input: input as unknown as Json,
+    p_actor: liveStaff.id })).error).toMatchObject({ code: "42501" });
+});
+
+it("startWriting takes the research and starts the writing; a fact edit makes it stale, the model save refuses GR101, and takeNewResearch takes it again", async () => {
+  sql(`update public.grant_writer_inputs set superseded_at = now() where application_id = ${id.app} and superseded_at is null`); // no current input
+  const inputRow = (where: string) => sql1<InputRow & { taken_by: string | null }>(`select id, application_id, origin, superseded_at, packet, taken_by
+    from public.grant_writer_inputs where application_id = ${id.app} and ${where}`);
+  // Start writing, as staff on the workspace: Phase 3's research taken through the service-role take, the member its actor, then the proposal
+  const started = await as(() => startWriting(clientId, id.app!));
+  expect(started).toMatchObject({ ok: true });
+  const proposal = sql1<{ id: number; input_id: number; data_origin: string }>(`select id, input_id, data_origin from public.grant_proposals where application_id = ${id.app}`);
+  expect((started as { data: { proposal_id: number } }).data.proposal_id).toBe(proposal.id);
+  const first = inputRow("superseded_at is null");
+  expect(first).toMatchObject({ id: proposal.input_id, origin: "phase3", taken_by: liveStaff.id });
+  expect(proposal.data_origin).toBe("live");
+  expect(sql1<{ n: number }>(`select count(*)::int as n from public.audit_log where action = 'grant_writing.input_take' and object_id = '${id.app}'
+    and actor_user_id = '${liveStaff.id}'`).n).toBe(1);
+  expect(await inputCurrent(liveStaff.client, first)).toBe(true);
+  expect(await as(() => buildPlan(clientId, id.app!))).toMatchObject({ ok: true });
+  const section = sql1<{ id: number }>(`select id from public.grant_proposal_sections where proposal_id = ${proposal.id} order by position limit 1`).id;
+
+  // a fact the research used is edited: the research is no longer current, and the model's save of a section refuses GR101
+  ok(await liveStaff.client.rpc("grant_fact_edit", { p_fact_id: id.entity!, p_claim: "An LLC registered in Texas", p_value: "llc" as never, p_note: "The new filing",
+    p_confirm: true }), "edit a fact");
+  expect(await inputCurrent(liveStaff.client, first)).toBe(false);
+  const save = await admin.rpc("grant_section_version_save_model", {
+    p_section_id: section, p_body: { paragraphs: [{ sentences: [{ id: 1, text: "This section sets out the work.", kind: "framing", cites: [] }] }] } as Json,
+    p_action: "draft", p_run_id: -1, p_parent_version_id: null as unknown as number, p_trace_flags: [] as Json, p_dropped: 0,
+  });
+  expect(save.error).toMatchObject({ code: "GR101", hint: "versions" });
+
+  // the brief approved again (a person reads the edit), Take the new research: a new input, the writing moved onto it
+  restoreBrief();
+  await runAssessment(admin, id.app!);
+  const moved = await as(() => takeNewResearch(clientId, id.app!));
+  expect(moved).toMatchObject({ ok: true, data: { rebased: 0, refused: [] } });
+  const next = inputRow("superseded_at is null");
+  expect(next.id).not.toBe(first.id);
+  expect(next).toMatchObject({ origin: "phase3", taken_by: liveStaff.id });
+  expect((moved as { data: { input_id: number } }).data.input_id).toBe(next.id);
+  expect(sql1<{ input_id: number }>(`select input_id from public.grant_proposals where id = ${proposal.id}`).input_id).toBe(next.id);
+  expect(JSON.stringify(next.packet)).toContain("An LLC registered in Texas");
+  expect(await inputCurrent(liveStaff.client, next)).toBe(true);
+}, 180_000);

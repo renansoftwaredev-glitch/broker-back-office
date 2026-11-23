@@ -8141,7 +8141,7 @@ isOneToOne: false
 { Args: { "p_application_id": number,"p_input": Json }; Returns: number
                            },
 "grant_writer_input_take":
-{ Args: { "p_application_id": number,"p_input": Json }; Returns: number
+{ Args: { "p_actor": string,"p_application_id": number,"p_client_id": number,"p_input": Json }; Returns: number
                            },
 "grant_writer_request_add":
 { Args: { "p_need": Json,"p_question": string,"p_section_id": number }; Returns: number

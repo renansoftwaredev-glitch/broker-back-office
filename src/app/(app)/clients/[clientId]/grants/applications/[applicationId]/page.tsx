@@ -133,6 +133,7 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
             <span>Started {dayIn(app.created_at, client.timezone)}</span>
             <AppLink href={`${grants}/${r.id}`}>Open the grant</AppLink>
             <AppLink href={`${grants}/applications/${app.id}/strategy`}>Strategy</AppLink>
+            <AppLink href={`${grants}/applications/${app.id}/writing`}>Writing</AppLink>
           </span>
         }
       />

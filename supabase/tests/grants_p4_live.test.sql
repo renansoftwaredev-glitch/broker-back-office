@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(115);
+select plan(143);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -213,13 +213,12 @@ end $$;
 -- the packet with p_path set to p_value
 create function pg_temp.forged(p_path text[], p_value jsonb) returns jsonb language sql as $$ select jsonb_set(j, p_path, p_value) from pk $$;
 
--- ---------------------------------------------------------------- no API role calls them, or the take, yet (26b wires them)
+-- ---------------------------------------------------------------- no API role calls them (Task 26c tests the take's grant below)
 
 select is(array(select r || ' ' || f from unnest(array['anon', 'authenticated', 'service_role']) r,
                   unnest(array['private.grant_writer_header(public.grant_opportunities)', 'private.grant_writer_research_current(bigint, jsonb)',
-                               'private.grant_writer_input_current(bigint)', 'private.grant_writer_input_check(bigint, jsonb)',
-                               'public.grant_writer_input_take(bigint, jsonb)']) f
-                where has_function_privilege(r, f, 'execute')), '{}'::text[], 'no API role executes the four functions, or the take (T26a-c)');
+                               'private.grant_writer_input_current(bigint)', 'private.grant_writer_input_check(bigint, jsonb)']) f
+                where has_function_privilege(r, f, 'execute')), '{}'::text[], 'no API role executes the four functions');
 
 -- ---------------------------------------------------------------- currency of a stored input (contract §8.2, WB-I4)
 
@@ -321,6 +320,14 @@ insert into grant_facts (client_id, workspace_id, field_key, claim, value, sourc
   select client_id, workspace_id, 'naics', 'NAICS code: 517112', '"517112"', 'staff_entry', 'confirmed', '44444444-4444-4444-4444-444444444444', now(),
          'Corrected on the filing', id
   from grant_facts where claim = 'NAICS code: 517111';
+-- Task 26c (ruling S3-e): two free claims whose last day is read on the client's day: the day before it at UTC+14, and the day itself at
+-- UTC-11 (25 hours apart, so at any hour one of the two falls on another date than the database's UTC date)
+insert into grant_facts (client_id, workspace_id, claim, source, state, confirmed_by, confirmed_at, confirm_note, valid_until)
+  select w.client_id, w.id, v.claim, 'staff_entry', 'confirmed', '44444444-4444-4444-4444-444444444444', now(), 'Seen on the filing',
+         (now() at time zone v.tz)::date + v.days
+  from grant_workspaces w join companies k on k.id = w.company_id,
+    (values ('The board meets every month.', 'Pacific/Kiritimati', -1), ('The office opens at nine.', 'Pacific/Pago_Pago', 0)) v (claim, tz, days)
+  where k.name = 'X';
 insert into grant_opportunities (source_key, source_id, data_origin, retrieved_from, title, official_url, source_status, content_hash)
   values ('grants_gov', 'p4-live-two', 'live', 'https://api.grants.gov', 'Another grant', 'https://grants.gov/search-results-detail/p4-live-two', 'posted', 'h-two');
 insert into grant_opportunities (source_key, source_id, owner_agency_id, review_state, data_origin, retrieved_from, title, official_url, source_status, content_hash)
@@ -391,7 +398,9 @@ select (select id from grant_facts where claim = 'City: Bend') as fact_expired,
        (select id from grant_eligibility_findings where workspace_id <> (select ws from fx)) as finding_b,
        (select id from grant_brief_claims where workspace_id <> (select ws from fx)) as claim_b,
        (select id from grant_awards where source_id = 'p4-live-award-b') as award_b,
-       (select id from grant_documents where workspace_id <> (select ws from fx)) as doc_b;
+       (select id from grant_documents where workspace_id <> (select ws from fx)) as doc_b,
+       (select id from grant_facts where claim = 'The board meets every month.') as fact_east,
+       (select id from grant_facts where claim = 'The office opens at nine.') as fact_west;
 -- an example, or a guidance section, that holds this row's words
 create function pg_temp.example(p_id bigint) returns jsonb language sql as $$
   select jsonb_build_object('sectionId', s.id, 'title', i.title, 'heading', s.heading, 'text', s.text)
@@ -449,6 +458,15 @@ from ox o cross join lateral (values
   ('{packet,guidance,sections,0}', pg_temp.guidance(o.s_other_grant), 'section', o.s_other_grant, 'a section of another grant''s NOFO')) v (path, val, kind, id, what);
 select is(pg_temp.check(pg_temp.forged('{packet,guidance,examples,0}', pg_temp.example(s_current))), 'ok', 'a current, reviewed source of no one grant passes')
 from ox;
+-- Task 26c (ruling S3-e): a fact's last day on the client's day, as Phase 3's builder reads it (brief.ts), never the database's UTC date
+update clients set timezone = 'Pacific/Kiritimati' where name = 'F';
+select is(pg_temp.check(pg_temp.forged('{packet,client,facts,0}', jsonb_build_object('id', fact_east, 'claim_type', 'verified_fact',
+            'claim', 'The board meets every month.', 'quote', null))), 'GR100 refs fact:' || fact_east,
+  'S3-e: a fact whose last day was the day before the client''s day (UTC+14) is refused') from ox;
+update clients set timezone = 'Pacific/Pago_Pago' where name = 'F';
+select is(pg_temp.check(pg_temp.forged('{packet,client,facts,0}', jsonb_build_object('id', fact_west, 'claim_type', 'verified_fact',
+            'claim', 'The office opens at nine.', 'quote', null))), 'ok', 'S3-e: a fact whose last day is the client''s day (UTC-11) still holds') from ox;
+update clients set timezone = 'UTC' where name = 'F';
 -- a row that exists and holds the same words, but not for this agency or workspace (M4)
 select is(pg_temp.check(pg_temp.forged(v.path, v.val)), 'GR100 refs ' || v.kind || ':' || v.id, v.what)
 from fx x cross join ox o cross join lateral (values
@@ -486,15 +504,69 @@ update grant_funder_profiles set data_origin = 'simulated' where id = pg_temp.pr
 select is(pg_temp.check(j), 'GR100 data_origin', 'research that is not live is test data too (M7, brief.ts:288)') from pk;
 update grant_funder_profiles set data_origin = 'live' where id = pg_temp.prof();
 
--- ruling T26a-c: no API role calls the take until Task 26b; its body still raises GR120 for every call, this live input included
+-- Task 26c (ruling T26a-c): the take is the service role's, with the client and the acting member passed in. A member's own call is refused
+-- by permission; the body checks that the actor reaches the application, runs the checks above (a forged packet is refused, S-M1), then
+-- stores the input as the application's research and writes its audit row with the member as the actor.
 set local role authenticated;
 select set_config('request.jwt.claims', jsonb_build_object('sub', '44444444-4444-4444-4444-444444444444', 'session_id', '44444444-4444-4444-4444-444444444444',
                                                            'aal', 'aal2')::text, true);
-select throws_ok($$select grant_writer_input_take(app, j) from fx, pk$$, '42501', 'permission denied for function grant_writer_input_take',
-  'staff on the workspace cannot call the take: no API role executes it (T26a-c)');
+select throws_ok($$select grant_writer_input_take(a.client_id, a.id, j, '44444444-4444-4444-4444-444444444444') from pk, grant_applications a
+                   where a.id = (select app from fx)$$, '42501', 'permission denied for function grant_writer_input_take',
+  'staff on the workspace cannot call the take themselves: only the service role does (T26a-c)');
 reset role;
-select throws_ok($$select grant_writer_input_take(app, j) from fx, pk$$, 'GR120', null,
-  'the take''s body, for staff on the workspace and a live phase3 input: GR120');
+select is(array(select r from unnest(array['anon', 'authenticated', 'service_role']) r
+                where has_function_privilege(r, 'public.grant_writer_input_take(bigint, bigint, jsonb, uuid)', 'execute')), array['service_role'],
+  'only the service role executes the take');
+-- the take of p as the service role, for p_actor (staff on the workspace when not given) naming p_client (A's client when not given): ok, or
+-- the code, hint and detail it refused with
+create function pg_temp.take(p jsonb, p_actor uuid default '44444444-4444-4444-4444-444444444444', p_client bigint default null) returns text
+language plpgsql as $$
+declare
+  v_state text;
+  v_hint text;
+  v_detail text;
+begin
+  perform public.grant_writer_input_take(coalesce(p_client, a.client_id), a.id, p, p_actor) from public.grant_applications a where a.id = (select app from fx);
+  return 'ok';
+exception when others then
+  get stacked diagnostics v_state = returned_sqlstate, v_hint = pg_exception_hint, v_detail = pg_exception_detail;
+  return concat_ws(' ', v_state, nullif(v_hint, ''), nullif(v_detail, ''));
+end $$;
+grant execute on function pg_temp.take(jsonb, uuid, bigint), pg_temp.forged(text[], jsonb) to service_role;
+grant select on fx, pk to service_role;
+select set_config('test.claims', current_setting('request.jwt.claims', true), true), set_config('request.jwt.claims', '{"role": "service_role"}', true);
+set local role service_role;
+select is(pg_temp.take(j, '22222222-2222-2222-2222-222222222222'), '42501', 'the service role, for an actor of another agency: 42501') from pk;
+select is(pg_temp.take(j, null), '42501', 'with no actor: 42501') from pk;
+select is(pg_temp.take(j, p_client => (select id from clients where name = 'G')), '42501', 'naming another client than the application''s: 42501') from pk;
+-- S-M1 through the take: one fact text forged, then each typed field the check compares, one at a time
+select is(pg_temp.take(pg_temp.forged('{packet,client,facts,0,claim}', '"Legal name: Invented Holdings LLC"')), 'GR100 refs fact:' || fact,
+  'a forged packet (one fact text changed) is refused by the take: GR100') from fx;
+select is(pg_temp.take(pg_temp.forged('{packet,strategy,sections,strengths,0,claim_type}', '"official_requirement"')), 'GR100 refs claim:' || claim,
+  'a claim_type forged: GR100') from fx;
+select is(pg_temp.take(jsonb_set(jsonb_set(j, '{packet,strategy,sections,objectives}', j #> '{packet,strategy,sections,strengths}'),
+                                 '{packet,strategy,sections,strengths}', '[]')), 'GR100 refs claim:' || x.claim,
+  'a usable_for forged (the claim moved into the objectives, where it would be a plan ref): GR100') from pk, fx x;
+select is(pg_temp.take(pg_temp.forged('{packet,aiUse,scope}', '"full_drafting"')), 'GR100 versions', 'an aiUse.scope forged: GR100');
+select is(pg_temp.take(pg_temp.forged('{packet,aiUse,ruleId}', '7')), 'GR100 versions', 'an aiUse.ruleId forged: GR100');
+select is(pg_temp.take(pg_temp.forged('{origin}', '"fixture"')), 'GR100 data_origin', 'an input that is not Phase 3''s live research is never taken');
+reset role;
+select is((select count(*) from grant_writer_inputs where taken_by is not null), 0::bigint, 'a refused take stores nothing');
+set local role service_role;
+select is(pg_temp.take(j), 'ok', 'the service role, for staff who reach the application: the research is taken') from pk;
+reset role;
+select is((select array[i.origin, i.data_origin, i.taken_by::text, (i.superseded_at is null)::text, (select count(*) from grant_writer_refs r where r.input_id = i.id)::text,
+                        (select count(*) from grant_writer_inputs o where o.application_id = i.application_id and o.superseded_at is null)::text]
+           from grant_writer_inputs i where i.taken_by is not null),
+  (select array['phase3', 'live', '44444444-4444-4444-4444-444444444444', 'true', (select count(*) from private.grant_writer_refs_of(j))::text, '1'] from pk),
+  'it is the application''s one current input, the member its taker, with every ref of the packet');
+select is((select array[a.actor_user_id::text, a.object_type || ':' || a.object_id, (a.after ->> 'input_id' = i.id::text)::text,
+                        (a.before ->> 'input_id' is not null)::text]
+           from audit_log a join grant_writer_inputs i on i.taken_by is not null where a.action = 'grant_writing.input_take'),
+  (select array['44444444-4444-4444-4444-444444444444', 'grant_application:' || app, 'true', 'true'] from fx),
+  'one audit row grant_writing.input_take: the member the actor, naming the input taken and the one it replaced');
+select is(pg_temp.current(), true, 'the research taken is current');
+select set_config('request.jwt.claims', current_setting('test.claims'), true); -- the staff member's claims again, as the cases below were written
 
 -- ---------------------------------------------------------------- Task 26b (rulings S3-b, S3-d, S3-e, S3-g; 20261120003300)
 
@@ -719,6 +791,148 @@ select is(array(select r.ref_key from private.grant_writer_refs_of(jsonb_set(pk.
   'the refs walk leaves out an example with no section, and nothing else') from pk, fx x;
 select is((select count(*) from private.grant_writer_refs_of(jsonb_set(pk.j, '{packet,guidance,examples,0,sectionId}', 'null')) r where r.ref_key is null), 0::bigint,
   'and gives no ref without a key') from pk;
+
+-- ---------------------------------------------------------------- Task 26c: the currency check at every save (rulings S3-d, S3-h)
+
+-- Two fresh disclosure rules on g, the second's wording cut to its licence's five words (ruling S3-h), so the gate allows drafting with a
+-- disclosure. The research with both is taken through the take, the writing started on it as staff, and one section planned (as the
+-- database owner) with an answered write run. Each wired function then refuses (GR101 hint versions) while a fact edit leaves the research
+-- not current, and passes once a person approves the brief again.
+select pg_temp.restore();
+insert into grant_knowledge_items (scope, opportunity_id, owner_agency_id, doc_type, title, source_url, licence_status, licence_scope, licence_basis, max_quote_words,
+                                   evidence_label, reviewed_by, data_origin, retrieved_from)
+  select 'program', pg_temp.g(), x.agency, 'nofo', 'Licensed funder notice', 'https://grants.gov/p4-live/licensed-notice', 'licensed',
+         '{store,quote,summarize,model_processing}', 'Recorded for the test', 5, 'verified', '11111111-1111-1111-1111-111111111111', 'live', 'https://grants.gov'
+  from fx x;
+insert into grant_ai_use_rules (opportunity_id, owner_agency_id, rule, item_id, section_id, quote, source_url, disclosure_text, recorded_by, approved_by, approved_at)
+  select pg_temp.g(), x.agency, v.rule, case when v.licensed then (select id from grant_knowledge_items where title = 'Licensed funder notice') else pg_temp.k() end,
+         x.s1, 'Only small businesses located in the United States may apply.', 'https://grants.gov/p4-live/nofo', v.t,
+         '11111111-1111-1111-1111-111111111111', '11111111-1111-1111-1111-111111111111', now()
+  from fx x, (values ('disclosure_required', false, 'Say which software helped write the application.'),
+                     ('disclosure_encouraged', true, 'Name each software tool in the budget justification as well, with its maker.')) v (rule, licensed, t);
+create temp table live26 as
+  select jsonb_set(pk.j, '{packet,aiUse}', jsonb_build_object('rule', 'disclosure_required', 'ruleId', r.required, 'citation', null, 'scope', 'full_drafting',
+           'disclosureText', e'Say which software helped write the application.\n\nName each software tool in…',
+           'disclosures', jsonb_build_array(jsonb_build_object('ruleId', r.required), jsonb_build_object('ruleId', r.encouraged)))) as j
+  from pk, (select (select id from grant_ai_use_rules where rule = 'disclosure_required' and opportunity_id = pg_temp.g()) as required,
+                   (select id from grant_ai_use_rules where rule = 'disclosure_encouraged' and opportunity_id = pg_temp.g()) as encouraged) r;
+grant select on live26 to service_role;
+select set_config('request.jwt.claims', '{"role": "service_role"}', true);
+set local role service_role;
+select is(pg_temp.take(j), 'ok', '26c: the research with two fresh disclosure rules, one cut to its licence, is taken') from live26;
+reset role;
+select is(pg_temp.current(), true, '26c: and it is current (S3-h: the join of both wordings, the second cut)');
+
+-- the writing, its one section and an answered write run
+create temp table w26 (proposal bigint, section bigint, run bigint, covers jsonb, manifest jsonb);
+grant select, insert on w26 to authenticated, service_role;
+set local role authenticated;
+select set_config('request.jwt.claims', current_setting('test.claims'), true);
+insert into w26 (proposal) select grant_writing_start(app) from fx;
+reset role;
+update grant_proposals set plan_confirmed_at = now(), plan_confirmed_by = '44444444-4444-4444-4444-444444444444', plan_hash = repeat('d', 64)
+where id = (select proposal from w26);
+insert into grant_proposal_sections (client_id, workspace_id, proposal_id, position, section_key, title, source_ref_keys, write_requested_by, write_requested_at)
+  select p.client_id, p.workspace_id, p.id, 1, 'narrative', 'Narrative', array['item:' || x.item], '44444444-4444-4444-4444-444444444444', now()
+  from grant_proposals p, fx x where p.id = (select proposal from w26);
+update w26 set section = (select s.id from grant_proposal_sections s where s.proposal_id = w26.proposal);
+insert into grant_writing_runs (client_id, workspace_id, application_id, proposal_id, section_id, workflow, prompt_version, outcome)
+  select p.client_id, p.workspace_id, p.application_id, p.id, w.section, 'section_write', 'write-1', 'ok' from grant_proposals p join w26 w on w.proposal = p.id;
+update w26 set run = (select r.id from grant_writing_runs r where r.section_id = w26.section);
+-- what a call is refused with: its SQLSTATE and its hint, or none
+create function pg_temp.refusal(p_sql text) returns text language plpgsql as $$
+declare
+  v_hint text;
+begin
+  execute p_sql;
+  return 'none';
+exception when others then
+  get stacked diagnostics v_hint = pg_exception_hint;
+  return sqlstate || ' ' || coalesce(nullif(v_hint, ''), 'no hint');
+end $$;
+grant execute on function pg_temp.refusal(text) to authenticated, service_role;
+-- a fact the research used edited (Phase 3's trigger marks the brief stale and clears the assessment shown), and put back as a person who
+-- approves the brief again would
+create function pg_temp.fact_edited(p_on boolean) returns void language sql as $$
+  update public.grant_facts set claim = case when p_on then 'Legal name: Live Test Holdings LLC' else 'Legal name: Live Test LLC' end where id = (select fact from fx);
+  update public.grant_strategy_briefs set status = 'approved', stale_reason = null where id = (select brief from fx) and not p_on;
+  update public.grant_applications set latest_assessment_id = (select assess from fx) where id = (select app from fx) and not p_on;
+$$;
+create function pg_temp.save_model() returns text language sql as $$
+  select pg_temp.refusal(format($q$select grant_section_version_save_model(%s, '{"paragraphs": [{"sentences": [{"id": 1, "text": "This section sets out the work.",
+    "kind": "framing", "cites": []}]}]}', 'draft', %s, null, '[]', 0)$q$, w.section, w.run)) from w26 w
+$$;
+grant execute on function pg_temp.save_model() to service_role;
+
+-- the model save (ruling S3-d)
+select pg_temp.fact_edited(true);
+select is(pg_temp.current(), false, '26c: a fact the research used was edited: not current');
+set local role service_role;
+select is(pg_temp.save_model(), 'GR101 versions', '26c: the model save refuses research a fact edit left not current (S3-d)');
+reset role;
+select pg_temp.fact_edited(false);
+set local role service_role;
+select is(pg_temp.save_model(), 'none', '26c: on current research the model save writes the draft');
+reset role;
+
+-- the move to internal review
+select set_config('request.jwt.claims', current_setting('test.claims'), true);
+select pg_temp.fact_edited(true);
+set local role authenticated;
+select is(pg_temp.refusal(format('select grant_writing_stage_move(%s, %L, null)', app, 'internal_review')), 'GR101 versions',
+  '26c: the move to internal review refuses research a fact edit left not current') from fx;
+reset role;
+select pg_temp.fact_edited(false);
+set local role authenticated;
+select is(pg_temp.refusal(format('select grant_writing_stage_move(%s, %L, null)', app, 'internal_review')), 'none',
+  '26c: on current research it moves to internal review') from fx;
+reset role;
+
+-- the release (ruling S3-h): a finished review round over the current text, the owner's waiver of every point, and a client package made
+-- and stored; the release's checks compare the research's currency, not the gate rule's own wording, so the two-rule research passes
+insert into grant_reviews (client_id, workspace_id, proposal_id, round_no, input_id, version_ids, versions_hash, scope, status, open_critical_major, done_at)
+  select p.client_id, p.workspace_id, p.id, 1, p.input_id, private.grant_proposal_versions(p.id), private.grant_versions_hash(private.grant_proposal_versions(p.id)),
+         'full_drafting', 'done', 0, now()
+  from grant_proposals p where p.id = (select proposal from w26);
+update w26 set covers = to_jsonb(private.grant_writer_points(proposal));
+select set_config('request.jwt.claims', jsonb_build_object('sub', '11111111-1111-1111-1111-111111111111', 'session_id', '11111111-1111-1111-1111-111111111111',
+                                                           'aal', 'aal2')::text, true);
+set local role authenticated;
+select is(pg_temp.refusal(format('select grant_writer_signoff_add(%s, %L::jsonb)', w.proposal, jsonb_build_object('kind', 'professional_waived',
+            'personName', 'Olive Owner', 'personRole', 'Owner', 'covers', w.covers, 'note', 'Checked each listed point against the text.'))), 'none',
+  '26c: the owner waives every point (' || (select string_agg(e, ', ') from jsonb_array_elements_text(w.covers) e) || ')') from w26 w;
+reset role;
+-- the package's manifest, as buildExport's caller writes it, worked out as the database owner
+update w26 set manifest = jsonb_build_object('purpose', 'client_package', 'format', 'zip', 'proposalId', p.id, 'inputId', p.input_id,
+    'versionIds', to_jsonb(private.grant_proposal_versions(p.id)), 'budgetId', null,
+    'signoffIds', (select coalesce(jsonb_agg(s.id order by s.id), '[]') from private.grant_writer_signoffs_counting(p.id) s), 'dataOrigin', 'live',
+    'createdAt', '2026-11-23T15:00:00.000Z', 'rendererVersion', 'grants-export-1')
+from grant_proposals p where p.id = w26.proposal;
+create temp table pkg (id bigint);
+create temp table vlt (id bigint);
+grant select, insert on pkg, vlt to authenticated, service_role;
+set local role authenticated;
+select is(pg_temp.refusal(format('insert into pkg select grant_export_create(%s, %L::jsonb, %L)', w.proposal, w.manifest, repeat('e', 64))), 'none',
+  '26c: the client package is made: the release''s checks pass on research with two fresh disclosure rules, one cut (S3-h)') from w26 w;
+reset role;
+select set_config('request.jwt.claims', '{"role": "service_role"}', true);
+set local role service_role;
+insert into vlt select b.id from public.grant_export_store_begin((select id from pkg), repeat('e', 64), 100, '\x01', 'v1') b;
+select public.grant_export_store((select id from pkg), (select id from vlt));
+reset role;
+select set_config('request.jwt.claims', jsonb_build_object('sub', '11111111-1111-1111-1111-111111111111', 'session_id', '11111111-1111-1111-1111-111111111111',
+                                                           'aal', 'aal2')::text, true);
+select pg_temp.fact_edited(true);
+set local role authenticated;
+select is(pg_temp.refusal(format('select grant_writing_stage_move(%s, %L, %L, %s)', app, 'client_review', 'Released after the review', (select id from pkg))),
+  'GR101 versions', '26c: the release refuses research a fact edit left not current') from fx;
+reset role;
+select pg_temp.fact_edited(false);
+set local role authenticated;
+select is(pg_temp.refusal(format('select grant_writing_stage_move(%s, %L, %L, %s)', app, 'client_review', 'Released after the review', (select id from pkg))),
+  'none', '26c: on current research, two fresh disclosure rules and one cut, the release passes (S3-h)') from fx;
+reset role;
+select is((select stage from grant_applications where id = (select app from fx)), 'client_review', '26c: the application is at client review');
 
 select * from finish();
 rollback;

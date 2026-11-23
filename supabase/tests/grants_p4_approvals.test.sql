@@ -147,6 +147,17 @@ $$;
 grant execute on function pg_temp.move(bigint, text, text, bigint), pg_temp.move_detail(bigint, text, text, bigint), pg_temp.signoff(bigint, text, text[], text)
   to authenticated, service_role;
 
+-- Task 26c: the approvals ask whether the research is current (private.grant_writer_input_current). Its cases are grants_p4_live.test.sql's,
+-- on live Phase 3 rows; Al's research here is hand-built, with no such rows. So a stand-in (rolled back with the file) answers as the
+-- function did for every input before Task 26c, current while nothing supersedes it, unless test.research_stale is on; every guard below
+-- then runs as before, in its order.
+create or replace function private.grant_writer_input_current(p_input_id bigint) returns boolean
+language sql stable set search_path = ''
+as $$
+  select coalesce((select i.superseded_at is null and current_setting('test.research_stale', true) is distinct from 'on'
+                   from public.grant_writer_inputs i where i.id = p_input_id), false)
+$$;
+
 -- ---------------------------------------------------------------- the table and its functions
 
 select has_table('public', 'grant_writer_signoffs', 'grant_writer_signoffs exists');
@@ -520,19 +531,16 @@ select is(pg_temp.move_detail((select al from fx), 'client_review', 'Released af
 reset role;
 update grant_ai_use_rules set approved_at = now() where id = pg_temp.id('rule');
 do $$ begin perform pg_temp.supersede('allowed'); end $$;
--- fix round 1 (T23-c): a rule, or its disclosure wording, changed since the research was taken: GR101
-do $$ begin perform pg_temp.supersede('disclosure_encouraged'); end $$;
+-- Task 26c (ruling S3-h): where fix round 1 (T23-c) compared the research's AI rule and wording with the gate rule's own, the release asks
+-- whether the research is current (a rule, its wording or another row of it changed since: grants_p4_live.test.sql), in the same place:
+-- after the gate's GR114, before the round's GR109. Here the stand-in says it is not.
+select set_config('test.research_stale', 'on', true);
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
-select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review'), 'GR101 ai_rule', 'a rule that changed since the research: GR101');
+select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review'), 'GR101 versions', 'research that is not current now: GR101 (S3-h)');
+select is(pg_temp.made(), 'GR101 versions', 'and a client package of it: the same release check (S3-h)');
 reset role;
-do $$ begin perform pg_temp.supersede('allowed'); end $$;
-update grant_ai_use_rules set disclosure_text = 'Say which parts used AI.' where id = pg_temp.id('rule');
-set local role authenticated;
-select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
-select is(pg_temp.move((select al from fx), 'client_review', 'Released after the review'), 'GR101 ai_rule', 'and a disclosure wording that changed: GR101');
-reset role;
-update grant_ai_use_rules set disclosure_text = null where id = pg_temp.id('rule');
+select set_config('test.research_stale', 'off', true);
 
 -- T14-c: a budget confirmed again needs new sign-offs
 update grant_budgets set confirmed_at = confirmed_at + interval '1 minute' where id = pg_temp.id('budget');

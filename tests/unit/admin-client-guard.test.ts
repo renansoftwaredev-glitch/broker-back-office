@@ -181,6 +181,10 @@ const ALLOWED = [
   // which checks the role and every release check again); only then is the service role handed to storeClientPackage for that one export
   // (pinned in GRANT_WORKER_DIRECT_CALLS), and the move runs with the member's own session again
   "src/lib/actions/grant-release.ts", // fix round 1 (M5): the release's own file only
+  // Phase 4 Task 26c (ruling T26a-c): Start writing and Take the new research. The member's own session reads the application first
+  // (reachable or proposalOf: row-level security, aal2, the grant desk) and Phase 3's packet (phase3Source.take); only then is the client
+  // reached through scopedDb, for grant_writer_input_take (service role only), which checks the member's reach again and the packet
+  "src/lib/actions/grant-writing.ts",
   // Task R6b-2 (H17, EN428 C17): Start win-back. The member's own session checks the role first (requireClientAdmin: row-level security,
   // aal2); only then is that client reached through scopedDb (startWinback, which calls winback_start, service role only); pinned below
   "src/lib/actions/winback.ts",
@@ -874,6 +878,27 @@ test("the grant job worker calls the service-role client directly only for the q
   // fix wave B (carry): every file under src/lib/grants, not only jobs/*.ts, so a new service-role use anywhere there needs its own line
   const files = ["src/app/api/grants/worker/route.ts", ...globSync("src/lib/grants/**/*.ts").map((f) => f.replaceAll("\\", "/"))];
   expect(files.flatMap((f) => serviceRoleUses(f, readFileSync(f, "utf8"))).sort()).toEqual(GRANT_WORKER_DIRECT_CALLS);
+});
+
+// Phase 4 Task 26c (ruling T26a-c): the take reaches the service role in one place, takeResearch, through scopedDb, after the member's
+// session read the packet; and both actions that call it read the application with the member's own session first
+test("grant writing (Task 26c): the take runs through scopedDb after the member's own reads, in startWriting and takeNewResearch", () => {
+  const text = readFileSync("src/lib/actions/grant-writing.ts", "utf8");
+  const body = (name: string) => {
+    const start = text.indexOf(`function ${name}(`);
+    return text.slice(start, start + text.slice(start).search(/\r?\n\}\r?\n/));
+  };
+  expect(text.match(/createAdminSupabase\(\)/g)).toHaveLength(1);
+  const take = body("takeResearch");
+  expect(take).toMatch(/scopedDb\(createAdminSupabase\(\), clientId\)\.rpc\("grant_writer_input_take"/);
+  expect(take.indexOf("phase3Source.take(supabase, applicationId)")).toBeGreaterThan(-1);
+  expect(take.indexOf("phase3Source.take(supabase, applicationId)")).toBeLessThan(take.indexOf("createAdminSupabase()"));
+  expect(text.match(/\btakeResearch\(/g)).toHaveLength(3); // its definition and the two actions' calls
+  for (const [name, first] of [["startWriting", "await reachable(supabase,"], ["takeNewResearch", "await proposalOf(supabase,"]] as const) {
+    const b = body(name);
+    expect(b.indexOf(first), name).toBeGreaterThan(-1);
+    expect(b.indexOf(first), name).toBeLessThan(b.indexOf("takeResearch("));
+  }
 });
 
 // Task RXc-2: the knowledge gaps' one writer, receptionist_gap_add (service role only, revoked from members), is named in one place, gaps.ts's

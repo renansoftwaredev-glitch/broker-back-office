@@ -7,13 +7,21 @@ vi.mock("@/lib/supabase/server", async () => {
   return { createServerSupabase: async () => fake.client() };
 });
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
+// Task 26c: the service role is the same fake (its calls are recorded beside the member's), and Phase 3's packet read a stand-in
+vi.mock("@/lib/supabase/admin", async () => {
+  const { fake } = await import("./fake-supabase");
+  return { createAdminSupabase: () => fake.client() };
+});
+const research = vi.hoisted(() => ({ take: vi.fn() }));
+vi.mock("@/lib/grants/writer/contract/source", () => ({ phase3Source: { take: research.take } }));
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
-import { confirmPlan, moveWritingStage, startWriting } from "@/lib/actions/grant-writing";
+import { confirmPlan, moveWritingStage, startWriting, takeNewResearch } from "@/lib/actions/grant-writing";
 import { failure, fake } from "./fake-supabase";
 
 beforeEach(() => {
   fake.reset();
+  research.take.mockReset();
   vi.spyOn(console, "error").mockImplementation(() => {});
   fake.allModulesOn(7);
   fake.ok("grant_applications.select", { client_id: 7 });
@@ -31,6 +39,63 @@ test("startWriting: returns the proposal; GR100 in its words, 42501 not found, 2
   expect(await startWriting(7, 5)).toEqual({ ok: false, error: "This grant application was not found. Open the workspace's applications again." });
   fake.fail("rpc.grant_writing_start", failure("22023", "raw"));
   expect(await startWriting(7, 5)).toEqual({ ok: false, error: "This application is prepared outside the platform." });
+});
+
+// Task 26c (ruling T26a-c): a live application with no current input takes Phase 3's research first, read under the member's session and
+// stored through the service-role take (scopedDb names the client) with the member as its actor; a fixture keeps the input the seed wrote
+const INPUT = { contractVersion: "writer-packet/1", origin: "phase3", dataOrigin: "live", packet: { versions: {} } };
+const STEP = { key: "strategy", title: "Approve the strategy", why: "w", state: "current", who: "you", action: null, blockedBy: null };
+const order = () => fake.calls.map((c) => c.key).filter((k) => k.startsWith("rpc.grant_w"));
+test("startWriting: a live application's first research is taken before the start, the member its actor (Task 26c)", async () => {
+  fake.ok("grant_writer_inputs.select", null); // no current input
+  fake.ok("grant_applications.select", { client_id: 7, grant_opportunities: { data_origin: "live" } });
+  research.take.mockResolvedValue({ ok: true, input: INPUT });
+  fake.ok("rpc.grant_writer_input_take", 31);
+  fake.ok("rpc.grant_writing_start", 11);
+  expect(await startWriting(7, 5)).toEqual({ ok: true, data: { proposal_id: 11 } });
+  expect(research.take).toHaveBeenCalledWith(expect.anything(), 5);
+  expect(fake.one("rpc.grant_writer_input_take").payload).toEqual({ p_application_id: 5, p_input: INPUT, p_actor: "user-1", p_client_id: 7 });
+  expect(order()).toEqual(["rpc.grant_writer_input_take", "rpc.grant_writing_start"]);
+  // Phase 3 blocks it: GR100 in its words, with its code and guide step, and nothing taken or started
+  fake.reset();
+  fake.allModulesOn(7);
+  fake.ok("grant_writer_inputs.select", null);
+  fake.ok("grant_applications.select", { client_id: 7, grant_opportunities: { data_origin: "live" } });
+  research.take.mockResolvedValue({ ok: false, code: "GR100", blocked: "brief_not_approved", step: STEP });
+  expect(await startWriting(7, 5)).toEqual({ ok: false, error: CODE_MESSAGES.GR100, code: "GR100", step: STEP });
+  expect(order()).toEqual([]);
+  // the take's own check refuses it (the rows changed since the read): GR100, nothing started
+  research.take.mockResolvedValue({ ok: true, input: INPUT });
+  fake.fail("rpc.grant_writer_input_take", { ...failure("GR100", "raw"), hint: "versions" } as never);
+  expect(await startWriting(7, 5)).toEqual({ ok: false, error: CODE_MESSAGES.GR100, code: "GR100" });
+  expect(order()).toEqual(["rpc.grant_writer_input_take"]);
+});
+
+test("startWriting: an application with a current input, or a fixture one, starts on it with no take (Task 26c)", async () => {
+  fake.ok("rpc.grant_writing_start", 11);
+  expect(await startWriting(7, 5)).toEqual({ ok: true, data: { proposal_id: 11 } }); // beforeEach: a current input
+  fake.ok("grant_writer_inputs.select", null);
+  fake.ok("grant_applications.select", { client_id: 7, grant_opportunities: { data_origin: "fixture" } });
+  fake.fail("rpc.grant_writing_start", failure("GR100", "raw")); // a fixture with no input: today's path, the start's own GR100
+  expect(await startWriting(7, 5)).toEqual({ ok: false, error: CODE_MESSAGES.GR100 });
+  expect(research.take).not.toHaveBeenCalled();
+  expect(fake.all("rpc.grant_writer_input_take")).toEqual([]);
+});
+
+test("takeNewResearch: Phase 3's research is taken through the service role before the writing moves onto it (Task 26c)", async () => {
+  fake.ok("grant_applications.select", { client_id: 7, stage: "drafting" });
+  fake.ok("grant_writer_inputs.select", { origin: "phase3" });
+  research.take.mockResolvedValue({ ok: true, input: INPUT });
+  fake.ok("rpc.grant_writer_input_take", 31);
+  fake.fail("rpc.grant_writing_input_move", failure("55000", "raw")); // a section is being written: the move waits
+  expect(await takeNewResearch(7, 5)).toEqual({ ok: false, error: "A section is being written. Take the new research when it is ready." });
+  expect(fake.one("rpc.grant_writer_input_take").payload).toEqual({ p_application_id: 5, p_input: INPUT, p_actor: "user-1", p_client_id: 7 });
+  expect(order()).toEqual(["rpc.grant_writer_input_take", "rpc.grant_writing_input_move"]);
+  // Phase 3 blocks it: GR100 in its words, nothing taken or moved
+  fake.calls = [];
+  research.take.mockResolvedValue({ ok: false, code: "GR100", blocked: "brief_stale", step: STEP });
+  expect(await takeNewResearch(7, 5)).toEqual({ ok: false, error: CODE_MESSAGES.GR100 });
+  expect(order()).toEqual([]);
 });
 
 // Task 23 (Task 4 M1): each refusal in its own words, by code and hint; lists named in the detail come back as titles or points

@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(52);
+select plan(54);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -127,10 +127,10 @@ grant select on pk to authenticated, service_role;
 select is(has_function_privilege('authenticated', 'public.grant_writer_input_seed(bigint, jsonb)', 'execute')
           or has_function_privilege('anon', 'public.grant_writer_input_seed(bigint, jsonb)', 'execute'), false,
   'neither authenticated nor anon may execute grant_writer_input_seed');
-select is(array[has_function_privilege('authenticated', 'public.grant_writer_input_take(bigint, jsonb)', 'execute'),
-                has_function_privilege('anon', 'public.grant_writer_input_take(bigint, jsonb)', 'execute'),
-                has_function_privilege('service_role', 'public.grant_writer_input_take(bigint, jsonb)', 'execute')],
-  array[false, false, false], 'no API role executes grant_writer_input_take until Task 26b (ruling T26a-c)');
+select is(array[has_function_privilege('authenticated', 'public.grant_writer_input_take(bigint, bigint, jsonb, uuid)', 'execute'),
+                has_function_privilege('anon', 'public.grant_writer_input_take(bigint, bigint, jsonb, uuid)', 'execute'),
+                has_function_privilege('service_role', 'public.grant_writer_input_take(bigint, bigint, jsonb, uuid)', 'execute')],
+  array[false, false, true], 'only the service role executes grant_writer_input_take, the member passed in (ruling T26a-c)');
 
 -- ---------------------------------------------------------------- test data only from the seed (GR008)
 
@@ -245,25 +245,37 @@ select throws_ok($$select grant_writer_input_seed(ay, '[]') from fx$$, '22023', 
 reset role;
 select is((select count(*) from grant_writer_inputs where application_id = (select ay from fx)), 0::bigint, 'nothing was written for the refused seeds');
 
--- ---------------------------------------------------------------- the take: GR120 until Task 26
+-- ---------------------------------------------------------------- the take (Task 26c, ruling T26a-c)
 
--- ruling T26a-c: no API role executes the take until Task 26b; its body (run here by the database owner, with each member's claims) still
--- checks reach and raises GR120
+-- The take is the service role's, with the client and the acting member passed in: a member's own call is refused by permission, and the
+-- body checks that the actor reaches the application by grant_writing_start's rule before anything is read. It never takes a fixture: for
+-- an actor who reaches Ax (a fixture grant) it refuses GR100. grants_p4_live.test.sql takes a live input through it.
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select throws_ok($$select grant_writer_input_take(ax, j) from fx, pk$$, '42501', 'permission denied for function grant_writer_input_take',
-  'staff on the workspace cannot call the take (T26a-c)');
+select throws_ok($$select grant_writer_input_take(a.client_id, a.id, j, '44444444-4444-4444-4444-444444444444') from fx, pk, grant_applications a where a.id = ax$$,
+  '42501', 'permission denied for function grant_writer_input_take', 'staff on the workspace cannot call the take themselves (T26a-c)');
 reset role;
-select throws_ok($$select grant_writer_input_take(ax, j) from fx, pk$$, 'GR120', 'Writing cannot start yet: the research handoff is not switched on in this build.',
-  'its body, for staff on the workspace: GR120');
-select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
-select throws_ok($$select grant_writer_input_take(ax, j) from fx, pk$$, 'GR120', null, 'its body, for an owner: GR120');
-select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
-select throws_ok($$select grant_writer_input_take(ax, j) from fx, pk$$, '42501', 'application not found', 'its body, for staff on another workspace of the client: 42501 first');
-select pg_temp.as_user('77777777-7777-7777-7777-777777777777');
-select throws_ok($$select grant_writer_input_take(ax, j) from fx, pk$$, '42501', 'application not found', 'its body, for unassigned staff: 42501');
-select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
-select throws_ok($$select grant_writer_input_take(ax, j) from fx, pk$$, '42501', 'application not found', 'its body, for a member of another agency: 42501');
+create function pg_temp.take(p_actor uuid, p_client_id bigint default null) returns text language plpgsql as $$
+begin
+  perform public.grant_writer_input_take(coalesce(p_client_id, a.client_id), a.id, pk.j, p_actor) from fx, pk, public.grant_applications a where a.id = fx.ax;
+  return 'ok';
+exception when others then
+  return sqlstate || ' ' || coalesce(nullif(sqlerrm, ''), '');
+end $$;
+grant execute on function pg_temp.take(uuid, bigint) to service_role;
+select set_config('request.jwt.claims', '{"role": "service_role"}', true);
+set local role service_role;
+select is(pg_temp.take('44444444-4444-4444-4444-444444444444'), 'GR100 The research for this application is not ready for writing.',
+  'the service role, for staff on the workspace: a fixture input is never taken (GR100)');
+select is(pg_temp.take('11111111-1111-1111-1111-111111111111'), 'GR100 The research for this application is not ready for writing.',
+  'for an owner of the agency: GR100 too');
+select is(pg_temp.take('66666666-6666-6666-6666-666666666666'), '42501 application not found', 'for staff on another workspace of the client: 42501 first');
+select is(pg_temp.take('77777777-7777-7777-7777-777777777777'), '42501 application not found', 'for unassigned staff: 42501');
+select is(pg_temp.take('22222222-2222-2222-2222-222222222222'), '42501 application not found', 'for a member of another agency: 42501');
+select is(pg_temp.take(null), '42501 application not found', 'with no actor: 42501');
+select is(pg_temp.take('44444444-4444-4444-4444-444444444444', (select id from clients where name = 'G')), '42501 application not found',
+  'naming another client than the application''s: 42501');
+reset role;
 
 -- ---------------------------------------------------------------- who reads (the five-role read test)
 
