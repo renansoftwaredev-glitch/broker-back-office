@@ -1712,3 +1712,4 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - The menu (merge locally, push and open a PR, or keep as is) goes to Renan, after his look at the screenshots and the walkthrough. Until he answers, the branch is kept as is.
   - Nothing has been pushed or merged.
 - Phase 3: done, waiting for the owner's look. For Renan: docs/grants/walkthrough-phase-3.md, docs/grants/phase-3-report.md, the screenshots in screens/, and docs/grants/merge-notes.md.
+- Owner's choice at finishing (2026-11-23): keep the branch as is. It is not merged, pushed or opened as a PR, and the worktree is kept.
