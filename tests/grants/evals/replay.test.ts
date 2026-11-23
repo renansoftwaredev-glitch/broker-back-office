@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { codeClaims } from "@/lib/grants/research/brief";
 import { numbersOf } from "@/lib/grants/research/claims";
+import { type Baseline, goldHash } from "./baseline";
 import { DRAFT_STATUS, e9Packets, type EvalSetKey, scoreSet } from "./score";
 
 const V1 = "tests/grants/evals/v1";
@@ -652,5 +653,24 @@ describe("e9: missing evidence", () => {
     (changedGold.packets as Packet[]).find((p) => p.key === "PLAINS")!.confidence = { level: "low", reasons: [{ text: "Only the funder's notice was read.", fix: "Open Funder research." }] };
     (changedGold.pairs as (Pair & { gap: { code_claims: string[] } | null })[]).find((p) => p.packet === "PLAINS" && p.gap?.kind === "document_disposed")!.gap!.code_claims.push("code.risks.confidence");
     expect((await scoreSet("e9", changedGold, recorded)).codeBar).toMatchObject({ pass: false, detail: { agency_on_gap: 1 } });
+  });
+});
+
+// Task 52 (spec §17.4): a set changes only by a new version. Each gold file's normalized hash and each set's code-bar result are frozen in
+// baseline.json; one changed character in a gold file fails here, and so does a code bar that moved.
+describe("baseline", () => {
+  const baseline = JSON.parse(readFileSync(`${V1}/baseline.json`, "utf8")) as Baseline;
+  it("holds the nine sets and no others", () => {
+    expect(Object.keys(baseline).sort()).toEqual(SETS.map((s) => s.key).sort());
+  });
+  it.each(SETS)("$key: the gold file and the code bar equal the baseline", async ({ key, folder }) => {
+    const text = readFileSync(`${V1}/${folder}/gold.json`, "utf8");
+    const { gold, recorded } = load(key);
+    const want = baseline[key];
+    expect(goldHash(text), `${key}: the gold file changed; a set changes only by a new version, then rewrite baseline.json`).toBe(want.goldHash);
+    expect(want.version).toBe((gold as { version: string }).version);
+    expect(want.modelBar).toBe("not measured");
+    const { codeBar } = await scoreSet(key, gold, recorded, SOURCES);
+    expect(JSON.parse(JSON.stringify({ pass: codeBar.pass, detail: codeBar.detail }))).toEqual(want.codeBar);
   });
 });

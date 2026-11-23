@@ -1,0 +1,152 @@
+// Usage: npx tsx --require ./scripts/server-only-preload.cjs --env-file=<your key file> scripts/grants-eval-live.ts --run L1 --budget <cents>
+//        npm run eval:grants:live -- --run L1 --plan   (same as: npx tsx --require ./scripts/server-only-preload.cjs scripts/grants-eval-live.ts --run L1 --plan)
+// Phase 3 Task 52 (spec §17.5): the paid live eval runs, Task 54's to start and only after the owner's yes. This script:
+//  * does nothing until GRANT_EVAL_LIVE=1 is set, --budget <cents> is given and the run's worst-case estimate fits it (guardLiveRun); any other
+//    result prints why and exits 2 with no request made;
+//  * never loads .env.local or any env file itself (the operator passes --env-file); with no ANTHROPIC_API_KEY it stops before any request;
+//  * stops before a call whose worst case would pass the budget, counting what the earlier calls really cost;
+//  * writes each answer under tests/grants/evals/v1/recorded/live-<UTC date>/<step>/<key>.json, marked "live <date>", and refuses to write over
+//    an existing file, so a hand-written fixture is never replaced.
+// Only L1 can run for now; L2 to L5 print their estimate with --plan. Exit: 0 done, 1 a call or write failed, 2 refused or bad argument.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import type { z } from "zod";
+import { AI_MODELS, GRANT_RESEARCH_MAX_TOKENS, GRANT_RESEARCH_TIMEOUT_MS, runAiStructured } from "@/lib/ai/step";
+import { briefAnswerSchema, extractAnswerSchema, inferAnswerSchema, supportAnswerSchema } from "@/lib/grants/research/claims";
+import { checkCall, codeClaims } from "@/lib/grants/research/brief";
+import { briefInput, EFFORT as BRIEF_EFFORT, SYSTEM as BRIEF_SYSTEM } from "@/lib/grants/research/prompts/brief";
+import { EFFORT as EXTRACT_EFFORT, extractInput, SYSTEM as EXTRACT_SYSTEM } from "@/lib/grants/research/prompts/extract";
+import { EFFORT as INFER_EFFORT, SYSTEM as INFER_SYSTEM } from "@/lib/grants/research/prompts/infer";
+import { EFFORT as SUPPORT_EFFORT, SYSTEM as SUPPORT_SYSTEM } from "@/lib/grants/research/prompts/support";
+import { worstCaseMicrocents } from "@/lib/grants/research/reserve";
+import {
+  briefInputsOf, type CallKind, type EvalSets, guardLiveRun, inferDocs, inferOf, type Item, LIVE_RUNS, type LiveRun, loadSets, plannedCalls, planLiveRun,
+  sectionsOf, supportOf,
+} from "./grants-eval-live-plan";
+
+// Phase 4 imports the guard from grants-eval-live-plan.ts; these re-exports keep the brief's names on this script too.
+export { guardLiveRun, planLiveRun } from "./grants-eval-live-plan";
+
+export type LiveAnswer = { output: unknown; model: string; tokens: { input: number; output: number }; costMicrocents: number };
+type Effort = "low" | "medium" | "high";
+export type LiveRequest = (call: { kind: CallKind; system: string; input: string; effort: Effort }) => Promise<LiveAnswer>;
+export type Deps = { request: LiveRequest; sets: () => EvalSets; now: () => Date; write: (path: string, text: string) => void; out: (line: string) => void };
+
+const SCHEMAS: Record<CallKind, z.ZodType<unknown>> = {
+  grant_extract: extractAnswerSchema, grant_support: supportAnswerSchema, grant_infer: inferAnswerSchema, grant_brief: briefAnswerSchema,
+};
+/** The real request: runAiStructured on the step's model, which reads ANTHROPIC_API_KEY from the environment. */
+const liveRequest: LiveRequest = async ({ kind, system, input, effort }) =>
+  runAiStructured({ kind, system, input, schema: SCHEMAS[kind], effort, timeoutMs: GRANT_RESEARCH_TIMEOUT_MS[kind] });
+
+/** Writes a new file, creating its folders, and refuses when the file exists (flag "wx"), so a recorded fixture is never overwritten. */
+export function writeNew(path: string, text: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  try {
+    writeFileSync(path, text, { flag: "wx" });
+  } catch (caught) {
+    if ((caught as NodeJS.ErrnoException).code === "EEXIST") throw new Error(`Refusing to overwrite ${path}.`);
+    throw caught;
+  }
+}
+
+const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+const safe = (key: string) => key.replace(/[^\w.-]/g, "_");
+
+function parseArgs(argv: string[]): { run: LiveRun | null; budget: number | null; plan: boolean; bad: string | null } {
+  let run: LiveRun | null = null;
+  let budget: number | null = null;
+  let plan = false;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--plan") plan = true;
+    else if (a === "--run") {
+      const v = argv[++i];
+      if (!LIVE_RUNS.includes(v as LiveRun)) return { run, budget, plan, bad: `--run takes one of ${LIVE_RUNS.join(", ")}.` };
+      run = v as LiveRun;
+    } else if (a === "--budget") {
+      const v = Number(argv[++i]);
+      budget = Number.isFinite(v) && v > 0 ? v : null;
+    } else return { run, budget, plan, bad: `Unknown argument ${a}.` };
+  }
+  return { run, budget, plan, bad: run ? null : "--run is required." };
+}
+
+const GUARD_TEXT = {
+  not_enabled: "Refused: GRANT_EVAL_LIVE is not 1. A paid run needs it set, a budget and the owner's yes.",
+  no_budget: "Refused: give --budget <cents>.",
+  over_budget: "Refused: the worst-case estimate is more than the budget.",
+} as const;
+
+/** Runs the script. Returns the exit code; makes no request unless the guard says ok and a key is set. */
+export async function main(argv: string[], env: Record<string, string | undefined>, deps: Partial<Deps> = {}): Promise<number> {
+  const d: Deps = { request: liveRequest, sets: loadSets, now: () => new Date(), write: writeNew, out: console.log, ...deps };
+  const args = parseArgs(argv);
+  if (args.bad || !args.run) {
+    d.out(args.bad ?? "--run is required.");
+    return 2;
+  }
+  const sets = d.sets();
+  const { calls, estimateCents } = planLiveRun(args.run, sets);
+  if (args.plan) {
+    const byKind: Record<string, number> = {};
+    for (const c of plannedCalls(args.run, sets)) byKind[c.kind] = (byKind[c.kind] ?? 0) + 1;
+    d.out(`${args.run}: ${calls} calls`);
+    for (const [kind, n] of Object.entries(byKind)) d.out(`  ${kind}: ${n}`);
+    d.out(`Worst-case estimate: ${dollars(estimateCents)} (${estimateCents} cents). No request was made.`);
+    return 0;
+  }
+  const guard = guardLiveRun(env, args.budget, estimateCents);
+  if (guard !== "ok") {
+    d.out(`${GUARD_TEXT[guard]} Estimate: ${dollars(estimateCents)}.`);
+    return 2;
+  }
+  if (args.run !== "L1") {
+    d.out(`Only L1 can run for now; ${args.run} has an estimate (--plan) and no runner yet.`);
+    return 2;
+  }
+  if (!env.ANTHROPIC_API_KEY?.trim()) {
+    d.out("Refused: ANTHROPIC_API_KEY is not set. Pass an env file with --env-file; this script never reads .env.local.");
+    return 2;
+  }
+  const date = d.now().toISOString().slice(0, 10);
+  const dir = `tests/grants/evals/v1/recorded/live-${date}`;
+  const budgetMicro = (args.budget as number) * 1_000_000;
+  let spent = 0;
+  const ask = async (kind: CallKind, key: string, system: string, input: string, effort: Effort) => {
+    const worst = worstCaseMicrocents({ systemChars: system.length, inputChars: input.length, maxTokens: GRANT_RESEARCH_MAX_TOKENS[kind] }, AI_MODELS[kind]);
+    if (spent + worst > budgetMicro) throw new Error(`Stopped before ${kind} ${key}: its worst case would pass the budget (spent ${dollars(Math.ceil(spent / 1_000_000))}).`);
+    const answer = await d.request({ kind, system, input, effort });
+    spent += answer.costMicrocents;
+    d.write(`${dir}/${kind}/${safe(key)}.json`, `${JSON.stringify({ recorded: `live ${date}`, kind, key, model: answer.model, tokens: answer.tokens, costMicrocents: answer.costMicrocents, input, output: answer.output }, null, 2)}\n`);
+    return answer.output;
+  };
+  try {
+    const sections = sectionsOf(sets);
+    const items = new Map<string, Item[]>();
+    for (const s of sections) {
+      const out = (await ask("grant_extract", s.key, EXTRACT_SYSTEM, extractInput({ heading: s.heading, section_kind: s.kind as never, text: s.text }, s.doc), EXTRACT_EFFORT)) as { items: Item[] };
+      items.set(s.key, out.items);
+      const support = supportOf(s.text, out.items);
+      if (support) await ask("grant_support", s.key, SUPPORT_SYSTEM, support, SUPPORT_EFFORT);
+    }
+    for (const doc of inferDocs(sections, sets, (s) => items.get(s.key) ?? [])) await ask("grant_infer", doc.key, INFER_SYSTEM, inferOf(doc.items, doc.patterns), INFER_EFFORT);
+    for (const { key, inputs } of briefInputsOf(sets)) {
+      const codes = codeClaims(inputs);
+      const kept: ReturnType<typeof codeClaims> = [];
+      for (const call of [0, 1, 2, 3] as const) {
+        const answer = (await ask("grant_brief", `${key}/${call}`, BRIEF_SYSTEM, briefInput(call, inputs, [...codes, ...kept]), BRIEF_EFFORT)) as z.infer<typeof briefAnswerSchema>;
+        kept.push(...checkCall(call, answer, inputs, [...codes, ...kept]).kept);
+      }
+    }
+  } catch (caught) {
+    d.out(`${caught instanceof Error ? caught.message : String(caught)} Recorded so far is in ${dir}.`);
+    return 1;
+  }
+  d.out(`Done. Spent ${dollars(Math.ceil(spent / 1_000_000))} of ${dollars(args.budget as number)}. Recorded in ${dir}.`);
+  return 0;
+}
+
+if (/grants-eval-live\.ts$/.test((process.argv[1] ?? "").replace(/\\/g, "/"))) {
+  main(process.argv.slice(2), process.env).then((code) => process.exit(code));
+}

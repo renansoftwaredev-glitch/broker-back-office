@@ -8,6 +8,24 @@ npm run eval:grants
 
 The run is replay only. The recorded outputs in `v1/recorded/` are hand-written and are scored through the real code checks. Nothing calls the model or a paid API. Until live run L1 records real model outputs, model steps are tested on hand-written fixtures only.
 
+## The baseline and the gate
+
+`npm run eval:grants` is one of the gate commands of every gate task. `v1/baseline.json` holds, for each of the nine sets, its `version`, its code-bar result, `"modelBar": "not measured"` and a hash of its `gold.json`.
+- The hash is SHA-256 of the file's text with a BOM removed and CRLF read as LF, so a CRLF checkout and git's LF copy agree.
+- `replay.test.ts` fails when a gold file's hash differs from the baseline, or when a code bar differs from its stored result. A set changes only by a new version: change the set, bump its `version`, then rewrite the baseline with `npx tsx --require ./scripts/server-only-preload.cjs -e "import('./tests/grants/evals/baseline.ts').then((m) => m.writeBaseline())"` and say why in the commit.
+
+## Live runs (paid, the owner's yes each time)
+
+```
+npm run eval:grants:live -- --run L1 --plan                 # the call count by step and the worst-case cost; no request, no key
+npm run eval:grants:live -- --run L1 --budget <cents>       # a paid run; needs GRANT_EVAL_LIVE=1 and ANTHROPIC_API_KEY in the environment
+```
+- The budget guard (`guardLiveRun`, in `scripts/grants-eval-live-plan.ts`) refuses unless `GRANT_EVAL_LIVE` is `1`, a `--budget` is given and the worst-case estimate fits it. Each call is also checked against what is left before it is made. A refusal makes no request and exits 2.
+- The estimate (`planLiveRun`) prices every call at `worstCaseMicrocents` on its step's model and rounds up to whole cents.
+- The script never reads `.env.local`. Put the key in the environment, or pass `--env-file=<file>` to node on the command line.
+- Answers go under `v1/recorded/live-<UTC date>/<step>/<key>.json`, each marked `"recorded": "live <date>"`. The script refuses to write over an existing file, so a hand-written fixture is never replaced.
+- Only L1 has a runner. L2 to L5 have estimates (`--plan`); their runners come with the run that needs them. The scorer refuses a live recording until the model bars are built.
+
 ## The labels are drafts
 
 Build agents wrote every label. No grant professional has reviewed any of them. Each `gold.json` starts with:
@@ -546,6 +564,7 @@ These come from E3 and E4. Each is either a committed control that fails the bar
 
   Booleans (`required`, `for_profit`, `scored`) are never checked.
 - **A NOFO can say two things.** SBA's cover gives October 20, 2026 as the deadline to post, and its sections 1.1.6, 4.2 and 4.3 give November 19, 2026. Gold labels each item by its own quote. No check flags a NOFO that contradicts itself.
+- **A profile item's instruction name is not stored (ruling T51-c).** Extraction keeps no instruction names, so Phase 4's `value: { name }` is null and it keeps its own fallback. A prompt change would move the paid baselines.
 - **A grants.gov DOCX is served as `application/octet-stream`, and the fetcher does not read it.** It reads only PDF from that type.
 
 These come from E1 and E10:
