@@ -62,7 +62,7 @@ export const SETUP_STEPS: readonly SetupStep[] = [
   {
     id: "licensed",
     title: "Optional: a licensed grant database (costs money).",
-    lead: "Nothing is bought without your yes. Until a license is bought, this source shows \"Unavailable: no licence\".",
+    lead: "Nothing is bought without your yes. Until a license is bought, this source shows \"Unavailable: no license\".",
     items: [
       "If you buy one, record the agreement on its row on the Sources page: its terms page and what the license allows.",
       "Add its key (`CANDID_API_KEY` or `OPENGRANTS_API_KEY`) in Vercel.",

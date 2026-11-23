@@ -92,7 +92,7 @@ select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 -- ---------------------------------------------------------------- carry 5: the licence on the stored-text path (GR032)
 
 select throws_ok($$select pg_temp.record('allowed', 'LIC stored not quoted', 'Applicants may use AI tools to help prepare any part of this application.')$$,
-  'GR032', 'This document''s licence does not let us quote these words.',
+  'GR032', 'This document''s license does not let us quote these words.',
   'a quote from a document whose licence lets us store its text but not quote it is refused (GR032)');
 select ok(pg_temp.record('allowed', 'LIC stored and quoted', 'Applicants may use AI tools to help prepare any part of this application.') > 0,
   'the same words from a document licensed for quoting are recorded');

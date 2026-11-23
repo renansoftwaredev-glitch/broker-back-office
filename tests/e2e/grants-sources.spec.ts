@@ -16,7 +16,7 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, supe
 // put back afterwards. A public job naming a record that does not exist is never listed (Minor 3); the one naming the live record is.
 // Phase 3 Task 3 (spec §5.4, §20 items 4, 5 and 7): the new sources. While the suite's agency is not the platform's, its owner sees each new
 // source's state and no "Terms allow this use"; once it is, the owner approves USAspending.gov's terms and the row shows the date. The
-// Federal Audit Clearinghouse shows "Unavailable: key not set" and the licensed database "Unavailable: no licence", each with its setup
+// Federal Audit Clearinghouse shows "Unavailable: key not set" and the licensed database "Unavailable: no license", each with its setup
 // step. USAspending.gov's approval columns are cleared first and put back as they were afterwards.
 // Phase 3 Task 50 (spec §5.7, §12.5, §16.2; task-50-carries.md carries 6, 7, 10): a registry source for Wyoming with automation allowed and one
 // public watched page, read an hour ago (grant_source_check_save, as the job writes it). Sources lists the page with its last check and, the
@@ -164,7 +164,7 @@ test.describe.serial("grant sources", () => {
     await expect(page.getByRole("region", { name: "USAspending.gov" })).toContainText("approval not recorded");
     await expect(page.getByRole("button", { name: "Terms allow this use" })).toHaveCount(0);
     await expect(page.getByRole("region", { name: "Federal Audit Clearinghouse" })).toContainText("Unavailable: key not set");
-    await expect(page.getByRole("region", { name: "Licensed grant database" })).toContainText("Unavailable: no licence");
+    await expect(page.getByRole("region", { name: "Licensed grant database" })).toContainText("Unavailable: no license");
     await expect(page.getByRole("link", { name: /setup step/i })).toHaveCount(0);
     await axe(page);
   });
@@ -253,7 +253,7 @@ test.describe.serial("grant sources", () => {
     await expect(fac.getByRole("link", { name: /^Setup step \d+: Federal Audit Clearinghouse key/ })).toHaveAttribute("href", "#setup-fac");
     await expect(page.locator("#setup-fac")).toContainText("the variable will be FAC_API_KEY");
     const licensed = page.getByRole("region", { name: "Licensed grant database" });
-    await expect(licensed).toContainText("Unavailable: no licence");
+    await expect(licensed).toContainText("Unavailable: no license");
     await expect(licensed.getByRole("link", { name: /^Setup step \d+: / })).toHaveAttribute("href", "#setup-licensed");
 
     // Phase 2's sources stay usable with no approval (GR029's exception), so only the new ones get the button (spec §20 item 7)

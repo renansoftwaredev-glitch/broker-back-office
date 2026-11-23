@@ -42,8 +42,8 @@ select is((select allowed_hosts from grant_sources where key = 'official_documen
   'official documents: the eCFR, govinfo.gov and the Cornell mirror on its real host (rulings P3-13, T3-b)');
 select is((select status || ': ' || status_reason || ' ' || needs_key from grant_sources where key = 'fac'), 'unavailable: Key not set true',
   'the Federal Audit Clearinghouse is unavailable: key not set');
-select is((select retrieval || ' ' || status || ': ' || status_reason from grant_sources where key = 'licensed_database'), 'licensed_feed unavailable: No licence',
-  'the licensed database is unavailable: no licence');
+select is((select retrieval || ' ' || status || ': ' || status_reason from grant_sources where key = 'licensed_database'), 'licensed_feed unavailable: No license',
+  'the licensed database is unavailable: no license');
 select is((select count(*) from grant_sources where check_interval_hours = 168), (select count(*) from grant_sources), 'every source checks every 168 hours by default');
 
 -- ---------------------------------------------------------------- checks

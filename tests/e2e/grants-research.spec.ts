@@ -431,7 +431,7 @@ test.describe.serial("grant funder research", () => {
   });
 
   // Task 42d fix round 1 (M-4): a rule the daily run marked because its source's licence ended keeps that story after the term is moved later,
-  // as the owners were told ("An AI rule needs checking: its source document's licence has ended."); it never reads as a changed document
+  // as the owners were told ("An AI rule needs checking: its source document's license has ended."); it never reads as a changed document
   test("a rule marked because its license ended still says so after the term is moved later", async ({ page }) => {
     const item = `(select id from public.grant_knowledge_items where source_url = '${PREFIX}/ai-notice.pdf')`;
     // the term moved later first, then the rule as the daily run left it: marked, with its reason (the run had stopped storing the text)

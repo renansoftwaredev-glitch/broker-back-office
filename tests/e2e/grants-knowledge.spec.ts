@@ -159,7 +159,7 @@ test.describe.serial("grant knowledge", () => {
     await expect(row.getByRole("button", { name: "Waiting for license review" })).toBeVisible();
     await expect(row.getByText("Not fetched yet")).toBeVisible();
     expect(localQuery<{ n: number }>(`select count(*)::int as n from notifications n join auth.users u on u.id = n.user_id
-      where u.email = '${ownerEmail}' and n.text = 'A knowledge item is waiting for licence review: ${ADDED}.' and n.link like '%/grants/knowledge'`)[0]!.n).toBe(1);
+      where u.email = '${ownerEmail}' and n.text = 'A knowledge item is waiting for license review: ${ADDED}.' and n.link like '%/grants/knowledge'`)[0]!.n).toBe(1);
     await axe(page);
   });
 

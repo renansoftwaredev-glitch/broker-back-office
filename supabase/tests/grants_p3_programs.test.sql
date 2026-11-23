@@ -431,7 +431,7 @@ select public.grant_knowledge_item_add(jsonb_build_object('agency_id', pg_temp.a
 create function pg_temp.kitem(p_title text) returns bigint language sql security definer as $$ select id from public.grant_knowledge_items where title = p_title $$;
 grant execute on function pg_temp.kitem(text) to authenticated;
 select throws_ok(format($$select public.grant_knowledge_item_review(%s, '{"licence_status": "public_domain_us_gov", "licence_basis": "17 U.S.C. 105; state page", "third_party_flags": []}')$$,
-  pg_temp.kitem('T43 state')), 'GR032', 'This item has no recorded licence, so its text cannot be stored or used.',
+  pg_temp.kitem('T43 state')), 'GR032', 'This item has no recorded license, so its text cannot be stored or used.',
   'a state page is never recorded as public domain under 17 U.S.C. 105 (GR032)');
 select lives_ok(format($$select public.grant_knowledge_item_review(%s, '{"licence_status": "public_domain_us_gov", "licence_basis": "17 U.S.C. 105; federal page from www.sba.gov", "third_party_flags": []}')$$,
   pg_temp.kitem('T43 federal')), 'a federal body''s page still is');

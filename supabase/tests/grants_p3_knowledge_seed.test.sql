@@ -87,7 +87,7 @@ end $$;
 select is(private.grant_knowledge_seed(), 1, 'a missing seed row is added back');
 select results_eq($$select array_agg(n.user_id::text), count(*)::int, min(n.link), min(n.text) from notifications n where n.engine_key like 'grant_knowledge_seed:%'$$,
   $$values (array['11111111-1111-1111-1111-111111111111'], 1, '/clients/' || (select id from clients where name = 'PF') || '/grants/knowledge',
-            'New shared documents are waiting for licence review: 1.')$$,
+            'New shared documents are waiting for license review: 1.')$$,
   'the platform''s owner is told, once, with a link to the Knowledge page');
 
 -- the platform owner records the licence check of the cost principles (a shared item), as the Knowledge page does
@@ -96,7 +96,7 @@ select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 -- fix round 1 (ruling T9-e, spec §5.8 "No text is copied"): a sample application stays link only, though NIAID's page is on nih.gov
 select throws_ok($$select public.grant_knowledge_item_review(pg_temp.titled('NIAID sample applications and summary statements'),
   '{"licence_status": "public_domain_us_gov", "licence_basis": "17 U.S.C. 105; federal notice from www.niaid.nih.gov", "third_party_flags": [], "evidence_label": "verified"}')$$,
-  'GR032', 'This item has no recorded licence, so its text cannot be stored or used.', 'a sample application cannot be recorded as public domain');
+  'GR032', 'This item has no recorded license, so its text cannot be stored or used.', 'a sample application cannot be recorded as public domain');
 select throws_ok($$select public.grant_knowledge_item_review(pg_temp.titled('NIAID sample applications and summary statements'),
   '{"licence_status": "open_licence", "licence_basis": "CC BY 4.0", "licence_reference": "https://creativecommons.org/licenses/by/4.0/", "attribution_text": "NIAID",
     "licence_scope": ["store", "quote", "summarize", "model_processing"], "evidence_label": "verified"}')$$,

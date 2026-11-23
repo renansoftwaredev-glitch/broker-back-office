@@ -215,7 +215,7 @@ select is((select licence_status || ' ' || coalesce(reviewed_by::text, 'unreview
 select results_eq($$select array_agg(distinct n.user_id::text), count(*)::int, min(n.link), min(n.text) from notifications n
                     where n.engine_key like 'grant_knowledge_review:%'$$,
   $$values (array['33333333-3333-3333-3333-333333333333'], 2, '/clients/' || (select id from clients where name = 'FA') || '/grants/knowledge',
-            'A knowledge item is waiting for licence review: A guide.')$$,
+            'A knowledge item is waiting for license review: A guide.')$$,
   'each added item tells the agency''s owners and admins (not the admin who added it, not staff) that it waits for licence review');
 
 set local role authenticated;
@@ -585,7 +585,7 @@ select throws_ok($$select public.grant_knowledge_version_save(pg_temp.version(pg
 select throws_ok($$select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://www.example.org/g3a-open-null.pdf'), 'g3a'))$$,
   'GR032', null, 'M-2: and one with no scope');
 select throws_ok($$select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://example.org/b.pdf'), 't13b'))$$,
-  'GR032', 'This item has no recorded licence, so its text cannot be stored or used.', 'the version writer refuses a link-only item (T8-a)');
+  'GR032', 'This item has no recorded license, so its text cannot be stored or used.', 'the version writer refuses a link-only item (T8-a)');
 select throws_ok($$select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://www.nih.gov/t13b-old-sample.pdf'), 't13b'))$$,
   'GR032', null, 'and a sample application, though its row says public domain (T9-e)');
 select throws_ok($$select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://www.nsf.gov/t13b-excluded.pdf'), 't13b'))$$,
