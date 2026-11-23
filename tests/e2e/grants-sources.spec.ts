@@ -18,6 +18,10 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, supe
 // source's state and no "Terms allow this use"; once it is, the owner approves USAspending.gov's terms and the row shows the date. The
 // Federal Audit Clearinghouse shows "Unavailable: key not set" and the licensed database "Unavailable: no licence", each with its setup
 // step. USAspending.gov's approval columns are cleared first and put back as they were afterwards.
+// Phase 3 Task 50 (spec §5.7, §12.5, §16.2; task-50-carries.md carries 6, 7, 10): a registry source for Wyoming with automation allowed and one
+// public watched page, read an hour ago (grant_source_check_save, as the job writes it). Sources lists the page with its last check and, the
+// monitor identity being unset for the app server, "Automatic checks are off for this page. Check it by hand every 7 days."; the coverage report
+// (the suite's agency covering Wyoming for the test, put back afterwards) counts the source in its Watched column.
 const ownerEmail = "e2e-grant-sources-owner@example.com";
 const a1Email = "e2e-grant-sources-a1@example.com";
 const s1Email = "e2e-grant-sources-s1@example.com";
@@ -36,6 +40,11 @@ let a1: Credentials;
 let clientId = 0;
 let platformBefore: number | null = null;
 let base = "";
+const WATCH_SOURCE = "end_to_end_watch";
+const WATCH_URL = "https://www.e2e-watch.example.gov/grants/small-business";
+const WATCH_NAME = "E2E watched city (synthetic)";
+const MONITOR_OFF = "Automatic checks are off for this page. Check it by hand every 7 days.";
+let statesBefore: string[] | null = null;
 
 async function open(page: Page, path: string) {
   await page.goto(path);
@@ -63,6 +72,8 @@ async function removeAll() {
   await deleteClientsNamed(CLIENT);
   superuser(`delete from public.grant_opportunities where source_id like 'e2e-sources-%'`);
   superuser(`delete from public.grant_jobs where kind = 'fetch_detail' and last_error_code in ('http_418', 'http_419')`);
+  superuser(`delete from public.grant_watched_pages where source_key = '${WATCH_SOURCE}'`); // its checks go with it
+  superuser(`delete from public.grant_sources where key = '${WATCH_SOURCE}'`);
 }
 
 test.describe.serial("grant sources", () => {
@@ -97,10 +108,19 @@ test.describe.serial("grant sources", () => {
       union all select 'fetch_detail', '{"opportunity_id": ${PAYLOAD_ID}}', 'failed', 6, 'http_419', now() returning id`);
     base = `/clients/${clientId}/grants/sources`;
     usaBefore = localQuery<Record<string, unknown>>(`select ${APPROVAL} from grant_sources where key = 'usaspending'`)[0] ?? {};
+    // Task 50: a watched page of an approved Wyoming source, read an hour ago with nothing changed
+    superuser(`insert into public.grant_sources (key, name, coverage, jurisdiction, retrieval, home_url, automation, status, approved_at, approved_by)
+               values ('${WATCH_SOURCE}', '${WATCH_NAME}', 'local', 'WY', 'watched_page', 'https://www.e2e-watch.example.gov/grants', 'allowed', 'available', now(), gen_random_uuid())`);
+    superuser(`do $$ declare v bigint; begin
+      insert into public.grant_watched_pages (source_key, url) values ('${WATCH_SOURCE}', '${WATCH_URL}') returning id into v;
+      perform public.grant_source_check_save(jsonb_build_object('watched_page_id', v, 'http_status', 200, 'final_url', '${WATCH_URL}', 'content_hash', repeat('d', 64),
+        'dates_hash', repeat('a', 64), 'amounts_hash', repeat('b', 64), 'status_words', '[]'::jsonb, 'flags', '[]'::jsonb, 'robots_status', 'allowed'));
+      update public.grant_source_checks set fetched_at = now() - interval '1 hour' where watched_page_id = v; end $$`);
     superuser("update grant_sources set approved_by = null, approved_at = null, terms_reviewed_at = null, terms_url = null, license_note = null where key = 'usaspending'");
   });
   test.afterAll(async () => {
     superuser(`update private.platform_settings set own_agency_id = ${platformBefore ?? "null"}`);
+    if (statesBefore) superuser(`update grant_settings set coverage_states = '{${statesBefore.join(",")}}' where agency_id = (select agency_id from clients where id = ${clientId})`);
     superuser(`update grant_sources s set (${APPROVAL}) = (select ${APPROVAL} from jsonb_populate_record(null::grant_sources, '${JSON.stringify(usaBefore).replaceAll("'", "''")}'::jsonb))
                where s.key = 'usaspending'`);
     await removeAll();
@@ -242,6 +262,34 @@ test.describe.serial("grant sources", () => {
     await expect(usa.getByRole("button", { name: "Terms allow this use" })).toHaveCount(0);
     await axe(page);
     await shots(page, "sources-approve");
+  });
+
+  test("Task 50: each watched page with its last check; with the monitor identity unset, automatic checks are off", async ({ page }) => {
+    test.setTimeout(90_000); // screenshots at two widths
+    await loginWithMfa(page, a1);
+    await open(page, base);
+    const watched = page.getByRole("region", { name: "Watched pages" });
+    const item = watched.getByRole("listitem").filter({ hasText: WATCH_URL });
+    await expect(item.getByRole("link", { name: new RegExp(`^${WATCH_URL.replaceAll(".", "\\.")}`) })).toHaveAttribute("href", WATCH_URL);
+    await expect(item).toContainText(WATCH_NAME);
+    await expect(item.getByRole("definition").filter({ hasText: "Read: nothing changed" })).toContainText(/[A-Z][a-z]{2} \d{1,2}, \d{4}/);
+    await expect(item.getByText(MONITOR_OFF, { exact: true })).toBeVisible();
+    await axe(page);
+    await shots(page, "sources-watched");
+  });
+
+  test("Task 50: a source whose page was read within 14 days counts in the coverage report's Watched column", async ({ page }) => {
+    const agency = `(select agency_id from clients where id = ${clientId})`;
+    statesBefore = localQuery<{ s: string[] | null }>(`select coverage_states as s from grant_settings where agency_id = ${agency}`)[0]?.s ?? [];
+    superuser(`insert into grant_settings (agency_id, coverage_states) values (${agency}, '{WY}') on conflict (agency_id) do update set coverage_states = '{WY}'`);
+    await loginWithMfa(page, a1);
+    await open(page, `/clients/${clientId}/grants/coverage`);
+    const wyoming = page.getByRole("main").getByRole("table", { name: "Wyoming" });
+    const city = wyoming.getByRole("row").filter({ has: page.getByRole("rowheader").filter({ hasText: "City or county program" }) }).filter({ hasNotText: "Test data" });
+    await expect(city).toContainText("1 known");
+    await expect(city).toContainText("1 watched");
+    await expect(city).toContainText("0 manual");
+    await axe(page);
   });
 
   test("staff have no Sources link, and its address is the house 404", async ({ page }) => {

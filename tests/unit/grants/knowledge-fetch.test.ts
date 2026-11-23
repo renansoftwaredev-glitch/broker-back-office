@@ -334,10 +334,29 @@ describe("fetchOfficial limits", () => {
 
   it("gives an error status as its code, and a failed lookup as unreachable", async () => {
     const { request } = fakeRequest(() => ({ status: 404, body: "gone" }));
-    expect(await fetchOfficial(`https://${fresh()}/x.pdf`, { allowedHosts: [], request, lookup: PUBLIC() })).toEqual({ status: "failed", code: "http_404" });
+    const gone = `https://${fresh()}/x.pdf`;
+    expect(await fetchOfficial(gone, { allowedHosts: [], request, lookup: PUBLIC() })).toEqual({ status: "failed", code: "http_404", httpStatus: 404, finalUrl: gone, retryAfterMs: null });
     const lookup = vi.fn(async () => Promise.reject(Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" })));
     expect(await fetchOfficial(`https://${fresh()}/x.pdf`, { allowedHosts: [], request, lookup })).toEqual({ status: "failed", code: "unreachable" });
     expect(await fetchOfficial(`https://${fresh()}/x.pdf`, { allowedHosts: [], request, lookup: fakeLookup([]) })).toEqual({ status: "failed", code: "unreachable" });
+  });
+
+  it("Task 50: an error status comes with the address the redirects ended at and a 429's Retry-After", async () => {
+    const [first, second] = [fresh(), fresh()]; // one site (nsf.gov), two hosts: no host gap between the hops
+    const { request } = fakeRequest(({ host }): Reply =>
+      host === first ? { status: 302, headers: { location: `https://${second}/busy` } } : { status: 429, headers: { "retry-after": "120" }, body: "slow down" });
+    expect(await fetchOfficial(`https://${first}/x`, { allowedHosts: [], request, lookup: PUBLIC() })).toEqual({
+      status: "failed", code: "http_429", httpStatus: 429, finalUrl: `https://${second}/busy`, retryAfterMs: 120_000,
+    });
+  });
+
+  it("Task 50: sends the user agent it is given (the page monitor's identified one), else the generic one", async () => {
+    const { request, calls } = fakeRequest(() => PDF);
+    await fetchOfficial(`https://${fresh()}/a.pdf`, { allowedHosts: [], request, lookup: PUBLIC(), userAgent: "TestGrantMonitor (+https://agency.example.com/monitor)" });
+    await fetchOfficial(`https://${fresh()}/b.pdf`, { allowedHosts: [], request, lookup: PUBLIC() });
+    expect(calls.map((c) => (c.options.headers as Record<string, string>)["user-agent"])).toEqual([
+      "TestGrantMonitor (+https://agency.example.com/monitor)", "TrifectaCRM-grants/1.0",
+    ]);
   });
 
   it("waits 10 s before a second request to the same host", async () => {

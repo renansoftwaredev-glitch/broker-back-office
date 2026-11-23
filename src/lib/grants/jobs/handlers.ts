@@ -13,6 +13,7 @@ import { syncAwards } from "./sync-awards";
 import { syncCaPortal } from "./sync-ca-portal";
 import { syncGrantsGov } from "./sync-grants-gov";
 import { syncSam } from "./sync-sam";
+import { watchPage } from "./watch-page";
 
 // Task 18 (spec §9.6): the daily fact expiry. grant_facts_expire tells each affected workspace's people how many expired; Task 20's
 // trigger on grant_facts queues the re-checks.
@@ -34,4 +35,5 @@ export const grantJobHandlers: Partial<Record<GrantJobKind, GrantJobHandler>> = 
   infer_profile: inferProfile, // Phase 3 Task 24: a grant's research profile assembled, with its one analysis call when final
   build_brief: buildBrief, // Phase 3 Task 35: one of a strategy brief's four calls, and its save after the last
   sync_ca_portal: syncCaPortal, // Phase 3 Task 45: one page of the California Grants Portal
+  watch_page: watchPage, // Phase 3 Task 50: one check of a watched official page (grants-watch-hourly)
 };

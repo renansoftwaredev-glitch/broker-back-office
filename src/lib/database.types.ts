@@ -2787,14 +2787,14 @@ isOneToOne: false
                   ]
                 },"grant_program_details": {
                   Row: {
-                    "approved_provider_required": string,"coverage": string | null,"created_at": string,"deadline_kind": string,"eligible_expense_types": (string)[],"excluded_expense_types": (string)[],"excluded_quote": string | null,"expense_quote": string | null,"flagged_at": string | null,"flags": (string)[],"funder_id": number | null,"funds_limited": boolean,"funds_quote": string | null,"opportunity_id": number,"owner_agency_id": number | null,"payment_basis": string,"provider_list_url": string | null,"quotes_required": number | null,"reapply_limit": number | null,"retired_at": string | null,"retired_reason": string | null,"updated_at": string,"window_type": string
+                    "approved_provider_required": string,"coverage": string | null,"created_at": string,"deadline_kind": string,"eligible_expense_types": (string)[],"excluded_expense_types": (string)[],"excluded_quote": string | null,"expense_quote": string | null,"flagged_at": string | null,"flags": (string)[],"funder_id": number | null,"funds_limited": boolean,"funds_quote": string | null,"opportunity_id": number,"owner_agency_id": number | null,"page_status_words": (string)[] | null,"payment_basis": string,"provider_list_url": string | null,"quotes_required": number | null,"reapply_limit": number | null,"retired_at": string | null,"retired_reason": string | null,"updated_at": string,"window_type": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "approved_provider_required"?: string,"coverage"?: string | null,"created_at"?: string,"deadline_kind"?: string,"eligible_expense_types"?: (string)[],"excluded_expense_types"?: (string)[],"excluded_quote"?: string | null,"expense_quote"?: string | null,"flagged_at"?: string | null,"flags"?: (string)[],"funder_id"?: number | null,"funds_limited"?: boolean,"funds_quote"?: string | null,"opportunity_id": number,"owner_agency_id"?: number | null,"payment_basis"?: string,"provider_list_url"?: string | null,"quotes_required"?: number | null,"reapply_limit"?: number | null,"retired_at"?: string | null,"retired_reason"?: string | null,"updated_at"?: string,"window_type"?: string
+                    "approved_provider_required"?: string,"coverage"?: string | null,"created_at"?: string,"deadline_kind"?: string,"eligible_expense_types"?: (string)[],"excluded_expense_types"?: (string)[],"excluded_quote"?: string | null,"expense_quote"?: string | null,"flagged_at"?: string | null,"flags"?: (string)[],"funder_id"?: number | null,"funds_limited"?: boolean,"funds_quote"?: string | null,"opportunity_id": number,"owner_agency_id"?: number | null,"page_status_words"?: (string)[] | null,"payment_basis"?: string,"provider_list_url"?: string | null,"quotes_required"?: number | null,"reapply_limit"?: number | null,"retired_at"?: string | null,"retired_reason"?: string | null,"updated_at"?: string,"window_type"?: string
                   }
                   Update: {
-                    "approved_provider_required"?: string,"coverage"?: string | null,"created_at"?: string,"deadline_kind"?: string,"eligible_expense_types"?: (string)[],"excluded_expense_types"?: (string)[],"excluded_quote"?: string | null,"expense_quote"?: string | null,"flagged_at"?: string | null,"flags"?: (string)[],"funder_id"?: number | null,"funds_limited"?: boolean,"funds_quote"?: string | null,"opportunity_id"?: number,"owner_agency_id"?: number | null,"payment_basis"?: string,"provider_list_url"?: string | null,"quotes_required"?: number | null,"reapply_limit"?: number | null,"retired_at"?: string | null,"retired_reason"?: string | null,"updated_at"?: string,"window_type"?: string
+                    "approved_provider_required"?: string,"coverage"?: string | null,"created_at"?: string,"deadline_kind"?: string,"eligible_expense_types"?: (string)[],"excluded_expense_types"?: (string)[],"excluded_quote"?: string | null,"expense_quote"?: string | null,"flagged_at"?: string | null,"flags"?: (string)[],"funder_id"?: number | null,"funds_limited"?: boolean,"funds_quote"?: string | null,"opportunity_id"?: number,"owner_agency_id"?: number | null,"page_status_words"?: (string)[] | null,"payment_basis"?: string,"provider_list_url"?: string | null,"quotes_required"?: number | null,"reapply_limit"?: number | null,"retired_at"?: string | null,"retired_reason"?: string | null,"updated_at"?: string,"window_type"?: string
                   }
                   Relationships: [
                     {
@@ -7445,6 +7445,11 @@ isOneToOne: false
                            },
 "grant_source_usable":
 { Args: { "p_key": string }; Returns: boolean
+                           },
+"grant_watch_pages":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "active": boolean,"check_error_code": string,"check_fetched_at": string,"check_flags": (string)[],"check_http_status": number,"check_read": boolean,"id": number,"interval_hours": number,"last_checked_at": string,"next_check_at": string,"opportunity_id": number,"robots_status": string,"source_key": string,"url": string
+            }[]
                            },
 "grant_watched_page_add":
 { Args: { "p": Json }; Returns: number

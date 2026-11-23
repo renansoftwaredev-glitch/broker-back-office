@@ -24,7 +24,8 @@ const sentence = (parts: (string | null | false)[]) => { const s = parts.filter(
 
 // Programs to verify (grant spec §12.2, §15.7, §16.1, §16.3; task-44-carries.md carries 1, 4; rulings T44-a, T44-b): what waits for any staff
 // member, as the menu's count counts it (grant_program_queue_count): the agency's program leads new or in review, each opening its verification
-// screen, and its approved programs whose official page was flagged as changed, each with its flags in words. Below them, the leads tried without
+// screen, and its approved programs whose official page was flagged as changed, each with its flags in words (Task 50, spec §15.8: what the page
+// now says, "funds exhausted", when a watched page found a new status word). Below them, the leads tried without
 // an answer (not counted: each waits for its next try), and the form that adds a lead (the Finder's "Add a program lead" opens it here). A lead
 // is never a grant and never shows in the Finder. Every member of the agency; a client off the funding pack is a 404, one without the grant desk
 // the locked page.
@@ -90,7 +91,7 @@ export default async function ProgramsPage({ params }: PageProps<"/clients/[clie
                   <li key={f.opportunity_id} className="flex min-w-0 flex-col gap-0.5 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
                     <AppLink href={`${base}/programs/grant/${f.opportunity_id}`} className="w-fit font-medium [overflow-wrap:anywhere]">{plainText(f.grant.title) || "A program"}</AppLink>
                     {f.grant.data_origin !== "live" && <TestDataTag />}
-                    <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">Flagged {day(f.flagged_at!)}: {flagWords(f.flags)}</span>
+                    <span className="text-sm text-muted-foreground [overflow-wrap:anywhere]">Flagged {day(f.flagged_at!)}: {flagWords(f.flags, f.page_status_words)}</span>
                   </li>
                 ))}
               </ul>

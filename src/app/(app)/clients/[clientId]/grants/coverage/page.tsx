@@ -65,7 +65,7 @@ const COLUMNS: DataColumn<CoverageRow>[] = [
     cell: (r) => (sourceRow(r) ? <span className="flex flex-col whitespace-nowrap md:gap-0.5 max-md:flex-row max-md:gap-1"><span>Level {r.level}</span><span className="text-muted-foreground">{LEVEL_WORDS[r.level]}</span></span> : none),
   },
   count("Known", () => "known", (r) => r.known, sourceRow),
-  // ruling T46-a: a data feed that synced within 72 hours is checked automatically; Task 50 adds checks of official pages
+  // ruling T46-a: a data feed that synced within 72 hours is checked automatically, and (Task 50) a source whose watched page was read within 14 days
   count("Watched", () => "watched", (r) => r.watched, sourceRow),
   count("Manual", () => "manual", (r) => r.manual, sourceRow),
   count("Failing", () => "failing", (r) => r.failing, sourceRow),

@@ -16,6 +16,7 @@ import { loadMonthCosts, loadResearchCosts, monthKey } from "./costs";
 import type { FailedJobRow } from "./sources";
 import { type DocumentRecord, type LinkCandidate, offerable, type UnscannedPolicy } from "./documents";
 import { coverageRows } from "./discovery/coverage";
+import { monitorAgent } from "./discovery/watch";
 import { DISCLOSURE_VERSION, mayCoverServices, type PaymentBasis } from "./discovery/services";
 import { citableFacts, knownFacts } from "./evidence";
 import { FACT_CATALOGUE, type FactKey, type FactRow } from "./facts";
@@ -539,7 +540,7 @@ export async function loadReviewQueue(supabase: Supabase, agencyId: number, clie
 async function loadFlaggedPrograms(supabase: Supabase, agencyId: number) {
   const found = await allRows(
     (from, to) =>
-      supabase.from("grant_program_details").select("opportunity_id, flagged_at, flags, grant_opportunities!inner(title, data_origin, review_state)")
+      supabase.from("grant_program_details").select("opportunity_id, flagged_at, flags, page_status_words, grant_opportunities!inner(title, data_origin, review_state)")
         .eq("owner_agency_id", agencyId).not("flagged_at", "is", null).is("retired_at", null).eq("grant_opportunities.review_state", "approved")
         .order("flagged_at").order("opportunity_id").range(from, to),
     "load the flagged programs",
@@ -877,6 +878,9 @@ const keySet = (value: string | undefined) => (value?.trim() ?? "") !== "";
 // caller owns the platform's own agency (public.is_platform_owner(), as Agency HQ's System health), the one person who can take the setup
 // steps (ruling T24-d); every other owner or admin sees no setup.
 // `isAdmin`: whether the caller is an owner or admin of the client's agency; with false no cost row is read or returned (Phase 3 Task 21, spec §14).
+// Phase 3 Task 50 (spec §16.1, §16.2): the watched pages the caller may see (grant_watch_pages: the platform owner every one), each with its
+// source, its last check and whether checks of it are automatic: off while the monitor's identity is unset, its robots file forbids it, or its
+// source's terms are not approved for automation.
 export async function loadSourcesView(supabase: Supabase, clientId: number, agencyId: number, isAdmin: boolean) {
   const keys: Readonly<Record<string, boolean>> = {
     grants_gov: keySet(process.env.SIMPLER_GRANTS_API_KEY),
@@ -884,10 +888,10 @@ export async function loadSourcesView(supabase: Supabase, clientId: number, agen
     // shortcut: FAC_API_KEY is not read (always "Not set") while no connector uses it (spec §20 item 4); read it here with its connector
   };
   const onlyAdmin = <T,>(load: () => Promise<T[]>): Promise<T[]> => (isAdmin ? load() : Promise.resolve([]));
-  const [sources, counts, failedJobs, costs, workflowCosts, workspaces, policy, operator, lists] = await Promise.all([
+  const [sources, counts, failedJobs, costs, workflowCosts, workspaces, policy, operator, lists, pages] = await Promise.all([
     supabase
       .from("grant_sources")
-      .select("key, name, needs_key, retrieval, status, status_reason, last_error_code, last_attempt_at, last_success_at, records, default_close_time, default_close_tz, default_close_citation_url, terms_url, approved_at, license_note")
+      .select("key, name, needs_key, retrieval, status, status_reason, last_error_code, last_attempt_at, last_success_at, records, default_close_time, default_close_tz, default_close_citation_url, terms_url, approved_at, license_note, automation")
       .order("key")
       .then((r) => rows(r, "load the grant sources")),
     supabase.rpc("grant_source_rows").then((r) => rows(r, "count the grant records by source")),
@@ -902,7 +906,9 @@ export async function loadSourcesView(supabase: Supabase, clientId: number, agen
     }),
     // Task 47 (spec §12.5, §12.6): the agency's two lists, Services we sell and States to cover
     supabase.from("grant_settings").select("service_expense_types, coverage_states").eq("agency_id", agencyId).maybeSingle().then((r) => row(r, "load the services we sell")),
+    supabase.rpc("grant_watch_pages").then((r) => rows(r, "load the watched pages")),
   ]);
+  const monitorOn = monitorAgent({ GRANT_MONITOR_AGENT_NAME: process.env.GRANT_MONITOR_AGENT_NAME, GRANT_MONITOR_CONTACT_URL: process.env.GRANT_MONITOR_CONTACT_URL }) !== null;
   const count = (key: string, origin: string) => Number(counts.find((c) => c.source_key === key && c.data_origin === origin)?.n ?? 0);
   const company = new Map(workspaces.map((w) => [w.id, w.company]));
   return {
@@ -921,6 +927,15 @@ export async function loadSourcesView(supabase: Supabase, clientId: number, agen
     operator,
     services: lists?.service_expense_types ?? [],
     states: lists?.coverage_states ?? [],
+    watched: pages.map((p) => {
+      const source = sources.find((s) => s.key === p.source_key);
+      return {
+        id: p.id, url: p.url, source: source?.name ?? p.source_key, forProgram: p.opportunity_id !== null, active: p.active, nextCheckAt: p.next_check_at,
+        automatic: monitorOn && p.robots_status !== "disallowed" && source?.approved_at != null && source.automation === "allowed",
+        // the last check, or null before the first (the generated types say these columns are never null; a page with no check has nulls)
+        check: p.check_fetched_at ? { at: p.check_fetched_at, read: p.check_read, httpStatus: p.check_http_status as number | null, flags: p.check_flags ?? [], errorCode: p.check_error_code as string | null } : null,
+      };
+    }),
   };
 }
 

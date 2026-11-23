@@ -7,11 +7,14 @@ import "server-only";
 // checked as the first request and kept on the address's own site (registrableDomain, Gate 3A M-7); a host a manual_only source lists
 // is blocked_terms on any hop, under the .gov and .mil rule too; one 30 s deadline covers the lookups and every hop. The body streams up
 // to 25 MB and is only ever returned as bytes: never executed, never written to disk. Failures are codes, never a URL.
+// Phase 3 Task 50: the page monitor sends its own identified agent (userAgent), and an error status also gives the status, the address the
+// redirects ended at and a 429's or 503's Retry-After, so the monitor can tell a moved page and back off (task-50-carries.md carries 9, 11).
 import dns from "node:dns";
 import http, { type IncomingMessage } from "node:http";
 import https from "node:https";
 import { isIP, type LookupFunction } from "node:net";
 import { CERTIFICATE, isBlockedAddress } from "@/lib/automation/net";
+import { retryAfterMs } from "@/lib/connectors/http";
 import { testBase } from "@/lib/connectors/test-override";
 import { federalHost } from "./licence";
 
@@ -26,7 +29,7 @@ type Origin = { data_origin: "live" | "simulated"; retrieved_from: string };
 export type FetchResult =
   | { status: "ok"; bytes: Uint8Array; mime: string; charset: string | null; finalUrl: string; httpStatus: number; etag: string | null; lastModified: string | null; origin: Origin }
   | { status: "not_modified" }
-  | { status: "too_large" | "failed" | "blocked_terms"; code: string };
+  | { status: "too_large" | "failed" | "blocked_terms"; code: string; httpStatus?: number; finalUrl?: string; retryAfterMs?: number | null };
 type FetchOptions = {
   allowedHosts: readonly string[];
   blockedHosts?: readonly string[]; // fix round 2: the hosts of a source marked manual_only, refused even under the .gov and .mil rule
@@ -34,6 +37,7 @@ type FetchOptions = {
   lastModified?: string | null;
   request?: typeof https.request;
   lookup?: (host: string) => Promise<string[]>;
+  userAgent?: string; // Task 50: the page monitor's identified agent instead of the generic one
 };
 
 /** False for private, loopback, link-local, CGNAT, unique-local, unspecified and IPv4-mapped private addresses (the webhook guard's list). */
@@ -115,7 +119,11 @@ export async function fetchOfficial(url: string, opts: FetchOptions): Promise<Fe
       }
       if (status < 200 || status > 299) {
         res.destroy();
-        return status === 304 ? { status: "not_modified" } : failed(`http_${status}`);
+        if (status === 304) return { status: "not_modified" };
+        const retry = typeof res.headers["retry-after"] === "string" ? res.headers["retry-after"] : null;
+        return status >= 100 && status <= 599
+          ? { status: "failed", code: `http_${status}`, httpStatus: status, finalUrl: target!.href, retryAfterMs: retryAfterMs(retry) }
+          : failed(`http_${status}`);
       }
       const bytes = await body(res);
       if (!bytes) return { status: "too_large", code: "too_large" };
@@ -152,7 +160,7 @@ const resolveHost = async (host: string): Promise<string[]> => (await dns.promis
 const abortedBy = (signal: AbortSignal) => new Promise<never>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
 
 async function send(target: URL, base: string | null, opts: FetchOptions, signal: AbortSignal): Promise<IncomingMessage> {
-  const headers: Record<string, string> = { "user-agent": USER_AGENT };
+  const headers: Record<string, string> = { "user-agent": opts.userAgent ?? USER_AGENT };
   if (opts.etag) headers["if-none-match"] = opts.etag;
   if (opts.lastModified) headers["if-modified-since"] = opts.lastModified;
   if (base) {

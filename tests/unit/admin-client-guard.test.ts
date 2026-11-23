@@ -779,6 +779,11 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/sync-sam.ts: handed to sourceFailed", // a failed page
   "src/lib/grants/jobs/sync-sam.ts: handed to sourceFailed", // a page whose every listing was refused (fix round 1)
   "src/lib/grants/jobs/sync-sam.ts: handed to sourceRecords",
+  // Phase 3 Task 50: the page, its last read's address and the sources' hosts read, then the check written (its writer flags the program)
+  "src/lib/grants/jobs/watch-page.ts: from grant_source_checks",
+  "src/lib/grants/jobs/watch-page.ts: from grant_sources",
+  "src/lib/grants/jobs/watch-page.ts: from grant_watched_pages",
+  "src/lib/grants/jobs/watch-page.ts: rpc grant_source_check_save",
   "src/lib/grants/jobs/worker.ts: ShorthandPropertyAssignment", // the handler's context ({ admin, deadline }) for the job it claimed
   "src/lib/grants/jobs/worker.ts: handed to runOne", // the one claimed job, below
   "src/lib/grants/jobs/worker.ts: rpc grant_job_finish", // the claimed job's end only (a job not running is left as it is)

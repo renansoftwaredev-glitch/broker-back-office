@@ -20,7 +20,7 @@ import { costWords, workflowWords } from "@/lib/grants/costs";
 import { loadFunderAiRules, loadSourcesView, type SourceView } from "@/lib/grants/data";
 import { EXPENSE_TYPES } from "@/lib/grants/discovery/services";
 import { STATES } from "@/lib/grants/facts";
-import { EXPENSE_WORDS } from "@/lib/grants/program-words";
+import { EXPENSE_WORDS, WATCH_OFF, watchCheckWords } from "@/lib/grants/program-words";
 import { nextStep, PLATFORM_TEAM_LINE, SETUP_RULE, SETUP_STEPS, type SetupOnlyKey } from "@/lib/grants/setup-steps";
 import { attentionCount, errorWords, groupFailures, type SourceKey, sourceStateView } from "@/lib/grants/sources";
 import { DEADLINE_ZONES } from "@/lib/grants/time";
@@ -39,6 +39,7 @@ const KIND_WORDS: Readonly<Record<string, string>> = {
   recheck: "Eligibility re-check",
   fetch_official_document: "Official document fetch", // Phase 3: queued by Research this funder, Check again and the daily research run
   sync_awards: "Award records sync",
+  watch_page: "Official page check", // Phase 3 Task 50: grants-watch-hourly
 };
 // Usable with no approval (private.grant_source_usable): Phase 2's sources keep their Phase 2 behaviour, so only the new ones get the form
 const PHASE_2_SOURCES: readonly string[] = ["grants_gov", "sam_listings", "staff"];
@@ -146,6 +147,8 @@ function SourceCard({ s, clientId, timeZone, operator }: { s: SourceView; client
 // the platform owner alone also gets "Terms allow this use" on each source whose terms are not yet approved. Phase 3 Task 16: the funders'
 // AI rules, which the platform owner records, approves and replaces. Phase 3 Task 47 (spec §12.5, §12.6, §20 item 6): the agency's two lists,
 // Services we sell (the filter "May cover our services" and the client disclosure read it) and States to cover (the coverage report's states).
+// Phase 3 Task 50 (spec §5.7, §16.1, §16.2): each watched official page with its last check and next one, or, while checks of it are not
+// automatic (the monitor's identity unset, its robots file or its source's terms forbid them), the words to check it by hand.
 export default async function SourcesPage({ params }: PageProps<"/clients/[clientId]/grants/sources">) {
   const client = await getClient(parseId((await params).clientId));
   if (client.pack_key !== "funding") notFound();
@@ -153,7 +156,7 @@ export default async function SourcesPage({ params }: PageProps<"/clients/[clien
   if (!admin) notFound();
   if (!(await moduleOn(client.id, "grant_desk"))) return <NotInPlan clientId={client.id} canChange={admin} />;
   const supabase = await createServerSupabase();
-  const [{ sources, failedJobs, costs, workflowCosts, policy, operator, services, states }, aiRules] = await Promise.all([
+  const [{ sources, failedJobs, costs, workflowCosts, policy, operator, services, states, watched }, aiRules] = await Promise.all([
     loadSourcesView(supabase, client.id, client.agency_id, admin),
     loadFunderAiRules(supabase),
   ]);
@@ -176,6 +179,30 @@ export default async function SourcesPage({ params }: PageProps<"/clients/[clien
       {sources.map((s) => (
         <SourceCard key={s.key} s={s} clientId={client.id} timeZone={client.timezone} operator={operator} />
       ))}
+
+      <Section id="watched-pages" title="Watched pages">
+        <p className="max-w-[70ch] text-sm text-muted-foreground">
+          Official program pages checked for changes. A change never edits a program: it shows the program as Unverified and asks staff to check its
+          official page again.
+        </p>
+        {watched.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No official page is watched yet.</p>
+        ) : (
+          <ul className="flex flex-col" aria-label="Watched pages">
+            {watched.map((w) => (
+              <li key={w.id} className="flex min-w-0 flex-col gap-1 border-b py-2.5 first:pt-0 last:border-b-0 last:pb-0">
+                <span className="min-w-0 font-medium [overflow-wrap:anywhere]"><SourceLink href={w.url}>{w.url}</SourceLink></span>
+                <span className="text-sm text-muted-foreground">{w.source} · {w.forProgram ? "a program's page" : "a list of programs"}{w.active ? "" : " · no longer watched"}</span>
+                <dl className="flex flex-col">
+                  <Row term="Last check">{w.check ? `${formatDateTime(w.check.at, client.timezone)}: ${watchCheckWords(w.check)}` : watchCheckWords(null)}</Row>
+                  {w.automatic && w.active && <Row term="Next check">{formatDateTime(w.nextCheckAt, client.timezone)}</Row>}
+                </dl>
+                {!w.automatic && <p className="text-sm font-medium">{WATCH_OFF}</p>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
 
       {/* Phase 3 Task 16 (spec §4.4.1, §8.4, §16.1): funder-level AI rules bind every grant of the funder and the bodies under it; the
           platform owner records, approves and replaces them, everyone else reads them */}

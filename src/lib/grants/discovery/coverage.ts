@@ -41,8 +41,9 @@ function programCounts(programs: readonly ProgramIn[]) {
 
 // Level (spec §12.5): 0 no known source; 1 known; 2 most known sources watched or checked by hand on time; 3 level 2 and every Open program seen
 // within 7 days (at least one: a cell with no Open program verifies nothing).
-// Ruling T46-a: only a source with a check of its own counts as checked on time. Until Task 50 records checks of pages (and hand checks), that is
-// a connector that synced within 72 hours, which grant_coverage_sources counts as Watched; a Manual source never lifts a cell above level 1.
+// Ruling T46-a: only a source with a check of its own counts as checked on time: a connector that synced within 72 hours, or (Task 50, carry 6)
+// a source whose watched page was read within 14 days, both of which grant_coverage_sources counts as Watched. Hand checks have no source-level
+// record, so a Manual source never lifts a cell above level 1.
 function levelOf(known: number, watched: number, programs: readonly ProgramIn[], today: string): 0 | 1 | 2 | 3 {
   if (known === 0) return 0;
   if (watched * 2 <= known) return 1;

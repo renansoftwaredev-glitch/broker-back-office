@@ -52,4 +52,23 @@ export const CHECK_PURPOSE = "Check this program against its official page, step
 export const CHECK_WHERE = "Staff record that check on its verification screen.";
 
 export const keysOf = <T extends Record<string, string>>(words: T) => Object.keys(words) as [keyof T & string, ...(keyof T & string)[]];
-export const flagWords = (flags: readonly string[]) => flags.map((k) => FLAG_WORDS[k] ?? "its page changed").join(", ");
+// `pageSays`: the status words its page newly said (grant_program_details.page_status_words, Task 50), named in place of status_word's words
+export const flagWords = (flags: readonly string[], pageSays: readonly string[] | null = null) =>
+  flags.map((k) => (k === "status_word" && pageSays?.length ? `the page now says ${pageSays.map((w) => `"${w}"`).join(" and ")}` : (FLAG_WORDS[k] ?? "its page changed"))).join(", ");
+
+// Phase 3 Task 50 (spec §16.2; task-50-carries.md carry 7): a watched page whose checks are not automatic (the monitor's identity unset, its
+// robots file or its source's terms forbid them)
+export const WATCH_OFF = "Automatic checks are off for this page. Check it by hand every 7 days.";
+// why a check read nothing, by its code (grant_source_checks.error_code, from the watch_page job)
+const NOT_READ: Readonly<Record<string, string>> = {
+  robots_disallow: "its site's robots file does not allow automatic checks", crawl_delay_too_long: "its site asks for more than 2 minutes between requests",
+  robots_unreachable: "its site's robots file did not answer, so nothing more is asked of the site for a day", unreachable: "its site could not be reached",
+  not_html: "it is not a web page", too_large: "it is too large to read",
+};
+/** A watched page's last check in words (Sources): what it read and found, or why it read nothing. */
+export function watchCheckWords(c: { read: boolean; flags: readonly string[]; errorCode: string | null; httpStatus: number | null } | null): string {
+  if (!c) return "Not checked yet";
+  if (c.read) return c.flags.length > 0 ? `Read: ${flagWords(c.flags)}` : "Read: nothing changed";
+  const why = (c.errorCode ? NOT_READ[c.errorCode] : undefined) ?? (c.flags.length > 0 ? flagWords(c.flags) : c.httpStatus ? `the page answered ${c.httpStatus}` : `error ${c.errorCode ?? "unknown"}`);
+  return `Not read: ${why}`;
+}
