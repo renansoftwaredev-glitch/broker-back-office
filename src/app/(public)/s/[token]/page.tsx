@@ -4,7 +4,8 @@ import { notFound } from "next/navigation";
 import { cache } from "react";
 import { DocumentFrame, SignaturePad, ViewNotice } from "@/components/signature-pad";
 import { FitCheck } from "@/components/signing-fit";
-import { type FilledField, FilledFields, InitialsPreview, type SignerField, SignerFields, SignerPages } from "@/components/signing-fields-form";
+import { type FilledField, FilledFields, InitialsPreview, type SignerField, SignerFields } from "@/components/signing-fields-form";
+import { SigningLayer } from "@/components/signing-layer";
 import { fieldName, fieldsForSigner, valueWords } from "@/lib/signing/fields";
 import { buttonVariants } from "@/components/ui/button";
 import { formatDateTime } from "@/lib/format";
@@ -25,6 +26,10 @@ import { scopedDb } from "@/lib/sync/scoped-db";
 // Task ES-2a (item 10): a token that is no signer's may be a copy-only recipient's, which only ever shows the signed copy.
 // Task ES-2a (item 8): a signer with an identity check sees only the code step (no document, no fields) until this browser passed it; the
 // GET never sends a code (the signer asks for one with a post).
+// Task ES-2b (item 1): the sign form carries the signing layer (SigningLayer), a script on top of the form: the pages with the signer's
+// fields at every width (only when there are fields: a page without keeps leading with Open the document on a phone), what is left and
+// Next, a press for each signature box, the Finish dialog, the warning before leaving and the button off while sending. Without
+// JavaScript, the form below signs as before.
 const resolve = cache((token: string) => resolveSigningLink(createAdminSupabase(), token));
 const resolveCopy = cache((token: string) => resolveCopyLink(createAdminSupabase(), token));
 
@@ -210,17 +215,9 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
         </section>
       )}
 
-      {fields.length + filled.length > 0 && (
-        <section aria-labelledby="signing-pages" className="hidden flex-col gap-3 md:flex">
-          <h2 id="signing-pages" className="section-title">
-            Where your fields are
-          </h2>
-          <SignerPages src={`${document}?in=page`} fields={fields} filled={filled} />
-        </section>
-      )}
-
       <form method="post" action={`${base}/sign`} className="card flex flex-col gap-4 p-4">
         <input type="hidden" name="method" value="typed" />
+        <SigningLayer src={fields.length + filled.length > 0 ? `${document}?in=page` : null} fields={fields} filled={filled} />
         {fields.length > 0 && <SignerFields fields={fields} />}
         <label className="flex items-start gap-3 text-sm font-medium">
           <input type="checkbox" name="consent" required className="mt-0.5 size-6 shrink-0" />
