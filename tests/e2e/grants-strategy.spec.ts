@@ -102,10 +102,12 @@ async function sources(page: Page, text: string): Promise<Locator> {
   return row;
 }
 
-// a check as runCheck saves it, through the service role's writer
+// a check as runCheck saves it, through the service role's writer: a first check, run by staff S1 (ruling FR-ag: a person's manual check names
+// its person; a manual one with no person is the worker's re-check)
 const check = (decision: string, findings: unknown[], at = "now()") => `public.grant_check_save(%APP%, jsonb_build_object('decision', '${decision}', 'reasons', '[]'::jsonb,
   'opportunity_status', 'open', 'readiness', 'on_track', 'days_left', 100, 'opportunity_hash', (select content_hash from public.grant_opportunities where id = %GRANT%),
-  'facts_used', '[]'::jsonb, 'engine_version', 'grants-eligibility-1', 'trigger', 'manual', 'checked_by', null, 'checked_at', ${at}, 'findings', ${sql(findings)}))`;
+  'facts_used', '[]'::jsonb, 'engine_version', 'grants-eligibility-1', 'trigger', 'manual', 'checked_by', (select id from auth.users where email = '${s1Email}'),
+  'checked_at', ${at}, 'findings', ${sql(findings)}))`;
 const COMPONENTS = {
   match: [
     { key: "purpose", assessed: false, points: null, possible: null, reason: "Draft: not yet checked by a person", inputs: {} },
