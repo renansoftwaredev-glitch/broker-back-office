@@ -156,3 +156,15 @@ test("initials and the date signed are made from the signing itself", () => {
   expect(initialsOf("𝐀nn 𝐁ell")).toBe("𝐀𝐁");
   expect(dateSignedText(new Date("2026-10-14T03:00:00Z"), "America/Chicago")).toBe("October 13, 2026");
 });
+
+// ES-2b fix round 1 (security M2): another signer's page shows a value from the record, and the entries of signers who signed; never the
+// entries of a group mate who has not signed yet (signing_field_fill writes them before the signing, so they can still change or fail)
+test("another signer's page shows values from the record and signed signers' entries only", async () => {
+  const { shownToOthers } = await import("@/lib/signing/fields");
+  const signed = new Set([1]);
+  expect(shownToOthers({ value: "Lee Co", prefill: null, signer_position: 1 }, 2, signed)).toBe(true); // signer 1 signed
+  expect(shownToOthers({ value: "Bo Co", prefill: null, signer_position: 3 }, 2, signed)).toBe(false); // a mate still signing
+  expect(shownToOthers({ value: "ann@example.com", prefill: "contact.email", signer_position: 3 }, 2, signed)).toBe(true); // from the record
+  expect(shownToOthers({ value: "mine", prefill: null, signer_position: 2 }, 2, new Set([2]))).toBe(false); // the signer's own: in the form
+  expect(shownToOthers({ value: null, prefill: null, signer_position: 1 }, 2, signed)).toBe(false);
+});

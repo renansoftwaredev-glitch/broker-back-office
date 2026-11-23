@@ -21,6 +21,8 @@ let owner: Member;
 let staff: Member;
 let contactId = 0;
 
+const FIXED = "Tick each signer named here: each one will be asked to sign every document sent from this template.";
+const TICKED = [`bo-${stamp}@example.com`, `cy-${stamp}@example.com`];
 const SIGNATURE = (position: number, y: number) => ({ signer_position: position, kind: "signature" as const, page: 1, x: 0.1, y, w: 0.3, h: 0.06, required: true });
 
 async function send(fields: Parameters<typeof sendForSignature>[0]["fields"]) {
@@ -60,8 +62,14 @@ let templateId = 0;
 test("Save as template keeps the request's fields, roles, groups and deadline, on a file of its own", { timeout: 120_000 }, async () => {
   const requestId = await send([SIGNATURE(1, 0.5), SIGNATURE(2, 0.6), SIGNATURE(3, 0.7), { signer_position: 1, kind: "text", page: 1, x: 0.1, y: 0.2, w: 0.4, h: 0.04, required: false, label: "Company name" }]);
   session.client = owner.client;
-  expect(await saveRequestAsTemplate({ client_id: clientId, request_id: requestId, name: "Two owners", not_excluded: false })).toMatchObject({ ok: false });
-  const saved = await saveRequestAsTemplate({ client_id: clientId, request_id: requestId, name: "Two owners", not_excluded: true });
+  const both = [`bo-${stamp}@example.com`, `CY-${stamp}@example.com`]; // ticked in the form (any case)
+  expect(await saveRequestAsTemplate({ client_id: clientId, request_id: requestId, name: "Two owners", not_excluded: false, fixed_signers: both })).toMatchObject({ ok: false });
+  // fix round 1 (security M1): each signer kept by name and email is asked to sign every document sent from it, so each needs a tick
+  for (const ticked of [[], [`bo-${stamp}@example.com`]]) {
+    expect(await saveRequestAsTemplate({ client_id: clientId, request_id: requestId, name: "Two owners", not_excluded: true, fixed_signers: ticked })).toEqual({ ok: false, error: FIXED });
+  }
+  expect(ok(await admin.from("signing_templates").select("id").eq("client_id", clientId), "count the templates")).toHaveLength(0); // nothing saved
+  const saved = await saveRequestAsTemplate({ client_id: clientId, request_id: requestId, name: "Two owners", not_excluded: true, fixed_signers: both });
   if (!saved.ok) throw new Error(saved.error);
   templateId = saved.data.template_id;
   const template = ok(
@@ -84,21 +92,21 @@ test("Save as template keeps the request's fields, roles, groups and deadline, o
 test("Save as template: owners and admins only, never a funding document or one without fields, and the floors still hold", { timeout: 120_000 }, async () => {
   const requestId = await send([SIGNATURE(1, 0.5), SIGNATURE(2, 0.6), SIGNATURE(3, 0.7)]);
   session.client = staff.client;
-  expect(await saveRequestAsTemplate({ client_id: clientId, request_id: requestId, name: "Staff", not_excluded: true })).toMatchObject({ ok: false });
+  expect(await saveRequestAsTemplate({ client_id: clientId, request_id: requestId, name: "Staff", not_excluded: true, fixed_signers: TICKED })).toMatchObject({ ok: false });
   session.client = owner.client;
   const bare = await send(undefined);
-  expect(await saveRequestAsTemplate({ client_id: clientId, request_id: bare, name: "No fields", not_excluded: true })).toMatchObject({
+  expect(await saveRequestAsTemplate({ client_id: clientId, request_id: bare, name: "No fields", not_excluded: true, fixed_signers: TICKED })).toMatchObject({
     ok: false, error: expect.stringContaining("no fields placed on its pages"),
   });
   ok(await admin.from("signing_requests").update({ purpose: "fee_agreement" }).eq("id", requestId).select("id"), "mark it a fee agreement");
-  expect(await saveRequestAsTemplate({ client_id: clientId, request_id: requestId, name: "Fee", not_excluded: true })).toMatchObject({
+  expect(await saveRequestAsTemplate({ client_id: clientId, request_id: requestId, name: "Fee", not_excluded: true, fixed_signers: TICKED })).toMatchObject({
     ok: false, error: expect.stringContaining("funding application and the fee agreement"),
   });
   // a box sent before the floors (written straight into the request): the save refuses it in words, and leaves no file behind
   const old = await send([SIGNATURE(1, 0.5), SIGNATURE(2, 0.6), SIGNATURE(3, 0.7)]);
   ok(await admin.from("signing_fields").update({ h: 0.005 }).eq("request_id", old).eq("signer_position", 3).select("id"), "shrink a box");
   const before = ok(await admin.from("vault_documents").select("id").eq("client_id", clientId), "count the files").length;
-  const refused = await saveRequestAsTemplate({ client_id: clientId, request_id: old, name: "Too small", not_excluded: true });
+  const refused = await saveRequestAsTemplate({ client_id: clientId, request_id: old, name: "Too small", not_excluded: true, fixed_signers: TICKED });
   expect(refused).toMatchObject({ ok: false, error: expect.stringContaining("too small to print") });
   expect(ok(await admin.from("vault_documents").select("id").eq("client_id", clientId), "count the files")).toHaveLength(before);
 });

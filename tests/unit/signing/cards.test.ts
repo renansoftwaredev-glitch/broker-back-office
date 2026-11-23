@@ -6,12 +6,21 @@ const signer = (position: number, status: string, extra: Partial<CardSigner> = {
   position, signing_group: position, role: "Owner", name: ["Ann Lee", "Bo Two", "Cy Three"][position - 1]!, email: null, status, expires_at: null, ...extra,
 });
 
-test("the next step names everyone the request waits for", () => {
-  expect(nextStep("sent", [signer(1, "sent"), signer(2, "waiting")], false)).toBe("Waiting for Ann Lee to sign. Then the next signers get their turn.");
+test("the next step names everyone the request waits for, and who signs next (fix round 1: by name, one or more)", () => {
+  expect(nextStep("sent", [signer(1, "sent"), signer(2, "waiting")], false)).toBe("Waiting for Ann Lee to sign. Then Bo Two signs.");
   const together = [signer(1, "sent", { signing_group: 1 }), signer(2, "viewed", { signing_group: 1 }), signer(3, "waiting", { signing_group: 2 })];
-  expect(nextStep("sent", together, false)).toBe("Waiting for Ann Lee and Bo Two to sign, at the same time. Then the next signers get their turn.");
+  expect(nextStep("sent", together, false)).toBe("Waiting for Ann Lee and Bo Two to sign, at the same time. Then Cy Three signs.");
+  const later = [signer(1, "sent"), signer(2, "waiting", { signing_group: 2 }), signer(3, "waiting", { signing_group: 2 })];
+  expect(nextStep("sent", later, false)).toBe("Waiting for Ann Lee to sign. Then Bo Two and Cy Three sign.");
   expect(nextStep("partly_signed", [signer(1, "signed"), signer(2, "sent")], false)).toBe("Waiting for Bo Two to sign.");
   expect(nextStep("sent", [signer(1, "sent")], true)).toBe("The email to Ann Lee has not gone. Send it again from here or from the document.");
+});
+
+test("fix round 1: the held-email line names only the signers whose email has not gone", () => {
+  const together = [signer(1, "sent", { signing_group: 1 }), signer(2, "sent", { signing_group: 1 }), signer(3, "waiting", { signing_group: 2 })];
+  expect(nextStep("sent", together, true, [2])).toBe("The email to Bo Two has not gone. Send it again from here or from the document.");
+  expect(nextStep("sent", together, true, [1, 2])).toBe("The email to Ann Lee and Bo Two has not gone. Send it again from here or from the document.");
+  expect(nextStep("sent", together, true, [])).toBe("The email to Ann Lee and Bo Two has not gone. Send it again from here or from the document."); // none named: the turn
 });
 
 test("and what staff can do when it stopped", () => {

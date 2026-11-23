@@ -58,3 +58,13 @@ test("the Finish dialog lists each of the signer's fields with what it will hold
     "Text, page 1: left empty",
   ]);
 });
+
+// fix round 1 (correctness 1): the presses are asked only once the pages are drawn; before (slow) or when they could not be shown, signing
+// never waits on them: the signature goes in each box when the signer signs (the server fills every box), as without JavaScript
+test("while the pages are not drawn, no box asks a press: what is left is the form's own", () => {
+  const typed = state({ name: "Casey Signer", values: { 1: "Casey Co" } });
+  expect(leftToDo(FIELDS, typed, { press: false }).map((t) => t.key)).toEqual(["consent"]);
+  expect(leftToDo(FIELDS, state(), { press: false }).map((t) => t.key)).toEqual(["field-1", "consent", "name"]);
+  expect(leftToDo(FIELDS, { ...typed, consent: true }, { press: false })).toEqual([]);
+  expect(leftToDo(FIELDS, typed, { press: true }).map((t) => t.key)).toEqual(["place-2", "place-3", "consent"]);
+});

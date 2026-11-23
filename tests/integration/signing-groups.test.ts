@@ -23,7 +23,7 @@ vi.mock("@/lib/connectors/email", () => ({
 
 import { POST as consentRoute } from "@/app/(public)/s/[token]/consent/route";
 import { POST as signRoute } from "@/app/(public)/s/[token]/sign/route";
-import { sendForSignature, sendSigningAgain, voidSigning } from "@/lib/actions/signing";
+import { replaceSigner, sendForSignature, sendSigningAgain, voidSigning } from "@/lib/actions/signing";
 import { resolveSigningLink } from "@/lib/signing/link";
 
 const admin = localAdmin();
@@ -161,6 +161,32 @@ test("Send again during a group gives each owner still to sign a new link; the o
   session.client = owner.client;
   expect(await sendSigningAgain({ client_id: clientId, request_id: p.requestId })).toEqual({ ok: true, data: { emailed: true } });
   expect(mail.sent.slice(sentBefore).map((m) => m.to)).toEqual([p.emails[1]]);
+});
+
+// fix round 1 (correctness 4): Replace signer on one owner of a group: the new person gets a link of their own, the other owner keeps theirs,
+// the replaced one's link stops working, and the client's turn still comes only once both owners signed
+test("a signer replaced inside a group gets their own link; the group still signs together, then the client", { timeout: 120_000 }, async () => {
+  const p = await send("Replaced in a group");
+  const [annLink, boLink] = [linkOf(p, 0), linkOf(p, 1)];
+  const bo = ok(await admin.from("signing_signers").select("id").eq("request_id", p.requestId).eq("position", 2).single(), "read Bo");
+  const di = `di-${stamp}-${round}@example.com`;
+  session.client = owner.client;
+  expect(await replaceSigner({ client_id: clientId, signer_id: bo.id, name: "Di Owner", email: di, reason: "Bo sold his share" })).toEqual({ ok: true, data: { emailed: true } });
+  expect(mailsTo(di, `Please sign: ${p.title}`)).toHaveLength(1);
+  const diLink = tokenOf(mail.sent.findLast((m) => m.to === di)!.body);
+  expect(await resolveSigningLink(admin, boLink)).toBeNull();
+  expect((await resolveSigningLink(admin, diLink))?.mode).toBe("open");
+  expect(linkOf(p, 0)).toBe(annLink); // Ann's own link is untouched
+  expect((await resolveSigningLink(admin, annLink))?.mode).toBe("open");
+  expect(await statuses(p)).toEqual(["sent", "sent", "waiting"]);
+  // Di signs, then Ann: only then the client's turn
+  await consent(p, 1, diLink);
+  expect(await sign(p, 1, diLink)).toEqual({ status: 200, body: { done: "signed" } });
+  expect(mail.sent.filter((m) => m.to === p.emails[2])).toHaveLength(0);
+  await consent(p, 0);
+  expect(await sign(p, 0)).toEqual({ status: 200, body: { done: "signed" } });
+  expect(mailsTo(p.emails[2], `Your turn to sign: ${p.title}`)).toHaveLength(1);
+  await expectChained(p);
 });
 
 // ---------------------------------------------------------------- races
