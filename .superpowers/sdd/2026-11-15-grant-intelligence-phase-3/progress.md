@@ -1575,3 +1575,28 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
 - Phase 4 note 2 (A10 and re-fetched guidance), from the Phase 4 session. Neither blocks them.
   - Ruling FR-u: A10 is done (controller doc edit). phase-4-contract-additions.md now lists `disclosure_rule_ids` as a key Phase 4 reads, so renaming or reshaping it is a contract change.
   - Ruling FR-v: re-fetched guidance gets a version check in `getSection` (handoff/packet.ts, near lines 398-402), not a new PacketVersions entry. The contract's types stay as they are. A section whose version is not its item's `current_version_id` comes back as a section that cannot be retrieved, and the note says so. This is a small code change, so it waits until FR-2 lands: the tree is shared and FR-2's suites must not run beside uncommitted code (G3B-e). It goes in FR-2's fix round 1, or in a controller fix with a test before the gate if FR-2 needs no round. Cost if wrong: a writer drafting from an old guidance section until the next packet load.
+- FR-2: DONE_WITH_CONCERNS at 37614a4c (migration 005300). Implementer's runs:
+  - test:db: 314 files, 15918 tests;
+  - grants integration: 168 in 10 files;
+  - e2e grants-sources and grants-knowledge: 12 passed;
+  - npm test: P5's 2 fail, plus one outreach load timeout that passes alone;
+  - typecheck and lint: clean.
+- Ruling FR-w on FR-2's concerns:
+  - A blocked robots path goes on last_check_code, as blocked_terms does. A version row would become current and drop text already read.
+  - Disposal scrubs the build-input copy's quote instead of deleting it. That keeps T42c-d and meets "the copy holds no quote text".
+  - The new table joins the house rls and schema tests as service-role only.
+  - Crawl-delay is waited above 10 s and blocks above 120 s.
+  - The note-name check on shared items reads the platform agency's customers only. Checking every agency would let one agency probe another agency's customer names.
+  - grant_host_turns is not pruned.
+  Cost if wrong: one more small migration.
+- FR-2 review (opus) dispatched, with package review-96193b9dd..37614a4c5.diff.
+- FR-2 review (opus): approved. L-1 to L-6 are addressed and the six re-created functions are whole. Open: 3 Minor (fr2-review.md).
+- Ruling FR-x: all three Minors are fixed in FR-2 fix round 1:
+  - robots is read on each redirect hop (L-2's politeness must hold, ruling FR-b);
+  - turn waits are bounded by the handler deadline or 120 s, with a transient retry;
+  - the URL's own refusal runs before robots.
+  The out-of-scope sibling `grant_knowledge_playbook_save` summary_note gets the GR059 check (the same class as L-4), and the facts-prompt comment is fixed. FR-v (getSection version check) rides in the same round. Accepted:
+  - grant_host_turn's strict host pattern, an edge case that ends as a retried job;
+  - robots that does not answer is held per process (RFC 9309).
+  Cost if wrong: one more round.
+- FR-2 fix round 1: brief task-fr2-fix1-brief.md, FIX BASE 37614a4c; the implementer was resumed.
