@@ -67,14 +67,18 @@ describe("agencyMenu", () => {
   it("shows the admin groups by role", () => {
     expect(labels(agencyMenu({ offer: false, owner: false }))).toEqual(["HQ", "Clients", "My tasks", "Industry packs"]);
     expect(labels(agencyMenu({ offer: true, owner: false }))).toEqual(["HQ", "Clients", "My tasks", "Plans and prices", "Team", "Industry packs", "Audit log", "State rules", "Site opt-outs"]);
-    expect(agencyMenu({ offer: true, owner: true }).map((g) => g.label)).toEqual([null, "Sales", "Run the agency", "Records and compliance"]);
+    expect(agencyMenu({ offer: true, owner: true, demoLine: true }).map((g) => g.label)).toEqual([null, "Sales", "Run the agency", "Records and compliance"]);
     expect(labels(agencyMenu({ offer: true, owner: true })).at(-1)).toBe("Incidents");
   });
   // Task DS-4 (demo-sprint-spec.md §2 D-b, D-c): the demo line is for owners only; it is the home of every page under it
-  it("shows Demo line to owners only, in its own group", () => {
-    const owners = agencyMenu({ offer: true, owner: true });
+  // AIO-1 fix round 1 (security side note): and only to an owner of our own agency (demo_line_open)
+  it("shows Demo line to owners of our own agency only, in its own group", () => {
+    const owners = agencyMenu({ offer: true, owner: true, demoLine: true });
     expect(owners[1]).toMatchObject({ label: "Sales", items: [{ href: "/agency/demo", label: "Demo line", below: true }] });
-    expect(labels(agencyMenu({ offer: true, owner: false }))).not.toContain("Demo line");
+    expect(labels(agencyMenu({ offer: true, owner: true }))).not.toContain("Demo line");
+    expect(labels(agencyMenu({ offer: true, owner: true, demoLine: false }))).not.toContain("Demo line");
+    expect(labels(agencyMenu({ offer: true, owner: true, demoLine: false })).at(-1)).toBe("Incidents");
+    expect(labels(agencyMenu({ offer: true, owner: false, demoLine: true }))).not.toContain("Demo line");
     expect(labels(agencyMenu({ offer: false, owner: false }))).not.toContain("Demo line");
   });
 });
@@ -84,9 +88,9 @@ describe("words", () => {
     const words = [
       ...labels(clientMenu(1, { funding: true })),
       ...clientFooter(1).map((i) => i.label),
-      ...labels(agencyMenu({ offer: true, owner: true })),
+      ...labels(agencyMenu({ offer: true, owner: true, demoLine: true })),
       ...clientMenu(1, { funding: true }).flatMap((g) => (g.label ? [g.label] : [])),
-      ...agencyMenu({ offer: true, owner: true }).flatMap((g) => (g.label ? [g.label] : [])),
+      ...agencyMenu({ offer: true, owner: true, demoLine: true }).flatMap((g) => (g.label ? [g.label] : [])),
     ];
     for (const word of words) for (const replaced of REPLACED_WORDS) expect(word.split(/\s+/)).not.toContain(replaced);
     expect(words).toContain("Deals");
@@ -117,7 +121,7 @@ describe("menuHome", () => {
   };
   walk(root);
   const clientItems = [...clientMenu(1, { funding: true, audits: true, prospecting: true }).flatMap((g) => g.items), ...clientFooter(1)];
-  const agencyItems = agencyMenu({ offer: true, owner: true }).flatMap((g) => g.items);
+  const agencyItems = agencyMenu({ offer: true, owner: true, demoLine: true }).flatMap((g) => g.items);
 
   it("finds the pages", () => expect(pages.length).toBeGreaterThan(40));
   it.each(pages)("/%s has a menu home", (page) => {
@@ -196,7 +200,7 @@ describe("folding the menu's groups", () => {
     expect(opened(own, null).filter(([, o]) => o).map(([l]) => l)).toEqual(["Customers"]);
     expect(opened(clientMenu(7, { funding: false }), null).every(([, o]) => o)).toBe(true);
     expect(opened(clientMenu(7, { funding: false, audits: true }), "Automate").every(([, o]) => o)).toBe(true);
-    const agency = agencyMenu({ offer: true, owner: true });
+    const agency = agencyMenu({ offer: true, owner: true, demoLine: true });
     expect(opened(agency, null).every(([, o]) => o)).toBe(true);
   });
   // fix round 1 (EN860, I3): the group holding the page opens on arrival whatever was saved, and folds for this view only; a saved choice

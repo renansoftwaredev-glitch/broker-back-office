@@ -82,10 +82,10 @@ insert into ai_usage (client_id, month, cost_microcents, calls)
 -- ---------------------------------------------------------------- the facts the engine reads
 
 set local role service_role;
-select is(ai_step_facts((select a from fx)) - 'never' - 'jobs' - 'ai_off' - 'timezone', -- AIO-1's two keys: aio_1a_ai_guardrails.test.sql
+select is(ai_step_facts((select a from fx)) - 'never' - 'jobs' - 'ai_off' - 'timezone' - 'jobs_off', -- AIO-1's keys: aio_1a_ai_guardrails.test.sql, aio_1a_fix_1.test.sql
   '{"addon": true, "tier": "growth", "plan_counts": false, "hipaa": false, "used_microcents": 1500, "cap_cents": 500}'::jsonb,
   'a client with Stripe''s add-on: its tier, not counted on a plan, this month''s use and its cap');
-select is(ai_step_facts((select plan from fx)) - 'never' - 'jobs' - 'ai_off' - 'timezone', -- AIO-1's two keys: aio_1a_ai_guardrails.test.sql
+select is(ai_step_facts((select plan from fx)) - 'never' - 'jobs' - 'ai_off' - 'timezone' - 'jobs_off', -- AIO-1's keys: aio_1a_ai_guardrails.test.sql, aio_1a_fix_1.test.sql
   '{"addon": true, "tier": "growth", "plan_counts": true, "hipaa": false, "used_microcents": 0, "cap_cents": 2000}'::jsonb,
   'a Starter client has AI from its plan (AI Plus), counted against the plan''s written replies');
 select is(ai_step_facts((select a from fx)) -> 'never', '["Hear a card number"]'::jsonb, 'the pack''s never lines');

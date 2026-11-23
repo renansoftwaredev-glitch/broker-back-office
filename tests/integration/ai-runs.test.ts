@@ -5,6 +5,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { z } from "zod";
+import { AI_DOOR_JOBS, AI_JOBS, type AiDoor, type AiJob, jobOffCode } from "@/lib/ai/activity-words";
 import { aiRun } from "@/lib/ai/run";
 import { readStatement } from "@/lib/ai/statement";
 import { AiError, receptionistSystem, runAiStep, runAiStructured, streamReceptionist } from "@/lib/ai/step";
@@ -107,4 +108,40 @@ test("a caller that counts the month's use agrees with the ledger's sums, a fail
   expect(silent).not.toHaveBeenCalled();
   expect(await runsOf(other)).toHaveLength(3);
   on(other);
+});
+
+// AIO-1 fix round 1, item 12: a switch per AI job. Each door names its one job; ai_run_begin refuses AI002 while that job is off (the door's
+// AiError is the job's own code), AI001 while all AI is off, and a job turned back on runs again. Auto-pilot's job is its own switch.
+test("each job off stops only that job's doors, all AI off stops every door, and a job back on runs again", async () => {
+  const id = (await fx.client("AI jobs")).id;
+  const owner = await fx.owner();
+  const db = scopedDb(admin, id);
+  const doors = Object.keys(AI_DOOR_JOBS) as AiDoor[];
+  const attempt = async () =>
+    Object.fromEntries(await Promise.all(doors.map(async (door) => [door, await aiRun(db, door).begin("claude-haiku-5-5").then(() => "ran", (e: unknown) => (e instanceof AiError ? e.code : String(e)))])));
+  const all = (result: string) => Object.fromEntries(doors.map((door) => [door, result]));
+  // Auto-pilot's own switch (ai_replies_set's row), on for this test
+  ok(await admin.from("client_ai_replies").insert({ client_id: id, auto_pilot: true, auto_suggest: false }).select("client_id"), "turn Auto-pilot on");
+  expect(await attempt()).toEqual(all("ran"));
+  for (const job of Object.keys(AI_JOBS) as AiJob[]) {
+    if (job === "autopilot") ok(await admin.from("client_ai_replies").update({ auto_pilot: false }).eq("client_id", id).select("client_id"), "turn Auto-pilot off");
+    else expect((await owner.client.rpc("ai_job_set", { p_client_id: id, p_job: job, p_on: false })).error).toBeNull();
+    expect(await attempt(), job).toEqual(Object.fromEntries(doors.map((door) => [door, AI_DOOR_JOBS[door] === job ? jobOffCode(job) : "ran"])));
+    if (job === "autopilot") ok(await admin.from("client_ai_replies").update({ auto_pilot: true }).eq("client_id", id).select("client_id"), "turn Auto-pilot on");
+    else expect((await owner.client.rpc("ai_job_set", { p_client_id: id, p_job: job, p_on: true })).error).toBeNull();
+    expect(await attempt(), `${job} back on`).toEqual(all("ran"));
+  }
+  // all off wins over every job's own switch, and back on everything runs
+  expect((await owner.client.rpc("ai_job_set", { p_client_id: id, p_job: "workflow", p_on: false })).error).toBeNull();
+  expect((await owner.client.rpc("ai_switch_set", { p_client_id: id, p_on: false })).error).toBeNull();
+  expect(await attempt()).toEqual(all("AI_OFF"));
+  expect((await owner.client.rpc("ai_switch_set", { p_client_id: id, p_on: true })).error).toBeNull();
+  expect((await owner.client.rpc("ai_job_set", { p_client_id: id, p_job: "workflow", p_on: true })).error).toBeNull();
+  expect(await attempt()).toEqual(all("ran"));
+  // each flip is audited once with who and which job (Auto-pilot's own switch through its own audit)
+  const audited = ok(await admin.from("audit_log").select("action, actor_user_id, after").eq("client_id", id).like("action", "ai.job_%").order("id"), "read the audit log");
+  expect(audited).toHaveLength(2 * (Object.keys(AI_JOBS).length - 1) + 2);
+  expect(audited.every((a) => a.actor_user_id === owner.id)).toBe(true);
+  expect(audited[0]).toMatchObject({ action: "ai.job_turned_off", after: { job: "suggest", on: false } });
+  superuserExec(`delete from public.ai_runs where client_id = ${id}`);
 });

@@ -767,6 +767,8 @@ select throws_ok(format($$select public.message_begin(%s, %s, jsonb_build_object
                    'body', 'B', 'request_id', gen_random_uuid(), 'user_id', '11111111-1111-1111-1111-111111111111', 'system', 'invoice'))$$,
                  (select a from fx), pg_temp.id('maria.contact')), 'OB053', 'This prospect is answered from Prospecting, Replies.',
                  'EN503: a person''s own email is refused in OB053''s words, the invoice''s words added too');
+-- AIO-1 fix round 1: Auto-pilot on for the account, as it is for every Auto-pilot answer (message_begin refuses AI002 otherwise)
+insert into client_ai_replies (client_id, auto_pilot, auto_suggest) values ((select a from fx), true, false) on conflict (client_id) do update set auto_pilot = true;
 select is(array[pg_temp.system_email(pg_temp.id('maria.contact'), '{"ai_assist": "auto", "ai_sources": {}, "reply_to": "999999999999"}'),
                 pg_temp.system_email(pg_temp.id('maria.contact'), '{"ai_assist": "auto", "ai_sources": {}, "reply_to": "999999999999", "system": "invoice"}'),
                 pg_temp.system_email(pg_temp.id('maria.contact'), '{"system": "signing"}')],

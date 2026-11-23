@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { aiRun } from "@/lib/ai/run";
 import { readStatement } from "@/lib/ai/statement";
+import { AI_RUN_CODE_WORDS, runCodeWords } from "@/lib/ai/activity-words";
 import { AI_MODELS, AiError, receptionistSystem, runAiStep, runAiStructured, streamReceptionist } from "@/lib/ai/step";
 import { DbError } from "@/lib/automation/errors";
 import { runAnswerCheck } from "@/lib/business-audit/answers";
@@ -118,6 +119,23 @@ describe("B4: each call's row gets its result", () => {
     await drain(streamReceptionist({ system, facts: {}, tools: [], turns: [{ who: "caller", text: "Hi" }], funding: false, client: fakeClaude({ chunks: ["Thanks."] }).client as unknown as Anthropic, run: cut.run, signal: stop.signal }));
     expect(cut.ends[0]).toMatchObject({ status: "cancelled", code: null });
   });
+  // fix round 1 (review L3): the turn's `done` reaches the caller first; the result is written once, after it, in finally
+  it("the receptionist's turn yields done before its result is written, and writes it once", async () => {
+    const system = receptionistSystem({ business: "Harbor Air", never: [], script: "Greet.", knowledge: "", funding: false });
+    const { run, ends } = testRun();
+    const seen: number[] = [];
+    for await (const event of streamReceptionist({ system, facts: {}, tools: [], turns: [{ who: "caller", text: "Hi" }], funding: false, client: fakeClaude({ chunks: ["Thanks."] }).client as unknown as Anthropic, run })) {
+      if (event.type === "done") seen.push(ends.length);
+    }
+    expect(seen).toEqual([0]);
+    expect(ends).toEqual([expect.objectContaining({ status: "ok", code: null })]);
+    // a caller that stops at the first sentence: the turn is cancelled, written once
+    const early = testRun();
+    for await (const event of streamReceptionist({ system, facts: {}, tools: [], turns: [{ who: "caller", text: "Hi" }], funding: false, client: fakeClaude({ chunks: ["Thanks. ", "We can come."] }).client as unknown as Anthropic, run: early.run })) {
+      if (event.type === "sentence") break;
+    }
+    expect(early.ends).toEqual([expect.objectContaining({ status: "cancelled", code: null })]);
+  });
   it("the audit's answers: one row a question", async () => {
     const { run, ends } = testRun();
     await runAnswerCheck({ ...AUDIT, questions: ["q1 Austin", "q2 Austin"] }, fake("Radiance Clinic.").client, Date.now() + 80_000, run);
@@ -136,12 +154,15 @@ describe("aiRun: the ledger through the client's scopedDb", () => {
     const finish = await aiRun(scoped, "call_summary").begin("claude-haiku-5-5");
     await finish({ status: "error", model: "claude-haiku-5-5", tokens: { input: 3, output: 1 }, costMicrocents: 70, code: "AI_BAD_OUTPUT" });
     expect(rpc.mock.calls).toEqual([
-      ["ai_run_begin", { p_door: "call_summary", p_model: "claude-haiku-5-5" }],
+      ["ai_run_begin", { p_door: "call_summary", p_job: "call_summary", p_model: "claude-haiku-5-5" }],
       ["ai_run_finish", { p_id: 41, p_status: "error", p_model: "claude-haiku-5-5", p_input: 3, p_output: 1, p_cost: 70, p_error: "AI_BAD_OUTPUT" }],
     ]);
   });
   it("AI off is AI_OFF; any other failure to begin is a database error; nothing is called either way", async () => {
     await expect(aiRun(db({ data: null, error: { code: "AI001" } }).db, "workflow").begin("claude-haiku-5-5")).rejects.toMatchObject({ code: "AI_OFF" });
+    // item 12: the door's job off is that job's own code, so its words name the job
+    await expect(aiRun(db({ data: null, error: { code: "AI002" } }).db, "fact_check").begin("claude-haiku-5-5")).rejects.toMatchObject({ code: "AI_JOB_OFF_OUTREACH" });
+    await expect(aiRun(db({ data: null, error: { code: "AI002" } }).db, "review_reply").begin("claude-haiku-5-5")).rejects.toMatchObject({ code: "AI_JOB_OFF_REVIEW_REPLIES" });
     await expect(aiRun(db({ data: null, error: { code: "57014" } }).db, "workflow").begin("claude-haiku-5-5")).rejects.toBeInstanceOf(DbError);
   });
   it("a lost result write is logged by its code only and never throws away the paid answer", async () => {
@@ -178,6 +199,24 @@ describe("B12: today's date in every date-aware prompt", () => {
   it("todayWords is the weekday and the date where the business is", () => {
     expect(todayWords("America/Los_Angeles", new Date("2026-11-23T03:00:00Z"))).toBe("Sunday 2026-11-22");
     expect(todayWords("America/New_York", new Date("2026-11-23T05:30:00Z"))).toBe("Monday 2026-11-23");
+  });
+  // fix round 1 (review L5): the days the clocks change in New York (2026-03-08 springs ahead, 2026-11-01 falls back), at each midnight
+  it.each([
+    ["2026-03-08T04:59:00Z", "Saturday 2026-03-07"], // 23:59 EST
+    ["2026-03-08T05:00:00Z", "Sunday 2026-03-08"], // midnight EST, the day of 23 hours
+    ["2026-03-09T03:59:00Z", "Sunday 2026-03-08"], // 23:59 EDT
+    ["2026-03-09T04:00:00Z", "Monday 2026-03-09"], // midnight EDT
+    ["2026-11-01T03:59:00Z", "Saturday 2026-10-31"], // 23:59 EDT
+    ["2026-11-01T04:00:00Z", "Sunday 2026-11-01"], // midnight EDT, the day of 25 hours
+    ["2026-11-02T04:59:00Z", "Sunday 2026-11-01"], // 23:59 EST
+    ["2026-11-02T05:00:00Z", "Monday 2026-11-02"], // midnight EST
+  ])("todayWords in New York at %s is %s", (at, words) => {
+    expect(todayWords("America/New_York", new Date(at))).toBe(words);
+  });
+  // correctness L1: a run the sweep closed shows why
+  it("a run with no result, closed by the sweep, reads in plain words", () => {
+    expect(runCodeWords("NO_RESULT")).toBe(AI_RUN_CODE_WORDS.NO_RESULT);
+    expect(AI_RUN_CODE_WORDS.NO_RESULT).toBe("No result came back");
   });
   const kinds = ["classify", "draft", "summarize", "call", "reply", "autopilot"] as const;
   it.each(kinds)("runAiStep %s", async (kind) => {

@@ -132,7 +132,7 @@ select is(public.ai_step_facts((select oh from fx)) -> 'cap_cents', 'null'::json
 select is(array[public.ai_step_facts((select xf from fx)) -> 'addon', public.ai_step_facts((select xf from fx)) -> 'cap_cents'], array['false', '2000']::jsonb[],
   'another agency''s funding client: no add-on, the $20 cap, as before');
 insert into client_billing (client_id, ai_addon) values ((select oh from fx), 'growth') on conflict (client_id) do update set ai_addon = excluded.ai_addon;
-select is(public.ai_step_facts((select oh from fx)) - 'never' - 'jobs' - 'used_microcents' - 'hipaa' - 'ai_off' - 'timezone', -- AIO-1's keys: aio_1a_ai_guardrails.test.sql
+select is(public.ai_step_facts((select oh from fx)) - 'never' - 'jobs' - 'used_microcents' - 'hipaa' - 'ai_off' - 'timezone' - 'jobs_off', -- AIO-1's keys: aio_1a_ai_guardrails.test.sql, aio_1a_fix_1.test.sql
   '{"addon": true, "tier": "growth", "cap_cents": null, "plan_counts": false}'::jsonb, 'an add-on changes nothing else');
 select pg_temp.as_user((select m from fx));
 set local role authenticated;
@@ -183,6 +183,8 @@ select is((select array_agg(r.client_id) from public.receptionist_knowledge_refr
 reset role;
 
 -- ---------------------------------------------------------------- lift 1: Auto-pilot texts through the same gates
+-- AIO-1 fix round 1: Auto-pilot on for each client that sends one, as it is for every Auto-pilot answer (message_begin refuses AI002 otherwise)
+insert into client_ai_replies (client_id, auto_pilot, auto_suggest) select id, true, false from clients on conflict (client_id) do update set auto_pilot = true;
 set local role service_role;
 select is(pg_temp.auto((select of_ from fx), (select of2 from fx), 'Thanks, we got your statements.'), '{"go": true}',
   'Auto-pilot''s text goes on our funding client, to a contact who agreed to texts (no deal needed, as a person''s own)');

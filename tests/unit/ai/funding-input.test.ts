@@ -9,8 +9,10 @@
 // receptionist's knowledge, JSON numbers, the doors' imports.
 import type Anthropic from "@anthropic-ai/sdk";
 import { readdirSync, readFileSync } from "node:fs";
+import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { AI_DOOR_JOBS, AI_DOORS, AI_JOBS } from "@/lib/ai/activity-words";
 import { fundingSafe, fundingSafeJson } from "@/lib/ai/funding-input";
 import { aiBlocked, type AiFacts, receptionistSystem, runAiStep, runAiStructured, streamReceptionist } from "@/lib/ai/step";
 import { statementReaderBlocked } from "@/lib/ai/statement";
@@ -283,18 +285,73 @@ function callsOf(text: string, name: string): string[] {
   return out;
 }
 
+// AIO-1 fix round 1 (security M1, M2, L4; correctness L6), read from the syntax tree (comments and strings never count): every call that
+// reaches the model through the SDK (anything on .messages and .completions but a list's own methods: create, stream, parse, toolRunner,
+// countTokens, batches; and the beta agent APIs), the function each sits in, and where every run comes from.
+const LIST_METHODS = new Set(["at", "concat", "entries", "every", "filter", "find", "findIndex", "findLast", "findLastIndex", "flat", "flatMap", "forEach",
+  "includes", "indexOf", "join", "keys", "lastIndexOf", "map", "pop", "push", "reduce", "reduceRight", "reverse", "shift", "slice", "some", "sort",
+  "splice", "toReversed", "toSorted", "toSpliced", "unshift", "values", "with", "get", "set", "has", "delete", "clear", "add"]);
+const AGENT_APIS = new Set(["sessions", "agents", "deployments", "deploymentRuns", "dreams", "environments"]);
+const TREES = new Map<string, ts.SourceFile>();
+const tree = (s: { file: string; text: string }) => {
+  let found = TREES.get(s.file);
+  if (!found) TREES.set(s.file, (found = ts.createSourceFile(s.file, s.text, ts.ScriptTarget.Latest, true, s.file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS)));
+  return found;
+};
+const walk = (node: ts.Node, visit: (node: ts.Node) => void) => {
+  visit(node);
+  node.forEachChild((child) => walk(child, visit));
+};
+// the names of a property chain, left to right (client.beta.messages["create"] is client, beta, messages, create)
+const chain = (node: ts.Expression): string[] => {
+  if (ts.isPropertyAccessExpression(node)) return [...chain(node.expression), node.name.text];
+  if (ts.isElementAccessExpression(node)) return [...chain(node.expression), ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : "[computed]"];
+  if (ts.isNonNullExpression(node) || ts.isParenthesizedExpression(node)) return chain(node.expression);
+  if (ts.isCallExpression(node)) return [...chain(node.expression), "()"];
+  return [ts.isIdentifier(node) ? node.text : "?"];
+};
+function sdkCalls(s: { file: string; text: string }): ts.Node[] {
+  const found: ts.Node[] = [];
+  walk(tree(s), (node) => {
+    if (ts.isCallExpression(node)) {
+      const names = chain(node.expression);
+      const at = names.findIndex((name, i) => (name === "messages" || name === "completions") && i < names.length - 1);
+      if (at >= 0 && !LIST_METHODS.has(names[at + 1]!)) found.push(node);
+    }
+    if (ts.isPropertyAccessExpression(node) && AGENT_APIS.has(node.name.text) && chain(node.expression).at(-1) === "beta") found.push(node);
+  });
+  return found;
+}
+// the outermost function a node sits in (a call inside metered's callback belongs to the function that calls metered)
+const outerFunction = (node: ts.Node): ts.SignatureDeclaration | null => {
+  let outer: ts.SignatureDeclaration | null = null;
+  for (let at: ts.Node | undefined = node.parent; at; at = at.parent) if (ts.isFunctionLike(at)) outer = at;
+  return outer;
+};
+const paramNames = (fn: ts.SignatureDeclaration) => fn.parameters.map((p) => p.name.getText());
+// a run that is a function's own: `run` or `<a parameter>.run`, a parameter of a function the expression sits in
+const ownRun = (expr: ts.Expression) => {
+  const m = /^(?:(\w+)\.)?run$/.exec(expr.getText());
+  if (!m) return false;
+  for (let at: ts.Node | undefined = expr.parent; at; at = at.parent) if (ts.isFunctionLike(at) && paramNames(at).includes(m[1] ?? "run")) return true;
+  return false;
+};
+const callee = (call: ts.CallExpression) => chain(call.expression).at(-1);
+
 describe("the doors to the model", () => {
-  it("only the listed files create a model client or call the Messages API (a destructured create, batches and count tokens too)", () => {
-    const door = /new Anthropic\w*\b|\bmessages\s*\.\s*(?:create|stream|batches|countTokens)\b|\{[^}]*\b(?:create|stream)\b[^}]*\}\s*=\s*[\w.]*\bmessages\b/;
-    const doors = SRC.filter((s) => door.test(s.text)).map((s) => s.file).sort();
+  it("only the listed files create a model client or call the SDK's model APIs (messages.*, completions.*, the beta agent APIs, a destructured create)", () => {
+    const made = /new Anthropic\w*\b|\{[^}]*\b(?:create|stream|parse|toolRunner)\b[^}]*\}\s*=\s*[\w.]*\b(?:messages|completions)\b/;
+    const doors = SRC.filter((s) => made.test(s.text) || sdkCalls(s).length > 0).map((s) => s.file).sort();
     expect(doors).toEqual(Object.keys(MODEL_DOORS).sort());
   });
   // fix round 2 (m7)
-  it("only the statement reader imports the client factory; nothing fetches Anthropic's API or uses a cloud client", () => {
+  it("only the statement reader imports the client factory, only the audit's services the answer client; nothing fetches Anthropic's API or uses a cloud client", () => {
     const factory = /import\s*\{[^}]*\banthropic\b[^}]*\}\s*from\s*["'](?:@\/lib\/ai\/step|\.\/step)["']/;
     expect(SRC.filter((s) => factory.test(s.text)).map((s) => s.file).sort()).toEqual(FACTORY_IMPORTERS);
+    // AIO-1 fix round 1 (security M1): answerClient hands out a live client
+    expect(SRC.filter((s) => /\banswerClient\b/.test(s.text)).map((s) => s.file).sort()).toEqual(["src/lib/business-audit/answers.ts", "src/lib/business-audit/services.ts"]);
     expect(SRC.filter((s) => /AnthropicBedrock|AnthropicVertex|@anthropic-ai\/(?:bedrock|vertex)-sdk/.test(s.text)).map((s) => s.file)).toEqual([]);
-    expect(SRC.filter((s) => /api\.anthropic\.com/.test(s.text)).map((s) => s.file).sort()).toEqual(Object.keys(API_HOST_NAMED));
+    expect(SRC.filter((s) => /api\.anthropic\.com|\bv1\/(?:messages|complete)\b/.test(s.text)).map((s) => s.file).sort()).toEqual(Object.keys(API_HOST_NAMED));
   });
   it("every call of runAiStep, runAiStructured, streamReceptionist and receptionistSystem names funding, and false only where funding cannot be", () => {
     const calls = SRC.flatMap((s) =>
@@ -305,36 +362,110 @@ describe("the doors to the model", () => {
     const literalFalse = [...new Set(calls.filter((c) => /\bfunding\s*:\s*false\b/.test(c.args)).map((c) => c.file))].sort();
     expect(literalFalse).toEqual(Object.keys(FUNDING_FALSE).sort());
   });
-  // Task AIO-1 Part A (B3, B4, B12): every door takes a run (its ai_run_begin refuses while AI is off for the client, and writes the ledger row),
-  // each door file asks a run for each call to the model, and every runAiStep names the client's time zone (today's date in its prompt)
-  it("every call of a door names its run, and each door file asks a run for each call to the model", () => {
-    const named = ["runAiStep", "runAiStructured", "streamReceptionist", "readStatement"];
-    const calls = SRC.flatMap((s) => named.flatMap((name) => callsOf(s.text, name).map((args) => ({ file: s.file, name, args }))));
-    expect(calls.filter((c) => !/\brun\s*[:,}]/.test(c.args)).map((c) => `${c.file} ${c.name}`)).toEqual([]);
-    expect(calls.filter((c) => c.name === "runAiStep" && !/\btimeZone\s*[:,}]/.test(c.args)).map((c) => c.file)).toEqual([]);
-    // the audit's answers take the run as their last argument
+  // Task AIO-1 Part A (B3, B4, B12) and fix round 1 (security M2): the function that holds each call to the model begins that call's run
+  // itself, from its own required parameter, before the call, so no helper can reach the model without one
+  it("each call to the model sits in a function that begins its own run first", () => {
+    const loose: string[] = [];
+    let counted = 0;
+    for (const file of Object.keys(MODEL_DOORS)) {
+      const s = SRC.find((x) => x.file === file)!;
+      for (const call of sdkCalls(s)) {
+        counted++;
+        const fn = outerFunction(call);
+        const begun: ts.Node[] = [];
+        if (fn) walk(fn, (node) => {
+          if (!ts.isCallExpression(node) || node.getStart() > call.getStart()) return;
+          const runArg = callee(node) === "metered" ? node.arguments[0] : callee(node) === "begin" && ts.isPropertyAccessExpression(node.expression) ? node.expression.expression : undefined;
+          if (runArg && ownRun(runArg)) begun.push(node);
+        });
+        if (begun.length === 0) loose.push(`${file}:${s.text.slice(0, call.getStart()).split("\n").length}`);
+      }
+    }
+    expect(counted).toBeGreaterThanOrEqual(4); // ask, streamReceptionist, readStatement, the audit's ask
+    expect(loose).toEqual([]);
+    // the run each such function begins is a required parameter, typed AiRun (TypeScript then holds every caller to give one)
+    for (const [file, fn] of [["src/lib/ai/step.ts", "ask"], ["src/lib/ai/step.ts", "streamReceptionist"], ["src/lib/business-audit/answers.ts", "ask"]] as const) {
+      const declared = tree(SRC.find((x) => x.file === file)!).statements.find((st) => ts.isFunctionDeclaration(st) && st.name?.text === fn) as ts.FunctionDeclaration;
+      expect(declared.parameters.map((p) => p.getText()).join(", "), `${file} ${fn}`).toMatch(/\brun: AiRun\b/);
+    }
+    expect(text("src/lib/ai/statement.ts")).toMatch(/type ReadInput = \{[^}]*\brun: AiRun;/);
+  });
+  // correctness L6, security L4: a door's run comes from aiRun (the client's own ledger and switches), or is the run its function was given
+  it("every run handed to a door in src comes from aiRun( or is its function's own; no run is made anywhere else", () => {
+    const TAKERS = new Set(["runAiStep", "runAiStructured", "streamReceptionist", "readStatement", "runAnswerCheck", "factCheck", "answers"]);
+    const passed: string[] = [];
+    const bad: string[] = [];
+    for (const s of SRC) {
+      if (s.file in MODEL_DOORS) continue;
+      walk(tree(s), (node) => {
+        // `answers` is the audit's services' own (services.answers), not any function of that name
+        if (!ts.isCallExpression(node) || !TAKERS.has(callee(node)!) || (callee(node) === "answers" && chain(node.expression).at(-2) !== "services")) return;
+        const named = node.arguments.flatMap((a) => (ts.isObjectLiteralExpression(a) ? a.properties : [])).find((p) => p.name?.getText() === "run");
+        const runArg = named && ts.isPropertyAssignment(named) ? named.initializer : named && ts.isShorthandPropertyAssignment(named) ? named.name : ["runAnswerCheck", "answers"].includes(callee(node)!) ? node.arguments.at(-1) : undefined;
+        const where = `${s.file} ${callee(node)}`;
+        passed.push(where);
+        if (!runArg || !((ts.isCallExpression(runArg) && callee(runArg) === "aiRun") || ownRun(runArg))) bad.push(where);
+      });
+    }
+    expect(passed.length).toBeGreaterThanOrEqual(16);
+    expect(bad).toEqual([]);
+    // no AiRun literal: no object with a begin(model) function (one parameter at most, as AiRun's), and AiRun named only as a parameter's
+    // or a field's type, outside run.ts and step.ts
+    const runLike = (p: ts.ObjectLiteralElementLike) =>
+      p.name?.getText() === "begin" && (ts.isMethodDeclaration(p) ? p.parameters.length <= 1 : ts.isPropertyAssignment(p) && ts.isFunctionLike(p.initializer) && p.initializer.parameters.length <= 1);
+    const made: string[] = [];
+    for (const s of SRC) {
+      if (s.file === "src/lib/ai/run.ts") continue;
+      walk(tree(s), (node) => {
+        if (ts.isObjectLiteralExpression(node) && node.properties.some(runLike)) made.push(`${s.file} a begin function`);
+        if (s.file !== "src/lib/ai/step.ts" && ts.isTypeReferenceNode(node) && node.typeName.getText() === "AiRun" && !ts.isParameter(node.parent) && !ts.isPropertySignature(node.parent))
+          made.push(`${s.file} AiRun as ${ts.SyntaxKind[node.parent.kind]}`);
+      });
+    }
+    expect(made).toEqual([]);
+    expect(calls("aiRun").length).toBeGreaterThanOrEqual(14);
+  });
+  it("every call of runAiStep names the client's time zone, and the audit's answers take the run last", () => {
+    expect(SRC.flatMap((s) => callsOf(s.text, "runAiStep").filter((args) => !/\btimeZone\s*[:,}]/.test(args)).map(() => s.file))).toEqual([]);
     const answers = SRC.flatMap((s) => callsOf(s.text, "runAnswerCheck").map((args) => ({ file: s.file, args })));
     expect(answers.length).toBeGreaterThanOrEqual(1);
     expect(answers.filter((c) => !/,\s*run\s*$/.test(c.args)).map((c) => c.file)).toEqual([]);
-    for (const file of Object.keys(MODEL_DOORS)) {
-      const text = SRC.find((s) => s.file === file)!.text;
-      const modelCalls = (text.match(/\bmessages\s*\.\s*(?:create|stream)\s*\(/g) ?? []).length;
-      const asked = (text.match(/\bmetered\s*\(|\brun\s*\.\s*begin\s*\(/g) ?? []).length - (text.match(/\bfunction\s+metered\s*\(/g) ?? []).length;
-      expect(modelCalls, file).toBeGreaterThan(0);
-      expect(asked, file).toBeGreaterThanOrEqual(modelCalls);
-    }
+  });
+  // item 12: every door names exactly one job, aiRun hands it to ai_run_begin, and every early check (aiBlocked) names its caller's job
+  it("every door passes its job: each door has one, aiRun sends it, each aiRun names a known door, each aiBlocked a known job", () => {
+    expect(Object.keys(AI_DOOR_JOBS).sort()).toEqual(Object.keys(AI_DOORS).sort());
+    for (const job of Object.values(AI_DOOR_JOBS)) expect(Object.keys(AI_JOBS)).toContain(job);
+    expect(Object.keys(AI_JOBS).filter((job) => !Object.values(AI_DOOR_JOBS).includes(job as never))).toEqual([]); // no job without a door
+    expect(text("src/lib/ai/run.ts")).toMatch(/const job = AI_DOOR_JOBS\[door\];[\s\S]*rpc\("ai_run_begin", \{ p_door: door, p_job: job, p_model: model \}\)/);
+    // a door named as a string, or either branch of a choice between two
+    const literals = (node: ts.Expression): string[] =>
+      ts.isStringLiteral(node) ? [node.text] : ts.isConditionalExpression(node) ? [...literals(node.whenTrue), ...literals(node.whenFalse)] : [];
+    const doors = calls("aiRun").map(({ file, node }) => ({ file, names: literals(node.arguments[1]!) }));
+    expect(doors.filter((d) => d.names.length === 0 || d.names.some((n) => !(n in AI_DOORS))).map((d) => d.file)).toEqual([]);
+    const blocked = calls("aiBlocked").map(({ file, node }) => ({ file, job: node.arguments[2] }));
+    expect(blocked.length).toBeGreaterThanOrEqual(10);
+    expect(blocked.filter((b) => !b.job || !((ts.isStringLiteral(b.job) && b.job.text in AI_JOBS) || b.job.getText() === "job")).map((b) => b.file)).toEqual([]);
   });
 });
+// every call of `name(` in src (not its definition), with its file and node
+function calls(name: string): { file: string; node: ts.CallExpression }[] {
+  return SRC.flatMap((s) => {
+    const out: { file: string; node: ts.CallExpression }[] = [];
+    walk(tree(s), (node) => void (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === name && out.push({ file: s.file, node })));
+    return out;
+  });
+}
+const text = (file: string) => SRC.find((s) => s.file === file)!.text;
 
 describe("the monthly cap", () => {
   const facts: AiFacts = { addon: true, tier: null, plan_counts: false, hipaa: false, never: [], jobs: [], used_microcents: 9_000_000_000, cap_cents: null };
   it("an AI step is not stopped by a cap that is not there (null, our own agency's)", () => {
-    expect(aiBlocked(false, facts)).toBeNull();
-    expect(aiBlocked(false, { ...facts, cap_cents: 2_000 })).toBe("AI_CAP_REACHED");
+    expect(aiBlocked(false, facts, "workflow")).toBeNull();
+    expect(aiBlocked(false, { ...facts, cap_cents: 2_000 }, "workflow")).toBe("AI_CAP_REACHED");
   });
   // review M3: a missing cap is $0, so the call does not go (fail closed)
   it("a missing cap is $0", () => {
-    expect(aiBlocked(false, { ...facts, used_microcents: 0, cap_cents: undefined as unknown as number })).toBe("AI_CAP_REACHED");
+    expect(aiBlocked(false, { ...facts, used_microcents: 0, cap_cents: undefined as unknown as number }, "workflow")).toBe("AI_CAP_REACHED");
   });
   it("nor is the statement reader stopped by a cap that is not there", () => {
     expect(statementReaderBlocked({ lenderHub: true, pages: 40, used_microcents: 9_000_000_000, cap_cents: null }, {} as Anthropic)).toBeNull();

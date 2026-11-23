@@ -161,6 +161,10 @@ const NOT_REASONS: Record<string, string> = {
   AR003: "business hours that overlap or close before they open",
   // the sweep's plan take (ai_reply_take) after its claim's lease was lost: the sweep logs it by code and stops; never a run's reason
   AR004: "an AI reply's claim lost before its written reply was counted",
+  // AIO-1 fix round 1 (20261123080644): ai_suggestion_store, re-created, keeps C600's AR005 (the auto-suggestion with an amount; the sweep
+  // skips it), and the run ledger's sweep closes a run with NO_RESULT (AI activity's words, AI_RUN_CODE_WORDS); never a run's reason
+  AR005: "an auto-suggestion on our own funding client that holds an amount",
+  NO_RESULT: "an AI call with no result 30 minutes after it began, on AI activity",
   // message_begin's refusal of an Auto-pilot send after a team member replied (review I3): the sweep skips it; never a run's reason
   STAFF_REPLIED: "an Auto-pilot reply stopped because a team member answered while it was being written",
   // message_begin's refusal of an Auto-pilot text that would use the contact's last text of the day (Ruling EN363): the sweep hands over

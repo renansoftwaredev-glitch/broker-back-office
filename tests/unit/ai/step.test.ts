@@ -300,21 +300,28 @@ describe("cost", () => {
 describe("aiBlocked", () => {
   const facts: AiFacts = { addon: true, tier: "growth", plan_counts: true, hipaa: false, never: [], jobs: [], used_microcents: 0, cap_cents: 2_000 };
   it("a funding or credit-repair client's AI step fails with AI_PACK_EXCLUDED before anything else", () => {
-    expect(aiBlocked(true, null)).toBe("AI_PACK_EXCLUDED");
-    expect(aiBlocked(true, facts)).toBe("AI_PACK_EXCLUDED");
+    expect(aiBlocked(true, null, "workflow")).toBe("AI_PACK_EXCLUDED");
+    expect(aiBlocked(true, facts, "workflow")).toBe("AI_PACK_EXCLUDED");
   });
   it("a client without the AI add-on fails with AI_ADDON_NEEDED", () => {
-    expect(aiBlocked(false, { ...facts, addon: false, tier: null })).toBe("AI_ADDON_NEEDED");
-    expect(aiBlocked(false, null)).toBe("AI_ADDON_NEEDED");
+    expect(aiBlocked(false, { ...facts, addon: false, tier: null }, "workflow")).toBe("AI_ADDON_NEEDED");
+    expect(aiBlocked(false, null, "workflow")).toBe("AI_ADDON_NEEDED");
   });
   it("the agency's own client needs no add-on (the database answers addon true for it)", () => {
-    expect(aiBlocked(false, { ...facts, tier: null })).toBeNull();
+    expect(aiBlocked(false, { ...facts, tier: null }, "workflow")).toBeNull();
   });
   it("a healthcare pack is excluded, and the monthly cap stops AI steps", () => {
-    expect(aiBlocked(false, { ...facts, hipaa: true })).toBe("AI_HEALTHCARE_EXCLUDED");
-    expect(aiBlocked(false, { ...facts, used_microcents: 2_000 * 1_000_000 })).toBe("AI_CAP_REACHED");
-    expect(aiBlocked(false, { ...facts, used_microcents: 2_000 * 1_000_000 - 1 })).toBeNull();
-    expect(aiBlocked(false, { ...facts, cap_cents: 0 })).toBe("AI_CAP_REACHED");
+    expect(aiBlocked(false, { ...facts, hipaa: true }, "workflow")).toBe("AI_HEALTHCARE_EXCLUDED");
+    expect(aiBlocked(false, { ...facts, used_microcents: 2_000 * 1_000_000 }, "workflow")).toBe("AI_CAP_REACHED");
+    expect(aiBlocked(false, { ...facts, used_microcents: 2_000 * 1_000_000 - 1 }, "workflow")).toBeNull();
+    expect(aiBlocked(false, { ...facts, cap_cents: 0 }, "workflow")).toBe("AI_CAP_REACHED");
+  });
+  // AIO-1 fix round 1, item 12: the caller's own job off is its own code, after the all-off switch; another job off changes nothing
+  it("a job that is off stops that job only, with its own code; all AI off comes first", () => {
+    expect(aiBlocked(false, { ...facts, jobs_off: ["call_summary"] }, "call_summary")).toBe("AI_JOB_OFF_CALL_SUMMARY");
+    expect(aiBlocked(false, { ...facts, jobs_off: ["call_summary"] }, "workflow")).toBeNull();
+    expect(aiBlocked(false, { ...facts, ai_off: true, jobs_off: ["call_summary"] }, "call_summary")).toBe("AI_OFF");
+    expect(aiBlocked(true, { ...facts, jobs_off: ["workflow"] }, "workflow")).toBe("AI_PACK_EXCLUDED");
   });
 });
 

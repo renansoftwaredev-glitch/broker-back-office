@@ -92,4 +92,35 @@ test.describe.serial("Settings, AI", () => {
     await expect(page.getByTestId("ai-off-notice")).toHaveCount(0);
     expect(superuserRows(`select action from public.audit_log where client_id = ${clientId} and action like 'ai.turned_%' order by id`)).toEqual([{ action: "ai.turned_off" }, { action: "ai.turned_on" }]);
   });
+
+  // AIO-1 fix round 1, item 12: one switch per AI job, each with its sentence; one job off leaves the others on; each flip audited
+  test("the owner turns one AI job off and back on; the other jobs stay on; each flip is audited", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${clientId}/settings/ai`);
+    await hydrated(page);
+    const jobs = page.getByRole("region", { name: "AI jobs" });
+    // the jobs every client has (an hvac client: no statement reading, audit, outreach or demo line); Auto-pilot is its own switch, off until on
+    await expect(jobs.getByRole("switch")).toHaveCount(6);
+    await expect(jobs.getByRole("switch", { name: "Auto-pilot" })).not.toBeChecked();
+    await expect(jobs.getByText("Writes a three-line summary of each recorded call and voicemail for the team.")).toBeVisible();
+    await jobs.getByRole("switch", { name: "Call summaries" }).click();
+    await expect(jobs.getByRole("status")).toHaveText("Call summaries is off.");
+    await page.reload();
+    await hydrated(page);
+    await expect(jobs.getByRole("switch", { name: "Call summaries" })).not.toBeChecked();
+    for (const other of ["Suggested replies", "Receptionist", "Workflow AI steps", "Review replies"]) await expect(jobs.getByRole("switch", { name: other })).toBeChecked();
+    expect(superuserRows(`select job from public.client_ai_jobs_off where client_id = ${clientId}`)).toEqual([{ job: "call_summary" }]);
+    await axe(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "the jobs do not scroll sideways at 390 px").toBe(true);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await jobs.getByRole("switch", { name: "Call summaries" }).click();
+    await expect(jobs.getByRole("status")).toHaveText("Call summaries is on.");
+    expect(superuserRows(`select job from public.client_ai_jobs_off where client_id = ${clientId}`)).toEqual([]);
+    expect(superuserRows(`select action, after ->> 'job' as job from public.audit_log where client_id = ${clientId} and action like 'ai.job_%' order by id`)).toEqual([
+      { action: "ai.job_turned_off", job: "call_summary" },
+      { action: "ai.job_turned_on", job: "call_summary" },
+    ]);
+  });
 });

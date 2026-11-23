@@ -920,3 +920,36 @@ test("with AI turned off a text gets no model call, no reply and no handover; ba
   const audited = ok(await admin.from("audit_log").select("action, actor_user_id").eq("client_id", c.clientId).in("action", ["ai.turned_off", "ai.turned_on"]).order("id"), "read the audit log");
   expect(audited).toEqual([{ action: "ai.turned_off", actor_user_id: owner.id }, { action: "ai.turned_on", actor_user_id: owner.id }]);
 });
+
+// AIO-1 fix round 1 (security L1): turned off between the model's answer and the send, nothing goes and nothing is handed over: message_begin
+// refuses Auto-pilot's send (AI001 with all AI off, AI002 with Auto-pilot off) and Auto-pilot skips; the paid call keeps its ledger row
+test("AI or Auto-pilot turned off while Auto-pilot is writing: the answer is not sent and nothing is handed over", async () => {
+  const real = vi.mocked(runAiStep).getMockImplementation()!;
+  for (const [name, turnOff] of [
+    ["All AI off", (c: Client) => owner.client.rpc("ai_switch_set", { p_client_id: c.clientId, p_on: false })],
+    ["Auto-pilot off", (c: Client) => owner.client.rpc("ai_replies_set", { p_client_id: c.clientId, p_auto_pilot: false, p_auto_suggest: false })],
+  ] as const) {
+    const c = await client(name);
+    vi.mocked(runAiStep).mockImplementationOnce(async (step) => {
+      const out = await real(step);
+      expect((await turnOff(c)).error).toBeNull();
+      return out;
+    });
+    expect(await textIn(c, "Should I clear some space around the unit?")).toBe("reply");
+    expect(await sweep(), name).toBe(0);
+    expect(c.account.messages, name).toHaveLength(0);
+    expect(await autoMessages(c), name).toEqual([]);
+    expect((await handedOver(c)).tasks, name).toEqual([]);
+    expect(ok(await admin.from("ai_runs").select("door, status").eq("client_id", c.clientId), "read the AI runs"), name).toEqual([{ door: "autopilot", status: "ok" }]);
+  }
+});
+
+// item 12: Suggested replies off stops the auto-suggestion (Auto-pilot's own switch stays as it is)
+test("with the Suggested replies job off, auto-suggest calls nothing and stores nothing", async () => {
+  const c = await client("Suggest off", { autoPilot: false, autoSuggest: true });
+  expect((await owner.client.rpc("ai_job_set", { p_client_id: c.clientId, p_job: "suggest", p_on: false })).error).toBeNull();
+  await textIn(c, "Should I clear some space around the unit?");
+  expect(await sweep()).toBe(0);
+  expect(aiCalls()).toBe(0);
+  expect(ok(await admin.from("conversation_suggestions").select("body").eq("conversation_id", c.conversationId), "read the suggestion")).toEqual([]);
+});

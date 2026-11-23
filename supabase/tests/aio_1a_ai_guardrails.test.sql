@@ -61,7 +61,7 @@ reset role;
 select is(public.ai_step_facts(pg_temp.c('A')) ->> 'ai_off', 'true', 'ai_step_facts says AI is off');
 select is(public.ai_step_facts(pg_temp.c('B')) ->> 'ai_off', 'false', 'and on for another client');
 select is(public.ai_step_facts(pg_temp.c('A')) ->> 'timezone', 'America/New_York', 'ai_step_facts names the client''s time zone (B12)');
-select throws_ok($$ select public.ai_run_begin(pg_temp.c('A'), 'workflow', 'claude-haiku-5-5') $$, 'AI001', 'AI is off for this client.', 'a model door is refused while AI is off');
+select throws_ok($$ select public.ai_run_begin(pg_temp.c('A'), 'workflow', 'workflow', 'claude-haiku-5-5') $$, 'AI001', 'AI is off for this client.', 'a model door is refused while AI is off');
 select is((select count(*)::int from ai_runs), 0, 'and nothing is written');
 select is(private.receptionist_blocked(pg_temp.c('A')), 'AI001', 'the receptionist is blocked while AI is off');
 
@@ -77,7 +77,7 @@ select isnt(private.receptionist_blocked(pg_temp.c('A')), 'AI001', 'the receptio
 -- ---------------------------------------------------------------- B4 the ledger
 
 create temp table run_ids (n text, id bigint);
-insert into run_ids select 'first', public.ai_run_begin(pg_temp.c('A'), 'workflow', 'claude-sonnet-5-5');
+insert into run_ids select 'first', public.ai_run_begin(pg_temp.c('A'), 'workflow', 'workflow', 'claude-sonnet-5-5');
 select is((select status from ai_runs where id = (select id from run_ids where n = 'first')), null, 'a row before the call, with no result yet');
 select is((select door || ' ' || model || ' ' || (month = date_trunc('month', now() at time zone 'America/New_York')::date)::text from ai_runs
            where id = (select id from run_ids where n = 'first')), 'workflow claude-sonnet-5-5 true', 'the client, door, model and the client''s month');
@@ -86,7 +86,7 @@ select is(public.ai_run_finish(pg_temp.c('A'), (select id from run_ids where n =
 select is((select status || ' ' || input_tokens || ' ' || output_tokens || ' ' || cost_microcents || ' ' || (finished_at is not null)::text
            from ai_runs where id = (select id from run_ids where n = 'first')), 'ok 120 40 98765 true', 'status, tokens, cost and the finish time kept');
 select is(public.ai_run_finish(pg_temp.c('B'), (select id from run_ids where n = 'first'), 'ok', 'claude-sonnet-5-5', 1, 1, 1, null), false, 'never another client''s run');
-insert into run_ids select 'second', public.ai_run_begin(pg_temp.c('A'), 'call_summary', 'claude-haiku-5-5');
+insert into run_ids select 'second', public.ai_run_begin(pg_temp.c('A'), 'call_summary', 'call_summary', 'claude-haiku-5-5');
 select throws_ok(format($$ select public.ai_run_finish(%s, %s, 'ok', 'claude-haiku-5-5', 1, 1, 1, 'AI_REFUSED') $$, pg_temp.c('A'), (select id from run_ids where n = 'second')),
                  '22023', null, 'an ok result carries no error code');
 select throws_ok(format($$ select public.ai_run_finish(%s, %s, 'error', 'claude-haiku-5-5', 1, 1, 1, null) $$, pg_temp.c('A'), (select id from run_ids where n = 'second')),
@@ -94,8 +94,8 @@ select throws_ok(format($$ select public.ai_run_finish(%s, %s, 'error', 'claude-
 select throws_ok(format($$ select public.ai_run_finish(%s, %s, 'lost', 'claude-haiku-5-5', 1, 1, 1, 'X') $$, pg_temp.c('A'), (select id from run_ids where n = 'second')),
                  '22023', null, 'only the five statuses');
 select is(public.ai_run_finish(pg_temp.c('A'), (select id from run_ids where n = 'second'), 'refused', 'claude-haiku-5-5', 30, 2, 555, 'AI_REFUSED'), true, 'a refusal with its cost');
-select throws_ok($$ select public.ai_run_begin(pg_temp.c('A'), 'Workflow!', 'claude-haiku-5-5') $$, '22023', null, 'a door is a plain name');
-select throws_ok($$ select public.ai_run_begin(pg_temp.c('A'), 'workflow', 'gpt-4') $$, '22023', null, 'a Claude model only');
+select throws_ok($$ select public.ai_run_begin(pg_temp.c('A'), 'Workflow!', 'workflow', 'claude-haiku-5-5') $$, '22023', null, 'a door is a plain name');
+select throws_ok($$ select public.ai_run_begin(pg_temp.c('A'), 'workflow', 'workflow', 'gpt-4') $$, '22023', null, 'a Claude model only');
 select is((select count(*)::int from information_schema.columns where table_schema = 'public' and table_name = 'ai_runs'
            and column_name ~ '(prompt|answer|text|body|input$|output$)'), 0, 'no prompt or answer text is stored');
 
@@ -115,7 +115,7 @@ select is((select count(*)::int from cron.job where jobname = 'ai-runs-trim' and
 -- ---------------------------------------------------------------- grants
 
 select is((select string_agg(r || '=' || has_function_privilege(r, f, 'EXECUTE')::text, ',' order by f, r)
-           from unnest(array['public.ai_run_begin(bigint, text, text)', 'public.ai_run_finish(bigint, bigint, text, text, bigint, bigint, bigint, text)',
+           from unnest(array['public.ai_run_begin(bigint, text, text, text)', 'public.ai_run_finish(bigint, bigint, text, text, bigint, bigint, bigint, text)',
                              'public.ai_switch_set(bigint, boolean)', 'public.demo_line_open()', 'public.ai_step_facts(bigint)']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r),
           'anon=false,authenticated=false,service_role=true,anon=false,authenticated=false,service_role=true,anon=false,authenticated=false,service_role=true,'

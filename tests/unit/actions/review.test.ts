@@ -43,6 +43,18 @@ test("a draft that changed since it was opened says so, in words", async () => {
   expect(await checkDraft({ clientId: 7, checkId: 41, structure })).toEqual({ ok: false, error: "You do not have access to this client. Sign in again with MFA and retry." });
 });
 
+// AIO-1 fix round 1 (review L4): AI turned off, or the Outreach checks job, says so and where to turn it back on, not "please try again"
+test("a save refused because AI or its job is off says so, in words", async () => {
+  const { OutreachDraftError } = await import("@/lib/automation/outreach-draft");
+  const { AiError } = await import("@/lib/ai/step");
+  writer.reviseOutreachDraft.mockRejectedValue(new OutreachDraftError("AI_OFF"));
+  expect(await saveDraft({ clientId: 7, checkId: 41, structure })).toEqual({ ok: false, error: "AI is off for this client. An owner or admin can turn it back on in Settings, AI." });
+  writer.reviseOutreachDraft.mockRejectedValue(new AiError("AI_JOB_OFF_OUTREACH"));
+  expect(await saveDraft({ clientId: 7, checkId: 41, structure })).toEqual({ ok: false, error: 'The AI job "Outreach checks" is off for this client. An owner or admin can turn it back on in Settings, AI.' });
+  writer.reviseOutreachDraft.mockRejectedValue(new OutreachDraftError("AI_JOB_OFF_OUTREACH"));
+  expect(await saveDraft({ clientId: 7, checkId: 41, structure })).toEqual({ ok: false, error: 'The AI job "Outreach checks" is off for this client. An owner or admin can turn it back on in Settings, AI.' });
+});
+
 test("a draft too long to save is refused before anything runs", async () => {
   const long = { ...structure, sentences: Array.from({ length: 400 }, () => structure.sentences[0]) };
   expect((await saveDraft({ clientId: 7, checkId: 41, structure: long })).ok).toBe(false);

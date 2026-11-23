@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite
 const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 
-import { planSetArgs } from "@/lib/actions/common";
+import { CODE_MESSAGES, planSetArgs } from "@/lib/actions/common";
 import { endDemoChat, openDemoChat, sayDemoLine, startDemoChat } from "@/lib/actions/demo-chat";
 import { summarizeCall, sweepTranscripts } from "@/lib/calls/transcripts";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -211,20 +211,27 @@ describe("the typed demo chat", () => {
     expect((await sessionOf(chat.session)).ended_at).toBeNull();
   });
 
-  test("the AI cap reached, or no key: a line that needs the model is refused in plain words and nothing is saved; the code-first lines still work", async () => {
+  // AIO-1 fix round 1 (security side note): a chat opened while the prospect's agency was ours (or before C608) takes no line once it is not:
+  // every action refuses it as demo_chat_begin does, before anything is read or saved. Our own agency has no monthly cap (EN970), so the
+  // spent month changes nothing for it.
+  test("outside our own agency a chat takes no line; with no key a line that needs the model is refused in plain words and nothing is saved; the code-first lines still work", async () => {
     withModel();
     const demo = await demoProspect("Capped Comfort");
     const month = `${new Intl.DateTimeFormat("en-CA", { timeZone: ZONE, year: "numeric", month: "2-digit" }).format(new Date())}-01`;
     ok(await admin.from("ai_usage").upsert({ client_id: demo.clientId, month, cost_microcents: 1_000_000_000_000, calls: 1 }, { onConflict: "client_id,month" }).select("client_id"), "spend the cap");
     const chat = await start(demo);
-    // C609: only our own agency's prospects chat, and our own agency has no monthly cap (EN970): the cap is met once the agency is no longer ours
     restoreOwnAgency();
     restoreOwnAgency = () => {};
-    await expect(say(demo, chat, "Which brands do you recommend?")).resolves.toEqual({ ok: false, error: DEMO_WORDS.aiCap });
+    for (const action of [() => sayDemoLine({ prospectId: demo.prospectId, ...chat, text: "Which brands do you recommend?" }), () => openDemoChat({ prospectId: demo.prospectId }),
+      () => startDemoChat({ prospectId: demo.prospectId }), () => endDemoChat({ prospectId: demo.prospectId, ...chat })] as (() => Promise<unknown>)[]) {
+      await expect(as(owner, action)).resolves.toEqual({ ok: false, error: CODE_MESSAGES.DM005 });
+    }
     expect(streamedCalls()).toBe(0);
     expect(((await sessionOf(chat.session)).brain as { state: { callerTurns: number } }).state.callerTurns).toBe(0);
+    expect((await sessionOf(chat.session)).ended_at).toBeNull();
+    restoreOwnAgency = asOwnAgency(fx.agencyId);
     expect(data(await say(demo, chat, "How much to fix a furnace?")).said).toEqual([LINES.feeQuote({ cents: 8_900, label: "diagnostic" })]);
-    // no key: the same, in its own words
+    // no key: in its own words
     await admin.from("ai_usage").delete().eq("client_id", demo.clientId);
     vi.stubEnv("ANTHROPIC_API_KEY", "");
     await expect(say(demo, chat, "I'd like a tune-up on my AC")).resolves.toEqual({ ok: false, error: DEMO_WORDS.aiKey });
@@ -232,7 +239,6 @@ describe("the typed demo chat", () => {
     expect(streamedCalls()).toBe(0);
     // EN812 M6: a line over 500 characters is refused in plain words
     await expect(say(demo, chat, "a".repeat(501))).resolves.toMatchObject({ ok: false, fieldErrors: { text: DEMO_WORDS.tooLong } });
-    restoreOwnAgency = asOwnAgency(fx.agencyId);
   });
 
   // DS-7 (C534, C535): staging's 400 gave "Please leave a message after the tone." in a typed chat, and a log with the status only. DS-9

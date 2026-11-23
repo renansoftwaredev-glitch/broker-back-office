@@ -12,6 +12,8 @@ const read = vi.hoisted(() => ({
   ownAsks: 0,
   prospects: [] as number[] | Error, // Task DS-4: getDemoProspectClientIds' answer (an Error: the read failed)
   prospectAsks: 0,
+  demoLine: true as boolean | Error, // AIO-1 fix round 1: getDemoLineOpen's answer (an Error: the ask failed)
+  demoLineAsks: 0,
   navCookie: undefined as string | undefined, // UI-1: the nav-groups cookie's value
   log: [] as string[], // Task P-1: when each of the two asks above starts and ends
 }));
@@ -42,6 +44,11 @@ vi.mock("@/lib/data/load", () => ({
     read.log.push("prospects answered");
     if (read.prospects instanceof Error) throw read.prospects;
     return new Set(read.prospects);
+  },
+  getDemoLineOpen: async () => {
+    read.demoLineAsks++;
+    if (read.demoLine instanceof Error) throw read.demoLine;
+    return read.demoLine;
   },
   canManageBilling: (roles: { agency_id: number; role: string }[], agencyId?: number) =>
     roles.some((m) => (agencyId === undefined || m.agency_id === agencyId) && (m.role === "owner" || m.role === "admin")),
@@ -80,6 +87,8 @@ beforeEach(() => {
   read.ownAsks = 0;
   read.prospects = [];
   read.prospectAsks = 0;
+  read.demoLine = true;
+  read.demoLineAsks = 0;
   read.log = [];
 });
 afterEach(() => vi.restoreAllMocks());
@@ -196,6 +205,25 @@ test("the owner flag goes to the sidebar and the top bar for owners only", async
   expect(await flags()).toEqual([false, false, true, true]);
   read.shell = shell({ roles: [{ agency_id: 1, role: "staff" }] });
   expect(await flags()).toEqual([false, false, false, false]);
+});
+
+// AIO-1 fix round 1 (security side note): the Demo line link only for an owner of our own agency (demo_line_open), asked for owners only;
+// a failed ask hides it
+test("the Demo line flag goes to the sidebar and the top bar for owners of our own agency only; a failed ask hides it", async () => {
+  const flags = async () => {
+    const tree = await AppLayout({ children: "page" });
+    return [find(tree, AppSidebar)?.props.demoLine, find(tree, TopBar)?.props.demoLine];
+  };
+  expect(await flags()).toEqual([true, true]);
+  read.demoLine = false;
+  expect(await flags()).toEqual([false, false]);
+  read.demoLine = new Error("down");
+  expect(await flags()).toEqual([false, false]);
+  const asked = read.demoLineAsks;
+  read.demoLine = true;
+  read.shell = shell({ roles: [{ agency_id: 1, role: "admin" }] });
+  expect(await flags()).toEqual([false, false]);
+  expect(read.demoLineAsks).toBe(asked); // never asked for someone who owns no agency
 });
 
 test("each listed client carries its entitlements, in the sidebar and the top bar; one with no plan row keeps the core items", async () => {

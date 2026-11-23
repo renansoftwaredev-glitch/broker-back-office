@@ -41,7 +41,7 @@ type Fake = {
   read?: Partial<typeof READ> | null;
   file?: Uint8Array;
   key?: "gone" | "bad";
-  facts?: { used_microcents: number; cap_cents: number };
+  facts?: { used_microcents: number; cap_cents: number; ai_off?: boolean; jobs_off?: string[] };
   elsewhere?: { id: number }[];
   storageDown?: boolean;
 };
@@ -218,6 +218,20 @@ describe("runStatementWorker", () => {
     expect(db.names()).toEqual(["statement_read_claim", "statement_read_key", "download vault", "ai_step_facts", "ai_run_begin", "ai_run_finish", "ai_usage_add", "statement_read_fail"]);
     expect(db.arg("ai_usage_add")).toEqual({ p_client_id: CLIENT, p_model: "claude-sonnet-5-5", p_cost: costOf });
     expect(db.arg("statement_read_fail")).toMatchObject({ p_read_id: 7, p_code: "AI_REFUSED", p_retry_at: null, p_usage: { cost_microcents: costOf, estimated: false, page_count: 2 } });
+  });
+
+  // AIO-1 fix round 1 (review L5): the early stop, before any run, call or cost; item 12: the job's own switch the same way
+  it("AI off for the client fails the read with AI001 before any run or call, never retried; Bank statement reading off with its job's code", async () => {
+    for (const [facts, code] of [[{ ai_off: true }, "AI001"], [{ jobs_off: ["statement"] }, "AI_JOB_OFF_STATEMENT"]] as [{ ai_off?: boolean; jobs_off?: string[] }, string][]) {
+      const db = await fakeAdmin({ facts: { used_microcents: 0, cap_cents: 2000, ...facts } });
+      const model = fakeModel(() => answered(truth("basic-table").answer));
+      expect(await runStatementWorker({ admin: db.admin, client: model.client })).toEqual({ read: 7, outcome: "failed" });
+      expect(db.names()).toEqual(["statement_read_claim", "statement_read_key", "download vault", "ai_step_facts", "statement_read_fail"]);
+      expect(db.arg("statement_read_fail")).toMatchObject({ p_read_id: 7, p_code: code, p_retry_at: null, p_usage: null });
+      expect(model.sent).toHaveLength(0);
+      expect(CODE_MESSAGES[code]).toMatch(/turn it back on in Settings, AI\.$/);
+    }
+    expect(CODE_MESSAGES.AI_JOB_OFF_STATEMENT).toContain('"Bank statement reading"');
   });
 
   it("an answer that fails the checks fails the read with its cost (no retry)", async () => {

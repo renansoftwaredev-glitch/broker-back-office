@@ -4,7 +4,9 @@
 // it is made once.
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { paymentRefundKey } from "@/lib/automation/executors";
+import { REASON_TEXT } from "@/lib/automation/describe";
+import { ProviderError } from "@/lib/automation/errors";
+import { paymentRefundKey, refundFailure } from "@/lib/automation/executors";
 
 const sources = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? sources(`${dir}/${e.name}`) : /\.tsx?$/.test(e.name) ? [`${dir}/${e.name}`] : []));
@@ -29,7 +31,14 @@ function callsOf(source: string, pattern: RegExp): { at: string; args: string }[
 
 // ---------------------------------------------------------------- charges
 
-const STRIPE_WRITE = /\.(?:paymentLinks|customers|invoices|invoiceItems|refunds|subscriptions)\.(?:create|update|pay|finalizeInvoice|voidInvoice|cancel)\(/;
+// AIO-1 fix round 1 (security L3): every Stripe resource that can charge, pay out, bill or change a customer, and any method on it but a
+// read (retrieve, list, search) or a list's own (an array of products or accounts is not Stripe)
+const STRIPE_RESOURCES = ["paymentIntents", "charges", "refunds", "transfers", "payouts", "topups", "invoices", "invoiceItems", "customers", "paymentLinks",
+  "subscriptions", "subscriptionItems", "subscriptionSchedules", "setupIntents", "paymentMethods", "creditNotes", "checkout\\s*\\.\\s*sessions",
+  "billingPortal\\s*\\.\\s*sessions", "prices", "products", "coupons", "promotionCodes", "quotes", "applicationFees", "accounts", "accountLinks", "disputes"];
+const NOT_WRITES = ["retrieve", "list", "search", "listLineItems", "filter", "includes", "keys", "map", "find", "some", "every", "forEach", "slice", "length", "at", "join"];
+const STRIPE_WRITE = new RegExp(String.raw`\.(?:${STRIPE_RESOURCES.join("|")})\s*\.\s*(?!(?:${NOT_WRITES.join("|")})\b)\w+\s*\(`);
+const STRIPE_FILES = ["src/lib/connectors/stripe/platform.ts", "src/lib/payments/providers/stripe.ts"];
 // the Stripe writes that carry no key, and why each is still made once
 const STRIPE_NO_KEY: Record<string, string> = {
   "src/lib/payments/providers/stripe.ts .paymentLinks.update(": "deactivateLink: active false is the same however often it is sent; it moves no money",
@@ -37,8 +46,11 @@ const STRIPE_NO_KEY: Record<string, string> = {
 };
 
 describe("B9: charges", () => {
+  it("only the two Stripe files write to Stripe, anywhere in src", () => {
+    expect(SRC.filter((s) => STRIPE_WRITE.test(s.text)).map((s) => s.file).sort()).toEqual(STRIPE_FILES);
+  });
   it("every Stripe write carries an idempotency key, but the two listed", () => {
-    const writes = ["src/lib/payments/providers/stripe.ts", "src/lib/connectors/stripe/platform.ts"].flatMap((file) =>
+    const writes = STRIPE_FILES.flatMap((file) =>
       callsOf(text(file), STRIPE_WRITE).map((c) => ({ ...c, where: `${file} ${c.at.replace(/^\.\w+/, (w) => w)}` })),
     );
     expect(writes.length).toBeGreaterThanOrEqual(12);
@@ -61,6 +73,17 @@ describe("B9: charges", () => {
     // a workflow's "Try the payment again" and its pay link: the step's key (one per try: a later try is a new charge attempt, and Stripe
     // pays an invoice once at most, so a second run's try on a paid invoice is refused); the step key is the run's and its step's
     expect(text("src/lib/automation/executors.ts")).toMatch(/provider\.retryCharge\(payContext\(ctx\), invoice\.provider_invoice_id, key\)/);
+  });
+
+  // AIO-1 fix round 1 (security L2): the payment's key makes a refused refund answer the same way for a day, so the step says to check and
+  // refund by hand; an unknown Authorize.net outcome says so too
+  it("a refund Stripe refused, or one whose outcome is unknown, tells the owner to check the payment and refund it by hand", () => {
+    for (const status of [400, 402, 404]) expect(refundFailure(new ProviderError(`STRIPE_HTTP_${status}`, status, true, null))).toMatchObject({ code: "REFUND_REFUSED", status });
+    for (const status of [408, 409, 423, 429, 500]) expect(refundFailure(new ProviderError(`STRIPE_HTTP_${status}`, status, true, null))).toMatchObject({ code: `STRIPE_HTTP_${status}` });
+    const unknown = new ProviderError("ANET_OUTCOME_UNKNOWN", null, true, null);
+    expect(refundFailure(unknown)).toBe(unknown);
+    expect(REASON_TEXT.REFUND_REFUSED).toMatch(/trying again within a day gets the same answer; check the payment in Stripe and refund it there by hand/);
+    expect(REASON_TEXT.ANET_OUTCOME_UNKNOWN).toMatch(/check the payment in Authorize\.net and refund it there by hand if it is still owed$/);
   });
 
   it("Authorize.net moves money only inside refundOnce, after its claim (provider_request_begin: first execution wins)", () => {
