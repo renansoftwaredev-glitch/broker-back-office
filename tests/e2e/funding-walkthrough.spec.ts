@@ -13,7 +13,7 @@ import { RENEWAL_WORDS } from "../../src/lib/funding/renewals";
 import { MATCH_WORDS, PACKAGE_WORDS, SEND_WORDS } from "../../src/lib/funding/submissions";
 import { WATCH_WORDS } from "../../src/lib/funding/watch";
 import { ANTHROPIC_MOCK_PORT } from "./app-url";
-import { axe, type Credentials, expand, hydrated, localQuery, loginWithMfa, openMarkFunded, openPhase, PAGE_LOAD_MS, passPortalCode, PDF, phase, script } from "./helpers";
+import { axe, type Credentials, expand, hydrated, localQuery, loginWithMfa, openMarkFunded, openPhase, PAGE_LOAD_MS, PDF, phase, script } from "./helpers";
 import { addMemberToAgency, deleteUserByEmail, enrollTotp } from "./users";
 
 // Task W-1 (rulings EN936 to EN940; funding F-2 spec §16 as amended): the 10/10 walk-through, kept as a test. The co-owner walks §16's 12 steps
@@ -67,6 +67,17 @@ async function copied(where: Locator) {
   await where.getByRole("button", { name: "Copy link" }).click();
   await expect(where.getByText("Link copied.")).toBeVisible();
   return where.page().evaluate(() => navigator.clipboard.readText());
+}
+// ES-2a fix round 4b (EN1003): the demo agency's client is shown its code on the page (no email goes), so the code step goes by hand: ask
+// for the code, read it off the page, type it
+async function typeShownCode(page: Page) {
+  const step = page.getByRole("region", { name: "Confirm it is you" });
+  await step.getByRole("button", { name: "Email me a code" }).click();
+  const shown = step.getByText(/^This is a demo client, so no email goes out\. Your code is \d{6}\. A real client gets it by email\.$/);
+  await expect(shown).toBeVisible({ timeout: PAGE_LOAD_MS });
+  await step.getByLabel("The 6-digit code shown above").fill(/Your code is (\d{6})\./.exec((await shown.textContent()) ?? "")![1]!);
+  await step.getByRole("button", { name: "Confirm the code" }).click();
+  await expect(step.getByText(/^Done: you typed the code /)).toBeVisible({ timeout: PAGE_LOAD_MS });
 }
 const deal = (page: Page) => page.getByRole("main");
 // the deal's own page again, as the co-owner reloads it after a step
@@ -260,7 +271,7 @@ for (const width of WIDTHS) {
         await client.getByRole("button", { name: LINK_COPY.continue }).last().click();
         // step 5: the application and the fee agreement's 7 points, initialled; the permission boxes; the e-records box; the name
         await expect(client.getByRole("heading", { level: 2, name: LINK_COPY.signTitle })).toBeVisible({ timeout: PAGE_LOAD_MS });
-        await passPortalCode(client, new URL(url).pathname.split("/").pop()!); // ES-2a fix round 1 (item 1): the emailed code first (no email sender here)
+        await typeShownCode(client); // ES-2a fix round 1 (item 1): the code first; 4b: shown on the page, as for every demo client
         const sign = client.getByRole("form", { name: LINK_COPY.signTitle });
         const initials = sign.getByLabel(LINK_COPY.agreementInitials);
         await expect(initials).toHaveCount(7);
@@ -306,7 +317,7 @@ for (const width of WIDTHS) {
         await seen(luis, width, "03-owner-id");
         await luis.getByRole("button", { name: LINK_COPY.continue }).click();
         await expect(luis.getByRole("heading", { level: 2, name: LINK_COPY.signTitle })).toBeVisible({ timeout: PAGE_LOAD_MS });
-        await passPortalCode(luis, new URL(url).pathname.split("/").pop()!); // ES-2a fix round 1 (item 1): the emailed code first (no email sender here)
+        await typeShownCode(luis); // ES-2a fix round 1 (item 1): the code first; 4b: shown on the page, as for every demo client
         const sign = luis.getByRole("form", { name: LINK_COPY.signTitle });
         for (const box of await sign.getByRole("checkbox").all()) await box.check(); // each permission box, and the e-records box
         await sign.getByLabel(LINK_COPY.eRecords).check();
