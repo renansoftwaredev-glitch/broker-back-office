@@ -7,7 +7,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 // FN013), and a vault file whose bytes are not the type its row names is not downloaded; one that is, is named by what its bytes are.
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }));
 vi.mock("@/lib/actions/contacts", () => ({ createContact: vi.fn(), updateContact: vi.fn() }));
-vi.mock("@/lib/actions/vault", () => ({ openVaultItem: vi.fn() }));
+// the grant desk's malware check (fix wave B) is asked when the dialog opens: a scanned file, as every file here is
+vi.mock("@/lib/actions/vault", () => ({ openVaultItem: vi.fn(), documentScanStatus: vi.fn(async () => ({ ok: true, data: { scan: "clean" } })) }));
 vi.mock("@/lib/actions/programs", () => ({ openLastFour: vi.fn() }));
 vi.mock("@/lib/vault/crypto", () => ({ fromBase64: () => new Uint8Array(), unseal: vi.fn() }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

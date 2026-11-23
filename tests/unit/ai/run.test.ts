@@ -190,6 +190,12 @@ const PROMPTS: Record<string, { today: boolean; why: string }> = {
   receptionist: { today: true, why: "booking and times: brain.ts gives call.today (todayWords) on every ask" },
   statement: { today: false, why: "reads the periods printed on a statement; the reader's checks bound the dates, not the prompt" },
   audit_answers: { today: false, why: "asks the industry's question as a customer would; the answer is a sample, never steered" },
+  // the grant desk's kinds (merged from the grant branch): each copies a date as its source writes it and never reads one against today
+  grant_facts: { today: false, why: "reads a customer's document for facts and their quotes; a date is kept as the document writes it" },
+  grant_extract: { today: false, why: "lists what a funder's official section states; every number and date as its quote writes it" },
+  grant_support: { today: false, why: "checks that a quote supports its statement; it reads no day" },
+  grant_infer: { today: false, why: "a funder profile's reasoned statements; the prompt allows no number or date at all" },
+  grant_brief: { today: false, why: "a strategy brief from its cited inputs; every date is written as what it cites holds it" },
 };
 
 describe("B12: today's date in every date-aware prompt", () => {
