@@ -17,6 +17,7 @@ import { statementReaderBlocked } from "@/lib/ai/statement";
 import { mask } from "@/lib/calls/transcript-text";
 import { replyInput } from "@/lib/conversations/suggest";
 import { fakeClaude } from "../receptionist/fixtures";
+import { TEST_RUN } from "./run-fixture";
 
 describe("fundingSafe", () => {
   it.each([
@@ -177,7 +178,7 @@ describe("runAiStep for a funding client", () => {
   const thread = "Contact: my EIN is 12-3456789 and DOB 01/15/1980\nContact: Ending balance $4,210.55\nTeam: Got it";
   it("strips every input value before the call", async () => {
     const { client, create } = fake(JSON.stringify({ text: "Thanks, we have it." }));
-    await runAiStep({ kind: "reply", channel: "sms", input: { "thread.messages": thread, "contact.first_name": "Ana" }, guardrails: [], funding: true, client });
+    await runAiStep({ run: TEST_RUN, timeZone: "UTC", kind: "reply", channel: "sms", input: { "thread.messages": thread, "contact.first_name": "Ana" }, guardrails: [], funding: true, client });
     const data = sentData(create);
     expect(data).not.toMatch(/3456789|1980|4,210/);
     expect(data).toContain("my EIN is [removed] and DOB [removed]");
@@ -185,24 +186,24 @@ describe("runAiStep for a funding client", () => {
   });
   it("leaves another client's input as it was", async () => {
     const { client, create } = fake(JSON.stringify({ text: "Thanks, we have it." }));
-    await runAiStep({ kind: "reply", channel: "sms", input: { "thread.messages": "Contact: born 01/15/1980" }, guardrails: [], funding: false, client });
+    await runAiStep({ run: TEST_RUN, timeZone: "UTC", kind: "reply", channel: "sms", input: { "thread.messages": "Contact: born 01/15/1980" }, guardrails: [], funding: false, client });
     expect(sentData(create)).toContain("01/15/1980");
   });
   it("strips a call transcript and a workflow step's values too", async () => {
     const call = fake(JSON.stringify({ wanted: "A loan.", agreed: "Nothing agreed.", next_step: "Send statements." }));
-    await runAiStep({ kind: "call", input: { "call.transcript": "Contact: account number 4421 and routing 021000021" }, guardrails: [], funding: true, client: call.client });
+    await runAiStep({ run: TEST_RUN, timeZone: "UTC", kind: "call", input: { "call.transcript": "Contact: account number 4421 and routing 021000021" }, guardrails: [], funding: true, client: call.client });
     expect(sentData(call.create)).toContain("account number [removed] and routing [removed]");
     const step = fake(JSON.stringify({ label: "question" }));
-    await runAiStep({ kind: "classify", input: { "message.last_inbound": "DOB March 3, 1975" }, labels: ["question", "other"], guardrails: [], funding: true, client: step.client });
+    await runAiStep({ run: TEST_RUN, timeZone: "UTC", kind: "classify", input: { "message.last_inbound": "DOB March 3, 1975" }, labels: ["question", "other"], guardrails: [], funding: true, client: step.client });
     expect(sentData(step.create)).toContain("DOB [removed]");
   });
   // review M2: a draft step's instructions reach the system prompt stripped too
   it("strips a draft step's instructions before they enter the system prompt", async () => {
     const { client, create } = fake(JSON.stringify({ text: "Thanks for your file." }));
-    await runAiStep({ kind: "draft", input: {}, guardrails: [], instructions: "Thank them; their EIN is 12-3456789", funding: true, client });
+    await runAiStep({ run: TEST_RUN, timeZone: "UTC", kind: "draft", input: {}, guardrails: [], instructions: "Thank them; their EIN is 12-3456789", funding: true, client });
     expect(sent(create).system).toContain("their EIN is [removed]");
     const other = fake(JSON.stringify({ text: "Thanks for your file." }));
-    await runAiStep({ kind: "draft", input: {}, guardrails: [], instructions: "Thank them; their EIN is 12-3456789", funding: false, client: other.client });
+    await runAiStep({ run: TEST_RUN, timeZone: "UTC", kind: "draft", input: {}, guardrails: [], instructions: "Thank them; their EIN is 12-3456789", funding: false, client: other.client });
     expect(sent(other.create).system).toContain("12-3456789");
   });
 });
@@ -222,19 +223,19 @@ describe("runAiStructured and streamReceptionist for a funding client", () => {
   it("runAiStructured strips every string in its JSON input and keeps the JSON", async () => {
     const { client, create } = fake(JSON.stringify({ ok: true }));
     const input = JSON.stringify({ notes: ["EIN 12-3456789", "Ending balance 4,210.55"], owner: { dob: "DOB: 01/15/1980" }, pages: 3 });
-    await runAiStructured({ kind: "fact_check", system: "S", input, schema: z.object({ ok: z.boolean() }), funding: true, client });
+    await runAiStructured({ run: TEST_RUN, kind: "fact_check", system: "S", input, schema: z.object({ ok: z.boolean() }), funding: true, client });
     const data = sentData(create);
     expect(data).not.toMatch(/3456789|1980|4,210/);
     expect(JSON.parse(data.replace(/^<input>\n|\n<\/input>$/g, "").replace(/\\u003c/g, "<"))).toEqual({ notes: ["EIN [removed]", "[removed]"], owner: { dob: "DOB: [removed]" }, pages: 3 });
     const other = fake(JSON.stringify({ ok: true }));
-    await runAiStructured({ kind: "fact_check", system: "S", input, schema: z.object({ ok: z.boolean() }), funding: false, client: other.client });
+    await runAiStructured({ run: TEST_RUN, kind: "fact_check", system: "S", input, schema: z.object({ ok: z.boolean() }), funding: false, client: other.client });
     expect(sentData(other.create)).toContain("12-3456789");
   });
   it("streamReceptionist strips the caller's turns and the call's facts", async () => {
     const { client, create } = fakeClaude({ chunks: ["Thanks."] });
     const system = receptionistSystem({ business: "Our Funding", never: [], script: "Greet.", knowledge: "", funding: true });
     const turns = [{ who: "caller" as const, text: "My DOB is 01/15/1980 and my SSN is 123 - 45 - 6789" }];
-    for await (const _ of streamReceptionist({ system, facts: { "call.note": "EIN 12-3456789" }, tools: [], turns, funding: true, client: client as unknown as Anthropic })) void _;
+    for await (const _ of streamReceptionist({ run: TEST_RUN, system, facts: { "call.note": "EIN 12-3456789" }, tools: [], turns, funding: true, client: client as unknown as Anthropic })) void _;
     const params = JSON.stringify(create.mock.calls[0]![0]);
     expect(params).not.toMatch(/1980|6789|3456789/);
     expect(params).toContain("My DOB is [removed] and my SSN is [removed]");
@@ -303,6 +304,25 @@ describe("the doors to the model", () => {
     expect(calls.filter((c) => !/\bfunding\s*[:,}]/.test(c.args)).map((c) => `${c.file} ${c.name}`)).toEqual([]);
     const literalFalse = [...new Set(calls.filter((c) => /\bfunding\s*:\s*false\b/.test(c.args)).map((c) => c.file))].sort();
     expect(literalFalse).toEqual(Object.keys(FUNDING_FALSE).sort());
+  });
+  // Task AIO-1 Part A (B3, B4, B12): every door takes a run (its ai_run_begin refuses while AI is off for the client, and writes the ledger row),
+  // each door file asks a run for each call to the model, and every runAiStep names the client's time zone (today's date in its prompt)
+  it("every call of a door names its run, and each door file asks a run for each call to the model", () => {
+    const named = ["runAiStep", "runAiStructured", "streamReceptionist", "readStatement"];
+    const calls = SRC.flatMap((s) => named.flatMap((name) => callsOf(s.text, name).map((args) => ({ file: s.file, name, args }))));
+    expect(calls.filter((c) => !/\brun\s*[:,}]/.test(c.args)).map((c) => `${c.file} ${c.name}`)).toEqual([]);
+    expect(calls.filter((c) => c.name === "runAiStep" && !/\btimeZone\s*[:,}]/.test(c.args)).map((c) => c.file)).toEqual([]);
+    // the audit's answers take the run as their last argument
+    const answers = SRC.flatMap((s) => callsOf(s.text, "runAnswerCheck").map((args) => ({ file: s.file, args })));
+    expect(answers.length).toBeGreaterThanOrEqual(1);
+    expect(answers.filter((c) => !/,\s*run\s*$/.test(c.args)).map((c) => c.file)).toEqual([]);
+    for (const file of Object.keys(MODEL_DOORS)) {
+      const text = SRC.find((s) => s.file === file)!.text;
+      const modelCalls = (text.match(/\bmessages\s*\.\s*(?:create|stream)\s*\(/g) ?? []).length;
+      const asked = (text.match(/\bmetered\s*\(|\brun\s*\.\s*begin\s*\(/g) ?? []).length - (text.match(/\bfunction\s+metered\s*\(/g) ?? []).length;
+      expect(modelCalls, file).toBeGreaterThan(0);
+      expect(asked, file).toBeGreaterThanOrEqual(modelCalls);
+    }
   });
 });
 
