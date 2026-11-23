@@ -48,13 +48,13 @@ test.describe.serial("Settings, AI", () => {
     await expect(table.getByRole("columnheader")).toHaveText(["When", "What", "Result", "Tokens in", "Tokens out", "Cost"]);
     await axe(page);
     // the filters
-    await page.getByLabel("What").selectOption("suggest");
+    await page.getByLabel("What", { exact: true }).selectOption("suggest");
     await page.getByRole("button", { name: "Show" }).click();
     await expect(page).toHaveURL(/door=suggest/);
     await expect(table.getByRole("row")).toHaveCount(2);
     await expect(table.getByRole("row").nth(1)).toContainText("Suggested reply");
-    await page.getByLabel("What").selectOption("");
-    await page.getByLabel("Result").selectOption("timeout");
+    await page.getByLabel("What", { exact: true }).selectOption("");
+    await page.getByLabel("Result", { exact: true }).selectOption("timeout");
     await page.getByRole("button", { name: "Show" }).click();
     await expect(page.getByText("Nothing AI ran matches these choices.")).toBeVisible();
 

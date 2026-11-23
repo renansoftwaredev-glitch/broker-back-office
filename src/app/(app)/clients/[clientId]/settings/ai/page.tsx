@@ -62,20 +62,20 @@ export default async function AiSettingsPage({ params, searchParams }: PageProps
           {`This month: ${plural(calls.count ?? 0, "call")}, ${dollars(spent)}.`}
         </p>
         <form method="get" className="flex flex-wrap items-end gap-3">
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="font-medium">What</span>
-            <select name="door" defaultValue={door ?? ""} className="h-9 rounded-md border bg-background px-2">
+          <div className="flex flex-col gap-1 text-sm">
+            <label htmlFor="ai-door" className="font-medium">What</label>
+            <select id="ai-door" name="door" defaultValue={door ?? ""} className="h-9 rounded-md border bg-background px-2">
               <option value="">Everything</option>
               {Object.entries(AI_DOORS).map(([key, words]) => <option key={key} value={key}>{words}</option>)}
             </select>
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="font-medium">Result</span>
-            <select name="status" defaultValue={status ?? ""} className="h-9 rounded-md border bg-background px-2">
+          </div>
+          <div className="flex flex-col gap-1 text-sm">
+            <label htmlFor="ai-status" className="font-medium">Result</label>
+            <select id="ai-status" name="status" defaultValue={status ?? ""} className="h-9 rounded-md border bg-background px-2">
               <option value="">Any result</option>
               {STATUSES.map((s) => <option key={s} value={s}>{AI_RUN_STATUS_WORDS[s]}</option>)}
             </select>
-          </label>
+          </div>
           <button type="submit" className="h-9 rounded-md border px-3 text-sm font-medium">Show</button>
         </form>
         {shown.length === 0 ? (
