@@ -9,6 +9,7 @@
 // receptionist's knowledge, JSON numbers, the doors' imports.
 import type Anthropic from "@anthropic-ai/sdk";
 import { readdirSync, readFileSync } from "node:fs";
+import { posix } from "node:path";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -287,15 +288,21 @@ function callsOf(text: string, name: string): string[] {
 
 // AIO-1 fix round 1 (security M1, M2, L4; correctness L6), read from the syntax tree (comments and strings never count): every call that
 // reaches the model through the SDK (anything on .messages and .completions but a list's own methods: create, stream, parse, toolRunner,
-// countTokens, batches; and the beta agent APIs), the function each sits in, and where every run comes from.
+// countTokens, batches; and the beta agent APIs) and the function each sits in.
+// Fix round 2 (security L1, L2; EN1012): which files load the SDK's code, the client factory, the answer client and the key, each import
+// resolved to its file; in the files that hold a live client, .messages and .completions only as a call's own callee (no aliasing); AiRun
+// nominal (its brand, src/lib/ai/run-brand.ts, loaded by run.ts and step.ts only), so no file but run.ts makes a run; each call inside
+// metered(<its own run>)'s callback or right after its own unconditional begin. Every check reads one source, so the plants below (the
+// security re-review's probe and more, kept here as fixtures, never in src) go through the same code as src.
+type Source = { file: string; text: string };
 const LIST_METHODS = new Set(["at", "concat", "entries", "every", "filter", "find", "findIndex", "findLast", "findLastIndex", "flat", "flatMap", "forEach",
   "includes", "indexOf", "join", "keys", "lastIndexOf", "map", "pop", "push", "reduce", "reduceRight", "reverse", "shift", "slice", "some", "sort",
   "splice", "toReversed", "toSorted", "toSpliced", "unshift", "values", "with", "get", "set", "has", "delete", "clear", "add"]);
 const AGENT_APIS = new Set(["sessions", "agents", "deployments", "deploymentRuns", "dreams", "environments"]);
-const TREES = new Map<string, ts.SourceFile>();
-const tree = (s: { file: string; text: string }) => {
-  let found = TREES.get(s.file);
-  if (!found) TREES.set(s.file, (found = ts.createSourceFile(s.file, s.text, ts.ScriptTarget.Latest, true, s.file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS)));
+const TREES = new WeakMap<Source, ts.SourceFile>();
+const tree = (s: Source) => {
+  let found = TREES.get(s);
+  if (!found) TREES.set(s, (found = ts.createSourceFile(s.file, s.text, ts.ScriptTarget.Latest, true, s.file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS)));
   return found;
 };
 const walk = (node: ts.Node, visit: (node: ts.Node) => void) => {
@@ -310,7 +317,8 @@ const chain = (node: ts.Expression): string[] => {
   if (ts.isCallExpression(node)) return [...chain(node.expression), "()"];
   return [ts.isIdentifier(node) ? node.text : "?"];
 };
-function sdkCalls(s: { file: string; text: string }): ts.Node[] {
+const lineOf = (s: Source, node: ts.Node) => `${s.file}:${tree(s).getLineAndCharacterOfPosition(node.getStart()).line + 1}`;
+function sdkCalls(s: Source): ts.Node[] {
   const found: ts.Node[] = [];
   walk(tree(s), (node) => {
     if (ts.isCallExpression(node)) {
@@ -322,37 +330,253 @@ function sdkCalls(s: { file: string; text: string }): ts.Node[] {
   });
   return found;
 }
-// the outermost function a node sits in (a call inside metered's callback belongs to the function that calls metered)
-const outerFunction = (node: ts.Node): ts.SignatureDeclaration | null => {
-  let outer: ts.SignatureDeclaration | null = null;
-  for (let at: ts.Node | undefined = node.parent; at; at = at.parent) if (ts.isFunctionLike(at)) outer = at;
-  return outer;
-};
-const paramNames = (fn: ts.SignatureDeclaration) => fn.parameters.map((p) => p.name.getText());
-// a run that is a function's own: `run` or `<a parameter>.run`, a parameter of a function the expression sits in
-const ownRun = (expr: ts.Expression) => {
-  const m = /^(?:(\w+)\.)?run$/.exec(expr.getText());
-  if (!m) return false;
-  for (let at: ts.Node | undefined = expr.parent; at; at = at.parent) if (ts.isFunctionLike(at) && paramNames(at).includes(m[1] ?? "run")) return true;
-  return false;
-};
-const callee = (call: ts.CallExpression) => chain(call.expression).at(-1);
 
-// the first test parses every src file (about 2 s on a busy machine): room for a slower one
+// Every module a file loads (import, export ... from, import x = require, import(), require(); createRequire and a specifier that is not
+// a literal as "(computed)"), as its file when it is ours (the @/ alias and relative paths resolved) or as written, with the values it takes:
+// "default", "*" (the whole module) or a named export; none for a type-only import
+const SCRIPTS = sources("scripts").map((file) => file.replaceAll("\\", "/")).filter((file) => !file.startsWith("scripts/spikes/")).map((file) => ({ file, text: readFileSync(file, "utf8") }));
+const FILES = new Set([...SRC, ...SCRIPTS].map((s) => s.file));
+const resolve = (file: string, spec: string) => {
+  const base = spec.startsWith("@/") ? `src/${spec.slice(2)}` : spec.startsWith(".") ? posix.join(posix.dirname(file), spec) : null;
+  return base === null ? spec : ([base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`].find((path) => FILES.has(path)) ?? base);
+};
+type Load = { from: string; names: string[]; node: ts.Node };
+function loads(s: Source): Load[] {
+  const out: Load[] = [];
+  const add = (node: ts.Node, spec: ts.Expression | undefined, names: string[]) =>
+    void out.push({ from: spec && ts.isStringLiteralLike(spec) ? resolve(s.file, spec.text) : "(computed)", names, node });
+  walk(tree(s), (node) => {
+    if (ts.isImportDeclaration(node)) {
+      const clause = node.importClause;
+      const bound = clause?.namedBindings;
+      add(node, node.moduleSpecifier, !clause ? ["(side effect)"] : clause.isTypeOnly ? [] : [
+        ...(clause.name ? ["default"] : []),
+        ...(bound && ts.isNamespaceImport(bound) ? ["*"] : []),
+        ...(bound && ts.isNamedImports(bound) ? bound.elements.filter((e) => !e.isTypeOnly).map((e) => (e.propertyName ?? e.name).text) : []),
+      ]);
+    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
+      const clause = node.exportClause;
+      add(node, node.moduleSpecifier, node.isTypeOnly ? [] : !clause || ts.isNamespaceExport(clause) ? ["*"] : clause.elements.filter((e) => !e.isTypeOnly).map((e) => (e.propertyName ?? e.name).text));
+    } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+      add(node, node.moduleReference.expression, node.isTypeOnly ? [] : ["*"]);
+    } else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === "require"))) {
+      add(node, node.arguments[0], ["*"]);
+    } else if (ts.isIdentifier(node) && node.text === "createRequire") {
+      add(node, undefined, ["*"]);
+    }
+  });
+  return out;
+}
+
+const STEP = "src/lib/ai/step.ts";
+const RUN = "src/lib/ai/run.ts";
+const BRAND = "src/lib/ai/run-brand.ts";
+const ANSWERS = "src/lib/business-audit/answers.ts";
+const SERVICES = "src/lib/business-audit/services.ts";
+const sdk = (from: string) => from === "@anthropic-ai/sdk" || from.startsWith("@anthropic-ai/sdk/");
+// L1: the only files that load the SDK's code (default, namespace, named, import(), require, export from), whichever path; every other file
+// takes its types only (import type)
+const SDK_LOADERS: Record<string, string> = {
+  [STEP]: "the client factory (anthropic), the errors it maps and the structured-output helper (statement.ts takes that from here)",
+  [ANSWERS]: "the audit's answer client (answerClient) and the errors it maps",
+};
+const SDK_ERROR_ONLY: Record<string, string> = { "src/lib/funding/statement-server.ts": "APIError only: a failed read's own error for its log line (callFailure)" };
+const sdkLoaded = (s: Source) =>
+  s.file in SDK_LOADERS
+    ? []
+    : loads(s)
+        .filter((l) => (sdk(l.from) || l.from === "(computed)") && l.names.length > 0 && !(s.file in SDK_ERROR_ONLY && l.from === "@anthropic-ai/sdk" && l.names.every((n) => n === "APIError")))
+        .map((l) => `${lineOf(s, l.node)} ${l.from} ${l.names.join(", ")}`);
+// L1: the live clients a file can take from us, by any import (named, renamed, the whole module), and the only files that take each
+const CLIENTS = [
+  { from: STEP, name: "anthropic", takers: ["src/lib/ai/statement.ts"] },
+  { from: ANSWERS, name: "answerClient", takers: [SERVICES] },
+];
+const clientTaken = (s: Source) =>
+  loads(s).flatMap((l) => CLIENTS.filter((c) => l.from === c.from && !c.takers.includes(s.file) && l.names.some((n) => n === c.name || n === "*")).map((c) => `${lineOf(s, l.node)} ${c.name}`));
+// L1: the key, and the version header a hand-made request needs, named only where the two clients are made; process.env read whole or by a
+// computed name only where listed, so a name built from parts cannot reach the key
+const KEY_READERS = [STEP, ANSWERS];
+const ENV_WHOLE: Record<string, string> = {
+  "src/lib/connectors/test-override.ts": "testBase reads the override its caller names (ANTHROPIC_BASE_URL and the like), never a key",
+  "src/lib/csp.ts": "cspFor's env, a parameter for its tests; named entries only",
+  "src/lib/supabase/debug-queries.ts": "queryFetch's and slowMs's env, a parameter for their tests; named entries only",
+};
+function keyNamed(s: Source): string[] {
+  const found: string[] = [];
+  walk(tree(s), (node) => {
+    const words = ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node) ? node.text : null;
+    if (words !== null && !KEY_READERS.includes(s.file) && /ANTHROPIC_API_KEY|anthropic-version/i.test(words)) found.push(`${lineOf(s, node)} ${words.slice(0, 40)}`);
+    if (ts.isPropertyAccessExpression(node) && chain(node).slice(-2).join(".") === "process.env" && !(s.file in ENV_WHOLE)) {
+      const by = node.parent;
+      const named = (ts.isPropertyAccessExpression(by) && by.expression === node) || (ts.isElementAccessExpression(by) && by.expression === node && ts.isStringLiteralLike(by.argumentExpression));
+      if (!named) found.push(`${lineOf(s, node)} process.env whole or by a computed name`);
+    }
+  });
+  return found;
+}
+// L1: in the files that hold a live client (the doors, and the audit's services, which hold answerClient's), .messages and .completions
+// only as the callee chain of a call: never put in a variable, destructured, handed on or applied
+const CLIENT_HOLDERS = [STEP, "src/lib/ai/statement.ts", ANSWERS, SERVICES];
+function looseResources(s: Source): string[] {
+  if (!CLIENT_HOLDERS.includes(s.file)) return [];
+  const found: string[] = [];
+  walk(tree(s), (node) => {
+    const name = ts.isPropertyAccessExpression(node)
+      ? node.name.text
+      : ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)
+        ? node.argumentExpression.text
+        : ts.isBindingElement(node)
+          ? (node.propertyName ?? node.name).getText()
+          : null;
+    if (name !== "messages" && name !== "completions") return;
+    let at: ts.Node = node;
+    while (ts.isNonNullExpression(at.parent) || ts.isParenthesizedExpression(at.parent) || ((ts.isPropertyAccessExpression(at.parent) || ts.isElementAccessExpression(at.parent)) && at.parent.expression === at)) at = at.parent;
+    if (ts.isBindingElement(node) || !(ts.isCallExpression(at.parent) && at.parent.expression === at)) found.push(`${lineOf(s, node)} ${node.getText().slice(0, 60)}`);
+  });
+  return found;
+}
+// L2: each call inside the callback of metered(<the function's own run>, ...) (step.ts's metered, which begins first), or after
+// `const <x> = await <the function's own run>.begin(...)`, a statement of the function's own body (never under an if, a choice or a try,
+// never voided, always awaited); one call to a begin, and none in a loop
+const nearestFunction = (node: ts.Node): ts.SignatureDeclaration | undefined => {
+  for (let at = node.parent; at; at = at.parent) if (ts.isFunctionLike(at)) return at;
+  return undefined;
+};
+// a function's own run: its parameter `run`, or `<a parameter>.run`
+const ownRun = (fn: ts.SignatureDeclaration, expr: ts.Expression | undefined) => {
+  const m = expr ? /^(?:(\w+)\.)?run$/.exec(expr.getText()) : null;
+  return !!m && fn.parameters.some((p) => p.name.getText() === (m[1] ?? "run"));
+};
+const begins = (st: ts.Statement, fn: ts.SignatureDeclaration) => {
+  if (!ts.isVariableStatement(st) || !(st.declarationList.flags & ts.NodeFlags.Const) || st.declarationList.declarations.length !== 1) return false;
+  const init = st.declarationList.declarations[0]!.initializer;
+  return !!init && ts.isAwaitExpression(init) && ts.isCallExpression(init.expression) && ts.isPropertyAccessExpression(init.expression.expression)
+    && init.expression.expression.name.text === "begin" && ownRun(fn, init.expression.expression.expression);
+};
+function unbegun(s: Source): string[] {
+  const all = sdkCalls(s);
+  return all.filter((call) => {
+    const fn = nearestFunction(call);
+    if (!fn || all.filter((other) => nearestFunction(other) === fn).length > 1) return true;
+    for (let at = call.parent; at !== fn; at = at.parent) if (ts.isIterationStatement(at, false)) return true;
+    const by = fn.parent;
+    if (ts.isCallExpression(by) && ts.isIdentifier(by.expression) && by.expression.text === "metered" && by.arguments[2] === fn) {
+      const outer = nearestFunction(by);
+      const stepMetered = s.file === STEP || loads(s).some((l) => l.from === STEP && l.names.includes("metered"));
+      return !(outer && ownRun(outer, by.arguments[0]) && stepMetered);
+    }
+    const body = (fn as ts.FunctionLikeDeclaration).body;
+    return !(body && ts.isBlock(body) && body.statements.some((st) => st.end <= call.getStart() && begins(st, fn)));
+  }).map((call) => lineOf(s, call));
+}
+// L2: no run but run.ts's. The brand makes TypeScript refuse a class, a literal or a wrapper's hand-made run (run-nominal.test.ts); these
+// hold what it cannot: no file but run.ts and step.ts loads the brand, scriptRun stays in scripts/, no cast reaches a run (to AiRun or a
+// door's input, nor `run: x as never`), and no `begin` member outside run.ts (a real run spread or assigned over with its begin swapped)
+const brandTaken = (s: Source) => ([RUN, STEP].includes(s.file) ? [] : loads(s).filter((l) => l.from === BRAND).map((l) => lineOf(s, l.node)));
+function scriptRunInSrc(s: Source): string[] {
+  if (!s.file.startsWith("src/") || s.file === RUN) return [];
+  const found = loads(s).filter((l) => l.from === RUN && l.names.includes("*")).map((l) => `${lineOf(s, l.node)} run.ts whole`);
+  walk(tree(s), (node) => void (ts.isIdentifier(node) && node.text === "scriptRun" && found.push(lineOf(s, node))));
+  return found;
+}
+const DOOR_INPUT = /\b(?:AiRun|RunAiStepInput|ReadInput)\b|typeof (?:runAiStep|runAiStructured|streamReceptionist|readStatement|runAnswerCheck|factCheck)\b/;
+function runCasts(s: Source): string[] {
+  const found: string[] = [];
+  const cast = (n: ts.Node | undefined): boolean => {
+    while (n && ts.isParenthesizedExpression(n)) n = n.expression;
+    return !!n && (ts.isAsExpression(n) || ts.isTypeAssertionExpression(n));
+  };
+  walk(tree(s), (node) => {
+    if ((ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) && DOOR_INPUT.test(node.type.getText())) found.push(`${lineOf(s, node)} as ${node.type.getText()}`);
+    if (ts.isPropertyAssignment(node) && node.name.getText() === "run" && cast(node.initializer)) found.push(`${lineOf(s, node)} run: a cast`);
+    if (ts.isCallExpression(node) && ["runAnswerCheck", "answers"].includes(chain(node.expression).at(-1)!) && cast(node.arguments.at(-1))) found.push(`${lineOf(s, node)} a cast run`);
+  });
+  return found;
+}
+function beginMembers(s: Source): string[] {
+  if (s.file === RUN) return [];
+  const found: string[] = [];
+  walk(tree(s), (node) => {
+    const members: readonly { name?: ts.Node }[] = ts.isObjectLiteralExpression(node) ? node.properties : ts.isClassLike(node) ? node.members : [];
+    for (const m of members) if (m.name && /^\[?["'`]?begin["'`]?\]?$/.test(m.name.getText())) found.push(lineOf(s, m.name));
+  });
+  return found;
+}
+const CHECKS = { sdkLoaded, clientTaken, keyNamed, looseResources, unbegun, brandTaken, scriptRunInSrc, runCasts, beginMembers };
+
+const OUT = "src/lib/outreach/plant.ts"; // a file that is no door
+const PLANTS: [string, string, string, keyof typeof CHECKS][] = [
+  // the security re-review's probe (task-aio-1a-fix-1-security-review.md L1, L2; pin-probe.cjs): each scored zero on fix round 1's pin
+  ["a renamed default import", OUT, `import Claude from "@anthropic-ai/sdk";\nexport async function judge() { const m = new Claude().messages; return m.create({ model: "x", max_tokens: 1, messages: [] }); }`, "sdkLoaded"],
+  ["the factory by a relative path", OUT, `import { anthropic } from "../ai/step";\nexport async function judge() { const m = anthropic().beta.messages; return m.parse({} as never); }`, "clientTaken"],
+  ["the factory through a namespace", OUT, `import * as step from "@/lib/ai/step";\nexport async function judge() { const m = step.anthropic().messages; return m.create({} as never); }`, "clientTaken"],
+  ["the SDK through import()", OUT, `export async function judge() { const { default: A } = await import("@anthropic-ai/sdk"); const m = new A().messages; return m.create({} as never); }`, "sdkLoaded"],
+  ["Reflect.apply on the factory's client", OUT, `import { anthropic } from "../ai/step";\nexport async function judge() { const c = anthropic(); return Reflect.apply(c.messages.create, c.messages, [{}]); }`, "clientTaken"],
+  ["a fetch to a host built from parts", OUT, `export async function judge() { const h = ["api", "anthropic", "com"].join("."); return fetch("https://" + h + "/v1/" + "messages", { method: "POST", headers: { "x-api-key": process.env.ANTHROPIC_API_KEY! } }); }`, "keyNamed"],
+  ["a class with begin()", OUT, `class R { async begin() { return async () => {}; } }\nexport const r = new R();`, "beginMembers"],
+  ["a begin with an optional second parameter", OUT, `export const r = { begin: async (model: string, _x?: number) => async () => {} };`, "beginMembers"],
+  ["the probe's control, a direct call", OUT, `import { anthropic } from "../ai/step";\nexport async function judge() { return anthropic().messages.create({} as never); }`, "clientTaken"],
+  // L1: aliasing inside the files that hold a client
+  ["a resource in a variable, in a door", STEP, `export async function judge(p: { run: AiRun }) { const finish = await p.run.begin("m"); const j = anthropic().messages; return j.create({} as never); }`, "looseResources"],
+  ["Reflect.apply, in a door", "src/lib/ai/statement.ts", `export async function judge(run: AiRun) { const finish = await run.begin("m"); const c = anthropic(); return Reflect.apply(c.messages.create, c.messages, [{}]); }`, "looseResources"],
+  ["a destructured resource, in a door", ANSWERS, `export async function judge(client: Anthropic) { const { messages } = client.beta; return messages.create({} as never); }`, "looseResources"],
+  ["the answer client's resource handed on", SERVICES, `export const judge = () => run(answerClient()!.beta.messages);`, "looseResources"],
+  // L1: more ways to the SDK and the key
+  ["require()", OUT, `export const A = require("@anthropic-ai/sdk");`, "sdkLoaded"],
+  ["a require made by createRequire", OUT, `import { createRequire } from "node:module";\nexport const A = createRequire(import.meta.url)("@anthropic-ai/sdk");`, "sdkLoaded"],
+  ["import x = require()", OUT, `import A = require("@anthropic-ai/sdk");`, "sdkLoaded"],
+  ["a re-export", OUT, `export { default } from "@anthropic-ai/sdk";`, "sdkLoaded"],
+  ["a subpath's code", OUT, `import { BaseAnthropic } from "@anthropic-ai/sdk/client";`, "sdkLoaded"],
+  ["more than APIError for the statement worker", "src/lib/funding/statement-server.ts", `import { APIError, AuthenticationError } from "@anthropic-ai/sdk";`, "sdkLoaded"],
+  ["the answer client renamed", OUT, `import { answerClient as live } from "@/lib/business-audit/answers";`, "clientTaken"],
+  ["the answer client's module through import()", OUT, `export const judge = async () => (await import("../business-audit/answers"))["answer" + "Client"]();`, "clientTaken"],
+  ["the key by a built name", OUT, `export const key = () => process.env["ANTHROPIC_" + "API_KEY"];`, "keyNamed"],
+  ["the whole environment", OUT, `export const all = () => Object.entries(process.env);`, "keyNamed"],
+  ["the API's version header", OUT, `export const headers = { "anthropic-version": "2023-06-01" };`, "keyNamed"],
+  // L2: the begin before each call
+  ["void run.begin(m)", ANSWERS, `async function ask(client: Anthropic, run: AiRun) { void run.begin("m"); return client.beta.messages.create({} as never); }`, "unbegun"],
+  ["a begin under an if", ANSWERS, `async function ask(client: Anthropic, run: AiRun, go: boolean) { if (go) { const finish = await run.begin("m"); } return client.beta.messages.create({} as never); }`, "unbegun"],
+  ["a begin chosen by a condition", ANSWERS, `async function ask(client: Anthropic, run: AiRun, go: boolean) { const finish = go ? await run.begin("m") : null; return client.beta.messages.create({} as never); }`, "unbegun"],
+  ["a begin not awaited", ANSWERS, `async function ask(client: Anthropic, run: AiRun) { const finish = run.begin("m"); return client.beta.messages.create({} as never); }`, "unbegun"],
+  ["a begin after the call", ANSWERS, `async function ask(client: Anthropic, run: AiRun) { const m = await client.beta.messages.create({} as never); const finish = await run.begin("m"); return m; }`, "unbegun"],
+  ["one begin for calls in a loop", ANSWERS, `async function ask(client: Anthropic, run: AiRun, qs: string[]) { const finish = await run.begin("m"); for (const q of qs) await client.beta.messages.create({} as never); }`, "unbegun"],
+  ["one begin for two calls", ANSWERS, `async function ask(client: Anthropic, run: AiRun) { const finish = await run.begin("m"); return Promise.all([client.beta.messages.create({} as never), client.beta.messages.create({} as never)]); }`, "unbegun"],
+  ["another run's begin", ANSWERS, `const other = aiRun(db, "suggest");\nasync function ask(client: Anthropic, run: AiRun) { const finish = await other.begin("m"); return client.beta.messages.create({} as never); }`, "unbegun"],
+  ["metered with another run", STEP, `const other = aiRun(db, "suggest");\nasync function ask(p: { run: AiRun }) { return metered(other, "m", async () => anthropic().beta.messages.create({} as never), outUsage); }`, "unbegun"],
+  ["a call beside metered, not in it", STEP, `async function ask(p: { run: AiRun }) { await metered(p.run, "m", async () => 1, () => none); return anthropic().beta.messages.create({} as never); }`, "unbegun"],
+  ["a door's own metered", ANSWERS, `const metered = async (run: AiRun, m: string, call: () => Promise<unknown>) => call();\nasync function ask(client: Anthropic, run: AiRun) { return metered(run, "m", async () => client.beta.messages.create({} as never)); }`, "unbegun"],
+  // L2: no run but run.ts's
+  ["a real run with its begin swapped", OUT, `export const go = (run: AiRun) => runAiStep({ run: { ...run, begin: async () => async () => {} } } as never);`, "beginMembers"],
+  ["Object.assign over a real run", OUT, `export const go = (run: AiRun) => Object.assign({}, run, { begin: async () => async () => {} });`, "beginMembers"],
+  ["a cast to AiRun", OUT, `export const r = { go: 1 } as unknown as AiRun;`, "runCasts"],
+  ["a run cast away", OUT, `export const go = () => runAiStep({ funding: false, timeZone: "UTC", run: {} as never } as never);`, "runCasts"],
+  ["a last-argument run cast away", OUT, `export const go = () => runAnswerCheck(input, client, 0, {} as never);`, "runCasts"],
+  ["a whole door input cast", OUT, `export const go = () => runAiStep({} as Parameters<typeof runAiStep>[0]);`, "runCasts"],
+  ["the brand imported", OUT, `import { AI_RUN } from "@/lib/ai/run-brand";\nexport const r = { [AI_RUN]: true };`, "brandTaken"],
+  ["the brand by a relative path", "src/lib/ai/plant.ts", `import type { AI_RUN } from "./run-brand";`, "brandTaken"],
+  ["scriptRun in src", OUT, `import { scriptRun } from "@/lib/ai/run";\nexport const r = scriptRun();`, "scriptRunInSrc"],
+  ["run.ts's whole module in src", OUT, `export const r = async () => (await import("@/lib/ai/run"))["script" + "Run"]();`, "scriptRunInSrc"],
+];
+
 describe("the doors to the model", { timeout: 30_000 }, () => {
   it("only the listed files create a model client or call the SDK's model APIs (messages.*, completions.*, the beta agent APIs, a destructured create)", () => {
     const made = /new Anthropic\w*\b|\{[^}]*\b(?:create|stream|parse|toolRunner)\b[^}]*\}\s*=\s*[\w.]*\b(?:messages|completions)\b/;
     const doors = SRC.filter((s) => made.test(s.text) || sdkCalls(s).length > 0).map((s) => s.file).sort();
     expect(doors).toEqual(Object.keys(MODEL_DOORS).sort());
   });
-  // fix round 2 (m7)
-  it("only the statement reader imports the client factory, only the audit's services the answer client; nothing fetches Anthropic's API or uses a cloud client", () => {
-    const factory = /import\s*\{[^}]*\banthropic\b[^}]*\}\s*from\s*["'](?:@\/lib\/ai\/step|\.\/step)["']/;
-    expect(SRC.filter((s) => factory.test(s.text)).map((s) => s.file).sort()).toEqual(FACTORY_IMPORTERS);
+  // fix round 2 (m7); AIO-1 fix round 2 (security L1): every import resolved, so a relative, namespace or dynamic one counts
+  it("only step.ts and answers.ts load the SDK's code; only the statement reader takes the factory, only the audit's services the answer client; the key and the API in one place each", () => {
+    for (const check of [sdkLoaded, clientTaken, keyNamed, looseResources]) expect(SRC.flatMap(check), check.name).toEqual([]);
+    expect(SRC.filter((s) => loads(s).some((l) => sdk(l.from) && l.names.length > 0)).map((s) => s.file).sort()).toEqual([...Object.keys(SDK_LOADERS), ...Object.keys(SDK_ERROR_ONLY)].sort());
+    for (const file of KEY_READERS) expect(text(file), file).toMatch(/ANTHROPIC_API_KEY/);
     // AIO-1 fix round 1 (security M1): answerClient hands out a live client
-    expect(SRC.filter((s) => /\banswerClient\b/.test(s.text)).map((s) => s.file).sort()).toEqual(["src/lib/business-audit/answers.ts", "src/lib/business-audit/services.ts"]);
+    expect(SRC.filter((s) => /\banswerClient\b/.test(s.text)).map((s) => s.file).sort()).toEqual([ANSWERS, SERVICES]);
     expect(SRC.filter((s) => /AnthropicBedrock|AnthropicVertex|@anthropic-ai\/(?:bedrock|vertex)-sdk/.test(s.text)).map((s) => s.file)).toEqual([]);
     expect(SRC.filter((s) => /api\.anthropic\.com|\bv1\/(?:messages|complete)\b/.test(s.text)).map((s) => s.file).sort()).toEqual(Object.keys(API_HOST_NAMED));
+  });
+  it.each(PLANTS)("the pin catches %s", (_what, file, text, check) => {
+    expect(CHECKS[check]({ file, text })).not.toEqual([]);
   });
   it("every call of runAiStep, runAiStructured, streamReceptionist and receptionistSystem names funding, and false only where funding cannot be", () => {
     const calls = SRC.flatMap((s) =>
@@ -363,68 +587,27 @@ describe("the doors to the model", { timeout: 30_000 }, () => {
     const literalFalse = [...new Set(calls.filter((c) => /\bfunding\s*:\s*false\b/.test(c.args)).map((c) => c.file))].sort();
     expect(literalFalse).toEqual(Object.keys(FUNDING_FALSE).sort());
   });
-  // Task AIO-1 Part A (B3, B4, B12) and fix round 1 (security M2): the function that holds each call to the model begins that call's run
-  // itself, from its own required parameter, before the call, so no helper can reach the model without one
-  it("each call to the model sits in a function that begins its own run first", () => {
-    const loose: string[] = [];
-    let counted = 0;
-    for (const file of Object.keys(MODEL_DOORS)) {
-      const s = SRC.find((x) => x.file === file)!;
-      for (const call of sdkCalls(s)) {
-        counted++;
-        const fn = outerFunction(call);
-        const begun: ts.Node[] = [];
-        if (fn) walk(fn, (node) => {
-          if (!ts.isCallExpression(node) || node.getStart() > call.getStart()) return;
-          const runArg = callee(node) === "metered" ? node.arguments[0] : callee(node) === "begin" && ts.isPropertyAccessExpression(node.expression) ? node.expression.expression : undefined;
-          if (runArg && ownRun(runArg)) begun.push(node);
-        });
-        if (begun.length === 0) loose.push(`${file}:${s.text.slice(0, call.getStart()).split("\n").length}`);
-      }
-    }
-    expect(counted).toBeGreaterThanOrEqual(4); // ask, streamReceptionist, readStatement, the audit's ask
-    expect(loose).toEqual([]);
-    // the run each such function begins is a required parameter, typed AiRun (TypeScript then holds every caller to give one)
-    for (const [file, fn] of [["src/lib/ai/step.ts", "ask"], ["src/lib/ai/step.ts", "streamReceptionist"], ["src/lib/business-audit/answers.ts", "ask"]] as const) {
-      const declared = tree(SRC.find((x) => x.file === file)!).statements.find((st) => ts.isFunctionDeclaration(st) && st.name?.text === fn) as ts.FunctionDeclaration;
+  // Task AIO-1 Part A (B3, B4, B12), fix round 1 (security M2) and fix round 2 (security L2): the function that holds each call to the model
+  // begins that call's run itself, from its own required parameter, unconditionally, right before the call, so no helper reaches the model
+  // without one
+  it("each call to the model sits in metered(<its own run>)'s callback or right after its own unconditional begin", () => {
+    expect(Object.keys(MODEL_DOORS).flatMap((file) => sdkCalls(src(file))).length).toBeGreaterThanOrEqual(4); // ask, streamReceptionist, readStatement, the audit's ask
+    expect(Object.keys(MODEL_DOORS).flatMap((file) => unbegun(src(file)))).toEqual([]);
+    // metered begins first, unconditionally, and only then calls
+    expect(text(STEP)).toMatch(/export async function metered<T>\(run: AiRun, [\s\S]*?\): Promise<T> \{\r?\n {2}const finish = await run\.begin\(model\);\r?\n {2}let out: T;\r?\n {2}try \{\r?\n {4}out = await call\(\);/);
+    // the run each such function begins is a required parameter, typed AiRun (TypeScript then holds every caller to give a real one)
+    for (const [file, fn] of [[STEP, "ask"], [STEP, "streamReceptionist"], [ANSWERS, "ask"]] as const) {
+      const declared = tree(src(file)).statements.find((st) => ts.isFunctionDeclaration(st) && st.name?.text === fn) as ts.FunctionDeclaration;
       expect(declared.parameters.map((p) => p.getText()).join(", "), `${file} ${fn}`).toMatch(/\brun: AiRun\b/);
     }
     expect(text("src/lib/ai/statement.ts")).toMatch(/type ReadInput = \{[^}]*\brun: AiRun;/);
   });
-  // correctness L6, security L4: a door's run comes from aiRun (the client's own ledger and switches), or is the run its function was given
-  it("every run handed to a door in src comes from aiRun( or is its function's own; no run is made anywhere else", () => {
-    const TAKERS = new Set(["runAiStep", "runAiStructured", "streamReceptionist", "readStatement", "runAnswerCheck", "factCheck", "answers"]);
-    const passed: string[] = [];
-    const bad: string[] = [];
-    for (const s of SRC) {
-      if (s.file in MODEL_DOORS) continue;
-      walk(tree(s), (node) => {
-        // `answers` is the audit's services' own (services.answers), not any function of that name
-        if (!ts.isCallExpression(node) || !TAKERS.has(callee(node)!) || (callee(node) === "answers" && chain(node.expression).at(-2) !== "services")) return;
-        const named = node.arguments.flatMap((a) => (ts.isObjectLiteralExpression(a) ? a.properties : [])).find((p) => p.name?.getText() === "run");
-        const runArg = named && ts.isPropertyAssignment(named) ? named.initializer : named && ts.isShorthandPropertyAssignment(named) ? named.name : ["runAnswerCheck", "answers"].includes(callee(node)!) ? node.arguments.at(-1) : undefined;
-        const where = `${s.file} ${callee(node)}`;
-        passed.push(where);
-        if (!runArg || !((ts.isCallExpression(runArg) && callee(runArg) === "aiRun") || ownRun(runArg))) bad.push(where);
-      });
-    }
-    expect(passed.length).toBeGreaterThanOrEqual(16);
-    expect(bad).toEqual([]);
-    // no AiRun literal: no object with a begin(model) function (one parameter at most, as AiRun's), and AiRun named only as a parameter's
-    // or a field's type, outside run.ts and step.ts
-    const runLike = (p: ts.ObjectLiteralElementLike) =>
-      p.name?.getText() === "begin" && (ts.isMethodDeclaration(p) ? p.parameters.length <= 1 : ts.isPropertyAssignment(p) && ts.isFunctionLike(p.initializer) && p.initializer.parameters.length <= 1);
-    const made: string[] = [];
-    for (const s of SRC) {
-      if (s.file === "src/lib/ai/run.ts") continue;
-      walk(tree(s), (node) => {
-        if (ts.isObjectLiteralExpression(node) && node.properties.some(runLike)) made.push(`${s.file} a begin function`);
-        if (s.file !== "src/lib/ai/step.ts" && ts.isTypeReferenceNode(node) && node.typeName.getText() === "AiRun" && !ts.isParameter(node.parent) && !ts.isPropertySignature(node.parent))
-          made.push(`${s.file} AiRun as ${ts.SyntaxKind[node.parent.kind]}`);
-      });
-    }
-    expect(made).toEqual([]);
-    expect(calls("aiRun").length).toBeGreaterThanOrEqual(14);
+  // AIO-1 fix round 2 (security L2): the brand replaces fix round 1's walk of where each run came from
+  it("AiRun is nominal: only run.ts and step.ts load its brand, no cast or begin member makes a run, and scriptRun is the eval scripts' only", () => {
+    expect([...SRC, ...SCRIPTS].filter((s) => loads(s).some((l) => l.from === BRAND)).map((s) => s.file).sort()).toEqual([RUN, STEP]);
+    expect(text(STEP)).toMatch(/export type AiRun = \{ readonly \[AI_RUN\]: true; readonly begin: \(model: string\) => /);
+    for (const check of [brandTaken, scriptRunInSrc, runCasts, beginMembers]) expect([...SRC, ...SCRIPTS].flatMap(check), check.name).toEqual([]);
+    expect(SCRIPTS.filter((s) => /\bscriptRun\(\)/.test(s.text)).map((s) => s.file).sort()).toEqual(["scripts/demo-receptionist-eval.ts", "scripts/eval-outreach-check.ts", "scripts/statement-eval.ts"]);
   });
   it("every call of runAiStep names the client's time zone, and the audit's answers take the run last", () => {
     expect(SRC.flatMap((s) => callsOf(s.text, "runAiStep").filter((args) => !/\btimeZone\s*[:,}]/.test(args)).map(() => s.file))).toEqual([]);
@@ -437,10 +620,11 @@ describe("the doors to the model", { timeout: 30_000 }, () => {
     expect(Object.keys(AI_DOOR_JOBS).sort()).toEqual(Object.keys(AI_DOORS).sort());
     for (const job of Object.values(AI_DOOR_JOBS)) expect(Object.keys(AI_JOBS)).toContain(job);
     expect(Object.keys(AI_JOBS).filter((job) => !Object.values(AI_DOOR_JOBS).includes(job as never))).toEqual([]); // no job without a door
-    expect(text("src/lib/ai/run.ts")).toMatch(/const job = AI_DOOR_JOBS\[door\];[\s\S]*rpc\("ai_run_begin", \{ p_door: door, p_job: job, p_model: model \}\)/);
+    expect(text(RUN)).toMatch(/const job = AI_DOOR_JOBS\[door\];[\s\S]*rpc\("ai_run_begin", \{ p_door: door, p_job: job, p_model: model \}\)/);
     // a door named as a string, or either branch of a choice between two
     const literals = (node: ts.Expression): string[] =>
       ts.isStringLiteral(node) ? [node.text] : ts.isConditionalExpression(node) ? [...literals(node.whenTrue), ...literals(node.whenFalse)] : [];
+    expect(calls("aiRun").length).toBeGreaterThanOrEqual(14);
     const doors = calls("aiRun").map(({ file, node }) => ({ file, names: literals(node.arguments[1]!) }));
     expect(doors.filter((d) => d.names.length === 0 || d.names.some((n) => !(n in AI_DOORS))).map((d) => d.file)).toEqual([]);
     const blocked = calls("aiBlocked").map(({ file, node }) => ({ file, job: node.arguments[2] }));
@@ -456,7 +640,8 @@ function calls(name: string): { file: string; node: ts.CallExpression }[] {
     return out;
   });
 }
-const text = (file: string) => SRC.find((s) => s.file === file)!.text;
+const src = (file: string) => SRC.find((s) => s.file === file)!;
+const text = (file: string) => src(file).text;
 
 describe("the monthly cap", () => {
   const facts: AiFacts = { addon: true, tier: null, plan_counts: false, hipaa: false, never: [], jobs: [], used_microcents: 9_000_000_000, cap_cents: null };

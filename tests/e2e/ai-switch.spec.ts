@@ -7,17 +7,27 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, supe
 // ran, newest first, filtered by what and by result, with this month's total, and never a prompt or an answer. One press turns it back on.
 const ownerEmail = "e2e-ai-switch-owner@example.com";
 const staffEmail = "e2e-ai-switch-staff@example.com";
+const adminEmail = "e2e-ai-switch-admin@example.com";
 const CLIENT = "E2E AI Switch";
+const SPA = "E2E AI Switch Spa"; // fix round 2 (F2): a healthcare pack, where AI replies are never used
+const DEMO = "E2E AI Switch Demo"; // fix round 2 (F3): a client with a demo line
 let clientId: number;
+let spaId: number;
+let demoId: number;
 let owner: Awaited<ReturnType<typeof signedUp>>;
 let staff: Awaited<ReturnType<typeof signedUp>>;
+let admin: Awaited<ReturnType<typeof signedUp>>;
 
 test.describe.serial("Settings, AI", () => {
   test.beforeAll(async () => {
-    await deleteClientsNamed(CLIENT);
+    for (const name of [CLIENT, SPA, DEMO]) await deleteClientsNamed(name);
     owner = await signedUp(ownerEmail, { role: "owner" });
     clientId = await createPackClient(owner, CLIENT, "hvac");
     staff = await signedUp(staffEmail, { role: "staff", clientIds: [clientId] });
+    admin = await signedUp(adminEmail, { role: "admin" });
+    spaId = await createPackClient(owner, SPA, "med-spa");
+    demoId = await createPackClient(owner, DEMO, "hvac");
+    superuser(`insert into public.demo_prospects (agency_id, client_id, business_name, trade) select agency_id, id, 'Demo Air', 'hvac' from public.clients where id = ${demoId}`);
     // the ledger as the doors write it: three calls this month (the newest a refusal) and the month's use, which the ledger's sums agree with
     superuser(`insert into public.ai_runs (client_id, door, model, started_at, month, finished_at, status, input_tokens, output_tokens, cost_microcents, error_code)
       select ${clientId}, v.door, 'claude-haiku-5-5', now() - v.ago, private.usage_month(${clientId}), now() - v.ago + interval '2 seconds', v.status, v.i, v.o, v.cost, v.code
@@ -26,9 +36,10 @@ test.describe.serial("Settings, AI", () => {
     superuser(`insert into public.ai_usage (client_id, month, cost_microcents, calls) values (${clientId}, private.usage_month(${clientId}), 2000000, 3)`);
   });
   test.afterAll(async () => {
-    await deleteClientsNamed(CLIENT);
+    for (const name of [CLIENT, SPA, DEMO]) await deleteClientsNamed(name);
     await deleteUserByEmail(ownerEmail);
     await deleteUserByEmail(staffEmail);
+    await deleteUserByEmail(adminEmail);
   });
 
   test("the owner turns AI off with one press; the client says AI off; AI activity lists the runs with the month's total; back on", async ({ page }) => {
@@ -124,5 +135,43 @@ test.describe.serial("Settings, AI", () => {
       { action: "ai.job_turned_off", job: "call_summary" },
       { action: "ai.job_turned_on", job: "call_summary" },
     ]);
+  });
+
+  // AIO-1 fix round 2 (correctness F2): Auto-pilot and the suggestion when a text comes in can be pressed only where they can turn on, with
+  // Settings, AI replies' own words and values (its unlock count, and why AI replies are not used for this business)
+  test("Auto-pilot and the suggestion switch are disabled where they cannot turn on, with Settings, AI replies' words", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${clientId}/settings/ai`);
+    await hydrated(page);
+    const jobs = page.getByRole("region", { name: "AI jobs" });
+    await expect(jobs.getByRole("switch", { name: "Auto-pilot" })).toBeDisabled();
+    await expect(jobs.getByText("0 of 20 suggested replies sent. Auto-pilot unlocks at 20, so the team sees how suggested replies read first.")).toBeVisible();
+    await expect(jobs.getByRole("switch", { name: "Suggest a reply when a text comes in" })).toBeEnabled();
+    const health = "AI replies are not used for businesses whose industry pack handles health information.";
+    await page.goto(`/clients/${spaId}/settings/ai`);
+    await hydrated(page);
+    for (const name of ["Auto-pilot", "Suggest a reply when a text comes in"]) await expect(jobs.getByRole("switch", { name })).toBeDisabled();
+    await expect(jobs.getByText(health)).toHaveCount(2);
+    for (const name of ["Suggested replies", "Receptionist", "Call summaries"]) await expect(jobs.getByRole("switch", { name, exact: true })).toBeEnabled();
+    await axe(page);
+    await page.goto(`/clients/${spaId}/settings/ai-replies`);
+    await expect(page.getByText(health)).toBeVisible();
+  });
+
+  // AIO-1 fix round 2 (correctness F3): an admin sees the Demo line job too (the page asks the service role, read only, whether the client
+  // has a demo line; demo_prospects is the owners' to read)
+  test("an admin sees the Demo line job on a client with a demo line, and not on another", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, admin);
+    await page.goto(`/clients/${demoId}/settings/ai`);
+    await hydrated(page);
+    const jobs = page.getByRole("region", { name: "AI jobs" });
+    await expect(jobs.getByRole("switch", { name: "Demo line" })).toBeChecked();
+    await expect(jobs.getByText("Answers a prospect's typed demo and reads their website for the setup form.")).toBeVisible();
+    await page.goto(`/clients/${clientId}/settings/ai`);
+    await hydrated(page);
+    await expect(jobs.getByRole("switch")).toHaveCount(7);
+    await expect(jobs.getByRole("switch", { name: "Demo line" })).toHaveCount(0);
   });
 });
