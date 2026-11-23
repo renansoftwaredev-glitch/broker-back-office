@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { PDFDocument } from "@pdfme/pdf-lib";
 import { expect, test } from "@playwright/test";
 import { axe, hydrated } from "./helpers";
-import { addSigningField, corruptSignedCopy, createClientAsAdmin, deleteClientsNamed, seedSigningRequest, setDemoClient, setSigningAccessCode, setSigningEmailCode, signingEventKinds, signingMethods } from "./users";
+import { addSigningField, corruptSignedCopy, createClientAsAdmin, deleteClientsNamed, makePlatformOwner, restoreOwnAgency, seedSigningRequest, setDemoClient, setSigningAccessCode, setSigningEmailCode, signingEventKinds, signingMethods } from "./users";
 
 // The signer link, /s/<token> (engine Task 84a), opened in fresh browser contexts with no login. Each test seeds its own request with the
 // service role (the send form is Task 84b).
@@ -222,7 +222,8 @@ test("a stroke the browser cancels is kept, and nothing more is drawn until the 
 });
 
 // ES-2a fix round 3 (D1): a typed demo client emails no one, so its signer sees the code on the page and opens the document with it; a real
-// client's signer never sees a code on the page (here no email sender is set up, so the page says the code could not be emailed)
+// client's signer never sees a code on the page (here no email sender is set up, so the page says the code could not be emailed). C608: a
+// typed demo client shows its code only in our own agency, so the client's agency is named ours for the demo half and put back after.
 test("the code step shows a demo client's code on the page, and never a real client's", async ({ browser }) => {
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -238,7 +239,9 @@ test("the code step shows a demo client's code on the page, and never a real cli
   const demo = await seedSigningRequest(clientId, await contract());
   setSigningEmailCode(demo);
   setDemoClient(clientId, true);
+  let ownBefore: number | null | undefined;
   try {
+    ownBefore = await makePlatformOwner(clientId);
     await page.goto(`/s/${demo}`);
     await hydrated(page);
     await page.getByRole("button", { name: "Email me a code" }).click();
@@ -249,6 +252,7 @@ test("the code step shows a demo client's code on the page, and never a real cli
     await page.getByRole("button", { name: "Open the document" }).first().click();
     await expect(page.getByLabel("Type your name")).toBeVisible();
   } finally {
+    if (ownBefore !== undefined) restoreOwnAgency(ownBefore);
     setDemoClient(clientId, false);
   }
   await context.close();
