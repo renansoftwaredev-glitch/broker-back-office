@@ -52,4 +52,6 @@ stale disclosure rule, or a guidance item superseded or its licence ended, chang
 ## Phase 3's own flags (not in the packet)
 
 `public.grant_packet_flags` returns two keys beyond the four of spec §18.1, for the packet's own use: `disclosure_rule_ids` (every fresh
-disclosure rule, T51-b) and `stored_document_ids` (the workspace's documents whose file is stored, T51-d M-2). Phase 4 does not read them.
+disclosure rule, T51-b) and `stored_document_ids` (the workspace's documents whose file is stored, T51-d M-2). Phase 4 reads
+`disclosure_rule_ids` in its currency check (A10, ruling FR-u), so renaming or reshaping that key is a contract change. Phase 4 does not
+read `stored_document_ids`.
