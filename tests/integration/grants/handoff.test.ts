@@ -212,7 +212,8 @@ begin
                ('sample_application', 'A funded narrative', 'sample', 'Our note: a narrative that leads with jobs.', 'link_only', null, null, 25, false),
                ('reviewer_guidance', 'Old reviewer guide', 'old-guide', null, 'public_domain_us_gov', null, null, null, false),
                ('form_instructions', 'Ended form guide', 'ended', null, 'licensed', '{store,quote}', current_date - 1, null, true),
-               ('form_instructions', 'Store-only form guide', 'store-only', null, 'licensed', '{store}', null, null, true)) x (d, t, n, s, l, sc, e, m, own);
+               ('form_instructions', 'Store-only form guide', 'store-only', null, 'licensed', '{store}', null, null, true),
+               ('form_instructions', 'Quote-only form guide', 'quote-only', null, 'licensed', '{store,quote}', null, 40, true)) x (d, t, n, s, l, sc, e, m, own);
   for v_g in select id from public.grant_knowledge_items where opportunity_id = v_grant and doc_type in ('reviewer_guidance', 'playbook', 'form_instructions') loop
     insert into public.grant_knowledge_versions (item_id, owner_agency_id, text_hash, text_status, text_stored, page_starts, retrieved_from, data_origin)
     select v_g, owner_agency_id, encode(sha256(convert_to(v_g::text, 'UTF8')), 'hex'), 'read', true, '{0}', 'https://www.grants.gov', 'live' from public.grant_knowledge_items where id = v_g
@@ -237,6 +238,9 @@ end $$`);
 
   // the workspace's documents: a business plan uploaded sealed (its pages are read below), reviewer comments, a past application with the
   // client's permission, one whose permission was revoked, and a filing that was disposed of (its fact has no evidence left)
+  // no scanner is connected, so every file is unscanned: this agency reads them (allow); the scan cases below set its rule
+  sql(`insert into public.grant_settings (agency_id, unscanned_policy) values (${fx.agencyId}, 'allow')
+    on conflict (agency_id) do update set unscanned_policy = excluded.unscanned_policy`);
   session.client = owner.client;
   const { PDFDocument, StandardFonts } = await import("@pdfme/pdf-lib");
   const pdf = await PDFDocument.create();
@@ -463,10 +467,12 @@ it("leaves out what may not reach a writer: a removed claim or statement, supers
   for (const gone of [id.pastRevoked, id.comments]) expect(docIds).not.toContain(gone);
   // a link_only example carries its title, link and our note, and no text; a licence that bans quoting gives no text either
   expect(p.guidance.examples.find((e) => e.title === "A funded narrative")).toEqual({ itemId: expect.any(Number), sectionId: null, title: "A funded narrative", heading: null,
-    licenceStatus: "link_only", url: `https://www.grants.gov/${SRC}/sample`, summaryNote: "Our note: a narrative that leads with jobs.", maxQuoteWords: 25, text: null });
+    licenceStatus: "link_only", url: `https://www.grants.gov/${SRC}/sample`, summaryNote: "Our note: a narrative that leads with jobs.", maxQuoteWords: 0, text: null });
   expect(p.guidance.examples.find((e) => e.title === "Narrative playbook")).toMatchObject({ text: "Guidance text of Narrative playbook.", maxQuoteWords: 50 });
   expect(p.guidance.sections.find((s) => s.title === "Reviewer guide")).toMatchObject({ text: "Guidance text of Reviewer guide.", page: 2 });
-  expect(p.guidance.sections.find((s) => s.title === "Store-only form guide")).toMatchObject({ text: null });
+  expect(p.guidance.sections.find((s) => s.title === "Store-only form guide")).toMatchObject({ text: null, maxQuoteWords: 0 });
+  // T51-d I-2: a licence that allows quoting but not model processing gives no text either, and reports no words to print; its link stays
+  expect(p.guidance.sections.find((s) => s.title === "Quote-only form guide")).toMatchObject({ text: null, maxQuoteWords: 0, url: expect.stringMatching(/^https:\/\//) });
 });
 
 it("puts a fact whose document was disposed of among the claims without evidence, never among the facts", async () => {
@@ -581,8 +587,13 @@ it("getSection gives a section's text only where its licence allows quoting", as
   const sections = ok(await admin.from("grant_knowledge_sections").select("id, item:grant_knowledge_items!grant_knowledge_sections_item_id_fkey(title)")
     .in("item_id", ok(await admin.from("grant_knowledge_items").select("id").eq("opportunity_id", id.grant!), "read the items").map((i) => i.id)), "read the sections");
   const of = (title: string) => sections.find((s) => (s.item as unknown as { title: string }).title === title)!.id;
-  expect(await getSection(reader, of("Reviewer guide"))).toMatchObject({ title: "Reviewer guide", docType: "reviewer_guidance", text: "Guidance text of Reviewer guide.", page: 2 });
-  expect(await getSection(reader, of("Store-only form guide"))).toMatchObject({ title: "Store-only form guide", text: null, licenceStatus: "licensed" });
+  expect(await getSection(reader, of("Reviewer guide"), id.app!)).toMatchObject({ title: "Reviewer guide", docType: "reviewer_guidance", text: "Guidance text of Reviewer guide.", page: 2 });
+  expect(await getSection(reader, of("Store-only form guide"), id.app!)).toMatchObject({ title: "Store-only form guide", text: null, licenceStatus: "licensed", maxQuoteWords: 0 });
+  // T51-d I-2: quoting without model processing gives no text
+  expect(await getSection(reader, of("Quote-only form guide"), id.app!)).toMatchObject({ text: null, maxQuoteWords: 0, url: expect.stringMatching(/^https:\/\//) });
+  // T51-d M-3: a superseded item's section, or one whose licence ended, is not retrievable
+  await expect(getSection(reader, of("Old reviewer guide"), id.app!)).rejects.toThrow(/not found/);
+  await expect(getSection(reader, of("Ended form guide"), id.app!)).rejects.toThrow(/not found/);
 });
 
 it("readDocumentPages (worker only) decrypts the file, gives the pages asked for and logs the read", async () => {
@@ -615,4 +626,37 @@ it("blocks an approved Proceed brief whose application moved back to strategy wo
   expect(superuserQuery(`select 1 from public.grant_strategy_briefs where id = ${id.brief} and status = 'approved'`)).toHaveLength(1); // the move leaves the brief
   expect(await packetIsCurrent(reader, id.app!, before.versions)).toBe(false);
   expect(await getWriterPacket(reader, id.app!)).toEqual({ blocked: "brief_not_approved", step: await guideStep() });
+  // T51-d I-4: the guide reopens the brief step, Build the brief again
+  expect(await guideStep()).toMatchObject({ key: "brief", state: "current", action: { label: "Build the brief again" } });
+  sql(`update public.grant_applications set stage = 'strategy_approval' where id = ${id.app}`); // back where the brief is in force, for the cases below
+});
+
+// T51-d I-1: the page read and the packet's list follow extraction's scan rule: under block, or under ask with nobody having chosen Read it
+// anyway, the file is neither listed nor read, and no read is logged
+it("leaves out, and refuses to read, a file the agency's rule for unscanned files does not let be read", async () => {
+  const vault = ok(await admin.from("grant_documents").select("vault_document_id").eq("id", id.plan!).single(), "read the link").vault_document_id;
+  const logged = async () => ok(await admin.from("vault_access_log").select("id").eq("item_kind", "document").eq("item_id", vault).eq("reason", "grant_page_read"), "read the log").length;
+  const before = await logged();
+  try {
+    sql(`update public.grant_settings set unscanned_policy = 'block' where agency_id = ${fx.agencyId}`);
+    expect((await packet()).client.documents.map((d) => d.id)).not.toContain(id.plan);
+    await expect(readDocumentPages(admin, workspaceId, id.plan!, [1])).rejects.toThrow(/GR010/);
+    sql(`update public.grant_settings set unscanned_policy = 'ask' where agency_id = ${fx.agencyId}`);
+    expect((await packet()).client.documents.map((d) => d.id)).not.toContain(id.plan);
+    await expect(readDocumentPages(admin, workspaceId, id.plan!, [1])).rejects.toThrow(/GR009/);
+    expect(await logged()).toBe(before);
+  } finally {
+    sql(`update public.grant_settings set unscanned_policy = 'allow' where agency_id = ${fx.agencyId}`);
+  }
+  expect((await packet()).client.documents.map((d) => d.id)).toContain(id.plan);
+});
+
+// T51-d M-9: research that states neither criteria nor that none are published gives a typed block, never a throw
+it("blocks with profile_not_approved, at the research step, when the research has neither criteria nor a note that none are published", async () => {
+  sql(`update public.grant_profile_items set part = 'mission' where id = ${id.item0}`);
+  try {
+    expect(await getWriterPacket(reader, id.app!)).toMatchObject({ blocked: "profile_not_approved", step: { key: "research", state: "current" } });
+  } finally {
+    sql(`update public.grant_profile_items set part = 'criterion' where id = ${id.item0}`);
+  }
 });

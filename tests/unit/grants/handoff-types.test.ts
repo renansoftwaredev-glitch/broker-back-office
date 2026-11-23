@@ -4,7 +4,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { AWARD_RECORDS_LINE } from "@/components/grants/award-records";
-import { AWARD_NOTE, quotedUnder, requirementFindingIdOf } from "@/lib/grants/handoff/packet";
+import { AWARD_NOTE, packetValue, quotedUnder, recordQuoteLicence, requirementFindingIdOf, usableQuoteWords } from "@/lib/grants/handoff/packet";
+import { scanVerdict } from "@/lib/grants/scan";
 import type { PacketBlock, PacketVersions, WriterBlocked, WriterPacket } from "@/lib/grants/handoff/types";
 import type { GuideStep } from "@/lib/grants/guide/steps";
 
@@ -14,29 +15,69 @@ const licence = (over: Partial<Parameters<typeof quotedUnder>[1]> = {}) => ({
 });
 const TEXT = "Applications are due by 5:00 p.m. Eastern Time on March 3, 2027, through Grants.gov.";
 
-describe("quotedUnder (A8): a quoted field never holds more than its record's licence allows", () => {
-  it("keeps the whole text under a licence that allows quoting with no limit", () => {
+describe("quotedUnder (A8, I-2): a quoted field never holds more than its record's licence allows, and nothing goes to the writer's model without model_processing", () => {
+  const tokens = (t: string | null) => (t ?? "").split(/\s+/).filter(Boolean).length;
+  it("keeps the whole text under a licence that allows quoting and model processing with no limit", () => {
     expect(quotedUnder(TEXT, licence(), TODAY)).toBe(TEXT);
+    expect(quotedUnder(TEXT, licence({ licence_status: "licensed", licence_scope: ["quote", "model_processing"] }), TODAY)).toBe(TEXT);
   });
-  it("cuts to the licence's word limit, marked as cut", () => {
-    expect(quotedUnder(TEXT, licence({ max_quote_words: 4 }), TODAY)).toBe("Applications are due by …");
+  it("cuts to the licence's word limit, the mark joined to the last word: no more whitespace tokens than the limit (M-7)", () => {
+    expect(quotedUnder(TEXT, licence({ max_quote_words: 4 }), TODAY)).toBe("Applications are due by…");
+    expect(tokens(quotedUnder(TEXT, licence({ max_quote_words: 4 }), TODAY))).toBe(4);
     expect(quotedUnder("Due March 3.", licence({ max_quote_words: 4 }), TODAY)).toBe("Due March 3.");
   });
-  it("cuts a link_only record to its few words, and withholds the text when it allows none", () => {
-    expect(quotedUnder(TEXT, licence({ licence_status: "link_only", max_quote_words: 3 }), TODAY)).toBe("Applications are due …");
-    expect(quotedUnder(TEXT, licence({ licence_status: "link_only" }), TODAY)).toBeNull();
-    expect(quotedUnder(TEXT, licence({ licence_status: "link_only", max_quote_words: 0 }), TODAY)).toBeNull();
+  it("withholds the text when the licence does not allow model processing, whatever it allows for quoting (I-2)", () => {
+    expect(quotedUnder(TEXT, licence({ licence_status: "licensed", licence_scope: ["store", "quote"] }), TODAY)).toBeNull();
+    expect(quotedUnder(TEXT, licence({ licence_status: "permission_on_file", licence_scope: ["quote"], max_quote_words: 20 }), TODAY)).toBeNull();
+    expect(quotedUnder(TEXT, licence({ licence_status: "link_only", max_quote_words: 30 }), TODAY)).toBeNull();
   });
   it("withholds the text when quoting is banned: a licence without quote in its scope, a revoked or ended one, an excluded record", () => {
-    expect(quotedUnder(TEXT, licence({ licence_status: "licensed", licence_scope: ["store"] }), TODAY)).toBeNull();
-    expect(quotedUnder(TEXT, licence({ licence_status: "licensed", licence_scope: ["quote"] }), TODAY)).toBe(TEXT);
+    expect(quotedUnder(TEXT, licence({ licence_status: "licensed", licence_scope: ["store", "model_processing"] }), TODAY)).toBeNull();
     expect(quotedUnder(TEXT, licence({ revoked_at: "2026-11-01T00:00:00Z" }), TODAY)).toBeNull();
     expect(quotedUnder(TEXT, licence({ licence_expires_on: "2026-11-21" }), TODAY)).toBeNull();
-    expect(quotedUnder(TEXT, licence({ licence_status: "link_only", max_quote_words: 30, licence_expires_on: "2026-11-21" }), TODAY)).toBeNull();
     expect(quotedUnder(TEXT, licence({ licence_status: "excluded", max_quote_words: 30 }), TODAY)).toBeNull();
+  });
+  it("reports the usable limit: 0 where quoting or model processing is banned (M-4)", () => {
+    expect(usableQuoteWords(licence({ licence_status: "licensed", licence_scope: ["store", "quote"], max_quote_words: 50 }), TODAY)).toBe(0);
+    expect(usableQuoteWords(licence({ licence_status: "link_only", max_quote_words: 25 }), TODAY)).toBe(0);
+    expect(usableQuoteWords(licence({ licence_status: "agency_owned", max_quote_words: 50 }), TODAY)).toBe(50);
+    expect(usableQuoteWords(licence(), TODAY)).toBeNull();
   });
   it("gives null for no text", () => {
     expect(quotedUnder(null, licence(), TODAY)).toBeNull();
+  });
+});
+
+describe("recordQuoteLicence (T51-e): a deadline sentence quoted from the grant record", () => {
+  it("is public domain from a federal host, quoted whole", () => {
+    expect(recordQuoteLicence("https://www.grants.gov/search-results-detail/1")).toEqual({ licenceStatus: "public_domain_us_gov", maxQuoteWords: null, url: "https://www.grants.gov/search-results-detail/1" });
+  });
+  it("is a short quote kept on the program record from any other host: at most 30 words, not the page's link_only", () => {
+    expect(recordQuoteLicence("https://www.grants.ca.gov/grants/x")).toEqual({ licenceStatus: "program_record", maxQuoteWords: 30, url: "https://www.grants.ca.gov/grants/x" });
+    expect(recordQuoteLicence(null)).toEqual({ licenceStatus: "program_record", maxQuoteWords: 30, url: null });
+  });
+});
+
+describe("packetValue (M-6): no empty string and no share outside 0 to 100 reaches Phase 4", () => {
+  it("drops an empty unit or name to null, and a budget rule with no kind or a share out of range keeps no typed value", () => {
+    expect(packetValue("submission_rule", { kind: "page_limit", number: 10, unit: "", name: " ", doc_kind: null }))
+      .toEqual({ kind: "page_limit", number: 10, unit: null, name: null, doc_kind: null });
+    expect(packetValue("budget_rule", { kind: "", amount_cents: null, pct: 25 })).toBeNull();
+    expect(packetValue("budget_rule", { kind: "cost_share", amount_cents: null, pct: 125 })).toEqual({ kind: "cost_share", amount_cents: null, pct: null });
+    expect(packetValue("budget_rule", { kind: "cost_share", amount_cents: null, pct: 25 })).toEqual({ kind: "cost_share", amount_cents: null, pct: 25 });
+    expect(packetValue("mission", null)).toBeNull();
+  });
+});
+
+describe("scanVerdict (I-1): extraction's rule for a file's scan, shared with the writer's page read", () => {
+  it("blocks infected and failed scans; an unscanned file follows the agency's rule", () => {
+    expect(scanVerdict("clean", "block", false)).toBe("read");
+    expect(scanVerdict("infected", "allow", true)).toBe("blocked");
+    expect(scanVerdict("scan_failed", "allow", true)).toBe("blocked");
+    expect(scanVerdict("unscanned", "allow", false)).toBe("read");
+    expect(scanVerdict("unscanned", "block", true)).toBe("blocked");
+    expect(scanVerdict("unscanned", "ask", false)).toBe("ask");
+    expect(scanVerdict("unscanned", "ask", true)).toBe("read");
   });
 });
 
@@ -96,8 +137,9 @@ describe("the handoff module's sources (brief Step 1, carry 12)", () => {
     expect(imports.filter((i) => /\/ai\/|anthropic|official-docs|fetch-official|connectors|http/.test(i!))).toEqual([]);
     expect(source).not.toMatch(/\bfetch\(/);
   });
-  it("lists and reads documents through grant_documents only, never vault_documents", () => {
-    expect(source).not.toMatch(/from\("vault_documents"\)/);
+  it("lists and reads documents through grant_documents only, never vault_documents, not even as an embed (M-2)", () => {
+    const code = source.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(code).not.toMatch(/vault_documents/);
     expect(source).toMatch(/from\("grant_documents"\)/);
   });
 });

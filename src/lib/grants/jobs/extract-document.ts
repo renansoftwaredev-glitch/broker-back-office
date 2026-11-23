@@ -26,7 +26,7 @@ import { checkPath, openDataKey } from "@/lib/vault/server";
 import { FACTS_SYSTEM, factsAnswerSchema, factsInput } from "../extract/facts-prompt";
 import { checkQuotes } from "../extract/quote-check";
 import { documentPages } from "../extract/text";
-import { scanFile } from "../scan";
+import { scanFile, scanVerdict } from "../scan";
 import { JOB_MAX_ATTEMPTS } from "./backoff";
 import { type GrantJobHandler, JobError } from "./queue";
 import { GRANT_WORKER_BUDGET_MS } from "./worker";
@@ -108,10 +108,10 @@ export function extractDocumentWith(deps: { scan?: typeof scanFile } = {}): Gran
 
       // the malware check, then the agency's rule for a file no scanner has checked (F3)
       const scanned = await scan(bytes).catch(() => "scan_failed" as const);
-      if (scanned === "infected" || scanned === "scan_failed") return void (await end(scanned, "blocked", { code: scanned }));
-      if (scanned === "unscanned" && file.policy === "block") return void (await end(scanned, "blocked", { code: "GR010" }));
+      const verdict = scanVerdict(scanned, file.policy, file.acked);
+      if (verdict === "blocked") return void (await end(scanned, "blocked", { code: scanned === "unscanned" ? "GR010" : scanned }));
       // a click that lands while this job runs finds it running and queues no other: the status says so ("pending"), and the job reads on
-      if (scanned === "unscanned" && file.policy === "ask" && !file.acked && (await end(scanned, "awaiting_ack")) !== "pending") return;
+      if (verdict === "ask" && (await end(scanned, "awaiting_ack")) !== "pending") return;
 
       const read = await documentPages(bytes, file.mime);
       if (read.status !== "read") return void (await end(scanned, read.status, { code: read.code }));

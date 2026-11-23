@@ -7287,7 +7287,7 @@ isOneToOne: false
                            },
 "grant_page_read_open":
 { Args: { "p_grant_document_id": number,"p_workspace_id": number }; Returns: {
-              "class": string,"client_id": number,"kek_version": string,"mime": string,"storage_path": string,"vault_document_id": number,"wrapped_key": string
+              "acked": boolean,"class": string,"client_id": number,"kek_version": string,"mime": string,"policy": string,"storage_path": string,"vault_document_id": number,"wrapped_key": string
             }[]
                            },
 "grant_profile_approved_for":

@@ -81,13 +81,14 @@ export type FactView = {
 export type DocumentRef = { id: number; kind: GrantDocKind; pages: number | null; docDate: string | null; validUntil: string | null };
 
 /** One section of a licence-cleared example (a sample application or playbook), or the item alone when it has none (a link_only item is never
- *  fetched): text only where the licence allows quoting, never for link_only. */
+ *  fetched): text only where the licence allows quoting and model_processing (never for link_only), whole; maxQuoteWords is the usable limit
+ *  (0 where either is banned, null for none) and bounds what the writer may print (§18.4). */
 export type KnowledgeRef = {
   itemId: number; sectionId: number | null; title: string; heading: string | null; licenceStatus: string; url: string | null; summaryNote: string | null;
   maxQuoteWords: number | null; text: string | null;
 };
 
-/** One section of this funder's reviewer guidance or form instructions: text only where the licence allows quoting. */
+/** One section of this funder's reviewer guidance or form instructions: text and maxQuoteWords as KnowledgeRef's. */
 export type SectionRef = {
   id: number; title: string; heading: string | null; licenceStatus: string; url: string | null; retrievedAt: string; page: number | null;
   maxQuoteWords: number | null; text: string | null;

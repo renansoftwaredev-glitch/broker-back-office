@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(36);
+select plan(44);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -69,7 +69,10 @@ select pg_temp.upload('B1', 'business_plan');
 select pg_temp.upload('R1', 'reviewer_feedback');
 select pg_temp.upload('P1', 'past_application');
 select pg_temp.upload('G1', 'business_plan'); -- disposed of below
+select pg_temp.upload('S1', 'business_plan'); -- its scan states below
 reset role;
+-- no scanner is connected, so every file is unscanned: the agency reads them (allow), except where a case below sets its rule
+insert into grant_settings (agency_id, unscanned_policy) select a, 'allow' from fx;
 insert into grant_opportunities (source_key, source_id, data_origin, retrieved_from, title, official_url, source_status, content_hash)
   values ('grants_gov', 'h-1', 'live', 'https://api.grants.gov', 'A grant', 'https://grants.gov/search-results-detail/h-1', 'posted', 'h-h-1');
 insert into grant_applications (client_id, workspace_id, opportunity_id, stage, eligibility_decision)
@@ -108,6 +111,34 @@ select throws_ok($$select * from grant_page_read_open(pg_temp.id('Wx'), pg_temp.
 select is((select count(*) from grant_page_read_open(pg_temp.id('Wy'), pg_temp.id('gB1'))), 0::bigint, 'another workspace''s document opens nothing');
 select is((select count(*) from grant_page_read_open(pg_temp.id('Wx'), 0)), 0::bigint, 'nor does an unknown one');
 reset role;
+-- T51-d I-1: extraction's scan rule, before any key or log row: infected and failed scans never; an unscanned file by the agency's rule
+update grant_documents set scan_status = 'infected' where id = pg_temp.id('gS1');
+set local role service_role;
+select throws_ok($$select * from grant_page_read_open(pg_temp.id('Wx'), pg_temp.id('gS1'))$$, '42501', 'This file did not pass the malware check. It is never read.',
+  'a file that did not pass the malware check is refused');
+reset role;
+update grant_documents set scan_status = 'scan_failed' where id = pg_temp.id('gS1');
+set local role service_role;
+select throws_ok($$select * from grant_page_read_open(pg_temp.id('Wx'), pg_temp.id('gS1'))$$, '42501', 'This file did not pass the malware check. It is never read.',
+  'nor one whose malware check could not finish');
+reset role;
+update grant_documents set scan_status = 'unscanned' where id = pg_temp.id('gS1');
+update grant_settings set unscanned_policy = 'block' where agency_id = (select a from fx);
+set local role service_role;
+select throws_ok($$select * from grant_page_read_open(pg_temp.id('Wx'), pg_temp.id('gS1'))$$, 'GR010', null, 'an unscanned file under block is refused (GR010)');
+reset role;
+update grant_settings set unscanned_policy = 'ask' where agency_id = (select a from fx);
+set local role service_role;
+select throws_ok($$select * from grant_page_read_open(pg_temp.id('Wx'), pg_temp.id('gS1'))$$, 'GR009', null,
+  'an unscanned file under ask, with nobody having chosen Read it anyway, is refused (GR009)');
+reset role;
+update grant_documents set unscanned_ack_by = '44444444-4444-4444-4444-444444444444', unscanned_ack_at = now() where id = pg_temp.id('gS1');
+set local role service_role;
+select is((select row(count(*), bool_and(policy = 'ask' and acked))::text from grant_page_read_open(pg_temp.id('Wx'), pg_temp.id('gS1'))), '(1,t)',
+  'once someone chose Read it anyway, it opens, with the agency''s rule and the choice for the worker''s own scan');
+reset role;
+select is(pg_temp.reads(pg_temp.id('S1')), 1::bigint, 'only the read that opened is logged');
+update grant_settings set unscanned_policy = 'allow' where agency_id = (select a from fx);
 select is(pg_temp.reads(pg_temp.id('R1')) + pg_temp.reads(pg_temp.id('G1')) + pg_temp.reads(pg_temp.id('P1')), 0::bigint, 'a refused read logs nothing');
 select is(pg_temp.reads(pg_temp.id('B1')), 2::bigint, 'nor does a read of another workspace');
 select throws_ok($$insert into vault_access_log (client_id, user_id, item_kind, item_id, action, reason)
@@ -119,14 +150,18 @@ select throws_ok($$insert into vault_access_log (client_id, user_id, item_kind, 
 select is((select prosecdef from pg_proc where oid = 'public.grant_packet_flags(bigint)'::regprocedure), false, 'grant_packet_flags is security invoker');
 select is(has_function_privilege('authenticated', 'public.grant_packet_flags(bigint)', 'execute'), true, 'members may call it');
 select is(has_function_privilege('anon', 'public.grant_packet_flags(bigint)', 'execute'), false, 'nobody signed out may');
+select is(has_function_privilege('service_role', 'public.grant_packet_flags(bigint)', 'execute'), false, 'nor the service role, whose helpers it cannot call (M-1)');
 select is(has_function_privilege('authenticated', 'private.grant_may_cover_services(bigint, bigint)', 'execute'), false,
   'the services helper itself stays closed to members');
 
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
-select is(grant_packet_flags(pg_temp.id('Ax')) - 'retrievable_item_ids',
+select is(grant_packet_flags(pg_temp.id('Ax')) - 'retrievable_item_ids' - 'stored_document_ids',
   '{"may_cover_services": false, "disclosure_reviewed": false, "consented_document_ids": [], "disclosure_rule_ids": []}'::jsonb,
   'a member of the workspace reads the flags: nothing sold, no disclosure, no permission, no AI disclosure rule');
+select is((select row(f @> jsonb_build_array(pg_temp.id('gB1'), pg_temp.id('gR1'), pg_temp.id('gP1')), f @> jsonb_build_array(pg_temp.id('gG1')))::text
+           from (select grant_packet_flags(pg_temp.id('Ax')) -> 'stored_document_ids' as f) x), '(t,f)',
+  'the workspace''s stored documents are listed; a disposed one is not (M-2)');
 select is(grant_packet_flags(pg_temp.id('Ay')), null, 'nothing for an application of a workspace the member is not on');
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select is(grant_packet_flags(pg_temp.id('Ax')), null, 'nor for another agency''s owner');

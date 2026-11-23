@@ -5,7 +5,7 @@ import "server-only";
 //    is reviewed come from public.grant_packet_flags only (carry 9), which also gives the knowledge the agency may retrieve and the past
 //    applications whose permission is in force (carry 8).
 //  * packetIsCurrent: the block and the six versions again, before each section is written (spec §18.3).
-//  * getSection: one knowledge section, its text only where its licence allows quoting.
+//  * getSection: one knowledge section the application's agency may retrieve, its text only where its licence allows quoting and model processing.
 //  * readDocumentPages: the worker's read of a workspace document's pages (grant_page_read_open): decrypted in memory, read, discarded.
 // Documents are listed from grant_documents only, never vault_documents (spec §18.1). Nothing here calls a model or the network (carry 12).
 // Errors hold codes and ids only.
@@ -21,11 +21,13 @@ import { type FactRecord, loadGuideSnapshot } from "../data";
 import type { GrantDocKind } from "../documents";
 import { citableFacts, usableFacts } from "../evidence";
 import { documentPages } from "../extract/text";
-import { nextStep, packetBlock } from "../guide/steps";
+import { guideFor, nextStep, packetBlock } from "../guide/steps";
+import { PACKET_BLOCK_WORDS } from "../guide/words";
 import type { Admin } from "../jobs/queue";
-import { autoLicence, type LicenceFields, licenceAllows } from "../knowledge/licence";
+import { autoLicence, type LicenceFields, licenceAllows, STATE_LOCAL_QUOTE_WORDS } from "../knowledge/licence";
 import type { AiUseRule } from "../research/ai-rule";
 import { BRIEF_SECTIONS, type BriefSectionKey, type ClaimType, type ProfilePart } from "../research/claims";
+import { scanFile, scanVerdict } from "../scan";
 import type {
   AwardView, BudgetRuleView, Citation, ClaimView, CriterionView, DocumentRef, FactView, FindingView, InstructionView, KnowledgeRef, PacketVersions, PageText,
   ProfileItemView, QuoteLicence, RequirementView, SectionRef, SectionView, SubmissionView, WriterBlocked, WriterPacket,
@@ -42,34 +44,50 @@ export const AWARD_NOTE =
 /** A record's licence fields, as grant_knowledge_items stores them. */
 export type LicenceRecord = LicenceFields & { max_quote_words: number | null };
 
-/** The most words of a record that may be quoted: null for no limit, 0 for none. A licence that allows quoting keeps its own limit; a link_only
- *  record its few words (a state or local page, STATE_LOCAL_QUOTE_WORDS) while in term; any other none. */
-function quoteWords(l: LicenceRecord, today: string): number | null {
-  if (licenceAllows(l, "quote", today)) return l.max_quote_words;
-  const inTerm = l.revoked_at === null && (l.licence_expires_on === null || l.licence_expires_on >= today);
-  return l.licence_status === "link_only" && inTerm ? (l.max_quote_words ?? 0) : 0;
+/** The most words of a knowledge item the writer may print: null for no limit, 0 for none. Nothing goes to the writer's model unless the
+ *  licence allows model_processing (spec §7.2, T51-d I-2), and nothing is printed unless it allows quoting; then the item's own limit. */
+export function usableQuoteWords(l: LicenceRecord, today: string): number | null {
+  return licenceAllows(l, "model_processing", today) && licenceAllows(l, "quote", today) ? l.max_quote_words : 0;
+}
+
+/** `text` cut to `max` words (null: whole; 0: none). A cut quote ends in "…" joined to its last word, so it holds at most `max` whitespace
+ *  tokens (T51-d M-7). */
+function cutWords(text: string | null, max: number | null): string | null {
+  if (text === null || max === 0) return null;
+  const words = text.split(/\s+/).filter(Boolean);
+  return max === null || words.length <= max ? text : `${words.slice(0, max).join(" ")}…`;
 }
 
 /** Contract addition A8: a quoted field never holds more than its record's licence allows: whole, cut to the allowed words (marked "…"), or
- *  null when quoting is banned. */
-export function quotedUnder(text: string | null, l: LicenceRecord, today: string): string | null {
-  const max = quoteWords(l, today);
-  if (text === null || max === 0) return null;
-  const words = text.split(/\s+/).filter(Boolean);
-  return max === null || words.length <= max ? text : `${words.slice(0, max).join(" ")} …`;
+ *  null when quoting or model processing is banned. */
+export const quotedUnder = (text: string | null, l: LicenceRecord, today: string): string | null => cutWords(text, usableQuoteWords(l, today));
+
+const licenceOf = (l: LicenceRecord, url: string | null, today: string): QuoteLicence => ({ licenceStatus: l.licence_status, maxQuoteWords: usableQuoteWords(l, today), url });
+
+/** Ruling T51-e: the licence of a deadline sentence quoted from the grant record. A federal host's record is public domain and quoted whole; any
+ *  other is a short quote kept on the program record (at most STATE_LOCAL_QUOTE_WORDS, spec §7.2), not the source page's link_only. */
+export function recordQuoteLicence(url: string | null): QuoteLicence {
+  let federal = false;
+  try {
+    federal = autoLicence(new URL(url ?? "").hostname).licence_status === "public_domain_us_gov";
+  } catch {
+    // no usable address: a program record's short quote
+  }
+  return federal ? { licenceStatus: "public_domain_us_gov", maxQuoteWords: null, url } : { licenceStatus: "program_record", maxQuoteWords: STATE_LOCAL_QUOTE_WORDS, url };
 }
 
-const licenceOf = (l: LicenceRecord, url: string | null, today: string): QuoteLicence => ({ licenceStatus: l.licence_status, maxQuoteWords: quoteWords(l, today), url });
-
-/** The licence of a page known only by its address (a grant record, a reviewed deadline's page): the licence a grant's own document enters with. */
-function urlLicence(url: string | null): LicenceRecord {
-  const base = { licence_scope: null, licence_expires_on: null, revoked_at: null };
-  try {
-    const auto = autoLicence(new URL(url ?? "").hostname);
-    return { ...base, licence_status: auto.licence_status, max_quote_words: auto.max_quote_words };
-  } catch {
-    return { ...base, licence_status: "link_only", max_quote_words: 0 }; // no usable address: nothing may be quoted
+const blank = (v: unknown) => (typeof v === "string" && v.trim() ? v : null);
+/** T51-d M-6: a statement's typed value as Phase 4 may read it: no empty string (an empty unit or name is null, a budget rule with no kind
+ *  keeps no typed value) and no share outside 0 to 100 (null). */
+export function packetValue(part: ProfilePart, value: unknown): unknown | null {
+  if (value === null || typeof value !== "object") return value ?? null;
+  const v = value as Record<string, unknown>;
+  if (part === "submission_rule") return { ...v, unit: blank(v.unit), name: blank(v.name) };
+  if (part === "budget_rule") {
+    if (!blank(v.kind)) return null;
+    return { ...v, pct: typeof v.pct === "number" && v.pct >= 0 && v.pct <= 100 ? v.pct : null };
   }
+  return value;
 }
 
 // The registrations a funder's words can name, by the registration rule's keys (FLAG_PARTS.registrations)
@@ -100,6 +118,7 @@ export function requirementFindingIdOf(
 
 type Flags = {
   may_cover_services: boolean; disclosure_reviewed: boolean; retrievable_item_ids: number[]; consented_document_ids: number[]; disclosure_rule_ids: number[];
+  stored_document_ids: number[];
 };
 
 async function stateOf(db: Db, applicationId: number) {
@@ -161,13 +180,13 @@ const EXAMPLE_DOCS = ["sample_application", "playbook"];
 const GUIDANCE_DOCS = ["reviewer_guidance", "form_instructions"];
 const PUBLISHED = { mission: "mission", priorities: "priority", purpose: "program_purpose", restrictions: "restriction", reviewerGuidance: "reviewer_guidance", outcomes: "outcome_information" } as const;
 
-async function buildPacket(db: Db, st: Awaited<ReturnType<typeof stateOf>>): Promise<WriterPacket> {
+async function buildPacket(db: Db, st: Awaited<ReturnType<typeof stateOf>>): Promise<WriterPacket | WriterBlocked> {
   const { app, client, record, check, brief, profile, flags } = st;
   // a packet is built only when nothing blocks it: Eligible (a check), approved research and an approved Proceed brief
   if (!check || !brief || !profile) throw new Error(`The grant application ${app.id} has no check, research or approved brief`);
   const today = localDate(new Date(), client.timezone);
   const agency = client.agency_id;
-  const [findingRows, ruleRows, itemRows, scope, review, claimRows, refRows, factRows, documents, knowledge] = await Promise.all([
+  const [findingRows, ruleRows, itemRows, scope, review, claimRows, refRows, factRows, documents, knowledge, settings] = await Promise.all([
     db.from("grant_eligibility_findings").select("id, requirement_id, kind, outcome, fact_id, explanation").eq("check_id", check.id).eq("workspace_id", app.workspace_id)
       .order("id").then((r) => rows(r, "load the findings")),
     db.from("grant_requirements").select("id, kind, rule, requirement_text, severity, origin, approved_hash, profile_item_id").eq("opportunity_id", app.opportunity_id)
@@ -182,11 +201,12 @@ async function buildPacket(db: Db, st: Awaited<ReturnType<typeof stateOf>>): Pro
     allRows((from, to) => db.from("grant_brief_claim_refs").select("claim_id, kind, fact_id, finding_id, requirement_id, profile_item_id, award_id, section_id, ref_claim_id, program_id, quote")
       .eq("brief_id", brief.id).order("id").range(from, to), "load the brief's sources"),
     allRows((from, to) => db.from("grant_facts").select(FACT_COLUMNS).eq("workspace_id", app.workspace_id).order("id").range(from, to), "load the grant facts"),
-    // the workspace's documents, never a vault listing; a disposed file is named by its status where the caller may read it
-    db.from("grant_documents").select("id, kind, pages, doc_date, valid_until, vault_documents(status)").eq("workspace_id", app.workspace_id).order("id")
+    // the workspace's documents, never a vault read: whether a file is stored comes from grant_packet_flags (T51-d M-2)
+    db.from("grant_documents").select("id, kind, pages, doc_date, valid_until, scan_status, unscanned_ack_at").eq("workspace_id", app.workspace_id).order("id")
       .then((r) => rows(r, "load the grant documents")),
     flags.retrievable_item_ids.length === 0 ? []
       : db.from("grant_knowledge_items").select(ITEM_LICENCE).in("id", flags.retrievable_item_ids).order("id").then((r) => rows(r, "load the knowledge")),
+    db.from("grant_settings").select("unscanned_policy").eq("agency_id", agency).maybeSingle().then((r) => row(r, "load the rule for unscanned files")),
   ]);
 
   // the knowledge sections the packet cites: the statements', the claims' and the AI rule's, and the guidance items' current versions
@@ -231,7 +251,8 @@ async function buildPacket(db: Db, st: Awaited<ReturnType<typeof stateOf>>): Pro
     id: f.id, requirementId: f.requirement_id, kind: f.kind, outcome: f.outcome as FindingView["outcome"], text: f.explanation, factId: f.fact_id, claim_type: "verified_fact",
   }));
   const items: ProfileItemView[] = itemRows.map((i) => ({
-    id: i.id, part: i.part as ProfilePart, claim_type: i.claim_type as ClaimType, text: i.text, value: i.value ?? null, citation: citation(i.section_id, i.quote, i.page),
+    id: i.id, part: i.part as ProfilePart, claim_type: i.claim_type as ClaimType, text: i.text, value: packetValue(i.part as ProfilePart, i.value ?? null),
+    citation: citation(i.section_id, i.quote, i.page),
     awardIds: i.award_ids, buildsOn: i.builds_on,
   }));
   // ruling T29-a (c): a rule counts only when approved for the grant as it is now
@@ -250,7 +271,11 @@ async function buildPacket(db: Db, st: Awaited<ReturnType<typeof stateOf>>): Pro
   });
   const criteria = official("criterion") as CriterionView[];
   const note = items.find((i) => i.part === "criterion" && i.claim_type === "missing_evidence");
-  if (criteria.length === 0 && !note) throw new Error(`The research ${profile.id} lists no criteria and no note that none are published`);
+  // T51-d M-9: research that states neither criteria nor that none are published is not research the writer can use: its step again
+  if (criteria.length === 0 && !note) {
+    const research = guideFor(st.s).find((x) => x.key === "research")!;
+    return { blocked: "profile_not_approved", step: { ...research, state: "current", blockedBy: PACKET_BLOCK_WORDS.profile_not_approved } };
+  }
 
   // the AI rule as the database gate reads it (never computed here); every fresh disclosure rule's wording, each cut to its own source's
   // licence (A8, ruling T51-b). A rule whose source the caller cannot read gives no wording.
@@ -268,10 +293,10 @@ async function buildPacket(db: Db, st: Awaited<ReturnType<typeof stateOf>>): Pro
   const reviewed = review?.deadline_at ? (review.deadline_citation as { quote?: string; url?: string } | null) : null;
   const deadlineUrl = reviewed ? (reviewed.url ?? null) : record.official_url;
   const deadlineText = reviewed ? (reviewed.quote ?? null) : record.close_date_text;
-  const deadlineLicence = urlLicence(deadlineUrl);
+  const deadlineLicence = recordQuoteLicence(deadlineUrl);
   const deadline: WriterPacket["requirements"]["deadline"] = {
     closeAt: reviewed ? review!.deadline_at : record.close_at, basis: (reviewed ? "stated" : record.close_time_basis) as WriterPacket["requirements"]["deadline"]["basis"],
-    text: quotedUnder(deadlineText, deadlineLicence, today), textLicence: deadlineText === null ? null : licenceOf(deadlineLicence, deadlineUrl, today),
+    text: cutWords(blank(deadlineText), deadlineLicence.maxQuoteWords), textLicence: blank(deadlineText) === null ? null : deadlineLicence,
   };
 
   // the approved brief: its claims not removed, by section, each with its references by id and its section quotes as citations
@@ -298,12 +323,16 @@ async function buildPacket(db: Db, st: Awaited<ReturnType<typeof stateOf>>): Pro
     confirmedAt: f.confirmed_at!,
   });
   const docRef = (d: (typeof documents)[number]): DocumentRef => ({ id: d.id, kind: d.kind as GrantDocKind, pages: d.pages, docDate: d.doc_date, validUntil: d.valid_until });
-  const stored = (d: (typeof documents)[number]) => one(d.vault_documents)?.status !== "disposed";
+  // a document is listed only when its file is stored and extraction's scan rule lets it be read (T51-d I-1)
+  const policy = settings?.unscanned_policy ?? "ask";
+  const readable = (d: (typeof documents)[number]) => flags.stored_document_ids.includes(d.id)
+    && scanVerdict(d.scan_status as Parameters<typeof scanVerdict>[0], policy, d.unscanned_ack_at !== null) === "read";
 
   // guidance: each licence-cleared example's sections (the item alone when it has none), and this funder's reviewer guidance and form
   // instructions; text only where the licence allows quoting, never for link_only
-  const textOf = (k: (typeof knowledge)[number], text: string | null) => (k.licence_status !== "link_only" && licenceAllows(k, "quote", today) ? text : null);
-  const maxWords = (k: (typeof knowledge)[number]) => (k.licence_status === "link_only" ? (k.max_quote_words ?? 0) : k.max_quote_words);
+  // a section's text comes whole where its licence allows quoting and model processing; maxQuoteWords bounds what the writer may print (§18.4)
+  const textOf = (k: (typeof knowledge)[number], text: string | null) => (usableQuoteWords(k, today) === 0 ? null : text);
+  const maxWords = (k: (typeof knowledge)[number]) => usableQuoteWords(k, today);
   const sectionsOf = (k: (typeof knowledge)[number]) => guideSections.filter((s) => s.item_id === k.id);
   const examples = guides.filter((k) => EXAMPLE_DOCS.includes(k.doc_type)).flatMap((k): KnowledgeRef[] => {
     const base = { itemId: k.id, title: k.title, licenceStatus: k.licence_status, url: k.source_url, summaryNote: k.summary_note, maxQuoteWords: maxWords(k) };
@@ -340,8 +369,8 @@ async function buildPacket(db: Db, st: Awaited<ReturnType<typeof stateOf>>): Pro
       facts: citableFacts(facts, today).map(factView("verified_fact")),
       claimsWithoutEvidence: usableFacts(facts, today).evidenceGone.map(factView("missing_evidence")),
       // reviewer comments are kept and never read (spec §4.8); a past application only with its permission in force (carry 8)
-      documents: documents.filter((d) => d.kind !== "reviewer_feedback" && d.kind !== "past_application" && stored(d)).map(docRef),
-      ownPastApplications: documents.filter((d) => d.kind === "past_application" && flags.consented_document_ids.includes(d.id)).map(docRef),
+      documents: documents.filter((d) => d.kind !== "reviewer_feedback" && d.kind !== "past_application" && readable(d)).map(docRef),
+      ownPastApplications: documents.filter((d) => d.kind === "past_application" && flags.consented_document_ids.includes(d.id) && readable(d)).map(docRef),
     },
     guidance: { examples, sections: guidance },
     assessments: st.assessment && {
@@ -358,21 +387,30 @@ const sectionRef = (k: { title: string; licence_status: string; source_url: stri
     page: s.page_from, maxQuoteWords, text };
 };
 
-/** One knowledge section the caller may read, with its document; its text only where the licence allows quoting (never for link_only). */
-export async function getSection(db: Db, sectionId: number): Promise<SectionView> {
-  const s = row(await db.from("grant_knowledge_sections").select(`${KNOWLEDGE_SECTION}, item:grant_knowledge_items!grant_knowledge_sections_item_id_fkey(${ITEM_LICENCE})`)
-    .eq("id", sectionId).maybeSingle(), "load the section");
+/** One knowledge section of the application's grant, its funder or the shared store that the application's agency may retrieve
+ *  (grant_packet_flags' retrievable_item_ids: a superseded, unreviewed or ended item is not); its text only where its licence allows quoting
+ *  and model processing, on the client's date (T51-d I-2, M-3). Beyond spec §18.1: the application whose packet names the section. */
+export async function getSection(db: Db, sectionId: number, applicationId: number): Promise<SectionView> {
+  const app = row(await db.from("grant_applications").select("id, client_id").eq("id", applicationId).maybeSingle(), "load the grant application");
+  if (!app) throw new Error(`The grant application ${applicationId} was not found`);
+  const [client, flags, s] = await Promise.all([
+    db.from("clients").select("timezone").eq("id", app.client_id).maybeSingle().then((r) => row(r, "load the client")),
+    db.rpc("grant_packet_flags", { p_application_id: app.id }).then((r) => row(r, "load the packet's flags") as Flags | null),
+    db.from("grant_knowledge_sections").select(`${KNOWLEDGE_SECTION}, item:grant_knowledge_items!grant_knowledge_sections_item_id_fkey(${ITEM_LICENCE})`)
+      .eq("id", sectionId).maybeSingle().then((r) => row(r, "load the section")),
+  ]);
   const k = one(s?.item ?? null);
-  if (!s || !k) throw new Error(`The knowledge section ${sectionId} was not found`);
-  const today = new Date().toISOString().slice(0, 10);
-  const text = k.licence_status !== "link_only" && licenceAllows(k, "quote", today) ? s.text : null;
-  return { ...sectionRef(k, s, text, k.licence_status === "link_only" ? (k.max_quote_words ?? 0) : k.max_quote_words), itemId: k.id, docType: k.doc_type };
+  if (!client || !flags || !s || !k || !flags.retrievable_item_ids.includes(k.id)) throw new Error(`The knowledge section ${sectionId} was not found`);
+  const today = localDate(new Date(), client.timezone);
+  const words = usableQuoteWords(k, today);
+  return { ...sectionRef(k, s, words === 0 ? null : s.text, words), itemId: k.id, docType: k.doc_type };
 }
 
 /**
  * The text of the asked pages of one workspace document, for the writer's worker (service role): grant_page_read_open logs the read (reason
- * grant_page_read) and refuses reviewer comments (GR041), a disposed document (GR015) and a past application without permission; the file is
- * decrypted and read in memory only, and only the asked pages are returned. Pages it cannot read give an error, never an empty answer.
+ * grant_page_read) and refuses reviewer comments (GR041), a disposed document (GR015), a file the scan rule does not let be read (42501,
+ * GR010, GR009) and a past application without permission, before any key; the file is decrypted in memory only, scanned as extraction scans
+ * it, read, and only the asked pages are returned. Pages it cannot read give an error, never an empty answer.
  */
 export async function readDocumentPages(admin: Admin, workspaceId: number, grantDocumentId: number, pages: number[]): Promise<PageText[]> {
   const { data, error } = await admin.rpc("grant_page_read_open", { p_workspace_id: workspaceId, p_grant_document_id: grantDocumentId });
@@ -384,6 +422,12 @@ export async function readDocumentPages(admin: Admin, workspaceId: number, grant
   if (storageError || !blob) throw new Error(`Could not fetch the grant document ${grantDocumentId} (storage)`);
   const key = await openDataKey(fromBase64(file.wrapped_key), file.kek_version);
   const bytes = await unseal(key, new Uint8Array(await blob.arrayBuffer()), documentContext(file.vault_document_id, file.class as VaultClass));
+  // the worker's own scan of the bytes, under the same rule as extraction (scanVerdict) and before anything parses them
+  const scanned = await scanFile(bytes).catch(() => "scan_failed" as const);
+  const verdict = scanVerdict(scanned, file.policy, file.acked);
+  if (verdict !== "read") {
+    throw new Error(`The grant document ${grantDocumentId} cannot be read (${verdict === "ask" ? "GR009" : scanned === "unscanned" ? "GR010" : scanned})`);
+  }
   const read = await documentPages(bytes, file.mime);
   if (read.status !== "read") throw new Error(`Could not read the grant document ${grantDocumentId} (${read.code})`);
   const wanted = new Set(pages);
