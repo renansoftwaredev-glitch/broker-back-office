@@ -1675,3 +1675,19 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - The out-of-scope notes: the spec §6.4 line for the "Award record" display name, the L8 data-feed wording check, and the L48 note's place.
   Then six specs retake their shots.
   Cost if wrong: about 1.5 hours before the look.
+- FR-3 fix round 1: DONE_WITH_CONCERNS at e4123acb. No SQL changed. Runs:
+  - unit: RED 7 failing in 5 files, then GREEN 108;
+  - npm test: only P5's 2 fail;
+  - grants integration: 229/229;
+  - typecheck and lint: clean;
+  - e2e, six specs: 51/51.
+  Concerns:
+  - the t37 seed's check (manual, no person) now truly reads "run again automatically after a step could not finish";
+  - M-6 also changed the brief's professional points to what real code gives the seed: three points, with no cost share;
+  - grants-review.spec still has "An LLC", but none of its screens goes to Renan.
+- Ruling FR-ag: the strategy seed's check gets checked_by = the spec's staff user, because a person runs a first check. This is a follow-up commit, and grants-strategy is retaken. The points change and grants-review's "An LLC" are accepted. Cost if wrong: one wording on test screens.
+- FR-ag follow-up: 3a33969e. grants-strategy passed 13/13 alone, and its shots were retaken. FR-3 fix round 1 re-review (sonnet) dispatched with package review-faf31b51d..3a33969e9.diff.
+- The merge notes (docs/grants/merge-notes.md) gain a Phase 3 section: GR codes to GR059; migration order 005200 to 005310; Phase 4 needs c40ad98d and 8a441671 before a paid run; the host gap in the database and the robots cache per process (M-5); grant_claim_valid's open references (M-4); the build-inputs copy; shared mock ports; demo:seed after a reset; lock scope; the shared files; the baseline failures.
+- FR-3 fix round 1 re-review (sonnet): approved; 0 Important, 1 Minor (fr3-fix1-re-review.md). M-1, M-3 to M-6, 7a to 7c and FR-ag are fixed. M-2 is fixed in code, but the sources-ai-rules shots are stale: grants-research.spec writes them, and it was not in the six-spec run. The controller is rerunning grants-research alone to retake them.
+- grants-research retake: 15/15 on the second start; the first stopped at the Next.js notice, and the upgrade was never run. sources-ai-rules shots retaken at e4123acb+. M-2 is closed.
+- Task FR-3: complete (67da4f92, faf31b51, e4123acb, 3a33969e). The screens are final. Next: walkthrough-phase-3.md (an agent writes it from the final screens and runs it through no-ai-slop), then Gate 3E, then finishing-a-development-branch. No push or merge.

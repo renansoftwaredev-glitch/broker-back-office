@@ -129,3 +129,63 @@ I checked these retakes by eye:
 6. **L40 relies on the browser.** It relies on the browser opening a closed `<details>` when a "Setup step N" link points into it. Chromium does this, and the e2e click-through passed. A browser that does not lands on the closed disclosure, one click away.
 7. **L10's fallback is a heuristic.** A title outside the standard NOFO and NIH list is the run of capitalized words. A body sentence that opens with several capitalized words can still leak into a label, and a lone first word is kept. Headings already stored are not re-split; only their trailing punctuation is stripped on display. New splits change the heading text in the extract prompt's input, but nothing stored is re-read.
 8. **Files I did not touch.** .superpowers/.../progress.md and docs/grants/phase-3-report.md were modified in this worktree by someone else while I worked. I did not stage them.
+
+## Fix round 1
+
+Brief: task-fr3-fix1-brief.md. Review: fr3-review.md. FIX BASE faf31b51d. Commit: e4123acbf. No SQL changed and nothing was pushed. progress.md and docs/grants/phase-3-report.md were not touched.
+
+### Items
+
+| Item | Where | What changed |
+|---|---|---|
+| M-1 | src/lib/grants/status.ts:124 (triggerWords), applications/[applicationId]/page.tsx:115 and the Findings meta line | checked_by has no foreign key: null means the worker, never a person ("null: the worker", 20261114002000). A "manual" check with no person is the worker running again a first check or an assessment that could not finish (grant-applications.ts:71 and :90, build-brief.ts:218). It now reads "run again automatically after a step could not finish", both in the history and in the Findings line. The history's by-line is back to `who(checked_by)`: "The automatic re-check" for the worker, the email for a person, "A former team member" only for a recorded person who is no longer on the team. One phrase fits all three paths, so nothing was added to the job payload. |
+| M-2 | src/lib/grants/sources.ts:121 | needsAttention leaves out `fac` as it leaves out `licensed_database`. The header no longer names the Clearinghouse beside its "Nothing to do for now" card. The T3-a unit case now expects ["sam_listings", "nih_reporter"] and that fac is not counted. |
+| M-3 | src/lib/grants/research/claims.ts:27, src/components/grants/claim-row.tsx (CLAIM_TIPS, "Builds on"), src/lib/grants/data.ts:1677 | claimLabel takes the claim's section. A verified fact whose every source is an award, or a comparable_awards statement with no readable source, is "Award record". One in that section that cites a customer fact stays "Verified fact". "Builds on (...)" now uses the cited claim's own display label: the claim source carries the cited claim's section and its references' kinds (award or other). CLAIM_TIPS.verified_fact reads "Rests on a confirmed fact of the customer or a finding of the eligibility check." |
+| M-4 | src/lib/grants/guide/words.ts:88 (clientQuestions), strategy/page.tsx (claims passed with neededFactKey) | A missing item whose needed_fact_key is already asked as a missing fact is left out. The unit test that pinned the duplicate now expects one question. |
+| M-5 | tests/e2e/grants-journey.spec.ts:549, :624 | Neither journey review records a deadline (the review form's deadline fields are never filled, and the cleanup at :189 deletes the spec's reviews), so each asserts "days left to the close date on the grant's record" alone. |
+| M-6 | tests/e2e/grants-strategy.spec.ts:44, :119, the seed block | The seed now agrees with itself, as real code would make it. (1) The grant has `cost_sharing: false`, so the assessment's "The grant requires no cost share" (15 of 15) holds. professional_points are the ones professionalPoints gives this seed: budget_rule (the ceiling is a budget_rule statement), federal_award (grants_gov), and ai_rule_not_allowed (the grant's AI rule has source_changed_at, so it is not in force). There is no cost_share point, and POINTS lists the three texts. (2) The entity_type facts read "Type of organization: LLC", as claimFor builds it. The finding and the brief's eligibility claim say "this customer's type is LLC", as comparators.ts:58 does. The same fact text was fixed in the grants-applications, grants-coverage and grants-guided-journey seeds. (3) Package: 18 in hand of 22, with 4 package_missing rows: the objectives and budget confirmations and the brief's two open missing items, so the guide's 2 sit inside Readiness's 4. Every assertion was moved to the new values, none loosened: "18 of 22 in hand" plus "4 items not in hand yet, listed in How this is calculated.", the three POINTS, and the L48 note asserted inside the brief region. |
+| 7a | docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md:698 | One line under the §6.4 table: an award record keeps `verified_fact` in the data and shows as "Award record" (FR-3, L49). There are still five labels; "Award record" is a display name. |
+| 7b | (no change) | L8's "found by staff" cannot be false for a data feed. Coverage programs are grant_program_details rows (data.ts:682). The only feed that writes them is the California portal, and every row it writes has coverage "state" and locations ["CA"] (discovery/ca-portal.ts:94, :100). Its grant_sources row is jurisdiction CA, coverage state (20261115000300:43). Its sync runs only once the source is approved (private.grant_source_usable, 20261115004500:192), and no function clears approved_at. So a live California row always sits in a cell where grant_coverage_sources counts that approved source, known ≥ 1, and the "No official source registered; … found by staff" words never apply to it. Test-data rows are counted apart. |
+| 7c | src/components/grants/brief-sections.tsx:121, strategy/page.tsx | The L48 line now sits in the brief's "Proceed, investigate further, or decline" section, under its statements and above "Proposed in the brief", as a warning-toned line (the house style of the "Not reviewed by a grant professional" line). It is no longer a box under the whole brief. |
+
+### RED and GREEN
+
+- RED: 5 unit files (status, sources-page, claims, guide-words, the new claim-row), `Tests 7 failed | 101 passed (108)`:
+  - triggerWords is not a function (M-1);
+  - the T3-a case still counted fac (M-2);
+  - claimLabel with an empty source list in comparable_awards, Builds on (Award record), the unreadable comparable award, and the tip (M-3);
+  - clientQuestions asked the employee count twice (M-4).
+- GREEN: the same 5 files, 108 passed.
+
+### Runs
+
+| Run | Command | Result |
+|---|---|---|
+| Unit, all | `npm test` (once) | 569 files: 568 passed, 1 failed. Tests: 12,820 passed, 2 failed (demo-safety, P5's 2) |
+| Integration (data.ts changed) | `npx vitest run --config vitest.integration.config.ts tests/integration/grants --maxWorkers=1` | 17 files, 229 passed |
+| Typecheck | `NODE_OPTIONS=--max-old-space-size=8192 npm run typecheck` | clean |
+| Lint | `npx eslint` on every changed .ts and .tsx file and the new test | clean |
+| e2e, one run | `ANTHROPIC_MOCK_PORT=4792 OFFICIAL_DOCS_MOCK_PORT=4788 RESEND_MOCK_PORT=4796 npx playwright test tests/e2e/grants-strategy.spec.ts tests/e2e/grants-guided-journey.spec.ts tests/e2e/grants-journey.spec.ts tests/e2e/grants-sources.spec.ts tests/e2e/grants-coverage.spec.ts tests/e2e/grants-applications.spec.ts --workers=1` | 51 passed (11.2 min) |
+
+The webServer stopped once on the Next.js upgrade notice before any test ran. I reran the same command; no `next upgrade` was run. A first integration launch had a 175 s cap I put on it by mistake, so I stopped it before it finished and reran it without the cap; only the full run is counted. Another session's integration run (the release-1 worktree) was running on the same local database at the time. I left it alone, and mine passed whole.
+
+### Screenshots retaken
+
+- Phase 3 folder (10 files, each with its -phone twin): t37-application, t37-strategy, t37-approve, coverage, coverage-find.
+- Phase 2 folder (48 files): application, application-closed, application-judgement, applications, find-grants, journey-* (14), sources, sources-agency, sources-approve, sources-watch-stopped, sources-watched.
+
+I checked by eye: t37-approve-phone (the L48 line under the recommendation) and t37-application-phone (Readiness "18 of 22 in hand" with "4 items not in hand yet", cost share 15 of 15, and the Findings line "run again automatically after a step could not finish").
+
+### Concerns
+
+1. **The t37 shots now read "run again automatically after a step could not finish".** The strategy seed saves its checks with `trigger: "manual"` and no person, which is exactly what the worker's re-check saves. That is the true reading of that data. A seed meant to stand for a person's check would need a checked_by.
+2. **M-6 went further than the three named items.** I also set professional_points to what real code gives this seed (budget_rule, federal_award, ai_rule_not_allowed), not only to drop cost_share. So t37-strategy and t37-approve now list three points.
+3. **One seed outside the run was left alone.** grants-review.spec.ts still seeds "An LLC". It is not in this round's run list and none of the t37 screens use it.
+
+### Follow-up (ruling FR-ag)
+
+- Commit 3a33969e9. The strategy spec's `check` helper (tests/e2e/grants-strategy.spec.ts:105) now saves `checked_by` as staff S1, using the spec's own lookup `(select id from auth.users where email = '${s1Email}')`, the one its seed already uses for v_s1. It keeps `trigger: 'manual'`. Every seeded check goes through this helper.
+- The spec had no assertion on the history words, so no assertion changed.
+- The t37-application retake now reads "Checked … (run by a person)" in Findings, and "Checked: Needs verification (run by a person)" with "e2e-grant-strategy-s1@example.com" in History. That settles concern 1 above.
+- Run: `ANTHROPIC_MOCK_PORT=4792 OFFICIAL_DOCS_MOCK_PORT=4788 RESEND_MOCK_PORT=4796 npx playwright test tests/e2e/grants-strategy.spec.ts --workers=1` gave 13 passed (4.6 min). The webServer first stopped on the Next.js upgrade notice; I reran the same command and ran no upgrade.
+- Retaken: t37-application, t37-strategy, t37-approve, each with its -phone twin.
