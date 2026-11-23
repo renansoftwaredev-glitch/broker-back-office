@@ -555,3 +555,6 @@ What is actually built and tested (F6). The spec and plan describe targets; this
   - The narrow race between the section-writing check and the take still fails closed at the save.
   - There is one more read per member-side currency check.
 - Task 26c re-review dispatched (sonnet), package `review-f9bc85a60..429d939fc.diff`.
+- Task 26c: fix round 1/5 (7 addressed, 0 open: T26c-a (both parts), T26c-b, I1 plus its sweep, M1, M2, M3; M4 met by the final clean test:int; commits f9bc85a6..429d939f). Re-review (sonnet, `task-26c-rereview-1.md`): no new Critical or Important breakage. Whole copies pass: the four re-created functions keep `grant_ai_drafting_require`, their security, `search_path` and grants. Sweep passes: every AI-gate caller in 3400 asks `input_current`.
+- Task 26c: complete (commits b6d4a1df..429d939f). Task 26: complete (26a 6bdde6a5..541ad721, 26b 37ef8d3e..5504ea1a, 26c b6d4a1df..429d939f).
+- Task 27: BASE is this ledger commit. Notes in `task-27-notes.md`: the implementer owns Step 1 (the live journey e2e, targeted at 1 worker, no lock per plan line 789). The controller runs gate 4G (full suites and full e2e at 2 workers, under the lock) and the ledger. The lock is held by "grant-intelligence-8d6ac1 gate-3D 2026-11-23T14:48:44Z". Fresh implementer dispatched (opus).
