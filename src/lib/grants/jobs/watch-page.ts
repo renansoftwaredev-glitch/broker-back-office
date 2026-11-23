@@ -64,7 +64,7 @@ async function robotsOf(host: string, opts: Parameters<typeof fetchOfficial>[1])
   const status = r.status === "ok" ? r.httpStatus : (failed?.httpStatus ?? 0);
   const robots: Robots = {
     status, body: r.status === "ok" ? new TextDecoder().decode(r.bytes.subarray(0, ROBOTS_MAX_BYTES)) : "", code: failed?.code ?? null,
-    until: Date.now() + (answered(status) ? ROBOTS_KEEP_MS : (failed?.retryAfterMs ?? ROBOTS_KEEP_MS)), // carry 11: never read again before its Retry-After
+    until: Date.now() + (answered(status) ? ROBOTS_KEEP_MS : (failed?.retryAfterMs || ROBOTS_KEEP_MS)), // carry 11: never read again before its Retry-After; 0 or none holds 24 hours
   };
   if (!REFUSED.has(robots.code ?? "")) robotsByHost.set(host, robots);
   return robots;

@@ -34,13 +34,13 @@ const PAGES = {
   cache: ["/grants/cache", null], agent: ["/grants/agent", null], delay: ["/grants/delay", null], disallow: ["/private/page", null], down: ["/grants/down", null],
   down2: ["/grants/down-two", null], busy: ["/grants/busy", null], off: ["/grants/off", null], exhausted: ["/grants/exhausted", "P"], opened: ["/grants/opened", "Q"],
   recovery: ["/grants/recovery", null], throws: ["/grants/throws", null], movedIn: ["/grants/moved-in", null], movedOut: ["/grants/moved-out", null],
-  terms: ["/grants/terms", null],
+  terms: ["/grants/terms", null], busyNow: ["/grants/busy-now", null],
 } as const;
 type PageName = keyof typeof PAGES;
 const HOSTS: Record<PageName, string> = {
   cache: host("cache"), agent: host("agent"), delay: host("delay"), disallow: host("disallow"), down: host("down"), down2: host("down"), busy: host("busy"), off: host("off"),
   exhausted: host("exhausted"), opened: host("opened"), recovery: host("recovery"), throws: host("throws"), movedIn: host("movedin"), movedOut: host("movedout"),
-  terms: host("terms"),
+  terms: host("terms"), busyNow: host("busynow"),
 };
 const TERMS_SOURCE = "watch_job_terms"; // a manual_only source that lists the terms page's host
 const urlOf = (name: PageName) => `https://${HOSTS[name]}${PAGES[name][0]}`;
@@ -233,6 +233,17 @@ it("carry 11: a 429 is a complete disallow, and its Retry-After holds the next r
   expect(paths()).toEqual(["/robots.txt", "/robots.txt", PAGES.busy[0]]);
   expect((await checks("busy")).map((c) => c.error_code)).toEqual(["robots_unreachable", "robots_unreachable", null]);
   expect(await holdHours("busy")).toBeLessThan(0); // over: robots.txt was read again
+});
+
+it("a 429 whose Retry-After is 0 still holds the host for 24 hours (Task 50 re-review N-1)", async () => {
+  site.pages.set("/robots.txt", { status: 429, type: "text/plain", headers: { "retry-after": "0" }, body: "slow down" });
+  site.pages.set(PAGES.busyNow[0], { body: OPEN_TEXT() });
+  await drive(run("busyNow"));
+  expect(paths()).toEqual(["/robots.txt"]);
+  expect(await holdHours("busyNow")).toBeCloseTo(24, 0);
+  vi.setSystemTime(Date.now() + HOUR);
+  await drive(run("busyNow")); // inside the hold: not even robots.txt is asked again
+  expect(paths()).toEqual(["/robots.txt"]);
 });
 
 it("a page that now says funds exhausted flags its program (Unverified), and its last verifier, owners and admins are told once", async () => {
