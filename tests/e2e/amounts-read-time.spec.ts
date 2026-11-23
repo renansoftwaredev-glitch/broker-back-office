@@ -62,7 +62,7 @@ test.describe.serial("amounts at read time on our own funding client", () => {
     await expect(thread(page)).not.toContainText("$");
     await expect(thread(page)).not.toContainText("50 dollars");
     const row = page.getByRole("list", { name: "Conversations" }).getByRole("link", { name: /^Ana Amounts/ });
-    await expect(row).toHaveAttribute("aria-label", new RegExp(`^Ana Amounts: ${MASKED.in.replace(/[[\]]/g, "\\$&")}`));
+    await expect(row).toHaveAttribute("aria-label", /: I can send \[amount\] today$/); // the list's preview
     await axe(page);
 
     await open(page, `/clients/${clientId}/contacts/${seeded.contactId}`);
@@ -80,7 +80,7 @@ test.describe.serial("amounts at read time on our own funding client", () => {
     await expect(thread(page)).toContainText(AMOUNT_TEXTS.body);
     await expect(thread(page)).toContainText(AMOUNT_TEXTS.in);
     const row = page.getByRole("list", { name: "Conversations" }).getByRole("link", { name: /^Ana Amounts/ });
-    await expect(row).toHaveAttribute("aria-label", new RegExp(`^Ana Amounts: ${AMOUNT_TEXTS.in}`));
+    await expect(row).toHaveAttribute("aria-label", /: I can send 50 dollars today$/);
 
     await open(page, `/clients/${clientId}/contacts/${seeded.contactId}`);
     const timeline = page.getByRole("region", { name: "Activity" });
