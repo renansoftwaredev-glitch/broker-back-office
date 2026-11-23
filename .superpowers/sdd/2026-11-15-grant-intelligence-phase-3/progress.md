@@ -1533,3 +1533,23 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - FR-h (concern 5): the I-2 trigger stales only briefs whose effective rule (as the save resolves it) differs from the rule the brief read. A needless stale costs a paid rebuild and gives a false reason. This narrows the brief's own text; fixed in FR-1 fix round 1. Cost if wrong: a missed stale where rule resolution is wrong, which the save's own rule compare still catches for building briefs.
   - FR-i (concerns 6, 7, 9): accepted. The actor is not told of their own move, as with every other notice. The banned words hold on our words; the funder's quote stays in the citation. The journey steps follow Rec 5.
   - FR-j (concern 8): M-3's null citation goes into docs/grants/phase-4-contract-additions.md in fix round 1.
+- Phase 4 note (A9 and the getSection date), from the Phase 4 session. Neither blocks them.
+  - Ruling FR-k: A9 is done in FR-1 fix round 1. src/lib/grants/handoff/types.ts narrows four things to what the builder sends:
+    - `licenceStatus` on Citation, KnowledgeRef and SectionRef becomes the six licence values;
+    - the funder lists, funder.analysis, awards.patterns and rubric.note each hold their one part, with its claim_type and value type;
+    - `client.facts[].claim_type` becomes `"verified_fact"`;
+    - `ClaimView.neededDocKind` becomes a GRANT_DOC_KINDS value or null.
+    Why: Phase 4's compile check can then run in the plan's direction. Cost if wrong: a type error at a call site, which typecheck shows.
+  - Ruling FR-l: the contract note is corrected to match the code. Retrievability comes from grant_packet_flags on current_date; only the text cut uses the client's day. Phase 4 already adds the client's day on top. Cost if wrong: for a few hours at a day boundary, the flag and the cut can disagree, and Phase 4's own check covers that.
+  - No reply is sent: the session rule allows messages only to the parent. Phase 4 reads phase-4-contract-additions.md.
+- FR-1 re-review (opus): with fixes (fr1-re-review.md). I-1a to I-3, M-1 to M-3 and Rec 5 are addressed, and all 11 re-created functions are whole. Still open:
+  - I-4 (Important): Withdraw shows only when the recommendation is the block.
+  - New, Important: after an Investigate approval or a send-back, a rebuild reuses the approved brief, so the brief loops and never reaches Proceed.
+  - New, Minor: a notice past grant_notify's 300 characters loses its next step.
+- Rulings on the re-review's out-of-scope notes:
+  - FR-m: section_quote_licence and section_quote_not_found join FR-d. They are the same class.
+  - FR-n: a build_brief job that dies fails its brief and tells the same people. The M-1 early return made that silent.
+  - FR-o: the prompts' award-phrase lists name the new banned wording, so no paid claims are dropped.
+  - FR-p: accepted. A brief in flight at deploy has no build_inputs (a one-time window, local only). A rule that loses freshness by date alone fires no trigger, but the save still compares it.
+  - FR-q: accepted. The TDD RED gaps are low risk, because the assertions fail on the old bodies.
+- FR-1 fix round 1: brief task-fr1-fix1-brief.md (FR-d, FR-h, FR-j, FR-k, FR-l, FR-m, FR-n, FR-o, I-4, the reuse loop, the notice length). New migration 005210; 005200 is not edited. FIX BASE c40ad98dd. The implementer is resumed.
