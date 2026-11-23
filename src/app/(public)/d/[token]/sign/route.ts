@@ -7,7 +7,7 @@ import { LINK_COPY } from "@/lib/funding/link-copy";
 import { LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
 import { newLinkToken, tokenHash } from "@/lib/proposals/token";
 import { sessionFrom } from "@/lib/signing/identity";
-import { caller, issueSigningHash, resolveSigningLink, SIGNER_ERRORS } from "@/lib/signing/link";
+import { caller, issueSigningHash, portalPostTooMany, resolveSigningLink, SIGNER_ERRORS } from "@/lib/signing/link";
 import { dateSignedText } from "@/lib/signing/fields";
 import { unprintable } from "@/lib/signing/fonts";
 import { bytea, putSealed, removeSigned, sha256Hex } from "@/lib/signing/store";
@@ -89,6 +89,12 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
   const cookie = sessionFrom(request.headers.get("cookie"));
   const session = cookie ? tokenHash(cookie) : null;
   return linkRoute(admin, token, "sign an application", async (link, db) => {
+    // fix round 3 (P1): the signer link's post limits [A], per link and per address, shared with the portal's code step
+    if (portalPostTooMany(link.linkId, request)) {
+      const slow = refuse("SLOW", 429);
+      slow.headers.set("Retry-After", "60");
+      return slow;
+    }
     const parsed = input.safeParse(await request.json().catch(() => null));
     if (!parsed.success) return refuse("invalid", 400);
     if (parsed.data.eRecords !== true) return refuse("E_RECORDS", 400);
@@ -177,7 +183,8 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
       const now = await sign(null);
       return now.error ? refused(now.error) : refuse("RETRY", 409);
     };
-    const { error: keptError } = await db.rpc("link_application_text", { p_token_hash: tokenHash(token), p_request_id: made.request_id!, p_lines: lines });
+    // fix round 3 (P1): with this browser's pass, which the definer reads before any lock
+    const { error: keptError } = await db.rpc("link_application_text", { p_token_hash: tokenHash(token), p_request_id: made.request_id!, p_lines: lines, p_session_hash: session as string });
     if (keptError?.code === "22023") return lost();
     if (keptError) throw failure("keep the text signed", keptError.code);
 

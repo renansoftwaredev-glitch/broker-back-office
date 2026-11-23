@@ -212,7 +212,7 @@ select is((select string_agg(f || ':' || r, ',' order by f, r)
                              'public.signing_event_note(bigint, bigint, bytea, text, text, text, text, uuid)',
                              'public.link_application_sign(bigint, bytea, bigint, bytea, integer, bytea, bytea)',
                              'public.link_fee_agreement_sign(bigint, bytea, bigint, bytea, integer, bytea)',
-                             'public.link_application_text(bigint, bytea, bigint, text[])']) f,
+                             'public.link_application_text(bigint, bytea, bigint, text[], bytea)']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r
            where has_function_privilege(r, f, 'execute') <> (r = 'service_role')),
   null, 'the re-created definers stay the service role''s only');

@@ -57,7 +57,8 @@ grant execute on all functions in schema pg_temp to service_role;
 
 set local role service_role;
 create temp table rq as select pg_temp.request('Dee-file') as dee, pg_temp.request('Ann-file') as ann, pg_temp.request('Kim-file') as kim;
-select public.link_application_text((select f from fx), pg_temp.h('own-' || v.file), v.id, array['Business funding application', v.file])
+select public.link_application_text((select f from fx), pg_temp.h('own-' || v.file), v.id, array['Business funding application', v.file],
+                                     pg_temp.passed((select f from fx), pg_temp.h('own-' || v.file))) -- ES-2a fix round 3 (P1): with the pass
 from rq, lateral (values ('Dee-file', rq.dee), ('Ann-file', rq.ann), ('Kim-file', rq.kim)) v (file, id);
 reset role;
 -- Kim's signed copy, a stored contract of its own (as signing_document_begin and signing_complete leave it)

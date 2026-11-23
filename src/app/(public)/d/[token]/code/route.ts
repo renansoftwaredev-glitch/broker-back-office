@@ -1,14 +1,9 @@
 import { appUrl } from "@/lib/app-url";
-import { perMinute } from "@/lib/rate-limit";
 import { demoCookie, sessionCookie, tryLinkCode } from "@/lib/signing/identity";
-import { caller, IP_POSTS_PER_MINUTE, POSTS_PER_MINUTE } from "@/lib/signing/link";
+import { caller, portalPostTooMany } from "@/lib/signing/link";
 import { sendLinkCode } from "@/lib/signing/mail";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { linkNotFound, linkReply, linkRoute, smallBody } from "@/lib/vault/link";
-
-// fix round 2 (N1): the signer link's post limits [A], per link (every token of it) and per address, counted once the token is accepted
-const PER_LINK = perMinute(POSTS_PER_MINUTE);
-const PER_ADDRESS = perMinute(IP_POSTS_PER_MINUTE);
 
 // What a code email that did not go reads as on the page.
 const NOT_SENT: Record<string, [string, number]> = { TOO_SOON: ["CODE_SOON", 429], TOO_MANY: ["CODE_MANY", 429], LOCKED: ["LOCKED", 403], DEMO_CLIENT: ["DEMO", 409] };
@@ -30,14 +25,12 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
     return new Response(null, { status: 303, headers: { Location: `/d/${token}?${query}`, "Cache-Control": "no-store" } });
   };
   return linkRoute(createAdminSupabase(), token, "check a code", async (link, db) => {
-    const address = `ip:${caller(request).ip ?? "unknown"}`;
-    if (PER_LINK.full(String(link.linkId)) || PER_ADDRESS.full(address)) {
+    // fix round 2 (N1): the signer link's post limits [A], per link (every token of it) and per address (portalPostTooMany)
+    if (portalPostTooMany(link.linkId, request)) {
       const slow = answer({ error: "SLOW" }, 429);
       slow.headers.set("Retry-After", "60");
       return slow;
     }
-    PER_LINK.add(String(link.linkId));
-    PER_ADDRESS.add(address);
     const form = await request.formData().catch(() => null);
     if (!form) return answer({ error: "RETRY" }, 400);
     if (form.get("action") === "send") {

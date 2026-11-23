@@ -55,7 +55,7 @@ export const demoCookie = (token: string, code: string, base: "/s" | "/d") =>
   `${DEMO_COOKIE}=${code}; Path=${base}/${token}; Max-Age=600; HttpOnly; SameSite=Lax${process.env.NODE_ENV === "production" ? "; Secure" : ""}`;
 export const demoCodeWords = (code: string) => `This is a demo client, so no email goes out. Your code is ${code}. A real client gets it by email.`;
 /** The demo code this browser was shown, when the database says the live code is a demo one, else null. */
-export const demoCode = (state: { demo: boolean }, cookie: string | undefined): string | null => (state.demo && /^d{6}$/.test(cookie ?? "") ? cookie! : null);
+export const demoCode = (state: { demo: boolean }, cookie: string | undefined): string | null => (state.demo && /^\d{6}$/.test(cookie ?? "") ? cookie! : null);
 
 /** "r****@example.com": the page says where a code goes without showing the whole address to whoever holds the link. */
 export function maskEmail(email: string | null): string {

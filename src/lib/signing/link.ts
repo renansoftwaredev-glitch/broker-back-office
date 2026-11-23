@@ -189,6 +189,17 @@ const LIMITS = {
   fit: { link: perMinute(POSTS_PER_MINUTE * 2), address: perMinute(IP_POSTS_PER_MINUTE * 2) },
 };
 
+// ES-2a fix round 2 (N1) and 3 (P1): the portal link's posts (/d/<token>/code and /d/<token>/sign) get the same limits, per link (every
+// token of it) and per address, counted once the token is accepted. True when this post is one too many (and then it is not counted).
+const PORTAL_POSTS = { link: perMinute(POSTS_PER_MINUTE), address: perMinute(IP_POSTS_PER_MINUTE) };
+export function portalPostTooMany(linkId: number, request: Request): boolean {
+  const address = `ip:${caller(request).ip ?? "unknown"}`;
+  if (PORTAL_POSTS.link.full(String(linkId)) || PORTAL_POSTS.address.full(address)) return true;
+  PORTAL_POSTS.link.add(String(linkId));
+  PORTAL_POSTS.address.add(address);
+  return false;
+}
+
 // The answer to a post past its limit: JSON 429 to a script, the page with the words to a form.
 function tooMany(request: Request, token: string): Response {
   const answer = signerAnswer(request, token, { error: "SLOW" }, 429);

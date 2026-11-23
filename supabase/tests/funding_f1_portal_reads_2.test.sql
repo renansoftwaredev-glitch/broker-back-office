@@ -66,7 +66,9 @@ create function pg_temp.request(p_file text, p_answers text) returns bigint lang
             sha256(convert_to(p_answers, 'UTF8')), 2, null, pg_temp.passed((select f from fx), pg_temp.h('own-' || p_file))) ->> 'request_id')::bigint
 $$;
 create function pg_temp.keep(p_file text, p_request bigint, p_lines text[], p_client bigint default null) returns void language sql as $$
-  select public.link_application_text(coalesce(p_client, (select f from fx)), pg_temp.h('own-' || p_file), p_request, p_lines)
+  -- ES-2a fix round 3 (P1): with the browser's pass, which the definer reads before any lock
+  select public.link_application_text(coalesce(p_client, (select f from fx)), pg_temp.h('own-' || p_file), p_request, p_lines,
+                                      pg_temp.passed(coalesce(p_client, (select f from fx)), pg_temp.h('own-' || p_file)))
 $$;
 create function pg_temp.view(p_file text) returns jsonb language sql as $$
   select public.link_portal_view((select f from fx), pg_temp.h('own-' || p_file))
@@ -92,7 +94,7 @@ grant select on rq to service_role;
 select is((select string_agg(r || ':' || p, ',') from unnest(array['anon', 'authenticated', 'service_role']) r, unnest(array['select', 'insert', 'update', 'delete']) p
            where has_table_privilege(r, 'private.funding_application_texts', p)),
   null, 'the kept text is no API role''s, the service role included: only its definer writes it and link_portal_view reads it');
-select is((select string_agg(r || ':' || has_function_privilege(r, 'public.link_application_text(bigint, bytea, bigint, text[])', 'execute'), ',' order by r)
+select is((select string_agg(r || ':' || has_function_privilege(r, 'public.link_application_text(bigint, bytea, bigint, text[], bytea)', 'execute'), ',' order by r)
            from unnest(array['anon', 'authenticated', 'service_role']) r),
   'anon:false,authenticated:false,service_role:true', 'the definer is the service role''s only');
 select is((select string_agg(p.oid::regprocedure::text, ', ') from pg_proc p
