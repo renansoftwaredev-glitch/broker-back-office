@@ -412,12 +412,15 @@ export async function getSection(db: Db, sectionId: number, applicationId: numbe
   const [client, flags, s] = await Promise.all([
     db.from("clients").select("timezone").eq("id", app.client_id).maybeSingle().then((r) => row(r, "load the client")),
     db.rpc("grant_packet_flags", { p_application_id: app.id }).then((r) => row(r, "load the packet's flags") as Flags | null),
-    db.from("grant_knowledge_sections").select(`${KNOWLEDGE_SECTION}, item:grant_knowledge_items!grant_knowledge_sections_item_id_fkey(${ITEM_LICENCE})`)
+    db.from("grant_knowledge_sections").select(`${KNOWLEDGE_SECTION}, version_id, item:grant_knowledge_items!grant_knowledge_sections_item_id_fkey(${ITEM_LICENCE})`)
       .eq("id", sectionId).maybeSingle().then((r) => row(r, "load the section")),
   ]);
   const k = one(s?.item ?? null);
   const licenceStatus = k ? sentLicence(k.licence_status) : null; // FR-k: never an excluded document's
-  if (!client || !flags || !s || !k || licenceStatus === null || !flags.retrievable_item_ids.includes(k.id)) throw new Error(`The knowledge section ${sectionId} was not found`);
+  // ruling FR-v: a section of an older version of its item (the item was fetched again) is not retrievable; the packet names the current ones
+  if (!client || !flags || !s || !k || licenceStatus === null || !flags.retrievable_item_ids.includes(k.id) || s.version_id !== k.current_version_id) {
+    throw new Error(`The knowledge section ${sectionId} was not found`);
+  }
   const today = localDate(new Date(), client.timezone);
   const words = usableQuoteWords(k, today);
   return { ...sectionRef({ ...k, licenceStatus }, s, words === 0 ? null : s.text, words), itemId: k.id, docType: k.doc_type };

@@ -656,13 +656,12 @@ const GRANT_WORKER_DIRECT_CALLS = [
   // Phase 3 Task 7: official documents. Public data and shared or agency-owned knowledge rows only, written through the service role's
   // definers (grant_knowledge_item_auto, grant_knowledge_version_save, grant_knowledge_item_checked); the reads are the job's one grant or
   // item and the approved sources' allowed hosts; the queue through enqueueGrantJob. FR-2 (security review L-1, L-2): the fetch options carry the
-  // client to fetchOfficial for each request's host turn (grant_host_turn), and a Crawl-delay's turn is taken here
+  // client to fetchOfficial for each request's host turn (grant_host_turn) and to the robots read of each hop (robotsOf, fix round 1)
   "src/lib/grants/jobs/fetch-official-document.ts: ShorthandPropertyAssignment", // FR-2 L-1: the fetch options ({ admin, ... }), for the host turns
   "src/lib/grants/jobs/fetch-official-document.ts: from grant_knowledge_items", // the job's one item and its current version's ETag
   "src/lib/grants/jobs/fetch-official-document.ts: from grant_opportunities", // the job's one grant: its page, attachments and linked page
   "src/lib/grants/jobs/fetch-official-document.ts: from grant_sources", // the approved sources' allowed hosts
   "src/lib/grants/jobs/fetch-official-document.ts: handed to enqueueGrantJob", // one fetch job per registered item
-  "src/lib/grants/jobs/fetch-official-document.ts: handed to hostTurn", // FR-2 L-2: a Crawl-delay longer than the gap (grant_host_turn)
   "src/lib/grants/jobs/fetch-official-document.ts: handed to queueExtractBatch", // Task 23: a read version's batch 0, for the job's client
   "src/lib/grants/jobs/fetch-official-document.ts: handed to queueExtractBatch", // fix round 1 (T24-c): its funder's documents' batch 0, for the asking client
   "src/lib/grants/jobs/fetch-official-document.ts: handed to registerDocuments", // the { opportunity_id } payload, below

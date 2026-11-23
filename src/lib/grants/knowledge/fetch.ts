@@ -15,6 +15,9 @@ import "server-only";
 // across worker instances; a caller that took the first request's turn itself (a Crawl-delay) says so with turnTaken. The robots read and
 // the robots verdict of the page monitor live here, shared with a scheduled official-document fetch, and so do the hosts a manual_only
 // source blocks (manualOnlyHosts: its listed hosts and its home page's host with its www. twin).
+// FR-2 fix round 1 (fr2-review.md Minors 1 to 3): a caller's hop check runs before each request, after the address's own refusals, and gives
+// that request's gap (a scheduled document fetch reads robots.txt there, for each redirect too); a turn is waited only until turnUntil (or
+// 120 s), and one past it is neither booked nor waited (a transient JobError); a host fetchOfficial refuses takes no turn for its robots.txt.
 import dns from "node:dns";
 import http, { type IncomingMessage } from "node:http";
 import https from "node:https";
@@ -23,7 +26,7 @@ import { CERTIFICATE, isBlockedAddress } from "@/lib/automation/net";
 import { retryAfterMs } from "@/lib/connectors/http";
 import { testBase } from "@/lib/connectors/test-override";
 import { type RobotsVerdict, robotsVerdict } from "../discovery/robots";
-import type { Admin } from "../jobs/queue";
+import { type Admin, JobError } from "../jobs/queue";
 import { federalHost } from "./licence";
 
 export const FETCH_MAX_BYTES = 25 * 1024 * 1024; // [A] spec §5.5
@@ -42,6 +45,10 @@ export type FetchResult =
 type FetchOptions = {
   admin: Admin; // FR-2 L-1: every request takes its host's turn through grant_host_turn, shared by every worker
   turnTaken?: boolean; // FR-2 L-1: the caller took the first request's turn itself (hostTurn, with its own gap); a redirect's hop takes its own
+  turnUntil?: number; // fix round 1 (Minor 2): the latest a request may start (epoch ms), from the handler's deadline; else 120 s from its turn
+  // fix round 1 (Minor 1): asked before each request, its redirects' too, once the address passed its own refusals: the gap the request keeps
+  // from the host's last one, or the code of why it is never asked for (a scheduled document fetch's robots.txt)
+  hop?: (url: URL) => Promise<number | string>;
   allowedHosts: readonly string[];
   blockedHosts?: readonly string[]; // fix round 2: the hosts of a source marked manual_only, refused even under the .gov and .mil rule
   etag?: string | null;
@@ -123,7 +130,9 @@ export async function fetchOfficial(url: string, opts: FetchOptions): Promise<Fe
       // a source's terms refuse automated reads on any hop; any other refusal of a redirect is redirect_not_allowed
       if (refused === "blocked_terms") return { status: "blocked_terms", code: "blocked_terms" };
       if (refused) return failed(redirects === 0 ? refused : "redirect_not_allowed");
-      if (!base && !(redirects === 0 && opts.turnTaken)) await hostTurn(opts.admin, target!.hostname); // the mock is no host to spare
+      const gap = opts.hop ? await opts.hop(target!) : HOST_GAP_MS;
+      if (typeof gap === "string") return failed(gap);
+      if (!base && !(redirects === 0 && opts.turnTaken)) await hostTurn(opts.admin, target!.hostname, gap, opts.turnUntil); // the mock is no host to spare
       // started after the first host's turn; a later hop's turn counts against it
       timer ??= setTimeout(() => deadline.abort(), FETCH_TIMEOUT_MS);
       deadline.signal.throwIfAborted();
@@ -158,7 +167,7 @@ export async function fetchOfficial(url: string, opts: FetchOptions): Promise<Fe
       };
     }
   } catch (error) {
-    if (error instanceof TurnFailed) throw error; // the database's error, never the site's: the job is tried again
+    if (error instanceof TurnFailed || error instanceof JobError) throw error; // the database's error or a turn too late, never the site's: tried again
     if (error instanceof Refused) return failed(error.code);
     if (deadline.signal.aborted) return failed("timeout");
     // a refused certificate (expired, self-signed, another host's) fails the same way on every try
@@ -170,13 +179,19 @@ export async function fetchOfficial(url: string, opts: FetchOptions): Promise<Fe
 
 class TurnFailed extends Error {}
 
+const TURN_WAIT_MAX_MS = 120_000; // fix round 1 (Minor 2): with no deadline a turn is waited at most this long (ruling T50-d's bound)
+
 /**
  * Waits for the host's turn, `gapMs` after the turn booked last by any worker (FR-2 L-1: grant_host_turn books it and says how long to wait,
- * in one statement, so workers that overlap queue a gap apart). Throws when the database cannot book it.
+ * in one statement, so workers that overlap queue a gap apart). Fix round 1 (Minor 2): only until `until`; a turn past it is not booked, and
+ * the job ends with a transient JobError (host_busy) that runs it again once that turn would have come, never sleeping past its run. Throws
+ * when the database cannot book it.
  */
-export async function hostTurn(admin: Admin, host: string, gapMs = HOST_GAP_MS): Promise<void> {
-  const { data: waitMs, error } = await admin.rpc("grant_host_turn", { p_host: host, p_gap_ms: gapMs });
+export async function hostTurn(admin: Admin, host: string, gapMs = HOST_GAP_MS, until = Date.now() + TURN_WAIT_MAX_MS): Promise<void> {
+  const maxMs = Math.min(Math.max(0, Math.floor(until - Date.now())), 86_400_000);
+  const { data: waitMs, error } = await admin.rpc("grant_host_turn", { p_host: host, p_gap_ms: gapMs, p_max_ms: maxMs });
   if (error) throw new TurnFailed(`Could not take a host's turn (database error ${error.code ?? "unknown"})`);
+  if (waitMs > maxMs) throw new JobError("host_busy", true, waitMs);
   if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
 }
 
@@ -200,14 +215,17 @@ const robotsByHost = new Map<string, Robots>();
 
 /**
  * The host's robots.txt answer, read with `opts` (its turn taken first, 10 s after the host's last request) and kept 24 hours; no answer holds
- * the host for its Retry-After as given (up to 30 days, T50-c), else 24 hours. A refusal is not kept. Its own redirects are followed inside
- * its site, as RFC 9309 §2.3.1.2 asks.
+ * the host for its Retry-After as given (up to 30 days, T50-c), else 24 hours. A refusal is not kept, and (fix round 1, Minor 3) takes no
+ * turn: nothing is asked. Its own redirects are followed inside its site, as RFC 9309 §2.3.1.2 asks, with no hop check.
  */
 export async function robotsOf(host: string, opts: FetchOptions): Promise<Robots> {
   const kept = robotsByHost.get(host);
   if (kept && Date.now() < kept.until) return kept;
-  await hostTurn(opts.admin, host);
-  const r = await fetchOfficial(`https://${host}/robots.txt`, { ...opts, turnTaken: true });
+  const url = `https://${host}/robots.txt`;
+  const refused = refusal(new URL(url), opts);
+  if (refused) return { status: 0, body: "", code: refused, until: Date.now() };
+  await hostTurn(opts.admin, host, HOST_GAP_MS, opts.turnUntil);
+  const r = await fetchOfficial(url, { ...opts, hop: undefined, turnTaken: true });
   const failure = r.status === "failed" || r.status === "too_large" || r.status === "blocked_terms" ? r : null;
   const status = r.status === "ok" ? r.httpStatus : (failure?.httpStatus ?? 0);
   const robots: Robots = {

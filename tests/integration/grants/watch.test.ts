@@ -366,6 +366,8 @@ it("FR-2 L-3: a manual_only source with only its home page blocks that host's ww
   site.pages.set(PAGES.homeOnly[0], { body: OPEN_TEXT() });
   await drive(run("homeOnly")); // the page is on the host the source's home page names without www.
   expect(site.requests).toEqual([]);
+  // fix round 1 (fr2-review.md Minor 3): a refused host books no turn, so nobody waits for a request that is never made
+  expect(superuserQuery(`select host from private.grant_host_turns where host in ('${HOSTS.homeOnly}', 'www.${HOSTS.homeOnly}')`)).toEqual([]);
   expect((await checks("homeOnly")).map((c) => [c.http_status, c.flags, c.error_code])).toEqual([[null, [], "blocked_terms"]]);
 });
 

@@ -601,6 +601,27 @@ it("getSection gives a section's text only where its licence allows quoting", as
   await expect(getSection(reader, of("Ended form guide"), id.app!)).rejects.toThrow(/not found/);
 });
 
+it("FR-v: a section of an older version of its item (the item was fetched again) is not retrievable; the current version's is", async () => {
+  const guide = ok(await admin.from("grant_knowledge_items").select("id, current_version_id").eq("opportunity_id", id.grant!).eq("title", "Reviewer guide").single(), "read the guide");
+  const old = ok(await admin.from("grant_knowledge_sections").select("id").eq("version_id", guide.current_version_id!).single(), "read its section").id;
+  superuserExec(`do $$ declare v bigint; begin
+    insert into public.grant_knowledge_versions (item_id, owner_agency_id, text_hash, text_status, text_stored, page_starts, retrieved_from, data_origin)
+    select id, owner_agency_id, repeat('f', 64), 'read', true, '{0}', 'https://www.grants.gov', 'live' from public.grant_knowledge_items where id = ${guide.id}
+    returning id into v;
+    insert into public.grant_knowledge_sections (version_id, item_id, owner_agency_id, section_no, heading, char_start, char_end, section_hash, text, page_from)
+    select v, id, owner_agency_id, 1, 'Part 1', 0, 40, repeat('e', 64), 'New guidance text of Reviewer guide.', 3 from public.grant_knowledge_items where id = ${guide.id};
+    update public.grant_knowledge_items set current_version_id = v where id = ${guide.id};
+  end $$`);
+  try {
+    await expect(getSection(reader, old, id.app!)).rejects.toThrow(/not found/);
+    const current = ok(await admin.from("grant_knowledge_sections").select("id").eq("item_id", guide.id).neq("id", old).single(), "read the new section").id;
+    expect(await getSection(reader, current, id.app!)).toMatchObject({ text: "New guidance text of Reviewer guide.", page: 3 });
+  } finally {
+    superuserExec(`update public.grant_knowledge_items set current_version_id = ${guide.current_version_id} where id = ${guide.id}`);
+    superuserExec(`delete from public.grant_knowledge_versions where item_id = ${guide.id} and id <> ${guide.current_version_id}`); // its section goes with it
+  }
+});
+
 it("readDocumentPages (worker only) decrypts the file, gives the pages asked for and logs the read", async () => {
   const pages = await readDocumentPages(admin, workspaceId, id.plan!, [2]);
   expect(pages).toEqual([{ page: 2, text: expect.stringContaining("page two") }]);

@@ -7211,7 +7211,7 @@ isOneToOne: false
 { Args: { "p": Json }; Returns: number
                            },
 "grant_host_turn":
-{ Args: { "p_gap_ms": number,"p_host": string }; Returns: number
+{ Args: { "p_gap_ms": number,"p_host": string,"p_max_ms"?: number }; Returns: number
                            },
 "grant_infer_begin":
 { Args: { "p_id": number }; Returns: boolean

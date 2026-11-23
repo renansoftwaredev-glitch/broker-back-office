@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(20);
+select plan(25);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -21,6 +21,9 @@ end $$;
 --    are tested beside their writers (grants_p3_approval_integrity, grants_p3_ai_rules);
 --  * L-6: the inputs call 0 read live beside the brief in grant_brief_build_inputs, which no member reads; grant_brief_fail and a dead
 --    build_brief job delete them (the save: grants_p3_final_fixes); disposing of a document takes its quote out of every copy.
+--  * Fix round 1 (fr2-review.md Minor 2, ruling FR-x; 20261115005310_grants_security_fixes_2.sql): a turn whose wait would pass the caller's
+--    limit (p_max_ms) is not booked, so a job that gives it up never holds the host for others; grant_knowledge_playbook_save's summary note
+--    names no customer (GR059).
 -- Fixtures (superuser; rolled back): agency A (AA admin, AO owner, AS staff assigned to client FA and its workspace for Acme Plumbing), the
 -- grant g-sec with an application at strategy_in_progress, and a stored document of the workspace with one fact read from it.
 
@@ -75,9 +78,9 @@ create function pg_temp.inputs() returns jsonb language sql security definer as 
 
 -- ---------------------------------------------------------------- L-1: one host's turns, for every worker
 
-select is(array[has_function_privilege('service_role', 'public.grant_host_turn(text, integer)', 'execute'),
-                has_function_privilege('authenticated', 'public.grant_host_turn(text, integer)', 'execute'),
-                has_function_privilege('anon', 'public.grant_host_turn(text, integer)', 'execute')],
+select is(array[has_function_privilege('service_role', 'public.grant_host_turn(text, integer, integer)', 'execute'),
+                has_function_privilege('authenticated', 'public.grant_host_turn(text, integer, integer)', 'execute'),
+                has_function_privilege('anon', 'public.grant_host_turn(text, integer, integer)', 'execute')],
   array[true, false, false], 'L-1: only the service role (the worker) takes a host''s turn');
 set local role service_role;
 select is(public.grant_host_turn('turns.example.gov', 10000), 0, 'the first request to a host waits for nothing');
@@ -88,6 +91,11 @@ select ok(abs(public.grant_host_turn('turns.example.gov', 30000) - 39500) <= 500
 select is(public.grant_host_turn('other.example.gov', 10000), 0, 'another host waits for nothing');
 select throws_ok($$select public.grant_host_turn('Turns.Example.gov', 10000)$$, '22023', null, 'a host is named in lower case, as the URL parser writes it');
 select throws_ok($$select public.grant_host_turn('turns.example.gov', -1)$$, '22023', null, 'a gap is never negative');
+-- fix round 1 (Minor 2): the caller's limit on the wait
+select is(public.grant_host_turn('capped.example.gov', 10000, 5000), 0, 'fix round 1: a free turn is booked whatever the limit');
+select ok(public.grant_host_turn('capped.example.gov', 10000, 5000) > 5000, 'a wait past the caller''s limit is returned, so the caller gives it up');
+select ok(abs(public.grant_host_turn('capped.example.gov', 10000) - 9500) <= 500,
+  'and it was not booked: the next request still waits one gap, not two, so a job that gave up holds nobody off');
 reset role;
 
 -- ---------------------------------------------------------------- L-4: an agency-wide note names no customer
@@ -101,6 +109,14 @@ select throws_ok($$select public.grant_knowledge_item_add(jsonb_build_object('ag
 select ok(public.grant_knowledge_item_add(jsonb_build_object('agency_id', pg_temp.agency(), 'scope', 'global', 'doc_type', 'other',
   'title', 'A guide', 'source_url', 'https://www.example.org/l4-guide', 'evidence_label', 'verified', 'summary_note', 'Covers budgets for plumbers.')) > 0,
   'a note that names none is kept');
+-- fix round 1 (ruling FR-x): an agency playbook's summary note, read by the agency's staff as any knowledge item's
+select throws_ok($$select public.grant_knowledge_playbook_save(jsonb_build_object('agency_id', pg_temp.agency(), 'title', 'A playbook',
+  'summary_note', 'What worked for Acme Plumbing.', 'sections', jsonb_build_array(jsonb_build_object('text', 'Lead with the jobs the grant makes.'))))$$,
+  'GR059', 'This note is read by everyone in your agency. Leave out the customer''s name.',
+  'fix round 1: a playbook''s summary note may not name one of the agency''s customers (GR059)');
+select ok(public.grant_knowledge_playbook_save(jsonb_build_object('agency_id', pg_temp.agency(), 'title', 'A playbook',
+  'summary_note', 'What worked for plumbers.', 'sections', jsonb_build_array(jsonb_build_object('text', 'Lead with the jobs the grant makes.')))) > 0,
+  'a playbook note that names none is kept');
 reset role;
 
 -- ---------------------------------------------------------------- L-6: the copy of the build's inputs

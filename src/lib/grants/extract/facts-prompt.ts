@@ -90,7 +90,7 @@ export const FACTS_SYSTEM = [
  * The document's pages as the model reads them, each after its "[page n]" marker, inside <document> delimiters. The wrapper is only a
  * reading aid: the boundary is runAiStructured's input tags, which the document cannot close because step.ts escapes every "<" in the
  * input (this wrapper's own tags included). FR-2 L-5: each page goes through escapeSource, as the Phase 3 prompts' sources do (fix I-3),
- * so a page's own "<" or "<" never looks like the wrapper's tag; checkQuotes reads &lt; back as "<".
+ * so a page's own "<" or "\u003c" (each written as &lt;) never looks like the wrapper's tag; checkQuotes reads &lt; back as "<".
  */
 export function factsInput(pages: readonly PageText[]): string {
   return `<document>\n${pages.map((p) => `[page ${p.page}]\n${escapeSource(p.text)}`).join("\n\n")}\n</document>`;

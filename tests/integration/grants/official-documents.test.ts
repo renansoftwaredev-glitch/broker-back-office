@@ -12,7 +12,8 @@
 // attachment is fetched (the licence and the fetcher read one federal-host rule), so host_not_allowed is shown on an agency's licensed page.
 // FR-2 (security review L-2, L-3): a scheduled fetch reads robots.txt first, with the monitor's identity (set for the whole file), and never
 // asks for a path it disallows (blocked_robots); a person's Check again does not, and sends the generic agent; a manual_only source with
-// only its home page blocks that host and its www. twin.
+// only its home page blocks that host and its www. twin. Fix round 1 (fr2-review.md Minors 1 and 3): robots.txt is read for each redirect
+// too, so a redirect to a disallowed path is never asked for; an address the fetcher refuses asks nothing of the site and books no turn.
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { PDFDocument, StandardFonts } from "@pdfme/pdf-lib";
@@ -364,6 +365,29 @@ it("FR-2 L-3: a manual_only source with only its home page blocks that page's ho
     superuserExec("delete from public.grant_sources where key = 'fr_home_only_test'");
   }
   expect(docs.requests).toHaveLength(sent);
+});
+
+it("FR-2 fix round 1: a scheduled fetch reads robots.txt for each redirect, so a 302 to a disallowed path is never asked for (blocked_robots)", async () => {
+  const url = `https://hop-${STAMP}.nsf.gov/${STAMP}/hop/start.pdf`; // a host nothing read before
+  docs.pages.set("/robots.txt", { type: "text/plain", body: `User-agent: *\nDisallow: /${STAMP}/closed/\n` });
+  docs.pages.set(`/${STAMP}/hop/start.pdf`, { status: 302, location: `/${STAMP}/closed/moved.pdf` });
+  docs.pages.set(`/${STAMP}/closed/moved.pdf`, { body: NOFO });
+  try {
+    await fetchAgain(await itemOn(url, "Moved rules"));
+    expect([requested(`/${STAMP}/hop/start.pdf`).length, requested(`/${STAMP}/closed/moved.pdf`).length, (await item(url)).last_check_code])
+      .toEqual([1, 0, "blocked_robots"]);
+  } finally {
+    docs.pages.delete("/robots.txt");
+  }
+});
+
+it("FR-2 fix round 1: an address the fetcher refuses asks nothing of the site, robots.txt included, and books no turn (port_not_allowed)", async () => {
+  const host = `port-${STAMP}.nsf.gov`;
+  const url = `https://${host}:8443/${STAMP}/port.pdf`; // the knowledge tables take a port; the fetcher does not
+  const sent = docs.requests.length;
+  await fetchAgain(await itemOn(url, "Port rules"));
+  expect([(await item(url)).last_check_code, docs.requests.length]).toEqual(["port_not_allowed", sent]);
+  expect(superuserQuery(`select host from private.grant_host_turns where host = '${host}'`)).toEqual([]);
 });
 
 it("a version whose text the licence kept out is fetched in full once the licence allows store, and the search then quotes it (Task 8 I-1)", async () => {

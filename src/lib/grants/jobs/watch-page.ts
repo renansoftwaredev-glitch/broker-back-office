@@ -18,11 +18,13 @@ import "server-only";
 // What is fetched is never executed or written anywhere; failures are codes.
 // FR-2 (security review L-1, L-3): each request's turn is the database's (hostTurn: grant_host_turn), so the gap holds across worker
 // instances; the robots read and verdict (robotsOf, robotsGap) moved to knowledge/fetch.ts, shared with a scheduled official-document fetch;
-// a manual_only source blocks its home page's host and its www. twin too (manualOnlyHosts).
+// a manual_only source blocks its home page's host and its www. twin too (manualOnlyHosts). Fix round 1 (fr2-review.md Minor 2): a turn is
+// waited only while the request can still end inside the route's run; a later one is a transient retry (host_busy).
 import type { Json } from "@/lib/database.types";
 import { changeFlags, mainText, mainTextHash, monitorAgent, type WatchFlag, watchFingerprint } from "../discovery/watch";
 import { OFFICIAL_LIMITS } from "../extract/text";
-import { fetchOfficial, hostTurn, manualOnlyHosts, REFUSED, robotsAnswered, robotsGap, robotsOf, withWww } from "../knowledge/fetch";
+import { FETCH_TIMEOUT_MS, fetchOfficial, hostTurn, manualOnlyHosts, REFUSED, robotsAnswered, robotsGap, robotsOf, withWww } from "../knowledge/fetch";
+import { CALL_ROOM_MS } from "./extract-document";
 import { decoder } from "./fetch-official-document";
 import { type GrantJobHandler, JobError } from "./queue";
 
@@ -37,7 +39,7 @@ function html(bytes: Uint8Array, mime: string, charset: string | null): string |
   return text.length > OFFICIAL_LIMITS.maxChars ? { code: "too_large" } : text;
 }
 
-export const watchPage: GrantJobHandler = async (job, { admin }) => {
+export const watchPage: GrantJobHandler = async (job, { admin, deadline }) => {
   if (!isId(job.payload.watched_page_id)) throw new JobError("bad_payload", false);
   const agent = monitorAgent({ GRANT_MONITOR_AGENT_NAME: process.env.GRANT_MONITOR_AGENT_NAME, GRANT_MONITOR_CONTACT_URL: process.env.GRANT_MONITOR_CONTACT_URL });
   if (!agent) return; // carry 1: no identity, no request
@@ -59,8 +61,10 @@ export const watchPage: GrantJobHandler = async (job, { admin }) => {
     const { error: saveError } = await admin.rpc("grant_source_check_save", { p: { watched_page_id: page.id, ...check } as Json });
     if (saveError) throw dbError("save a page check", saveError);
   };
+  const turnUntil = deadline + CALL_ROOM_MS - FETCH_TIMEOUT_MS; // fix round 1 (Minor 2): the latest a request may start
   const opts = {
     admin,
+    turnUntil,
     // the source's own site (its home page's host and its allowed hosts, "www." aside, as grant_watched_page_add checks); any host of a
     // manual_only source is refused, a .gov one too (FR-2 L-3: its home page's host and its twin as well)
     allowedHosts: [...(source.home_url && URL.canParse(source.home_url) ? [new URL(source.home_url).hostname] : []), ...(source.allowed_hosts ?? [])].flatMap(withWww),
@@ -77,7 +81,7 @@ export const watchPage: GrantJobHandler = async (job, { admin }) => {
   const gap = robotsGap(robots, url.pathname + url.search, agent); // carry 13: rules that throw are a disallow
   if (typeof gap === "string") return save({ flags: ["robots_disallow"], error_code: gap, robots_status: "disallowed" });
 
-  await hostTurn(admin, url.hostname, gap); // spec §5.7 rule 3: 10 s after the host's last request, or the Crawl-delay when longer
+  await hostTurn(admin, url.hostname, gap, turnUntil); // spec §5.7 rule 3: 10 s after the host's last request, or the Crawl-delay when longer
   const result = await fetchOfficial(page.url, { ...opts, noFollow: true, turnTaken: true }); // T50-b: a redirect's target is never asked for
   const before = page.last_hash === null ? null : {
     datesHash: page.last_dates_hash!, amountsHash: page.last_amounts_hash!, statusWords: page.last_status_words ?? [], finalUrl: lastRead?.final_url ?? page.url,

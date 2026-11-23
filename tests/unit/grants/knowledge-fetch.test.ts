@@ -6,7 +6,7 @@ import { EventEmitter } from "node:events";
 import type https from "node:https";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Admin } from "@/lib/grants/jobs/queue";
+import { type Admin, JobError } from "@/lib/grants/jobs/queue";
 import {
   FETCH_MAX_BYTES, FETCH_TIMEOUT_MS, fetchOfficial, HOST_GAP_MS, hostAllowed, isPublicAddress, manualOnlyHosts, officialUrl, registrableDomain,
 } from "@/lib/grants/knowledge/fetch";
@@ -52,12 +52,14 @@ function fakeLookup(...answers: string[][]) {
 const PUBLIC = () => fakeLookup(["93.184.216.34"]);
 
 // grant_host_turn as the database keeps it, one table for every worker: the wait until p_gap_ms after the turn booked last, which it books
+// when the wait is at most p_max_ms (FR-2 fix round 1)
 const turns = new Map<string, number>();
-const turnsOf = (answer: (host: string, gapMs: number) => { data: number | null; error: { code: string } | null }) =>
-  ({ rpc: vi.fn(async (_name: string, args: { p_host: string; p_gap_ms: number }) => answer(args.p_host, args.p_gap_ms)) }) as unknown as Admin & { rpc: ReturnType<typeof vi.fn> };
-const admin = turnsOf((host, gapMs) => {
+const turnsOf = (answer: (host: string, gapMs: number, maxMs: number) => { data: number | null; error: { code: string } | null }) =>
+  ({ rpc: vi.fn(async (_name: string, args: { p_host: string; p_gap_ms: number; p_max_ms: number }) => answer(args.p_host, args.p_gap_ms, args.p_max_ms)) }) as unknown as
+    Admin & { rpc: ReturnType<typeof vi.fn> };
+const admin = turnsOf((host, gapMs, maxMs) => {
   const at = Math.max(Date.now(), (turns.get(host) ?? -Infinity) + gapMs);
-  turns.set(host, at);
+  if (at - Date.now() <= maxMs) turns.set(host, at);
   return { data: at - Date.now(), error: null };
 });
 
@@ -420,7 +422,7 @@ describe("fetchOfficial limits", () => {
     expect(calls).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
     expect((await fetched).status).toBe("ok");
-    expect(elsewhere.rpc.mock.calls).toEqual([["grant_host_turn", { p_host: host, p_gap_ms: HOST_GAP_MS }]]);
+    expect(elsewhere.rpc.mock.calls).toEqual([["grant_host_turn", { p_host: host, p_gap_ms: HOST_GAP_MS, p_max_ms: 120_000 }]]);
   });
 
   it("FR-2 L-1: with turnTaken the caller took the first request's turn; a redirect's next hop takes its own", async () => {
@@ -436,6 +438,32 @@ describe("fetchOfficial limits", () => {
     const { request, calls } = fakeRequest(() => PDF);
     await expect(fetchOfficial(`https://${fresh()}/a.pdf`, { admin: broken, allowedHosts: [], request, lookup: PUBLIC() })).rejects.toThrow("database error 57014");
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe("FR-2 fix round 1: the turn's limit and the caller's check of each hop", () => {
+  it("a turn past its limit (120 s, or turnUntil) is neither booked nor waited: a transient JobError with when to try again, and nothing sent", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const late = turnsOf(() => ({ data: 150_000, error: null })); // other workers' turns queue 150 s ahead
+    const { request, calls } = fakeRequest(() => PDF);
+    const error = await fetchOfficial(`https://${fresh()}/a.pdf`, { admin: late, allowedHosts: [], request, lookup: PUBLIC() }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(JobError);
+    expect([(error as JobError).code, (error as JobError).retryable, (error as JobError).retryAfterMs]).toEqual(["host_busy", true, 150_000]);
+    await fetchOfficial(`https://${fresh()}/b.pdf`, { admin: late, allowedHosts: [], request, lookup: PUBLIC(), turnUntil: Date.now() + 5_000 }).catch(() => undefined);
+    expect([calls, late.rpc.mock.calls.map(([, args]) => args.p_max_ms)]).toEqual([[], [120_000, 5_000]]);
+  });
+
+  it("hop is asked before each request, after the address's own refusals, and gives the gap of its turn or why it is never asked for", async () => {
+    const [first, second] = [fresh(), fresh()];
+    const own = turnsOf(() => ({ data: 0, error: null }));
+    const { request, calls } = fakeRequest(({ host }) => (host === first ? { status: 302, headers: { location: `https://${second}/private/b.pdf` } } : PDF));
+    const hop = vi.fn(async (url: URL) => (url.pathname.startsWith("/private/") ? "blocked_robots" : 30_000));
+    expect(await fetchOfficial(`https://${first}/a`, { admin: own, allowedHosts: [], request, lookup: PUBLIC(), hop })).toEqual({ status: "failed", code: "blocked_robots" });
+    expect([hop.mock.calls.map(([url]) => url.href), calls.map((c) => c.options.hostname), own.rpc.mock.calls.map(([, args]) => args.p_gap_ms)])
+      .toEqual([[`https://${first}/a`, `https://${second}/private/b.pdf`], [first], [30_000]]);
+    // an address the fetcher refuses (a port, review Minor 3) is never handed to hop, and takes no turn
+    expect(await fetchOfficial(`https://${fresh()}:8443/x`, { admin: own, allowedHosts: [], request, lookup: PUBLIC(), hop })).toEqual({ status: "failed", code: "port_not_allowed" });
+    expect([hop.mock.calls.length, own.rpc.mock.calls.length]).toEqual([2, 1]);
   });
 });
 
