@@ -59,7 +59,7 @@ Code shared with other lanes:
 - `src/lib/proposals/modules.ts`: `grant_desk` is live, a sellable add-on like the lender hub
 - `tsconfig.json`: `allowImportingTsExtensions`
 - `playwright.config.ts`: the test budgets for a loaded machine (lane 2 makes the same change) and the fake Simpler key in its test environment (T24-a)
-- the funding vault screens show "Not scanned for malware" on grant documents: `VaultPanel`, `ApplicationPack`, `PackageDialog`, `SignedCopyButton`, the template editor and the two contract download routes, through `src/components/funding/scan-chip.tsx`
+- the funding vault screens show "Not scanned for malware" on grant documents: `VaultPanel`, `ApplicationPack`, `PackageDialog`, `SignedCopyButton`, the template editor, the one-off send's placed fields (release 10.21) and the two contract download routes, through `src/components/funding/scan-chip.tsx`
 
 Shared tests:
 - `supabase/tests/access.test.sql`: `grant_ai_runs` is on the owners' and admins' only list (fix wave C, L1)

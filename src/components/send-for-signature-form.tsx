@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { ScanChip, useScanStatuses } from "@/components/funding/scan-chip";
 import { StepUp } from "@/components/funding/step-up";
 import type { PageSize } from "@/components/pdf-pages";
 import { type Box, boxFields, FieldPlacer } from "@/components/signing-field-placer";
@@ -89,6 +90,8 @@ export function SendForSignatureForm({
   const [asking, setAsking] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const pdfSrc = !placing ? null : source === "upload" ? pdfBytes : source === "saved" && savedDoc ? `/clients/${clientId}/documents/templates/new/pdf?document=${savedDoc}` : null;
+  const savedShown = placing && source === "saved" && savedDoc ? Number(savedDoc) : null;
+  const scans = useScanStatuses(savedShown ? [savedShown] : []); // as the template editor: a contract a grant workspace links shows its malware check
   // ES-2b fix round 1 (correctness 9): fields placed on the pages live only in this form until Send, so leaving asks first while there are any
   const placedAny = placing && source !== "text" && boxes.length > 0;
   useEffect(() => (placedAny ? guardLeaving(() => true, PLACED_QUESTION) : undefined), [placedAny]);
@@ -456,6 +459,7 @@ export function SendForSignatureForm({
               </label>
               {placing && (
                 <>
+                  {savedShown && <ScanChip scan={scans[savedShown]} />}
                   {refused && <FormError id="send-pages-error" message={refused} />}
                   {asking && (
                     <StepUp
