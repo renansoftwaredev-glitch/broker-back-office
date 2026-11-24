@@ -1240,7 +1240,7 @@ export async function estimateLink(input: { invoice_id: number }): Promise<Actio
  * "Make a new link" (Task SEC-1): an owner or admin turns off a sent invoice's or estimate's customer link (one that went to the wrong
  * person, or was passed on) and gets its new link to copy. invoice_link_renew gives the record a new key and clears the old link's hash at
  * once; the new link is issued as Send and Copy link issue it, and every later Send carries it. C597: an Authorize.net invoice's /pay/
- * link (its Pay button) is re-keyed first, so the old one stops too.
+ * link (its Pay button), and each sent part's of one paid in parts, is re-keyed first, so the old ones stop too.
  */
 export async function renewLink(input: { invoice_id: number }): Promise<ActionResult<{ link: string }>> {
   return attempt(async () => {
@@ -1252,13 +1252,20 @@ export async function renewLink(input: { invoice_id: number }): Promise<ActionRe
     if (record.kind !== "invoice" && !estimate) throw fail(NOT_FOUND);
     if (record.status === "draft" || record.status === "void") throw fail(`Send the ${estimate ? "estimate" : "invoice"} first; its link is made then.`);
     const db = scopedDb(createAdminSupabase(), record.client_id);
-    if (record.provider === "authorize_net" && record.provider_invoice_id) {
-      try {
-        await rekeyPayLink(db, record.client_id, record.id, record.provider_invoice_id);
-      } catch (failure) {
-        console.error("payments: the pay link was not re-keyed", { code: logCode(failure), clientId: record.client_id });
-        throw fail("Could not turn off the old link. Please try again.");
-      }
+    try {
+      if (record.provider === "authorize_net" && record.provider_invoice_id) await rekeyPayLink(db, record.client_id, record.id, record.provider_invoice_id);
+      // fix round 1 (correctness M1): each sent part of an invoice paid in parts has its own /pay/ link
+      const { data: parts, error: partsError } = await db
+        .select("invoices", "id, provider_invoice_id")
+        .eq("installment_of", record.id)
+        .eq("provider", "authorize_net")
+        .not("provider_invoice_id", "is", null)
+        .not("status", "in", "(draft,void)");
+      if (partsError) throw new DbError("read the invoice's parts", partsError.code);
+      for (const part of (parts ?? []) as { id: number; provider_invoice_id: string }[]) await rekeyPayLink(db, record.client_id, part.id, part.provider_invoice_id);
+    } catch (failure) {
+      console.error("payments: the pay link was not re-keyed", { code: logCode(failure), clientId: record.client_id });
+      throw fail("Could not turn off the old link. Please try again.");
     }
     const { error } = await db.rpc("invoice_link_renew", { p_invoice_id: record.id });
     if (error) throw dbFailure(error, "turn off the old link");

@@ -1533,14 +1533,14 @@ isOneToOne: false
                   ]
                 },"contacts": {
                   Row: {
-                    "address_city": string | null,"address_state": string | null,"address_street": string | null,"address_zip": string | null,"client_id": number,"company_id": number | null,"created_at": string,"custom": NonNullable<Json>,"date_of_birth": string | null,"email": string | null,"email_key": string | null,"first_name": string | null,"id": number,"imported_at": string | null,"last_name": string | null,"location_id": number | null,"owner_user_id": string | null,"phone": string | null,"source": string | null,"tags": (string)[],"timezone": string | null,"updated_at": string,"website": string | null
+                    "address_city": string | null,"address_state": string | null,"address_street": string | null,"address_zip": string | null,"client_id": number,"company_id": number | null,"created_at": string,"custom": NonNullable<Json>,"date_of_birth": string | null,"email": string | null,"email_key": string | null,"first_name": string | null,"id": number,"imported_at": string | null,"last_name": string | null,"location_id": number | null,"owner_user_id": string | null,"phone": string | null,"phone_changed_at": string | null,"source": string | null,"tags": (string)[],"timezone": string | null,"updated_at": string,"website": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "address_city"?: string | null,"address_state"?: string | null,"address_street"?: string | null,"address_zip"?: string | null,"client_id": number,"company_id"?: number | null,"created_at"?: string,"custom"?: NonNullable<Json>,"date_of_birth"?: string | null,"email"?: string | null,"email_key"?: never,"first_name"?: string | null,"id"?: never,"imported_at"?: string | null,"last_name"?: string | null,"location_id"?: number | null,"owner_user_id"?: string | null,"phone"?: string | null,"source"?: string | null,"tags"?: (string)[],"timezone"?: string | null,"updated_at"?: string,"website"?: string | null
+                    "address_city"?: string | null,"address_state"?: string | null,"address_street"?: string | null,"address_zip"?: string | null,"client_id": number,"company_id"?: number | null,"created_at"?: string,"custom"?: NonNullable<Json>,"date_of_birth"?: string | null,"email"?: string | null,"email_key"?: never,"first_name"?: string | null,"id"?: never,"imported_at"?: string | null,"last_name"?: string | null,"location_id"?: number | null,"owner_user_id"?: string | null,"phone"?: string | null,"phone_changed_at"?: string | null,"source"?: string | null,"tags"?: (string)[],"timezone"?: string | null,"updated_at"?: string,"website"?: string | null
                   }
                   Update: {
-                    "address_city"?: string | null,"address_state"?: string | null,"address_street"?: string | null,"address_zip"?: string | null,"client_id"?: number,"company_id"?: number | null,"created_at"?: string,"custom"?: NonNullable<Json>,"date_of_birth"?: string | null,"email"?: string | null,"email_key"?: never,"first_name"?: string | null,"id"?: never,"imported_at"?: string | null,"last_name"?: string | null,"location_id"?: number | null,"owner_user_id"?: string | null,"phone"?: string | null,"source"?: string | null,"tags"?: (string)[],"timezone"?: string | null,"updated_at"?: string,"website"?: string | null
+                    "address_city"?: string | null,"address_state"?: string | null,"address_street"?: string | null,"address_zip"?: string | null,"client_id"?: number,"company_id"?: number | null,"created_at"?: string,"custom"?: NonNullable<Json>,"date_of_birth"?: string | null,"email"?: string | null,"email_key"?: never,"first_name"?: string | null,"id"?: never,"imported_at"?: string | null,"last_name"?: string | null,"location_id"?: number | null,"owner_user_id"?: string | null,"phone"?: string | null,"phone_changed_at"?: string | null,"source"?: string | null,"tags"?: (string)[],"timezone"?: string | null,"updated_at"?: string,"website"?: string | null
                   }
                   Relationships: [
                     {
@@ -5463,6 +5463,7 @@ isOneToOne: false
 "location_id": number | null,
 "owner_user_id": string | null,
 "phone": string | null,
+"phone_changed_at": string | null,
 "source": string | null,
 "tags": (string)[],
 "timezone": string | null,
@@ -7250,7 +7251,7 @@ isOneToOne: false
             }[]
                            },
 "vault_callback_record":
-{ Args: { "p_client_id": number,"p_contact_id": number }; Returns: Json
+{ Args: { "p_client_id": number,"p_contact_id": number,"p_last4": string }; Returns: Json
                            },
 "vault_dispose_claim":
 { Args: Record<PropertyKey, never>; Returns: string

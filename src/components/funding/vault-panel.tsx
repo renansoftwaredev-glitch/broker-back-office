@@ -44,6 +44,7 @@ export function VaultPanel({
   canOpen,
   classes,
   valueKinds = VALUE_KINDS,
+  phoneOnFile,
 }: {
   clientId: number;
   contactId: number | null;
@@ -55,6 +56,7 @@ export function VaultPanel({
   canOpen: boolean;
   classes?: readonly VaultClass[]; // the document types an upload offers (all by default)
   valueKinds?: readonly ValueKind[]; // the kinds of number it offers to save (all by default)
+  phoneOnFile?: { last4: string; changedAt: string | null } | null; // C603: the contact's number to call back (null: none on file)
 }) {
   const [item, setItem] = useState<VaultItem | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -141,7 +143,7 @@ export function VaultPanel({
           )}
           {contactId !== null && canOpen && stored.has("account_number") && (
             <Collapsible flat title="Record a call-back">
-              <CallBackForm clientId={clientId} contactId={contactId} />
+              <CallBackForm clientId={clientId} contactId={contactId} phoneOnFile={phoneOnFile ?? null} />
             </Collapsible>
           )}
           {kinds.length > 0 && (
@@ -158,16 +160,18 @@ export function VaultPanel({
 }
 
 // C603 (EN1000 B14): before a stored account number changes, the person who called the contact back on the number on file records it here
-// (the database keeps who, when and the number); it allows one change in the next 24 hours.
-function CallBackForm({ clientId, contactId }: { clientId: number; contactId: number }) {
-  const { formRef, busy, error, submit } = useSubmit();
+// (the database keeps who, when and the number); it allows one change in the next 24 hours. Fix round 1 (correctness M4): it names the
+// number on file and when it last changed, and asks for the confirmed new account's last four, which the saved number must end in.
+function CallBackForm({ clientId, contactId, phoneOnFile }: { clientId: number; contactId: number; phoneOnFile: { last4: string; changedAt: string | null } | null }) {
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [status, setStatus] = useState("");
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const last4 = String(new FormData(event.currentTarget).get("vault_callback_last4") ?? "").trim();
     setStatus("");
-    const made = await submit(() => recordCallBack({ client_id: clientId, contact_id: contactId }));
-    if (made) setStatus(`Call-back recorded to the number on file ending ${made.phoneLast4}. Save the new account number within 24 hours.`);
+    const made = await submit(() => recordCallBack({ client_id: clientId, contact_id: contactId, last4 }));
+    if (made) setStatus(`Call-back recorded to the number on file ending ${made.phoneLast4}. Save the new account number ending ${last4} within 24 hours.`);
   }
 
   return (
@@ -176,7 +180,21 @@ function CallBackForm({ clientId, contactId }: { clientId: number; contactId: nu
         Call the contact back on the number on file, never a number given in the request to change it, and confirm the new account with
         them. Then record the call-back here and save the new number within 24 hours.
       </p>
-      <FormError id="vault-callback-error" message={error} />
+      <p className="text-sm font-medium">
+        {phoneOnFile
+          ? `Number on file ends ${phoneOnFile.last4}${phoneOnFile.changedAt ? `, last changed ${dayWords(phoneOnFile.changedAt)}` : ""}.`
+          : "No phone number on file, so no call-back can be recorded."}
+      </p>
+      <TextField
+        label="Last 4 digits of the new account number"
+        id="vault_callback_last4"
+        inputMode="numeric"
+        autoComplete="off"
+        maxLength={4}
+        hint="As the contact confirmed them on the call."
+        error={fieldErrors.last4}
+      />
+      <FormError id="vault-callback-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
       <p role="status" className="meta min-h-5">
         {status}
       </p>
