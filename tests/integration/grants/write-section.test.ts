@@ -16,6 +16,7 @@ vi.mock("next/cache", () => ({ refresh: () => undefined }));
 import { buildPlan, confirmPlan, requestSectionWrite } from "@/lib/actions/grant-writing";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { aiCostMicrocents } from "@/lib/ai/prices";
+import { GRANT_WRITER_INPUT_MAX } from "@/lib/ai/step";
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
 import { writeSection } from "@/lib/grants/jobs/write-section";
@@ -61,7 +62,7 @@ const versions = async (sectionId: number) =>
   ok(await admin.from("grant_section_versions").select("id, version_no, action, author_kind, run_id, parent_version_id, created_by, dropped, flags, body, ai_derived")
     .eq("section_id", sectionId).order("version_no"), "read the versions");
 const runs = async (sectionId: number) =>
-  ok(await admin.from("grant_writing_runs").select("id, workflow, prompt_version, model, input_tokens, output_tokens, cost_microcents, outcome, error_code, dropped")
+  ok(await admin.from("grant_writing_runs").select("id, workflow, prompt_version, model, input_tokens, output_tokens, cost_microcents, outcome, error_code, error_type, error_message, dropped")
     .eq("section_id", sectionId).order("id"), "read the runs");
 const jobs = async (sectionId: number) =>
   ok(await admin.from("grant_jobs").select("id, status, last_error_code, payload, client_id, attempts").eq("kind", "write_section")
@@ -247,4 +248,36 @@ it("a rule that stops counting after the request ends the job scope_refused befo
   expect(await section(nsf.proposalId, "Commercialization Plan")).toMatchObject({ current_version_id: null, write_requested_at: null, write_error: "scope_refused" });
   expect((await jobs(target.id)).map((j) => [j.status, j.last_error_code])).toEqual([["failed", "GR046"]]);
 });
+// Task FW-f: the API's own reason is kept on the run, scrubbed; an input over the kind's limit is refused before any call
+it("an HTTP 400 keeps the API's error type and message on the run, a key in it taken out, and ends the request http_error", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const limit = "You have reached your specified workspace API usage limits.";
+  claude.reply = () => ({ status: 400, body: { type: "error", error: { type: "invalid_request_error", message: `${limit} Key sk-ant-api03-TESTONLY-0000.` }, request_id: "req_fwf" } });
+  const target = await section(nsf.proposalId, "Project Summary");
+  await ask(target.id, "draft");
+  await work();
+  expect(claude.requests.length).toBe(1);
+  expect((await runs(target.id)).at(-1)).toMatchObject({ outcome: "http_error", error_code: "AI_HTTP_400", error_type: "invalid_request_error", error_message: `${limit} Key [key].`, cost_microcents: 0 });
+  expect(await section(nsf.proposalId, "Project Summary")).toMatchObject({ current_version_id: null, write_requested_at: null, write_error: "http_error" });
+  expect((await jobs(target.id)).at(-1)).toMatchObject({ status: "failed", last_error_code: "AI_HTTP_400" });
+});
+
+it("an input over the section writer's limit is refused before any call or run (input_too_large), and the request ends failed", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const target = await section(nsf.proposalId, "Project Summary");
+  const before = (await runs(target.id)).length;
+  await ask(target.id, "draft");
+  const saved = { ...GRANT_WRITER_INPUT_MAX };
+  Object.assign(GRANT_WRITER_INPUT_MAX, { grant_write: 100 });
+  try {
+    await work();
+  } finally {
+    Object.assign(GRANT_WRITER_INPUT_MAX, saved);
+  }
+  expect(claude.requests).toEqual([]);
+  expect((await runs(target.id)).length).toBe(before);
+  expect((await jobs(target.id)).at(-1)).toMatchObject({ status: "failed", last_error_code: "input_too_large" });
+  expect(await section(nsf.proposalId, "Project Summary")).toMatchObject({ current_version_id: null, write_requested_at: null, write_error: "failed" });
+});
+
 // the guided edits (Task 11): tests/integration/grants/write-edits.test.ts

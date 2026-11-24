@@ -20,6 +20,7 @@ import { CODE_MESSAGES } from "@/lib/actions/common";
 import { applySuggestion, requestReview, setFinding } from "@/lib/actions/grant-review";
 import { buildPlan } from "@/lib/actions/grant-writing";
 import { aiCostMicrocents } from "@/lib/ai/prices";
+import { GRANT_WRITER_INPUT_MAX } from "@/lib/ai/step";
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
 import { NOT_JUDGED_NO_TEXT, reviewProposal } from "@/lib/grants/jobs/review-proposal";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
@@ -71,7 +72,7 @@ const findings = async (reviewId: number) =>
   ok(await admin.from("grant_review_findings").select("id, origin, criterion_ref_key, severity, kind, section_id, sentence_ids, evidence_ref_keys, suggested_text, status, code_rule, run_id")
     .eq("review_id", reviewId).order("id"), "read the findings");
 const runs = async (reviewId: number) =>
-  ok(await admin.from("grant_writing_runs").select("id, workflow, prompt_version, model, input_tokens, output_tokens, cost_microcents, outcome, error_code, dropped, criterion_ref_key")
+  ok(await admin.from("grant_writing_runs").select("id, workflow, prompt_version, model, input_tokens, output_tokens, cost_microcents, outcome, error_code, error_type, error_message, dropped, criterion_ref_key")
     .eq("review_id", reviewId).order("id"), "read the runs");
 const jobs = async (reviewId: number) =>
   ok(await admin.from("grant_jobs").select("id, status, last_error_code, payload, client_id, attempts").eq("kind", "review_proposal")
@@ -306,6 +307,35 @@ it("cap reached: no call reaches the model, the round fails and the requester is
   // fix round 1 (M11): the owners and admins who can raise the limit are told too
   expect((await told(nsf.proposalId)).map((n) => [n.user_id, n.text])).toEqual([staff.id, owner.id].sort()
     .map((u) => [u, "Review round 2 could not be finished: this month's AI allowance is used up. An owner or admin can raise it."]));
+});
+
+// Task FW-f: the API's own reason is kept on the run, scrubbed; an input over the kind's limit is refused before any call
+it("an HTTP 400 keeps the API's error type and message on the run, a key in it taken out, and fails the round", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const limit = "You have reached your specified workspace API usage limits.";
+  claude.reply = () => ({ status: 400, body: { type: "error", error: { type: "invalid_request_error", message: `${limit} Key sk-ant-api03-TESTONLY-0000.` }, request_id: "req_fwf" } });
+  const reviewId = await ask(nsf.applicationId);
+  await work();
+  expect(claude.requests.length).toBe(1); // the first job's end fails the round, so the other two find it over
+  expect((await runs(reviewId)).map((r) => [r.outcome, r.error_code, r.error_type, r.error_message, r.cost_microcents]))
+    .toEqual([["http_error", "AI_HTTP_400", "invalid_request_error", `${limit} Key [key].`, 0]]);
+  expect(await review(reviewId)).toMatchObject({ status: "failed", error: "AI_HTTP_400" });
+});
+
+it("an input over the review's limit is refused before any call or run (input_too_large), and the round fails", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const reviewId = await ask(nsf.applicationId);
+  const saved = { ...GRANT_WRITER_INPUT_MAX };
+  Object.assign(GRANT_WRITER_INPUT_MAX, { grant_review: 100 });
+  try {
+    await work();
+  } finally {
+    Object.assign(GRANT_WRITER_INPUT_MAX, saved);
+  }
+  expect(claude.requests).toEqual([]);
+  expect(await runs(reviewId)).toEqual([]);
+  expect((await jobs(reviewId)).map((j) => j.last_error_code)[0]).toBe("input_too_large");
+  expect(await review(reviewId)).toMatchObject({ status: "failed", error: "input_too_large" });
 });
 
 it("a refused answer saves nothing and fails the round; no time left makes no call", async () => {

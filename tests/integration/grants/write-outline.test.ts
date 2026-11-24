@@ -12,6 +12,7 @@ vi.mock("next/cache", () => ({ refresh: () => undefined }));
 
 import { buildPlan, requestPlanNotes } from "@/lib/actions/grant-writing";
 import { aiCostMicrocents } from "@/lib/ai/prices";
+import { GRANT_WRITER_INPUT_MAX } from "@/lib/ai/step";
 import { JOB_MAX_ATTEMPTS } from "@/lib/grants/jobs/backoff";
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
@@ -49,7 +50,7 @@ const sections = async () =>
   ok(await admin.from("grant_proposal_sections").select("id, title, plan_notes, notes_requested_at, notes_requested_by, notes_error").eq("proposal_id", proposalId).order("position"), "read the sections");
 // the runs and jobs of this test's plan (each test builds the plan again, so earlier sections are gone)
 const runs = async () =>
-  ok(await admin.from("grant_writing_runs").select("id, section_id, workflow, prompt_version, model, input_tokens, output_tokens, cost_microcents, outcome, error_code, dropped")
+  ok(await admin.from("grant_writing_runs").select("id, section_id, workflow, prompt_version, model, input_tokens, output_tokens, cost_microcents, outcome, error_code, error_type, error_message, dropped")
     .in("section_id", (await sections()).map((s) => s.id)).order("id"), "read the runs");
 const jobs = async () =>
   ok(await admin.from("grant_jobs").select("id, status, last_error_code, payload, client_id").in("dedupe_key", (await sections()).map((s) => `write_outline:${s.id}`))
@@ -141,7 +142,7 @@ it("writes the notes of each section: one high-effort call and one run each, the
   const made = await runs();
   expect(made.map((r) => r.section_id).sort()).toEqual(rows.map((s) => s.id).sort());
   for (const r of made)
-    expect(r).toMatchObject({ workflow: "plan", prompt_version: "plan-1", model: "claude-opus-5-5", input_tokens: 5_000, output_tokens: 1_500, cost_microcents: COST, outcome: "ok", error_code: null, dropped: 2 });
+    expect(r).toMatchObject({ workflow: "plan", prompt_version: "plan-2", model: "claude-opus-5-5", input_tokens: 5_000, output_tokens: 1_500, cost_microcents: COST, outcome: "ok", error_code: null, dropped: 2 });
   expect(await used()).toBe(before + 3 * COST);
   // per section: the cost, then the run, then the notes
   const order = calls.mock.calls.map((c) => c[0]).filter((name) => ["ai_usage_add", "grant_writing_run_add", "grant_plan_notes_save"].includes(name));
@@ -218,6 +219,35 @@ it("an input that does not parse fails the job at once (GR100), ends the request
     superuserExec(`update public.grant_writer_inputs set packet = jsonb_set(packet, '{contractVersion}', '"writer-packet/1"') where id = ${input}`);
   }
   expect((await jobs()).map((j) => [j.status, j.last_error_code])).toEqual([["failed", "GR100"]]);
+  await endedFailed(sectionId);
+});
+
+// Task FW-f: the API's own reason is kept on the run, scrubbed; an input over the kind's limit is refused before any call
+const LIMIT = "You have reached your specified workspace API usage limits. You will regain access on 2026-12-01 at 00:00 UTC.";
+it("an HTTP 400 keeps the API's error type and message on the run, a key in it taken out, and ends the request http_error", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  claude.reply = () => ({ status: 400, body: { type: "error", error: { type: "invalid_request_error", message: `${LIMIT} Key sk-ant-api03-TESTONLY-0000.` }, request_id: "req_fwf" } });
+  const sectionId = await askFirst();
+  await work();
+  expect(claude.requests.length).toBe(1);
+  expect((await runs()).map((r) => [r.outcome, r.error_code, r.error_type, r.error_message, r.cost_microcents]))
+    .toEqual([["http_error", "AI_HTTP_400", "invalid_request_error", `${LIMIT} Key [key].`, 0]]);
+  expect((await sections()).find((s) => s.id === sectionId)).toMatchObject({ plan_notes: null, notes_requested_at: null, notes_error: "http_error" });
+  expect((await jobs()).map((j) => [j.status, j.last_error_code])).toEqual([["failed", "AI_HTTP_400"]]);
+});
+
+it("an input over the plan's limit is refused before any call or run (input_too_large), and the request ends failed", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const sectionId = await askFirst();
+  const saved = { ...GRANT_WRITER_INPUT_MAX };
+  Object.assign(GRANT_WRITER_INPUT_MAX, { grant_outline: 100 });
+  try {
+    await work();
+  } finally {
+    Object.assign(GRANT_WRITER_INPUT_MAX, saved);
+  }
+  expect(await runs()).toEqual([]);
+  expect((await jobs()).map((j) => [j.status, j.last_error_code])).toEqual([["failed", "input_too_large"]]);
   await endedFailed(sectionId);
 });
 

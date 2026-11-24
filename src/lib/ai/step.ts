@@ -277,6 +277,12 @@ export const GRANT_RESEARCH_TIMEOUT_MS = { grant_extract: 240_000, grant_support
 // Phase 4 (writer spec §7.2): one call per job, each kind's own limits; every writer job passes GRANT_WRITER_TIMEOUT_MS[kind] as timeoutMs
 export const GRANT_WRITER_MAX_TOKENS = { grant_outline: 8_000, grant_write: 12_000, grant_budget: 8_000, grant_review: 6_000 } as const;
 export const GRANT_WRITER_TIMEOUT_MS = { grant_outline: 150_000, grant_write: 240_000, grant_budget: 150_000, grant_review: 150_000 } as const;
+// Task FW-f [A]: the most characters a writer job's input (its builder's data, not the fixed prompt) may hold; the job refuses a larger one with
+// input_too_large before any reservation or call. Sized with room to spare from brief 246 itself (plan notes 42,000 to 46,000 a section) and
+// from a packet of its size with longer texts (tests/unit/grants/writer/input-size.test.ts: plan 84,000, draft 49,000, budget 98,000, review
+// 142,000 at the most it measures): far below the model's context, and the worst case (every character a token, the kind's max_tokens out)
+// stays under a dollar a call.
+export const GRANT_WRITER_INPUT_MAX = { grant_outline: 100_000, grant_write: 160_000, grant_budget: 200_000, grant_review: 200_000 };
 type GrantWriterKind = keyof typeof GRANT_WRITER_MAX_TOKENS;
 type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 

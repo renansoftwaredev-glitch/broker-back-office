@@ -21,9 +21,10 @@ import "server-only";
 // Every end tells the person who asked (grant_section_version_save_model, grant_section_write_end, or the job-failed trigger for a job
 // that fails before an end). Logs and codes carry no text.
 import type { z } from "zod";
+import { errorDetailOf, type RunErrorDetail } from "@/lib/ai/error-detail";
 import { aiCostMicrocents } from "@/lib/ai/prices";
 import { neverOpened } from "@/lib/ai/statement";
-import { AI_MODELS, AiError, type AiUsage, GRANT_WRITER_MAX_TOKENS, GRANT_WRITER_TIMEOUT_MS, runAiStructured } from "@/lib/ai/step";
+import { AI_MODELS, AiError, type AiUsage, GRANT_WRITER_INPUT_MAX, GRANT_WRITER_MAX_TOKENS, GRANT_WRITER_TIMEOUT_MS, runAiStructured } from "@/lib/ai/step";
 import type { Json } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { budgetCheckOf } from "../writer/budget/reconcile";
@@ -90,12 +91,12 @@ export const writeSection: GrantJobHandler = async (job, { admin, deadline }) =>
   if (proposalError) throw dbError("read a proposal", proposalError);
   const { application_id: applicationId, input_id: inputId } = proposal as { application_id: number; input_id: number };
 
-  const record = async (usage: AiUsage | null, outcome: Outcome, code: string | null, dropped = 0): Promise<number> => {
+  const record = async (usage: AiUsage | null, outcome: Outcome, code: string | null, dropped = 0, detail: RunErrorDetail | null = null): Promise<number> => {
     const { data, error } = await admin.rpc("grant_writing_run_add", {
       p: {
         client_id: clientId, workspace_id: workspaceId, application_id: applicationId, proposal_id: proposalId, section_id: sectionId, workflow,
         prompt_version: prompt.version, model: usage?.model ?? null, input_tokens: usage?.tokens.input ?? 0, output_tokens: usage?.tokens.output ?? 0,
-        cost_microcents: usage?.costMicrocents ?? 0, outcome, error_code: code, dropped,
+        cost_microcents: usage?.costMicrocents ?? 0, outcome, error_code: code, error_type: detail?.type ?? null, error_message: detail?.message ?? null, dropped,
       },
     });
     if (error || data === null) throw dbError("record a writing run", error ?? {});
@@ -171,6 +172,8 @@ export const writeSection: GrantJobHandler = async (job, { admin, deadline }) =>
     before = stored.data;
   }
   const input = buildWriteInput({ packet: parsed.input }, section, action, before);
+  // Task FW-f: an input over the kind's limit is never sent (the API would refuse it, or it would cost far more than planned)
+  if (input.length > GRANT_WRITER_INPUT_MAX.grant_write) throw new JobError("input_too_large", false);
 
   // the month's AI limit with this call's most; a call with no answer is billed at the same most
   const tokens = { input: prompt.system.length + input.length, output: GRANT_WRITER_MAX_TOKENS.grant_write };
@@ -195,7 +198,7 @@ export const writeSection: GrantJobHandler = async (job, { admin, deadline }) =>
     const blind = caught.code === "AI_NO_ANSWER" && !neverOpened(caught.cause);
     const usage = blind ? most : caught.usage;
     await spend(usage);
-    await record(usage, outcomeOf(caught.code), caught.code);
+    await record(usage, outcomeOf(caught.code), caught.code, 0, errorDetailOf(caught.cause, [prompt.system, input]));
     if (caught.retryable && job.attempts <= JOB_MAX_ATTEMPTS && blindBefore + (blind ? 1 : 0) < BLIND_MAX) throw new JobError(caught.code, true, caught.retryAfterMs);
     await end(outcomeOf(caught.code));
     throw new JobError(caught.code, false);

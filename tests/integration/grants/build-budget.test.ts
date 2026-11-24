@@ -17,6 +17,7 @@ import { newBudget, requestBudgetProposal, saveBudgetLine } from "@/lib/actions/
 import { buildPlan } from "@/lib/actions/grant-writing";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { aiCostMicrocents } from "@/lib/ai/prices";
+import { GRANT_WRITER_INPUT_MAX } from "@/lib/ai/step";
 import { buildBudget } from "@/lib/grants/jobs/build-budget";
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
@@ -48,7 +49,7 @@ const lines = async (budgetId: number) =>
   ok(await admin.from("grant_budget_lines").select("id, position, category, period, description, quantity_unit, quantity_hundredths, unit_cost_cents, amount_cents, funding_source, basis_kind, basis_ref_key, justification, author_kind, run_id, created_by")
     .eq("budget_id", budgetId).order("position"), "read the lines");
 const runs = async () =>
-  ok(await admin.from("grant_writing_runs").select("id, workflow, prompt_version, model, input_tokens, output_tokens, cost_microcents, outcome, error_code, dropped, section_id")
+  ok(await admin.from("grant_writing_runs").select("id, workflow, prompt_version, model, input_tokens, output_tokens, cost_microcents, outcome, error_code, error_type, error_message, dropped, section_id")
     .eq("proposal_id", app.proposalId).eq("workflow", "budget").order("id"), "read the runs");
 const jobs = async (budgetId: number) =>
   ok(await admin.from("grant_jobs").select("id, status, last_error_code, payload, client_id, attempts").eq("kind", "build_budget")
@@ -198,6 +199,38 @@ it("cap reached: no call reaches the model, the run is cap_reached, nothing is s
   expect(await lines(budgetId)).toEqual([]);
   expect(await budget(budgetId)).toMatchObject({ proposal_requested_at: null, proposal_error: "cap_reached" });
   expect((await told(budgetId)).map((n) => n.text)).toEqual(["A budget structure could not be proposed: this month's AI allowance is used up. An owner or admin can raise it."]);
+});
+
+// Task FW-f: the API's own reason is kept on the run, scrubbed; an input over the kind's limit is refused before any call
+it("an HTTP 400 keeps the API's error type and message on the run, a key in it taken out, and ends the request http_error", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const limit = "You have reached your specified workspace API usage limits.";
+  claude.reply = () => ({ status: 400, body: { type: "error", error: { type: "invalid_request_error", message: `${limit} Key sk-ant-api03-TESTONLY-0000.` }, request_id: "req_fwf" } });
+  const budgetId = await start();
+  expect(await as(() => requestBudgetProposal(clientId, budgetId))).toMatchObject({ ok: true });
+  await work();
+  expect(claude.requests.length).toBe(1);
+  expect((await runs()).at(-1)).toMatchObject({ outcome: "http_error", error_code: "AI_HTTP_400", error_type: "invalid_request_error", error_message: `${limit} Key [key].`, cost_microcents: 0 });
+  expect(await lines(budgetId)).toEqual([]);
+  expect(await budget(budgetId)).toMatchObject({ proposal_requested_at: null, proposal_error: "http_error" });
+});
+
+it("an input over the budget's limit is refused before any call or run (input_too_large), and the request ends failed", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const budgetId = await start();
+  const before = (await runs()).length;
+  expect(await as(() => requestBudgetProposal(clientId, budgetId))).toMatchObject({ ok: true });
+  const saved = { ...GRANT_WRITER_INPUT_MAX };
+  Object.assign(GRANT_WRITER_INPUT_MAX, { grant_budget: 100 });
+  try {
+    await work();
+  } finally {
+    Object.assign(GRANT_WRITER_INPUT_MAX, saved);
+  }
+  expect(claude.requests).toEqual([]);
+  expect((await runs()).length).toBe(before);
+  expect((await jobs(budgetId)).map((j) => [j.status, j.last_error_code])).toEqual([["failed", "input_too_large"]]);
+  expect(await budget(budgetId)).toMatchObject({ proposal_requested_at: null, proposal_error: "failed" });
 });
 
 it("a funder rule that tightens before the request refuses it in its own words, and nothing is queued", async () => {

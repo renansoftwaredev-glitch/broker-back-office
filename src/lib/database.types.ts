@@ -3831,14 +3831,14 @@ isOneToOne: false
                   ]
                 },"grant_writing_runs": {
                   Row: {
-                    "application_id": number | null,"client_id": number,"cost_microcents": number,"created_at": string,"criterion_ref_key": string | null,"dropped": number,"error_code": string | null,"id": number,"input_tokens": number,"model": string | null,"outcome": string,"output_tokens": number,"prompt_version": string | null,"proposal_id": number | null,"review_id": number | null,"section_id": number | null,"updated_at": string,"workflow": string,"workspace_id": number
+                    "application_id": number | null,"client_id": number,"cost_microcents": number,"created_at": string,"criterion_ref_key": string | null,"dropped": number,"error_code": string | null,"error_message": string | null,"error_type": string | null,"id": number,"input_tokens": number,"model": string | null,"outcome": string,"output_tokens": number,"prompt_version": string | null,"proposal_id": number | null,"review_id": number | null,"section_id": number | null,"updated_at": string,"workflow": string,"workspace_id": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "application_id"?: number | null,"client_id": number,"cost_microcents"?: number,"created_at"?: string,"criterion_ref_key"?: string | null,"dropped"?: number,"error_code"?: string | null,"id"?: never,"input_tokens"?: number,"model"?: string | null,"outcome": string,"output_tokens"?: number,"prompt_version"?: string | null,"proposal_id"?: number | null,"review_id"?: number | null,"section_id"?: number | null,"updated_at"?: string,"workflow": string,"workspace_id": number
+                    "application_id"?: number | null,"client_id": number,"cost_microcents"?: number,"created_at"?: string,"criterion_ref_key"?: string | null,"dropped"?: number,"error_code"?: string | null,"error_message"?: string | null,"error_type"?: string | null,"id"?: never,"input_tokens"?: number,"model"?: string | null,"outcome": string,"output_tokens"?: number,"prompt_version"?: string | null,"proposal_id"?: number | null,"review_id"?: number | null,"section_id"?: number | null,"updated_at"?: string,"workflow": string,"workspace_id": number
                   }
                   Update: {
-                    "application_id"?: number | null,"client_id"?: number,"cost_microcents"?: number,"created_at"?: string,"criterion_ref_key"?: string | null,"dropped"?: number,"error_code"?: string | null,"id"?: never,"input_tokens"?: number,"model"?: string | null,"outcome"?: string,"output_tokens"?: number,"prompt_version"?: string | null,"proposal_id"?: number | null,"review_id"?: number | null,"section_id"?: number | null,"updated_at"?: string,"workflow"?: string,"workspace_id"?: number
+                    "application_id"?: number | null,"client_id"?: number,"cost_microcents"?: number,"created_at"?: string,"criterion_ref_key"?: string | null,"dropped"?: number,"error_code"?: string | null,"error_message"?: string | null,"error_type"?: string | null,"id"?: never,"input_tokens"?: number,"model"?: string | null,"outcome"?: string,"output_tokens"?: number,"prompt_version"?: string | null,"proposal_id"?: number | null,"review_id"?: number | null,"section_id"?: number | null,"updated_at"?: string,"workflow"?: string,"workspace_id"?: number
                   }
                   Relationships: [
                     {
