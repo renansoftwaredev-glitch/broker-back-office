@@ -325,7 +325,7 @@ begin
           (select inputs_hash from public.grant_funder_profiles where id = ${id.profile}), (select content_hash from public.grant_opportunities where id = ${id.grant}), ${id.check},
           (select jsonb_agg(jsonb_build_object('id', f.id, 'state', f.state, 'confirmed_at', f.confirmed_at, 'evidence_gone', false)) from public.grant_facts f where f.workspace_id = ${workspaceId}),
           '[{"award_id": ${id.award}, "rule": "same program"}]', 'proceed', 'proceed', 'proceed', '["federal_award"]', 'recorded', '${owner.id}'::uuid, now(),
-          -- sync S3b: the rule its build read, as Phase 3's save keeps it (20261124000206, FR-h)
+          -- sync S3b: the rule its build read, as Phase 3's save keeps it (20261124100206, FR-h)
           (select jsonb_build_object('id', s.rule_id, 'rule', s.rule) from public.grant_ai_drafting_scope(${id.app}) s))
   returning id into v_brief;
   insert into public.grant_brief_claims (client_id, workspace_id, brief_id, section, position, claim_type, text, origin, needs, needed_other)
@@ -562,7 +562,7 @@ it("public.grant_writer_input_current (the service role) equals inputCurrent (th
     }, async () => {
       ok(await liveStaff.client.rpc("grant_fact_edit", { p_fact_id: id.edited!, p_claim: "Located in Texas", p_value: "TX" as never, p_note: "The old filing was right",
         p_confirm: true }), "edit it back");
-      await runAssessment(admin, id.app!); // a confirmed fact change clears the assessment shown (20261124000123)
+      await runAssessment(admin, id.app!); // a confirmed fact change clears the assessment shown (20261124100123)
       restoreBrief();
     }],
     ["a new content_hash", () => seed(`update public.grant_opportunities set content_hash = 'h-new-${RUN}' where id = ${id.grant}`), () => {
@@ -649,7 +649,7 @@ it("public.grant_writer_input_current (the service role) equals inputCurrent (th
     seed(`update public.grant_ai_use_rules set source_changed_at = now(), source_changed_reason = 'source_changed'
       where opportunity_id = ${id.grant} and rule = 'disclosure_encouraged'`);
     expect(await currency(row), "a stale rule").toEqual({ sql: true, ts: true });
-    // sync S3c: the same change, for a brief that kept no rule (one saved before 20261124000206): Phase 3's trigger stales it, so the input
+    // sync S3c: the same change, for a brief that kept no rule (one saved before 20261124100206): Phase 3's trigger stales it, so the input
     // is not current both ways
     seed(`update public.grant_ai_use_rules set source_changed_at = null, source_changed_reason = null
       where opportunity_id = ${id.grant} and rule = 'disclosure_encouraged'`);

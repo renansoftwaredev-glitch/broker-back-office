@@ -1,4 +1,4 @@
--- Grant writer Phase 4, sync S2 fix (Phase 3 Task 39, 20261124000132_grants_consents.sql): grant_documents.kind and GRANT_DOC_KINDS gained
+-- Grant writer Phase 4, sync S2 fix (Phase 3 Task 39, 20261124100132_grants_consents.sql): grant_documents.kind and GRANT_DOC_KINDS gained
 -- reviewer_feedback ("Reviewer comments" in DOC_KIND_LABELS). The writer's two SQL twins of those lists follow, re-created from their newest
 -- definitions with only that kind added:
 --  * private.grant_writer_doc_kinds() (20261124100340): the twin of GRANT_DOC_KINDS that gapOk (src/lib/grants/writer/plan/notes.ts) reads,

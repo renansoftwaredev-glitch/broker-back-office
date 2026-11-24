@@ -1,4 +1,4 @@
--- Grant writer Phase 4, sync S3b (sync-s3b-fix-brief.md, failure 2). Phase 3's final review M-2 (20261124000205) made its award wording the
+-- Grant writer Phase 4, sync S3b (sync-s3b-fix-brief.md, failure 2). Phase 3's final review M-2 (20261124100205) made its award wording the
 -- word "winning", "winner" or "winners", and "successful proposal(s)" or "successful application(s)", so private.grant_banned_words now
 -- refuses a single winner. private.grant_writer_banned is re-created from 20261124100490 with only this change: Phase 4's own pattern for
 -- a single winner (ruling S2-g, kept until Phase 3 adopted it) goes, as it goes from BANNED_WORDS (src/lib/grants/writer/draft/words.ts).

@@ -192,7 +192,7 @@ reset role;
 -- ---------------------------------------------------------------- the platform track (Phase 5's column does not exist here)
 
 select is((select to_jsonb(a) ->> 'prep_track' from grant_applications a where a.id = (select ax from fx)), null, 'prep_track reads as null on this branch');
--- sync S2: Phase 3 (20261124000102) made grant_applications_opportunity_id_fkey deferred, so the fixture's inserts leave checks pending and
+-- sync S2: Phase 3 (20261124100102) made grant_applications_opportunity_id_fkey deferred, so the fixture's inserts leave checks pending and
 -- the table cannot be altered until they run; they run here, and the key is deferred again after the column is added
 -- FW-f fix round 1: emptying the agencies above also deletes any application already on the database (WL2's, on a stack it ran on),
 -- which leaves the deferred retention key's check pending on grant_applications too; both run here, and both are deferred again

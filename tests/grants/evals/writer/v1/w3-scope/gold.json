@@ -23,7 +23,7 @@
   ],
   "gateProofs": [
     {
-      "file": "supabase/migrations/20261124000049_grants_ai_rules.sql",
+      "file": "supabase/migrations/20261124100049_grants_ai_rules.sql",
       "contains": "when t.rule in ('disclosure_required', 'disclosure_encouraged', 'allowed') then 'full_drafting'"
     },
     {

@@ -1,6 +1,6 @@
 -- Grant writer Phase 4, sync S2 (rulings S2-a, S2-f, S2-g): one banned-word list with Phase 3. private.grant_writer_banned, re-created
 -- from 20261124100330 with only this change: its promise, odds, rate and award words are Phase 3's private.grant_banned_words
--- (20261124000128, the twin of bannedWords in src/lib/grants/research/claims.ts), with no copy here. Phase 4 keeps only its own additions:
+-- (20261124100128, the twin of bannedWords in src/lib/grants/research/claims.ts), with no copy here. Phase 4 keeps only its own additions:
 -- the AI tools, vendors and models, "AI-generated" and "written by AI", and (S2-f, S2-g, until Phase 3 adopts them) plural probabilities,
 -- a single winner, and a share ("%", "percent", "per cent") within 40 characters of "success" or any "approv" word, in either order. Phase
 -- 4's earlier pairing of a percent with "success" or "approv" anywhere in the text goes. As bannedIn (src/lib/grants/writer/draft/words.ts)

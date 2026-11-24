@@ -19,10 +19,10 @@
 --
 -- PacketVersions (the packet's versions) against Phase 3's rows on this branch. Proven from the code that builds a brief's inputs:
 --  * opportunityHash: grant_opportunities.content_hash (src/lib/grants/research/brief.ts:146 reads it, :284 names it opportunityHash).
---  * profileInputsHash: the inputs_hash of the grant's current ready research version (public.grant_profile_current, 20261124000057:600-604),
---    approved by the application's agency (private.grant_profile_approved, 20261124000057:169-176: its review's inputs_hash equals it;
+--  * profileInputsHash: the inputs_hash of the grant's current ready research version (public.grant_profile_current, 20261124100057:600-604),
+--    approved by the application's agency (private.grant_profile_approved, 20261124100057:169-176: its review's inputs_hash equals it;
 --    brief.ts:156-160 reads the version only when it is approved, :284 names its inputs_hash profileInputsHash).
---  * briefInputsHash: grant_strategy_briefs.inputs_hash of the packet's strategy.briefId (20261124000119:50; brief.ts:332 briefInputsHash;
+--  * briefInputsHash: grant_strategy_briefs.inputs_hash of the packet's strategy.briefId (20261124100119:50; brief.ts:332 briefInputsHash;
 --    src/lib/grants/jobs/build-brief.ts:96-103 stores it), with that brief's status still 'approved' (G1).
 --  * checkId: grant_applications.latest_check_id (brief.ts:139, :143, :147, :284), with grant_applications.eligibility_decision still
 --    'eligible' (G1; the packet's eligibility.decision is the literal "eligible").
@@ -30,11 +30,11 @@
 --  * engineVersion: grant_eligibility_checks.engine_version of that check (src/lib/grants/check-service.ts:233 writes ENGINE_VERSION,
 --    src/lib/grants/eligibility/types.ts:6).
 --  * assessVersion: grant_assessments.engine_version of the assessment shown, grant_applications.latest_assessment_id (src/lib/grants/assess/
---    run.ts:277 writes it, ASSESS_VERSION in assess/index.ts:9; 20261124000122:5-7 and :59). latest_assessment_id is cleared whenever
---    latest_check_id changes and on every confirmed fact change (20261124000123:226, :255), so an input is not current until the reassessment
+--    run.ts:277 writes it, ASSESS_VERSION in assess/index.ts:9; 20261124100122:5-7 and :59). latest_assessment_id is cleared whenever
+--    latest_check_id changes and on every confirmed fact change (20261124100123:226, :255), so an input is not current until the reassessment
 --    saves; packetIsCurrent may answer otherwise in that window.
 -- A fact edit has no column here: it reaches the comparison only through Phase 3's staleness trigger, which marks a brief that used the fact
--- stale (20261124000123:203-265), and through the input check, which hashes each fact the packet holds against its row.
+-- stale (20261124100123:203-265), and through the input check, which hashes each fact the packet holds against its row.
 
 revoke execute on function public.grant_writer_input_take(bigint, jsonb) from public, anon, authenticated, service_role;
 
@@ -111,7 +111,7 @@ revoke execute on function private.grant_writer_input_current(bigint) from publi
 --    hold for the application's agency, whose label or use (claim_type, usable_for: what it may be cited as) is not its row's, or whose
 --    display text hashes to another text_hash (contract §5.2). Each kind against its table, the text built from the row as refs_of builds it
 --    from the packet:
---      fact: grant_facts of the workspace that Phase 3 holds usable (G2, as grant_claim_valid, 20261124000141:241-258): confirmed, on or
+--      fact: grant_facts of the workspace that Phase 3 holds usable (G2, as grant_claim_valid, 20261124100141:241-258): confirmed, on or
 --        before its last day, its evidence not gone (private.grant_fact_evidence_gone), not replaced by an edit, and for a key that key's
 --        newest fact (private.grant_known_fact_ids): claim and quote.
 --      finding: grant_eligibility_findings of the application's current check: explanation (brief.ts:226).
@@ -123,7 +123,7 @@ revoke execute on function private.grant_writer_input_current(bigint) from publi
 --        claimUse), and text, then the quotes of its section refs in id order.
 --      award: grant_awards linked to the grant by a link the agency reads (brief.ts:175-177): title, recipient, amount, date.
 --      section: grant_knowledge_sections whose item Phase 4 may retrieve for the agency (private.grant_knowledge_retrievable: owner, review,
---        licence in force, not revoked, excluded or reported; 20261124000057:691-710), not replaced (superseded_by, G5) and of no other grant:
+--        licence in force, not revoked, excluded or reported; 20261124100057:691-710), not replaced (superseded_by, G5) and of no other grant:
 --        an example's text, a guidance section's heading and text, '' for a section only a citation names. Its label and use follow from where
 --        the packet places it; no row column records them.
 --      document: grant_documents of the workspace (G7).

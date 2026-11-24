@@ -457,7 +457,7 @@ select lives_ok($$select grant_plan_notes_save(section_id, (select j from sk whe
 reset role;
 select is((select array[(s.plan_notes is null)::text, s.notes_error] from grant_proposal_sections s where s.proposal_id = (select px from fx) and s.position = 1),
   array['true', 'not_saved'], 'and saves no notes: the request ends not saved (FW-e M8)');
--- sync S2: Phase 3 (20261124000102) made grant_applications_opportunity_id_fkey deferred, so the fixture's inserts leave checks pending and
+-- sync S2: Phase 3 (20261124100102) made grant_applications_opportunity_id_fkey deferred, so the fixture's inserts leave checks pending and
 -- the table cannot be altered until they run; they run here, and the key is deferred again after the column is added
 -- FW-f fix round 1: emptying the agencies above also deletes any application already on the database (WL2's, on a stack it ran on),
 -- which leaves the deferred retention key's check pending on grant_applications too; both run here, and both are deferred again
