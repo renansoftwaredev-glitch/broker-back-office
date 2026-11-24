@@ -96,9 +96,10 @@ export const writeOutline: GrantJobHandler = async (job, { admin, deadline }) =>
     if (error) console.error("plan notes cost not counted", { jobId: job.id, code: error.code });
   };
 
-  // what this request already ran: an ended run makes no second call
+  // what this request already ran: an ended run makes no second call. FW-f fix round 1 (M1): under any prompt version, as these checks are
+  // about the request (one open across a deploy keeps its runs and its count of billed calls with no answer)
   const { data: made, error: runsError } = await db.select("grant_writing_runs", "id, outcome, error_code, cost_microcents")
-    .eq("workspace_id", workspaceId).eq("section_id", sectionId).eq("workflow", "plan").eq("prompt_version", PLAN_PROMPT_VERSION)
+    .eq("workspace_id", workspaceId).eq("section_id", sectionId).eq("workflow", "plan")
     .gte("created_at", section.notes_requested_at).order("id");
   if (runsError) throw dbError("read a section's writing runs", runsError);
   const runs = (made ?? []) as RunRow[];
@@ -121,7 +122,7 @@ export const writeOutline: GrantJobHandler = async (job, { admin, deadline }) =>
     limit: section.limit_kind === null ? null : { kind: section.limit_kind, value: section.limit_value!, refKey: section.limit_ref_key! },
   };
   const input = buildPlanInput(parsed.input, view);
-  // Task FW-f: an input over the kind's limit is never sent (the API would refuse it, or it would cost far more than planned)
+  // Task FW-f: an input larger than the model can take is never sent (GRANT_WRITER_INPUT_MAX; the API would refuse it for its size)
   if (input.length > GRANT_WRITER_INPUT_MAX.grant_outline) throw new JobError("input_too_large", false);
 
   // the month's AI limit with this call's most; a call with no answer is billed at the same most

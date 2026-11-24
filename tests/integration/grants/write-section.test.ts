@@ -12,11 +12,17 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vite
 const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
+// Task FW-f fix round 1 (M6): the guard's limits are frozen; this file's own copy stands in for them, so a test can lower one
+const limits = vi.hoisted(() => ({}) as Record<string, number>);
+vi.mock("@/lib/ai/step", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/ai/step")>();
+  Object.assign(limits, actual.GRANT_WRITER_INPUT_MAX);
+  return { ...actual, GRANT_WRITER_INPUT_MAX: limits };
+});
 
 import { buildPlan, confirmPlan, requestSectionWrite } from "@/lib/actions/grant-writing";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { aiCostMicrocents } from "@/lib/ai/prices";
-import { GRANT_WRITER_INPUT_MAX } from "@/lib/ai/step";
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
 import { writeSection } from "@/lib/grants/jobs/write-section";
@@ -262,22 +268,25 @@ it("an HTTP 400 keeps the API's error type and message on the run, a key in it t
   expect((await jobs(target.id)).at(-1)).toMatchObject({ status: "failed", last_error_code: "AI_HTTP_400" });
 });
 
-it("an input over the section writer's limit is refused before any call or run (input_too_large), and the request ends failed", async () => {
+it("an input over the section writer's limit is refused before any call or run (input_too_large), and the requester is told to write it by hand", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const target = await section(nsf.proposalId, "Project Summary");
   const before = (await runs(target.id)).length;
   await ask(target.id, "draft");
-  const saved = { ...GRANT_WRITER_INPUT_MAX };
-  Object.assign(GRANT_WRITER_INPUT_MAX, { grant_write: 100 });
+  const saved = limits.grant_write!;
+  limits.grant_write = 100;
   try {
     await work();
   } finally {
-    Object.assign(GRANT_WRITER_INPUT_MAX, saved);
+    limits.grant_write = saved;
   }
   expect(claude.requests).toEqual([]);
   expect((await runs(target.id)).length).toBe(before);
   expect((await jobs(target.id)).at(-1)).toMatchObject({ status: "failed", last_error_code: "input_too_large" });
-  expect(await section(nsf.proposalId, "Project Summary")).toMatchObject({ current_version_id: null, write_requested_at: null, write_error: "failed" });
+  // FW-f-d: the requester is told why, and not to try again
+  expect(await section(nsf.proposalId, "Project Summary")).toMatchObject({ current_version_id: null, write_requested_at: null, write_error: "too_large" });
+  expect((await told(target.id)).map((n) => n.text))
+    .toEqual(["Section Project Summary was not written: the research for this section is too large to send in one piece, and its text can be written by hand."]);
 });
 
 // the guided edits (Task 11): tests/integration/grants/write-edits.test.ts

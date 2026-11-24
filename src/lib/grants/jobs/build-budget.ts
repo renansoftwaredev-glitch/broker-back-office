@@ -142,7 +142,7 @@ export const buildBudget: GrantJobHandler = async (job, { admin, deadline }) => 
     return { id: s.id, title: s.title, body: body.success ? body.data : ({ paragraphs: [] } satisfies SectionBody) };
   });
   const input = buildBudgetInput(parsed.input, budget.periods, sections);
-  // Task FW-f: an input over the kind's limit is never sent (the API would refuse it, or it would cost far more than planned)
+  // Task FW-f: an input larger than the model can take is never sent (GRANT_WRITER_INPUT_MAX; the API would refuse it for its size)
   if (input.length > GRANT_WRITER_INPUT_MAX.grant_budget) throw new JobError("input_too_large", false);
 
   // the month's AI limit with this call's most; a call with no answer is billed at the same most

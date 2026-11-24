@@ -1,9 +1,16 @@
-// Task FW-f (step 3): every writer call carries only what its spec section says it needs, so a packet the size of WL2's real brief 246
-// stays under each kind's input limit (GRANT_WRITER_INPUT_MAX, the jobs' guard before any call). The plan notes of one section carry that
-// section's own instructions, criteria and guidance, and as sources only what its plan may name (ruling FW-f-a): the applicant's facts and
-// eligibility findings, the funder's aims and guidance documents, the brief's case and the brief's claims tied to this section.
+// Task FW-f (step 3; fix round 1, ruling FW-f-e): the jobs' guard before any call (GRANT_WRITER_INPUT_MAX) is sized to the model, so every
+// input the model can take passes and none it cannot take is sent. The builders keep what their spec sections give them (the plan the
+// whole research, as Task 6 built it); a packet the size of WL2's real brief 246 passes each kind's limit, and so do brief 246's measured
+// inputs. The map cannot be changed at runtime (M6).
 import { describe, expect, it } from "vitest";
-import { GRANT_WRITER_INPUT_MAX } from "@/lib/ai/step";
+import { AI_MODELS, GRANT_WRITER_INPUT_MAX, GRANT_WRITER_MAX_TOKENS, MODEL_CONTEXT_TOKENS } from "@/lib/ai/step";
+import { BUDGET_SYSTEM } from "@/lib/grants/writer/budget/prompt";
+import { ALIGN_SYSTEM } from "@/lib/grants/writer/draft/prompts/align";
+import { CLARITY_SYSTEM } from "@/lib/grants/writer/draft/prompts/clarity";
+import { EVIDENCE_SYSTEM } from "@/lib/grants/writer/draft/prompts/evidence";
+import { WRITE_SYSTEM } from "@/lib/grants/writer/draft/prompts/write";
+import { PLAN_SYSTEM } from "@/lib/grants/writer/plan/prompt";
+import { REVIEW_SYSTEM } from "@/lib/grants/writer/review/prompt";
 import { buildBudgetInput } from "@/lib/grants/writer/budget/prompt";
 import { refsOf } from "@/lib/grants/writer/contract/refs";
 import type { SectionBody } from "@/lib/grants/writer/draft/body";
@@ -22,13 +29,37 @@ const sectionOf = (n: number, at = 0): SkeletonSection => ({
   sectionKey: `part-${at}`, title: `Part ${at + 1}`, required: true, sourceRefKeys: [key("item", p.requirements.instructions[at]!.id)],
   criterionRefKeys: criteria.slice(at, at + n).map((c) => key("item", c.id)), wordBudget: null, limit: { kind: "words", value: 2_000, refKey: key("item", p.requirements.submission[0]!.id) },
 });
-const dataOf = (built: string) => JSON.parse(built.replace(/^<packet>\n/, "").replace(/\n<\/packet>$/, "")) as {
-  section: { instructions: { key: string }[]; criteria: { key: string; guidance: { key: string }[] }[] };
-  sources: { key: string }[];
-};
 const body = (sentences: number, cites: string[]): SectionBody => ({
   paragraphs: [{ sentences: Array.from({ length: sentences }, (_, i) => ({ id: i + 1, kind: "fact" as const, cites: [cites[i % cites.length]!],
     text: `Sentence ${i + 1} says what the applicant will do at the mill site and who it serves, in about one long line of plain words.` })) }],
+});
+
+// every system prompt a writer call sends beside its data, with the kind it is sent under
+const SYSTEMS = [
+  ["grant_outline", PLAN_SYSTEM], ["grant_write", WRITE_SYSTEM], ["grant_write", CLARITY_SYSTEM], ["grant_write", EVIDENCE_SYSTEM], ["grant_write", ALIGN_SYSTEM],
+  ["grant_budget", BUDGET_SYSTEM], ["grant_review", REVIEW_SYSTEM],
+] as const;
+const WRAPPER = "<input>\n\n</input>"; // what runAiStructured wraps the data in
+// brief 246's measured inputs (FW-f report): a section's plan notes, and a review at its scale on the test packet below
+const BRIEF_246 = { grant_outline: 198_920, grant_review: 141_749 };
+
+describe("the guard (GRANT_WRITER_INPUT_MAX), sized to the model", () => {
+  it("lets brief 246's real inputs through", () => {
+    for (const [kind, size] of Object.entries(BRIEF_246)) expect(size, kind).toBeLessThanOrEqual(GRANT_WRITER_INPUT_MAX[kind as keyof typeof BRIEF_246]);
+  });
+
+  it("refuses what the model could not take: input, system prompt and the kind's output, one token a character, fit the window with a tenth to spare", () => {
+    for (const [kind, system] of SYSTEMS) {
+      expect(AI_MODELS[kind], kind).toBe("claude-opus-5-5");
+      const most = GRANT_WRITER_INPUT_MAX[kind] + system.length + WRAPPER.length + GRANT_WRITER_MAX_TOKENS[kind];
+      expect(most, kind).toBeLessThanOrEqual(0.9 * MODEL_CONTEXT_TOKENS);
+    }
+  });
+
+  it("cannot be changed at runtime", () => {
+    expect(Object.isFrozen(GRANT_WRITER_INPUT_MAX)).toBe(true);
+    expect(() => Object.assign(GRANT_WRITER_INPUT_MAX, { grant_outline: 1 })).toThrow(TypeError);
+  });
 });
 
 describe("a packet the size of brief 246", () => {
@@ -40,37 +71,11 @@ describe("a packet the size of brief 246", () => {
   });
 });
 
-describe("plan notes (ruling FW-f-a)", () => {
+describe("plan notes (the whole research, ruling FW-f-e)", () => {
   it.each([1, 5, 8])("one section with %i criteria stays under the plan's limit", (n) => {
     const size = buildPlanInput(big, sectionOf(n)).length;
     console.log(`plan input, ${n} criteria: ${size} characters`);
     expect(size).toBeLessThanOrEqual(GRANT_WRITER_INPUT_MAX.grant_outline);
-  });
-
-  it("carries as sources the facts, findings, funder aims, the brief's case and the claims tied to the section, and nothing else", () => {
-    const section = sectionOf(2, 3);
-    const data = dataOf(buildPlanInput(big, section));
-    const own = new Set([...section.criterionRefKeys, ...p.funder.reviewerGuidance.filter((g) => section.criterionRefKeys.includes(key("item", g.value!.criterion_item_id!))).map((g) => key("item", g.id))]);
-    expect(data.section.instructions.map((i) => i.key)).toEqual(section.sourceRefKeys);
-    expect(new Set(data.section.criteria.flatMap((c) => [c.key, ...c.guidance.map((g) => g.key)]))).toEqual(own);
-    const aims = [...p.funder.mission, ...p.funder.priorities, ...p.funder.purpose, ...p.funder.restrictions, ...p.funder.outcomes].map((i) => key("item", i.id));
-    const ownItems = new Set([...section.sourceRefKeys, ...own]);
-    const claims = (["mission_fit", "strengths", "weaknesses", "objectives", "positioning"] as const).flatMap((s) => p.strategy.sections[s].map((c) => key("claim", c.id)));
-    const tied = Object.values(p.strategy.sections).flat().filter((c) => c.refs.some((r) => r.kind === "profile_item" && ownItems.has(key("item", r.id)))).map((c) => key("claim", c.id));
-    expect(tied.length).toBeGreaterThan(0);
-    const guides = p.guidance.sections.map((g) => key("section", g.id)); // the funder's guidance documents (the fixture's two)
-    expect(guides.length).toBeGreaterThan(0);
-    const expected = new Set([...p.client.facts.map((f) => key("fact", f.id)), ...p.eligibility.findings.map((f) => key("finding", f.id)), ...aims, ...guides, ...claims, ...tied]);
-    // in the refs' walk order, as before
-    expect(data.sources.map((s) => s.key)).toEqual(refsOf(big).map((r) => r.key).filter((k) => expected.has(k)));
-  });
-
-  it("leaves out other sections' instructions and criteria, the submission and budget rules, award records, patterns and analysis", () => {
-    const keys = new Set(dataOf(buildPlanInput(big, sectionOf(1))).sources.map((s) => s.key));
-    const absent = [p.requirements.instructions[5]!, p.requirements.submission[0]!, p.requirements.budgetRules[0]!, criteria[9]!, p.funder.analysis[0]!, p.awards.patterns[0]!]
-      .map((i) => key("item", i.id));
-    for (const k of [...absent, key("award", p.awards.comparables[0]!.id), key("claim", p.strategy.sections.budget[0]!.id), key("claim", p.strategy.sections.comparable_awards[0]!.id)])
-      expect(keys.has(k), k).toBe(false);
   });
 });
 

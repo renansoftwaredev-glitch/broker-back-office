@@ -203,6 +203,7 @@ export default async function PlanPage({ params }: Props) {
               <h3 className="font-medium">Notes</h3>
               {s.notes_requested_at ? <p className="text-sm">Writing these notes. They appear here when they are ready, and you are told.</p>
                 : s.notes_error === "cap_reached" ? <p className="text-sm">{capWords}</p>
+                : s.notes_error === "too_large" ? <p className="text-sm">The research for this section is too large to send in one piece, so write these notes by hand.</p>
                 : s.notes_error ? <p className="text-sm">Could not write these notes. Try again, or write them by hand.</p> : null}
               {notes ? <NotesView notes={notes} refs={refs} title={s.title} /> : !s.notes_requested_at && <p className="meta">No notes yet.</p>}
               {/* no hand notes while the job is asked for: its end would write over them (T7-a) */}

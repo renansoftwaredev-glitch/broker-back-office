@@ -38,6 +38,7 @@
     { "phrase": "does not allow AI-written text", "file": "supabase/migrations/20261120001100_grants_writer_edits.sql", "why": "The notice of a guided edit the funder's rule stopped (scope_refused)." },
     { "phrase": "does not allow AI-written text", "file": "supabase/migrations/20261120001200_grants_writer_rebase.sql", "why": "The notice of a draft the funder's rule stopped, as re-created there (scope_refused)." },
     { "phrase": "does not allow AI-written text", "file": "supabase/migrations/20261120001500_grants_writer_budget_model.sql", "why": "The notice of a budget proposal the funder's rule stopped (scope_refused)." },
+    { "phrase": "does not allow AI-written text", "file": "supabase/migrations/20261120003600_grants_writer_error_detail.sql", "why": "Task FW-f fix round 1 re-creates the draft's and the budget proposal's end notices with a too_large branch; the scope_refused words are the same fixed words." },
     { "phrase": "does not allow substantial AI-written text", "file": "src/app/(app)/clients/[clientId]/grants/applications/[applicationId]/writing/page.tsx", "why": "Names the funder's no_substantial_ai rule on the Writing page in the same way. Kept by ruling T28-b (staff screen; the Phase 3 rule label \"No substantial AI-written text\" is the precedent)." }
   ],
   "exactExclusions": [

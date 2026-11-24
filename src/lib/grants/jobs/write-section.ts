@@ -172,7 +172,7 @@ export const writeSection: GrantJobHandler = async (job, { admin, deadline }) =>
     before = stored.data;
   }
   const input = buildWriteInput({ packet: parsed.input }, section, action, before);
-  // Task FW-f: an input over the kind's limit is never sent (the API would refuse it, or it would cost far more than planned)
+  // Task FW-f: an input larger than the model can take is never sent (GRANT_WRITER_INPUT_MAX; the API would refuse it for its size)
   if (input.length > GRANT_WRITER_INPUT_MAX.grant_write) throw new JobError("input_too_large", false);
 
   // the month's AI limit with this call's most; a call with no answer is billed at the same most

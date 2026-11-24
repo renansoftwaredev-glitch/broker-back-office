@@ -442,9 +442,11 @@ select is((select array[(s.plan_notes is null)::text, s.notes_error] from grant_
   array['true', 'not_saved'], 'and saves no notes: the request ends not saved (FW-e M8)');
 -- sync S2: Phase 3 (20261115002330) made grant_applications_opportunity_id_fkey deferred, so the fixture's inserts leave checks pending and
 -- the table cannot be altered until they run; they run here, and the key is deferred again after the column is added
-set constraints public.grant_applications_opportunity_id_fkey immediate;
+-- FW-f fix round 1: emptying the agencies above also deletes any application already on the database (WL2's, on a stack it ran on),
+-- which leaves the deferred retention key's check pending on grant_applications too; both run here, and both are deferred again
+set constraints public.grant_applications_opportunity_id_fkey, public.grant_retention_assignments_application_fkey immediate;
 alter table grant_applications add column prep_track text; -- Phase 5's column, added here for the test only (rolled back)
-set constraints public.grant_applications_opportunity_id_fkey deferred;
+set constraints public.grant_applications_opportunity_id_fkey, public.grant_retention_assignments_application_fkey deferred;
 update grant_applications set stage = 'drafting', prep_track = 'outside' where id = (select ax from fx);
 set local role authenticated;
 select pg_temp.as_user('44444444-4444-4444-4444-444444444444');

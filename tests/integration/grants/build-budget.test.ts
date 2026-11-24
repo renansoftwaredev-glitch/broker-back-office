@@ -12,12 +12,18 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vite
 const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
+// Task FW-f fix round 1 (M6): the guard's limits are frozen; this file's own copy stands in for them, so a test can lower one
+const limits = vi.hoisted(() => ({}) as Record<string, number>);
+vi.mock("@/lib/ai/step", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/ai/step")>();
+  Object.assign(limits, actual.GRANT_WRITER_INPUT_MAX);
+  return { ...actual, GRANT_WRITER_INPUT_MAX: limits };
+});
 
 import { newBudget, requestBudgetProposal, saveBudgetLine } from "@/lib/actions/grant-budget";
 import { buildPlan } from "@/lib/actions/grant-writing";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { aiCostMicrocents } from "@/lib/ai/prices";
-import { GRANT_WRITER_INPUT_MAX } from "@/lib/ai/step";
 import { buildBudget } from "@/lib/grants/jobs/build-budget";
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
@@ -215,22 +221,25 @@ it("an HTTP 400 keeps the API's error type and message on the run, a key in it t
   expect(await budget(budgetId)).toMatchObject({ proposal_requested_at: null, proposal_error: "http_error" });
 });
 
-it("an input over the budget's limit is refused before any call or run (input_too_large), and the request ends failed", async () => {
+it("an input over the budget's limit is refused before any call or run (input_too_large), and the requester is told to add the lines by hand", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const budgetId = await start();
   const before = (await runs()).length;
   expect(await as(() => requestBudgetProposal(clientId, budgetId))).toMatchObject({ ok: true });
-  const saved = { ...GRANT_WRITER_INPUT_MAX };
-  Object.assign(GRANT_WRITER_INPUT_MAX, { grant_budget: 100 });
+  const saved = limits.grant_budget!;
+  limits.grant_budget = 100;
   try {
     await work();
   } finally {
-    Object.assign(GRANT_WRITER_INPUT_MAX, saved);
+    limits.grant_budget = saved;
   }
   expect(claude.requests).toEqual([]);
   expect((await runs()).length).toBe(before);
   expect((await jobs(budgetId)).map((j) => [j.status, j.last_error_code])).toEqual([["failed", "input_too_large"]]);
-  expect(await budget(budgetId)).toMatchObject({ proposal_requested_at: null, proposal_error: "failed" });
+  // FW-f-d: the requester is told why, and not to try again
+  expect(await budget(budgetId)).toMatchObject({ proposal_requested_at: null, proposal_error: "too_large" });
+  expect((await told(budgetId)).map((n) => n.text))
+    .toEqual(["A budget structure was not proposed: the research for this budget is too large to send in one piece, and its lines can be added by hand."]);
 });
 
 it("a funder rule that tightens before the request refuses it in its own words, and nothing is queued", async () => {

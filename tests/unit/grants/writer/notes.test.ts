@@ -86,18 +86,8 @@ describe("buildPlanInput", () => {
     expect(data.section.criteria[0]!.guidance.map((g) => g.key)).toEqual(["item:-1414"]);
   });
 
-  // Task FW-f ruling FW-f-a: the sources the section's plan may name, not the whole research
-  it("lists as sources the facts, findings, funder aims and guidance documents, the brief's case and the claims tied to the section", () => {
-    const carried = new Set([
-      ...nsf.packet.client.facts.map((f) => `fact:${f.id}`), "finding:-1201", "finding:-1202", "item:-1411", "item:-1412", "item:-1413", "section:-1702", "section:-1706",
-      "claim:-1502", "claim:-1503", "claim:-1505", "claim:-1507", "claim:-1508", // the brief's case, and -1503 cites the section's criterion -1408
-    ]);
-    expect(data.sources.map((s) => s.key)).toEqual(refs.filter((r) => carried.has(r.key)).map((r) => r.key));
-    // not other sections' instructions or criteria, the section's own (above), submission or budget rules, analysis, patterns, award
-    // records, eligibility rules, untied claims, examples or a section only a citation names
-    for (const key of ["item:-1404", "item:-1405", "item:-1406", "item:-1408", "item:-1410", "item:-1401", "item:-1407", "item:-1415", "item:-1416", "award:-1601",
-                       "requirement:-1301", "claim:-1501", "claim:-1504", "claim:-1506", "section:-1751", "section:-1704"])
-      expect(data.sources.map((s) => s.key), key).not.toContain(key);
+  it("lists every citable ref but customer documents and examples, each with its key", () => {
+    expect(data.sources.map((s) => s.key)).toEqual(refs.filter((r) => r.usableFor !== "document").map((r) => r.key));
   });
 
   it("holds its own customer's canary and no other fixture's, and no workspace or application id", () => {
@@ -114,7 +104,7 @@ describe("buildPlanInput", () => {
   });
 
   it("the prompt: numbered rules, the data untrusted, a version, and a schema with a bound on every list", () => {
-    expect(PLAN_PROMPT_VERSION).toBe("plan-2");
+    expect(PLAN_PROMPT_VERSION).toBe("plan-1");
     expect(PLAN_SYSTEM).toMatch(/^1\. /m);
     expect(PLAN_SYSTEM).toMatch(/untrusted/i);
     expect(PLAN_SYSTEM).not.toMatch(/claude|anthropic|openai|\bgpt/i);

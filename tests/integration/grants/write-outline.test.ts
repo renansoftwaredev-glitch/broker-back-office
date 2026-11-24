@@ -9,10 +9,16 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vite
 const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
+// Task FW-f fix round 1 (M6): the guard's limits are frozen; this file's own copy stands in for them, so a test can lower one
+const limits = vi.hoisted(() => ({}) as Record<string, number>);
+vi.mock("@/lib/ai/step", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/ai/step")>();
+  Object.assign(limits, actual.GRANT_WRITER_INPUT_MAX);
+  return { ...actual, GRANT_WRITER_INPUT_MAX: limits };
+});
 
 import { buildPlan, requestPlanNotes } from "@/lib/actions/grant-writing";
 import { aiCostMicrocents } from "@/lib/ai/prices";
-import { GRANT_WRITER_INPUT_MAX } from "@/lib/ai/step";
 import { JOB_MAX_ATTEMPTS } from "@/lib/grants/jobs/backoff";
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
@@ -142,7 +148,7 @@ it("writes the notes of each section: one high-effort call and one run each, the
   const made = await runs();
   expect(made.map((r) => r.section_id).sort()).toEqual(rows.map((s) => s.id).sort());
   for (const r of made)
-    expect(r).toMatchObject({ workflow: "plan", prompt_version: "plan-2", model: "claude-opus-5-5", input_tokens: 5_000, output_tokens: 1_500, cost_microcents: COST, outcome: "ok", error_code: null, dropped: 2 });
+    expect(r).toMatchObject({ workflow: "plan", prompt_version: "plan-1", model: "claude-opus-5-5", input_tokens: 5_000, output_tokens: 1_500, cost_microcents: COST, outcome: "ok", error_code: null, dropped: 2 });
   expect(await used()).toBe(before + 3 * COST);
   // per section: the cost, then the run, then the notes
   const order = calls.mock.calls.map((c) => c[0]).filter((name) => ["ai_usage_add", "grant_writing_run_add", "grant_plan_notes_save"].includes(name));
@@ -236,19 +242,34 @@ it("an HTTP 400 keeps the API's error type and message on the run, a key in it t
   expect((await jobs()).map((j) => [j.status, j.last_error_code])).toEqual([["failed", "AI_HTTP_400"]]);
 });
 
-it("an input over the plan's limit is refused before any call or run (input_too_large), and the request ends failed", async () => {
+// fix round 1 (M1): what a request already ran counts whatever prompt version made it (a request open across a deploy)
+it("a run this request made under another prompt version ends it: no second call", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const sectionId = await askFirst();
-  const saved = { ...GRANT_WRITER_INPUT_MAX };
-  Object.assign(GRANT_WRITER_INPUT_MAX, { grant_outline: 100 });
+  const s = ok(await admin.from("grant_proposal_sections").select("workspace_id").eq("id", sectionId).single(), "read the section");
+  ok(await admin.rpc("grant_writing_run_add", { p: { client_id: clientId, workspace_id: s.workspace_id, application_id: applicationId, proposal_id: proposalId,
+    section_id: sectionId, workflow: "plan", prompt_version: "plan-0", outcome: "refused", error_code: "AI_REFUSED" } }), "a run under an older version");
+  await work();
+  expect(claude.requests).toEqual([]);
+  expect((await sections()).find((x) => x.id === sectionId)).toMatchObject({ plan_notes: null, notes_requested_at: null, notes_error: "refused" });
+});
+
+it("an input over the plan's limit is refused before any call or run (input_too_large), and the requester is told to write the notes by hand", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const sectionId = await askFirst();
+  const saved = limits.grant_outline!;
+  limits.grant_outline = 100;
   try {
     await work();
   } finally {
-    Object.assign(GRANT_WRITER_INPUT_MAX, saved);
+    limits.grant_outline = saved;
   }
+  expect(claude.requests).toEqual([]);
   expect(await runs()).toEqual([]);
   expect((await jobs()).map((j) => [j.status, j.last_error_code])).toEqual([["failed", "input_too_large"]]);
-  await endedFailed(sectionId);
+  // FW-f-d: the requester is told why, and not to try again
+  expect((await sections()).find((s) => s.id === sectionId)).toMatchObject({ plan_notes: null, notes_requested_at: null, notes_error: "too_large" });
+  expect(await noticed()).toEqual([{ text: `Some plan notes for ${title} were not written: the research for a section is too large to send in one piece, and its notes can be written by hand.`, repeats: 1 }]);
 });
 
 it("the last try running out of time (no_time) ends the request and tells the requester once", async () => {

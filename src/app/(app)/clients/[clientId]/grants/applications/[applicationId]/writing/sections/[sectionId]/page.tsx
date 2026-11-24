@@ -60,6 +60,7 @@ const WRITE_ERROR: Readonly<Record<string, string>> = {
   scope_refused: "This section was not written: this funder's rule does not allow AI-written text, or it is not recorded yet. Write it by hand.",
   stale: CHANGED,
   changed: "This section changed while it was being written, so the new text was not saved. Ask again.",
+  too_large: "This section was not written: the research for it is too large to send in one piece, so write it by hand.", // FW-f-d
 };
 const COULD_NOT = "Could not write this section. Try again, or write it by hand."; // spec §18
 const UNIT: Readonly<Record<string, string>> = { words: "words", characters: "characters", pages: "pages" };

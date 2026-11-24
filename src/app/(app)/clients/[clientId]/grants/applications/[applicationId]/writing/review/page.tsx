@@ -162,7 +162,10 @@ export default async function ReviewPage({ params }: Props) {
     ? <>This month&apos;s AI limit is reached, so round {latest?.round_no} was not finished. <AppLink href={`/clients/${client.id}/settings/connections`}>Raise the limit</AppLink></>
     : `This month's AI limit is reached, so round ${latest?.round_no} was not finished. Ask an owner or admin.`;
   const failed = latest?.status !== "failed" ? null
-    : latest.error === "cap_reached" ? capWords : latest.error === "stale" ? CHANGED : `Round ${latest.round_no} could not be finished. Ask for a new review.`;
+    : latest.error === "cap_reached" ? capWords : latest.error === "stale" ? CHANGED
+    : latest.error === "input_too_large" // FW-f-d
+      ? `Round ${latest.round_no} was not finished: the research and text for one criterion are too large to send in one piece, so a person should judge that criterion by reading it.`
+    : `Round ${latest.round_no} could not be finished. Ask for a new review.`;
 
   const titleOf = (id: number | null) => sections.find((s) => s.id === id)?.title ?? "A section";
   // where a finding points: its section and the sentence it names, numbered and worded as reviewed

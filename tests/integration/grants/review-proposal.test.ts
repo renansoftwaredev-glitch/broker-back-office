@@ -15,12 +15,18 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vite
 const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
+// Task FW-f fix round 1 (M6): the guard's limits are frozen; this file's own copy stands in for them, so a test can lower one
+const limits = vi.hoisted(() => ({}) as Record<string, number>);
+vi.mock("@/lib/ai/step", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/ai/step")>();
+  Object.assign(limits, actual.GRANT_WRITER_INPUT_MAX);
+  return { ...actual, GRANT_WRITER_INPUT_MAX: limits };
+});
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { applySuggestion, requestReview, setFinding } from "@/lib/actions/grant-review";
 import { buildPlan } from "@/lib/actions/grant-writing";
 import { aiCostMicrocents } from "@/lib/ai/prices";
-import { GRANT_WRITER_INPUT_MAX } from "@/lib/ai/step";
 import { grantJobHandlers } from "@/lib/grants/jobs/handlers";
 import { NOT_JUDGED_NO_TEXT, reviewProposal } from "@/lib/grants/jobs/review-proposal";
 import { runGrantWorker } from "@/lib/grants/jobs/worker";
@@ -322,20 +328,24 @@ it("an HTTP 400 keeps the API's error type and message on the run, a key in it t
   expect(await review(reviewId)).toMatchObject({ status: "failed", error: "AI_HTTP_400" });
 });
 
-it("an input over the review's limit is refused before any call or run (input_too_large), and the round fails", async () => {
+it("an input over the review's limit is refused before any call or run (input_too_large), the round fails and the requester is told why", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const reviewId = await ask(nsf.applicationId);
-  const saved = { ...GRANT_WRITER_INPUT_MAX };
-  Object.assign(GRANT_WRITER_INPUT_MAX, { grant_review: 100 });
+  const saved = limits.grant_review!;
+  limits.grant_review = 100;
   try {
     await work();
   } finally {
-    Object.assign(GRANT_WRITER_INPUT_MAX, saved);
+    limits.grant_review = saved;
   }
   expect(claude.requests).toEqual([]);
   expect(await runs(reviewId)).toEqual([]);
   expect((await jobs(reviewId)).map((j) => j.last_error_code)[0]).toBe("input_too_large");
-  expect(await review(reviewId)).toMatchObject({ status: "failed", error: "input_too_large" });
+  const round = await review(reviewId);
+  expect(round).toMatchObject({ status: "failed", error: "input_too_large" });
+  // FW-f-d: the requester is told why, and not to ask again
+  expect((await told(nsf.proposalId)).find((n) => n.user_id === staff.id)?.text)
+    .toBe(`Review round ${round.round_no} was not finished: the research and text for one criterion are too large to send in one piece, and a person can judge that criterion by reading it.`);
 });
 
 it("a refused answer saves nothing and fails the round; no time left makes no call", async () => {

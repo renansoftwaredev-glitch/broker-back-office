@@ -47,6 +47,7 @@ const PROPOSAL_ERROR: Readonly<Record<string, string>> = {
   scope_refused: "A budget structure was not proposed: this funder's rule does not allow AI-written text, or it is not recorded yet. Add the lines by hand.",
   stale: CHANGED,
   changed: "This budget changed while its structure was being proposed, so the proposal was not saved. Add the lines by hand.",
+  too_large: "A budget structure was not proposed: the research for this budget is too large to send in one piece, so add the lines by hand.", // FW-f-d
 };
 const COULD_NOT = "A budget structure could not be proposed. Try again, or add the lines by hand.";
 // fix round 1 (M5): no proposed structure unless the funder's rule allows AI-written text; why, as the section page says it
