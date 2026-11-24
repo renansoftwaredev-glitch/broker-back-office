@@ -146,6 +146,7 @@ type Read = {
   read: number;
   total: number;
   versions: { id: number; text_hash: string; title: string; live: boolean }[]; // the versions with a section read
+  sectionDocs: Map<number, number>; // FR-7: each section read, to its document version (criteria nest across a document's windows)
 };
 const isGating = (part: string) => (GATING_PARTS as readonly string[]).includes(part);
 /**
@@ -192,7 +193,7 @@ export async function researchDocuments(admin: Admin, grant: { id: number; owner
  * until then it is read as before (its statements say what replaced it), so no part it covered is ever called unpublished in between.
  */
 async function readDocuments(admin: Admin, grant: { id: number; owner_agency_id: number | null }, current: Current | null): Promise<Read> {
-  const out: Read = { extracted: [], unclear: [], dropped_unsupported: 0, dropped_parts: {}, read: 0, total: 0, versions: [] };
+  const out: Read = { extracted: [], unclear: [], dropped_unsupported: 0, dropped_parts: {}, read: 0, total: 0, versions: [], sectionDocs: new Map() };
   for (const { itemId, funderLevel, ctx, outputs, whole, skipped } of await researchDocuments(admin, grant, current?.source_version_ids ?? [])) {
     if (skipped) continue;
     if (funderLevel && !whole) {
@@ -200,6 +201,7 @@ async function readDocuments(admin: Admin, grant: { id: number; owner_agency_id:
       continue;
     }
     out.total += ctx.sections.length;
+    for (const s of ctx.sections) out.sectionDocs.set(s.id, ctx.version.id);
     let read = 0;
     for (const { extract, support } of outputs) {
       if (!extract) continue;
@@ -235,9 +237,10 @@ async function keepRead(admin: Admin, current: Current, itemId: number, doc: { t
   const { data: read, error } = await admin.from("grant_knowledge_versions").select("id, text_hash").eq("item_id", itemId).in("id", current.source_version_ids).order("id");
   if (error) throw dbError("read a document's earlier versions", error);
   if (!read?.length) return; // never read for this grant
-  const { data: sections, error: sectionsError } = await admin.from("grant_knowledge_sections").select("id").in("version_id", read.map((v) => v.id));
+  const { data: sections, error: sectionsError } = await admin.from("grant_knowledge_sections").select("id, version_id").in("version_id", read.map((v) => v.id));
   if (sectionsError) throw dbError("read a document's earlier sections", sectionsError);
   const quoted = new Set((sections ?? []).map((s) => s.id));
+  for (const s of sections ?? []) out.sectionDocs.set(s.id, s.version_id);
   for (const r of current.rows) if (r.origin === "extract" && r.section_id !== null && quoted.has(r.section_id)) out.extracted.push(asExtracted(r));
   out.unclear.push(...((current.unclear_items ?? []) as UnclearItem[]).filter((u) => quoted.has(u.section_id)));
   for (const v of read) out.versions.push({ id: v.id, text_hash: v.text_hash, title: doc.title, live: doc.live });
@@ -450,7 +453,7 @@ export const inferProfile: GrantJobHandler = async (job, { admin, deadline }) =>
   // ---------------------------------------------------------------- the version
   const built = assembleProfile({
     extracted: docs.extracted, unclear: docs.unclear, patterns, analysis: analysis.kept, documents: docs.versions.map((v) => v.title),
-    sections: { read: docs.read, total: docs.total }, dropped: docs.dropped_parts,
+    sections: { read: docs.read, total: docs.total }, dropped: docs.dropped_parts, sectionDocs: docs.sectionDocs,
   });
   const { error: saveError } = await admin.rpc("grant_profile_save", {
     p: {
