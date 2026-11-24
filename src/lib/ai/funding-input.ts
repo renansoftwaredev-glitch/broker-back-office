@@ -107,6 +107,8 @@ const MD = "(?:0?[1-9]|1[0-2])[.-](?:0?[1-9]|[12]\\d|3[01])";
 const DAY = `(?:${YEAR}[.-]${MD}|${MD}[.-]${YEAR})`;
 const KEPT_RUN = new RegExp(`^(?:${YEAR}(?:[ .-]${YEAR})+|${DAY}(?:[ -]${DAY})*|\\d+\\.\\d\\d)$`);
 const AMOUNT_RUN = /^[1-9]\d{7,10}$/;
+// R-I2: a run that goes may hold a date's first number ("$500000 07/04/1969", "$27500000 14 July 1969"): the rest of the date goes with it
+const RUN_TAIL = new RegExp(`(?<=\\$[ \\t]?\\[removed\\])(?:(?:/\\d+)+|(?:st|nd|rd|th)?[ \\t-]+(?:of[ \\t]+)?${MONTH}[ \\t,-]+\\d{2,4}\\b)`, "gi");
 const AWARD_RUN = new RegExp(`^${YEAR}-\\d{3,}(?:-\\d+)*$`);
 const AWARD_LABEL = /\b(?:award|grant|fain|agreement)(?:\s*(?:no\.?|number|#))?\s*:?\s*$/i;
 const SENSITIVE = /\b(?:ssn|ss#|itin|tin|ein|tax ?id|acct|account|a\/c|aba|routing|iban|checking|savings|loan|card)(?![a-z])/i;
@@ -139,7 +141,7 @@ function strip(text: string, grant: boolean): string {
     .split("\n")
     .map((line) => (datedAmounts(line) >= 2 ? REMOVED : line))
     .join("\n");
-  const labelled = (grant ? maskKeeping(rows, keptRun) : mask(rows))
+  const labelled = (grant ? maskKeeping(rows, keptRun).replace(RUN_TAIL, "") : mask(rows))
     .replace(LABELLED_NUMBER, `$1${REMOVED}`)
     .replace(grant ? GRANT_LABELLED_DATE : LABELLED_DATE, `$1${REMOVED}`);
   // FR-aw: an unlabelled full date stays in grant work (a founding date, an expiry) unless it follows a person's role (F-3); a labelled

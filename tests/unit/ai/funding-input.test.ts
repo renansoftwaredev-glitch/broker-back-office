@@ -263,6 +263,11 @@ describe("grantSafe, the grant strip", () => {
       for (const gap of [" ", "  ", "-", " - ", ".", " . ", "\t", ", ", "; ", " / ", "\n"])
         for (const number of numbers) expect(digits(grantSafe(`Paid ${amount}${gap}${number}`)), `${amount}${gap}${number}`).not.toContain(digits(number));
   });
+  it("a date whose first number went with an amount goes whole", () => {
+    for (const date of ["07/04/1969", "7/4/69", "14 July 1969", "14-Jul-1969", "4th of July, 1969", "1021 07/04/1969"]) expect(grantSafe(`Owner Jane Doe $27500000 ${date}, Austin`), date).toBe("Owner Jane Doe $[removed], Austin");
+    expect(grantSafe("Paid $50000 123/45/6789")).toBe("Paid $[removed]");
+    expect(grantSafe("Award $27500000, 07/01/2024")).toBe("Award $27500000, 07/01/2024");
+  });
   it("a bank line still goes whole when the mask took its amount with the number after it", () => {
     for (const line of ["Deposit $500 123456789 Acme", "02/14 ACME $500.00 123456789", "POS $35.00 4111 1111 1111 1111 SHELL", "Wire $500 123456789 to Acme"])
       expect(grantSafe(`Rent\n${line}\nWages`), line).toBe("Rent\n[removed]\nWages");
