@@ -559,7 +559,8 @@ describe("briefInputsHash", () => {
 
 describe("the brief prompt", () => {
   it("has its versions, kind, effort and the four calls' sections, which with code's sections cover all twelve", () => {
-    expect([PROMPT_VERSION, SCHEMA_VERSION, KIND, EFFORT]).toEqual(["brief-2", "s1", "grant_brief", "high"]); // brief-2: Task 42d, the evidence in hand
+    // brief-2: Task 42d, the evidence in hand; brief-3: FR-5 (merge review I-2), the strip's [removed] marker
+    expect([PROMPT_VERSION, SCHEMA_VERSION, KIND, EFFORT]).toEqual(["brief-3", "s1", "grant_brief", "high"]);
     expect(BRIEF_CALLS).toEqual([["mission_fit", "criteria", "strengths"], ["comparable_awards", "weaknesses", "missing_evidence"], ["objectives", "positioning"], ["budget", "risks", "recommendation"]]);
     expect(new Set([...BRIEF_CALLS.flat(), "eligibility"])).toEqual(new Set(BRIEF_SECTIONS));
   });
@@ -572,6 +573,7 @@ describe("the brief prompt", () => {
     expect(SYSTEM).toMatch(/untrusted data/);
     expect(SYSTEM).toMatch(/historical pattern it holds no number at all: no digit/);
     expect(SYSTEM).not.toMatch(/claude|anthropic|openai|gpt|gemini|opus|sonnet/i);
+    expect(SYSTEM).toContain("Text shown as [removed] was hidden on purpose: never write it, never quote around it and never guess what it hid.");
   });
 
   it("puts the unconfirmed facts in a list of their own, named not yet confirmed, with no id to cite", () => {

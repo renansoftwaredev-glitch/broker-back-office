@@ -120,6 +120,23 @@ describe("checkQuotes", () => {
   });
 });
 
+// FR-5 (merge review I-2): the funding strip's marker is never saved. A fact whose claim, quote or value holds "[removed]" (the model saw a
+// hidden number or date there) is withheld, counted with the ID numbers, even when its quote is on the page.
+describe("I-2: the strip's [removed] marker", () => {
+  const page = [{ page: 1, text: "Bakery LLC was founded on June 1, 2004 in Austin, Texas. Our fiscal year 2025-2026 budget is $1,250,000." }];
+  it.each([
+    ["the claim", fact("Bakery LLC was founded on", { claim: "Bakery LLC was founded on [removed] in Austin, Texas." })],
+    ["the quote", fact("Bakery LLC was founded on [removed] in Austin")],
+    ["the value", fact("Bakery LLC was founded on", { field_key: "founded_on", value: '"[removed]"' })],
+    ["a free claim", fact("budget is $1,250,000", { claim: "Its fiscal year [removed] budget is $1,250,000." })],
+  ])("withholds a fact with it in %s", (_where, proposed) => {
+    expect(checkQuotes([proposed], page)).toMatchObject({ kept: [], withheld: 1, unsupported: 0 });
+  });
+  it("keeps the same fact written without it", () => {
+    expect(checkQuotes([fact("Bakery LLC was founded on", { claim: "Bakery LLC was founded in Austin, Texas." })], page)).toMatchObject({ withheld: 0, unsupported: 0 });
+  });
+});
+
 // Fix wave C, F-C1 (security review M1): spaced and dashed card and ID numbers are withheld too (findSensitive beside the T7-l patterns)
 describe("F-C1: spaced and dashed ID and card numbers", () => {
   const forms = ["4111 1111 1111 1111", "4111-1111-1111-1111", "123 45 6789", "12 3456789"];

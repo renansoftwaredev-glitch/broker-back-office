@@ -181,6 +181,8 @@ function fault(c: ProposedClaim, ctx: BriefContext, claims: ReadonlyMap<string, 
     const banned = bannedWords(words);
     if (banned !== null) return banned;
   }
+  // FR-5 (merge review I-2): the funding strip's marker, where the model read a hidden number or date, is never saved
+  if ([c.text, c.needed_other ?? ""].some((words) => words.includes("[removed]"))) return "removed_marker";
   if ([c.text, c.needed_other ?? ""].some(holdsId)) return "holds_id"; // the tables' sensitive-text triggers would refuse the save
   const needs = [c.needed_fact_key, c.needed_doc_kind, c.needed_other].filter((v) => v !== null);
   if (c.claim_type !== "missing_evidence" && needs.length > 0) return "needed_not_missing";

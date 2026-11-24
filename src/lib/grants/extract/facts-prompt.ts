@@ -80,6 +80,8 @@ export const FACTS_SYSTEM = [
     "confidence: from 0 to 1, how sure you are that the quote states the claim.",
     `At most ${EXTRACT_MAX_FACTS} facts, the most useful for a grant application first.`,
     "Never write an ID number (Social Security, EIN, UEI, account or card number) in a claim or a value.",
+    // FR-5 (merge review I-2): the funding strip's marker; checkQuotes withholds a fact that holds it
+    "Text shown as [removed] was hidden on purpose: never write it, never quote around it and never guess what it hid.",
   ].map((rule) => `- ${rule}`),
   "",
   "The keys and the form of their values:",

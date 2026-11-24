@@ -3,7 +3,8 @@
 // are searched joined in order, so a quote that runs from one page onto the next is found,
 // and its page is the one where it starts (never the model's word). Dropped and counted as unsupported: a quote not found, one under 12
 // characters or of one word once folded (too short to back a fact, T7-k), a blank or over-long claim or quote, and one the table cannot
-// store (a NUL). A fact whose claim, value or quote holds an ID number is withheld (never saved, counted apart, spec §4.2.1, T7-l). A typed
+// store (a NUL). A fact whose claim, value or quote holds an ID number, or the funding strip's "[removed]" (FR-5), is withheld (never saved,
+// counted apart, spec §4.2.1, T7-l). A typed
 // value that fails its key's schema, that the table would refuse, or (fix wave C, L4) a number, date or code its quote does not write,
 // makes the fact a free claim with no value. Pure.
 import { findSensitive } from "@/lib/funding/sensitive";
@@ -144,8 +145,9 @@ export function checkQuotes(facts: readonly Proposed[], pages: readonly PageText
     const quote = unescapeQuote(fact.quote).trim();
     const claim = fact.claim.trim();
     const value = fact.field_key === null ? { ok: false as const } : typed(fact.field_key, fact.value);
-    // what the model wrote and what would be saved (9 bare digits saved as a name's text are checked too)
-    if ([claim, quote, ...strings(asJson(fact.value)), ...(value.ok ? strings(value.value) : [])].some(holdsId)) {
+    // what the model wrote and what would be saved (9 bare digits saved as a name's text are checked too); FR-5 (merge review I-2): and the
+    // funding strip's marker, where the model read a hidden number or date
+    if ([claim, quote, ...strings(asJson(fact.value)), ...(value.ok ? strings(value.value) : [])].some((text) => holdsId(text) || text.includes("[removed]"))) {
       withheld++;
       continue;
     }
