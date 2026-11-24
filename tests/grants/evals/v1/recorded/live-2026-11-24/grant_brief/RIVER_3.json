@@ -1,0 +1,301 @@
+{
+  "recorded": "live 2026-11-24",
+  "kind": "grant_brief",
+  "key": "RIVER/3",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 7257,
+    "output": 3621
+  },
+  "costMicrocents": 10144800,
+  "input": "Sections to write: budget, risks, recommendation\nYour first claim is number 46.\n<document>\nEligibility decision: Eligible\nEligibility findings:\n[finding 951] met: Nonprofits with 501(c)(3) status or public health departments; the customer is a 501(c)(3) nonprofit\n[finding 952] met: At least two years of health services; the customer was founded in 2008\n[finding 953] met: Requests up to $300,000; the customer asks for $290,000\nRules approved for this grant:\n[requirement 6311] hard: Nonprofits with 501(c)(3) status or public health departments\n[requirement 6312] hard: At least two years of health services\n[requirement 6313] hard: Requests up to $300,000\nFunder research statements:\n[item 631] mission, Official requirement: The program trains community health workers to serve people who face barriers to care. (quote: \"The program trains community health workers to serve people who face barriers to care.\")\n[item 632] eligibility, Official requirement: Nonprofit organizations with 501(c)(3) status and public health departments may apply. (quote: \"Nonprofit organizations with 501(c)(3) status and public health departments may apply.\")\n[item 633] submission_rule, Official requirement: Applications are due on February 12, 2027, by 11:59 p.m. Eastern Time. (quote: \"Applications are due on February 12, 2027, by 11:59 p.m. Eastern Time.\")\n[item 634] budget_rule, Official requirement: Awards are up to $300,000 for a project period of two years. (quote: \"Awards are up to $300,000 for a project period of two years.\")\n[item 635] criterion, Official requirement: The training plan is worth up to 45 points. (quote: \"The training plan is worth up to 45 points.\")\n[item 636] criterion, Official requirement: Partnerships with clinics are worth up to 20 points. (quote: \"Partnerships with clinics are worth up to 20 points.\")\n[item 637] eligibility, Official requirement: Applicants must have provided health services for at least two years. (quote: \"Applicants must have provided health services for at least two years.\")\nCustomer facts (confirmed):\n[fact 901] Legal name: Riverside Neighborhood Health Center\n[fact 902] Type of organization: Organized as nonprofit 501c3\n[fact 903] State: Located in MO\n[fact 904] Founded on: Founded on October 2, 2008\n[fact 905] Employees: 52 employees on the payroll\n[fact 906] Amount wanted: Asks for $290,000\n[fact 907] What the organization does: Runs a health center and a mobile clinic for neighborhoods with poor access to care\n[fact 908] Expected outcomes: Plans to train 20 community health workers and reach 1,500 households a year\nCustomer facts not yet confirmed (missing_evidence only, by fact key):\n(none)\nEvidence in hand (never ask for it in missing_evidence): fact keys \"legal_name\", \"entity_type\", \"state\", \"founded_on\", \"employees\", \"desired_amount\", \"activities\", \"expected_outcomes\"\nComparable award records:\n[award 6303] Award record: Prairie Lantern Clinics (KS), $295,000 obligated, awarded 2025-01-20. (same program, amount near the request)\n[award 6304] Award record: Gateway Outreach Partners (MO), $280,000 obligated, awarded 2025-07-22. (same program, recipient state matches)\nClaims so far:\n[claim 1] eligibility, Verified fact: Rule met: Nonprofits with 501(c)(3) status or public health departments; the customer is a 501(c)(3) nonprofit\n[claim 2] eligibility, Verified fact: Rule met: At least two years of health services; the customer was founded in 2008\n[claim 3] eligibility, Verified fact: Rule met: Requests up to $300,000; the customer asks for $290,000\n[claim 4] criteria, Official requirement: The training plan is worth up to 45 points.\n[claim 5] criteria, Official requirement: Partnerships with clinics are worth up to 20 points.\n[claim 6] comparable_awards, Historical pattern: In the 6 award records retrieved (Assistance Listing 99.203, fiscal years 2024 to 2026), 6 had an amount obligated. The 10th percentile was $157,500, the median was $230,000 and the 90th percentile was $287,500.\n[claim 7] comparable_awards, Historical pattern: In the 6 award records retrieved (Assistance Listing 99.203, fiscal years 2024 to 2026), 5 had a recipient recorded as a nonprofit organization.\n[claim 8] comparable_awards, Verified fact: Award record: Prairie Lantern Clinics (KS), $295,000 obligated, awarded 2025-01-20. Listed as comparable: same program, amount near the request.\n[claim 9] comparable_awards, Verified fact: Award record: Gateway Outreach Partners (MO), $280,000 obligated, awarded 2025-07-22. Listed as comparable: same program, recipient state matches.\n[claim 10] budget, Verified fact: The customer's request is $290,000.\n[claim 11] budget, Historical pattern: In the 6 award records retrieved (Assistance Listing 99.203, fiscal years 2024 to 2026), 6 had an amount obligated. The 10th percentile was $157,500, the median was $230,000 and the 90th percentile was $287,500.\n[claim 12] risks, Official requirement: The earliest deadline in the funder's statement is February 12, 2027.\n[claim 13] mission_fit, Official requirement: The program's stated mission is to train community health workers to serve people who face barriers to care.\n[claim 14] mission_fit, Verified fact: The customer runs a health center and a mobile clinic for neighborhoods with poor access to care.\n[claim 15] mission_fit, Verified fact: The customer plans to train 20 community health workers and reach 1,500 households a year.\n[claim 16] mission_fit, Analysis, not a published rule: The customer's plan to train community health workers for neighborhoods with poor access to care lines up closely with the program's mission of serving people who face barriers to care.\n[claim 17] criteria, Missing evidence: A detailed training plan (curriculum, trainers, schedule and completion measures) is needed to address the training plan criterion.\n[claim 18] criteria, Analysis, not a published rule: Clinic partnerships are worth up to 20 points, and while the customer operates its own health center and mobile clinic, the confirmed facts name no partner clinics.\n[claim 19] criteria, Missing evidence: Letters of support from partner clinics are needed to document the partnerships scored under the clinic partnership criterion.\n[claim 20] strengths, Verified fact: The customer has 52 employees on the payroll.\n[claim 21] strengths, Analysis, not a published rule: The customer's existing health center and mobile clinic give trained community health workers ready settings to work in, which can support the training plan section.\n[claim 22] strengths, Analysis, not a published rule: The request of $290,000 sits within the published cap of $300,000.\n[claim 23] strengths, Analysis, not a published rule: A comparable award in this program went to a recipient in MO, the customer's state, showing the program has made awards there.\n[claim 24] comparable_awards, Verified fact: The Prairie Lantern Clinics award of $295,000 and the Gateway Outreach Partners award of $280,000 in this program bracket the customer's $290,000 request.\n[claim 25] comparable_awards, Analysis, not a published rule: The customer's request sits toward the upper end of the obligated amounts in the retrieved award records for this program.\n[claim 26] comparable_awards, Analysis, not a published rule: The customer's nonprofit status matches the recipient type recorded in the retrieved award records for this program.\n[claim 27] weaknesses, Analysis, not a published rule: The confirmed facts name no partner clinics, which leaves the clinic partnership criterion, worth up to 20 points, without documented support so far.\n[claim 28] weaknesses, Analysis, not a published rule: The training plan is worth up to 45 points, yet the confirmed facts give only a target of training 20 community health workers, with no curriculum, trainers or schedule in hand.\n[claim 29] weaknesses, Analysis, not a published rule: Because the request sits above the middle of the obligated amounts in the retrieved award records, the budget will need a clear justification of costs.\n[claim 30] weaknesses, Analysis, not a published rule: The expected outcomes are stated per year, while awards cover a project period of two years, so the outcomes still need to be framed across the full project period.\n[claim 31] missing_evidence, Missing evidence: A project budget covering the two-year project period is needed to show how the requested amount stays within the $300,000 cap.\n[claim 32] missing_evidence, Missing evidence: Information on staff experience in training community health workers is needed to support the training plan criterion.\n[claim 33] missing_evidence, Missing evidence: The names of partner clinics and the role each will play are needed to address the clinic partnership criterion.\n[claim 34] missing_evidence, Missing evidence: A description of the people to be served and the barriers to care they face is needed to tie the project to the program's mission.\n[claim 35] missing_evidence, Missing evidence: A planned project start date is needed to set the two-year project period.\n[claim 36] objectives, Analysis, not a published rule: For the customer to confirm: a realistic objective is to train 20 community health workers during the project period, matching the customer's own stated plan.\n[claim 37] objectives, Analysis, not a published rule: For the customer to confirm: a measurable reach objective is 1,500 households a year, stated for each year of the two-year project period rather than as a single total.\n[claim 38] objectives, Analysis, not a published rule: For the customer to confirm: an objective could place each trained community health worker in the customer's health center or mobile clinic serving neighborhoods with poor access to care, tracked by placement counts.\n[claim 39] objectives, Analysis, not a published rule: For the customer to confirm: an objective to formalize partnerships with outside clinics, with the number of partners set by the customer, would give the clinic partnership criterion a measurable target.\n[claim 40] positioning, Analysis, not a published rule: Position the application as a community health worker training project built on the customer's health center and mobile clinic for neighborhoods with poor access to care, which mirrors the program's stated mission.\n[claim 41] positioning, Analysis, not a published rule: Lead with the training plan, since it is worth up to 45 points, more than the 20 points published for clinic partnerships.\n[claim 42] positioning, Analysis, not a published rule: Present the customer's health services since its founding in 2008 as a track record well beyond the two-year minimum the program requires.\n[claim 43] positioning, Analysis, not a published rule: Frame the $290,000 request as a two-year project budget that stays under the $300,000 award cap.\n[claim 44] positioning, Analysis, not a published rule: Describe the customer's own health center and mobile clinic as work settings for trained workers, and pair them with named outside clinic partners to address the clinic partnership criterion.\n[claim 45] positioning, Analysis, not a published rule: Cite the customer's staff of 52 employees as organizational capacity to host and supervise community health worker trainees.\n</document>",
+  "output": {
+    "claims": [
+      {
+        "section": "budget",
+        "claim_type": "official_requirement",
+        "text": "Awards are capped at $300,000 for a project period of two years.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 634,
+            "quote": null
+          },
+          {
+            "kind": "requirement",
+            "id": 6313,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "budget",
+        "claim_type": "verified_fact",
+        "text": "Comparable awards in this program were $295,000 to Prairie Lantern Clinics and $280,000 to Gateway Outreach Partners.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "award",
+            "id": 6303,
+            "quote": null
+          },
+          {
+            "kind": "award",
+            "id": 6304,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "budget",
+        "claim_type": "reasonable_analysis",
+        "text": "The $290,000 request has to cover the full two-year project period, so the budget should show costs for each year rather than a single annual figure.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 906,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 634,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "budget",
+        "claim_type": "reasonable_analysis",
+        "text": "The customer's request sits near the upper end of the obligated amounts in the retrieved award records, so each cost line should carry a clear justification tied to the training work.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "claim",
+            "id": 11,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 906,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "budget",
+        "claim_type": "missing_evidence",
+        "text": "A line-item project budget for the two-year project period is needed to show how the requested amount is spent within the award cap.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 634,
+            "quote": null
+          },
+          {
+            "kind": "requirement",
+            "id": 6313,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": "project_budget",
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "official_requirement",
+        "text": "Applications must be submitted by 11:59 p.m. Eastern Time on February 12, 2027.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 633,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "reasonable_analysis",
+        "text": "The training plan carries up to 45 points, and with no curriculum, trainers or schedule in hand yet, an underdeveloped plan is the largest scoring risk.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 635,
+            "quote": null
+          },
+          {
+            "kind": "claim",
+            "id": 17,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "reasonable_analysis",
+        "text": "Clinic partnerships carry up to 20 points, and if outside partner clinics and support letters are not secured before the deadline, those points are at risk.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 636,
+            "quote": null
+          },
+          {
+            "kind": "claim",
+            "id": 19,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 633,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "reasonable_analysis",
+        "text": "The customer's outcomes are stated per year while the award covers a two-year project period, so mismatched framing could make the targets look unclear to reviewers.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 908,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 634,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "reasonable_analysis",
+        "text": "Because the $290,000 request is close to the $300,000 cap, there is little room to add costs if the budget grows during preparation.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 906,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 634,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "recommendation",
+        "claim_type": "reasonable_analysis",
+        "text": "Proceed: the customer meets every hard eligibility rule for this grant, and the main gaps, a detailed training plan and named clinic partners, are work the customer can prepare before the February 12, 2027 deadline.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "claim",
+            "id": 1,
+            "quote": null
+          },
+          {
+            "kind": "claim",
+            "id": 2,
+            "quote": null
+          },
+          {
+            "kind": "claim",
+            "id": 3,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 633,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "recommendation",
+        "claim_type": "reasonable_analysis",
+        "text": "The customer's health center and mobile clinic for neighborhoods with poor access to care match the program's mission of training community health workers to serve people who face barriers to care, which makes the application worth the effort.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 907,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 631,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "recommendation",
+        "claim_type": "reasonable_analysis",
+        "text": "Early work should go to the training plan and clinic partnerships, the two published criteria worth up to 45 and 20 points, before other parts of the application.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 635,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 636,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      }
+    ],
+    "recommendation": "proceed",
+    "recommendation_refs": []
+  }
+}

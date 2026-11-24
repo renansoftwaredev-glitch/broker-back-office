@@ -1,0 +1,196 @@
+{
+  "recorded": "live 2026-11-24",
+  "kind": "grant_infer",
+  "key": "e10/P2",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 2383,
+    "output": 2941
+  },
+  "costMicrocents": 6835200,
+  "input": "<document>\nPublished items:\n[item 1] eligibility: A business must have fewer than 300 employees.\n[item 2] eligibility: A business must be majority owned by United States citizens or permanent residents.\n[item 3] restriction: A business may hold only one award under this program at a time.\n[item 4] submission_rule: The business plan may not exceed 10 pages.\n[item 5] submission_rule: Applicants must include financial statements for the last two fiscal years.\n[item 6] criterion: Applications are scored on Export Potential, worth 50 points.\n[item 7] criterion: Applications are scored on Business Capacity, worth 30 points.\n[item 8] criterion: Applications are scored on Budget, worth 20 points.\n[item 9] program_purpose: The program helps small businesses prepare to sell their products in foreign markets.\n[item 10] priority: Priority is given to businesses that have not exported before.\n[item 11] budget_rule: The smallest award is $50,000, for a project period of 12 months.\n[item 12] budget_rule: The largest award is $250,000, for a project period of 12 months.\n[item 13] budget_rule: No more than 8 awards will be made.\n[item 14] budget_rule: Funds may pay for market research, trade show fees and translation of product materials.\n[item 15] budget_rule: Funds may not pay for the purchase of real estate or vehicles.\nAward patterns:\n[pattern 16] In the 9 award records retrieved (Assistance Listing 99.102, fiscal years 2024 to 2026), 7 had a recipient recorded as a small business.\n[pattern 17] In the 9 award records retrieved (Assistance Listing 99.102, fiscal years 2024 to 2026), 9 had an amount obligated. The 10th percentile was $60,000, the median was $150,000 and the 90th percentile was $240,000.\n[pattern 18] In the 9 award records retrieved (Assistance Listing 99.102, fiscal years 2024 to 2026), 2 of the 7 recipients had more than one record.\n</document>",
+  "output": {
+    "items": [
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "criterion",
+        "text": "Export Potential carries the heaviest weight of the scored criteria, so the business plan should give the bulk of its limited pages to a concrete case for demand in specific foreign markets.",
+        "builds_on": [
+          6,
+          7,
+          8,
+          4
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "priority",
+        "text": "Because priority goes to businesses that have not exported before, and the program aims to prepare businesses to sell abroad, an applicant without export history can present its readiness and plan rather than a past export record.",
+        "builds_on": [
+          9,
+          10
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "criterion",
+        "text": "The documents read do not define what evidence demonstrates Export Potential for a business that has never exported, such as market research, buyer interest or product fit for a target country.",
+        "builds_on": [
+          6,
+          10
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "priority",
+        "text": "The documents read do not say how the priority for businesses that have not exported is applied, whether as added points, a tie-breaker or a separate selection step alongside the scored criteria.",
+        "builds_on": [
+          10,
+          6,
+          7,
+          8
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "budget_rule",
+        "text": "The budget should request an amount within the published award floor and ceiling over the stated project period and draw its costs from the allowable categories of market research, trade show fees and translation, since the Budget criterion is scored and real estate and vehicles are excluded.",
+        "builds_on": [
+          8,
+          11,
+          12,
+          14,
+          15
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "budget_rule",
+        "text": "The documents read do not say whether costs outside the listed allowable categories, such as staff time, travel to foreign markets or consultants, may be charged to the award.",
+        "builds_on": [
+          14,
+          15
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "criterion",
+        "text": "The documents read do not state what reviewers assess under the Budget criterion, such as cost reasonableness, alignment with export activities or completeness of justification.",
+        "builds_on": [
+          8,
+          14
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "criterion",
+        "text": "The documents read do not define what evidence demonstrates Business Capacity, such as staffing, production capacity or financial strength, leaving the applicant to infer how the required financial statements feed into this score.",
+        "builds_on": [
+          7,
+          5
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "submission_rule",
+        "text": "The documents read do not say what a business with a shorter operating history than the required financial statement period should submit, or whether the statements must be audited, reviewed or internally prepared.",
+        "builds_on": [
+          5
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "submission_rule",
+        "text": "The documents read do not say whether the financial statements and budget count toward the business plan page limit or are submitted as separate attachments.",
+        "builds_on": [
+          4,
+          5
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "eligibility",
+        "text": "The documents read do not explain how employees are counted against the size limit, including whether affiliates, part-time staff or contractors are included.",
+        "builds_on": [
+          1
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "eligibility",
+        "text": "The documents read do not say what documentation proves that the business is majority owned by United States citizens or permanent residents.",
+        "builds_on": [
+          2
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "restriction",
+        "text": "Pattern 18 shows some recipients with more than a single award record, and the documents read do not say whether a business may apply again after a prior award ends or how a past award affects the priority for businesses that have not exported.",
+        "builds_on": [
+          3,
+          18,
+          10
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "historical_award",
+        "text": "Pattern 16 shows some award records whose recipient is not recorded as a small business, and the documents read do not explain whether this reflects recording practice or a different kind of eligible entity.",
+        "builds_on": [
+          16,
+          1
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "historical_award",
+        "text": "The obligated amounts summarized in pattern 17 sit within the published award floor and ceiling, which suggests past awards have spread across the full range rather than clustering at the ceiling, so an applicant can size its request to its actual export plan.",
+        "builds_on": [
+          11,
+          12,
+          17
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "budget_rule",
+        "text": "The cap on the number of awards limits how many businesses can be funded in a cycle, so an applicant should address every scored criterion fully rather than relying on the priority status alone.",
+        "builds_on": [
+          13,
+          6,
+          7,
+          8,
+          10
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "budget_rule",
+        "text": "The documents read do not say whether any cost share or matching contribution from the business is required or considered in scoring.",
+        "builds_on": [
+          11,
+          12,
+          8
+        ],
+        "confidence": "low"
+      }
+    ]
+  }
+}

@@ -1,0 +1,254 @@
+{
+  "recorded": "live 2026-11-24",
+  "kind": "grant_brief",
+  "key": "BRIDGE/0",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 5269,
+    "output": 2750
+  },
+  "costMicrocents": 7607600,
+  "input": "Sections to write: mission_fit, criteria, strengths\nYour first claim is number 13.\n<document>\nEligibility decision: Eligible\nEligibility findings:\n[finding 751] met: Nonprofits with 501(c)(3) status or public health departments; the customer is a 501(c)(3) nonprofit\n[finding 752] met: At least two years of health services; the customer was founded in 2012\n[finding 753] met: Requests up to $300,000; the customer asks for $250,000\nRules approved for this grant:\n[requirement 6311] hard: Nonprofits with 501(c)(3) status or public health departments\n[requirement 6312] hard: At least two years of health services\n[requirement 6313] hard: Requests up to $300,000\nFunder research statements:\n[item 631] mission, Official requirement: The program trains community health workers to serve people who face barriers to care. (quote: \"The program trains community health workers to serve people who face barriers to care.\")\n[item 632] eligibility, Official requirement: Nonprofit organizations with 501(c)(3) status and public health departments may apply. (quote: \"Nonprofit organizations with 501(c)(3) status and public health departments may apply.\")\n[item 633] submission_rule, Official requirement: Applications are due on February 12, 2027, by 11:59 p.m. Eastern Time. (quote: \"Applications are due on February 12, 2027, by 11:59 p.m. Eastern Time.\")\n[item 634] budget_rule, Official requirement: Awards are up to $300,000 for a project period of two years. (quote: \"Awards are up to $300,000 for a project period of two years.\")\n[item 635] criterion, Official requirement: The training plan is worth up to 45 points. (quote: \"The training plan is worth up to 45 points.\")\n[item 636] criterion, Official requirement: Partnerships with clinics are worth up to 20 points. (quote: \"Partnerships with clinics are worth up to 20 points.\")\n[item 637] eligibility, Official requirement: Applicants must have provided health services for at least two years. (quote: \"Applicants must have provided health services for at least two years.\")\nCustomer facts (confirmed):\n[fact 701] Legal name: Bridgeway Community Health Inc.\n[fact 702] Type of organization: Organized as nonprofit 501c3\n[fact 703] State: Located in WI\n[fact 704] Founded on: Founded on January 9, 2012\n[fact 705] Employees: 27 employees on the payroll\n[fact 706] Amount wanted: Asks for $250,000\n[fact 707] What the organization does: Runs outreach and home visits for older adults in rural Wisconsin\n[fact 708] Expected outcomes: Plans to train 24 community health workers over two years\nCustomer facts not yet confirmed (missing_evidence only, by fact key):\n(none)\nEvidence in hand (never ask for it in missing_evidence): fact keys \"legal_name\", \"entity_type\", \"state\", \"founded_on\", \"employees\", \"desired_amount\", \"activities\", \"expected_outcomes\"\nComparable award records:\n[award 6301] Award record: Lakeshore Health Alliance (WI), $210,000 obligated, awarded 2025-09-15. (same program, recipient state matches)\n[award 6303] Award record: Prairie Lantern Clinics (KS), $295,000 obligated, awarded 2025-01-20. (same program, amount near the request)\nClaims so far:\n[claim 1] eligibility, Verified fact: Rule met: Nonprofits with 501(c)(3) status or public health departments; the customer is a 501(c)(3) nonprofit\n[claim 2] eligibility, Verified fact: Rule met: At least two years of health services; the customer was founded in 2012\n[claim 3] eligibility, Verified fact: Rule met: Requests up to $300,000; the customer asks for $250,000\n[claim 4] criteria, Official requirement: The training plan is worth up to 45 points.\n[claim 5] criteria, Official requirement: Partnerships with clinics are worth up to 20 points.\n[claim 6] comparable_awards, Historical pattern: In the 6 award records retrieved (Assistance Listing 99.203, fiscal years 2024 to 2026), 6 had an amount obligated. The 10th percentile was $157,500, the median was $230,000 and the 90th percentile was $287,500.\n[claim 7] comparable_awards, Historical pattern: In the 6 award records retrieved (Assistance Listing 99.203, fiscal years 2024 to 2026), 5 had a recipient recorded as a nonprofit organization.\n[claim 8] comparable_awards, Verified fact: Award record: Lakeshore Health Alliance (WI), $210,000 obligated, awarded 2025-09-15. Listed as comparable: same program, recipient state matches.\n[claim 9] comparable_awards, Verified fact: Award record: Prairie Lantern Clinics (KS), $295,000 obligated, awarded 2025-01-20. Listed as comparable: same program, amount near the request.\n[claim 10] budget, Verified fact: The customer's request is $250,000.\n[claim 11] budget, Historical pattern: In the 6 award records retrieved (Assistance Listing 99.203, fiscal years 2024 to 2026), 6 had an amount obligated. The 10th percentile was $157,500, the median was $230,000 and the 90th percentile was $287,500.\n[claim 12] risks, Official requirement: The earliest deadline in the funder's statement is February 12, 2027.\n</document>",
+  "output": {
+    "claims": [
+      {
+        "section": "mission_fit",
+        "claim_type": "official_requirement",
+        "text": "The program's stated purpose is to train community health workers to serve people who face barriers to care.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 631,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "mission_fit",
+        "claim_type": "verified_fact",
+        "text": "Bridgeway Community Health Inc. runs outreach and home visits for older adults in rural Wisconsin.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 701,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 707,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "mission_fit",
+        "claim_type": "verified_fact",
+        "text": "The customer plans to train 24 community health workers over two years.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 708,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "mission_fit",
+        "claim_type": "reasonable_analysis",
+        "text": "The customer's plan to train community health workers matches the program's training purpose, but the application will need to show that the rural older adults it serves face barriers to care.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 631,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 707,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 708,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "criteria",
+        "claim_type": "reasonable_analysis",
+        "text": "The training plan, worth up to 45 points, carries more weight than clinic partnerships, worth up to 20 points, so the plan to train 24 workers deserves the greatest drafting effort.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 635,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 636,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 708,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "criteria",
+        "claim_type": "reasonable_analysis",
+        "text": "The confirmed facts describe outreach and home visits but do not mention any clinic partnerships, so the application would need to document such partnerships to score on that criterion.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 636,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 707,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "strengths",
+        "claim_type": "reasonable_analysis",
+        "text": "The customer's plan to train workers over two years lines up with the program's project period of two years.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 634,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 708,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "strengths",
+        "claim_type": "verified_fact",
+        "text": "Bridgeway Community Health Inc. was founded on January 9, 2012, which meets the rule of at least two years of health services.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 701,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 704,
+            "quote": null
+          },
+          {
+            "kind": "finding",
+            "id": 752,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "strengths",
+        "claim_type": "reasonable_analysis",
+        "text": "The request of $250,000 sits within the $300,000 award cap, leaving room in the budget without exceeding the limit.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "finding",
+            "id": 753,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 634,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "strengths",
+        "claim_type": "verified_fact",
+        "text": "A same-program award of $210,000 was obligated to Lakeshore Health Alliance, also in WI, on 2025-09-15.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "award",
+            "id": 6301,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 703,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "strengths",
+        "claim_type": "reasonable_analysis",
+        "text": "With 27 employees on the payroll, the customer has an existing staff base that could help deliver and supervise a training program.",
+        "confidence": "low",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 705,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 708,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      }
+    ],
+    "recommendation": null,
+    "recommendation_refs": []
+  }
+}

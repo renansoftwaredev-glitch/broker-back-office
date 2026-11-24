@@ -1,11 +1,13 @@
 // Phase 3 Tasks 27a, 27b, 40a and 40b (spec §17.3, §17.4): the eval sets in replay mode. The recorded outputs under v1/recorded are hand-written and
-// are scored through the real code checks against each set's code bar; the model bar reads "not measured" until live run L1 records real
-// outputs. E3 and E4 read real NOFOs, recorded once under v1/sources. scoreSet is async because E2 runs computePatterns, which is.
+// are scored through the real code checks against each set's code bar; their model bar reads "not measured", and the model bars of live run
+// L1's answers (live.ts) are held to baseline.json below. E3 and E4 read real NOFOs, recorded once under v1/sources. scoreSet is async because
+// E2 runs computePatterns, which is.
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { codeClaims } from "@/lib/grants/research/brief";
 import { numbersOf } from "@/lib/grants/research/claims";
 import { type Baseline, goldHash } from "./baseline";
+import { LIVE_DIR, readLive, scoreLive } from "./live";
 import { DRAFT_STATUS, e9Packets, type EvalSetKey, scoreSet } from "./score";
 
 const V1 = "tests/grants/evals/v1";
@@ -665,9 +667,11 @@ describe("e9: missing evidence", () => {
 });
 
 // Task 52 (spec §17.4): a set changes only by a new version. Each gold file's normalized hash and each set's code-bar result are frozen in
-// baseline.json; one changed character in a gold file fails here, and so does a code bar that moved.
+// baseline.json; one changed character in a gold file fails here, and so does a code bar that moved. Task 54: so does a model bar that moved
+// from what L1's recorded answers give (spec §17.4, "After L1, the model bars join the gate").
 describe("baseline", () => {
   const baseline = JSON.parse(readFileSync(`${V1}/baseline.json`, "utf8")) as Baseline;
+  const modelBars = scoreLive(readLive(LIVE_DIR), { gold: Object.fromEntries(SETS.map((s) => [s.key, load(s.key).gold])), sources: SOURCES });
   it("holds the nine sets and no others", () => {
     expect(Object.keys(baseline).sort()).toEqual(SETS.map((s) => s.key).sort());
   });
@@ -677,7 +681,7 @@ describe("baseline", () => {
     const want = baseline[key];
     expect(goldHash(text), `${key}: the gold file changed; a set changes only by a new version, then rewrite baseline.json`).toBe(want.goldHash);
     expect(want.version).toBe((gold as { version: string }).version);
-    expect(want.modelBar).toBe("not measured");
+    expect(want.modelBar, `${key}: the model bar on L1's answers moved from baseline.json`).toEqual(modelBars[key]);
     const { codeBar } = await scoreSet(key, gold, recorded, SOURCES);
     expect(JSON.parse(JSON.stringify({ pass: codeBar.pass, detail: codeBar.detail }))).toEqual(want.codeBar);
   });

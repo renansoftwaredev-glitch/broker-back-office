@@ -1,0 +1,354 @@
+{
+  "recorded": "live 2026-11-24",
+  "kind": "grant_brief",
+  "key": "NETS/3",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 7465,
+    "output": 3815
+  },
+  "costMicrocents": 10616000,
+  "input": "Sections to write: budget, risks, recommendation\nYour first claim is number 44.\n<document>\nEligibility decision: Eligible\nEligibility findings:\n[finding 1251] met: Cooperatives and small businesses; the customer is a limited liability company\n[finding 1252] met: In a coastal county of Maine, New Hampshire or Massachusetts; the customer is located in Massachusetts\n[finding 1253] met: Requests from $40,000 to $120,000; the customer asks for $115,000\nRules approved for this grant:\n[requirement 6411] hard: Cooperatives and small businesses\n[requirement 6412] hard: In a coastal county of Maine, New Hampshire or Massachusetts\n[requirement 6413] hard: Requests from $40,000 to $120,000\nFunder research statements:\n[item 641] mission, Official requirement: The program helps fishing businesses and cooperatives in coastal communities adapt to changing fish stocks. (quote: \"The program helps fishing businesses and cooperatives in coastal communities adapt to changing fish stocks.\")\n[item 642] eligibility, Official requirement: Cooperatives and small businesses based in coastal counties of Maine, New Hampshire and Massachusetts may apply. (quote: \"Cooperatives and small businesses based in coastal counties of Maine, New Hampshire and Massachusetts may apply.\")\n[item 643] submission_rule, Official requirement: Applications are due by 5:00 p.m. Eastern Time on May 7, 2027. (quote: \"Applications are due by 5:00 p.m. Eastern Time on May 7, 2027.\")\n[item 644] budget_rule, Official requirement: Awards range from $40,000 to $120,000. (quote: \"Awards range from $40,000 to $120,000.\")\n[item 645] budget_rule, Official requirement: Applicants must match the award one to one with non-federal funds. (quote: \"Applicants must match the award one to one with non-federal funds.\")\n[item 646] criterion, Official requirement: Resilience of the business plan is worth up to 35 points. (quote: \"Resilience of the business plan is worth up to 35 points.\")\n[item 647] criterion, Official requirement: Benefit to the fishing community is worth up to 30 points. (quote: \"Benefit to the fishing community is worth up to 30 points.\")\nCustomer facts (confirmed):\n[fact 1201] Legal name: Cape Ann Net and Gear Company LLC\n[fact 1202] Type of organization: Organized as llc\n[fact 1203] State: Located in MA\n[fact 1204] Founded on: Founded on July 19, 2006\n[fact 1205] Employees: 11 employees on the payroll\n[fact 1206] Amount wanted: Asks for $115,000\n[fact 1207] What the organization does: Repairs and sells fishing nets and gear to boats in a coastal county of Massachusetts\n[fact 1208] Expected outcomes: Plans to recycle 20 tons of old net a year and train 4 net menders\n[fact 1209] Annual revenue: Revenue of $1,500,000 in 2025\nCustomer facts not yet confirmed (missing_evidence only, by fact key):\n(none)\nEvidence in hand (never ask for it in missing_evidence): fact keys \"legal_name\", \"entity_type\", \"state\", \"founded_on\", \"employees\", \"desired_amount\", \"activities\", \"expected_outcomes\", \"annual_revenue\"\nComparable award records:\n[award 6404] Award record: Casco Kelp Partners (ME), $118,000 obligated, awarded 2025-11-17. (same program, amount near the request)\n[award 6405] Award record: Gloucester Marine Supply LLC (MA), $110,000 obligated, awarded 2025-03-14. (same program, recipient state matches)\nClaims so far:\n[claim 1] eligibility, Verified fact: Rule met: Cooperatives and small businesses; the customer is a limited liability company\n[claim 2] eligibility, Verified fact: Rule met: In a coastal county of Maine, New Hampshire or Massachusetts; the customer is located in Massachusetts\n[claim 3] eligibility, Verified fact: Rule met: Requests from $40,000 to $120,000; the customer asks for $115,000\n[claim 4] criteria, Official requirement: Resilience of the business plan is worth up to 35 points.\n[claim 5] criteria, Official requirement: Benefit to the fishing community is worth up to 30 points.\n[claim 6] comparable_awards, Historical pattern: In the 7 award records retrieved (Assistance Listing 99.204, fiscal years 2024 to 2026), 7 had an amount obligated. The 10th percentile was $44,400, the median was $73,000 and the 90th percentile was $114,800.\n[claim 7] comparable_awards, Historical pattern: In the 7 award records retrieved (Assistance Listing 99.204, fiscal years 2024 to 2026), 4 had a recipient recorded as a small business.\n[claim 8] comparable_awards, Verified fact: Award record: Gloucester Marine Supply LLC (MA), $110,000 obligated, awarded 2025-03-14. Listed as comparable: same program, recipient state matches.\n[claim 9] comparable_awards, Verified fact: Award record: Casco Kelp Partners (ME), $118,000 obligated, awarded 2025-11-17. Listed as comparable: same program, amount near the request.\n[claim 10] budget, Verified fact: The customer's request is $115,000.\n[claim 11] budget, Historical pattern: In the 7 award records retrieved (Assistance Listing 99.204, fiscal years 2024 to 2026), 7 had an amount obligated. The 10th percentile was $44,400, the median was $73,000 and the 90th percentile was $114,800.\n[claim 12] risks, Official requirement: The earliest deadline in the funder's statement is May 7, 2027.\n[claim 13] mission_fit, Official requirement: The program's stated mission is to help fishing businesses and cooperatives in coastal communities adapt to changing fish stocks.\n[claim 14] mission_fit, Verified fact: The customer repairs and sells fishing nets and gear to boats in a coastal county of Massachusetts.\n[claim 15] mission_fit, Analysis, not a published rule: The customer's gear repair and sales business serves the coastal fishing fleet, which fits the program's focus on fishing businesses in coastal communities, but the confirmed facts do not yet show how the project helps adapt to changing fish stocks.\n[claim 16] mission_fit, Missing evidence: A project summary is needed that explains how the proposed work helps the customer or its fishing clients adapt to changing fish stocks, the core of the program's mission.\n[claim 17] criteria, Analysis, not a published rule: The plan to recycle 20 tons of old net a year and train 4 net menders gives concrete material for the benefit to the fishing community criterion.\n[claim 18] criteria, Analysis, not a published rule: For the business plan resilience criterion, the customer can point to operations since 2006 and revenue of $1,500,000 in 2025, though a written plan is still needed to show resilience directly.\n[claim 19] criteria, Missing evidence: The application needs a description of who in the fishing community benefits from the project to address the community benefit criterion.\n[claim 20] strengths, Verified fact: The customer meets each approved hard rule: it is a limited liability company, it is located in Massachusetts and it asks for $115,000.\n[claim 21] strengths, Verified fact: The customer was founded on July 19, 2006, has 11 employees on the payroll and had revenue of $1,500,000 in 2025.\n[claim 22] strengths, Analysis, not a published rule: The request of $115,000 falls inside the published award range of $40,000 to $120,000.\n[claim 23] strengths, Analysis, not a published rule: The program has made an award to another Massachusetts LLC, Gloucester Marine Supply LLC, which suggests a business of the customer's type and location is within the program's reach.\n[claim 24] strengths, Analysis, not a published rule: The program's award records include recipients recorded as small businesses, so the customer's organization type is not unusual among past recipients.\n[claim 25] comparable_awards, Analysis, not a published rule: The customer's request sits at the upper end of the amounts obligated in the retrieved award records for this program, well above the middle of that range.\n[claim 26] weaknesses, Analysis, not a published rule: The program requires a one to one non-federal match, so a request of $115,000 implies a matching commitment of the same size, and no matching funds are confirmed yet.\n[claim 27] weaknesses, Analysis, not a published rule: The confirmed facts describe net and gear repair and sales but do not show how the project helps fishing businesses adapt to changing fish stocks, which is the core of the program's stated mission.\n[claim 28] weaknesses, Analysis, not a published rule: No written business plan is in hand, which leaves the resilience of the business plan criterion, worth up to 35 points, without direct support.\n[claim 29] weaknesses, Analysis, not a published rule: Because the request sits near the top of past award amounts in the retrieved records, the budget justification will need to explain clearly why the full amount is needed.\n[claim 30] missing_evidence, Missing evidence: Confirmation of the source and amount of non-federal matching funds is needed to meet the one to one match requirement.\n[claim 31] missing_evidence, Missing evidence: A business plan is needed to address the resilience of the business plan criterion.\n[claim 32] missing_evidence, Missing evidence: A project budget is needed that shows the requested amount within the published award range and the matching funds alongside it.\n[claim 33] missing_evidence, Missing evidence: A project summary is needed that explains how the work helps the customer or its fishing clients adapt to changing fish stocks.\n[claim 34] missing_evidence, Missing evidence: A description of the fishing community members who would benefit from the project is needed for the community benefit criterion.\n[claim 35] missing_evidence, Missing evidence: A financial statement is needed to show the customer can carry the required non-federal match.\n[claim 36] objectives, Analysis, not a published rule: Tying the net recycling and net mender training objectives to measures of benefit for local boats would let the application speak directly to the community benefit criterion, worth up to 30 points.\n[claim 37] objectives, Missing evidence: A measurable objective showing how the project helps the customer or its fishing clients adapt to changing fish stocks is needed, since the confirmed outcomes do not yet address the program's mission.\n[claim 38] positioning, Analysis, not a published rule: The application could lead with the planned net recycling and net mender training as practical benefits to the coastal fishing fleet the customer already serves, which speaks to the community benefit criterion.\n[claim 39] positioning, Analysis, not a published rule: For the business plan resilience criterion, worth up to 35 points, the customer can be presented as an established firm founded in 2006 with 11 employees and revenue of $1,500,000 in 2025, backed by a written plan once prepared.\n[claim 40] positioning, Analysis, not a published rule: The central framing task is to connect the gear repair, net recycling and mender training work to helping fishing businesses adapt to changing fish stocks, and only in terms the customer can confirm.\n[claim 41] positioning, Analysis, not a published rule: Because the request of $115,000 is close to the top of the published award range of $40,000 to $120,000, the application should justify each budget line clearly.\n[claim 42] positioning, Analysis, not a published rule: The application should present a confirmed source for the one to one non-federal match alongside the request, since no matching funds are confirmed yet.\n[claim 43] positioning, Analysis, not a published rule: The application can state plainly that the customer is a small business based in a coastal county of Massachusetts, matching the published eligibility statement.\n</document>",
+  "output": {
+    "claims": [
+      {
+        "section": "budget",
+        "claim_type": "official_requirement",
+        "text": "The funder states that awards range from $40,000 to $120,000.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 644,
+            "quote": null
+          },
+          {
+            "kind": "requirement",
+            "id": 6413,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "budget",
+        "claim_type": "official_requirement",
+        "text": "Applicants must match the award one to one with non-federal funds.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 645,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "budget",
+        "claim_type": "reasonable_analysis",
+        "text": "With a request of $115,000 and a required one to one non-federal match, the customer would need to commit $115,000 of its own or other non-federal money to the project.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 1206,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 645,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "budget",
+        "claim_type": "reasonable_analysis",
+        "text": "Revenue of $1,500,000 in 2025 gives some context for whether a $115,000 match is within reach, but revenue alone does not show that matching money is available or committed.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 1209,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 1206,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 645,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "budget",
+        "claim_type": "reasonable_analysis",
+        "text": "The request sits near the upper end of the amounts obligated in the retrieved award records for this program, so the budget justification should explain clearly why the full amount is needed.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "claim",
+            "id": 11,
+            "quote": null
+          },
+          {
+            "kind": "claim",
+            "id": 10,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "budget",
+        "claim_type": "missing_evidence",
+        "text": "The source and amount of the non-federal matching funds need to be confirmed before the budget can be built.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 645,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": "matching_funds",
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "budget",
+        "claim_type": "missing_evidence",
+        "text": "A project budget is needed that sets out the requested amount within the published award range and shows the matching funds line by line.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 644,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 645,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": "project_budget",
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "official_requirement",
+        "text": "Applications are due by 5:00 p.m. Eastern Time on May 7, 2027.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 643,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "reasonable_analysis",
+        "text": "The largest risk is the required one to one non-federal match: no matching funds are confirmed, and without them the application cannot meet a published budget rule.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 645,
+            "quote": null
+          },
+          {
+            "kind": "claim",
+            "id": 30,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "reasonable_analysis",
+        "text": "The confirmed facts describe net and gear repair and sales but do not yet tie the project to helping fishing businesses adapt to changing fish stocks, so the application risks reading as off-mission unless that link is confirmed.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 641,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 1207,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 1208,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "reasonable_analysis",
+        "text": "No written business plan is in hand, which leaves the resilience criterion, worth up to 35 points, weakly supported if a plan cannot be prepared before the deadline.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 646,
+            "quote": null
+          },
+          {
+            "kind": "claim",
+            "id": 31,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "reasonable_analysis",
+        "text": "A request of $115,000 leaves little room below the $120,000 ceiling, so the budget cannot absorb cost increases by raising the request.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 1206,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 644,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "missing_evidence",
+        "text": "The customer's capacity to carry the project budget alongside the required non-federal match needs to be confirmed.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 645,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": "budget_capacity",
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "missing_evidence",
+        "text": "A project summary is needed that shows how the work helps the customer or its fishing clients adapt to changing fish stocks.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 641,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": "project_summary",
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "recommendation",
+        "claim_type": "reasonable_analysis",
+        "text": "Investigate before committing: the customer meets every approved hard rule, but the work is worth doing only once the non-federal match is confirmed and the project is clearly tied to adapting to changing fish stocks.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "finding",
+            "id": 1251,
+            "quote": null
+          },
+          {
+            "kind": "finding",
+            "id": 1252,
+            "quote": null
+          },
+          {
+            "kind": "finding",
+            "id": 1253,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 645,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 641,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "recommendation",
+        "claim_type": "reasonable_analysis",
+        "text": "The planned net recycling and net mender training give real material for the community benefit criterion, which makes the open questions worth resolving rather than declining outright.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 1208,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 647,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      }
+    ],
+    "recommendation": "investigate",
+    "recommendation_refs": []
+  }
+}

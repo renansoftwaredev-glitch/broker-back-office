@@ -1,0 +1,273 @@
+{
+  "recorded": "live 2026-11-24",
+  "kind": "grant_brief",
+  "key": "WELD/2",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 6712,
+    "output": 2877
+  },
+  "costMicrocents": 8438800,
+  "input": "Sections to write: objectives, positioning\nYour first claim is number 35.\n<document>\nEligibility decision: Eligible\nEligibility findings:\n[finding 651] met: Fewer than 100 employees; the customer has 19\n[finding 652] met: At least three years in operation; the customer was founded in 2015\n[finding 653] met: Requests from $50,000 to $250,000; the customer asks for $140,000\nRules approved for this grant:\n[requirement 6211] hard: Fewer than 100 employees\n[requirement 6212] hard: At least three years in operation\n[requirement 6213] hard: Requests from $50,000 to $250,000\nFunder research statements:\n[item 621] mission, Official requirement: The program helps small manufacturers modernize equipment and keep skilled jobs in their towns. (quote: \"The program helps small manufacturers modernize equipment and keep skilled jobs in their towns.\")\n[item 622] eligibility, Official requirement: Manufacturers with fewer than 100 employees that have operated for at least three years may apply. (quote: \"Manufacturers with fewer than 100 employees that have operated for at least three years may apply.\")\n[item 623] submission_rule, Official requirement: Applications must be submitted through Grants.gov by 11:59 p.m. Eastern Time on April 30, 2027. (quote: \"Applications must be submitted through Grants.gov by 11:59 p.m. Eastern Time on April 30, 2027.\")\n[item 624] budget_rule, Official requirement: Awards range from $50,000 to $250,000. (quote: \"Awards range from $50,000 to $250,000.\")\n[item 625] criterion, Official requirement: Technical merit of the modernization plan is worth up to 50 points. (quote: \"Technical merit of the modernization plan is worth up to 50 points.\")\n[item 626] criterion, Official requirement: Workforce impact is worth up to 25 points. (quote: \"Workforce impact is worth up to 25 points.\")\n[item 627] criterion, Official requirement: Budget soundness is worth up to 25 points. (quote: \"Budget soundness is worth up to 25 points.\")\nCustomer facts (confirmed):\n[fact 601] Legal name: Bluewater Weld and Fab LLC\n[fact 602] Type of organization: Organized as llc\n[fact 603] State: Located in MI\n[fact 604] Founded on: Founded on August 3, 2015\n[fact 605] Employees: 19 employees on the payroll\n[fact 606] Amount wanted: Asks for $140,000\n[fact 607] What the organization does: Builds welded steel frames for boat trailers\n[fact 608] Expected outcomes: Plans to add a robotic welding cell and hire 5 welders\n[fact 609] Annual revenue: Revenue of $2,300,000 in 2025\nCustomer facts not yet confirmed (missing_evidence only, by fact key):\n(none)\nEvidence in hand (never ask for it in missing_evidence): fact keys \"legal_name\", \"entity_type\", \"state\", \"founded_on\", \"employees\", \"desired_amount\", \"activities\", \"expected_outcomes\", \"annual_revenue\"\nComparable award records:\n[award 6203] Award record: Erie Shore Castings (OH), $155,000 obligated, awarded 2025-10-27. (same program, amount near the request)\n[award 6204] Award record: Huron Valve Company (MI), $58,000 obligated, awarded 2026-02-09. (same program, recipient state matches)\nClaims so far:\n[claim 1] eligibility, Verified fact: Rule met: Fewer than 100 employees; the customer has 19\n[claim 2] eligibility, Verified fact: Rule met: At least three years in operation; the customer was founded in 2015\n[claim 3] eligibility, Verified fact: Rule met: Requests from $50,000 to $250,000; the customer asks for $140,000\n[claim 4] criteria, Official requirement: Technical merit of the modernization plan is worth up to 50 points.\n[claim 5] criteria, Official requirement: Workforce impact is worth up to 25 points.\n[claim 6] criteria, Official requirement: Budget soundness is worth up to 25 points.\n[claim 7] comparable_awards, Historical pattern: In the 5 award records retrieved (Assistance Listing 99.202, fiscal years 2024 to 2026), 5 had an amount obligated. The 10th percentile was $63,200, the median was $155,000 and the 90th percentile was $228,000.\n[claim 8] comparable_awards, Historical pattern: In the 5 award records retrieved (Assistance Listing 99.202, fiscal years 2024 to 2026), 3 had a recipient in OH.\n[claim 9] comparable_awards, Verified fact: Award record: Erie Shore Castings (OH), $155,000 obligated, awarded 2025-10-27. Listed as comparable: same program, amount near the request.\n[claim 10] comparable_awards, Verified fact: Award record: Huron Valve Company (MI), $58,000 obligated, awarded 2026-02-09. Listed as comparable: same program, recipient state matches.\n[claim 11] budget, Verified fact: The customer's request is $140,000.\n[claim 12] budget, Historical pattern: In the 5 award records retrieved (Assistance Listing 99.202, fiscal years 2024 to 2026), 5 had an amount obligated. The 10th percentile was $63,200, the median was $155,000 and the 90th percentile was $228,000.\n[claim 13] risks, Official requirement: The earliest deadline in the funder's statement is April 30, 2027.\n[claim 14] mission_fit, Official requirement: The program's stated mission is to help small manufacturers modernize equipment and keep skilled jobs in their towns.\n[claim 15] mission_fit, Verified fact: Bluewater Weld and Fab LLC, located in MI, builds welded steel frames for boat trailers.\n[claim 16] mission_fit, Verified fact: The customer plans to add a robotic welding cell and hire 5 welders.\n[claim 17] mission_fit, Analysis, not a published rule: As a steel fabricator adding a robotic welding cell, the customer appears to fit the program's equipment modernization aim, and its hiring plan relates to the skilled-jobs aim, though the application should explain how the work keeps jobs in its own town.\n[claim 18] criteria, Analysis, not a published rule: For the workforce impact criterion, the customer's plan to hire 5 welders gives a concrete starting point that the application can describe.\n[claim 19] criteria, Analysis, not a published rule: For budget soundness, the $140,000 request sits inside the published award range of $50,000 to $250,000, so the budget narrative can focus on how the funds are spent.\n[claim 20] strengths, Verified fact: The customer was founded on August 3, 2015 and has 19 employees, meeting the operating-history and employee-count rules.\n[claim 21] strengths, Analysis, not a published rule: The customer's plan addresses both equipment modernization and hiring, so it speaks to the technical merit and workforce impact criteria at once.\n[claim 22] strengths, Analysis, not a published rule: The customer's request falls within the spread of obligated amounts seen in the retrieved award records for this program, so the size of the ask looks consistent with past awards.\n[claim 23] strengths, Analysis, not a published rule: An award record shows a MI recipient in the same program, indicating the program has funded manufacturers in the customer's state.\n[claim 24] strengths, Analysis, not a published rule: Revenue of $2,300,000 in 2025 against a $140,000 request may help the customer show it can carry the project, which supports the budget soundness discussion.\n[claim 25] comparable_awards, Analysis, not a published rule: The retrieved award set is small and leans toward OH recipients, so it says little on its own about projects like the customer's and should be read as context only.\n[claim 26] weaknesses, Analysis, not a published rule: Budget soundness is worth up to 25 points, but there is no project budget showing how the $140,000 would be spent on the welding cell and hiring, which leaves this criterion unsupported for now.\n[claim 27] weaknesses, Analysis, not a published rule: The hiring plan covers new welders, but nothing in hand describes how the project keeps existing skilled jobs in the customer's town, which the mission and the workforce impact criterion both point to.\n[claim 28] missing_evidence, Missing evidence: A detailed project summary of the modernization plan, including the robotic welding cell's specifications and how it changes production, is needed to address the technical merit criterion.\n[claim 29] missing_evidence, Missing evidence: A project budget breaking down equipment, installation and hiring costs is needed to support the budget soundness criterion and show the request fits the published award range.\n[claim 30] missing_evidence, Missing evidence: Confirmation of the customer's registrations is needed because applications must be submitted through Grants.gov by the stated deadline.\n[claim 31] missing_evidence, Missing evidence: A description of the project's workforce impact, including jobs retained as well as added, is needed for the workforce impact criterion and the skilled-jobs aim of the mission.\n[claim 32] missing_evidence, Missing evidence: The customer's city is not in hand, and it is needed to show the jobs stay in the customer's own town as the program mission describes.\n[claim 33] missing_evidence, Missing evidence: Financial statements would back up the revenue figure and help show the customer can carry the project, supporting the budget soundness criterion.\n[claim 34] missing_evidence, Missing evidence: Information on staff experience with robotic welding or similar equipment is needed to show the modernization plan is technically sound.\n</document>",
+  "output": {
+    "claims": [
+      {
+        "section": "objectives",
+        "claim_type": "reasonable_analysis",
+        "text": "A candidate objective, for the customer to confirm, is to install a robotic welding cell and bring it into regular production during the project period, giving the technical merit criterion a concrete deliverable.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 608,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 625,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "objectives",
+        "claim_type": "reasonable_analysis",
+        "text": "A candidate objective, for the customer to confirm, is to hire 5 welders as part of the project, which would give the workforce impact criterion a countable target.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 608,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 626,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "objectives",
+        "claim_type": "reasonable_analysis",
+        "text": "A candidate retention objective, for the customer to confirm, is to keep its current 19 employees on the payroll through the project, which would speak to the program's aim of keeping skilled jobs in their towns.",
+        "confidence": "low",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 605,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 621,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "objectives",
+        "claim_type": "reasonable_analysis",
+        "text": "A candidate objective, for the customer to confirm, is to complete the equipment and hiring work within the $140,000 requested, which would support the budget soundness criterion once a project budget exists.",
+        "confidence": "low",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 606,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 627,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "positioning",
+        "claim_type": "reasonable_analysis",
+        "text": "Because technical merit of the modernization plan is worth up to 50 points, against 25 each for workforce impact and budget soundness, the application should lead with a clear, detailed account of the robotic welding cell and how it modernizes production.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 625,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 626,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 627,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 608,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "positioning",
+        "claim_type": "reasonable_analysis",
+        "text": "The application can frame Bluewater Weld and Fab LLC as a MI builder of welded steel boat trailer frames that is modernizing with robotic welding to keep skilled welding work in its town, mirroring the program's stated mission.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 601,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 603,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 607,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 608,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 621,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "positioning",
+        "claim_type": "reasonable_analysis",
+        "text": "The workforce story should pair the plan to hire 5 welders with how the project keeps existing skilled jobs, since the mission speaks of keeping jobs and nothing in hand yet covers retention.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 608,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 621,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 626,
+            "quote": null
+          },
+          {
+            "kind": "claim",
+            "id": 27,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "positioning",
+        "claim_type": "reasonable_analysis",
+        "text": "The application can present the customer as an established small manufacturer, founded on August 3, 2015 with 19 employees, which matches the published eligibility description of the program's applicants.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 604,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 605,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 622,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "positioning",
+        "claim_type": "reasonable_analysis",
+        "text": "The $140,000 request sits within the published award range of $50,000 to $250,000, so positioning can focus on what the money buys rather than on justifying the size of the ask.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 606,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 624,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "positioning",
+        "claim_type": "reasonable_analysis",
+        "text": "Revenue of $2,300,000 in 2025 can be used to position the customer as able to carry and sustain a $140,000 project, supporting the budget soundness criterion.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 609,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 606,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 627,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      }
+    ],
+    "recommendation": null,
+    "recommendation_refs": []
+  }
+}

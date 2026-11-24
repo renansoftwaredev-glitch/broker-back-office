@@ -1,0 +1,64 @@
+{
+  "recorded": "live 2026-11-24",
+  "kind": "grant_support",
+  "key": "e10/P2",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 1784,
+    "output": 190
+  },
+  "costMicrocents": 1093600,
+  "input": "Claims to check:\n[0] claim: A business must have fewer than 300 employees.\nquote: A business must have fewer than 300 employees\n\n[1] claim: A business must be majority owned by United States citizens or permanent residents.\nquote: be majority owned by United States citizens or permanent residents\n\n[2] claim: The business plan may not exceed 10 pages.\nquote: The business plan may not exceed 10 pages.\n\n[3] claim: Applicants must include financial statements for the last two fiscal years.\nquote: Applicants must include financial statements for the last two fiscal years.\n\n[4] claim: Applications are scored on Export Potential, worth 50 points.\nquote: Applications are scored on Export Potential (50 points)\n\n[5] claim: Applications are scored on Business Capacity, worth 30 points.\nquote: Export Potential (50 points), Business Capacity (30 points)\n\n[6] claim: Applications are scored on Budget, worth 20 points.\nquote: Business Capacity (30 points) and Budget (20 points)\n\n[7] claim: The smallest award is $50,000, for a project period of 12 months.\nquote: Awards range from $50,000 to $250,000 for a project period of 12 months.\n\n[8] claim: The largest award is $250,000, for a project period of 12 months.\nquote: Awards range from $50,000 to $250,000 for a project period of 12 months.\n\n[9] claim: No more than 8 awards will be made.\nquote: No more than 8 awards will be made.\n\n[10] claim: Funds may pay for market research, trade show fees and translation of product materials.\nquote: Funds may pay for market research, trade show fees and translation of product materials.\n\n[11] claim: Funds may not pay for the purchase of real estate or vehicles.\nquote: Funds may not pay for the purchase of real estate or vehicles.\n<document>\nPurpose. This program helps small businesses prepare to sell their products in foreign markets. Priority is given to businesses that have not exported before. Awards. Awards range from $50,000 to $250,000 for a project period of 12 months. No more than 8 awards will be made. Eligibility. A business must have fewer than 300 employees and be majority owned by United States citizens or permanent residents. A business may hold only one award under this program at a time. Use of Funds. Funds may pay for market research, trade show fees and translation of product materials. Funds may not pay for the purchase of real estate or vehicles. Application. The business plan may not exceed 10 pages. Applicants must include financial statements for the last two fiscal years. Review. Applications are scored on Export Potential (50 points), Business Capacity (30 points) and Budget (20 points).\n</document>",
+  "output": {
+    "answers": [
+      {
+        "index": 0,
+        "answer": "yes"
+      },
+      {
+        "index": 1,
+        "answer": "yes"
+      },
+      {
+        "index": 2,
+        "answer": "yes"
+      },
+      {
+        "index": 3,
+        "answer": "yes"
+      },
+      {
+        "index": 4,
+        "answer": "yes"
+      },
+      {
+        "index": 5,
+        "answer": "yes"
+      },
+      {
+        "index": 6,
+        "answer": "yes"
+      },
+      {
+        "index": 7,
+        "answer": "yes"
+      },
+      {
+        "index": 8,
+        "answer": "yes"
+      },
+      {
+        "index": 9,
+        "answer": "yes"
+      },
+      {
+        "index": 10,
+        "answer": "yes"
+      },
+      {
+        "index": 11,
+        "answer": "yes"
+      }
+    ]
+  }
+}

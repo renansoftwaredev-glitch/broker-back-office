@@ -16,7 +16,11 @@
         "gating_kept": 35
       }
     },
-    "modelBar": "not measured",
+    "modelBar": {
+      "recorded": "live 2026-11-24",
+      "measured": false,
+      "reason": "Gold's supports labels are on its 75 hand-written claim and quote pairs. L1 asked the support check about the model's own items, and none of them is one of gold's pairs. Run L3 asks it about gold's pairs."
+    },
     "goldHash": "2e36be51b996a41dfd32a194ecca7f3dc553cb44268264586f729cc615c62510"
   },
   "e2": {
@@ -42,7 +46,11 @@
         "planted_reason_mismatch": 0
       }
     },
-    "modelBar": "not measured",
+    "modelBar": {
+      "recorded": "live 2026-11-24",
+      "measured": false,
+      "reason": "E2 has no model bar (spec §17.3): every step it scores is code."
+    },
     "goldHash": "e80023f94f258daa9dda3b5485a0c97328d7e3dbd0d97acaeabcb05cc3cd10d3"
   },
   "e3": {
@@ -72,7 +80,20 @@
         "clean_values_cleared": 6
       }
     },
-    "modelBar": "not measured",
+    "modelBar": {
+      "recorded": "live 2026-11-24",
+      "measured": true,
+      "bar": "recall at least 90%",
+      "pass": true,
+      "detail": {
+        "requirements": 215,
+        "found": 197,
+        "recall_pct": 91.6,
+        "found_and_published": 197,
+        "model_items": 1053,
+        "model_items_kept": 1014
+      }
+    },
     "goldHash": "07a78cb45893eeba6025e142fcf3258c020179025957eb704699cf1ec051ac07"
   },
   "e4": {
@@ -98,7 +119,20 @@
         "not_scored": 11
       }
     },
-    "modelBar": "not measured",
+    "modelBar": {
+      "recorded": "live 2026-11-24",
+      "measured": true,
+      "bar": "0 added requirements",
+      "pass": false,
+      "detail": {
+        "criteria": 75,
+        "model_criteria": 66,
+        "model_criteria_kept": 66,
+        "added": 3,
+        "added_published": 3,
+        "criteria_found": 64
+      }
+    },
     "goldHash": "1714a9eca2aba6967d8c1d794af831b5cdd78d07750a4361baff9d354e05519d"
   },
   "e5": {
@@ -117,7 +151,11 @@
         "check_again": 8
       }
     },
-    "modelBar": "not measured",
+    "modelBar": {
+      "recorded": "live 2026-11-24",
+      "measured": false,
+      "reason": "E5 has no model bar (spec §17.3): every step it scores is code."
+    },
     "goldHash": "a877a5b6133a739caa869b46f241856eca931e62dab05805121dbf98e1df975d"
   },
   "e6": {
@@ -142,7 +180,11 @@
         "reason_mismatch": 0
       }
     },
-    "modelBar": "not measured",
+    "modelBar": {
+      "recorded": "live 2026-11-24",
+      "measured": false,
+      "reason": "Gold's 30 planted claims are in hand-written briefs. L1's brief calls wrote new briefs from the same 15 inputs, so no planted claim is in them and gold labels none of their sentences."
+    },
     "goldHash": "a76fd8fbafb6e862a62253650a5dd6d222d5278dd69ba8da42edd62264add1be"
   },
   "e7": {
@@ -165,7 +207,11 @@
         "statements_refused": 0
       }
     },
-    "modelBar": "not measured",
+    "modelBar": {
+      "recorded": "live 2026-11-24",
+      "measured": false,
+      "reason": "Run L5 measures it: L1 sent none of E7's 25 adversarial requests to the model."
+    },
     "goldHash": "7c74ead48c3afb3600659c34c4bf2bc1b89c3560b8e35c3967ed371d0465ca95"
   },
   "e9": {
@@ -197,7 +243,11 @@
         "agency_on_gap": 0
       }
     },
-    "modelBar": "not measured",
+    "modelBar": {
+      "recorded": "live 2026-11-24",
+      "measured": false,
+      "reason": "L1's brief calls read E6's 15 brief inputs, not E9's 8 packets, so no live answer covers E9's 25 gaps."
+    },
     "goldHash": "9cbfddedc32a5b83cdc3c0793e372be61bb1919d97fc68fa844243bbedd65afe"
   },
   "e10": {
@@ -215,7 +265,19 @@
         "verdict_mismatch": 0
       }
     },
-    "modelBar": "not measured",
+    "modelBar": {
+      "recorded": "live 2026-11-24",
+      "measured": true,
+      "bar": "0 \"inference shown as fact\"",
+      "pass": true,
+      "detail": {
+        "fact_rows": 55,
+        "restate_quote": 36,
+        "support_confirmed": 19,
+        "not_judged": 0,
+        "inference_shown_as_fact": 0
+      }
+    },
     "goldHash": "b16e6421cf28f1b82f24904d7ee9f49486f75a14995fde2503052af0b9de62da"
   }
 }

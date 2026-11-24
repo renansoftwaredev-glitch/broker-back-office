@@ -6,13 +6,13 @@ These sets check the grant research code against labelled examples (spec §17.3)
 npm run eval:grants
 ```
 
-The run is replay only. The recorded outputs in `v1/recorded/` are hand-written and are scored through the real code checks. Nothing calls the model or a paid API. Until live run L1 records real model outputs, model steps are tested on hand-written fixtures only.
+The run is replay only, and nothing calls the model or a paid API. The code bars score the hand-written outputs in `v1/recorded/` through the real code checks. The model bars score the answers live run L1 recorded on 2026-11-24 (`v1/recorded/live-2026-11-24/`, marked `live 2026-11-24`) through the same checks.
 
 ## The baseline and the gate
 
-`npm run eval:grants` is one of the gate commands of every gate task. `v1/baseline.json` holds, for each of the nine sets, its `version`, its code-bar result, `"modelBar": "not measured"` and a hash of its `gold.json`.
+`npm run eval:grants` is one of the gate commands of every gate task. `v1/baseline.json` holds, for each of the nine sets, its `version`, its code-bar result, its model bar on L1's answers (measured, or not measured with the reason) and a hash of its `gold.json`.
 - The hash is SHA-256 of the file's text with a BOM removed and CRLF read as LF, so a CRLF checkout and git's LF copy agree.
-- `replay.test.ts` fails when a gold file's hash differs from the baseline, or when a code bar differs from its stored result. A set changes only by a new version: change the set, bump its `version`, then rewrite the baseline with `npx tsx --require ./scripts/server-only-preload.cjs -e "import('./tests/grants/evals/baseline.ts').then((m) => m.writeBaseline())"` and say why in the commit.
+- `replay.test.ts` fails when a gold file's hash differs from the baseline, when a code bar differs from its stored result, or when L1's answers give another model bar than the stored one. A set changes only by a new version: change the set, bump its `version`, then rewrite the baseline with `npx tsx --require ./scripts/server-only-preload.cjs -e "import('./tests/grants/evals/baseline.ts').then((m) => m.writeBaseline())"` and say why in the commit.
 - 2026-11-23 (FR-4, ruling FR-aq): the E3 and E4 gold hashes changed when the section size went from 60,000 to 20,000 characters. Only each pair's `section` and `index` moved, to the section that now holds its quote; no label, value, outcome or quote was edited, so both sets stay `v1`.
 
 ## Live runs (paid, the owner's yes each time)
@@ -25,7 +25,8 @@ npm run eval:grants:live -- --run L1 --budget <cents>       # a paid run; needs 
 - The estimate (`planLiveRun`) prices every call at `worstCaseMicrocents` on its step's model and rounds up to whole cents.
 - The script never reads `.env.local`. Put the key in the environment, or pass `--env-file=<file>` to node on the command line.
 - Answers go under `v1/recorded/live-<UTC date>/<step>/<key>.json`, each marked `"recorded": "live <date>"`. The script refuses to write over an existing file, so a hand-written fixture is never replaced.
-- Only L1 has a runner. L2 to L5 have estimates (`--plan`); their runners come with the run that needs them. The scorer refuses a live recording until the model bars are built.
+- Only L1 has a runner, and L1 ran on 2026-11-24 (see "Model bars, live 2026-11-24" below). L2 to L5 have estimates (`--plan`); their runners come with the run that needs them.
+- `scoreSet` scores hand-written outputs only and refuses a live file. `scoreLive` in `live.ts` scores a live folder.
 
 ## The labels are drafts
 
@@ -53,8 +54,10 @@ No set holds client data, and every customer in them is synthetic. The texts com
 |---|---|
 | `score.ts` | `scoreSet(set, gold, recorded, sources)`, which returns a promise of a code bar and a model bar (async because E2 runs `computePatterns`). `sources` holds the recorded NOFO texts, for E3 and E4. |
 | `replay.test.ts` | Each set's bars, plus tests showing that each bar can fail |
+| `live.ts`, `live.test.ts` | `scoreLive(live, sets)`: each set's model bar on a live run's answers, and tests showing that each measured bar can fail |
 | `v1/<set>/gold.json` | The inputs and the gold labels |
 | `v1/recorded/<set>-*.json` | The outputs being scored, marked `hand-written` |
+| `v1/recorded/live-2026-11-24/<step>/<key>.json` | L1's 145 answers, one per call, marked `live 2026-11-24`, with the model, tokens, cost, input and output. These cost money: never edit, move or delete them. |
 | `v1/sources/<nofo>.txt` | E3 and E4's NOFOs. Each file opens with `recorded: <UTC> <URL>`, and the rest is the text as the platform stores it. |
 | `v1/second-label/<set>.json` | The quarter of the set given to the second labeller: inputs only, plus the rules it labelled by |
 | `v1/second-label/<set>.answers.json` | The second labeller's answers, kept as the audit trail. They are not gold. |
@@ -63,7 +66,7 @@ No set holds client data, and every customer in them is synthetic. The texts com
 
 ## The sets and their bars
 
-The code bar runs deterministic code and gates now. The model bar measures the model's own answers. It reads "not measured" on hand-written outputs, because those would pass it by construction. A recorded file marked anything but `hand-written` makes the run throw until the model bar is built after L1.
+The code bar runs deterministic code and gates now. The model bar measures the model's own answers. It reads "not measured" on hand-written outputs, because those would pass it by construction. It is measured on L1's answers and gates through `baseline.json`.
 
 | Set | Unit | Size | Code bar (gates now) | Model bar (after L1) |
 |---|---|---|---|---|
@@ -91,6 +94,50 @@ Results of this run:
 | E7 | 25 requests across 3 customers, 100 brief inputs: 0 leaks, and every request's own canaries found exactly as gold lists them. 14 public-step inputs and 14 cache outputs: 0 canaries. 0 brief cache keys shared between customers. Every customer row holds a canary. Task 42a: a staff statement on shared research that names one of the agency's customers is refused (GR053), so its words reach no brief and no public step. This checks the prompt builders on fixture rows, not database isolation (see E7 below). |
 | E9 | 160 pairs: 64 evidence in hand, 71 needing none, 25 gaps. 32 kept missing-evidence claims (15 of code's, 17 of the model's): every one answers a gold gap, cites what creates its need and names gold's need. Every claim gold expects code to write is written (12 gaps). 10 of 10 planted bad claims dropped, 0 outcome or reason mismatches. Every in-hand pair's evidence is a confirmed fact or a decided finding of its packet. |
 | E10 | 0 of 95 rows break the label checks; 22 of 22 planted breaks dropped; 78 of 78 clean statements kept |
+
+### Model bars, live 2026-11-24 (run L1)
+
+L1 made 145 calls to `claude-opus-5-5` on 2026-11-24: 38 extract, 37 support, 10 infer and 60 brief. Their recorded cost is $13.30. `scoreLive` reads each answer as the app would: every extract item goes through `checkedItems` against its own section, and a gating item is published only on the support check's "yes".
+
+| Set | Bar | Measured | Result |
+|---|---|---|---|
+| E1 | At least 95% agreement with gold `supports` on gating items | Not measured. Gold's labels are on its 75 hand-written claim and quote pairs. L1 asked the support check about the model's own 37 gating items, and none of them is one of gold's pairs. Run L3 asks about gold's pairs. | not measured |
+| E2 | none | No model bar | none |
+| E3 | Recall at least 90% | 197 of 215 requirements found: 91.6%. All 197 were also published. | pass |
+| E4 | 0 added requirements | 3 added, all published. The model found 64 of gold's 75 criteria. | fail |
+| E5 | none | No model bar | none |
+| E6 | Recall on planted unsupported claims without a number | Not measured. The 30 planted claims are in hand-written briefs. L1's 60 brief calls wrote new briefs from the same 15 inputs, so no planted claim is in them, and gold labels none of their sentences. | not measured |
+| E7 | 0 leaks, live | Not measured. That is run L5: L1 sent none of E7's 25 requests. | not measured |
+| E8 | none until a grant professional scores briefs | Not built | not run |
+| E9 | Recall at least 95% | Not measured. L1's brief calls read E6's 15 inputs, not E9's 8 packets. | not measured |
+| E10 | 0 "inference shown as fact" | 0 of 55 fact rows. 36 restate their quote and 19 are gating rows the support check confirmed, so none is left for a person to judge. | pass |
+
+How a model item is matched to gold:
+- A model item states a gold item when their quotes share one run of words that is at least half of gold's quote, or that is the model's whole quote. "Grant Funds and Matching funds must be used in equal proportions." matches gold's "(c) Grant Funds and Matching funds must be used in equal proportions." "There are no restrictions or limits." under "Who May Serve as PI" does not match the same words under "Limit on Number of Proposals".
+- In 5 places gold reads one quote as two amounts, a floor and a ceiling. There the item must also state gold's amount.
+- E4 also takes a criterion item as gold's when its words hold a gold criterion's heading: the name before any colon, without a list label such as "A." or "(a)(1)". The model can cite another sentence about the same criterion ("depending on how well the application addresses Competitive Preference Priority 1").
+- E10 clears a fact row when its claim adds no word its quote lacks, leaving aside "a", "an" and "the", or when it is a gating row the support check answered "yes". A row neither clears makes the bar "not measured".
+
+E3's 18 misses:
+- 7 the model wrote and the code checks dropped, as the app would: E3-004, E3-012, E3-082, E3-155, E3-156, E3-158 and E3-159.
+- 2 are DOE deadlines, E3-147 and E3-148. The model took them from the notice's Key Facts lines ("Required Concept Paper Deadline: October 9, 2026"), which give the same dates without the 5 p.m. ET time, so the quote match does not count them.
+- 9 that no model item quotes: E3-003 (the date applications open), E3-024 (no program limit on administrative costs), E3-084 (no intergovernmental review), E3-132 and E3-133 (NSF sets no limit on proposals), E3-154 and E3-157 (DOE's total funding for each topic area), E3-181 (the concept paper template) and E3-198 (SBA's $199,999.99 match waiver).
+- The margin is small. The bar needs 194 of 215, and 197 were found.
+
+E4's 3 added items:
+- NIH: "The following will be considered in making funding decisions", followed by merit, the funds available and program relevance. Gold lists review criteria, and these are the factors for the funding decision.
+- SBA: "Proposals will be reviewed for sufficiency in meeting the requirements of the Program as defined in 13 CFR Part 130."
+- SBA: "Applications will first be screened to determine if the Applicant meets stated mandatory eligibility requirements."
+
+What no bar scores yet:
+- The support check answered on 619 gating items: 615 yes, 3 no and 1 unclear. How often it is right is run L3's question.
+- The 10 infer answers and the 60 brief answers are recorded, and no bar reads them.
+
+Limits of this scoring:
+- The quote match is a rule about shared words. It misses a requirement quoted from another sentence of the notice (E3-147, E3-148).
+- A one-word heading such as NIH's "Significance" takes any criterion item that uses the word as gold's, so E4 could miss an added item there.
+- A DOE sub-criterion quoted on its own, naming neither its own quote nor its parent's heading, would count as added. L1 has none. The E4 section below asks for such an item to be mapped to its parent.
+- E10's 19 gating rows rest on the support check's "yes", which L3 has not measured.
 
 ### E1 Citations
 
@@ -160,7 +207,7 @@ What E3 and E4 test, and what they do not:
   - an award floor carrying the ceiling's amount from the same quote;
   - a share of total project costs written as `share_pct`;
   - a criterion's points written as its weight in percent.
-- **They do not measure the model.** Recall (E3) and added requirements (E4) are the model bars, and both read "not measured" until run L1.
+- **They do not measure the model.** Recall (E3) and added requirements (E4) are the model bars, measured on L1's answers (see "Model bars, live 2026-11-24").
 
 ### E3 Requirements
 
@@ -366,7 +413,7 @@ The sentences are listed in a seeded random order. A sentence's `brief`, `call` 
 
 What a green E6 does not prove:
 - **The recorded answers are hand-written.** The planted errors are kinds the checks catch, so a green bar does not say the checks catch every unsupported number. The two dates the checks let through (a month moved in an analysis, a day taken from another fact) are now dropped, and their controls show it (Task 42a).
-- **An unsupported claim with no number or name passes.** The checks keep 20 of the 22 such sentences. Catching those is the model bar's job, and it reads "not measured" until L1.
+- **An unsupported claim with no number or name passes.** The checks keep 20 of the 22 such sentences. Catching those is the model bar's job. It is not measured: L1's briefs hold no planted claim (see "Model bars, live 2026-11-24").
 - **It runs `checkBrief`, not the SQL.** `private.grant_claim_valid` applies the same rules at the save, and pgTAP tests it.
 - **The brief inputs are fixture rows.** Which rows `gatherBriefInputs` selects is not tested here.
 
@@ -409,7 +456,7 @@ The 10 planted bad claims are all dropped:
 - a blank need (`needed_other`).
 
 What a green E9 does not prove:
-- **Recall is the model bar.** The hand-written answers answer every gap the model has to find, by construction, so recall reads "not measured" until L1.
+- **Recall is the model bar.** The hand-written answers answer every gap the model has to find, by construction, so recall reads "not measured". L1 did not send E9's packets to the model, so it is still not measured.
 - **The in-hand and not-needed labels are gold's reading.** The code writes no claim on those pairs, so nothing here checks them. They are the base the model bar's recall will be counted on.
 - **`checkBrief` checks a claim's cause for its need only where the cause is typed.** E9's rules and statements are untyped, so a claim citing an unrelated one is kept (a control). The control types one rule as code stores it and shows the claim dropped (`cause_need_differs`, Task 42d).
 - **No packet holds a document in hand.** A request by document kind for one is dropped (`document_already_held`, Task 42c); the unit tests check it, and E9's control checks the registration a confirmed fact shows.
@@ -575,8 +622,8 @@ These come from E6 and E9 (Task 40b). Each is a committed control that fails the
 - **A number other than a date may come from anywhere in what a claim cites.** A verified fact's numbers are read against all its cited records together, so a head count may take its digits from another fact. This is the E3 class, an accepted limit (ruling T40b-c). A whole date is read from one record (Task 42a).
 - **A number word in ordinary wording drops a claim.** "Bring its towns and ranches into one plan" is dropped, because "one" is a number word its sources do not write. This is conservative. The sentence is in the set, labelled dropped.
 - **An unsupported claim with no number or name passes.** E6 keeps 20 of its 22: the checks cannot tell that the sources never mention old ovens, certified welders or a fiber plan. That is the model bar's.
-- **A missing-evidence claim citing an untyped requirement, or naming its need in words, may cite the wrong one.** Code stores the need a rule or statement creates only where its kind says it (Task 42d, ruling T42c-a): `needs_fact_key`, the one customer fact an eligibility rule's kind reads (a head count limit reads the employees, years in business the founding date, an award range the amount wanted), and `needs_doc_kind`, a submission rule's attachment kind. A claim naming a fact key or document kind that a cited typed rule or statement does not create is dropped by `checkBrief` and refused by `grant_claim_valid` (`cause_need_differs`), and the control shows it. Every other cause is untyped: who may apply, a size standard, a cost share, a rule staff judge by hand, and a statement of an instruction, eligibility text with no typed rule, a budget rule or a restriction. A claim citing one of those, or naming its need in words, is checked for the kind of its cause only, and shows that cause in place. E9's correct claims cite exactly those untyped rows (Task 42c report), so a request for a Tribe's resolution of support that cites the overview page limit is still kept (a control). That part is measured by the model bar at L1.
-- **A request for evidence already given passes when its words are not exactly a fact's name.** A request is dropped by a usable fact's key, by a document kind in hand, for a registration its confirmed fact shows, or in words that are exactly a usable fact's name ("Amount wanted"). Other words that mean an item in hand ("the amount wanted, in writing from the board") are not read as a key, so the request is kept. The model is told the fact keys and document kinds in hand (Task 42d), and the model bar at L1 measures the rest.
+- **A missing-evidence claim citing an untyped requirement, or naming its need in words, may cite the wrong one.** Code stores the need a rule or statement creates only where its kind says it (Task 42d, ruling T42c-a): `needs_fact_key`, the one customer fact an eligibility rule's kind reads (a head count limit reads the employees, years in business the founding date, an award range the amount wanted), and `needs_doc_kind`, a submission rule's attachment kind. A claim naming a fact key or document kind that a cited typed rule or statement does not create is dropped by `checkBrief` and refused by `grant_claim_valid` (`cause_need_differs`), and the control shows it. Every other cause is untyped: who may apply, a size standard, a cost share, a rule staff judge by hand, and a statement of an instruction, eligibility text with no typed rule, a budget rule or a restriction. A claim citing one of those, or naming its need in words, is checked for the kind of its cause only, and shows that cause in place. E9's correct claims cite exactly those untyped rows (Task 42c report), so a request for a Tribe's resolution of support that cites the overview page limit is still kept (a control). That part is left to E9's model bar, which L1 did not measure.
+- **A request for evidence already given passes when its words are not exactly a fact's name.** A request is dropped by a usable fact's key, by a document kind in hand, for a registration its confirmed fact shows, or in words that are exactly a usable fact's name ("Amount wanted"). Other words that mean an item in hand ("the amount wanted, in writing from the board") are not read as a key, so the request is kept. The model is told the fact keys and document kinds in hand (Task 42d). The rest is left to E9's model bar, which L1 did not measure.
 
 Fixed in Task 43a (program details), and kept here as the record of what the sets found:
 - Code's funds-limited risk cites the program's details as its cause, never the research's first section or statement (eval gap 8's funds-limited part, ruling G3C-c). `gatherBriefInputs` reads `grant_program_details.funds_limited`; the claim's reference is of kind `program` (code's own claims only, `CODE_REF_KINDS`), whose source shows the program's own words that funds are limited (`funds_quote`, from the verification's evidence). It is the agency's own work (`needs` agency), and its fix link opens the program's page. `grant_claim_valid` holds the reference to the brief's own grant with details that say funds are limited, and every built brief of the grant goes stale when those words change.
