@@ -1878,3 +1878,19 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - The parent rule on eval gaps is met by evidence and a ruling, not by a pass.
   - Total paid spend is about `$33.30 against `$72.70.
 - FR-6 close-out: 03333141 (the prompt is back to extract-4), 586d16de (scores and README), 5eef9756 (report). Final bars on extract-4 (rerun fr6r2): E3 190/215, 88.4% against 90%, a FAIL recorded as a known limit; E4 0 added, a pass; E10 0/56, a pass. Task FR-6: complete. Next: the gate suites from a clean reset (test-runner), then the full e2e with the lock.
+- Final gate suites at 479e3ff0 (app code 5eef9756), from a clean reset and the three seeds (test-runner):
+  - typecheck and lint: clean;
+  - npm test: 13,860 of 13,862 (P5's 2 fail, also alone);
+  - test:db: 363 files, 17,640 tests;
+  - test:int: 155 files, 1,705 tests;
+  - eval:grants: 102 passed, 5 skipped.
+  The stack is left running for the e2e.
+- The full e2e waits: release-10-22b has held the lock since 06:51:00Z. A watcher signals when it frees, and the controller then takes it with noclobber.
+- The full e2e lock was taken at 2026-11-24T08:44:13Z (line 'grant-intelligence-8d6ac1 merge-gate 2026-11-24T08:44:13Z'). The full e2e is running at 479e3ff0 at --workers=1 on 4792/4788/4796 (test-runner). No implementer runs beside it.
+- Phase 4: our b7458b62 still failed on the real EPA notice (132,983 characters, N = 9). Window 2 stopped at 8,000 tokens ($0.20, no retry; $0.38 spent; their client is at its limit). Answered: the fix is already in 9608e671 (extract at 16,000) and c051dc32 (infer and brief at 16,000). At their measured 0.30 tokens a character, a 20,000-character window writes about 6,800 tokens, so N stays 9. A failed call saves no cache row (extract-section.ts:11), so a try again calls fresh. They can cherry-pick the two commits or wait for the merged sha. Their window ends 2026-11-27 09:35Z.
+- Merged-branch full e2e at 479e3ff0, --workers=1 on 4792/4788/4796: 880 passed, 2 failed, 1 skipped, 4 did not run, in 2.1 h.
+  - payments.spec:395 (an axe document-title check after an action) passed when rerun alone. It is outside the grant module.
+  - grants-applications.spec:225 failed in the run on a page.goto login timeout under load. Alone it failed on a click (a serial file), but the whole file rerun alone passed 7/7, so it was environmental (EN688).
+  - The old overlay baseline (design:375, loading:100, navigation:47) passes on next 16.4.6.
+  - The lock was released at 10:58:36Z; it held our line.
+- MERGE GATE: closed. merge/grant-p3 is created at the head after this ledger commit, and its sha goes to Phases 4 and 5. Nothing is pushed: a push to origin/main is the release lane's step and needs Renan's push yes.
