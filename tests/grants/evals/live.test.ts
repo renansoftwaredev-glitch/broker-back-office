@@ -41,16 +41,16 @@ describe("strictQuote", () => {
   });
 });
 
-describe("the extract-4 rerun (FR-6 round 2, ruling FR-bd)", () => {
-  it("is its own folder with its own mark, holds no brief, and scoreLive reads E3, E4 and E10 from it", () => {
+describe("the extract-5 rerun (FR-6 round 3, ruling FR-be)", () => {
+  it("is its own folder with its own mark, holds extract and support only, and scoreLive reads E3, E4 and E10 from it", () => {
     const rerun = readLive(RERUN_DIR);
-    expect(rerun.recorded).toBe("live 2026-11-24, rerun fr6r2");
-    expect([...rerun.answers.keys()].every((k) => /^grant_(extract|support|infer) /.test(k))).toBe(true);
-    // every extract call L1 made, made again
-    const extracts = (l: Live) => [...l.answers.keys()].filter((k) => k.startsWith("grant_extract ")).sort();
+    expect(rerun.recorded).toBe("live 2026-11-24, rerun fr6r3");
+    expect([...rerun.answers.keys()].every((k) => /^grant_(extract|support) /.test(k))).toBe(true);
+    // every extract call L1 made for E3, E4 and E10, made again (E1's model bar reads no extract answer)
+    const extracts = (l: Live) => [...l.answers.keys()].filter((k) => k.startsWith("grant_extract ") && !k.startsWith("grant_extract e1/")).sort();
     expect(extracts(rerun)).toEqual(extracts(live));
     const bars = scoreLive(live, sets, reruns());
-    for (const key of ["e3", "e4", "e10"] as const) expect(bars[key]).toMatchObject({ recorded: "live 2026-11-24, rerun fr6r2", measured: true });
+    for (const key of ["e3", "e4", "e10"] as const) expect(bars[key]).toMatchObject({ recorded: "live 2026-11-24, rerun fr6r3", measured: true });
     expect(bars.e1).toEqual(scoreLive(live, sets).e1);
   });
 });

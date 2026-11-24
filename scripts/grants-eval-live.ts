@@ -12,7 +12,7 @@
 //    and the worst-case guard cover the new calls only. A file is still never written over.
 //  * FR-6: --only <names> (sets e1, e3, e4, e10, documents or section keys, comma-separated) runs extract and support on those sections, infer
 //    on each document whose sections are all named, and no brief; --tag <name> writes to live-<UTC date>-<name>/, marked "live <date>, rerun
-//    <name>", so a rerun never touches the run it repeats.
+//    <name>", so a rerun never touches the run it repeats. --no-infer asks no infer call.
 // Only L1 can run for now; L2 to L5 print their estimate with --plan. Exit: 0 done, 1 a call or write failed, 2 refused or bad argument.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -63,14 +63,15 @@ const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 const safe = (key: string) => key.replace(/[^\w.-]/g, "_");
 
 const BAD_BUDGET = "--budget must be a whole number of cents, for example --budget 1200";
-type Args = { run: LiveRun | null; budget: number | null; plan: boolean; resume: boolean; only: string[] | null; tag: string | null; bad: string | null };
+type Args = { run: LiveRun | null; budget: number | null; plan: boolean; resume: boolean; only: string[] | null; tag: string | null; infer: boolean; bad: string | null };
 function parseArgs(argv: string[]): Args {
-  const args: Args = { run: null, budget: null, plan: false, resume: false, only: null, tag: null, bad: null };
+  const args: Args = { run: null, budget: null, plan: false, resume: false, only: null, tag: null, infer: true, bad: null };
   const bad = (text: string): Args => ({ ...args, bad: text });
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--plan") args.plan = true;
     else if (a === "--resume") args.resume = true;
+    else if (a === "--no-infer") args.infer = false; // FR-6 round 3: extract and support alone
     else if (a === "--run") {
       const v = argv[++i];
       if (!LIVE_RUNS.includes(v as LiveRun)) return bad(`--run takes one of ${LIVE_RUNS.join(", ")}.`);
@@ -115,10 +116,10 @@ export async function main(argv: string[], env: Record<string, string | undefine
     d.out(caught instanceof Error ? caught.message : String(caught));
     return 2;
   }
-  const { calls, estimateCents } = planLiveRun(args.run, sets, only);
+  const { calls, estimateCents } = planLiveRun(args.run, sets, only, args.infer);
   if (args.plan) {
     const byKind: Record<string, number> = {};
-    for (const c of plannedCalls(args.run, sets, only)) byKind[c.kind] = (byKind[c.kind] ?? 0) + 1;
+    for (const c of plannedCalls(args.run, sets, only, args.infer)) byKind[c.kind] = (byKind[c.kind] ?? 0) + 1;
     d.out(`${args.run}: ${calls} calls`);
     for (const [kind, n] of Object.entries(byKind)) d.out(`  ${kind}: ${n}`);
     d.out(`Worst-case estimate: ${dollars(estimateCents)} (${estimateCents} cents). No request was made.`);
@@ -129,7 +130,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
   const dir = `tests/grants/evals/v1/recorded/live-${date}${args.tag ? `-${args.tag}` : ""}`;
   const mark = `live ${date}${args.tag ? `, rerun ${args.tag}` : ""}`;
   const pathOf = (kind: string, key: string) => `${dir}/${kind}/${safe(key)}.json`;
-  const planned = plannedCalls(args.run, sets, only);
+  const planned = plannedCalls(args.run, sets, only, args.infer);
   // with --resume the guard prices only the planned calls whose file is missing: the recorded ones are not asked again
   const newMicro = planned.filter((c) => !d.exists(pathOf(c.kind, c.key))).reduce((sum, c) => sum + worstCaseMicrocents(c.size, AI_MODELS[c.kind]), 0);
   const guard = guardLiveRun(env, args.budget, args.resume ? Math.ceil(newMicro / 1_000_000) : estimateCents);
@@ -189,7 +190,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
       if (support) await ask("grant_support", s.key, SUPPORT_SYSTEM, support, SUPPORT_EFFORT);
     }
     // --only: infer on each document whose sections are all named, and no brief (plannedCalls plans the same)
-    for (const doc of inferDocs(only ? wholeDocSections(sections, sectionsOf(sets)) : sections, sets, (s) => items.get(s.key) ?? [])) await ask("grant_infer", doc.key, INFER_SYSTEM, inferOf(doc.items, doc.patterns), INFER_EFFORT);
+    for (const doc of args.infer ? inferDocs(only ? wholeDocSections(sections, sectionsOf(sets)) : sections, sets, (s) => items.get(s.key) ?? []) : []) await ask("grant_infer", doc.key, INFER_SYSTEM, inferOf(doc.items, doc.patterns), INFER_EFFORT);
     for (const { key, inputs } of only ? [] : briefInputsOf(sets)) {
       const codes = codeClaims(inputs);
       const kept: ReturnType<typeof codeClaims> = [];

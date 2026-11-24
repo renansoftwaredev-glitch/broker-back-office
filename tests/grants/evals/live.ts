@@ -9,9 +9,10 @@ import { fold, normalizeText, split, straighten } from "@/lib/grants/research/sp
 import { e3Gold, e4Gold, e10Gold, type EvalSetKey, nofoText } from "./score";
 
 export const LIVE_DIR = "tests/grants/evals/v1/recorded/live-2026-11-24";
-/** FR-6 round 2 (ruling FR-bd): every extract call, with its support and infer calls, made again on the final prompt (extract-4). E3, E4 and
- * E10, the bars that read extract answers, are scored on it. Round 1's live-2026-11-24-fr6 (E4 only, extract-3) is kept as evidence. */
-export const RERUN_DIR = "tests/grants/evals/v1/recorded/live-2026-11-24-fr6r2";
+/** FR-6 round 3 (ruling FR-be): E3's, E4's and E10's extract and support calls made again on the final prompt (extract-5). E3, E4 and E10,
+ * the bars that read extract answers, are scored on it. live-2026-11-24-fr6 (round 1, extract-3) and -fr6r2 (round 2, extract-4) are kept
+ * as evidence. */
+export const RERUN_DIR = "tests/grants/evals/v1/recorded/live-2026-11-24-fr6r3";
 export type Reruns = Partial<Record<"e3" | "e4" | "e10", Live>>;
 export const reruns = (): Reruns => {
   const r = readLive(RERUN_DIR);

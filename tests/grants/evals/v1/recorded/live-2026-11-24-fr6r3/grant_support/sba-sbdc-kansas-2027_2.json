@@ -1,0 +1,92 @@
+{
+  "recorded": "live 2026-11-24, rerun fr6r3",
+  "kind": "grant_support",
+  "key": "sba-sbdc-kansas-2027#2",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 4735,
+    "output": 295
+  },
+  "costMicrocents": 2484000,
+  "input": "Claims to check:\n[0] claim: The organization receiving the Cooperative Agreement is required, unless otherwise authorized by statute, to match Federal funds on a 1:1 ratio.\nquote: The organization receiving the Cooperative Agreement is required, unless otherwise authorized by statute, to match Federal funds on a 1:1 ratio.\n\n[1] claim: Insular Area Territory SBDCs must provide a 1:1 match including at least 50 percent in cash, with the remainder a combination of cash, in-kind and non-reimbursed Facilities and Administrative costs (waived indirect costs), on all core SBDC grant funds of $200,000 and above.\nquote: The Insular Area Territory SBDCs are required to provide a 1:1 match that must include at least 50 percent in cash with the remainder consisting of a combination of cash, in-kind and non-reimbursed Facilities and Administrative costs (i.e., waived indirect costs) on all core SBDC grant funds of $200,000 and above.\n\n[2] claim: An SBDC may not receive continued funding if there has been a clear showing of poor performance, as measured by SBA.\nquote: However, an SBDC may not receive continued funding if there has been a clear showing of poor performance, as measured by SBA.\n\n[3] claim: Applicants should submit budget proposals in line with a $140 million program funding level.\nquote: Applicants should submit budget proposals that are in line with a $140 million program funding level.\n\n[4] claim: Subject to the availability of funds and compliance with the Cooperative Agreement terms, SBA has discretion to adjust the award to an amount consistent with the authorized funding level under federal appropriations law.\nquote: Subject to the availability of funds and compliance with the terms and conditions of the Cooperative Agreement, SBA has the discretion to adjust the award to an amount consistent with the authorized funding level under the federal appropriations law.\n\n[5] claim: SBA anticipates making no more than one award under this Notice of Funding Opportunity.\nquote: SBA anticipates making no more than one award under this Notice of Funding Opportunity.\n\n[6] claim: The period of performance for this award is twelve (12) months.\nquote: The period of performance for this award is twelve (12) months.\n\n[7] claim: The project start date is January 1, 2027, for applicants responding for Program Year 2027.\nquote: Project start date is January 1, 2027, for applicants responding to Funding Opportunity No. SB- OEDSB- 27-001 for Program Year 2027.\n\n[8] claim: All costs proposed in an applicant's budget must meet the tests of allowability, allocability, and reasonableness in the OMB Uniform Guidance at 2 CFR Part 200, Subpart E.\nquote: All costs proposed in an Applicant's budget must meet the tests of allowability, allocability, and reasonableness set forth in the Office of Management and Budget Uniform Guidance at 2 CFR Part 200, Subpart E.\n\n[9] claim: Non-Federal matching funds may take the form of cash or cash equivalent, in-kind donations provided by a third party, or unreimbursed indirect costs (waived indirect).\nquote: Non-Federal matching funds may take the form of cash or cash equivalent, in-kind donations provided by a third party or unreimbursed indirect costs (i.e., waived indirect).\n\n[10] claim: Cash match in an amount not less than 50 percent of the Federal funding is required.\nquote: Cash match in an amount not less than 50 percent of the Federal funding is required.\n\n[11] claim: The remainder of the match may be additional cash or in-kind contributions, and/or waived indirect costs.\nquote: The remainder may be in the form of additional cash or in-kind contributions, and/or waived indirect costs.\n\n[12] claim: No portion of the match may be from federal sources, except applicable Community Development Block Grant (CDBG) funds.\nquote: No portion of the match may be from federal sources, with the exception of applicable Community Development Block Grant (CDBG) funds.\n\n[13] claim: Program income, such as fees collected from clients or training attendees, may not be used as a source of matching funds.\nquote: Program income (e.g., fees collected from clients and/or attendees for training) may not be used as a source of matching funds.\n\n[14] claim: For Insular Area Territories, the waiver of the first $200,000 in local match is applied within the proposed budget as $199,999.99 deducted from the Federal funding level to equal the required match amount.\nquote: The waiver of the first $200,000 in local match is applied within the proposed budget in the amount of $199,999.99 deducted from the Federal funding level to equal the required match amount.\n\n[15] claim: The initial Insular Area match waiver is approved by SBA when the proposed budget is approved.\nquote: The initial waiver is approved by SBA when the proposed budget is approved.\n\n[16] claim: An Insular Area Territory Match Waiver for any amount exceeding $200,000 requires a budget justification and must be requested in writing before submission of the renewal application package, to the SBDCO Program Manager and the AA/SBDCO for review and approval.\nquote: The core grant Insular Area Territory Match Waiver for any amount exceeding $200,000 requires a budget justification and must be requested in writing prior to the submission of the renewal application package and provided to the SBDCO Program Manager and to the AA/SBDCO for review and approval.\n\n[17] claim: The requested waiver amount cannot exceed the Network's allocation for the program year and must be approved by the AA/SBDCO.\nquote: The requested waiver amount cannot exceed the Network's allocation for the program year and must be approved by the AA/SBDCO.\n\n[18] claim: The Insular Area Territory Match Waiver will not apply retroactively to previous, ongoing, or expired grants and is not transferable to other non-SBDC SBA funding opportunities.\nquote: The core grant Insular Area Territory Match Waiver will not apply retroactively to previous, ongoing, or expired grants and is not transferable to other non-SBDC funding opportunities from SBA.\n<document>\nSection II – Award Information 2.1. Estimated Funding Section 21 (a)(4)(C) of the Small Business Act sets forth a formula by which funds are to be distributed. Applicants should submit budget proposals that are in line with a $140 million program funding level. Subject to the availability of funds and compliance with the terms and conditions of the Cooperative Agreement, SBA has the discretion to adjust the award to an amount consistent with the authorized funding level under the federal appropriations law. 2.2. Expected Number of Awards SBA anticipates making no more than one award under this Notice of Funding Opportunity. 2.3. Period of Performance/Budget Periods The period of performance for this award is twelve (12) months. 2.4. Project Start Date Project start date is January 1, 2027, for applicants responding to Funding Opportunity No. SB- OEDSB- 27-001 for Program Year 2027. 2.4.1. Continuation of Funds The 2027 Budget does not request funding for the SBDC program. If Congress appropriates funding for the program in future years, SBA may issue a funding opportunity to invite proposals for award continuation. However, an SBDC may not receive continued funding if there has been a clear showing of poor performance, as measured by SBA. Poor performance is indicated by unsatisfactory oversight reviews (programmatic and/or financial), accreditation issues, failure to comply with Executive Orders, improper or insufficient activity affecting the operation and integrity of the SBDC and/or a failure to follow the rules and procedures set forth in the statute, regulation, and/or Funding Opportunity. Commented [MCE2]: Please write to the $140 million level U.S. Small Business Administration Small Business Development Center Office Funding Opportunity No. SB-OEDSB-27-001 7 2.5. Funding Information Funds provided under the SBDC Program must be used solely for the purposes stipulated in this Funding Opportunity and the Notice of Award and may not be commingled with any other monies. All costs proposed in an Applicant's budget must meet the tests of allowability, allocability, and reasonableness set forth in the Office of Management and Budget Uniform Guidance at 2 CFR Part 200, Subpart E. 2.6. Funding Instrument The funding instrument is a cooperative agreement and substantial involvement is expected between the awarding Agency and the Recipient when carrying out the activity contemplated in the Agreement. 2.7. Matching Requirement The organization receiving the Cooperative Agreement is required, unless otherwise authorized by statute, to match Federal funds on a 1:1 ratio. Non-Federal matching funds may take the form of cash or cash equivalent, in-kind donations provided by a third party or unreimbursed indirect costs (i.e., waived indirect). Cash match in an amount not less than 50 percent of the Federal funding is required. The remainder may be in the form of additional cash or in-kind contributions, and/or waived indirect costs. No portion of the match may be from federal sources, with the exception of applicable Community Development Block Grant (CDBG) funds. Program income (e.g., fees collected from clients and/or attendees for training) may not be used as a source of matching funds. 2.7.1. Insular Area Territory Match Waiver The SBA has the authority, per U.S. Code Title 48 – Territories and Insular Possessions, Chapter 10 – Territorial Provisions of a General Nature, Section 1469a(d) – Congressional declaration of policy respecting \"Insular Areas\", to waive any requirement for matching funds otherwise required by law to be provided by the Insular Area involved. Additionally, § 601 of Pub. L. No. 96-205 and § 6 of Pub. L. No. 98- 213 together mandate that \"notwithstanding any other provision of law, in the case of the Virgin Islands, American Samoa, Guam, and the Northern Mariana Islands, any department or agency shall waive any requirement for local matching funds under $200,000…\" The Insular Area Territory SBDCs are required to provide a 1:1 match that must include at least 50 percent in cash with the remainder consisting of a combination of cash, in-kind and non-reimbursed Facilities and Administrative costs (i.e., waived indirect costs) on all core SBDC grant funds of $200,000 and above. The waiver of the first $200,000 in local match is applied within the proposed budget in the amount of $199,999.99 deducted from the Federal funding level to equal the required match amount. The initial waiver is approved by SBA when the proposed budget is approved. The core grant Insular Area Territory Match Waiver for any amount exceeding $200,000 requires a budget justification and must be requested in writing prior to the submission of the renewal application package and provided to the SBDCO Program Manager and to the AA/SBDCO for review and approval. The requested waiver amount cannot exceed the Network's allocation for the program year and must be approved by the AA/SBDCO. The core grant Insular Area Territory Match Waiver will not apply retroactively to previous, ongoing, or expired grants and is not transferable to other non-SBDC funding opportunities from SBA. U.S. Small Business Administration Small Business Development Center Office Funding Opportunity No. SB-OEDSB-27-001 8 3.0 \n</document>",
+  "output": {
+    "answers": [
+      {
+        "index": 0,
+        "answer": "yes"
+      },
+      {
+        "index": 1,
+        "answer": "yes"
+      },
+      {
+        "index": 2,
+        "answer": "yes"
+      },
+      {
+        "index": 3,
+        "answer": "yes"
+      },
+      {
+        "index": 4,
+        "answer": "yes"
+      },
+      {
+        "index": 5,
+        "answer": "yes"
+      },
+      {
+        "index": 6,
+        "answer": "yes"
+      },
+      {
+        "index": 7,
+        "answer": "yes"
+      },
+      {
+        "index": 8,
+        "answer": "yes"
+      },
+      {
+        "index": 9,
+        "answer": "yes"
+      },
+      {
+        "index": 10,
+        "answer": "yes"
+      },
+      {
+        "index": 11,
+        "answer": "yes"
+      },
+      {
+        "index": 12,
+        "answer": "yes"
+      },
+      {
+        "index": 13,
+        "answer": "yes"
+      },
+      {
+        "index": 14,
+        "answer": "yes"
+      },
+      {
+        "index": 15,
+        "answer": "yes"
+      },
+      {
+        "index": 16,
+        "answer": "yes"
+      },
+      {
+        "index": 17,
+        "answer": "yes"
+      },
+      {
+        "index": 18,
+        "answer": "yes"
+      }
+    ]
+  }
+}

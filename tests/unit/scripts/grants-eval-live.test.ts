@@ -200,6 +200,17 @@ describe("the live-run script's main", () => {
       expect(all.map((c) => `${c.kind} ${c.key}`).sort()).toEqual(l1.map((c) => `${c.kind} ${c.key}`).sort());
     });
 
+    // FR-6 round 3 (ruling FR-be): extract and support alone, even on whole documents
+    it("--no-infer plans and asks no infer call", async () => {
+      expect(plannedCalls("L1", sets, ["usda-rcdi-2025"], false).some((c) => c.kind === "grant_infer")).toBe(false);
+      const asked = vi.fn<(call: { kind: string; input: string }) => Promise<LiveAnswer>>(async (call) => ({
+        output: call.kind === "grant_extract" ? { items: [{ part: "eligibility", text: "t", quote: "q", value_json: null }] } : { answers: [] },
+        model: "m", tokens: { input: 1, output: 1 }, costMicrocents: 5,
+      }));
+      expect(await main(["--run", "L1", "--budget", "100000", "--only", "e10/P1", "--tag", "t", "--no-infer"], ok, { ...deps, request: asked, exists: () => false, write: () => {} })).toBe(0);
+      expect(asked.mock.calls.map((c) => c[0].kind)).toEqual(["grant_extract", "grant_support"]);
+    });
+
     it("main asks a whole document's infer call after its extract and support calls, and no brief", async () => {
       const asked = vi.fn<(call: { kind: string; input: string }) => Promise<LiveAnswer>>(async (call) => ({
         output: call.kind === "grant_extract" ? { items: [{ part: "eligibility", text: "t", quote: "q", value_json: null }] } : call.kind === "grant_support" ? { answers: [] } : { items: [] },

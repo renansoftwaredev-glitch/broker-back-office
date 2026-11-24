@@ -155,8 +155,9 @@ export const wholeDocSections = (selected: EvalSection[], all: EvalSection[]): E
   selected.filter((s) => all.filter((a) => a.nofo === s.nofo).every((a) => selected.some((x) => x.key === a.key)));
 
 /** The calls a run makes, one entry each. L1: every step on the gold sets. L2: extract and infer on E3, E4, E10. L3: the support checks. L4: the largest NOFO end to end. L5: E7's requests.
- * With `only` (FR-6), extract and support on the sections it names, infer on each document whose sections are all named, and no brief. */
-export function plannedCalls(run: LiveRun, sets: EvalSets, only?: readonly string[]): PlannedCall[] {
+ * With `only` (FR-6), extract and support on the sections it names, infer on each document whose sections are all named, and no brief.
+ * `withInfer` false (FR-6 round 3, --no-infer): no infer call in any run. */
+export function plannedCalls(run: LiveRun, sets: EvalSets, only?: readonly string[], withInfer = true): PlannedCall[] {
   const sections = sectionsOf(sets);
   const extract = (list: EvalSection[]): PlannedCall[] =>
     list.map((s) => ({ kind: "grant_extract", key: s.key, size: sized("grant_extract", EXTRACT_SYSTEM, extractInput({ heading: s.heading, section_kind: s.kind as never, text: s.text }, s.doc)) }));
@@ -166,7 +167,7 @@ export function plannedCalls(run: LiveRun, sets: EvalSets, only?: readonly strin
       return input ? [{ kind: "grant_support" as const, key: s.key, size: sized("grant_support", SUPPORT_SYSTEM, input) }] : [];
     });
   const infer = (list: EvalSection[]): PlannedCall[] =>
-    inferDocs(list, sets).map((d) => ({ kind: "grant_infer" as const, key: d.key, size: sized("grant_infer", INFER_SYSTEM, inferOf(d.items, d.patterns)) }));
+    (withInfer ? inferDocs(list, sets) : []).map((d) => ({ kind: "grant_infer" as const, key: d.key, size: sized("grant_infer", INFER_SYSTEM, inferOf(d.items, d.patterns)) }));
   const briefs = (): PlannedCall[] =>
     briefInputsOf(sets).flatMap(({ key, inputs }) => {
       const codes = codeClaims(inputs);
@@ -198,8 +199,8 @@ export function plannedCalls(run: LiveRun, sets: EvalSets, only?: readonly strin
 }
 
 /** The most a run can cost: each call at worstCaseMicrocents on its step's model, summed and rounded up to whole cents. */
-export function planLiveRun(run: LiveRun, sets: unknown, only?: readonly string[]): { calls: number; estimateCents: number } {
-  const calls = plannedCalls(run, sets as EvalSets, only);
+export function planLiveRun(run: LiveRun, sets: unknown, only?: readonly string[], withInfer = true): { calls: number; estimateCents: number } {
+  const calls = plannedCalls(run, sets as EvalSets, only, withInfer);
   const microcents = calls.reduce((sum, c) => sum + worstCaseMicrocents(c.size, AI_MODELS[c.kind]), 0);
   return { calls: calls.length, estimateCents: Math.ceil(microcents / 1_000_000) };
 }
