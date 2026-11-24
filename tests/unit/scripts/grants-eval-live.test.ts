@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { goldHash } from "../../grants/evals/baseline";
 import { guardLiveRun, main, planLiveRun, writeNew } from "../../../scripts/grants-eval-live";
-import { loadSets } from "../../../scripts/grants-eval-live-plan";
+import { loadSets, plannedCalls } from "../../../scripts/grants-eval-live-plan";
 
 const sets = loadSets();
 const V1 = "tests/grants/evals/v1";
@@ -101,6 +101,59 @@ describe("the live-run script's main", () => {
     expect(out).toHaveBeenLastCalledWith(expect.stringMatching(/already exists.*Move or remove .*live-/));
     expect(request).not.toHaveBeenCalled();
     expect(write).not.toHaveBeenCalled();
+  });
+
+  describe("--resume", () => {
+    const planned = plannedCalls("L1", sets);
+    const firstSupport = planned.find((c) => c.kind === "grant_support")!;
+    const fileOf = (c: { kind: string; key: string }) => `/${c.kind}/${c.key.replace(/[^\w.-]/g, "_")}.json`;
+    const gating = [{ part: "eligibility", text: "RECORDED-ITEM-TEXT", quote: "q" }];
+    // every file exists and is read back as a recorded answer costing 7 microcents, except the ones named in `missing`
+    const resumed = (missing: string[], req = request) => {
+      const exists = (path: string) => !missing.some((m) => path.endsWith(m));
+      const read = vi.fn((path: string) => JSON.stringify({ costMicrocents: 7, output: path.includes("/grant_extract/") ? { items: gating } : path.includes("/grant_brief/") ? { claims: [] } : { items: [] } }));
+      const write = vi.fn();
+      return { read, write, go: () => main(["--run", "L1", "--budget", "100000", "--resume"], ok, { ...deps, request: req, exists, read, write }) };
+    };
+    const asked = vi.fn(async (_call: { kind: string; input: string }) => ({ output: { items: [] }, model: "m", tokens: { input: 1, output: 1 }, costMicrocents: 5 }));
+
+    it("asks only the missing calls, and says how many answers it reused", async () => {
+      asked.mockClear();
+      const r = resumed([fileOf(firstSupport)], asked);
+      expect(await r.go()).toBe(0);
+      expect(asked).toHaveBeenCalledTimes(1);
+      expect(asked.mock.calls[0]![0]).toMatchObject({ kind: "grant_support" });
+      expect(r.write).toHaveBeenCalledTimes(1);
+      expect(r.write.mock.calls[0]![0]).toMatch(/grant_support/);
+      expect(out).toHaveBeenLastCalledWith(expect.stringMatching(/Done\. Spent \$0\.01 of .*Reused \d+ recorded answers/));
+      const reusedCount = Number(/Reused (\d+)/.exec(String(out.mock.calls.at(-1)![0]))![1]);
+      expect(reusedCount).toBe(r.read.mock.calls.length);
+      expect(reusedCount).toBeGreaterThan(planned.length / 2);
+    });
+    it("passes a recorded output on to the later steps", async () => {
+      asked.mockClear();
+      await resumed([fileOf(firstSupport)], asked).go();
+      expect(asked.mock.calls[0]![0].input).toContain("RECORDED-ITEM-TEXT");
+    });
+    it("never counts a reused answer against the budget, so a budget under the whole run's estimate still starts", async () => {
+      asked.mockClear();
+      const r = resumed([fileOf(firstSupport)]);
+      const budget = 50;
+      expect(planLiveRun("L1", sets).estimateCents).toBeGreaterThan(budget);
+      expect(await main(["--run", "L1", "--budget", String(budget), "--resume"], ok, { ...deps, request: asked, exists: (p) => !p.endsWith(fileOf(firstSupport)), read: r.read, write: r.write })).toBe(0);
+      expect(asked).toHaveBeenCalledTimes(1);
+    });
+    it("without --resume still refuses when a planned file exists, and never writes over a file with --resume", async () => {
+      request.mockClear();
+      expect(await main(["--run", "L1", "--budget", "100000"], ok, { ...deps, exists: () => true })).toBe(2);
+      expect(request).not.toHaveBeenCalled();
+      asked.mockClear();
+      const r = resumed([fileOf(firstSupport)], asked);
+      await r.go();
+      const written = r.write.mock.calls.map((c) => String(c[0]));
+      expect(written).toHaveLength(1);
+      expect(written[0]!.endsWith(fileOf(firstSupport))).toBe(true);
+    });
   });
 
   it("stops before the next request once recorded spend passes the budget", async () => {

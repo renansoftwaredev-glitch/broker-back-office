@@ -1,4 +1,4 @@
-// Usage: npx tsx --require ./scripts/server-only-preload.cjs --env-file=<your key file> scripts/grants-eval-live.ts --run L1 --budget <cents>
+// Usage: npx tsx --require ./scripts/server-only-preload.cjs --env-file=<your key file> scripts/grants-eval-live.ts --run L1 --budget <cents> [--resume]
 //        npm run eval:grants:live -- --run L1 --plan   (same as: npx tsx --require ./scripts/server-only-preload.cjs scripts/grants-eval-live.ts --run L1 --plan)
 // Phase 3 Task 52 (spec §17.5): the paid live eval runs, Task 54's to start and only after the owner's yes. This script:
 //  * does nothing until GRANT_EVAL_LIVE=1 is set, --budget <cents> is given and the run's worst-case estimate fits it (guardLiveRun); any other
@@ -6,9 +6,12 @@
 //  * never loads .env.local or any env file itself (the operator passes --env-file); with no ANTHROPIC_API_KEY it stops before any request;
 //  * stops before a call whose worst case would pass the budget, counting what the earlier calls really cost;
 //  * writes each answer under tests/grants/evals/v1/recorded/live-<UTC date>/<step>/<key>.json, marked "live <date>", and refuses to write over
-//    an existing file, so a hand-written fixture is never replaced.
+//    an existing file, so a hand-written fixture is never replaced;
+//  * refuses to start when any planned answer file exists, unless --resume is given. With --resume a call whose file exists is not asked again:
+//    its recorded output is the answer later steps use, and its costMicrocents go into a separate "reused" total, never the budget. The budget
+//    and the worst-case guard cover the new calls only. A file is still never written over.
 // Only L1 can run for now; L2 to L5 print their estimate with --plan. Exit: 0 done, 1 a call or write failed, 2 refused or bad argument.
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { z } from "zod";
 import { scriptRun } from "@/lib/ai/run";
@@ -31,7 +34,7 @@ export { guardLiveRun, planLiveRun } from "./grants-eval-live-plan";
 export type LiveAnswer = { output: unknown; model: string; tokens: { input: number; output: number }; costMicrocents: number };
 type Effort = "low" | "medium" | "high";
 export type LiveRequest = (call: { kind: CallKind; system: string; input: string; effort: Effort }) => Promise<LiveAnswer>;
-export type Deps = { request: LiveRequest; sets: () => EvalSets; now: () => Date; write: (path: string, text: string) => void; exists: (path: string) => boolean; out: (line: string) => void };
+export type Deps = { request: LiveRequest; sets: () => EvalSets; now: () => Date; write: (path: string, text: string) => void; exists: (path: string) => boolean; read: (path: string) => string; out: (line: string) => void };
 
 const SCHEMAS: Record<CallKind, z.ZodType<unknown>> = {
   grant_extract: extractAnswerSchema, grant_support: supportAnswerSchema, grant_infer: inferAnswerSchema, grant_brief: briefAnswerSchema,
@@ -57,24 +60,26 @@ const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 const safe = (key: string) => key.replace(/[^\w.-]/g, "_");
 
 const BAD_BUDGET = "--budget must be a whole number of cents, for example --budget 1200";
-function parseArgs(argv: string[]): { run: LiveRun | null; budget: number | null; plan: boolean; bad: string | null } {
+function parseArgs(argv: string[]): { run: LiveRun | null; budget: number | null; plan: boolean; resume: boolean; bad: string | null } {
   let run: LiveRun | null = null;
   let budget: number | null = null;
   let plan = false;
+  let resume = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--plan") plan = true;
+    else if (a === "--resume") resume = true;
     else if (a === "--run") {
       const v = argv[++i];
-      if (!LIVE_RUNS.includes(v as LiveRun)) return { run, budget, plan, bad: `--run takes one of ${LIVE_RUNS.join(", ")}.` };
+      if (!LIVE_RUNS.includes(v as LiveRun)) return { run, budget, plan, resume, bad: `--run takes one of ${LIVE_RUNS.join(", ")}.` };
       run = v as LiveRun;
     } else if (a === "--budget") {
       const v = argv[++i] ?? "";
-      if (!/^\d+$/.test(v)) return { run, budget, plan, bad: BAD_BUDGET };
+      if (!/^\d+$/.test(v)) return { run, budget, plan, resume, bad: BAD_BUDGET };
       budget = Number(v);
-    } else return { run, budget, plan, bad: `Unknown argument ${a}.` };
+    } else return { run, budget, plan, resume, bad: `Unknown argument ${a}.` };
   }
-  return { run, budget, plan, bad: run ? null : "--run is required." };
+  return { run, budget, plan, resume, bad: run ? null : "--run is required." };
 }
 
 const GUARD_TEXT = {
@@ -85,7 +90,7 @@ const GUARD_TEXT = {
 
 /** Runs the script. Returns the exit code; makes no request unless the guard says ok and a key is set. */
 export async function main(argv: string[], env: Record<string, string | undefined>, deps: Partial<Deps> = {}): Promise<number> {
-  const d: Deps = { request: liveRequest, sets: loadSets, now: () => new Date(), write: writeNew, exists: existsSync, out: console.log, ...deps };
+  const d: Deps = { request: liveRequest, sets: loadSets, now: () => new Date(), write: writeNew, exists: existsSync, read: (path) => readFileSync(path, "utf8"), out: console.log, ...deps };
   const args = parseArgs(argv);
   if (args.bad || !args.run) {
     d.out(args.bad ?? "--run is required.");
@@ -101,7 +106,13 @@ export async function main(argv: string[], env: Record<string, string | undefine
     d.out(`Worst-case estimate: ${dollars(estimateCents)} (${estimateCents} cents). No request was made.`);
     return 0;
   }
-  const guard = guardLiveRun(env, args.budget, estimateCents);
+  const date = d.now().toISOString().slice(0, 10);
+  const dir = `tests/grants/evals/v1/recorded/live-${date}`;
+  const pathOf = (kind: string, key: string) => `${dir}/${kind}/${safe(key)}.json`;
+  const planned = plannedCalls(args.run, sets);
+  // with --resume the guard prices only the planned calls whose file is missing: the recorded ones are not asked again
+  const newMicro = planned.filter((c) => !d.exists(pathOf(c.kind, c.key))).reduce((sum, c) => sum + worstCaseMicrocents(c.size, AI_MODELS[c.kind]), 0);
+  const guard = guardLiveRun(env, args.budget, args.resume ? Math.ceil(newMicro / 1_000_000) : estimateCents);
   if (guard !== "ok") {
     d.out(`${GUARD_TEXT[guard]} Estimate: ${dollars(estimateCents)}.`);
     return 2;
@@ -114,24 +125,31 @@ export async function main(argv: string[], env: Record<string, string | undefine
     d.out("Refused: ANTHROPIC_API_KEY is not set. Pass an env file with --env-file; this script never reads .env.local.");
     return 2;
   }
-  const date = d.now().toISOString().slice(0, 10);
-  const dir = `tests/grants/evals/v1/recorded/live-${date}`;
-  const pathOf = (kind: string, key: string) => `${dir}/${kind}/${safe(key)}.json`;
   // refuse before paying: a call's answer is written after it is paid for, so an existing file would lose it (the "wx" create is the second line)
-  const taken = plannedCalls(args.run, sets).map((c) => pathOf(c.kind, c.key)).find((path) => d.exists(path));
+  const taken = args.resume ? undefined : planned.map((c) => pathOf(c.kind, c.key)).find((path) => d.exists(path));
   if (taken) {
     d.out(`Refused: ${taken} already exists. Move or remove ${dir} first.`);
     return 2;
   }
   const budgetMicro = (args.budget as number) * 1_000_000;
   let spent = 0;
+  let reused = 0; // microcents of answers read back from recorded files (--resume), never in `spent`
+  let reusedCalls = 0;
   const ask = async (kind: CallKind, key: string, system: string, input: string, effort: Effort) => {
+    const file = pathOf(kind, key);
+    if (args.resume && d.exists(file)) {
+      const recorded = JSON.parse(d.read(file)) as { output: unknown; costMicrocents: number };
+      if (!recorded || typeof recorded !== "object" || !("output" in recorded) || !Number.isFinite(recorded.costMicrocents) || recorded.costMicrocents < 0) throw new Error(`Stopped at ${file}: it has no output or no cost to reuse.`);
+      reused += recorded.costMicrocents;
+      reusedCalls++;
+      return recorded.output;
+    }
     const worst = worstCaseMicrocents({ systemChars: system.length, inputChars: input.length, maxTokens: GRANT_RESEARCH_MAX_TOKENS[kind] }, AI_MODELS[kind]);
     if (!Number.isFinite(worst) || !(spent + worst <= budgetMicro)) throw new Error(`Stopped before ${kind} ${key}: its worst case would pass the budget (spent ${dollars(Math.ceil(spent / 1_000_000))}).`);
     const answer = await d.request({ kind, system, input, effort });
     if (!Number.isFinite(answer.costMicrocents) || answer.costMicrocents < 0) throw new Error(`Stopped after ${kind} ${key}: its cost is not a number (answer: ${JSON.stringify(answer.output)}).`);
     spent += answer.costMicrocents;
-    d.write(pathOf(kind, key), `${JSON.stringify({ recorded: `live ${date}`, kind, key, model: answer.model, tokens: answer.tokens, costMicrocents: answer.costMicrocents, input, output: answer.output }, null, 2)}\n`);
+    d.write(file, `${JSON.stringify({ recorded: `live ${date}`, kind, key, model: answer.model, tokens: answer.tokens, costMicrocents: answer.costMicrocents, input, output: answer.output }, null, 2)}\n`);
     return answer.output;
   };
   try {
@@ -156,7 +174,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
     d.out(`${caught instanceof Error ? caught.message : String(caught)} Recorded so far is in ${dir}.`);
     return 1;
   }
-  d.out(`Done. Spent ${dollars(Math.ceil(spent / 1_000_000))} of ${dollars(args.budget as number)}. Recorded in ${dir}.`);
+  d.out(`Done. Spent ${dollars(Math.ceil(spent / 1_000_000))} of ${dollars(args.budget as number)}. Recorded in ${dir}.${args.resume ? ` Reused ${reusedCalls} recorded answers (${dollars(Math.ceil(reused / 1_000_000))}, not billed again).` : ""}`);
   return 0;
 }
 
