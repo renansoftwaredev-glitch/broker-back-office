@@ -761,3 +761,17 @@ What is actually built and tested (F6). The spec and plan describe targets; this
   - Runs: guide unit 20 (RED 2), writer-contract 18, writer e2e 6, typecheck and lint clean.
   - Ruling P1-b: accepted on the controller's read of the 63-line diff — cost if wrong: the delta review sees it.
 - Delta review (ruling W-a's second half) dispatched (fable, read-only), with the security lens folded in. Package `delta-review-code-dc5731c61..4fbcc529.diff` holds Phase 4's code paths and 20261120 migrations only (Phase 3's merged code is left out), about 500 KB. The base dc5731c6 is the head the whole-branch review saw.
+- Delta review (fable, `delta-review.md`): Pass. 0 C, 0 I, 14 M.
+  - Held: the live take, both currency twins, the AI gate, GR102, the error detail, the size guard and client isolation. No ruling is unsafe.
+  - Not checked: the twins were compared by reading only, with no run. The size guard's assumed 1,000,000-token context is unverified.
+- Ruling D-a: one fix batch before the screenshots (`task-delta-fix-brief.md`, fresh opus implementer, new migration 20261120003700):
+  - M2: a take only when the research is stale; a redundant take voids the review and sign-offs.
+  - M1: four pages read `inputCurrent`.
+  - M4: Phase 3's blocked step is shown after the start.
+  - M3: `grant_review_save`, `grant_plan_notes_save` and three approvals ask the SQL twin.
+  - M7: no prompt-version filter in the other three jobs.
+  - M8: the flag shapes are checked.
+  - M12: the eval script's budget is bounded at $50.
+  - M5 is recorded as a known limit. M6, M9, M10, M11, M13 and M14 are deferred to the report's limits or the final merge.
+  - Why: M1, M2 and M4 are what an operator sees on stale research; M3 makes S3-d true.
+  - Cost if wrong: one more review round.
