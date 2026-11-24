@@ -1,22 +1,90 @@
--- Grant writer Phase 4 fix wave FW-d2 (ruling FW-d2; whole-branch review M2): a budget link (grant_budget_links) names a sentence of a
--- section by its id, and the checks (grant_budget_confirm, private.grant_writer_ready_check, reconcile in src/lib/grants/writer/budget/
--- reconcile.ts) only ask that a sentence with that id is in the section's current text. A model answer is numbered from 1 (bodyOf), so
--- after a redraft a line stayed "explained" by an unrelated sentence.
---  * private.grant_section_version_write (re-created, full body, as 20261120001410; every version save passes through it): a save that does
---    not keep its parent's sentence ids clears the section's budget links and returns a confirmed budget to draft when a line of it lost a
---    link; the lines then need a link or a note before the budget is confirmed again. It clears for draft, regenerate, improve_clarity,
---    strengthen_evidence and align_criteria (the model's answer, numbered afresh), revert (the restored version's ids) and a manual_edit
---    with no parent (a start over, or a section's first text), and for any action added later; it keeps them for a manual_edit on top of
---    the current version (the editor keeps a kept sentence's id), a rebase (the same sentences, changed cites taken out) and
---    review_suggestion (one sentence's text replaced in place), except (ruling FW-d2-b, fix round 1, review I1) a link to a sentence the
---    new body does not have, which goes by id: the editor gives a new sentence the highest id plus one, so a removed sentence's id can come
---    back on unrelated text. Each clearing is audited (grant_budget.links_clear), in the saver's name.
+-- Grant writer Phase 4 Task 14 fix round 1 (ruling T14-a, review I1; spec §5.2, §10.3 rule 1): a sentence may cite a line of its
+-- proposal's current budget, as budget:<line id>.
+--  * private.grant_writer_body_valid (re-created, full body, as 20261124100340): a line of the proposal's current budget is a known cite and
+--    backs a fact sentence (rule 2); a line of any other budget is still cite_unknown. budgetCheckOf (src/lib/grants/writer/budget/
+--    reconcile.ts) gives checkDraft the same lines.
+--  * private.grant_section_version_write (re-created, full body, as 20261124100380): a budget cite gets its row too, its budget_line_id one
+--    of the proposal's current budget.
+--  * A trigger on grant_section_cites refuses (23503) a budget_line_id whose line is in no budget of the cited version's own proposal: the
+--    workspace-bound key alone would take a line of another application of the same workspace.
+
+-- ---------------------------------------------------------------- the structural sentence rules
+
+-- The structural flags of a body against an input (spec §10.3 rules 1, 2, 5, 6 and 7), as checkDraft gives them in staff mode: one flag
+-- per rule a sentence fails, sentences in order and rules in checkDraft's order, with its words. 22023 for a body not in SectionBodySchema's
+-- form. T14-a: a cite budget:<id> of a line of p_proposal_id's current budget is known and backs a fact sentence.
+create or replace function private.grant_writer_body_valid(p_body jsonb, p_input_id bigint, p_proposal_id bigint) returns jsonb
+language plpgsql stable set search_path = ''
+as $$
+declare
+  v_packet jsonb := (select i.packet from public.grant_writer_inputs i where i.id = p_input_id);
+begin
+  if not private.grant_writer_body_form_ok(p_body) then
+    raise exception 'This text is not in the expected form.' using errcode = '22023';
+  end if;
+  return (
+    with s as (
+      select x.v -> 'id' as id, x.v ->> 'text' as text, x.v ->> 'kind' as kind, x.v -> 'gap' as gap, x.v -> 'cites' as cites, x.n as pos
+      from jsonb_path_query(p_body, '$.paragraphs[*].sentences[*]') with ordinality x (v, n)
+    ),
+    lines as (
+      select 'budget:' || l.id as key
+      from public.grant_budget_lines l join public.grant_budgets b on b.id = l.budget_id
+      where b.proposal_id = p_proposal_id and b.current
+    ),
+    c as (
+      select s.pos, k.n, k.key, r.usable_for, r.ref_key is not null or l.key is not null as known, l.key is not null as line,
+             private.grant_writer_quote_limit(v_packet, k.key) as max_words
+      from s cross join lateral jsonb_array_elements_text(s.cites) with ordinality k (key, n)
+      left join public.grant_writer_refs r on r.input_id = p_input_id and r.ref_key = k.key
+      left join lines l on l.key = k.key
+    ),
+    q as (
+      select s.pos, coalesce(m[1], m[2]) as quote from s cross join lateral regexp_matches(s.text, '"([^"]+)"|“([^”]+)”', 'g') m
+    ),
+    f as (
+      -- 1
+      select c.pos, 1 as r, 'cite_unknown' as rule,
+             'Not a source of this research or a line of the budget: ' || string_agg(c.key, ', ' order by c.n) || '.' as detail
+      from c where not c.known group by c.pos
+      union all
+      -- 2
+      select c.pos, 2, 'basis_only_cited',
+             'A pattern, an analysis, missing evidence or a customer document cannot back a sentence: ' || string_agg(c.key, ', ' order by c.n) || '.'
+      from c where c.usable_for in ('basis_only', 'document') group by c.pos
+      union all
+      select s.pos, 3, 'cite_missing', 'A fact sentence needs a verified source or a budget line.'
+      from s where s.kind = 'fact' and not exists (select 1 from c where c.pos = s.pos and (c.usable_for = 'fact' or c.line))
+      union all
+      -- 5
+      select s.pos, 6, 'banned_word', 'No promise, odds, award called an application, or AI tool: ' || private.grant_writer_banned(s.text) || '.'
+      from s where private.grant_writer_banned(s.text) is not null
+      union all
+      -- 6: a quote in a sentence citing a knowledge section stays within its limit; a link_only one is never quoted
+      select c.pos, 7, 'quote_too_long',
+             'The quote is longer than its source allows: ' || string_agg(c.key || ' (at most ' || c.max_words || ' words)', ', ' order by c.n) || '.'
+      from c where c.max_words > 0
+        and exists (select 1 from q where q.pos = c.pos
+                    and cardinality(array_remove(regexp_split_to_array(q.quote, '[' || private.grant_js_space() || ']+'), '')) > c.max_words)
+      group by c.pos
+      union all
+      select c.pos, 8, 'link_only_quoted', 'This source may be linked but never quoted: ' || string_agg(c.key, ', ' order by c.n) || '.'
+      from c where c.max_words = 0 and exists (select 1 from q where q.pos = c.pos) group by c.pos
+      union all
+      -- 7
+      select s.pos, 9, 'gap_shape', 'Only a gap sentence names a need, and it names exactly one: a fact, a document kind or other words.'
+      from s where case when s.kind = 'gap' then s.gap is null or not private.grant_writer_gap_ok(s.gap) else s.gap is not null end
+    )
+    select coalesce(jsonb_agg(jsonb_build_object('sentenceId', s.id, 'rule', f.rule, 'detail', f.detail) order by f.pos, f.r), '[]')
+    from f join s on s.pos = f.pos);
+end;
+$$;
+revoke execute on function private.grant_writer_body_valid(jsonb, bigint, bigint) from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------- the shared version write
 
--- The shared version write, as 20261120001410 (see its comment there, and 20261120001300's), and (FW-d2) a save that does not keep its
--- parent's sentence ids clears the section's budget links, and one that keeps them clears the links to sentences it took out (FW-d2-b),
--- returning a confirmed budget whose line lost one to draft.
+-- The shared version write, as 20261124100380 (see its comment there), and (T14-a) each cite of a line of the proposal's current budget
+-- gets its row, with budget_line_id.
 create or replace function private.grant_section_version_write(p_s public.grant_proposal_sections, p_p public.grant_proposals, p_body jsonb, p_action text,
                                                                p_author text, p_run_id bigint, p_parent_version_id bigint, p_trace_flags jsonb, p_dropped int,
                                                                p_by uuid, out o_id bigint, out o_no int, out o_flags int, out o_over boolean, out o_asked int)
@@ -29,8 +97,6 @@ declare
   v_chars int;
   v_parent public.grant_section_versions;
   v_ai boolean;
-  v_cleared bigint;
-  v_drafted boolean;
 begin
   select v.* into v_parent from public.grant_section_versions v where v.id = p_parent_version_id and v.section_id = p_s.id;
   v_ai := p_author = 'model' or coalesce(v_parent.ai_derived, false);
@@ -111,28 +177,6 @@ begin
   join public.grant_budgets b on b.id = l.budget_id and b.proposal_id = p_p.id and b.current;
   update public.grant_proposal_sections s set current_version_id = o_id where s.id = p_s.id;
 
-  -- FW-d2: a budget link names a sentence by its id, so a save that does not keep the parent's sentence ids (a model answer, numbered from
-  -- 1; a restored version, with its own; a start over, with no parent) clears the section's links, and a confirmed budget a line of which
-  -- lost one goes back to draft. A hand edit, a rebase and "Use this wording" keep each kept sentence's id: their links stay, but
-  -- (FW-d2-b) a link to a sentence the save took out goes too, by id only, so a sentence added later with that id (the editor gives the
-  -- next one the highest id plus one) never inherits it. Audited when a link is cleared, with the links the section keeps.
-  with gone as (delete from public.grant_budget_links k
-                where k.section_id = p_s.id
-                  and (not (p_action in ('manual_edit', 'rebase', 'review_suggestion') and p_parent_version_id is not null)
-                       or not exists (select 1 from jsonb_path_query(p_body, '$.paragraphs[*].sentences[*].id') i where i = to_jsonb(k.sentence_id)))
-                returning k.line_id),
-       drafted as (update public.grant_budgets b set status = 'draft', confirmed_by = null, confirmed_at = null
-                   where b.proposal_id = p_p.id and b.current and b.status = 'confirmed'
-                     and exists (select 1 from gone join public.grant_budget_lines l on l.id = gone.line_id where l.budget_id = b.id)
-                   returning b.id)
-  select (select count(*) from gone), exists (select 1 from drafted) into v_cleared, v_drafted;
-  if v_cleared > 0 then
-    perform private.audit((select c.agency_id from public.clients c where c.id = p_s.client_id), p_s.client_id, 'grant_budget.links_clear', 'grant_section',
-      p_s.id::text, jsonb_build_object('links', v_cleared),
-      jsonb_build_object('links', (select count(*) from public.grant_budget_links k where k.section_id = p_s.id), 'version_id', o_id, 'action', p_action,
-                         'budget_to_draft', v_drafted), p_by);
-  end if;
-
   -- spec §10.2: a gap sentence opens a request for its need, once while one is open
   insert into public.grant_writer_requests (client_id, workspace_id, proposal_id, section_id, needed_fact_key, needed_doc_kind, needed_other, question,
                                             created_by)
@@ -151,3 +195,25 @@ end;
 $$;
 revoke execute on function private.grant_section_version_write(public.grant_proposal_sections, public.grant_proposals, jsonb, text, text, bigint, bigint,
   jsonb, int, uuid) from public, anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------- a cite's line is its own application's (review I1)
+
+-- Spec §5.2: a cite's budget_line_id is a line of the same proposal. 23503 for a line in a budget of any other proposal, as a key would
+-- refuse it.
+create function private.grant_section_cites_budget_line_check() returns trigger
+language plpgsql set search_path = ''
+as $$
+begin
+  if not exists (select 1 from public.grant_budget_lines l
+                 join public.grant_budgets b on b.id = l.budget_id
+                 join public.grant_section_versions v on v.id = new.version_id
+                 join public.grant_proposal_sections s on s.id = v.section_id
+                 where l.id = new.budget_line_id and b.proposal_id = s.proposal_id) then
+    raise exception 'A sentence cites a line of its own application''s budget only.' using errcode = '23503';
+  end if;
+  return new;
+end;
+$$;
+revoke execute on function private.grant_section_cites_budget_line_check() from public, anon, authenticated, service_role;
+create trigger grant_section_cites_budget_line_check before insert or update of budget_line_id, version_id on public.grant_section_cites
+  for each row when (new.budget_line_id is not null) execute function private.grant_section_cites_budget_line_check();

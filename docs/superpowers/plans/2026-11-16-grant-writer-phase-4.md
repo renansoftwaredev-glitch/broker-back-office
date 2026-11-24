@@ -30,7 +30,7 @@ Every task's requirements include this section. An implementer sees only this se
 - **Tables.** ids `bigint generated always as identity`; `created_at`, `updated_at` (with `set_updated_at`); RLS on; `revoke all … from public, anon, authenticated, service_role`, then `grant select` only; no member insert, update or delete policy. Every table has `client_id`, `workspace_id`, the composite key `(client_id, workspace_id)` to `grant_workspaces`, and the select policy `workspace_id = any (array(select private.grant_workspace_ids()))`. Every free-text column a person writes has the `private.grant_reject_sensitive` trigger. A workspace-bound foreign key needs `unique (workspace_id, id)` on its target; the task that adds the key adds the constraint if missing.
 - **Test data.** `data_origin` is `live`, `simulated` or `fixture`. Only `grant_writer_input_seed` writes `fixture`, and only with `app.grants_seed = 'on'` (GR008). A non-live proposal never reaches `client_review`, never gets `client_release_approved`, never yields a `client_package` (GR102), and every page of every file it exports carries "TEST DATA. NOT FOR SUBMISSION." Screens show `TestDataNote`.
 - **AI gate.** Every SQL function that saves model-written text calls `private.grant_ai_drafting_require(application_id)` first (from S1). Staff-written text does not.
-- **Migrations** are `2026112000NNNN_grants_writer_<topic>.sql`, NNNN = task number × 100 (a fix round adds 10), letters and underscores only after `_grants_`. pgTAP files are `supabase/tests/grants_p4_<topic>.test.sql`. A re-created function carries its full body and grants. After a migration run `npm run gen:types` and stage `src/lib/database.types.ts`.
+- **Migrations** are `2026112000NNNN_grants_writer_<topic>.sql`, NNNN = task number × 100 (a fix round adds 10), letters and underscores only after `_grants_`. (Final merge, rulings M-c and M-d: all 26 were re-stamped in order to `20261124100300` to `20261124100550`, steps of 10, after Phase 3's `20261124000211`; the stamps below name the new files.) pgTAP files are `supabase/tests/grants_p4_<topic>.test.sql`. A re-created function carries its full body and grants. After a migration run `npm run gen:types` and stage `src/lib/database.types.ts`.
 - **Phase 5** (contract §12). Phase 4 moves only `strategy_approval` → `drafting` → `internal_review` → `client_review`, and back to `drafting`; never `ready_to_submit` or later. It never calls Phase 5 code, never writes `prep_track` (it reads it as `to_jsonb(a) ->> 'prep_track'` and refuses `outside`), and never writes `grant_application_versions`.
 - **Shared files** (contract §11): only append, inside a block that starts with `// Phase 4` (or `-- Phase 4`), to `src/lib/grants/documents.ts`, `supabase/tests/rls.test.sql`, `supabase/tests/schema.test.sql`, `src/lib/ai/step.ts`, `src/lib/grants/jobs/queue.ts`, `src/lib/grants/jobs/handlers.ts`, `src/lib/actions/common.ts`, `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`, `src/lib/grants/costs.ts`, `src/lib/monitoring/app-routes.ts`, `tests/unit/grants/error-codes.test.ts`.
 - **Screens.** House components only (`PageHeader`, `Section`, `Collapsible`, `EmptyState`, `StatusBadge`, `TestDataNote`, `WorkspaceTabs`). One sentence on what the page is for, exactly one primary action, a tooltip on every term of art, an `impeccable` pass (Operate mode), axe in the page's e2e spec. Pages live under `/clients/[clientId]/grants/applications/[applicationId]/writing`, refuse a non-funding client with `notFound()`, gate on module `grant_desk`. Actions use the `attempt` / `begin` / `requireModule` shape of `src/lib/actions/grant-*.ts`.
@@ -143,13 +143,13 @@ Used by the sync tasks below. The controller runs it; no implementer merges.
 ### Task 1: Closed lists, error codes, labels, model kinds and writing runs
 
 **Files:**
-- Create: `supabase/migrations/20261120000100_grants_writer_lists.sql`, `supabase/tests/grants_p4_lists.test.sql`, `.superpowers/sdd/2026-11-16-grant-writer-phase-4/progress.md` (if absent)
+- Create: `supabase/migrations/20261124100300_grants_writer_lists.sql`, `supabase/tests/grants_p4_lists.test.sql`, `.superpowers/sdd/2026-11-16-grant-writer-phase-4/progress.md` (if absent)
 - Modify (append `// Phase 4` blocks): `src/lib/grants/documents.ts`, `src/lib/ai/step.ts`, `src/lib/grants/jobs/queue.ts`, `src/lib/grants/jobs/handlers.ts`, `src/lib/actions/common.ts`, `tests/unit/grants/error-codes.test.ts`, `src/lib/grants/costs.ts`
 - Test: `tests/unit/grants/writer/kinds.test.ts`
 
 **Interfaces:**
 - Produces:
-  - `grant_jobs_kind_check` re-created as: every value of Phase 3's list in `20261115000200_grants_lists.sql`, plus `watch_page`, plus `write_outline`, `write_section`, `build_budget`, `review_proposal`.
+  - `grant_jobs_kind_check` re-created as: every value of Phase 3's list in `20261124000028_grants_lists.sql`, plus `watch_page`, plus `write_outline`, `write_section`, `build_budget`, `review_proposal`.
   - `grant_documents_kind_check` re-created as Phase 1's nine kinds plus `reviewer_feedback` plus `platform_export`; `GRANT_DOC_KINDS` gains `platform_export` with the label "Application package (made here)".
   - `GrantJobKind` gains the four kinds; `grantJobHandlers` maps each to a handler that throws `NotBuiltYet` until its task (Tasks 6, 10, 15, 17 replace them).
   - `runAiStructured`'s kind union gains `grant_outline | grant_write | grant_budget | grant_review`; `AI_MODELS` maps each to `"claude-opus-5-5"`; `GRANT_WRITER_MAX_TOKENS` and `GRANT_WRITER_TIMEOUT_MS` (Values table) are exported and used by the max-token logic.
@@ -190,7 +190,7 @@ Used by the sync tasks below. The controller runs it; no implementer merges.
 ### Task 3: Writer inputs and refs in the database; the seed path
 
 **Files:**
-- Create: `supabase/migrations/20261120000300_grants_writer_inputs.sql`, `supabase/tests/grants_p4_inputs.test.sql`, `src/lib/grants/writer/contract/source.ts`, `scripts/seed-grant-writer.ts`
+- Create: `supabase/migrations/20261124100310_grants_writer_inputs.sql`, `supabase/tests/grants_p4_inputs.test.sql`, `src/lib/grants/writer/contract/source.ts`, `scripts/seed-grant-writer.ts`
 - Modify: `package.json` (`"seed:grant-writer": "tsx scripts/seed-grant-writer.ts"`), `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`
 - Test: `tests/unit/grants/writer/source.test.ts`, `tests/integration/grants/writer-seed.test.ts`
 
@@ -216,7 +216,7 @@ Used by the sync tasks below. The controller runs it; no implementer merges.
 ### Task 4: Proposals and starting the writing
 
 **Files:**
-- Create: `supabase/migrations/20261120000400_grants_writer_proposals.sql`, `supabase/tests/grants_p4_proposals.test.sql`, `src/lib/actions/grant-writing.ts`
+- Create: `supabase/migrations/20261124100320_grants_writer_proposals.sql`, `supabase/tests/grants_p4_proposals.test.sql`, `src/lib/actions/grant-writing.ts`
 - Modify: `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`
 - Test: `tests/unit/actions/grant-writing.test.ts`
 
@@ -260,7 +260,7 @@ Used by the sync tasks below. The controller runs it; no implementer merges.
 ### Task 6: Sections, plan notes and the `write_outline` job
 
 **Files:**
-- Create: `supabase/migrations/20261120000600_grants_writer_plan.sql`, `supabase/tests/grants_p4_plan.test.sql`, `src/lib/grants/writer/plan/notes.ts`, `src/lib/grants/writer/plan/prompt.ts`, `src/lib/grants/jobs/write-outline.ts`, `tests/fixtures/grants/writer/model/outline-*.json`
+- Create: `supabase/migrations/20261124100330_grants_writer_plan.sql`, `supabase/tests/grants_p4_plan.test.sql`, `src/lib/grants/writer/plan/notes.ts`, `src/lib/grants/writer/plan/prompt.ts`, `src/lib/grants/jobs/write-outline.ts`, `tests/fixtures/grants/writer/model/outline-*.json`
 - Modify: `src/lib/grants/jobs/handlers.ts` (`// Phase 4` block), `src/lib/actions/grant-writing.ts`, `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`
 - Test: `tests/unit/grants/writer/notes.test.ts`, `tests/integration/grants/write-outline.test.ts`
 
@@ -332,7 +332,7 @@ Used by the sync tasks below. The controller runs it; no implementer merges.
 ### Task 9: Section versions, cites and staff saves
 
 **Files:**
-- Create: `supabase/migrations/20261120000900_grants_writer_versions.sql`, `supabase/tests/grants_p4_versions.test.sql`
+- Create: `supabase/migrations/20261124100340_grants_writer_versions.sql`, `supabase/tests/grants_p4_versions.test.sql`
 - Modify: `src/lib/actions/grant-writing.ts`, `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`
 - Test: `tests/unit/actions/grant-writing-save.test.ts`
 
@@ -360,7 +360,7 @@ Run the Sync procedure for Phase 3 Task 15 (AI-use rules and the drafting gate) 
 ### Task 10: The `write_section` job: drafts and regeneration, behind the AI gate
 
 **Files:**
-- Create: `supabase/migrations/20261120001000_grants_writer_model_save.sql`, `supabase/tests/grants_p4_model_save.test.sql`, `src/lib/grants/writer/draft/prompts/write.ts`, `src/lib/grants/jobs/write-section.ts`, `tests/fixtures/grants/writer/model/write-*.json`
+- Create: `supabase/migrations/20261124100350_grants_writer_model_save.sql`, `supabase/tests/grants_p4_model_save.test.sql`, `src/lib/grants/writer/draft/prompts/write.ts`, `src/lib/grants/jobs/write-section.ts`, `tests/fixtures/grants/writer/model/write-*.json`
 - Modify: `src/lib/grants/jobs/handlers.ts`, `src/lib/actions/grant-writing.ts`, `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`
 - Test: `tests/unit/grants/writer/write-input.test.ts`, `tests/integration/grants/write-section.test.ts`
 
@@ -407,7 +407,7 @@ Run the Sync procedure for Phase 3 Task 15 (AI-use rules and the drafting gate) 
 ### Task 12: Currency and new research during writing
 
 **Files:**
-- Create: `supabase/migrations/20261120001200_grants_writer_rebase.sql`, `supabase/tests/grants_p4_rebase.test.sql`, `src/lib/grants/writer/contract/currency.ts`
+- Create: `supabase/migrations/20261124100370_grants_writer_rebase.sql`, `supabase/tests/grants_p4_rebase.test.sql`, `src/lib/grants/writer/contract/currency.ts`
 - Modify: `src/lib/actions/grant-writing.ts`, `src/lib/grants/jobs/write-section.ts`, `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`
 - Test: `tests/unit/grants/writer/currency.test.ts`, `tests/integration/grants/writer-rebase.test.ts`
 
@@ -449,7 +449,7 @@ Run the Sync procedure for Phase 3 Task 15 (AI-use rules and the drafting gate) 
 ### Task 14: Budget tables, arithmetic, checks and reconciliation
 
 **Files:**
-- Create: `supabase/migrations/20261120001400_grants_writer_budget.sql`, `supabase/tests/grants_p4_budget.test.sql`, `src/lib/grants/writer/budget/lines.ts`, `check.ts`, `reconcile.ts`, `src/lib/actions/grant-budget.ts`
+- Create: `supabase/migrations/20261124100390_grants_writer_budget.sql`, `supabase/tests/grants_p4_budget.test.sql`, `src/lib/grants/writer/budget/lines.ts`, `check.ts`, `reconcile.ts`, `src/lib/actions/grant-budget.ts`
 - Modify: `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`
 - Test: `tests/unit/grants/writer/budget.test.ts`
 
@@ -473,7 +473,7 @@ Run the Sync procedure for Phase 3 Task 15 (AI-use rules and the drafting gate) 
 ### Task 15: The `build_budget` job and the Budget page
 
 **Files:**
-- Create: `supabase/migrations/20261120001500_grants_writer_budget_model.sql`, `supabase/tests/grants_p4_budget_model.test.sql`, `src/lib/grants/writer/budget/prompt.ts`, `src/lib/grants/jobs/build-budget.ts`, `tests/fixtures/grants/writer/model/budget-*.json`, `.../writing/budget/page.tsx`, `.../writing/budget/budget-table.tsx`
+- Create: `supabase/migrations/20261124100410_grants_writer_budget_model.sql`, `supabase/tests/grants_p4_budget_model.test.sql`, `src/lib/grants/writer/budget/prompt.ts`, `src/lib/grants/jobs/build-budget.ts`, `tests/fixtures/grants/writer/model/budget-*.json`, `.../writing/budget/page.tsx`, `.../writing/budget/budget-table.tsx`
 - Modify: `src/lib/grants/jobs/handlers.ts`, `src/lib/actions/grant-budget.ts`, `src/lib/monitoring/app-routes.ts`, `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`
 - Test: `tests/unit/grants/writer/budget-prompt.test.ts`, `tests/integration/grants/build-budget.test.ts`, `tests/e2e/grants/writer-budget.spec.ts`
 
@@ -519,7 +519,7 @@ Run the Sync procedure for Phase 3 Task 15 (AI-use rules and the drafting gate) 
 ### Task 17: Reviews, findings and the `review_proposal` job
 
 **Files:**
-- Create: `supabase/migrations/20261120001700_grants_writer_reviews.sql`, `supabase/tests/grants_p4_reviews.test.sql`, `src/lib/grants/writer/review/prompt.ts`, `src/lib/grants/jobs/review-proposal.ts`, `tests/fixtures/grants/writer/model/review-*.json`, `src/lib/actions/grant-review.ts`
+- Create: `supabase/migrations/20261124100430_grants_writer_reviews.sql`, `supabase/tests/grants_p4_reviews.test.sql`, `src/lib/grants/writer/review/prompt.ts`, `src/lib/grants/jobs/review-proposal.ts`, `tests/fixtures/grants/writer/model/review-*.json`, `src/lib/actions/grant-review.ts`
 - Modify: `src/lib/grants/jobs/handlers.ts`, `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`
 - Test: `tests/integration/grants/review-proposal.test.ts`
 
@@ -620,7 +620,7 @@ Run the Sync procedure for Phase 3 Task 15 (AI-use rules and the drafting gate) 
 ### Task 22: Exports table, the stored client package, the download route and the files section
 
 **Files:**
-- Create: `supabase/migrations/20261120002200_grants_writer_exports.sql`, `supabase/tests/grants_p4_exports.test.sql`, `src/app/api/grants/exports/[exportId]/route.ts`, `src/lib/actions/grant-exports.ts`, `.../writing/approve/page.tsx` (files section first)
+- Create: `supabase/migrations/20261124100440_grants_writer_exports.sql`, `supabase/tests/grants_p4_exports.test.sql`, `src/app/api/grants/exports/[exportId]/route.ts`, `src/lib/actions/grant-exports.ts`, `.../writing/approve/page.tsx` (files section first)
 - Modify: `src/lib/monitoring/app-routes.ts`, `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`
 - Test: `tests/integration/grants/writer-download.test.ts`, `tests/e2e/grants/writer-export.spec.ts`
 
@@ -646,7 +646,7 @@ Run the Sync procedure for Phase 3 Task 15 (AI-use rules and the drafting gate) 
 ### Task 23: Sign-offs, professional points and the release guards
 
 **Files:**
-- Create: `supabase/migrations/20261120002300_grants_writer_approvals.sql`, `supabase/tests/grants_p4_approvals.test.sql`, `src/lib/grants/writer/approve/points.ts`, `src/lib/grants/writer/approve/confirm.ts`
+- Create: `supabase/migrations/20261124100450_grants_writer_approvals.sql`, `supabase/tests/grants_p4_approvals.test.sql`, `src/lib/grants/writer/approve/points.ts`, `src/lib/grants/writer/approve/confirm.ts`
 - Modify: `src/lib/actions/grant-writing.ts`, `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`
 - Test: `tests/unit/grants/writer/approve.test.ts`
 
@@ -710,7 +710,7 @@ Run the Sync procedure. Task 26 starts after it.
 ### Task 26: The live research path
 
 **Files:**
-- Create: `supabase/migrations/20261120002600_grants_writer_live.sql`, `supabase/tests/grants_p4_live.test.sql`, `src/lib/grants/writer/contract/compat.ts`, `tests/integration/grants/writer-contract.test.ts`
+- Create: `supabase/migrations/20261120002600_grants_writer_live.sql` (built as three files, now `20261124100500_grants_writer_live_parts.sql`, `20261124100510_grants_writer_live_current.sql` and `20261124100520_grants_writer_live_take.sql`), `supabase/tests/grants_p4_live.test.sql`, `src/lib/grants/writer/contract/compat.ts`, `tests/integration/grants/writer-contract.test.ts`
 - Modify: `src/lib/grants/writer/contract/source.ts`, `src/lib/grants/writer/contract/currency.ts`, `src/app/(app)/clients/[clientId]/grants/applications/[applicationId]/page.tsx` (one link line, agreed with the Phase 3 session at S3)
 - Test: as above
 

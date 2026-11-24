@@ -9,15 +9,15 @@
 --  * grant_writer_signoff_add (members who reach the workspace, audited): professional_reviewed and hand_checks_done by staff;
 --    professional_waived by an owner or admin only (GR113), acknowledging every point (GR112). internal_review_passed and
 --    client_release_approved are written by the release only.
---  * grant_writing_stage_move (re-created; the newest definition was 20261120000400's): the only way between Phase 4's stages (C-1):
+--  * grant_writing_stage_move (re-created; the newest definition was 20261124100320's): the only way between Phase 4's stages (C-1):
 --    drafting -> internal_review (assigned staff), internal_review -> client_review, the release (owner or admin), and back to drafting
 --    from internal_review or client_review (assigned staff, a note). Every other target or stage is refused, each in its own words (M1).
 --    The release records internal_review_passed and client_release_approved; each move writes its event, its audit row and its notice.
---  * grant_export_create (re-created; the newest definition was 20261120002200's): a client package needs every release check and names the
+--  * grant_export_create (re-created; the newest definition was 20261124100440's): a client package needs every release check and names the
 --    sign-offs that count (T22-a); its versions and budget are the current ones (GR111).
 --  * Fix round 1 (edited in place; nothing has merged this migration): grant_exports.consumed_at and the move's p_export_id (T23-a: only
 --    the package the release just made, once); grant_budget_lines.ai_derived, set by grant_budget_proposal_save (re-created, full body,
---    as 20261120001510) and kept by every later save (T23-b), and listed by GR114; GR046 keeps its words at the release (M4); GR101 hint
+--    as 20261124100420) and kept by every later save (T23-b), and listed by GR114; GR046 keeps its words at the release (M4); GR101 hint
 --    ai_rule when the funder's rule or its disclosure wording is not the one the research froze (T23-c).
 
 -- ---------------------------------------------------------------- the table
@@ -94,7 +94,7 @@ alter table public.grant_budget_lines add column ai_derived boolean not null def
 update public.grant_budget_lines set ai_derived = true where author_kind = 'model';
 alter table public.grant_budget_lines add constraint grant_budget_lines_ai_derived_check check (author_kind <> 'model' or ai_derived);
 
--- As 20261120001510 (its comment there), and each proposed line is AI-derived (T23-b).
+-- As 20261124100420 (its comment there), and each proposed line is AI-derived (T23-b).
 create or replace function public.grant_budget_proposal_save(p_budget_id bigint, p_lines jsonb, p_run_id bigint) returns int
 language plpgsql security definer set search_path = ''
 as $$
@@ -714,7 +714,7 @@ grant execute on function public.grant_writing_stage_move(bigint, text, text, bi
 
 -- ---------------------------------------------------------------- making an export (T22-a)
 
--- As 20261120002200 (its comment there), and: an internal draft names no sign-off; a client package names whole-number sign-off ids
+-- As 20261124100440 (its comment there), and: an internal draft names no sign-off; a client package names whole-number sign-off ids
 -- (22023 hint manifest otherwise), passes grant_writer_release_check (its codes), and names exactly the proposal's current versions and
 -- budget (GR111 hint not_current) and the sign-offs that count (GR111 hint signoffs).
 create or replace function public.grant_export_create(p_proposal_id bigint, p_manifest jsonb, p_content_hash text) returns bigint

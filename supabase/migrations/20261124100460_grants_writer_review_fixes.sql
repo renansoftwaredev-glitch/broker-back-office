@@ -1,23 +1,23 @@
 -- Grant writer Phase 4 review fix wave (the whole-branch and security reviews; rulings FW-a, FW-c, FW-e). Every re-created function
 -- carries its full body and its grants, changed only where a ruling says:
---  * FW-a (WB-I1): private.grant_writer_ready_check (from 20261120002300) counts a section over its limit against the section's limit now,
+--  * FW-a (WB-I1): private.grant_writer_ready_check (from 20261124100450) counts a section over its limit against the section's limit now,
 --    from the version's own counts, never the over_limit it stored when it was saved (a limit applied after the text exists).
---  * FW-c (S-M2): public.grant_writer_signoff_add (from 20261120002300): professional_reviewed is an owner's or admin's (GR113), who
+--  * FW-c (S-M2): public.grant_writer_signoff_add (from 20261124100450): professional_reviewed is an owner's or admin's (GR113), who
 --    records that the named grant professional reviewed the points; staff keep hand_checks_done.
 --  * FW-e M3: sign-offs and review rounds also bind the plan: grant_writer_signoffs.plan_hash and grant_reviews.plan_hash, set on insert from
 --    the proposal's confirmed plan hash (private.grant_writer_plan_bound, whoever writes the row); private.grant_writer_binding (from
---    20261120002300, dropped and made again: one more out column) returns it, private.grant_writer_signoffs_counting (from 20261120002300)
---    counts a sign-off only on the same plan, and private.grant_writer_release_check (from 20261120002300) refuses GR109 for a round on
+--    20261124100450, dropped and made again: one more out column) returns it, private.grant_writer_signoffs_counting (from 20261124100450)
+--    counts a sign-off only on the same plan, and private.grant_writer_release_check (from 20261124100450) refuses GR109 for a round on
 --    another plan.
 --  * FW-e M5: public.grant_writer_grant_closed (new, a member's read): private.grant_application_closed for a proposal the caller reaches,
 --    which the compliance pass turns into the critical code finding deadline_passed.
 --  * FW-e M6: private.grant_writer_release_check: an open critical finding of the code pass is the release action's (it runs the pass again
 --    and refuses one it still raises and no owner or admin rejected, ruling T17-a), so SQL's GR110 counts the reviewer's only.
---  * FW-e M8: public.grant_plan_notes_save (from 20261120000600) saves no notes off drafting or outside the platform: the request ends with
+--  * FW-e M8: public.grant_plan_notes_save (from 20261124100330) saves no notes off drafting or outside the platform: the request ends with
 --    notes_error not_saved and the person who asked is told, as for any request that ends without notes.
 --  * FW-e S-Low L1: the service role loses EXECUTE on the five member writers grant_writing_start, grant_plan_build, grant_plan_save,
 --    grant_plan_confirm and grant_plan_notes_request (authenticated keeps it).
---  * FW-e S-Low L6: public.grant_writing_stage_move (from 20261120002300) takes the bidi controls out of the account's name before the
+--  * FW-e S-Low L6: public.grant_writing_stage_move (from 20261124100450) takes the bidi controls out of the account's name before the
 --    release's two sign-offs record it (U+202A to U+202E, U+2066 to U+2069, U+200E, U+200F, U+061C: src/lib/bidi.ts's set).
 
 -- ---------------------------------------------------------------- FW-e M3: the plan a sign-off or a round is given on

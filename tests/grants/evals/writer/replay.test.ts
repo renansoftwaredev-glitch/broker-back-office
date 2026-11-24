@@ -45,7 +45,7 @@ const DIR = "tests/grants/evals/writer/v1";
 const SETS = ["w1-citations", "w2-limits", "w3-scope", "w4-independence", "w5-coverage", "w6-budget", "w7-isolation", "w8-test-data", "w9-export", "w10-words"] as const;
 type SetName = (typeof SETS)[number];
 const REVIEW_STATUS = "draft, pending review by a grant professional";
-const BASELINE_SHA256 = "10ae204de5e798c23832fe49c5c53d5323fb7a2c9164711de4022330bb4055a1"; // sha-256 of v1/baseline.json read as LF text
+const BASELINE_SHA256 = "8b4ade5ec84001e3d0636a65d961d5679cd8796bf331824f80e6a93d7bd2248c"; // sha-256 of v1/baseline.json read as LF text
 // task WL1-score: the sets spec §19.3 gives no model bar; the others are measured on WL1 by live-wl1.test.ts
 const NO_MODEL_BAR: readonly SetName[] = ["w3-scope", "w4-independence", "w6-budget", "w8-test-data", "w9-export"];
 

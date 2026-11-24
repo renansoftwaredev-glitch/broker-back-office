@@ -186,7 +186,7 @@ alter table public.grant_writing_runs
     references public.grant_reviews (workspace_id, id) on delete set null (review_id);
 create index grant_writing_runs_workspace_review_idx on public.grant_writing_runs (workspace_id, review_id);
 
--- As 20261120000100 (its comment there), and it takes criterion_ref_key.
+-- As 20261124100300 (its comment there), and it takes criterion_ref_key.
 create or replace function public.grant_writing_run_add(p jsonb) returns bigint
 language plpgsql security definer set search_path = ''
 as $$

@@ -129,7 +129,7 @@ describe("buildReviewInput (W4 seed cases)", () => {
   });
   // Task 17 fix round 1 (M10): the half-points rule is written once in SQL, in the twin
   it("the reviews migration writes the half-points rule once, in private.grant_practice_score", () => {
-    const sql = readFileSync("supabase/migrations/20261120001700_grants_writer_reviews.sql", "utf8").replace(/--.*$/gm, "");
+    const sql = readFileSync("supabase/migrations/20261124100430_grants_writer_reviews.sql", "utf8").replace(/--.*$/gm, "");
     expect(sql.match(/floor\(/g)).toHaveLength(1);
   });
 });

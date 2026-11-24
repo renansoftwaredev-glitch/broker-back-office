@@ -1,6 +1,6 @@
 // Grant writer Phase 4 (P3 spec §6.4): the words no writer text may hold. Sync S2 (rulings S2-a, S2-f, S2-g): one list. The promise, odds,
 // rate and award words are Phase 3's bannedWords (src/lib/grants/research/claims.ts), with no copy here; Phase 4 adds only what that list
-// does not hold. private.grant_writer_banned (20261120003500) is the SQL twin. Pure.
+// does not hold. private.grant_writer_banned (20261124100530) is the SQL twin. Pure.
 import { bannedWords } from "@/lib/grants/research/claims";
 
 // Phase 4: the AI tools, vendors and models no text may name (global constraints), and (S2-f, S2-g) until Phase 3 adopts them: plural

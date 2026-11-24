@@ -1,8 +1,8 @@
--- Grant writer Phase 4, sync S3b (sync-s3b-fix-brief.md, failure 2). Phase 3's final review M-2 (20261115005200) made its award wording the
+-- Grant writer Phase 4, sync S3b (sync-s3b-fix-brief.md, failure 2). Phase 3's final review M-2 (20261124000205) made its award wording the
 -- word "winning", "winner" or "winners", and "successful proposal(s)" or "successful application(s)", so private.grant_banned_words now
--- refuses a single winner. private.grant_writer_banned is re-created from 20261120003110 with only this change: Phase 4's own pattern for
+-- refuses a single winner. private.grant_writer_banned is re-created from 20261124100490 with only this change: Phase 4's own pattern for
 -- a single winner (ruling S2-g, kept until Phase 3 adopted it) goes, as it goes from BANNED_WORDS (src/lib/grants/writer/draft/words.ts).
--- Its security, empty search path and revoke are 3110's; every caller is unchanged. supabase/tests/grants_p4_versions.test.sql runs the
+-- Its security, empty search path and revoke are 20261124100490's; every caller is unchanged. supabase/tests/grants_p4_versions.test.sql runs the
 -- shared word samples through it.
 
 create or replace function private.grant_writer_banned(p_text text) returns text

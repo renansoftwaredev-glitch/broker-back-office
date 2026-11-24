@@ -1,90 +1,17 @@
--- Grant writer Phase 4 Task 14 fix round 1 (ruling T14-a, review I1; spec §5.2, §10.3 rule 1): a sentence may cite a line of its
--- proposal's current budget, as budget:<line id>.
---  * private.grant_writer_body_valid (re-created, full body, as 20261120000900): a line of the proposal's current budget is a known cite and
---    backs a fact sentence (rule 2); a line of any other budget is still cite_unknown. budgetCheckOf (src/lib/grants/writer/budget/
---    reconcile.ts) gives checkDraft the same lines.
---  * private.grant_section_version_write (re-created, full body, as 20261120001300): a budget cite gets its row too, its budget_line_id one
---    of the proposal's current budget.
---  * A trigger on grant_section_cites refuses (23503) a budget_line_id whose line is in no budget of the cited version's own proposal: the
---    workspace-bound key alone would take a line of another application of the same workspace.
+-- Grant writer Phase 4 Task 13 (spec §11; ruling T10-c): "Start this section over by hand". Under a funder rule that does not allow
+-- AI-written text, AI-derived text can be neither edited nor restored (GR043, GR046); the section editor offers to start it over instead: a
+-- staff save of an empty body with no parent, which is hand-written (no AI-derived parent), so it asks no gate.
+--  * public.grant_section_version_save (re-created, full body, as 20261124100370): a manual_edit of the empty body {"paragraphs": []} with
+--    no parent saves on top of the section's current version when that version is ai_derived (fix round 1, review I3: never on top of
+--    hand-written text, so a start over from a page opened earlier cannot blank a person's newer save). Every other manual_edit still names
+--    the section's current version as its parent (40001 otherwise). Nothing is lost: every earlier version stays in the history. With no
+--    parent it is written on the proposal's research, so it is also the way on for AI-drafted text that new research left on the earlier
+--    research (I1).
+--  * private.grant_section_version_write (re-created, full body, as 20261124100370; fix round 1, review I2): a revert while the proposal's
+--    research has been replaced by newer research is refused (GR101, T12-d), as every other write already waits for the take.
 
--- ---------------------------------------------------------------- the structural sentence rules
-
--- The structural flags of a body against an input (spec §10.3 rules 1, 2, 5, 6 and 7), as checkDraft gives them in staff mode: one flag
--- per rule a sentence fails, sentences in order and rules in checkDraft's order, with its words. 22023 for a body not in SectionBodySchema's
--- form. T14-a: a cite budget:<id> of a line of p_proposal_id's current budget is known and backs a fact sentence.
-create or replace function private.grant_writer_body_valid(p_body jsonb, p_input_id bigint, p_proposal_id bigint) returns jsonb
-language plpgsql stable set search_path = ''
-as $$
-declare
-  v_packet jsonb := (select i.packet from public.grant_writer_inputs i where i.id = p_input_id);
-begin
-  if not private.grant_writer_body_form_ok(p_body) then
-    raise exception 'This text is not in the expected form.' using errcode = '22023';
-  end if;
-  return (
-    with s as (
-      select x.v -> 'id' as id, x.v ->> 'text' as text, x.v ->> 'kind' as kind, x.v -> 'gap' as gap, x.v -> 'cites' as cites, x.n as pos
-      from jsonb_path_query(p_body, '$.paragraphs[*].sentences[*]') with ordinality x (v, n)
-    ),
-    lines as (
-      select 'budget:' || l.id as key
-      from public.grant_budget_lines l join public.grant_budgets b on b.id = l.budget_id
-      where b.proposal_id = p_proposal_id and b.current
-    ),
-    c as (
-      select s.pos, k.n, k.key, r.usable_for, r.ref_key is not null or l.key is not null as known, l.key is not null as line,
-             private.grant_writer_quote_limit(v_packet, k.key) as max_words
-      from s cross join lateral jsonb_array_elements_text(s.cites) with ordinality k (key, n)
-      left join public.grant_writer_refs r on r.input_id = p_input_id and r.ref_key = k.key
-      left join lines l on l.key = k.key
-    ),
-    q as (
-      select s.pos, coalesce(m[1], m[2]) as quote from s cross join lateral regexp_matches(s.text, '"([^"]+)"|“([^”]+)”', 'g') m
-    ),
-    f as (
-      -- 1
-      select c.pos, 1 as r, 'cite_unknown' as rule,
-             'Not a source of this research or a line of the budget: ' || string_agg(c.key, ', ' order by c.n) || '.' as detail
-      from c where not c.known group by c.pos
-      union all
-      -- 2
-      select c.pos, 2, 'basis_only_cited',
-             'A pattern, an analysis, missing evidence or a customer document cannot back a sentence: ' || string_agg(c.key, ', ' order by c.n) || '.'
-      from c where c.usable_for in ('basis_only', 'document') group by c.pos
-      union all
-      select s.pos, 3, 'cite_missing', 'A fact sentence needs a verified source or a budget line.'
-      from s where s.kind = 'fact' and not exists (select 1 from c where c.pos = s.pos and (c.usable_for = 'fact' or c.line))
-      union all
-      -- 5
-      select s.pos, 6, 'banned_word', 'No promise, odds, award called an application, or AI tool: ' || private.grant_writer_banned(s.text) || '.'
-      from s where private.grant_writer_banned(s.text) is not null
-      union all
-      -- 6: a quote in a sentence citing a knowledge section stays within its limit; a link_only one is never quoted
-      select c.pos, 7, 'quote_too_long',
-             'The quote is longer than its source allows: ' || string_agg(c.key || ' (at most ' || c.max_words || ' words)', ', ' order by c.n) || '.'
-      from c where c.max_words > 0
-        and exists (select 1 from q where q.pos = c.pos
-                    and cardinality(array_remove(regexp_split_to_array(q.quote, '[' || private.grant_js_space() || ']+'), '')) > c.max_words)
-      group by c.pos
-      union all
-      select c.pos, 8, 'link_only_quoted', 'This source may be linked but never quoted: ' || string_agg(c.key, ', ' order by c.n) || '.'
-      from c where c.max_words = 0 and exists (select 1 from q where q.pos = c.pos) group by c.pos
-      union all
-      -- 7
-      select s.pos, 9, 'gap_shape', 'Only a gap sentence names a need, and it names exactly one: a fact, a document kind or other words.'
-      from s where case when s.kind = 'gap' then s.gap is null or not private.grant_writer_gap_ok(s.gap) else s.gap is not null end
-    )
-    select coalesce(jsonb_agg(jsonb_build_object('sentenceId', s.id, 'rule', f.rule, 'detail', f.detail) order by f.pos, f.r), '[]')
-    from f join s on s.pos = f.pos);
-end;
-$$;
-revoke execute on function private.grant_writer_body_valid(jsonb, bigint, bigint) from public, anon, authenticated, service_role;
-
--- ---------------------------------------------------------------- the shared version write
-
--- The shared version write, as 20261120001300 (see its comment there), and (T14-a) each cite of a line of the proposal's current budget
--- gets its row, with budget_line_id.
+-- The shared version write, as 20261124100370 (see its comment there), and: a revert while the proposal's research is replaced by newer
+-- research is refused (GR101).
 create or replace function private.grant_section_version_write(p_s public.grant_proposal_sections, p_p public.grant_proposals, p_body jsonb, p_action text,
                                                                p_author text, p_run_id bigint, p_parent_version_id bigint, p_trace_flags jsonb, p_dropped int,
                                                                p_by uuid, out o_id bigint, out o_no int, out o_flags int, out o_over boolean, out o_asked int)
@@ -168,13 +95,6 @@ begin
   select p_s.client_id, p_s.workspace_id, o_id, p_p.input_id, (x ->> 'id')::bigint, c.key
   from jsonb_path_query(p_body, '$.paragraphs[*].sentences[*]') x, jsonb_array_elements_text(x -> 'cites') c (key)
   where exists (select 1 from public.grant_writer_refs r where r.input_id = p_p.input_id and r.ref_key = c.key);
-  -- T14-a: a cite of a line of the proposal's current budget
-  insert into public.grant_section_cites (client_id, workspace_id, version_id, input_id, sentence_id, budget_line_id)
-  select p_s.client_id, p_s.workspace_id, o_id, p_p.input_id, (x ->> 'id')::bigint, l.id
-  from jsonb_path_query(p_body, '$.paragraphs[*].sentences[*]') x
-  cross join lateral jsonb_array_elements_text(x -> 'cites') c (key)
-  join public.grant_budget_lines l on c.key = 'budget:' || l.id
-  join public.grant_budgets b on b.id = l.budget_id and b.proposal_id = p_p.id and b.current;
   update public.grant_proposal_sections s set current_version_id = o_id where s.id = p_s.id;
 
   -- spec §10.2: a gap sentence opens a request for its need, once while one is open
@@ -196,24 +116,75 @@ $$;
 revoke execute on function private.grant_section_version_write(public.grant_proposal_sections, public.grant_proposals, jsonb, text, text, bigint, bigint,
   jsonb, int, uuid) from public, anon, authenticated, service_role;
 
--- ---------------------------------------------------------------- a cite's line is its own application's (review I1)
-
--- Spec §5.2: a cite's budget_line_id is a line of the same proposal. 23503 for a line in a budget of any other proposal, as a key would
--- refuse it.
-create function private.grant_section_cites_budget_line_check() returns trigger
-language plpgsql set search_path = ''
+-- A staff version of a section (spec §5.2, §10.3, §10.4): p_action manual_edit saves p_body on top of p_parent_version_id, which must be
+-- the section's current version (null for its first); Task 13 (T10-c): an empty body with no parent starts the section over by hand, on
+-- top of a current version that is ai_derived. revert copies the body of p_parent_version_id, a version of this section, as a new number
+-- (p_body null), never while the proposal's research is replaced (GR101).
+-- T12-a: a version written on other research than the proposal's comes back rebased onto it (private.grant_writer_rebase), and
+-- p_trace_flags then holds rebaseBody's source_changed flags, on exactly the sentences that lost a cite.
+-- The body is checked and written by private.grant_section_version_write: the flags stored are its structural flags plus p_trace_flags,
+-- the number_untraced and name_untraced flags the server action's checkDraft found (and the parent's source_changed flags that still hold,
+-- T12-c); counts, over_limit, cites, the current version and gap requests as that helper says. Hand-written text calls no AI gate; a hand
+-- edit on top of an ai_derived version, or a revert to one, is ai_derived too and asks the gate first (ruling T10-c). Returns the
+-- version's id. 42501 for a section the caller does not reach; 22023 off drafting or outside the platform, for another action, a body or
+-- trace flags in another form, a revert with a body or to another section's version; GR103 before the plan is confirmed; GR043 or GR046
+-- for AI-derived text the funder's rule does not allow now; GR101 for a hand edit on top of text written on other research (it is
+-- rebased first); GR044 for a sentence or need with a promise, odds or AI-tool word; 40001 when the section changed since the page read
+-- it. Audited.
+create or replace function public.grant_section_version_save(p_section_id bigint, p_body jsonb, p_action text, p_parent_version_id bigint,
+                                                             p_trace_flags jsonb) returns bigint
+language plpgsql security definer set search_path = ''
 as $$
+declare
+  v_s public.grant_proposal_sections;
+  v_p public.grant_proposals;
+  v_body jsonb := p_body;
+  v_from public.grant_section_versions;
+  v_w record;
+  v_me uuid := (select auth.uid());
 begin
-  if not exists (select 1 from public.grant_budget_lines l
-                 join public.grant_budgets b on b.id = l.budget_id
-                 join public.grant_section_versions v on v.id = new.version_id
-                 join public.grant_proposal_sections s on s.id = v.section_id
-                 where l.id = new.budget_line_id and b.proposal_id = s.proposal_id) then
-    raise exception 'A sentence cites a line of its own application''s budget only.' using errcode = '23503';
+  select s.* into v_s from public.grant_proposal_sections s
+  where s.id = p_section_id and s.workspace_id in (select private.grant_workspace_ids());
+  if not found then
+    raise exception 'section not found' using errcode = '42501';
   end if;
-  return new;
+  v_p := private.grant_plan_proposal(v_s.proposal_id); -- reach, drafting and the platform's track; the proposal locked first, as the plan writers
+  select s.* into v_s from public.grant_proposal_sections s where s.id = p_section_id for update;
+  if v_p.plan_confirmed_at is null then
+    raise exception 'Confirm the application plan before writing sections.' using errcode = 'GR103';
+  end if;
+
+  if p_action = 'manual_edit' then
+    -- T10-c: the empty body with no parent starts AI-derived text over by hand (fix round 1, I3: only AI-derived text)
+    if v_s.current_version_id is distinct from p_parent_version_id
+       and not (p_parent_version_id is null and p_body = '{"paragraphs": []}'::jsonb
+                and coalesce((select v.ai_derived from public.grant_section_versions v where v.id = v_s.current_version_id), false)) then
+      raise exception 'This section changed while you were editing. Open it again.' using errcode = '40001';
+    end if;
+  elsif p_action = 'revert' then
+    if p_body is not null then
+      raise exception 'A revert copies the version it names.' using errcode = '22023';
+    end if;
+    select v.* into v_from from public.grant_section_versions v where v.id = p_parent_version_id and v.section_id = v_s.id;
+    if not found then
+      raise exception 'Choose a version of this section.' using errcode = '22023';
+    end if;
+    -- T12-a: text written on other research comes back with its changed sources taken out, flagged as a rebase flags them
+    v_body := case when v_from.input_id = v_p.input_id then v_from.body else private.grant_writer_rebase(v_from.body, v_from.input_id, v_p.input_id) end;
+    if not private.grant_writer_rebase_flagged(v_from.body, v_body, coalesce(p_trace_flags, '[]')) then
+      raise exception 'These flags are not in the expected form.' using errcode = '22023';
+    end if;
+  else
+    raise exception 'Staff save a hand edit or go back to an earlier version.' using errcode = '22023';
+  end if;
+
+  select * into v_w from private.grant_section_version_write(v_s, v_p, v_body, p_action, 'staff', null, p_parent_version_id, p_trace_flags, 0, v_me);
+  perform private.audit((select c.agency_id from public.clients c where c.id = v_s.client_id), v_s.client_id,
+    case p_action when 'revert' then 'grant_section.revert' else 'grant_section.save' end, 'grant_section', v_s.id::text,
+    jsonb_build_object('version_id', v_s.current_version_id),
+    jsonb_build_object('version_id', v_w.o_id, 'version_no', v_w.o_no, 'flags', v_w.o_flags, 'over_limit', v_w.o_over, 'requests', v_w.o_asked), v_me);
+  return v_w.o_id;
 end;
 $$;
-revoke execute on function private.grant_section_cites_budget_line_check() from public, anon, authenticated, service_role;
-create trigger grant_section_cites_budget_line_check before insert or update of budget_line_id, version_id on public.grant_section_cites
-  for each row when (new.budget_line_id is not null) execute function private.grant_section_cites_budget_line_check();
+revoke execute on function public.grant_section_version_save(bigint, jsonb, text, bigint, jsonb) from public, anon, service_role;
+grant execute on function public.grant_section_version_save(bigint, jsonb, text, bigint, jsonb) to authenticated;

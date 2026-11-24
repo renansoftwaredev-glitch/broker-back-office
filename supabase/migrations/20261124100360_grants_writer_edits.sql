@@ -34,7 +34,7 @@ revoke execute on function private.grant_section_write_reason_clear() from publi
 create trigger grant_section_write_reason_clear before update of write_error on public.grant_proposal_sections
   for each row execute function private.grant_section_write_reason_clear();
 
--- ---------------------------------------------------------------- ending a request without a version (as 20261120001000, with the reason)
+-- ---------------------------------------------------------------- ending a request without a version (as 20261124100350, with the reason)
 
 drop function public.grant_section_write_end(bigint, bigint, text);
 drop function private.grant_section_write_ended(bigint, bigint, text);

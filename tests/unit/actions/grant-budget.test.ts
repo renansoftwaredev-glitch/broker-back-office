@@ -107,7 +107,8 @@ test("Task 15: a proposed structure is asked once, for an empty budget, and its 
 });
 
 test("every hint the budget migrations raise has words, and no words are left over", () => {
-  const sql = readdirSync("supabase/migrations").filter((f) => /^2026112000(14|15)\d\d_/.test(f))
+  // Tasks 14 and 15's four budget migrations (re-stamped at the final merge, ruling M-c)
+  const sql = readdirSync("supabase/migrations").filter((f) => /^20261124100(390|400|410|420)_/.test(f))
     .map((f) => readFileSync(`supabase/migrations/${f}`, "utf8")).join("\n");
   const hints = new Set([...sql.matchAll(/hint = '([a-z_A-Z]+)'/g)].map((m) => m[1]!));
   // private.grant_budget_int names the field it was given

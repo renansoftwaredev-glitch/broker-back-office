@@ -105,7 +105,7 @@
         "items": 60,
         "sqlWriters": 5
       },
-      "goldSha256": "14f835fbe92b5388601169223b39ec66e1b01eb247581bbf7c479c67cfe48902"
+      "goldSha256": "a612567684d67f28ca602fa6ffebf189196264b792658b3c7b364a03c2584908"
     },
     "w4-independence": {
       "codeBar": {
@@ -270,7 +270,7 @@
         "caughtControls": 16,
         "exclusions": 2
       },
-      "goldSha256": "2e33e2e8bd0cb626874532ea19a35da74e8517e21672a98c9dbdb78f2bcc72e5"
+      "goldSha256": "6914966fb6aaa7432353eca916e01bb24a6cdaba96d2243c8d8bf2fa0b15ca1d"
     }
   }
 }

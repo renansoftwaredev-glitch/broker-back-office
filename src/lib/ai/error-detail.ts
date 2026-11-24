@@ -1,5 +1,5 @@
 // Task FW-f (WL2's plan notes: 16 calls refused with HTTP 400, and only the code was kept): why a writer call failed, as its run keeps it
-// (grant_writing_runs.error_type and error_message, migration 20261120003600). Fix round 1 (review I3, M3):
+// (grant_writing_runs.error_type and error_message, migration 20261124100540). Fix round 1 (review I3, M3):
 //  * the API error's own type and message only when they come from the API's answer: an APIError with a status and a parsed error object
 //    ({ error: { type, message } }); a type that is not a plain word is named by the error's class instead;
 //  * any other SDK failure (no answer, a time-out, a cancelled call, a body that is not the API's JSON): a fixed name, found with

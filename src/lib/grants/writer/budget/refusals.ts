@@ -1,5 +1,5 @@
 // Grant writer Phase 4 Task 14 fix round 1 (review M4): the budget writers refuse a form fault with 22023 and a hint naming the field or rule
-// (grant_budget_* in supabase/migrations/20261120001400_grants_writer_budget.sql). Here are the words for each hint, and, for a field of
+// (grant_budget_* in supabase/migrations/20261124100390_grants_writer_budget.sql). Here are the words for each hint, and, for a field of
 // a line, the action's field path, so the page shows the words beside that field. tests/unit/actions/grant-budget.test.ts checks every
 // hint the migration raises has words here. Pure: it lives outside the "use server" file, which may export only actions.
 

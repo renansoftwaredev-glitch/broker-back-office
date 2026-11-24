@@ -5,23 +5,23 @@
 --    (src/lib/grants/handoff/packet.ts): a quoted field whole, cut to the words its record's licence allows (marked "…"), or null when quoting
 --    or model processing is banned, on the client's day. The licence rules are private.grant_knowledge_allows's (Phase 3's twin of
 --    licenceAllows) with its current_date swapped for the client's day, so the answer is the builder's.
---  * private.grant_writer_research_current (from 20261120003200), against Phase 3's builder (getWriterPacket, packetIsCurrent):
+--  * private.grant_writer_research_current (from 20261124100500), against Phase 3's builder (getWriterPacket, packetIsCurrent):
 --      - assessVersion: the assessment the builder shows (the application's newest, shown while latest_assessment_id is set and it is of the
---        current check: assessmentShown), else 'none'. 3200 read latest_assessment_id's row, and answered false for 'none'.
+--        current check: assessmentShown), else 'none'. 20261124100500 read latest_assessment_id's row, and answered false for 'none'.
 --      - the AI gate: public.grant_ai_drafting_scope's scope and rule id, beside its rule (ruling S3-d).
 --      - aiUse.disclosureText: the join of every fresh disclosure rule's wording (public.grant_packet_flags' disclosure_rule_ids, in id
---        order), each cut to its source's licence on the client's day, the nulls left out, by a blank line; null when none is left. 3200
+--        order), each cut to its source's licence on the client's day, the nulls left out, by a blank line; null when none is left. 20261124100500
 --        compared the gate's own rule's wording, which a packet with two rules or a cut wording never carries.
 --    engineVersion (the current check's row), checkId, opportunityHash, profileInputsHash and briefInputsHash are unchanged: the builder
 --    reads the same rows. private.grant_writer_input_check calls this function, so the take's check follows too.
---  * private.grant_writer_input_current (from 20261120003200): (c) every guidance section the input holds (an example's sectionId, a guidance
+--  * private.grant_writer_input_current (from 20261124100500): (c) every guidance section the input holds (an example's sectionId, a guidance
 --    section's id) is still one Phase 3's getSection returns: its item in grant_packet_flags' retrievable_item_ids (not superseded, reviewed,
 --    licence in term, as Phase 3 reads them), and its licence in term on the client's day as well (ruling S3-e).
---  * private.grant_writer_input_check (from 20261120003200): a knowledge section's text is the text the builder sends (textOf): none where its
---    item's licence bans quoting or model processing on the client's day (private.grant_writer_usable_words). 3200 hashed the stored text,
+--  * private.grant_writer_input_check (from 20261124100500): a knowledge section's text is the text the builder sends (textOf): none where its
+--    item's licence bans quoting or model processing on the client's day (private.grant_writer_usable_words). 20261124100500 hashed the stored text,
 --    so a guidance section whose licence withholds its text was refused (found on the live packet). Its fact rules keep current_date: Task
 --    26c moves them to the client's day (ruling S3-e).
---  * private.grant_writer_refs_of (from 20261120003100): an example with no section (a link_only item, never fetched) is no ref.
+--  * private.grant_writer_refs_of (from 20261124100480): an example with no section (a link_only item, never fetched) is no ref.
 --  * public.grant_writer_input_current(p_client_id, p_input_id) (ruling S3-g): the worker's question (inputCurrent with a ScopedDb: the
 --    service role may not read the packet's flags), answered by the private function for an input of p_client_id, false for any other.
 --    Service role only.
@@ -91,19 +91,19 @@ as $$
 $$;
 revoke execute on function private.grant_writer_brief_in_force() from public, anon, authenticated, service_role;
 
--- As 20261120003200, now with p_flags, the application's public.grant_packet_flags, read once here (fix round 1, I2); new in Task 26b:
+-- As 20261124100500, now with p_flags, the application's public.grant_packet_flags, read once here (fix round 1, I2); new in Task 26b:
 -- assessVersion as the builder shows it, the gate's scope and rule id, and the fresh disclosure rules' join (the top of this file); new in
 -- fix round 1:
 --  * ruling T26b-a: the blocks of Phase 3's packetBlock the versions do not show, each from the rows Phase 3's guide reads (guideSnapshotOf,
 --    currentBriefs): the grant is live and not closed (private.grant_application_closed, GR006's rule, which the guide's closedOn twins); the
 --    brief the guide reads (the newest ready, approved or stale one, with no newer one building) is the packet's, approved, Proceed and not
 --    test data, and the application's stage keeps it in force (private.grant_writer_brief_in_force); and the disclosure is reviewed wherever
---    the grant may cover the agency's services (the flags' may_cover_services and disclosure_reviewed). The approved brief compare of 3200
+--    the grant may cover the agency's services (the flags' may_cover_services and disclosure_reviewed). The approved brief compare of 20261124100500
 --    becomes the guide's brief compare.
 --  * M1: the input's disclosures list the fresh rules the builder sends (a rule with its source joined), in id order, so a new rule whose
 --    wording its licence withholds makes the input not current too.
 --  * M2: the fresh rules come from private.grant_writer_disclosure_rule_ids; a list missing or malformed is not current.
--- Otherwise as 3200: true only when every versions field still equals its row and the funder's AI rule and its disclosure wording are the
+-- Otherwise as 20261124100500: true only when every versions field still equals its row and the funder's AI rule and its disclosure wording are the
 -- ones the input froze. False for an application that does not exist. Read-only. Fields are compared as JSON values, so a field of the
 -- wrong type is unequal, never a cast error.
 create function private.grant_writer_research_current(p_application_id bigint, p_input jsonb, p_flags jsonb) returns boolean
@@ -155,7 +155,7 @@ as $$
 $$;
 revoke execute on function private.grant_writer_research_current(bigint, jsonb, jsonb) from public, anon, authenticated, service_role;
 
--- As 20261120003200's two-argument function, which private.grant_writer_input_check calls: the application's packet flags, read once, then
+-- As 20261124100500's two-argument function, which private.grant_writer_input_check calls: the application's packet flags, read once, then
 -- the function above.
 create or replace function private.grant_writer_research_current(p_application_id bigint, p_input jsonb) returns boolean
 language sql stable set search_path = ''
@@ -164,10 +164,10 @@ as $$
 $$;
 revoke execute on function private.grant_writer_research_current(bigint, jsonb) from public, anon, authenticated, service_role;
 
--- As 20261120003200; new: (c), every guidance section the input holds is still retrievable for the application's agency on the client's day
+-- As 20261124100500; new: (c), every guidance section the input holds is still retrievable for the application's agency on the client's day
 -- (the top of this file), and (fix round 1, I1) the words the input may quote from it (maxQuoteWords) are the ones its licence allows now
 -- (private.grant_writer_usable_words, the twin of usableQuoteWords); fix round 1: the packet flags are read once, and only for a phase3
--- input (I2, M3). Otherwise as 3200: no newer input supersedes it, and, for origin phase3, its research is the application's now
+-- input (I2, M3). Otherwise as 20261124100500: no newer input supersedes it, and, for origin phase3, its research is the application's now
 -- (private.grant_writer_research_current); a fixture input is current while nothing supersedes it, the same answer as inputCurrent. False
 -- for an input that does not exist. Read-only.
 create or replace function private.grant_writer_input_current(p_input_id bigint) returns boolean
@@ -211,8 +211,8 @@ grant execute on function public.grant_writer_input_current(bigint, bigint) to s
 
 -- ---------------------------------------------------------------- ruling T26b-c: a rule with no typed value is checked by hand
 
--- As 20261120001200; new: a hand check's reason may be no_typed_value (skeleton.ts: a submission or budget rule the research stored no
--- typed value for). Otherwise as 1200.
+-- As 20261124100370; new: a hand check's reason may be no_typed_value (skeleton.ts: a submission or budget rule the research stored no
+-- typed value for). Otherwise as 20261124100370.
 create or replace function public.grant_plan_build(p_proposal_id bigint, p_skeleton jsonb) returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -263,8 +263,8 @@ $$;
 revoke execute on function public.grant_plan_build(bigint, jsonb) from public, anon;
 grant execute on function public.grant_plan_build(bigint, jsonb) to authenticated;
 
--- As 20261120002300; new: a submission rule with no typed value is a format:item:<id> hand check, as exportFormat makes it (it may be a
--- format rule). Otherwise as 2300.
+-- As 20261124100450; new: a submission rule with no typed value is a format:item:<id> hand check, as exportFormat makes it (it may be a
+-- format rule). Otherwise as 20261124100450.
 create or replace function private.grant_writer_hand_checks(p_proposal_id bigint) returns text[]
 language sql stable set search_path = ''
 as $$
@@ -278,8 +278,8 @@ as $$
   where p.id = p_proposal_id
 $$;
 
--- As 20261120002300; new: a budget rule with no typed value is read by its statement's words, and cost share is matched as
--- professionalPoints matches it now (cost.?shar|match). Otherwise as 2300.
+-- As 20261124100450; new: a budget rule with no typed value is read by its statement's words, and cost share is matched as
+-- professionalPoints matches it now (cost.?shar|match). Otherwise as 20261124100450.
 create or replace function private.grant_writer_points(p_proposal_id bigint) returns text[]
 language plpgsql stable set search_path = ''
 as $$
@@ -331,7 +331,7 @@ revoke execute on function private.grant_writer_hand_checks(bigint), private.gra
 
 -- ---------------------------------------------------------------- the take's checks (S-M1, the second lock)
 
--- As 20261120003200; new: a knowledge section's text as the builder sends it (the top of this file). Otherwise as 3200; its words there hold.
+-- As 20261124100500; new: a knowledge section's text as the builder sends it (the top of this file). Otherwise as 20261124100500; its words there hold.
 create or replace function private.grant_writer_input_check(p_application_id bigint, p_input jsonb) returns void
 language plpgsql stable set search_path = ''
 as $$
@@ -455,7 +455,7 @@ revoke execute on function private.grant_writer_input_check(bigint, jsonb) from 
 
 -- ---------------------------------------------------------------- the refs walk
 
--- As 20261120003100; new: an example with no section is no ref (refsOf skips it too). Otherwise as 3100:
+-- As 20261124100480; new: an example with no section is no ref (refsOf skips it too). Otherwise as 20261124100480:
 -- Every citable row of a stored input (p_packet: the whole WriterInputV1, as grant_writer_inputs.packet holds it), exactly as refsOf in
 -- src/lib/grants/writer/contract/refs.ts lists them: the same walk order, keys, kinds, claim types, labels (300 characters), texts, hashes
 -- and usable_for, and a key met again keeps its first ref. tests/integration/grants/writer-seed.test.ts proves the two equal on every

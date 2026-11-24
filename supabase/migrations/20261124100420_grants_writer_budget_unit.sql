@@ -1,9 +1,9 @@
 -- Grant writer Phase 4 Task 15 fix round 1 (review I1, I2, M3; ruling T15-a).
---  * grant_budget_line_save (re-created, full body, as 20261120001400 with quantityUnit): a person sets, changes or clears what a line's
+--  * grant_budget_line_save (re-created, full body, as 20261124100390 with quantityUnit): a person sets, changes or clears what a line's
 --    quantity counts. The line is replaced whole, so a save without quantityUnit (or with a blank one) clears it; one of more than 100
---    characters is refused (22023, hint quantityUnit); the sensitive-text trigger of 20261120001500 checks it, and so does the promise,
+--    characters is refused (22023, hint quantityUnit); the sensitive-text trigger of 20261124100410 checks it, and so does the promise,
 --    odds and AI-tool word check.
---  * grant_budget_proposal_save (re-created, full body, as 20261120001500): ruling T15-a, the model proposes no number, so a proposed line
+--  * grant_budget_proposal_save (re-created, full body, as 20261124100410): ruling T15-a, the model proposes no number, so a proposed line
 --    is exactly {category, period, description, quantityUnit, justification, amountFrom, links} and enters with no quantity (only a line
 --    copied from a matching_funds fact has one, quantity 1 at the fact's cents). Review M3: the fact value's cast sits behind a case, so a
 --    value that is not a whole number enters for the client to provide instead of failing the save.

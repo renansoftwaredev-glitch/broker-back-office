@@ -5,19 +5,19 @@
 --    answer, a stop before any call). The writer jobs scrub the message before it is written (src/lib/ai/error-detail.ts): no part of the
 --    request, no credential, header, cookie, email address, phone or ID number. Read as the rest of the run: by the owners and admins of
 --    the client's agency only (the table's select policy, unchanged).
---  * grant_writing_run_add takes the two keys; everything else as 20261120001700. Nullable with no default, so adding them rewrites nothing.
+--  * grant_writing_run_add takes the two keys; everything else as 20261124100430. Nullable with no default, so adding them rewrites nothing.
 --  * Fix round 1 (ruling FW-f-d): a writer job refused before any call because its input is larger than the model can take
 --    (input_too_large, GRANT_WRITER_INPUT_MAX) ends its request as too_large, and its requester is told so in one sentence, never to try
 --    again: the job-failed triggers of the plan notes, a section and a budget pass too_large for that code, the three request columns take
 --    the value, and the four notices (the review's from the round's error) gain its words. Each function is its latest definition
---    (20261120000600, 20261120001000, 20261120001200, 20261120001500, 20261120001700) with only that branch added.
+--    (20261124100330, 20261124100350, 20261124100370, 20261124100410, 20261124100430) with only that branch added.
 -- Fix round 1 edits this file in place, so every statement may run again on a database that has its first form.
 
 alter table public.grant_writing_runs
   add column if not exists error_type text check (char_length(error_type) between 1 and 100),
   add column if not exists error_message text check (char_length(error_message) between 1 and 500);
 
--- As 20261120001700 (its comment in 20261120000100), and it takes error_type and error_message.
+-- As 20261124100430 (its comment in 20261124100300), and it takes error_type and error_message.
 create or replace function public.grant_writing_run_add(p jsonb) returns bigint
 language plpgsql security definer set search_path = ''
 as $$
@@ -65,7 +65,7 @@ alter table public.grant_budgets
   add constraint grant_budgets_proposal_error_check check (proposal_error in ('refused', 'bad_output', 'http_error', 'cap_reached', 'scope_refused', 'stale',
                                                                              'not_saved', 'changed', 'failed', 'too_large'));
 
--- As 20261120000600, with too_large for a job that ended input_too_large.
+-- As 20261124100330, with too_large for a job that ended input_too_large.
 create or replace function private.grant_writer_outline_failed() returns trigger
 language plpgsql security definer set search_path = ''
 as $$
@@ -88,7 +88,7 @@ end;
 $$;
 revoke execute on function private.grant_writer_outline_failed() from public, anon, authenticated, service_role;
 
--- As 20261120001200, with the words for notes too large to ask for (the title cut shorter, so the notice keeps its 300 characters).
+-- As 20261124100370, with the words for notes too large to ask for (the title cut shorter, so the notice keeps its 300 characters).
 create or replace function private.grant_plan_notes_told(p_proposal_id bigint, p_user uuid) returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -121,7 +121,7 @@ end;
 $$;
 revoke execute on function private.grant_plan_notes_told(bigint, uuid) from public, anon, authenticated, service_role;
 
--- As 20261120001000, with too_large for a job that ended input_too_large.
+-- As 20261124100350, with too_large for a job that ended input_too_large.
 create or replace function private.grant_writer_section_failed() returns trigger
 language plpgsql security definer set search_path = ''
 as $$
@@ -139,7 +139,7 @@ end;
 $$;
 revoke execute on function private.grant_writer_section_failed() from public, anon, authenticated, service_role;
 
--- As 20261120001200, with the words for too_large (the title cut shorter, so the notice keeps its 300 characters).
+-- As 20261124100370, with the words for too_large (the title cut shorter, so the notice keeps its 300 characters).
 create or replace function private.grant_section_write_ended(p_section_id bigint, p_client_id bigint, p_error text, p_reason text default null) returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -169,7 +169,7 @@ end;
 $$;
 revoke execute on function private.grant_section_write_ended(bigint, bigint, text, text) from public, anon, authenticated, service_role;
 
--- As 20261120001500, with too_large for a job that ended input_too_large.
+-- As 20261124100410, with too_large for a job that ended input_too_large.
 create or replace function private.grant_writer_budget_failed() returns trigger
 language plpgsql security definer set search_path = ''
 as $$
@@ -187,7 +187,7 @@ end;
 $$;
 revoke execute on function private.grant_writer_budget_failed() from public, anon, authenticated, service_role;
 
--- As 20261120001500, with the words for too_large.
+-- As 20261124100410, with the words for too_large.
 create or replace function private.grant_budget_proposal_ended(p_budget_id bigint, p_client_id bigint, p_error text) returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -213,7 +213,7 @@ end;
 $$;
 revoke execute on function private.grant_budget_proposal_ended(bigint, bigint, text) from public, anon, authenticated, service_role;
 
--- As 20261120001700, with the words for a round that failed input_too_large.
+-- As 20261124100430, with the words for a round that failed input_too_large.
 create or replace function private.grant_review_ended(p_review_id bigint, p_client_id bigint, p_error text) returns void
 language plpgsql security definer set search_path = ''
 as $$

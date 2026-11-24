@@ -1,13 +1,13 @@
--- Grant writer Phase 4, sync S2 fix (Phase 3 Task 39, 20261115003900_grants_consents.sql): grant_documents.kind and GRANT_DOC_KINDS gained
+-- Grant writer Phase 4, sync S2 fix (Phase 3 Task 39, 20261124000132_grants_consents.sql): grant_documents.kind and GRANT_DOC_KINDS gained
 -- reviewer_feedback ("Reviewer comments" in DOC_KIND_LABELS). The writer's two SQL twins of those lists follow, re-created from their newest
 -- definitions with only that kind added:
---  * private.grant_writer_doc_kinds() (20261120000900): the twin of GRANT_DOC_KINDS that gapOk (src/lib/grants/writer/plan/notes.ts) reads,
+--  * private.grant_writer_doc_kinds() (20261124100340): the twin of GRANT_DOC_KINDS that gapOk (src/lib/grants/writer/plan/notes.ts) reads,
 --    so a need that names Reviewer comments is taken by the database as the page and the model schema take it
 --    (grants_p4_versions.test.sql holds it equal to the kind check less platform_export);
---  * private.grant_writer_refs_of(jsonb) (20261120000300): a document ref's label, as refsOf names it from DOC_KIND_LABELS
+--  * private.grant_writer_refs_of(jsonb) (20261124100310): a document ref's label, as refsOf names it from DOC_KIND_LABELS
 --    (tests/integration/grants/writer-seed.test.ts walks every kind of GRANT_DOC_KINDS).
 
--- As 20261120000900; new (sync S2): reviewer_feedback, in GRANT_DOC_KINDS's order
+-- As 20261124100340; new (sync S2): reviewer_feedback, in GRANT_DOC_KINDS's order
 create or replace function private.grant_writer_doc_kinds() returns text[]
 language sql immutable set search_path = ''
 as $$
@@ -16,7 +16,7 @@ as $$
 $$;
 revoke execute on function private.grant_writer_doc_kinds() from public, anon, authenticated, service_role;
 
--- As 20261120000300; new (sync S2): reviewer_feedback's label "Reviewer comments"
+-- As 20261124100310; new (sync S2): reviewer_feedback's label "Reviewer comments"
 -- Every citable row of a stored input (p_packet: the whole WriterInputV1, as grant_writer_inputs.packet holds it), exactly as refsOf in
 -- src/lib/grants/writer/contract/refs.ts lists them: the same walk order, keys, kinds, claim types, labels (300 characters), texts, hashes
 -- and usable_for, and a key met again keeps its first ref. tests/integration/grants/writer-seed.test.ts proves the two equal on every

@@ -2,7 +2,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 select plan(12);
 
--- Grant writer Phase 4 Task FW-f (fix round 1, review M5): migration 20261120003600. grant_writing_runs.error_type holds 1 to 100 characters
+-- Grant writer Phase 4 Task FW-f (fix round 1, review M5): migration 20261124100540. grant_writing_runs.error_type holds 1 to 100 characters
 -- and error_message 1 to 500 (code points, as char_length counts them), each nullable; grant_writing_run_add takes both keys and still
 -- refuses an unknown one (22023); the three request columns take too_large (ruling FW-f-d). Fixtures (superuser; rolled back): one agency,
 -- client, company, workspace and application.

@@ -126,7 +126,7 @@ $$;
 revoke execute on function private.grant_section_version_write(public.grant_proposal_sections, public.grant_proposals, jsonb, text, text, bigint, bigint,
   jsonb, int, uuid) from public, anon, authenticated, service_role;
 
--- ---------------------------------------------------------------- staff saves (as 20261120000900, the write moved to the shared helper)
+-- ---------------------------------------------------------------- staff saves (as 20261124100340, the write moved to the shared helper)
 
 -- A staff version of a section (spec §5.2, §10.3, §10.4): p_action manual_edit saves p_body on top of p_parent_version_id, which must be
 -- the section's current version (null for its first); revert copies the body of p_parent_version_id, a version of this section, as a new

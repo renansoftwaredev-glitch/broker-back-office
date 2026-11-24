@@ -568,7 +568,7 @@ select is((select array[a.actor_user_id::text, a.object_type || ':' || a.object_
 select is(pg_temp.current(), true, 'the research taken is current');
 select set_config('request.jwt.claims', current_setting('test.claims'), true); -- the staff member's claims again, as the cases below were written
 
--- ---------------------------------------------------------------- Task 26b (rulings S3-b, S3-d, S3-e, S3-g; 20261120003300)
+-- ---------------------------------------------------------------- Task 26b (rulings S3-b, S3-d, S3-e, S3-g; 20261124100510)
 
 select pg_temp.restore();
 select is(pg_temp.current(), true, '26b: every row as it was written, after the take''s cases: current');
@@ -660,14 +660,14 @@ select is(pg_temp.current_as('{packet,aiUse}', pg_temp.ai_use(encouraged, 'full_
             e'Say which software helped write the application.\n\nName each software tool in…')), false, 'another rule id than the gate''s') from ai;
 select is(pg_temp.current_as('{packet,aiUse}', pg_temp.ai_use(required, 'strategy_outline_review_only',
             e'Say which software helped write the application.\n\nName each software tool in…')), false, 'another scope than the gate''s') from ai;
--- sync S3b: the brief keeps the rule its build read, as Phase 3's save records it (20261115005210, FR-h), so the encouraged rule's source
+-- sync S3b: the brief keeps the rule its build read, as Phase 3's save records it (20261124000206, FR-h), so the encouraged rule's source
 -- change below leaves the gate's rule, and the brief, as they are; a brief that kept none is staled by any rule change
 update grant_strategy_briefs set ai_rule = (select jsonb_build_object('id', s.rule_id, 'rule', s.rule) from public.grant_ai_drafting_scope((select app from fx)) s)
 where id = (select brief from fx);
 update grant_ai_use_rules set source_changed_at = now(), source_changed_reason = 'source_changed' where id = (select encouraged from ai);
 select is(pg_temp.current_as('{packet,aiUse}', pg_temp.ai_use(required, 'full_drafting', 'Say which software helped write the application.', array[required])), true,
   'a stale rule''s wording stays out of the join') from ai;
--- sync S3c: the same change, for a brief that kept no rule (one saved before 20261115005210): Phase 3's trigger stales it, so the input is
+-- sync S3c: the same change, for a brief that kept no rule (one saved before 20261124000206): Phase 3's trigger stales it, so the input is
 -- not current
 update grant_ai_use_rules set source_changed_at = null, source_changed_reason = null where id = (select encouraged from ai);
 update grant_strategy_briefs set ai_rule = null where id = (select brief from fx);
@@ -687,7 +687,7 @@ update grant_knowledge_items set superseded_by = null where id = pg_temp.k();
 select pg_temp.restore();
 select is(pg_temp.current(), true, 'the item in force again: current');
 -- sync S3c: from 00:00 to 10:00 UTC the client's day at UTC+14 is the database's day, so the licence that ended the day before has ended for
--- Phase 3's text guard too (current_date, 20261115000500), which clears the item's section text; the text is put back after
+-- Phase 3's text guard too (current_date, 20261124000033), which clears the item's section text; the text is put back after
 create temp table k_text as select id, text from grant_knowledge_sections where item_id = pg_temp.k();
 update clients set timezone = 'Pacific/Kiritimati' where id = (select client_id from grant_applications where id = (select app from fx));
 update grant_knowledge_items set licence_expires_on = (now() at time zone 'Pacific/Kiritimati')::date where id = pg_temp.k();
@@ -1029,7 +1029,7 @@ select is(pg_temp.refusal(format('select grant_section_version_save(%s, null, %L
   '26c fix round 1: on current research it restores the version') from x26;
 reset role;
 
--- Delta review M3 (20261120003700): the review's and the plan notes' model saves and the three approvals ask the SQL twin too. Each runs
+-- Delta review M3 (20261124100550): the review's and the plan notes' model saves and the three approvals ask the SQL twin too. Each runs
 -- while a fact edit leaves the research not current (GR101 hint versions), then once the brief is approved again. Rows they need, as the
 -- database owner: the budget's line given an amount from a staff entry, inside the grant's range; a running round 2 waiting for the
 -- section's result with its answered run; an answered plan run of the section; the points an owner's waiver covers now.

@@ -1,5 +1,5 @@
 // Grant writer Phase 4 Task 23 (spec §16.5): the points a grant professional reviews, set by code, never by the operator. Its SQL twin,
-// private.grant_writer_points (20261120002300_grants_writer_approvals.sql), gives the same keys in the same order from the database; the
+// private.grant_writer_points (20261124100450_grants_writer_approvals.sql), gives the same keys in the same order from the database; the
 // release (grant_writing_stage_move) asks it, so a sign-off covers what SQL counts. A professional_reviewed sign-off covers points, or an
 // owner's or admin's professional_waived acknowledges each one. Pure.
 import type { WriterInputV1 } from "../contract/packet-v1";

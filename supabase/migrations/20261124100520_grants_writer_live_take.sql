@@ -1,20 +1,20 @@
 -- Grant writer Phase 4 Task 26c (rulings T26a-c, S3-d, S3-e, S3-h; contract §5.1, §8.2): the take goes live, and every approval and model
 -- save asks whether the research is still current. Each function re-created here carries its newest body with only the changes named, and
 -- keeps its security settings and revokes.
---  * private.grant_writer_input_check (from 20261120003300): its fact rules (on or before the last day, the newest fact of a key) use the
---    client's day, as Phase 3's builder does, not current_date (ruling S3-e). Otherwise as 3300.
---  * public.grant_writer_input_take (from 20261120000300, which raised GR120 for every call): the service role's, with the client
+--  * private.grant_writer_input_check (from 20261124100510): its fact rules (on or before the last day, the newest fact of a key) use the
+--    client's day, as Phase 3's builder does, not current_date (ruling S3-e). Otherwise as 20261124100510.
+--  * public.grant_writer_input_take (from 20261124100310, which raised GR120 for every call): the service role's, with the client
 --    (scopedDb names it) and the acting member passed in (ruling T26a-c). Under the service role auth.uid() is null, so the body checks that
 --    p_actor reaches the application by grant_writing_start's rule (grant_workspace_ids for p_actor: an owner or admin of the client's
 --    agency, or staff assigned to the workspace and the client); the member's own session did the full check (aal2, a live session) and
 --    read the packet first. Then private.grant_writer_input_check, private.grant_writer_input_add and the audit row grant_writing.input_take.
---  * private.grant_writer_release_check (from 20261120002910): the release's compare of the input's AI rule and disclosure wording with the
+--  * private.grant_writer_release_check (from 20261124100460): the release's compare of the input's AI rule and disclosure wording with the
 --    gate rule's own disclosure_text becomes private.grant_writer_input_current, which compares the join of every fresh rule's wording, each
 --    cut to its licence (ruling S3-h), and everything else the research's currency holds; GR101 hint versions. The release and a client
 --    package (grant_export_create) both run it.
---  * public.grant_writing_stage_move (from 20261120002910): the move to internal review refuses research that is not current (GR101 hint
+--  * public.grant_writing_stage_move (from 20261124100460): the move to internal review refuses research that is not current (GR101 hint
 --    versions), after grant_writer_ready_check; the release asks it in grant_writer_release_check (above).
---  * public.grant_section_version_save_model (from 20261120001000): GR101 hint versions for research that is not current, where it
+--  * public.grant_section_version_save_model (from 20261124100350): GR101 hint versions for research that is not current, where it
 --    refused only research a newer input replaced (ruling S3-d: the re-read before each section). For a fixture input
 --    private.grant_writer_input_current answers as before: current while nothing supersedes it.
 -- Fix round 1 (task-26c-round1-findings.md; edited in place, nothing has merged this migration):
@@ -22,12 +22,12 @@
 --    other and each audit row names the input it replaced;
 --  * review I1, and the sweep of every caller of private.grant_ai_drafting_require: every other save of model-written text, and the request
 --    and the restore that refused only research a newer input replaced, refuse research that is not current (GR101 hint versions):
---    public.grant_budget_proposal_request (from 20261120001500), public.grant_budget_proposal_save (from 20261120002300),
---    public.grant_finding_apply (from 20261120001700) and private.grant_section_version_write's restore (from 20261120003000).
+--    public.grant_budget_proposal_request (from 20261124100410), public.grant_budget_proposal_save (from 20261124100450),
+--    public.grant_finding_apply (from 20261124100430) and private.grant_section_version_write's restore (from 20261124100470).
 
 -- ---------------------------------------------------------------- the take's check on the client's day (ruling S3-e)
 
--- As 20261120003300; new: the fact rules use the client's day (v_today). Otherwise as 3300; its words there, and 3200's, hold.
+-- As 20261124100510; new: the fact rules use the client's day (v_today). Otherwise as 20261124100510; its words there, and 20261124100500's, hold.
 create or replace function private.grant_writer_input_check(p_application_id bigint, p_input jsonb) returns void
 language plpgsql stable set search_path = ''
 as $$
@@ -194,9 +194,9 @@ grant execute on function public.grant_writer_input_take(bigint, bigint, jsonb, 
 
 -- ---------------------------------------------------------------- the currency check at the approvals (ruling S3-h)
 
--- As 20261120002910; new (ruling S3-h): where it compared the input's AI rule and disclosure wording with the gate rule's own
+-- As 20261124100460; new (ruling S3-h): where it compared the input's AI rule and disclosure wording with the gate rule's own
 -- disclosure_text (GR101 hint ai_rule), it asks private.grant_writer_input_current (GR101 hint versions), in the same place: after the
--- AI gate's GR114, before the review round's GR109. Otherwise as 2910; its words there hold.
+-- AI gate's GR114, before the review round's GR109. Otherwise as 20261124100460; its words there hold.
 create or replace function private.grant_writer_release_check(p_p public.grant_proposals) returns void
 language plpgsql set search_path = ''
 as $$
@@ -264,8 +264,8 @@ end;
 $$;
 revoke execute on function private.grant_writer_release_check(public.grant_proposals) from public, anon, authenticated, service_role;
 
--- As 20261120002910; new: the move to internal review refuses research that is not current (private.grant_writer_input_current: GR101 hint
--- versions), after grant_writer_ready_check's guards; the release asks it in grant_writer_release_check. Otherwise as 2910; its words there
+-- As 20261124100460; new: the move to internal review refuses research that is not current (private.grant_writer_input_current: GR101 hint
+-- versions), after grant_writer_ready_check's guards; the release asks it in grant_writer_release_check. Otherwise as 20261124100460; its words there
 -- hold.
 create or replace function public.grant_writing_stage_move(p_application_id bigint, p_to_stage text, p_note text, p_export_id bigint default null) returns void
 language plpgsql security definer set search_path = ''
@@ -394,9 +394,9 @@ grant execute on function public.grant_writing_stage_move(bigint, text, text, bi
 
 -- ---------------------------------------------------------------- the currency check at the model save (ruling S3-d)
 
--- As 20261120001000; new: GR101 hint versions for research that is not current now (private.grant_writer_input_current: replaced by newer
+-- As 20261124100350; new: GR101 hint versions for research that is not current now (private.grant_writer_input_current: replaced by newer
 -- research, or for a phase3 input no longer the application's research, ruling S3-d), where it refused only research a newer input
--- replaced. Otherwise as 1000; its words there hold.
+-- replaced. Otherwise as 20261124100350; its words there hold.
 create or replace function public.grant_section_version_save_model(p_section_id bigint, p_body jsonb, p_action text, p_run_id bigint, p_parent_version_id bigint,
                                                         p_trace_flags jsonb, p_dropped int) returns bigint
 language plpgsql security definer set search_path = ''
@@ -457,7 +457,7 @@ grant execute on function public.grant_section_version_save_model(bigint, jsonb,
 
 -- ---------------------------------------------------------------- fix round 1: every other save of model-written text (review I1)
 
--- As 20261120001500 (its comment there holds); new: research that is not current now refuses (GR101 hint versions), where only research a
+-- As 20261124100410 (its comment there holds); new: research that is not current now refuses (GR101 hint versions), where only research a
 -- newer input replaced did.
 create or replace function public.grant_budget_proposal_request(p_budget_id bigint) returns void
 language plpgsql security definer set search_path = ''
@@ -491,7 +491,7 @@ $$;
 revoke execute on function public.grant_budget_proposal_request(bigint) from public, anon, service_role;
 grant execute on function public.grant_budget_proposal_request(bigint) to authenticated;
 
--- As 20261120002300 (and its comment, as 20261120001510); new: research that is not current now refuses (GR101 hint versions), where only
+-- As 20261124100450 (and its comment, as 20261124100420); new: research that is not current now refuses (GR101 hint versions), where only
 -- research a newer input replaced did; a budget on other research than the proposal's still refuses, with the same hint.
 create or replace function public.grant_budget_proposal_save(p_budget_id bigint, p_lines jsonb, p_run_id bigint) returns int
 language plpgsql security definer set search_path = ''
@@ -625,7 +625,7 @@ $$;
 revoke execute on function public.grant_budget_proposal_save(bigint, jsonb, bigint) from public, anon, authenticated;
 grant execute on function public.grant_budget_proposal_save(bigint, jsonb, bigint) to service_role;
 
--- As 20261120001700 (its comment there holds); new: research that is not current now refuses (GR101 hint versions), where only research a
+-- As 20261124100430 (its comment there holds); new: research that is not current now refuses (GR101 hint versions), where only research a
 -- newer input replaced did.
 create or replace function public.grant_finding_apply(p_finding_id bigint, p_trace_flags jsonb) returns bigint
 language plpgsql security definer set search_path = ''
@@ -684,7 +684,7 @@ $$;
 revoke execute on function public.grant_finding_apply(bigint, jsonb) from public, anon, service_role;
 grant execute on function public.grant_finding_apply(bigint, jsonb) to authenticated;
 
--- As 20261120003000 (its comment there holds); new: a restore refuses research that is not current now (GR101 hint versions, T12-d's
+-- As 20261124100470 (its comment there holds); new: a restore refuses research that is not current now (GR101 hint versions, T12-d's
 -- words), where it refused only research a newer input replaced; restoreVersion asks inputCurrent first, so the two agree.
 create or replace function private.grant_section_version_write(p_s public.grant_proposal_sections, p_p public.grant_proposals, p_body jsonb, p_action text,
                                                                p_author text, p_run_id bigint, p_parent_version_id bigint, p_trace_flags jsonb, p_dropped int,

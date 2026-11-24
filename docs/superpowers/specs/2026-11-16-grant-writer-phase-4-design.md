@@ -126,7 +126,7 @@ Code decides everything a rule can decide: sections, limits, word budgets, arith
 | `src/lib/actions/` | `grant-writing.ts`, `grant-budget.ts`, `grant-review.ts`, `grant-exports.ts` |
 | `src/app/(app)/clients/[clientId]/grants/applications/[applicationId]/writing/` | The Writing pages (§18) |
 | `src/app/api/grants/exports/[exportId]/route.ts` | The download route (§15.6) |
-| `supabase/migrations/2026112000NNNN_grants_writer_<topic>.sql` | Schema, RLS, functions. NNNN = task number × 100. Every file sorts after Phase 3's `20261115…` block. |
+| `supabase/migrations/2026112000NNNN_grants_writer_<topic>.sql` | Schema, RLS, functions. NNNN = task number × 100. Every file sorts after Phase 3's `20261115…` block. Final merge (rulings M-c and M-d): re-stamped in order to `20261124100300` to `20261124100550`, after Phase 3's re-stamped block (`20261124000001` to `000211`). |
 | `tests/fixtures/grants/writer/packets/` | The labelled fixture packets (CONTRACT §9) |
 | `tests/grants/evals/writer/v1/` | The Phase 4 evaluation sets (§19.3) |
 

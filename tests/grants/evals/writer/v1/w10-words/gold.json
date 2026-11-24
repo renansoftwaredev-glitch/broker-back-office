@@ -28,17 +28,17 @@
   ],
   "errorCodes": { "file": "src/lib/actions/common.ts", "from": "GR100", "to": "GR149" },
   "auditLabels": { "file": "src/lib/audit/labels.ts", "prefixes": ["grant_writing.", "grant_plan.", "grant_section.", "grant_writer_request.", "grant_budget.", "grant_review.", "grant_finding.", "grant_export.", "grant_writer_signoff."] },
-  "sqlNotifications": { "files": "^2026112000\\d{4}_grants_writer_[a-z_]+\\.sql$", "calls": 18 },
+  "sqlNotifications": { "files": "^2026112410\\d{4}_grants_writer_[a-z_]+\\.sql$", "calls": 18 },
   "allowedPhrases": [
     { "phrase": "does not allow AI-written text", "file": "src/lib/grants/writer/guide/words.ts", "why": "Names the funder's rule, in the fixed review-only words of the global constraints (\"This funder's rule does not allow AI-written text.\"); tests/unit/grants/writer/guide.test.ts removes the same phrase. bannedIn's AI-written pattern is for text that says it was written by AI." },
     { "phrase": "does not allow AI-written text", "file": "src/app/(app)/clients/[clientId]/grants/applications/[applicationId]/writing/budget/page.tsx", "why": "The same fixed words on the Budget page." },
     { "phrase": "does not allow AI-written text", "file": "src/app/(app)/clients/[clientId]/grants/applications/[applicationId]/writing/sections/[sectionId]/page.tsx", "why": "The same fixed words on the section page." },
     { "phrase": "does not allow AI-written text", "file": "src/lib/actions/common.ts", "why": "GR114's words (global constraints, error codes)." },
-    { "phrase": "does not allow AI-written text", "file": "supabase/migrations/20261120001000_grants_writer_model_save.sql", "why": "The notice of a draft the funder's rule stopped (scope_refused)." },
-    { "phrase": "does not allow AI-written text", "file": "supabase/migrations/20261120001100_grants_writer_edits.sql", "why": "The notice of a guided edit the funder's rule stopped (scope_refused)." },
-    { "phrase": "does not allow AI-written text", "file": "supabase/migrations/20261120001200_grants_writer_rebase.sql", "why": "The notice of a draft the funder's rule stopped, as re-created there (scope_refused)." },
-    { "phrase": "does not allow AI-written text", "file": "supabase/migrations/20261120001500_grants_writer_budget_model.sql", "why": "The notice of a budget proposal the funder's rule stopped (scope_refused)." },
-    { "phrase": "does not allow AI-written text", "file": "supabase/migrations/20261120003600_grants_writer_error_detail.sql", "why": "Task FW-f fix round 1 re-creates the draft's and the budget proposal's end notices with a too_large branch; the scope_refused words are the same fixed words." },
+    { "phrase": "does not allow AI-written text", "file": "supabase/migrations/20261124100350_grants_writer_model_save.sql", "why": "The notice of a draft the funder's rule stopped (scope_refused)." },
+    { "phrase": "does not allow AI-written text", "file": "supabase/migrations/20261124100360_grants_writer_edits.sql", "why": "The notice of a guided edit the funder's rule stopped (scope_refused)." },
+    { "phrase": "does not allow AI-written text", "file": "supabase/migrations/20261124100370_grants_writer_rebase.sql", "why": "The notice of a draft the funder's rule stopped, as re-created there (scope_refused)." },
+    { "phrase": "does not allow AI-written text", "file": "supabase/migrations/20261124100410_grants_writer_budget_model.sql", "why": "The notice of a budget proposal the funder's rule stopped (scope_refused)." },
+    { "phrase": "does not allow AI-written text", "file": "supabase/migrations/20261124100540_grants_writer_error_detail.sql", "why": "Task FW-f fix round 1 re-creates the draft's and the budget proposal's end notices with a too_large branch; the scope_refused words are the same fixed words." },
     { "phrase": "does not allow substantial AI-written text", "file": "src/app/(app)/clients/[clientId]/grants/applications/[applicationId]/writing/page.tsx", "why": "Names the funder's no_substantial_ai rule on the Writing page in the same way. Kept by ruling T28-b (staff screen; the Phase 3 rule label \"No substantial AI-written text\" is the precedent)." }
   ],
   "exactExclusions": [

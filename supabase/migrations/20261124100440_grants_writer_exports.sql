@@ -27,7 +27,7 @@
 
 -- ---------------------------------------------------------------- the vault takes the client package's ZIP
 
--- As in 20261114000200_grants_documents.sql (the newest definitions); new: application/zip and .zip, for grant evidence only
+-- As in 20261124000002_grants_documents.sql (the newest definitions); new: application/zip and .zip, for grant evidence only
 alter table public.vault_documents drop constraint vault_documents_mime_check;
 alter table public.vault_documents add constraint vault_documents_mime_check
   check (mime in ('application/pdf', 'image/jpeg', 'image/png', 'image/heic', 'text/plain',
@@ -37,7 +37,7 @@ alter table public.vault_documents add constraint vault_documents_file_name_chec
   check (file_name ~ '^[a-z]+(-[a-z]+)*-[1-9][0-9]*\.(pdf|jpg|png|heic|txt|docx|zip)$');
 alter table public.vault_documents add constraint vault_documents_zip_check check (mime <> 'application/zip' or class = 'grant_evidence');
 
--- sync S2 (ruling S2-c): Phase 3's 20261115003900_grants_consents.sql adds the same key first; add it only where it is absent
+-- sync S2 (ruling S2-c): Phase 3's 20261124000132_grants_consents.sql adds the same key first; add it only where it is absent
 do $$ begin
   if not exists (select 1 from pg_constraint where conname = 'grant_documents_workspace_id_id_key' and conrelid = 'public.grant_documents'::regclass) then
     alter table public.grant_documents add constraint grant_documents_workspace_id_id_key unique (workspace_id, id);

@@ -40,7 +40,7 @@ alter table public.grant_proposal_sections
   add constraint grant_proposal_sections_write_error_check check (write_error in ('refused', 'bad_output', 'http_error', 'cap_reached', 'scope_refused',
                                                                                   'not_saved', 'changed', 'failed', 'edit_refused', 'stale'));
 
--- As 20261120001100, with the stale end's words.
+-- As 20261124100360, with the stale end's words.
 -- Ends p_section_id's open write request (if it is of p_client_id and still open) with write_error p_error and write_error_reason
 -- p_reason, and tells the person who asked what to do next, keyed by the section so a later round refreshes the notice. No API role
 -- calls it.
@@ -72,7 +72,7 @@ end;
 $$;
 revoke execute on function private.grant_section_write_ended(bigint, bigint, text, text) from public, anon, authenticated, service_role;
 
--- As 20261120001100, with stale (the job found the research changed since the request, and made no call).
+-- As 20261124100360, with stale (the job found the research changed since the request, and made no call).
 -- The write_section job's end without a version (service role; scopedDb passes the job's client): the run's outcome (refused, bad_output,
 -- http_error, cap_reached, scope_refused, stale), not_saved for an answered run whose text was lost or refused at the save, changed for a
 -- section whose text changed since the request, or edit_refused for an edit editAllowed refused, with p_reason its reason (and only
@@ -92,7 +92,7 @@ $$;
 revoke execute on function public.grant_section_write_end(bigint, bigint, text, text) from public, anon, authenticated;
 grant execute on function public.grant_section_write_end(bigint, bigint, text, text) to service_role;
 
--- As 20261120000600, with the stale words.
+-- As 20261124100330, with the stale words.
 -- After a request of p_user's ended in the plan: once none of their sections in it is still asked for, one notice to them (keyed by the
 -- proposal, so a later round refreshes it), linking to the Plan page. No API role calls it.
 create or replace function private.grant_plan_notes_told(p_proposal_id bigint, p_user uuid) returns void
@@ -123,7 +123,7 @@ end;
 $$;
 revoke execute on function private.grant_plan_notes_told(bigint, uuid) from public, anon, authenticated, service_role;
 
--- ---------------------------------------------------------------- the shared version write (as 20261120001000, with rebase and GR101)
+-- ---------------------------------------------------------------- the shared version write (as 20261124100350, with rebase and GR101)
 
 -- A version of p_s (spec §5.2, §10.3, §10.4), with p_p its proposal, both locked by the caller. Ruling T10-c: the version is ai_derived
 -- when p_author is 'model' or its parent p_parent_version_id (a version of this section) is ai_derived, and an ai_derived version asks
@@ -273,7 +273,7 @@ $$;
 revoke execute on function private.grant_writer_rebase(jsonb, bigint, bigint), private.grant_writer_rebase_flagged(jsonb, jsonb, jsonb)
   from public, anon, authenticated, service_role;
 
--- ---------------------------------------------------------------- staff saves (as 20261120001000, with the revert across research)
+-- ---------------------------------------------------------------- staff saves (as 20261124100350, with the revert across research)
 
 -- A staff version of a section (spec §5.2, §10.3, §10.4): p_action manual_edit saves p_body on top of p_parent_version_id, which must be
 -- the section's current version (null for its first); revert copies the body of p_parent_version_id, a version of this section, as a new
@@ -430,7 +430,7 @@ begin
 end;
 $$;
 
--- ---------------------------------------------------------------- the plan after a move (as 20261120000600, with plan_changed_refs)
+-- ---------------------------------------------------------------- the plan after a move (as 20261124100330, with plan_changed_refs)
 
 -- Writes the plan from p_skeleton, the Skeleton (src/lib/grants/writer/plan/skeleton.ts) the server action built from the proposal's input:
 -- the sections replace the plan's (only while no section has a version), the unplaced criteria and hand checks go on the proposal, and a

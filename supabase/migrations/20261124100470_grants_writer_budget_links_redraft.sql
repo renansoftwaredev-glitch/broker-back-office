@@ -1,17 +1,22 @@
--- Grant writer Phase 4 Task 13 (spec §11; ruling T10-c): "Start this section over by hand". Under a funder rule that does not allow
--- AI-written text, AI-derived text can be neither edited nor restored (GR043, GR046); the section editor offers to start it over instead: a
--- staff save of an empty body with no parent, which is hand-written (no AI-derived parent), so it asks no gate.
---  * public.grant_section_version_save (re-created, full body, as 20261120001200): a manual_edit of the empty body {"paragraphs": []} with
---    no parent saves on top of the section's current version when that version is ai_derived (fix round 1, review I3: never on top of
---    hand-written text, so a start over from a page opened earlier cannot blank a person's newer save). Every other manual_edit still names
---    the section's current version as its parent (40001 otherwise). Nothing is lost: every earlier version stays in the history. With no
---    parent it is written on the proposal's research, so it is also the way on for AI-drafted text that new research left on the earlier
---    research (I1).
---  * private.grant_section_version_write (re-created, full body, as 20261120001200; fix round 1, review I2): a revert while the proposal's
---    research has been replaced by newer research is refused (GR101, T12-d), as every other write already waits for the take.
+-- Grant writer Phase 4 fix wave FW-d2 (ruling FW-d2; whole-branch review M2): a budget link (grant_budget_links) names a sentence of a
+-- section by its id, and the checks (grant_budget_confirm, private.grant_writer_ready_check, reconcile in src/lib/grants/writer/budget/
+-- reconcile.ts) only ask that a sentence with that id is in the section's current text. A model answer is numbered from 1 (bodyOf), so
+-- after a redraft a line stayed "explained" by an unrelated sentence.
+--  * private.grant_section_version_write (re-created, full body, as 20261124100400; every version save passes through it): a save that does
+--    not keep its parent's sentence ids clears the section's budget links and returns a confirmed budget to draft when a line of it lost a
+--    link; the lines then need a link or a note before the budget is confirmed again. It clears for draft, regenerate, improve_clarity,
+--    strengthen_evidence and align_criteria (the model's answer, numbered afresh), revert (the restored version's ids) and a manual_edit
+--    with no parent (a start over, or a section's first text), and for any action added later; it keeps them for a manual_edit on top of
+--    the current version (the editor keeps a kept sentence's id), a rebase (the same sentences, changed cites taken out) and
+--    review_suggestion (one sentence's text replaced in place), except (ruling FW-d2-b, fix round 1, review I1) a link to a sentence the
+--    new body does not have, which goes by id: the editor gives a new sentence the highest id plus one, so a removed sentence's id can come
+--    back on unrelated text. Each clearing is audited (grant_budget.links_clear), in the saver's name.
 
--- The shared version write, as 20261120001200 (see its comment there), and: a revert while the proposal's research is replaced by newer
--- research is refused (GR101).
+-- ---------------------------------------------------------------- the shared version write
+
+-- The shared version write, as 20261124100400 (see its comment there, and 20261124100380's), and (FW-d2) a save that does not keep its
+-- parent's sentence ids clears the section's budget links, and one that keeps them clears the links to sentences it took out (FW-d2-b),
+-- returning a confirmed budget whose line lost one to draft.
 create or replace function private.grant_section_version_write(p_s public.grant_proposal_sections, p_p public.grant_proposals, p_body jsonb, p_action text,
                                                                p_author text, p_run_id bigint, p_parent_version_id bigint, p_trace_flags jsonb, p_dropped int,
                                                                p_by uuid, out o_id bigint, out o_no int, out o_flags int, out o_over boolean, out o_asked int)
@@ -24,6 +29,8 @@ declare
   v_chars int;
   v_parent public.grant_section_versions;
   v_ai boolean;
+  v_cleared bigint;
+  v_drafted boolean;
 begin
   select v.* into v_parent from public.grant_section_versions v where v.id = p_parent_version_id and v.section_id = p_s.id;
   v_ai := p_author = 'model' or coalesce(v_parent.ai_derived, false);
@@ -95,7 +102,36 @@ begin
   select p_s.client_id, p_s.workspace_id, o_id, p_p.input_id, (x ->> 'id')::bigint, c.key
   from jsonb_path_query(p_body, '$.paragraphs[*].sentences[*]') x, jsonb_array_elements_text(x -> 'cites') c (key)
   where exists (select 1 from public.grant_writer_refs r where r.input_id = p_p.input_id and r.ref_key = c.key);
+  -- T14-a: a cite of a line of the proposal's current budget
+  insert into public.grant_section_cites (client_id, workspace_id, version_id, input_id, sentence_id, budget_line_id)
+  select p_s.client_id, p_s.workspace_id, o_id, p_p.input_id, (x ->> 'id')::bigint, l.id
+  from jsonb_path_query(p_body, '$.paragraphs[*].sentences[*]') x
+  cross join lateral jsonb_array_elements_text(x -> 'cites') c (key)
+  join public.grant_budget_lines l on c.key = 'budget:' || l.id
+  join public.grant_budgets b on b.id = l.budget_id and b.proposal_id = p_p.id and b.current;
   update public.grant_proposal_sections s set current_version_id = o_id where s.id = p_s.id;
+
+  -- FW-d2: a budget link names a sentence by its id, so a save that does not keep the parent's sentence ids (a model answer, numbered from
+  -- 1; a restored version, with its own; a start over, with no parent) clears the section's links, and a confirmed budget a line of which
+  -- lost one goes back to draft. A hand edit, a rebase and "Use this wording" keep each kept sentence's id: their links stay, but
+  -- (FW-d2-b) a link to a sentence the save took out goes too, by id only, so a sentence added later with that id (the editor gives the
+  -- next one the highest id plus one) never inherits it. Audited when a link is cleared, with the links the section keeps.
+  with gone as (delete from public.grant_budget_links k
+                where k.section_id = p_s.id
+                  and (not (p_action in ('manual_edit', 'rebase', 'review_suggestion') and p_parent_version_id is not null)
+                       or not exists (select 1 from jsonb_path_query(p_body, '$.paragraphs[*].sentences[*].id') i where i = to_jsonb(k.sentence_id)))
+                returning k.line_id),
+       drafted as (update public.grant_budgets b set status = 'draft', confirmed_by = null, confirmed_at = null
+                   where b.proposal_id = p_p.id and b.current and b.status = 'confirmed'
+                     and exists (select 1 from gone join public.grant_budget_lines l on l.id = gone.line_id where l.budget_id = b.id)
+                   returning b.id)
+  select (select count(*) from gone), exists (select 1 from drafted) into v_cleared, v_drafted;
+  if v_cleared > 0 then
+    perform private.audit((select c.agency_id from public.clients c where c.id = p_s.client_id), p_s.client_id, 'grant_budget.links_clear', 'grant_section',
+      p_s.id::text, jsonb_build_object('links', v_cleared),
+      jsonb_build_object('links', (select count(*) from public.grant_budget_links k where k.section_id = p_s.id), 'version_id', o_id, 'action', p_action,
+                         'budget_to_draft', v_drafted), p_by);
+  end if;
 
   -- spec §10.2: a gap sentence opens a request for its need, once while one is open
   insert into public.grant_writer_requests (client_id, workspace_id, proposal_id, section_id, needed_fact_key, needed_doc_kind, needed_other, question,
@@ -115,76 +151,3 @@ end;
 $$;
 revoke execute on function private.grant_section_version_write(public.grant_proposal_sections, public.grant_proposals, jsonb, text, text, bigint, bigint,
   jsonb, int, uuid) from public, anon, authenticated, service_role;
-
--- A staff version of a section (spec §5.2, §10.3, §10.4): p_action manual_edit saves p_body on top of p_parent_version_id, which must be
--- the section's current version (null for its first); Task 13 (T10-c): an empty body with no parent starts the section over by hand, on
--- top of a current version that is ai_derived. revert copies the body of p_parent_version_id, a version of this section, as a new number
--- (p_body null), never while the proposal's research is replaced (GR101).
--- T12-a: a version written on other research than the proposal's comes back rebased onto it (private.grant_writer_rebase), and
--- p_trace_flags then holds rebaseBody's source_changed flags, on exactly the sentences that lost a cite.
--- The body is checked and written by private.grant_section_version_write: the flags stored are its structural flags plus p_trace_flags,
--- the number_untraced and name_untraced flags the server action's checkDraft found (and the parent's source_changed flags that still hold,
--- T12-c); counts, over_limit, cites, the current version and gap requests as that helper says. Hand-written text calls no AI gate; a hand
--- edit on top of an ai_derived version, or a revert to one, is ai_derived too and asks the gate first (ruling T10-c). Returns the
--- version's id. 42501 for a section the caller does not reach; 22023 off drafting or outside the platform, for another action, a body or
--- trace flags in another form, a revert with a body or to another section's version; GR103 before the plan is confirmed; GR043 or GR046
--- for AI-derived text the funder's rule does not allow now; GR101 for a hand edit on top of text written on other research (it is
--- rebased first); GR044 for a sentence or need with a promise, odds or AI-tool word; 40001 when the section changed since the page read
--- it. Audited.
-create or replace function public.grant_section_version_save(p_section_id bigint, p_body jsonb, p_action text, p_parent_version_id bigint,
-                                                             p_trace_flags jsonb) returns bigint
-language plpgsql security definer set search_path = ''
-as $$
-declare
-  v_s public.grant_proposal_sections;
-  v_p public.grant_proposals;
-  v_body jsonb := p_body;
-  v_from public.grant_section_versions;
-  v_w record;
-  v_me uuid := (select auth.uid());
-begin
-  select s.* into v_s from public.grant_proposal_sections s
-  where s.id = p_section_id and s.workspace_id in (select private.grant_workspace_ids());
-  if not found then
-    raise exception 'section not found' using errcode = '42501';
-  end if;
-  v_p := private.grant_plan_proposal(v_s.proposal_id); -- reach, drafting and the platform's track; the proposal locked first, as the plan writers
-  select s.* into v_s from public.grant_proposal_sections s where s.id = p_section_id for update;
-  if v_p.plan_confirmed_at is null then
-    raise exception 'Confirm the application plan before writing sections.' using errcode = 'GR103';
-  end if;
-
-  if p_action = 'manual_edit' then
-    -- T10-c: the empty body with no parent starts AI-derived text over by hand (fix round 1, I3: only AI-derived text)
-    if v_s.current_version_id is distinct from p_parent_version_id
-       and not (p_parent_version_id is null and p_body = '{"paragraphs": []}'::jsonb
-                and coalesce((select v.ai_derived from public.grant_section_versions v where v.id = v_s.current_version_id), false)) then
-      raise exception 'This section changed while you were editing. Open it again.' using errcode = '40001';
-    end if;
-  elsif p_action = 'revert' then
-    if p_body is not null then
-      raise exception 'A revert copies the version it names.' using errcode = '22023';
-    end if;
-    select v.* into v_from from public.grant_section_versions v where v.id = p_parent_version_id and v.section_id = v_s.id;
-    if not found then
-      raise exception 'Choose a version of this section.' using errcode = '22023';
-    end if;
-    -- T12-a: text written on other research comes back with its changed sources taken out, flagged as a rebase flags them
-    v_body := case when v_from.input_id = v_p.input_id then v_from.body else private.grant_writer_rebase(v_from.body, v_from.input_id, v_p.input_id) end;
-    if not private.grant_writer_rebase_flagged(v_from.body, v_body, coalesce(p_trace_flags, '[]')) then
-      raise exception 'These flags are not in the expected form.' using errcode = '22023';
-    end if;
-  else
-    raise exception 'Staff save a hand edit or go back to an earlier version.' using errcode = '22023';
-  end if;
-
-  select * into v_w from private.grant_section_version_write(v_s, v_p, v_body, p_action, 'staff', null, p_parent_version_id, p_trace_flags, 0, v_me);
-  perform private.audit((select c.agency_id from public.clients c where c.id = v_s.client_id), v_s.client_id,
-    case p_action when 'revert' then 'grant_section.revert' else 'grant_section.save' end, 'grant_section', v_s.id::text,
-    jsonb_build_object('version_id', v_s.current_version_id),
-    jsonb_build_object('version_id', v_w.o_id, 'version_no', v_w.o_no, 'flags', v_w.o_flags, 'over_limit', v_w.o_over, 'requests', v_w.o_asked), v_me);
-  return v_w.o_id;
-end;
-$$;
-revoke execute on function public.grant_section_version_save(bigint, jsonb, text, bigint, jsonb) from public, anon, service_role;
-grant execute on function public.grant_section_version_save(bigint, jsonb, text, bigint, jsonb) to authenticated;

@@ -63,8 +63,8 @@ describe("the pgTAP copies of the case tables", () => {
     };
     const body = (file: string, fn: string) =>
       new RegExp(`create function private\\.${fn}\\(\\) returns text[\\s\\S]*?select '([^']*)'::text`).exec(readFileSync(`supabase/migrations/${file}`, "utf8"))?.[1];
-    expect(body("20261120000600_grants_writer_plan.sql", "grant_js_space")).toBe(ranges(/^\s$/u));
-    expect(body("20261120000900_grants_writer_versions.sql", "grant_js_number")).toBe(ranges(/^\p{N}$/u));
+    expect(body("20261124100330_grants_writer_plan.sql", "grant_js_space")).toBe(ranges(/^\s$/u));
+    expect(body("20261124100340_grants_writer_versions.sql", "grant_js_number")).toBe(ranges(/^\p{N}$/u));
   });
 
   it("$words$: bannedIn gives each sample's hit, and every pattern of BANNED_WORDS is the first match of a sample", () => {

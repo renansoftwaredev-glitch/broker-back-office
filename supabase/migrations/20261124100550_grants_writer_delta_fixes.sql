@@ -2,18 +2,18 @@
 -- text and the three approvals that asked only the TypeScript twin now ask the SQL twin, private.grant_writer_input_current, as every other
 -- model save and the move and the release do (ruling S3-d). Research that is not current refuses GR101 hint versions. Each function
 -- re-created here carries its newest body with only that change, and keeps its security settings, search_path and grants:
---  * public.grant_review_save (from 20261120001700): before any result of the round is saved. The review_proposal job ends its round stale
+--  * public.grant_review_save (from 20261124100430): before any result of the round is saved. The review_proposal job ends its round stale
 --    for this refusal (review-proposal.ts), as for its own check before the call.
---  * public.grant_plan_notes_save (from 20261120002910): before notes are saved (a request ended without notes asks nothing). The
+--  * public.grant_plan_notes_save (from 20261124100460): before notes are saved (a request ended without notes asks nothing). The
 --    write_outline job then ends the request stale (write-outline.ts), as for its own check before the call.
---  * public.grant_plan_confirm (from 20261120001200), public.grant_budget_confirm (from 20261120001400) and
---    public.grant_writer_signoff_add (from 20261120002910): first, once the caller's reach is known (confirmPlan, confirmBudget and
+--  * public.grant_plan_confirm (from 20261124100370), public.grant_budget_confirm (from 20261124100390) and
+--    public.grant_writer_signoff_add (from 20261124100460): first, once the caller's reach is known (confirmPlan, confirmBudget and
 --    recordSignoff refuse the same research in TypeScript first).
 -- For a fixture input private.grant_writer_input_current answers as before: current while nothing supersedes it.
 
 -- ---------------------------------------------------------------- the model saves
 
--- As 20261120001700 (its comment there holds); new: GR101 hint versions while the round's research is not current.
+-- As 20261124100430 (its comment there holds); new: GR101 hint versions while the round's research is not current.
 create or replace function public.grant_review_save(p_review_id bigint, p jsonb) returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -120,7 +120,7 @@ $$;
 revoke execute on function public.grant_review_save(bigint, jsonb) from public, anon, authenticated;
 grant execute on function public.grant_review_save(bigint, jsonb) to service_role;
 
--- As 20261120002910 (its comment there holds); new: notes are saved only on current research, else GR101 hint versions.
+-- As 20261124100460 (its comment there holds); new: notes are saved only on current research, else GR101 hint versions.
 create or replace function public.grant_plan_notes_save(p_section_id bigint, p_notes jsonb, p_run_id bigint) returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -166,7 +166,7 @@ grant execute on function public.grant_plan_notes_save(bigint, jsonb, bigint) to
 
 -- ---------------------------------------------------------------- the approvals
 
--- As 20261120001200 (its comment there holds); new: GR101 hint versions first while the proposal's research is not current.
+-- As 20261124100370 (its comment there holds); new: GR101 hint versions first while the proposal's research is not current.
 create or replace function public.grant_plan_confirm(p_proposal_id bigint) returns void
 language plpgsql security definer set search_path = ''
 as $$
@@ -199,7 +199,7 @@ $$;
 revoke execute on function public.grant_plan_confirm(bigint) from public, anon, service_role;
 grant execute on function public.grant_plan_confirm(bigint) to authenticated;
 
--- As 20261120001400 (its comment there holds); new: GR101 hint versions first while the budget's research is not current (grant_budget_open
+-- As 20261124100390 (its comment there holds); new: GR101 hint versions first while the budget's research is not current (grant_budget_open
 -- has refused a budget on research the proposal moved off).
 create or replace function public.grant_budget_confirm(p_budget_id bigint, p_unlinked_notes jsonb) returns void
 language plpgsql security definer set search_path = ''
@@ -279,7 +279,7 @@ $$;
 revoke execute on function public.grant_budget_confirm(bigint, jsonb) from public, anon, service_role;
 grant execute on function public.grant_budget_confirm(bigint, jsonb) to authenticated;
 
--- As 20261120002910 (its comment there holds); new: GR101 hint versions while the proposal's research is not current, once its reach, its
+-- As 20261124100460 (its comment there holds); new: GR101 hint versions while the proposal's research is not current, once its reach, its
 -- track and its stage are known.
 create or replace function public.grant_writer_signoff_add(p_proposal_id bigint, p jsonb) returns bigint
 language plpgsql security definer set search_path = ''
