@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(29);
+select plan(30);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -24,7 +24,8 @@ end $$;
 -- one type per line (F3), H a sentence of applicant types just before a list (F4), I two definitions, one with a figure (F6). Fix round 2
 -- (fr7-fix1-re-review.md, ruling FR-bj) adds sections J to Q at 90,000 to 160,000, the re-review's eight too-loose texts, and R, a lead-in
 -- that reads as a list of who may apply. Each section's quotes are its own: one agency's rules are unique by kind, rule and quote, so two
--- sections quoting the same words would draft one rule. Every unclear case now fails toward needs verification: an `other` entry joins a list only on such a
+-- sections quoting the same words would draft one rule. Fix round 3 (ruling FR-bk) adds S, WL2's shape: a "may apply" lead-in, then a
+-- definition of local government longer than 300 characters (dropped), then bullets of three coded and two uncoded types. Every unclear case now fails toward needs verification: an `other` entry joins a list only on such a
 -- lead-in, and a list whose lead-in says all, each, both or every groups nothing.
 insert into auth.users (id) values ('b0000000-0000-0000-0000-000000000002'), ('b0000000-0000-0000-0000-000000000003');
 insert into agencies (name) values ('agency-a');
@@ -107,7 +108,12 @@ insert into grant_knowledge_sections (version_id, item_id, section_no, heading, 
      || '• Be a nonprofit organization holding 501(c)(3) status • Serve residents of Appalachian counties in Kentucky'),
     (19, 'Section R. Any of These', 170000,
      'Eligible applicants include any of the following: • Land Clearance Authority or another quasi-governmental entity of a local '
-     || 'government. • Federally recognized Indian Tribe other than in Alaska. • Nonprofits having a 501(c)(3) status with the IRS.')
+     || 'government. • Federally recognized Indian Tribe other than in Alaska. • Nonprofits having a 501(c)(3) status with the IRS.'),
+    (20, 'Section S. Who May Apply Here', 180000,
+     'Only these types of organizations may apply for this grant. ' || 'Local government means a county, borough, municipality, city, town, township, parish, local public authority, school district, special district, intrastate district, council of governments, and any other agency or instrumentality of a multi-, regional, or intra-State or local government, as those terms are used in this notice.' || ' • Redevelopment Agency that is '
+     || 'chartered or otherwise sanctioned by a State. • Federally recognized Indian Tribal governments of the region. • Nonprofit '
+     || 'organizations with tax-exempt status. • Qualified community development entity named by the Treasury. • Independent school '
+     || 'districts of the region.')
   ) t (n, heading, at, body)
   where i.title = 'RG NOFO';
 -- F2: one list in two windows of the document at 50,000; the third entry is in both (the overlap), read in the first
@@ -218,7 +224,13 @@ select public.grant_profile_save(jsonb_build_object('opportunity_id', (select id
     pg_temp.req(66, 18, 'Serve residents of Appalachian counties in Kentucky', '{"kind": "other", "rule": {}}'),
     pg_temp.req(67, 19, 'Land Clearance Authority or another quasi-governmental entity of a local government.', '{"kind": "other", "rule": {}}'),
     pg_temp.req(68, 19, 'Federally recognized Indian Tribe other than in Alaska.', pg_temp.codes('07')),
-    pg_temp.req(69, 19, 'Nonprofits having a 501(c)(3) status with the IRS.', pg_temp.codes('12')))));
+    pg_temp.req(69, 19, 'Nonprofits having a 501(c)(3) status with the IRS.', pg_temp.codes('12')),
+    pg_temp.req(70, 20, 'Local government means a county, borough, municipality, city, town, township, parish, local public authority, school district, special district, intrastate district, council of governments, and any other agency or instrumentality of a multi-, regional, or intra-State or local government, as those terms are used in this notice.', pg_temp.codes('01', '02', '04', '05', '08')),
+    pg_temp.req(71, 20, 'Redevelopment Agency that is chartered or otherwise sanctioned by a State.', '{"kind": "other", "rule": {}}'),
+    pg_temp.req(72, 20, 'Federally recognized Indian Tribal governments of the region.', pg_temp.codes('07')),
+    pg_temp.req(73, 20, 'Nonprofit organizations with tax-exempt status.', pg_temp.codes('12')),
+    pg_temp.req(74, 20, 'Qualified community development entity named by the Treasury.', '{"kind": "other", "rule": {}}'),
+    pg_temp.req(75, 20, 'Independent school districts of the region.', pg_temp.codes('05')))));
 reset role;
 
 set local role authenticated;
@@ -318,6 +330,9 @@ select results_eq($$select * from pg_temp.drafted('Section Q.')$$,
 select results_eq($$select * from pg_temp.drafted('Section R.')$$,
   $$values (67, 'applicant_type'::text, '{"codes": ["07", "12", "25"]}'::text)$$,
   'a lead-in that reads as a list of who may apply ("include any of the following") still groups the entries no code names, with 25');
+select results_eq($$select * from pg_temp.drafted('Section S.')$$,
+  $$values (71, 'applicant_type'::text, '{"codes": ["05", "07", "12", "25"]}'::text)$$,
+  'round 3: the lead-in is read with the dropped definition cut out, so "may apply" before it groups the list, with 25');
 
 -- ---------------------------------------------------------------- removing one entry resets the list's rule (as T28a-a I-A)
 

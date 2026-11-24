@@ -1,5 +1,6 @@
 -- Grant intelligence Phase 3 FR-7 (ruling FR-bg; task-fr7-brief.md §1), with fix round 1 (ruling FR-bh; fr7-review.md F1 to F6, F9, F11)
--- and fix round 2 (ruling FR-bj; fr7-fix1-re-review.md): every unclear case fails toward needs verification, as drafting did before FR-7.
+-- and fix round 2 (ruling FR-bj; fr7-fix1-re-review.md): every unclear case fails toward needs verification, as drafting did before FR-7,
+-- and fix round 3 (ruling FR-bk): a list's lead-in is read with each dropped definition cut out, back to the statement before it.
 -- Phase 4's WL2 on EPA-OLEM-OBLR-26-02 drafted each entry of the notice's who-may-apply list as its own hard rule (10 of them), and the
 -- definition of a local government as a rule too. The engine requires every approved hard rule on its own (eligibility/decide.ts), so
 -- approving one entry refused every other type of applicant. 20261124000211 is unchanged; each function re-created here carries its full body
@@ -48,8 +49,9 @@ drop function private.grant_profile_drafts(bigint, bigint);
 --    co-applicants, subgrantees, collaborating, secondary, fiscal agents; F5).
 --  * A run's list is from its first bulleted entry (b0) to its last, all between included (a note inside a bullet), and the applicant_type
 --    entries before b0 whose quote says none of only, must, shall, lead, primary or prime (a sentence of types just before the list, F4),
---    when it has two bulleted entries and an applicant type. Its lead-in is the text from 300 characters before the run's first entry up to
---    b0, through the quotes of the rows before b0, read in one window (round 2):
+--    when it has two bulleted entries and an applicant type. Its lead-in is the text up to b0, through the quotes of the rows before b0,
+--    from the end of the statement before the run (or its window's start), at most 1,000 characters before the run's first entry, read in
+--    one window, with the quote of each dropped definition cut out, so a definition is never its last sentence (rounds 2 and 3):
 --      - one that cannot be read in one window, or says all, each, both, every, following criteria or following requirements, groups
 --        nothing: every entry keeps its own rule (F1b);
 --      - an `other` entry joins only when the lead-in says none of must, shall or required and its last sentence reads as a list of who may
@@ -79,6 +81,9 @@ as $$
     select e0.id, e0.doc, e0.section_id, e0.char_start, e0.char_end, e0.quote, case when e0.def then 'other' else e0.kind end as kind,
            case when e0.def then '{}'::jsonb else e0.rule end as rule, e0.url, e0.cite, e0.s_text, e0.s_start, e0.s_end, e0.def
     from e0 where not (e0.def and e0.kind = 'applicant_type')
+  ), dd as (
+    -- the dropped definitions, cut out of a lead-in (round 3)
+    select e0.doc, e0.char_start, e0.char_end from e0 where e0.def and e0.kind = 'applicant_type' and e0.char_start is not null
   ), m as (
     select e.*,
       not e.def and e.char_start is not null and e.s_text is not null
@@ -107,21 +112,29 @@ as $$
   ), l as (
     select r.*, count(*) filter (where r.bulleted and r.entry) over w as bullets,
            min(r.char_start) filter (where r.bulleted and r.entry) over w as b0, max(r.char_start) filter (where r.bulleted and r.entry) over w as b1,
-           first_value(r.char_start) over wo as r0, first_value(r.section_id) over wo as r_section,
+           first_value(r.char_start) over wo as r0, first_value(r.section_id) over wo as r_section, first_value(r.prev_end) over wo as r_prev_end,
            first_value(r.section_id) over wb as b_section -- b0's window
     from r window w as (partition by r.doc, r.run), wo as (partition by r.doc, r.run order by r.char_start, r.id),
                   wb as (partition by r.doc, r.run order by r.bulleted and r.entry desc, r.char_start, r.id)
   ), t as (
-    -- the lead-in: from 300 characters before the run's first entry (r0) up to b0, through the rows before b0, in a window that holds the
-    -- rows (b0's, else r0's), clipped at that window's start; null when neither holds them. `last` is its last sentence, bullets aside.
+    -- the lead-in, up to b0 through the rows before it, in a window that holds those rows (b0's, else r0's; null when neither does): from
+    -- the end of the statement before the run, or the window's start, at most 1,000 characters before r0, with the dropped definitions in
+    -- it cut out (each leaves one space). `last` is its last sentence, bullets aside.
     select l.*, w.lead, substring(regexp_replace(w.lead, '[\s•●○◦▪▫■□‣⁃∙·➢►▶✓✔❖*–—\uF0B7-]+$', '') from '([^.!?]*[.!?]?)$') as last
     from l
     left join public.grant_knowledge_sections bs on bs.id = l.b_section
     left join public.grant_knowledge_sections rs on rs.id = l.r_section
-    cross join lateral (select case
-        when bs.char_start <= l.r0 then substr(bs.text, greatest(l.r0 - 300, bs.char_start) - bs.char_start + 1, l.b0 - greatest(l.r0 - 300, bs.char_start))
-        when rs.char_end >= l.b0 then substr(rs.text, greatest(l.r0 - 300, rs.char_start) - rs.char_start + 1, l.b0 - greatest(l.r0 - 300, rs.char_start))
-      end as lead) w
+    cross join lateral (select case when bs.char_start <= l.r0 then bs.text when rs.char_end >= l.b0 then rs.text end as text,
+                               case when bs.char_start <= l.r0 then bs.char_start when rs.char_end >= l.b0 then rs.char_start end as start) win
+    cross join lateral (select least(greatest(coalesce(l.r_prev_end, win.start), l.r0 - 1000, win.start), l.r0) as at) f
+    cross join lateral (
+      select case when win.text is null or l.b0 is null then null
+                  else coalesce(string_agg(substr(win.text, s.a - win.start + 1, s.b - s.a), ' ' order by s.a), '') end as lead
+      from (select coalesce(lag(x.ce) over (order by x.cs, x.ce), f.at) as a, x.cs as b
+            from (select greatest(dd.char_start, f.at) as cs, least(dd.char_end, l.b0) as ce from dd
+                  where dd.doc = l.doc and dd.char_end > f.at and dd.char_start < l.b0
+                  union all select l.b0, l.b0) x) s
+      where s.b > s.a) w
   ), u as (
     select t.*, coalesce(case
         when not (t.entry and t.bullets >= 2 and t.char_start <= t.b1) then false
