@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(163);
+select plan(167);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -467,6 +467,47 @@ update clients set timezone = 'Pacific/Pago_Pago' where name = 'F';
 select is(pg_temp.check(pg_temp.forged('{packet,client,facts,0}', jsonb_build_object('id', fact_west, 'claim_type', 'verified_fact',
             'claim', 'The office opens at nine.', 'quote', null))), 'ok', 'S3-e: a fact whose last day is the client''s day (UTC-11) still holds') from ox;
 update clients set timezone = 'UTC' where name = 'F';
+-- sync S4 (Phase 3's FR-7 round 8, 20261124100212): a who-may-apply list read from the notice drafts one `other` rule judged by hand. Its ref
+-- is the list's own words and its first statement's quote; the judgement that meets it is a fact with no key; a rule no longer approved
+-- (a statement of it removed) is no ref. The rows are written here and deleted again.
+insert into grant_knowledge_sections (version_id, item_id, section_no, heading, char_start, char_end, section_hash, text)
+  select v.id, v.item_id, 4, 'Who may apply', 0, char_length(t.body), repeat('4', 64), t.body
+  from grant_knowledge_versions v, (values ('Eligible applicants: • Small businesses of the county. • Nonprofit organizations of the county.')) t (body)
+  where v.item_id = pg_temp.k();
+insert into grant_profile_items (profile_id, position, origin, part, claim_type, text, value, section_id, quote, char_start, char_end, page, occurrences, support)
+  select pg_temp.prof(), v.n, 'extract', 'eligibility', 'official_requirement', v.q,
+         jsonb_build_object('kind', 'applicant_type', 'rule', jsonb_build_object('codes', jsonb_build_array(v.code))), s.id, v.q,
+         strpos(s.text, v.q) - 1, strpos(s.text, v.q) - 1 + char_length(v.q), 1, 1, 'code'
+  from grant_knowledge_sections s, (values (40, 'Small businesses of the county.', '23'), (41, 'Nonprofit organizations of the county.', '12')) v (n, q, code)
+  where s.id = pg_temp.sec(4);
+select is((select jsonb_agg(jsonb_build_array(d.kind, d.rule, d.quote, cardinality(d.item_ids))) from private.grant_profile_drafts(pg_temp.prof(), (select agency from fx)) d),
+  '[["other", {}, "Small businesses of the county. • Nonprofit organizations of the county.", 2]]'::jsonb, 'S4: the list drafts one rule judged by hand');
+insert into grant_requirements (opportunity_id, owner_agency_id, kind, rule, requirement_text, citation_url, citation_section, severity, origin, review_state,
+                                derived_from_hash, approved_hash, profile_item_id)
+  select pg_temp.g(), x.agency, d.kind, d.rule, d.quote, d.citation_url, d.citation_section, 'hard', 'document_extract', 'approved', 'h-1', 'h-1', d.item_id
+  from fx x cross join lateral private.grant_profile_drafts(pg_temp.prof(), x.agency) d;
+create temp table s4 as select id as rule, requirement_text as words from grant_requirements where citation_section like 'Who may apply%';
+insert into grant_facts (client_id, workspace_id, field_key, claim, value, source, state, confirmed_by, confirmed_at, confirm_note, requirement_id)
+  select a.client_id, a.workspace_id, null, 'A small business of the county.', '{"outcome": "met"}', 'staff_entry', 'confirmed',
+         '11111111-1111-1111-1111-111111111111', now(), 'Read the filing', (select rule from s4)
+  from grant_applications a where a.id = (select app from fx);
+select pg_temp.restore();
+create function pg_temp.s4(p_quote text) returns text language sql as $$
+  select pg_temp.check(jsonb_set(jsonb_set(pk.j, '{packet,requirements,rules,1}', jsonb_build_object('id', s4.rule, 'kind', 'other', 'text', s4.words,
+             'severity', 'hard', 'claim_type', 'official_requirement',
+             'citation', jsonb_build_object('sectionId', pg_temp.sec(4), 'quote', p_quote, 'title', 'Live NOFO')), true),
+           '{packet,client,facts,1}', jsonb_build_object('id', f.id, 'claim_type', 'verified_fact', 'fieldKey', null, 'value', f.value, 'claim', f.claim, 'quote', null), true))
+  from pk, s4 join grant_facts f on f.requirement_id = s4.rule
+$$;
+select is(pg_temp.s4('Small businesses of the county.'), 'ok', 'S4: the list''s rule, cited by its first statement, and the judgement that meets it pass');
+select is(pg_temp.s4('Nonprofit organizations of the county.'), 'GR100 refs requirement:' || rule, 'S4: another entry of the list is not its citation') from s4;
+update grant_requirements set review_state = 'pending', approved_hash = null where id = (select rule from s4);
+select is(pg_temp.s4('Small businesses of the county.'), 'GR100 refs requirement:' || rule, 'S4: the list''s rule, back to pending, is no ref') from s4;
+delete from grant_facts where requirement_id = (select rule from s4);
+delete from grant_requirements where id = (select rule from s4);
+delete from grant_profile_items where section_id = pg_temp.sec(4);
+delete from grant_knowledge_sections where id = pg_temp.sec(4);
+select pg_temp.restore();
 -- a row that exists and holds the same words, but not for this agency or workspace (M4)
 select is(pg_temp.check(pg_temp.forged(v.path, v.val)), 'GR100 refs ' || v.kind || ':' || v.id, v.what)
 from fx x cross join ox o cross join lateral (values

@@ -65,6 +65,8 @@ function sql(text: string): void {
 const lit = (s: string) => `'${s.replaceAll("'", "''")}'`;
 const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 const DISCLOSURE = "Applicants must say in the project narrative which AI tools helped prepare the application.";
+// sync S4: the notice's who-may-apply list (Phase 3's FR-7 round 8)
+const LIST = ["Small businesses of the region.", "For-profit companies of the region.", "Nonprofit organizations of the region."];
 const S = {
   criterion: "Applications are scored on the project narrative and the budget.",
   mission: "The program supports small businesses in rural areas.",
@@ -79,6 +81,7 @@ const S = {
   budget: "Applicants must match one quarter of the amount asked for.",
   removed: "Applicants should describe the history of their firm.",
   ai: "Applicants who use AI tools must say so in the project narrative.",
+  list: `Eligible applicants: • ${LIST.join(" • ")}`,
 };
 const ANALYSIS = "The narrative should lead with the jobs the equipment creates, since jobs are a stated priority.";
 
@@ -93,6 +96,12 @@ const factAdd = async (key: string, claim: string, value: unknown) =>
   ok(await liveStaff.client.rpc("grant_fact_add", {
     p_workspace_id: workspaceId, p_field_key: key, p_claim: claim, p_value: value as never, p_source: "staff_entry", p_confirm: true, p_note: "Seen on the filing",
   }), "add a fact");
+// sync S4: staff judge the list's rule met and the owner confirms it; a fact edited later makes the judgement one to make again (Phase 3's T23-e)
+async function judgeList() {
+  id.judgement = ok(await liveStaff.client.rpc("grant_judgement_add", { p_application_id: id.app!, p_requirement_id: id.list!, p_outcome: "met",
+    p_note: "The customer is a small business of the region." }), "judge the list's rule") as unknown as number;
+  expect((await owner.client.rpc("grant_fact_confirm", { p_fact_id: id.judgement, p_note: "Checked against the filing" })).error).toBeNull();
+}
 const briefSet = (set: string) => sql(`update public.grant_strategy_briefs set ${set} where id = ${id.brief}`);
 const restoreBrief = () => briefSet("status = 'approved', stale_reason = null, recommendation = 'proceed', professional_review = 'recorded'");
 const seed = (body: string) => sql(`do $$ begin perform set_config('app.grants_seed', 'on', true); ${body}; end $$`);
@@ -222,7 +231,8 @@ begin
                (9, 'application_instruction', ${lit(S.instruction)}, null),
                (10, 'budget_rule', ${lit(S.budget)}, '{"kind": "cost_share", "amount_cents": null, "pct": 25}'),
                (11, 'application_instruction', ${lit(S.removed)}, null),
-               (12, 'ai_use_rule', ${lit(S.ai)}, null)) x (pos, part, t, v);
+               (12, 'ai_use_rule', ${lit(S.ai)}, null),
+               ${["23", "22", "12"].map((code, n) => `(${15 + n}, 'eligibility', ${lit(LIST[n]!)}, '{"kind": "applicant_type", "rule": {"codes": ["${code}"]}}'::jsonb)`).join(", ")}) x (pos, part, t, v);
   insert into public.grant_profile_items (profile_id, position, origin, part, claim_type, text, builds_on, confidence)
   select v_profile, 13, 'infer', 'priority', 'reasonable_analysis', ${lit(ANALYSIS)}, array[i.id], 'medium' from public.grant_profile_items i
   where i.profile_id = v_profile and i.position = 2;
@@ -268,6 +278,13 @@ end $$`);
   // the registration rule restates the research's registration statement, so a requirement's citation is checked against the take's SQL
   sql(`update public.grant_requirements set profile_item_id = ${id.item7} where opportunity_id = ${id.grant} and kind = 'registration'`);
   id.profile = items[0]!.profile_id;
+  // the list's one rule, as Phase 3's approval of the research drafts it, then approved
+  sql(`insert into public.grant_requirements (opportunity_id, owner_agency_id, kind, rule, requirement_text, citation_url, citation_section, severity, origin,
+         review_state, derived_from_hash, approved_hash, profile_item_id)
+    select ${id.grant}, ${fx.agencyId}, d.kind, d.rule, d.quote, d.citation_url, d.citation_section, 'hard', 'document_extract', 'approved', ${lit(contentHash)},
+           ${lit(contentHash)}, d.item_id
+    from private.grant_profile_drafts(${id.profile}, ${fx.agencyId}) d`);
+  id.list = ok(await admin.from("grant_requirements").select("id").eq("opportunity_id", id.grant!).eq("origin", "document_extract").single(), "read the list's rule").id;
   id.nofo = ok(await admin.from("grant_knowledge_items").select("id").eq("opportunity_id", id.grant!).eq("doc_type", "nofo").single(), "read the NOFO").id;
   id.guide = ok(await admin.from("grant_knowledge_items").select("id").eq("opportunity_id", id.grant!).eq("title", "Reviewer guide").single(), "read the guide").id;
   const [pattern] = patternsOf(await patternNumbers(admin, id.grant));
@@ -305,6 +322,7 @@ end $$`);
   // the application, checked: Eligible; then assessed; it waits at strategy_approval with the approved brief below (ruling T51-b)
   seed(`insert into public.grant_applications (client_id, workspace_id, opportunity_id, stage) values (${clientId}, ${workspaceId}, ${id.grant}, 'eligibility_review')`);
   id.app = ok(await admin.from("grant_applications").select("id").eq("opportunity_id", id.grant!).single(), "read the application").id;
+  await judgeList();
   expect(await runCheck(admin, id.app, "manual", null)).toMatchObject({ decision: "eligible" });
   await runAssessment(admin, id.app);
   sql(`update public.grant_applications set stage = 'strategy_approval' where id = ${id.app}`);
@@ -515,6 +533,19 @@ it("refsOf covers every id the packet holds, and the take's SQL check finds ever
     raise exception 'refused: % % %', sqlstate, v_hint, v_detail; end $$`)).not.toThrow();
 });
 
+// sync S4 (Phase 3's FR-7 round 8): a who-may-apply list read from the notice is one `other` rule judged by hand
+it("a list read from the notice arrives as one rule judged by hand: the list's words, its first statement's citation, its finding met by the judgement", async () => {
+  const input = await taken();
+  const p = input.packet;
+  const words = LIST.join(" • ");
+  expect(p.requirements.rules.map((r) => r.kind).sort()).toEqual(["applicant_type", "other", "registration"]); // applicant_type: grants.gov's own codes
+  expect(p.requirements.rules.find((r) => r.id === id.list)).toMatchObject({ kind: "other", rule: {}, text: words, severity: "hard", citation: { quote: LIST[0] } });
+  expect(p.eligibility.findings.find((f) => f.requirementId === id.list)).toMatchObject({ kind: "other", outcome: "met", factId: id.judgement });
+  expect(p.client.facts.find((f) => f.id === id.judgement)).toMatchObject({ claim_type: "verified_fact", fieldKey: null, claim: "The customer is a small business of the region." });
+  expect(refsOf(input).find((r) => r.key === `requirement:${id.list}`)!.text).toBe(`${words}
+${LIST[0]}`);
+});
+
 // Task 27 (found by the live journey): a live application has no stored research before Start writing (the take stores it then, Task 26c),
 // so the writing guide reads Phase 3's block for the research that waits: Start writing while nothing blocks it, Phase 3's words when it does
 it("the writing guide offers Start writing on a live application before its research is taken, and not while Phase 3 blocks it", async () => {
@@ -671,7 +702,11 @@ it("public.grant_writer_input_current (the service role) equals inputCurrent (th
     }
     if (what !== "a new check") expect(await currency(row), `${what}, put back`).toEqual({ sql: true, ts: true });
   }
-  // the research after the new check, taken again, is current both ways
+  // the fact edited above made the list's judgement stale (sync S4), so the new check waits for it: judged again, the research after that
+  // check, taken again, is current both ways
+  expect(await phase3Source.take(liveStaff.client, id.app!)).toMatchObject({ ok: false, code: "GR100", blocked: "not_eligible" });
+  await judgeList();
+  expect(await runCheck(admin, id.app!, "fact_change", null)).toMatchObject({ decision: "eligible" });
   await runAssessment(admin, id.app!);
   restoreBrief();
   row = store(await taken());
@@ -813,8 +848,10 @@ it("startWriting takes the research and starts the writing; a fact edit makes it
   });
   expect(save.error).toMatchObject({ code: "GR101", hint: "versions" });
 
-  // the re-check the edit queued runs (as the worker would), the brief approved again (a person reads the edit), Take the new research: the
+  // the re-check the edit queued runs (as the worker would), the list's rule judged again, the brief approved again (a person reads the edit), Take the new research: the
   // stored research is not current (another check), so a new input is taken and the writing moved onto it (delta review M2)
+  expect(await runCheck(admin, id.app!, "fact_change", null)).toMatchObject({ decision: "needs_verification" }); // the list's judgement (sync S4)
+  await judgeList();
   expect(await runCheck(admin, id.app!, "fact_change", null)).toMatchObject({ decision: "eligible" });
   restoreBrief();
   await runAssessment(admin, id.app!);
