@@ -697,3 +697,16 @@ What is actually built and tested (F6). The spec and plan describe targets; this
 - WL2 part C: stopped before any spend. 53 paid calls are needed (16 plan notes and 37 reviews), against the 37 the plan expected; the worst-case estimate is about $10 to $13.
 - Ruling WL2-g: part C runs as the app sets it up, inside Renan's $12: limit = use + 1,200 cents, 16 plan notes, a staff-typed text per section, a staff budget, then the review on every criterion. The app checks each call's worst case against the limit before it calls, so if the limit is reached, a review call is refused at no cost, and the report says how far the review got — why: the real spend runs well under the worst case (a full window cost $0.16 against a bound near $0.45), and restructuring the plan to save money would measure a plan an operator did not choose — cost if wrong: a partial review measure; no money past $12.
 - Phase 3 is told about four defects WL2 found in its research output: a who-may-apply list drafted as separate must-meet rules; a flat rubric (missing parents, a duplicate, general statements as criteria); brief call 1 near the 16,000 limit; and four extracts over 8,000.
+- WL2 part C: BLOCKED at the first paid step, commit 054489dc (driver part C). Brief 246 is approved as Proceed, and `getWriterPacket` returns a packet.
+  - All 16 plan-note calls (`write_outline`) were refused HTTP 400 within 5 s. They were not billed, and nothing was pressed again.
+  - The app records the code only, not the API's message.
+  - The suspect: rebuilt free with the job's own builder, one plan input is about 198,000 characters per section, carrying the whole research (344 statements, 300 award records). WL1's fixture plan call worked at 5,860 input tokens.
+  - The review builds from the same packet and is likely to fail the same way.
+  - Totals so far: the brief cost $4.08 over 1 h 45 min (09:52 to 11:37Z, about 21 min of it the free award sync); the writer cost $0.
+  - The limit is back at zero headroom, no job is queued, and no server is running.
+- Ruling FW-f: a real Phase 4 defect WL2 exposed; the writer's inputs were sized on fixtures only. New fix task FW-f (`task-fwf-brief.md`, fresh opus implementer):
+  - record the API's error type and message, scrubbed, on every writer call;
+  - prove the 400's cause with the free token-count endpoint and one request (a 400 is free);
+  - bound each writer job's input to what the spec says it needs (a section's sources and criteria), with a size guard that refuses with its own code before any call;
+  - prove it with one real plan-note call inside WL2's $12.
+  Why: WL2's writer measure cannot run until the writer can take a real brief. Cost if wrong: a fixture-sized assumption stays hidden until a client's first real application.
