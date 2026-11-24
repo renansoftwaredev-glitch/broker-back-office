@@ -5,7 +5,8 @@ import { createHash } from "node:crypto";
 export const FOLD_VERSION = 1;
 // FR-4 (L1, LIVE CHECK 15, measured 2026-11-23, spec §6.7): one extract call writes about 800 + 0.19 output tokens a character, so a
 // 43,534-character section passed its 8,000 max tokens. The largest call is now 21,500 characters (a window and a rest of up to the
-// overlap): about 4,900 tokens (39% to spare), 35 s at the measured 140 tokens a second
+// overlap): about 4,900 tokens by that estimate, 35 s at the measured 140 tokens a second. FR-au (L1, 2026-11-24): a dense 20,160-character
+// window passed 8,000 (it used all of them), so the extract cap is now 16,000
 export const SECTION_MAX_CHARS = 20_000;
 export const WINDOW_CHARS = SECTION_MAX_CHARS; // a window is never larger than the largest whole section, so every call fits the same limits
 export const WINDOW_OVERLAP = 1_500;
