@@ -34,16 +34,13 @@ describe("applicant_type", () => {
     expect(run(req("applicant_type", { codes: ["00", "12"] }), ctx({ entity_type: "government" }))).toMatchObject({ outcome: "unknown", cause: "missing_facts" });
   });
 
-  // FR-7 (WL2): the one rule a list of who may apply drafts (grants_p3_drafted_rule_groups.test.sql) admits an applicant of any listed type
-  it("a drafted list's one rule is met by any type it lists, and with 25 it refuses no type the list names in words", () => {
+  // FR-7 (ruling FR-bp): only grants.gov's own codes are a list by code; a list read from a document is judged by hand
+  it("grants.gov's own codes are met by any type they list", () => {
     const list = req("applicant_type", { codes: ["00", "01", "02", "04", "05", "06", "07", "08", "11", "12"] });
     for (const type of ["government", "school_district", "college_public", "tribal_government", "tribal_org", "nonprofit_501c3"]) {
       expect(run(list, ctx({ entity_type: type })).outcome, type).toBe("met");
     }
     for (const type of ["nonprofit_other", "llc", "individual"]) expect(run(list, ctx({ entity_type: type })).outcome, type).toBe("not_met");
-    const wl2 = req("applicant_type", { codes: ["07", "11", "12", "25"] });
-    for (const type of ["tribal_government", "tribal_org", "nonprofit_501c3"]) expect(run(wl2, ctx({ entity_type: type })).outcome, type).toBe("met");
-    for (const type of ["government", "other"]) expect(run(wl2, ctx({ entity_type: type })).outcome, type).toBe("unknown");
   });
 
   it("codes 25 and 99 send the check to the eligibility text: unknown until it is resolved", () => {

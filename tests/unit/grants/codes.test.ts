@@ -50,14 +50,4 @@ describe("APPLICANT_CODES", () => {
     expect(APPLICANT_CODES["23"]).toBe("Small businesses");
     expect(APPLICANT_CODES["12"]).toBe("Nonprofits with 501(c)(3), other than higher education");
   });
-
-  // FR-7 round 7 (ruling FR-bo): private.grant_is_bare_type (20261124100212) is a closed vocabulary of type-name words. The pgTAP file asks
-  // SQL about every label; this proves its rows are these labels, so a new or reworded label fails here until SQL is asked about it.
-  it("every label is asked of private.grant_is_bare_type in the pgTAP file, and only 25 and 99 name no type", () => {
-    const sql = readFileSync("supabase/tests/grants_p3_drafted_rule_groups.test.sql", "utf8");
-    const block = sql.slice(sql.indexOf("-- APPLICANT_CODES (codes.ts): begin"), sql.indexOf("-- APPLICANT_CODES (codes.ts): end"));
-    const rows = [...block.matchAll(/\('(\d\d)', '([^']*)', (true|false)\)/g)].map((m) => [m[1], m[2], m[3] === "true"]);
-    const labels = Object.entries(APPLICANT_CODES).sort(([a], [b]) => a.localeCompare(b));
-    expect(rows).toEqual(labels.map(([code, label]) => [code, label, code !== "25" && code !== "99"]));
-  });
 });
