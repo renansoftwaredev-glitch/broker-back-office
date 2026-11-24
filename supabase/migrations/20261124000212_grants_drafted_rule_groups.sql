@@ -5,7 +5,7 @@
 -- unclear case fails toward one rule judged by hand or toward separate rules. 20261124000211 is unchanged; each function re-created here
 -- carries its full body from its newest migration with only the changes named, its security setting, empty search_path, revokes and grants.
 --  * private.grant_is_definition (new): a statement that says what a term means ("Local government means ...").
---  * private.grant_is_bare_type (new): a quote that is only the name of applicant types, with no verb, clause or condition.
+--  * private.grant_is_bare_type (new): a quote that holds only the words of applicant type names (a closed vocabulary).
 --  * private.grant_profile_drafts (as 20261124000107, dropped and created again: it returns item_ids too): a list of bare type names, each
 --    with a code of its own, drafts ONE applicant_type rule over every code they name, which the engine already reads as any of them
 --    (comparators.ts byCodes); a list with any other entry drafts ONE `other` rule instead, which staff judge by hand once, so no type is
@@ -33,29 +33,58 @@ revoke execute on function private.grant_is_definition(text) from public, anon, 
 
 -- ---------------------------------------------------------------- a bare type name
 
--- Whether p_quote is only the name of applicant types ("State governments of the fifty States", "a county, city or parish"), so that a code
--- can stand for all it says. Not one: a null or empty quote; one that opens with a verb ("Be a nonprofit", "Have 501(c)(3) status"); one
--- that holds a clause or a condition (that, who, which, with, having, located, under, must, only, not, at least, lead, other than, as,
--- if, provided, together, partner ...). The names grants.gov gives its own codes are read without their clause: "Nonprofits having a
--- 501(c)(3) status with the IRS" and "Nonprofits that do not have a 501(c)(3) status with the IRS" (codes 12 and 13) as "nonprofits", and
--- "other than institutions of higher education", "other than small businesses" and "other than Federally recognized tribal governments"
--- (codes 12, 13, 22 and 11) as nothing; so is "such as" (examples of the type). A place or an adjective ("Counties in Ohio", "Rural
--- counties") is part of the name here: staff read the quote when they approve the rule. No API role calls it.
+-- Whether p_quote is only the name of applicant types, so that a code can stand for all it says. It is a closed vocabulary: after the
+-- quote's bullet or list mark, every word must be a word of an applicant type name or a joining word (and, or, a, an, the, of, such as;
+-- comma, semicolon, slash, full stop and parentheses separate words), and one must be a word of a type name. Any other word makes it not
+-- bare: a place ("Counties in Ohio"), an adjective ("Rural counties"), a verb ("Be a nonprofit"), a number, with, within, that. A list
+-- entry that is not bare costs staff one decision by hand; one wrongly read as bare would show an applicant as Eligible.
+--  * The names grants.gov and APPLICANT_CODES (src/lib/grants/codes.ts) give the codes are read first, as exact phrases: "Nonprofits
+--    having [or: that do not have] a 501(c)(3) status with the IRS, other than institutions of higher education" and "Nonprofits with
+--    [without] 501(c)(3), other than higher education" (12, 13; the part from "with the IRS" on may be left out), "For profit
+--    organizations other than small businesses" (22), "... tribal organizations (other than Federally recognized tribal governments)" and
+--    "Other tribal organizations" (11). "other than" and "501(c)(3)" count nowhere else.
+--  * Some words count only in their phrase: small business, special district, independent school, housing authority, higher education,
+--    State controlled, federally recognized, Native American, Alaska Native, District of Columbia.
+--  * tests/unit/grants/codes.test.ts and supabase/tests/grants_p3_drafted_rule_groups.test.sql pin every label of APPLICANT_CODES.
+-- No API role calls it.
 create function private.grant_is_bare_type(p_quote text) returns boolean
 language sql immutable set search_path = ''
 as $$
-  select coalesce(q.t ~ '\w'
-    and q.t !~* ('^\W*(([0-9]{1,2}|[a-z]|[ivx]{1,4})[.)]\W*)?(be|have|has|is|are|hold|qualif(y|ies)|meet|serve|demonstrate|maintain|provide|operate'
-                 || '|possess(es)?|own|show|submit|compl(y|ies)|appl(y|ies)|agree|certif(y|ies)|employ|conduct|obtain|propose|represent|use'
-                 || '|commit|ensure|reside|offer|receive|register|document)s?\M')
-    and q.t !~* ('\m(that|who|whom|whose|which|with|having|serving|located|providing|in good standing|under|over|must|shall|requires?|required'
-                 || '|needs?|ineligible|only|unless|cannot|not|no|least|most|more|fewer|less|greater|larger|smaller|above|below|up to'
-                 || '|exceed\w*|minimum|maximum|limited to|except|exclud\w*|prohibit\w*|lead|primary|prime|other than|as|if|when|where|while'
-                 || '|provided|subject to|but|without|together|jointly|partner\w*|behalf|also|in addition)\M'), false)
-  from (select regexp_replace(regexp_replace(p_quote,
-                 'nonprofits\s+(having|that\s+do\s+not\s+have)\s+a\s+501\(c\)\(3\)\s+status(\s+with\s+the\s+IRS)?', 'nonprofits', 'gi'),
-                 '\msuch\s+as\M|\mother\s+than\s+(institutions\s+of\s+higher\s+education|small\s+businesses'
-                 || '|federally\s+recognized\s+(indian\s+)?tribal\s+governments)\M', ' ', 'gi') as t) q;
+  select coalesce(bool_and(w.tok = any(v.joins || v.types)) and bool_or(w.tok = any(v.types)), false)
+  from (select array['and', 'or', 'a', 'an', 'the', 'of'] as joins,
+               array['state', 'states', 'government', 'governments', 'county', 'counties', 'city', 'cities', 'township', 'townships', 'district',
+                     'districts', 'specialdistrict', 'specialdistricts', 'school', 'schools', 'public', 'private', 'highereducation',
+                     'statecontrolled', 'federallyrecognized', 'tribal', 'tribe', 'tribes', 'indian', 'nativeamerican', 'alaskanative',
+                     'housingauthority', 'housingauthorities', 'nonprofit', 'nonprofits', 'for-profit', 'for-profits', 'smallbusiness',
+                     'smallbusinesses', 'individual', 'individuals', 'organization', 'organizations', 'institution', 'institutions', 'us',
+                     'territory', 'territories', 'possession', 'possessions', 'dc', 'commonwealth', 'commonwealths', 'borough', 'boroughs',
+                     'parish', 'parishes', 'town', 'towns', 'village', 'villages', 'municipality', 'municipalities', 'municipal', 'agency',
+                     'agencies', 'college', 'colleges', 'university', 'universities'] as types) v
+  cross join lateral (
+    -- the quote in lower case without its list mark; then the codes' own names; then the phrases whose words count only together
+    select regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(
+           regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(
+           regexp_replace(lower(p_quote), '^\W*(([0-9]{1,2}|[a-z]|[ivx]{1,4})[.)]\s+)?', ''),
+             'nonprofits\s+(having|that\s+do\s+not\s+have|with|without)\s+(a\s+)?501\(c\)\(3\)(\s+status)?(\s+with\s+the\s+irs)?'
+             || '(,?\s+other\s+than\s+(institutions\s+of\s+)?higher\s+education)?', ' nonprofits ', 'g'),
+             'for[- ]profits?(\s+organizations)?\s+\(?other\s+than\s+small\s+businesses\)?', ' for-profits ', 'g'),
+             'tribal\s+organizations\s+\(?other\s+than\s+federally\s+recognized\s+(indian\s+)?tribal\s+governments\)?', ' tribal organizations ', 'g'),
+             '\mother\s+tribal\s+organizations\M', ' tribal organizations ', 'g'),
+             '\mnot[- ]for[- ]profit|\mnon[- ]profit', 'nonprofit', 'g'),
+             '\mfor profit', 'for-profit', 'g'),
+             '\msmall\s+business', 'smallbusiness', 'g'),
+             '\mspecial\s+district', 'specialdistrict', 'g'),
+             '\mindependent\s+school', 'school', 'g'),
+             '\mhousing\s+authorit(y|ies)\M', 'housingauthorit\1', 'g'),
+             '\mhigher\s+education\M', 'highereducation', 'g'),
+             '\mstate[- ]controlled\M', 'statecontrolled', 'g'),
+             '\mfederally[- ]recognized\M', 'federallyrecognized', 'g'),
+             '\mnative\s+american\M', 'nativeamerican', 'g'),
+             '\malaska\s+native\M', 'alaskanative', 'g'),
+             '\mu\.s\.', 'us', 'g') as t) n
+  cross join lateral (select regexp_replace(regexp_replace(n.t, '\mdistrict\s+of\s+columbia\M', 'dc', 'g'), '\msuch\s+as\M', ' ', 'g') as t) n2
+  cross join lateral regexp_split_to_table(n2.t, '[\s,;/.()]+') w (tok)
+  where w.tok <> '';
 $$;
 revoke execute on function private.grant_is_bare_type(text) from public, anon, authenticated, service_role;
 
@@ -83,8 +112,8 @@ drop function private.grant_profile_drafts(bigint, bigint);
 --  * A run's list is from its first bulleted entry (b0) to its last, all between included (a note inside a bullet), and the applicant_type
 --    entries before b0 whose quote says none of only, must, shall, lead, primary or prime (a sentence of types just before the list) and
 --    the kept definitions of applicant types before b0, when it has two bulleted entries. No wording of the lead-in can loosen a list:
---      - a list whose entries are all coded (an applicant type with a bare type name for its quote and a code of its own; 25 and 99 only
---        point at the eligibility text) drafts one applicant_type rule over every code it names (any of them). Each entry keeps its own
+--      - a list whose entries are all coded (an applicant type whose quote, read with the rest of its sentence, is a bare type name,
+--        and which has a code of its own; 25 and 99 only point at the eligibility text) drafts one applicant_type rule over every code it names (any of them). Each entry keeps its own
 --        rule instead, as with no list, when the lead-in cannot be read in one window, or says the entries go together (all, each,
 --        both, every, following criteria or requirements, partnership, consortium, coalition, team, together, jointly, at least, in
 --        addition, additional, also, as well as, comprise, consist, composed, made up, members), or when anything but bullets, list
@@ -93,7 +122,7 @@ drop function private.grant_profile_drafts(bigint, bigint);
 --        rows before b0, from the end of the statement before the run (or its window's start), at most 1,000 characters before the run's
 --        first entry, with the quote of each dropped definition cut out;
 --      - any other list with an applicant type (an `other` entry, a type with no code of its own, "Be a nonprofit", "Nonprofits that
---        serve rural counties") drafts ONE `other` rule over the whole list, judged by hand once, and no codes rule beside it (a codes
+--        serve rural counties", "Counties in Ohio", "Rural counties") drafts ONE `other` rule over the whole list, judged by hand once, and no codes rule beside it (a codes
 --        rule would refuse a type the list admits that no code names, or skip the condition). One longer than a rule's 5,000 characters
 --        is not grouped: each entry keeps its rule;
 --      - a list with no applicant type is not grouped.
