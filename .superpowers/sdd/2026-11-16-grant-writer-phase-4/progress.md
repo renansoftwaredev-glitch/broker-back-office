@@ -600,3 +600,16 @@ What is actually built and tested (F6). The spec and plan describe targets; this
   - Cause: Phase 3's final review M-2 widened `AWARD_WORDING` to `/\bwinn(?:ing|ers?)\b|successful (?:proposal|application)s?/i`, and c40ad98d changed AI rule staleness.
 - Lock released (not held idle through a fix task). Sync S3b fix dispatched (fresh opus implementer), brief `sync-s3b-fix-brief.md`, report `sync-s3b-fix-report.md`. Phase 3 defects are to be reported, not patched.
 - 2026-11-23: Phase 3 asks to hold the paid brief run: its paid L1 run found that a large real notice section (43,694 characters, ED EIR) hits the extract output cap (8,000 tokens, AI_BAD_OUTPUT) and then the 150 s timeout (AI_NO_ANSWER); sections run up to 60,000 characters, so the 46-page EPA notice would fail the same way and lose the calls already made. Ruling WL2-a: the brief run waits for Phase 3's fix commit (section size, output cap and timeouts from live measurement), merged here as a sync, and for its new cap; a cap above the approved $45 goes back to Renan before any spend — why: a run known to fail spends money for nothing — cost if wrong: WL2 starts later.
+- Sync S3b fix: implementer DONE_WITH_CONCERNS, commit 43537fdd. It covers null statement values, award-wording samples, the brief `ai_rule` fixtures under Phase 3's FR-h, Phase 3's exported `guardLiveRun` and migration `20261120003500`. After a reset and seed:packs:
+  - typecheck and lint clean;
+  - npm test 13,474, only the 2 demo-safety baselines;
+  - test:db 16,940/16,940;
+  - test:int 1,620/1,634, with the 14 load timeouts in 5 files each passing alone (90 minutes on a busy machine; one earlier run was cut off by the implementer's own time cap and is not counted);
+  - eval:grants 131 passed, 5 skipped.
+  No Phase 3 defect: its list agrees in TS and SQL on all 88 samples, and the earlier "Winnersville" difference was our stale expectation.
+- Sync S3b fix concerns accepted:
+  - W10 `w10-07` relabelled to the new shortest hit "winning", with its two pinned hashes. The reviewer checks it is the only forced change.
+  - Our `\bwinner\b` removed as redundant with Phase 3's award wording. "The winner was named." stays pinned with the hit "winner" in `grants_p4_versions`, so a narrowing on Phase 3's side fails a test.
+  - The live script now loads with Phase 3's server-only preload. Plan mode and the stand-in tests pass; WL2 runs through the writer's jobs, not this script.
+  - The fixture briefs store the AI rule their build read.
+- Sync S3b fix review dispatched (sonnet), package `review-c1aaf6bbe..43537fddf.diff`.
