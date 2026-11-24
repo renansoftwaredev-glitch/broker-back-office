@@ -613,3 +613,13 @@ What is actually built and tested (F6). The spec and plan describe targets; this
   - The live script now loads with Phase 3's server-only preload. Plan mode and the stand-in tests pass; WL2 runs through the writer's jobs, not this script.
   - The fixture briefs store the AI rule their build read.
 - Sync S3b fix review dispatched (sonnet), package `review-c1aaf6bbe..43537fddf.diff`.
+- Sync S3b fix review (sonnet, `sync-s3b-fix-review.md`): spec ✅, quality Approved; 0 C, 0 I, 2 M (no test that a brief with no `ai_rule` makes the input not current; the live script comment's claim is not shown). Named risks (a) to (e) pass. Sync S3b: complete (merge 78b84666, fix 43537fdd).
+- 2026-11-23: Phase 3's extract fix (branch `fix/grant-extract-size`, head b7458b62, on 5f000bbd = 91d9248b + 6f5ce51b "license" + ledger):
+  - `SECTION_MAX_CHARS` and the window drop to 20,000 (the largest extract call is 21,500);
+  - the extract timeout is 240 s; the cap stays 8,000 tokens (a 20,000-character section measured about 4,600 tokens in about 33 s);
+  - the E3 and E4 keys are rekeyed.
+  The EPA notice now splits into about three times as many extract calls, so the brief cap must be recomputed on the new split before any spend.
+- Sync S3c: merge 073f3b9d of b7458b62. One conflict, `src/lib/ai/step.ts`: Phase 3's `grant_extract: 240_000` is kept beside Phase 4's writer maps. No new migration.
+- Ruling S3c-a: Phase 4's operator-facing words follow Phase 3's US spelling, "license", from 6f5ce51b. Identifiers and JSON keys keep `licence` — why: one product, one spelling on every screen, and Phase 3's change came from the owner's approvals — cost if wrong: one string pass.
+- Ruling WL2-b: the brief cap is recomputed from the app's own split before any paid step. The free steps of the approved procedure come first: sync, registering and fetching the official notice (no model call), and the split. Then N is counted from the stored sections and the procedure's formula is applied. A hard cap above $45 goes to Renan before any paid call. The client's monthly AI limit stays at use + $45 until he answers — why: the cap depends on N, which only the app's split gives, and those steps spend nothing — cost if wrong: none, because the paid steps wait.
+- Sync S3c fix dispatched (fresh opus implementer), brief `sync-s3c-fix-brief.md`, report `sync-s3c-fix-report.md`. It covers the reset, the types, the suites with Phase 4's fixes, the S3c-a spelling, and the two S3b review minors.
