@@ -140,7 +140,7 @@ E3 on the final run fr6r3 (`extract-5`): 192 of 215 (89.3%), **2 short of the 19
 - **The review statements came back**: E3-112 (now a restriction), E3-143, and E3-030. The sections that hold criteria wrote 311 other items (295 on `extract-4`, 370 on L1).
 - **Against `extract-4`, 9 recovered and 7 newly lost** (E3-021, -032, -155, -156, -158, -159, -209). Against L1, 10 are lost and 5 gained.
 - **ED stays thin.** ED's section 2 lists 24 other items (L1 34), and 8 of the 10 lost against L1 are ED's: E3-005, -009, -013, -014, -021, -028, -032 and -033 (award estimates, the project period, eligibility details, the match waiver, intergovernmental review and two grantee restrictions). The other two are E3-165 (DOE's cost-share sources) and E3-209 (SBA's preference for lower indirect cost rates).
-- **The 23 misses by kind.**
+- **The 23 misses by kind.** The model wrote nothing for 14 of them. The other 9 were written and then dropped by the code checks, or state no amount gold reads from a shared quote: E3-004, -012, -032, -082, -155, -156, -158, -159 and -209.
   - 12 are ED's, 10 of them in its long mixed section 2: dates and award information, eligibility details, the match waiver and grantee restrictions.
   - 8 are DOE's: the two deadlines it again took from the Key Facts lines without the 5 p.m. ET time (E3-147, -148), four topic-area amounts (E3-155, -156, -158, -159), the cost-share sources (E3-165) and the concept paper template (E3-181).
   - 2 are NIH's statements that no intergovernmental review applies (E3-082, -084).
