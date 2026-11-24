@@ -92,7 +92,7 @@ Every task's requirements include this section. An implementer sees only this se
 | `QUOTE_MIN_CHARS`; `QUOTE_MIN_WORDS`; `STATE_LOCAL_QUOTE_WORDS` | 30; 4; 30 |
 | `GRANT_RESEARCH_TIMEOUT_MS` | `grant_extract` 240_000 (FR-4 fix round 1; was 150_000), `grant_support` 60_000, `grant_infer` 240_000, `grant_brief` 240_000 |
 | `FEDERAL_DOMAINS` | A closed list in `knowledge/licence.ts` of the registrable domains of federal bodies (grants.gov, nsf.gov, nih.gov, hhs.gov, energy.gov, usda.gov, sba.gov, ed.gov, commerce.gov, eda.gov, osti.gov, ftc.gov, ecfr.gov, govinfo.gov, federalregister.gov, sam.gov, usaspending.gov). Only these, `.mil` and `.fed.us` are `public_domain_us_gov`; any other `.gov` host is `link_only` with 30 words (ruling P3-12). |
-| `max_tokens` per kind | `grant_extract` 16_000, `grant_support` 1_500, `grant_infer` 16_000, `grant_brief` 16_000 |
+| `max_tokens` per kind | `grant_extract` 16_000, `grant_support` 1_500, `grant_infer` 16_000, `grant_brief` 20_000 (FR-7: WL2's brief call 1 wrote 15,663) |
 | Efforts | extract `medium`, support `low`, infer `high`, brief `high` |
 | `BATCH_SIZE`; `EXTRACT_MAX_ITEMS`; `INFER_MAX_ITEMS`; `BRIEF_MAX_CLAIMS_PER_SECTION`; `BRIEF_FACTS_MAX`; `COMPARABLES_MAX` | 6; 60; 40; 25; 200; 20 |
 | `PATTERN_MIN_AWARDS`; `AWARD_LIST_MAX`; `AWARD_FISCAL_YEARS`; `AWARD_REFRESH_DAYS`; `AWARD_RAW_MAX_BYTES` | 3; 500; 5; 30; 50_000 |
@@ -181,7 +181,7 @@ Milestone 3.0 (the foundation check) is done once the FC-1 residual round is com
 - Produces:
   - `GrantJobKind` gains `"fetch_official_document" | "extract_section" | "infer_profile" | "build_brief" | "sync_awards" | "sync_ca_portal"`; the `grant_jobs.kind` check gains the same six.
   - `runAiStructured` `kind` gains `"grant_extract" | "grant_support" | "grant_infer" | "grant_brief"`; `AI_MODELS[kind] = "claude-opus-5-5"` for each.
-  - `export const GRANT_RESEARCH_MAX_TOKENS = { grant_extract: 16_000, grant_support: 1_500, grant_infer: 16_000, grant_brief: 16_000 } as const`.
+  - `export const GRANT_RESEARCH_MAX_TOKENS = { grant_extract: 16_000, grant_support: 1_500, grant_infer: 16_000, grant_brief: 20_000 } as const` (`grant_brief` 20_000 since FR-7).
   - `export const GRANT_RESEARCH_TIMEOUT_MS = { grant_extract: 240_000, grant_support: 60_000, grant_infer: 240_000, grant_brief: 240_000 } as const` (ruling P3-12). Every Phase 3 call passes its kind's value as `timeoutMs`; without it the SDK default of 20 s applies.
   - `SourceKey` gains `"ca_grants_portal" | "usaspending" | "nih_reporter" | "nsf_awards" | "official_documents"`.
   - `TEST_OVERRIDES` gains `USASPENDING_BASE_URL` (`https://api.usaspending.gov`), `NIH_REPORTER_BASE_URL` (`https://api.reporter.nih.gov`), `NSF_AWARDS_BASE_URL` (`https://api.nsf.gov`), `CA_GRANTS_BASE_URL` (`https://data.ca.gov`), and `GRANT_DOCS_BASE_URL` (`origins: []`: it has no vendor origin). `originFor` accepts the first four; the fetcher of Task 7 sets its own origin.
@@ -193,7 +193,7 @@ Milestone 3.0 (the foundation check) is done once the FC-1 residual round is com
   - `error-codes.test.ts`: every code in the table maps to its exact words; GR046 holds the AI-rule words; GR047 still holds the residual round's words.
   - `sources.test.ts`: `originFor("USASPENDING_BASE_URL")` is `live` with `retrieved_from = "https://api.usaspending.gov"` when the override is unset, and `simulated` when it points at a mock.
   - pgTAP: inserting a `grant_jobs` row of each new kind as superuser succeeds; kind `watch_page` is refused (23514).
-  - `step.test.ts`: `AI_MODELS.grant_extract`, `.grant_support`, `.grant_infer` and `.grant_brief` all equal `"claude-opus-5-5"`; every value of `GRANT_RESEARCH_MAX_TOKENS` is under 20_000; every value of `GRANT_RESEARCH_TIMEOUT_MS` is at most 240_000.
+  - `step.test.ts`: `AI_MODELS.grant_extract`, `.grant_support`, `.grant_infer` and `.grant_brief` all equal `"claude-opus-5-5"`; every value of `GRANT_RESEARCH_MAX_TOKENS` is at most 20_000 (FR-7; the guard is 21,333); every value of `GRANT_RESEARCH_TIMEOUT_MS` is at most 240_000.
 - [ ] **Step 3:** Run the four files. Expected: FAIL.
 - [ ] **Step 4: Implement** the list changes; in `runAiStructured` the max tokens come from `GRANT_RESEARCH_MAX_TOKENS[kind]` for the four new kinds.
 - [ ] **Step 5:** Run the files, `npm test`, full `npm run test:db`. Expected: PASS.

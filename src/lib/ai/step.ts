@@ -390,8 +390,10 @@ export const GRANT_FACTS_MAX_TOKENS = 20_000;
 // the 240 s timeout needs 67 tokens a second; the measured speed was about 140 a second, but the slowest speed is unmeasured. 240 s still fits
 // CALL_ROOM_MS (255 s) and the worker route's 300 s.
 // FR-ax (L1): infer `doe-de-foa-0003647-aspect` (258 items, 42,391 characters) failed with AI_BAD_OUTPUT at 12,000; the same call retried answered with
-// 7,738 output tokens, so answer length varies widely. Extract's largest real call wrote 11,464 tokens. Infer and brief get 16,000 too (same 240 s)
-export const GRANT_RESEARCH_MAX_TOKENS = { grant_extract: 16_000, grant_support: 1_500, grant_infer: 16_000, grant_brief: 16_000 } as const;
+// 7,738 output tokens, so answer length varies widely. Extract's largest real call wrote 11,464 tokens. Infer gets 16,000 too (same 240 s).
+// FR-7 (WL2, 2026-11-24): brief call 1 on EPA-OLEM-OBLR-26-02 wrote 15,663 output tokens, 337 under 16,000, so the brief's cap is 20,000, still
+// under the 21,333 guard. At the measured 140 tokens a second a full answer takes about 143 s, inside the 240 s timeout.
+export const GRANT_RESEARCH_MAX_TOKENS = { grant_extract: 16_000, grant_support: 1_500, grant_infer: 16_000, grant_brief: 20_000 } as const;
 export const GRANT_RESEARCH_TIMEOUT_MS = { grant_extract: 240_000, grant_support: 60_000, grant_infer: 240_000, grant_brief: 240_000 } as const;
 type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
