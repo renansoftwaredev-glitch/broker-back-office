@@ -15,11 +15,11 @@ import { createPackClient, signedUp } from "../e2e/users";
 // The award sync step 6 queues is held (run_after a year out): it reads USAspending, which part A does not fetch; part B releases it.
 // Each step records what it made in STATE, so a rerun goes on from the first step not done; nothing is ever deleted.
 //
-// Part B, the paid steps, only on the controller's word: WL2_PART=B, WL2_STEP=research (step 7: start the research again, as the app says
-// once the limit is raised, and let the worker read the sections, the support checks and the final analysis) or WL2_STEP=brief (steps 11
-// and 12: start strategy research, build the brief, let the worker run its four calls), with WL2_HEADROOM_CENTS the most it may spend. The
-// limit is set to this month's use plus that headroom for the step, and back to zero headroom when it ends, whatever happened. The
-// approvals between (steps 8 to 10, 13 to 15) are a person's reading in the app, never this driver's.
+// Parts B (steps 7 to 16, the brief) and C (the writer), only on the controller's word (wl2-run-brief.md): WL2_PART=B or C, one step at a
+// time with --grep "B7" and so on. Each paid step runs inside its budget (brief $45, writer $12: the limit is fixed once at the budget's
+// first paid step as the month's use plus the budget) and puts the limit back to zero headroom when it ends, whatever happened; it stops at
+// the first failed job of the client, and a rerun never presses again what it pressed (each press is stamped in STATE). The person steps
+// carry the test owner's decisions, each read against its quote first and recorded with its reason in the report.
 
 const PART = process.env.WL2_PART ?? "A";
 const STATE = "tests/e2e/.auth/wl2-state.json"; // git-ignored: this run's ids and the owner's local sign-in, for part B
@@ -35,6 +35,8 @@ const WORKER_RUNS_MAX = 150;
 type State = {
   owner?: Credentials; clientId?: number; workspaceId?: number; grantId?: number; appId?: number; researchStarted?: boolean;
   heldAwardJobs?: number[]; times: Record<string, string>; evidence: Record<string, unknown>;
+  budgets?: Partial<Record<"brief" | "writer", { cap_cents: number; fixed_at: string; use: { calls: number; cost_microcents: number } }>>;
+  paid?: Record<string, unknown>[];
 };
 const load = (): State => (existsSync(STATE) ? (JSON.parse(readFileSync(STATE, "utf8")) as State) : { times: {}, evidence: {} });
 const save = (s: State) => writeFileSync(STATE, JSON.stringify(s, null, 2));
@@ -390,66 +392,94 @@ test.describe.serial("WL2 part A, the free steps", () => {
   });
 });
 
-// ================================================================ part B, the paid steps (only on the controller's word)
+// ================================================================ parts B and C, the paid steps (only on the controller's word)
 
-test.describe.serial("WL2 part B, a paid step", () => {
+type Usage = { calls: number; cost_microcents: number };
+const usageOf = (clientId: number): Usage =>
+  query<Usage>(`select calls, cost_microcents from public.ai_usage where client_id = ${clientId} and month = private.usage_month(${clientId})`)[0] ?? { calls: 0, cost_microcents: 0 };
+// wl2-run-brief.md, Money: the brief's budget and the writer's own, in cents. A budget's limit is fixed once, at its first paid step, as the
+// month's use then (whole cents, rounded down) plus the budget, and never set higher; between paid steps the limit is back at zero headroom
+const BUDGETS = { brief: 4_500, writer: 1_200 } as const;
+type Budget = keyof typeof BUDGETS;
+function capFor(s: State, which: Budget): number {
+  s.budgets ??= {};
+  if (!s.budgets[which]) {
+    const use = usageOf(s.clientId!);
+    s.budgets[which] = { cap_cents: Math.floor(use.cost_microcents / 1_000_000) + BUDGETS[which], fixed_at: new Date().toISOString(), use };
+    save(s);
+  }
+  return s.budgets[which]!.cap_cents;
+}
+function setCap(clientId: number, cents: number) {
+  show("limit set", one(`update public.messaging_settings set ai_monthly_cap_cents = ${cents} where client_id = ${clientId} returning client_id, ai_monthly_cap_cents`));
+}
+// One paid step: the budget's limit for it, then zero headroom again whatever happened, with the month's use (calls, cost) before and after
+async function paid(s: State, which: Budget, label: string, step: () => Promise<void>) {
+  const clientId = s.clientId!;
+  expectNoHeadroom(clientId);
+  const cap = capFor(s, which);
+  const before = usageOf(clientId);
+  const started = new Date().toISOString();
+  setCap(clientId, cap);
+  try {
+    await step();
+  } finally {
+    setLimit(clientId, 0);
+    expectNoHeadroom(clientId);
+    const after = usageOf(clientId);
+    const record = { label, budget: which, cap_cents: cap, started, ended: new Date().toISOString(), before, after,
+      calls: after.calls - before.calls, cost_microcents: after.cost_microcents - before.cost_microcents };
+    s.paid = [...(s.paid ?? []), record];
+    save(s);
+    show("paid step", record);
+  }
+}
+// part B and C: every worker run is followed by the spend so far, and the step stops at the first job of the client that failed since it
+// began (never pressed again: wl2-run-brief.md, Money)
+function watch(clientId: number, since: string) {
+  return () => {
+    const failed = query<{ id: number; kind: string; last_error_code: string | null }>(`select id, kind, last_error_code from public.grant_jobs
+      where client_id = ${clientId} and status = 'failed' and updated_at >= '${since}' order by id`);
+    const u = usageOf(clientId);
+    const waiting = one<{ n: number }>(`select count(*)::int as n from public.grant_jobs where client_id = ${clientId} and status in ('queued', 'running')`).n;
+    show("worker run", { calls: u.calls, cost_microcents: u.cost_microcents, waiting, at: new Date().toISOString() });
+    if (failed.length > 0) throw new Error(`Stopped: a job of the client failed: ${JSON.stringify(failed)}`);
+  };
+}
+
+test.describe.serial("WL2 part B, the brief", () => {
   test.skip(PART !== "B", "WL2_PART is not B");
 
-  test("B: one paid step at a set headroom, then back to zero headroom", async ({ page, request }) => {
-    test.setTimeout(90 * 60_000);
-    const step = process.env.WL2_STEP;
-    const headroom = Number(process.env.WL2_HEADROOM_CENTS);
-    expect(["research", "brief"], "WL2_STEP is research or brief").toContain(step);
-    expect(Number.isSafeInteger(headroom) && headroom > 0 && headroom <= 4_500, "WL2_HEADROOM_CENTS is whole cents, 1 to 4500 (the approved $45)").toBe(true);
+  test("B7 (step 7): the research, read by the model", async ({ page, request }) => {
+    test.setTimeout(150 * 60_000);
     const s = load();
+    if (s.times["B7 done"]) return;
     const clientId = s.clientId!;
-    expectNoHeadroom(clientId); // part A's state: nothing raised it since
-    const before = spent(clientId);
-    const ours = (j: Job) => j.client_id === clientId && (step === "research"
-      ? ["fetch_official_document", "extract_section", "infer_profile", "sync_awards"].includes(j.kind)
-      : j.kind === "build_brief");
-    try {
-      await loginWithMfa(page, s.owner!);
-      if (step === "research") {
+    await loginWithMfa(page, s.owner!);
+    const research = ["fetch_official_document", "extract_section", "infer_profile", "sync_awards"];
+    await paid(s, "brief", "B7 research", async () => {
+      const since = new Date().toISOString();
+      if (!s.times["B7 started"]) {
         // the held award sync is due again; the research starts again as the app says once the limit is raised
         show("award sync released", query(`update public.grant_jobs set run_after = now() where id = any(array[${(s.heldAwardJobs ?? []).join(",") || "0"}]::bigint[])
           and status = 'queued' returning id`));
-        setLimit(clientId, headroom);
         await open(page, `/clients/${clientId}/grants/${s.grantId}/research`);
         await page.getByRole("button", { name: "Research this funder" }).click();
-        await page.getByRole("dialog", { name: "Research this funder?" }).getByRole("button", { name: "Start research" }).click();
+        const dialog = page.getByRole("dialog", { name: "Research this funder?" });
+        s.evidence.b7_dialog = await dialog.innerText();
+        await dialog.getByRole("button", { name: "Start research" }).click();
         await expect(page.getByRole("status").filter({ hasText: "Research started" })).toBeVisible({ timeout: 60_000 });
-      } else {
-        await drain(request, freePlatformJob, "the re-checks before the brief"); // GR058 refuses the build while a re-check waits
-        const strategy = `/clients/${clientId}/grants/applications/${s.appId}/strategy`;
-        await open(page, strategy);
-        const start = page.getByRole("button", { name: "Start strategy research" });
-        if (await start.isVisible()) {
-          await start.click();
-          await page.getByRole("dialog", { name: "Start strategy research?" }).getByRole("button", { name: "Start" }).click();
-          await drain(request, freePlatformJob, "the re-checks before the brief");
-          await open(page, strategy);
-        }
-        setLimit(clientId, headroom);
-        await page.getByRole("button", { name: "Build the strategy brief" }).click();
-        const dialog = page.getByRole("dialog", { name: "Build the strategy brief?" });
-        await dialog.getByRole("button", { name: "Build the brief" }).click();
-        await expect(dialog).toBeHidden({ timeout: 60_000 }); // a refusal stays in the dialog with its words, and the test stops here
+        stamp(s, "B7 started"); // never pressed again on a rerun: the rerun only lets the worker go on
       }
-      stamp(s, `B ${step} started`);
-      show(`worker runs (${step})`, await drain(request, (j) => freePlatformJob(j) || ours(j), `the paid ${step} step`, { waitFor: clientId }));
-      stamp(s, `B ${step} done`);
-    } finally {
-      setLimit(clientId, 0);
-      expectNoHeadroom(clientId);
-      const after = spent(clientId);
-      s.evidence[`B ${step}`] = {
-        spent_microcents: after.used - before.used, paid_runs: after.paid_runs - before.paid_runs,
-        runs: query(`select step, outcome, error_code, count(*)::int as n, sum(cost_microcents)::bigint as microcents from public.grant_research_runs
-          where client_id = ${clientId} group by 1, 2, 3 order by 1, 2, 3`),
-      };
-      save(s);
-      show(`B ${step}`, s.evidence[`B ${step}`]);
-    }
+      const runs = await drain(request, (j) => freePlatformJob(j) || (j.client_id === clientId && research.includes(j.kind)), "the research",
+        { waitFor: clientId, after: watch(clientId, since) });
+      show("worker runs (research)", runs);
+    });
+    s.evidence.b7_runs = query(`select step, outcome, error_code, model, count(*)::int as n, sum(input_tokens)::int as input_tokens, sum(output_tokens)::int as output_tokens,
+      sum(cost_microcents)::bigint as microcents from public.grant_research_runs where client_id = ${clientId} group by 1, 2, 3, 4 order by 1, 2, 3`);
+    s.evidence.b7_profile = query(`select id, status, data_origin, created_at from public.grant_funder_profiles where opportunity_id = ${s.grantId} order by id`);
+    show("research runs", s.evidence.b7_runs);
+    show("profiles", s.evidence.b7_profile);
+    stamp(s, "B7 done");
   });
 });
