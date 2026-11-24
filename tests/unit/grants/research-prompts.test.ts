@@ -29,7 +29,7 @@ const sentByStep = (input: string) => input.replace(/</g, STEP_LT);
 describe("the prompt constants", () => {
   it("pins each step's version, schema version, kind and effort", () => {
     expect([extract, support, infer].map((p) => [p.PROMPT_VERSION, p.SCHEMA_VERSION, p.KIND, p.EFFORT])).toEqual([
-      ["extract-3", "s1", "grant_extract", "medium"],
+      ["extract-4", "s1", "grant_extract", "medium"],
       ["support-1", "s1", "grant_support", "low"],
       ["infer-1", "s1", "grant_infer", "high"],
     ]);
@@ -109,8 +109,10 @@ describe("the SYSTEM prompts", () => {
     expect(rule6).toMatch(/never a criterion: a sentence that introduces a list/);
     expect(rule6).toMatch(/a statement of how review or selection works/);
     expect(rule6).toMatch(/a screening step for eligibility or completeness, even under a criteria heading/);
+    // ruling FR-bd: what a funding decision weighs after review is how selection works, unless the section names it a criterion or a factor
+    expect(rule6).toMatch(/anything a funding decision weighs after review \(the review's result, the funds available, program priorities or balance\), unless the section itself names it a criterion or a factor/);
     // the examples are the prompt's own words, never a sentence of an eval NOFO, so a rerun measures the rule and not a copied line
-    for (const line of ["The following will be considered in making funding decisions", "reviewed for sufficiency", "first be screened"]) expect(extract.SYSTEM).not.toContain(line);
+    for (const line of ["The following will be considered in making funding decisions", "reviewed for sufficiency", "first be screened", "Quality of the Project Design", "program policy factors"]) expect(extract.SYSTEM).not.toContain(line);
   });
 
   it("support writes no label and answers yes, no or unclear", () => {

@@ -8,7 +8,7 @@ import { NUMBER_WORDS, type ProfilePart } from "@/lib/grants/research/claims";
 import type { SectionKind } from "@/lib/grants/research/split";
 import { FLAG_PARTS } from "@/lib/grants/wizard";
 
-export const PROMPT_VERSION = "extract-3";
+export const PROMPT_VERSION = "extract-4";
 export const SCHEMA_VERSION = "s1";
 export const KIND = "grant_extract";
 export const EFFORT = "medium";
@@ -94,7 +94,8 @@ const PART_WORDS: Record<ProfilePart, string> = {
   application_instruction: "how to prepare or send an application: its steps, what each part holds, where and how to submit it",
   submission_rule: "a rule on what is submitted and when: a page or word limit, a required attachment, a format, a registration needed to submit, a deadline",
   restriction: "an activity the grant does not fund or allow, or a limit on how many applications an applicant may send",
-  // FR-6 (L1 E4): "reviewed or scored on" let a list's lead-in, a review-process sentence and a screening step through as criteria
+  // FR-6 (L1 E4): "reviewed or scored on" let a list's lead-in, a review-process sentence and a screening step through as criteria;
+  // rule 6 (FR-bd, extract-4) also keeps out what a funding decision weighs after review, unless the section names it a criterion or factor
   criterion:
     "a named item that reviewers, or the official who selects awards, score, weigh or rank applications on: a criterion, a sub-criterion or a " +
     "factor, with its points or weight where the section states them",
@@ -126,10 +127,13 @@ export const SYSTEM = [
     "One statement per item. A sentence that states two rules gives two items, each with its own quote.",
     "part: the one part below that the statement belongs to. A cost share the applicant must provide is an eligibility item of kind " +
       "cost_share, never a budget_rule; how it may be met (cash, in-kind, its sources) is a budget_rule. " +
-      '"B. Quality of the Project Design (up to 25 points)" is a criterion. These are never a criterion: a sentence that introduces a list ' +
+      '"B. Readiness to Start (up to 25 points)" is a criterion. These are never a criterion: a sentence that introduces a list ' +
       '("Applications will be evaluated on the criteria below:"), whose listed items are each a criterion only if they are one on their own; ' +
       'a statement of how review or selection works: who reviews, in what order, or that applications are checked against the program\'s ' +
-      'rules ("A panel of outside experts will review each application"); and a screening step for eligibility or completeness, even under a ' +
+      'rules ("A panel of outside experts will review each application"); anything a funding decision weighs after review (the review\'s ' +
+      "result, the funds available, program priorities or balance), unless the section itself names it a criterion or a factor " +
+      '("Funding decisions will also weigh the funds available and program balance" is not a criterion; "Selection factors: the degree to ' +
+      'which the project serves rural areas" is); and a screening step for eligibility or completeness, even under a ' +
       'criteria heading ("Staff will check each application for completeness before review"), which is an eligibility or submission_rule ' +
       "item if it states a rule, and otherwise no item.",
     "quote: the words of the section that make the statement, copied exactly, character for character, from one place in the section: at " +
