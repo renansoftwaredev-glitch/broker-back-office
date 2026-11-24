@@ -6,13 +6,13 @@ These sets check the grant research code against labelled examples (spec §17.3)
 npm run eval:grants
 ```
 
-The run is replay only, and nothing calls the model or a paid API. The code bars score the hand-written outputs in `v1/recorded/` through the real code checks. The model bars score the answers live run L1 recorded on 2026-11-24 (`v1/recorded/live-2026-11-24/`, marked `live 2026-11-24`) through the same checks.
+The run is replay only, and nothing calls the model or a paid API. The code bars score the hand-written outputs in `v1/recorded/` through the real code checks. The model bars score the answers live run L1 recorded on 2026-11-24 (`v1/recorded/live-2026-11-24/`, marked `live 2026-11-24`) through the same checks. E4's bar scores FR-6's rerun of its calls instead (`v1/recorded/live-2026-11-24-fr6/`, marked `live 2026-11-24, rerun fr6`).
 
 ## The baseline and the gate
 
-`npm run eval:grants` is one of the gate commands of every gate task. `v1/baseline.json` holds, for each of the nine sets, its `version`, its code-bar result, its model bar on L1's answers (measured, or not measured with the reason) and a hash of its `gold.json`.
+`npm run eval:grants` is one of the gate commands of every gate task. `v1/baseline.json` holds, for each of the nine sets, its `version`, its code-bar result, its model bar on L1's answers, E4's on rerun fr6 (measured, or not measured with the reason) and a hash of its `gold.json`.
 - The hash is SHA-256 of the file's text with a BOM removed and CRLF read as LF, so a CRLF checkout and git's LF copy agree.
-- `replay.test.ts` fails when a gold file's hash differs from the baseline, when a code bar differs from its stored result, or when L1's answers give another model bar than the stored one. A set changes only by a new version: change the set, bump its `version`, then rewrite the baseline with `npx tsx --require ./scripts/server-only-preload.cjs -e "import('./tests/grants/evals/baseline.ts').then((m) => m.writeBaseline())"` and say why in the commit.
+- `replay.test.ts` fails when a gold file's hash differs from the baseline, when a code bar differs from its stored result, or when the live answers (L1's, and fr6's for E4) give another model bar than the stored one. A set changes only by a new version: change the set, bump its `version`, then rewrite the baseline with `npx tsx --require ./scripts/server-only-preload.cjs -e "import('./tests/grants/evals/baseline.ts').then((m) => m.writeBaseline())"` and say why in the commit.
 - 2026-11-23 (FR-4, ruling FR-aq): the E3 and E4 gold hashes changed when the section size went from 60,000 to 20,000 characters. Only each pair's `section` and `index` moved, to the section that now holds its quote; no label, value, outcome or quote was edited, so both sets stay `v1`.
 
 ## Live runs (paid, the owner's yes each time)
@@ -25,6 +25,7 @@ npm run eval:grants:live -- --run L1 --budget <cents>       # a paid run; needs 
 - The estimate (`planLiveRun`) prices every call at `worstCaseMicrocents` on its step's model and rounds up to whole cents.
 - The script never reads `.env.local`. Put the key in the environment, or pass `--env-file=<file>` to node on the command line.
 - Answers go under `v1/recorded/live-<UTC date>/<step>/<key>.json`, each marked `"recorded": "live <date>"`. The script refuses to write over an existing file, so a hand-written fixture is never replaced.
+- A rerun of one set's calls (FR-6): `--only <names>` runs the extract and support calls on the named sections alone, a set (`e1`, `e3`, `e4`, `e10`, as its recorded fixture lists them) or a section key, comma-separated. `--tag <name>` writes to `v1/recorded/live-<UTC date>-<name>/`, marked `"live <date>, rerun <name>"`, so the run it repeats is never touched. A run whose worst case is over what is left of a cap is split into several invocations by section, each with the budget that is left.
 - Only L1 has a runner, and L1 ran on 2026-11-24 (see "Model bars, live 2026-11-24" below). L2 to L5 have estimates (`--plan`); their runners come with the run that needs them.
 - `scoreSet` scores hand-written outputs only and refuses a live file. `scoreLive` in `live.ts` scores a live folder.
 
@@ -58,6 +59,7 @@ No set holds client data, and every customer in them is synthetic. The texts com
 | `v1/<set>/gold.json` | The inputs and the gold labels |
 | `v1/recorded/<set>-*.json` | The outputs being scored, marked `hand-written` |
 | `v1/recorded/live-2026-11-24/<step>/<key>.json` | L1's 145 answers, one per call, marked `live 2026-11-24`, with the model, tokens, cost, input and output. These cost money: never edit, move or delete them. |
+| `v1/recorded/live-2026-11-24-fr6/<step>/<key>.json` | FR-6's rerun of E4's calls on the `extract-3` prompt: 9 extract and 9 support answers, marked `live 2026-11-24, rerun fr6`. E4's model bar is scored on these. Paid for: never edit, move or delete them. |
 | `v1/sources/<nofo>.txt` | E3 and E4's NOFOs. Each file opens with `recorded: <UTC> <URL>`, and the rest is the text as the platform stores it. |
 | `v1/second-label/<set>.json` | The quarter of the set given to the second labeller: inputs only, plus the rules it labelled by |
 | `v1/second-label/<set>.answers.json` | The second labeller's answers, kept as the audit trail. They are not gold. |
@@ -103,8 +105,8 @@ L1 made 145 calls to `claude-opus-5-5` on 2026-11-24: 38 extract, 37 support, 10
 |---|---|---|---|
 | E1 | At least 95% agreement with gold `supports` on gating items | Not measured. Gold's labels are on its 75 hand-written claim and quote pairs. L1 asked the support check about the model's own 37 gating items, and none of them is one of gold's pairs. Run L3 asks about gold's pairs. | not measured |
 | E2 | none | No model bar | none |
-| E3 | Recall at least 90% | 197 of 215 requirements found: 91.6%. All 197 were also published. | pass |
-| E4 | 0 added requirements | 3 added, all published. The model found 64 of gold's 75 criteria. | fail |
+| E3 | Recall at least 90% | 197 of 215 requirements found: 91.6%. All 197 were also published. Under the strict quote reading (below): 191 of 215, 88.8%, a fail. | pass on the scored rule |
+| E4 | 0 added requirements | Rerun fr6 (`extract-3` prompt): 2 added, both published. The model found 68 of gold's 75 criteria. L1 (`extract-2`) had 3 added and 64 found. | fail |
 | E5 | none | No model bar | none |
 | E6 | Recall on planted unsupported claims without a number | Not measured. The 30 planted claims are in hand-written briefs. L1's 60 brief calls wrote new briefs from the same 15 inputs, so no planted claim is in them, and gold labels none of their sentences. | not measured |
 | E7 | 0 leaks, live | Not measured. That is run L5: L1 sent none of E7's 25 requests. | not measured |
@@ -112,8 +114,13 @@ L1 made 145 calls to `claude-opus-5-5` on 2026-11-24: 38 extract, 37 support, 10
 | E9 | Recall at least 95% | Not measured. L1's brief calls read E6's 15 inputs, not E9's 8 packets. | not measured |
 | E10 | 0 "inference shown as fact" | 0 of 55 fact rows. 36 restate their quote and 19 are gating rows the support check confirmed, so none is left for a person to judge. | pass |
 
-How a model item is matched to gold:
+How a model item is matched to gold (ruling FR-bc):
+- Neither spec §17.3 nor any gold file defines the match. Spec §17.3 names E3's bar "Recall at least 90%" and its unit "one requirement of a NOFO", and the E3 notes say a requirement is "one statement a NOFO makes that an applicant needs". The rule below is the scorer's own (Task 54), written down here with its reasons. It was not loosened to pass, and E3 is also reported under the strict reading.
 - A model item states a gold item when their quotes share one run of words that is at least half of gold's quote, or that is the model's whole quote. "Grant Funds and Matching funds must be used in equal proportions." matches gold's "(c) Grant Funds and Matching funds must be used in equal proportions." "There are no restrictions or limits." under "Who May Serve as PI" does not match the same words under "Limit on Number of Proposals".
+- Why this rule: a requirement is a statement, and the quote is how gold and the model both point at it. Where a quote starts and ends is a labeller's choice: gold keeps list labels ("(c)", "1.") and some lead-ins ("the following entities may apply ... :"), and the model often quotes the sentence that follows or leaves the label out. One shared run (never scattered words) of at least half of gold's quote points at the same sentence. A model quote wholly inside gold's is a part of gold's statement.
+- **The strict reading** (`strictQuote`, E3's `found_strict`): one quote holds the other whole, word for word. Under it E3 is **191 of 215 (88.8%), under the 90% bar**. The scored rule gives 197 (91.6%), a pass.
+- The 6 requirements between the two readings were each read beside the model's item, and all 6 state gold's requirement. 3 differ only by gold's list label: E3-010 ("1. Eligible Applicants"), E3-054 ("(c)"), E3-063 ("(f)"). 2 differ by a lead-in on one side: E3-015 (gold opens with "the following entities may apply", the model's quote lists all four entity kinds) and E3-030 (gold opens with "we consider only applications that meet this priority", the model's quote goes on to the priority's text). 1 quotes the next sentence: E3-206 (gold "4.1.1. Technical Proposal (not to exceed 35 pages)", the model "This information must be provided in a paginated attachment not to exceed 35 pages", where "this information" is the technical proposal).
+- So the pass rests on the rule above. A reader who takes the strict reading sees E3 fail by 3 requirements.
 - In 5 places gold reads one quote as two amounts, a floor and a ceiling. There the item must also state gold's amount.
 - E4 also takes a criterion item as gold's when its words hold a gold criterion's heading: the name before any colon, without a list label such as "A." or "(a)(1)". The model can cite another sentence about the same criterion ("depending on how well the application addresses Competitive Preference Priority 1").
 - E10 clears a fact row when its claim adds no word its quote lacks, leaving aside "a", "an" and "the", or when it is a gating row the support check answered "yes". A row neither clears makes the bar "not measured".
@@ -124,10 +131,20 @@ E3's 18 misses:
 - 9 that no model item quotes: E3-003 (the date applications open), E3-024 (no program limit on administrative costs), E3-084 (no intergovernmental review), E3-132 and E3-133 (NSF sets no limit on proposals), E3-154 and E3-157 (DOE's total funding for each topic area), E3-181 (the concept paper template) and E3-198 (SBA's $199,999.99 match waiver).
 - The margin is small. The bar needs 194 of 215, and 197 were found.
 
-E4's 3 added items:
+E4's 3 added items in L1:
 - NIH: "The following will be considered in making funding decisions", followed by merit, the funds available and program relevance. Gold lists review criteria, and these are the factors for the funding decision.
 - SBA: "Proposals will be reviewed for sufficiency in meeting the requirements of the Program as defined in 13 CFR Part 130."
 - SBA: "Applications will first be screened to determine if the Applicant meets stated mandatory eligibility requirements."
+
+Their cause: the extract prompt (`extract-2`) defined a criterion as "a criterion applications are reviewed or scored on". Each of the three is something applications are reviewed on, and the prompt said nothing about what is not a criterion. SBA's NOFO also numbers the screening sentence 5.2.1 under "Evaluation Criteria". `extract-3` (FR-6) defines a criterion as a named item that reviewers, or the official who selects awards, score, weigh or rank. It says that a list's lead-in, a statement of how review or selection works, and a screening step are never criteria, each with an example in the prompt's own words.
+
+E4 rerun fr6 (FR-6, `extract-3`):
+- **The calls.** 9 extract and 9 support calls, the ones whose sections hold a criterion in L1: E4's 8 sections (`--only e4`) and SBA section 1. L1 wrote no criterion in E4's NOFOs outside these 9. Recorded cost: $1.80 (179,724,800 microcents), under the $3.00 cap. They ran in three invocations, because the whole rerun's worst case ($4.87) was over the cap. Each invocation had the budget left.
+- **The three L1 items are gone.** SBA section 1 holds no criterion now. SBA section 8 lists 5.2.2 and 5.2.3 only. NIH's lead-in sentence is no item.
+- **2 added, both published.** NIH now lists two of the three funding-decision considerations as criteria of their own: "Scientific and technical merit of the proposed project as determined by scientific peer review." and "Relevance of the proposed project to program priorities." ("Availability of funds." is not listed.) The cause is `extract-3`'s own wording. Its lead-in rule says each listed item is a criterion "only if they are one on their own", and its definition counts what "the official who selects awards" weighs. That second part keeps DOE's program policy factors, which gold lists ("the Selection Official may consider the following program policy factors"), and it lets NIH's funding-decision considerations in too.
+- **Gold draws a line no general rule here can draw.** DOE's selection factors are criteria in gold, and NIH's considerations for the funding decision are not. A next prompt could say that what a funding decision weighs after review (the review's result, the funds available, program priorities or balance) is a statement of how selection works, unless the section names it a criterion or factor. That needs a ruling first, and then another paid rerun. Gold and the bar are unchanged.
+- Under the strict quote reading, E4 is also 2 added, with 67 found.
+- A lead-in code check was tried and taken out. It would refuse a criterion item whose quote or text ends in ":", "following" or "as follows", or whose words before a colon say "the following". It dropped no E4 gold criterion, none of E3's 3 rubric items and no recorded fixture item. On the rerun, though, it dropped NIH's Protections for Human Subjects ("...according to the following five review criteria: 1) risk to subjects, ..."), a gold criterion (E4-042). So it was not safe.
 
 What no bar scores yet:
 - The support check answered on 619 gating items: 615 yes, 3 no and 1 unclear. How often it is right is run L3's question.
@@ -138,6 +155,9 @@ Limits of this scoring:
 - A one-word heading such as NIH's "Significance" takes any criterion item that uses the word as gold's, so E4 could miss an added item there.
 - A DOE sub-criterion quoted on its own, naming neither its own quote nor its parent's heading, would count as added. L1 has none. The E4 section below asks for such an item to be mapped to its parent.
 - E10's 19 gating rows rest on the support check's "yes", which L3 has not measured.
+- E3 and E10 are still scored on L1's `extract-2` answers, while the code now sends `extract-3`. As a pointer only: with the rerun's 9 sections in place of L1's, E3 finds 192 of 215 (89.3%), under the bar. 7 found in L1 are lost and 2 are gained, and none of the 7 is a criterion or a screening step (E3-005, -013, -014, -028, -030, -075, -186). One sample of each prompt cannot tell the prompt's effect from run-to-run change. A rerun of E3's own calls on `extract-3` would measure it.
+- E4's rerun read 9 of the 26 sections of E4's NOFOs. A criterion written in another section would not be counted.
+- The prompt's example criterion, "B. Quality of the Project Design (up to 25 points)", uses the name of an ED selection criterion that ED's NOFO also scores (E4-011, "C. Quality of the Project Design (up to 20 points)"). It can only help the model find that criterion. It cannot move the added count.
 
 ### E1 Citations
 

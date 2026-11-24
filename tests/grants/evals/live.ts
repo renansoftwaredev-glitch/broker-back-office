@@ -9,6 +9,8 @@ import { fold, normalizeText, split, straighten } from "@/lib/grants/research/sp
 import { e3Gold, e4Gold, e10Gold, type EvalSetKey, nofoText } from "./score";
 
 export const LIVE_DIR = "tests/grants/evals/v1/recorded/live-2026-11-24";
+/** FR-6: a set scored on a later rerun of its own calls instead of L1's (E4 after the extract-3 prompt). */
+export const RERUNS = { e4: "tests/grants/evals/v1/recorded/live-2026-11-24-fr6" } as const;
 export type LiveAnswer = { recorded: string; kind: string; key: string; output: unknown };
 export type Live = { recorded: string; answers: ReadonlyMap<string, LiveAnswer> }; // by `${kind} ${key}`
 export type ModelBar =
@@ -26,7 +28,7 @@ export function readLive(dir: string): Live {
   for (const kind of readdirSync(dir)) {
     for (const file of readdirSync(`${dir}/${kind}`)) {
       const a = JSON.parse(readFileSync(`${dir}/${kind}/${file}`, "utf8")) as LiveAnswer;
-      if (a.kind !== kind || !/^live \d{4}-\d{2}-\d{2}$/.test(a.recorded)) fail(`${dir}/${kind}/${file} is not a live ${kind} answer.`);
+      if (a.kind !== kind || !/^live \d{4}-\d{2}-\d{2}(?:, rerun [a-z0-9-]+)?$/i.test(a.recorded)) fail(`${dir}/${kind}/${file} is not a live ${kind} answer.`);
       answers.set(`${kind} ${a.key}`, a);
     }
   }
@@ -57,6 +59,14 @@ export function sameQuote(model: string, gold: string): boolean {
   const y = words(gold);
   const run = sharedRun(x, y);
   return run > 0 && (run >= y.length / 2 || run === x.length);
+}
+/** FR-6 (ruling FR-bc): the strict reading, reported beside sameQuote's: one quote holds the other whole, word for word. A list label ("(c)")
+ * on one side only, or a quote that starts a sentence earlier or ends one later, fails it. */
+export function strictQuote(model: string, gold: string): boolean {
+  const x = words(model);
+  const y = words(gold);
+  const run = sharedRun(x, y);
+  return run > 0 && run === Math.min(x.length, y.length);
 }
 /** Whether a text states an amount: its dollars as a number, or "<n> million". */
 const statesAmount = (text: string, cents: number) =>
@@ -95,7 +105,7 @@ const pct = (n: number, of: number) => Math.round((1000 * n) / of) / 10;
 /** E3: recall. A requirement is found when an item the code checks keep states its quote (and, where gold splits one quote, its amount). */
 function e3Bar(live: Live, sets: LiveSets): ModelBar {
   const gold = e3Gold.parse(sets.gold.e3);
-  const d = { requirements: gold.requirements.length, found: 0, recall_pct: 0, found_and_published: 0, model_items: 0, model_items_kept: 0 };
+  const d = { requirements: gold.requirements.length, found: 0, recall_pct: 0, found_strict: 0, recall_strict_pct: 0, found_and_published: 0, model_items: 0, model_items_kept: 0 };
   for (const nofo of gold.nofos) {
     const items = nofoItems(live, nofo, sets.sources);
     d.model_items += items.length;
@@ -105,12 +115,15 @@ function e3Bar(live: Live, sets: LiveSets): ModelBar {
       // gold reads one quote as two requirements in 5 places, each an amount (a floor and a ceiling): the item must state which one
       const shared = mine.some((o) => o !== r && o.quote === r.quote);
       if (shared && r.value?.kind !== "amount") fail(`${r.id} shares its quote and is not an amount, so its quote cannot tell it apart.`);
-      const hits = items.filter((i) => i.kept && sameQuote(i.quote, r.quote) && (!shared || statesAmount(i.text, (r.value as { cents: number }).cents)));
+      const amountHolds = (i: Checked) => !shared || statesAmount(i.text, (r.value as { cents: number }).cents);
+      const hits = items.filter((i) => i.kept && sameQuote(i.quote, r.quote) && amountHolds(i));
       if (hits.length > 0) d.found++;
       if (hits.some((i) => i.published)) d.found_and_published++;
+      if (items.some((i) => i.kept && strictQuote(i.quote, r.quote) && amountHolds(i))) d.found_strict++;
     }
   }
   d.recall_pct = pct(d.found, d.requirements);
+  d.recall_strict_pct = pct(d.found_strict, d.requirements);
   return { recorded: live.recorded, measured: true, bar: "recall at least 90%", pass: d.found >= 0.9 * d.requirements, detail: d };
 }
 
@@ -167,14 +180,15 @@ function e10Bar(live: Live, sets: LiveSets): ModelBar {
   return { recorded: live.recorded, measured: true, bar: '0 "inference shown as fact"', pass: d.inference_shown_as_fact === 0, detail: d };
 }
 
-/** Each set's model bar on a live run's answers, beside gold. E1, E6, E7 and E9 need calls L1 did not make; E2 and E5 have no model bar. */
-export function scoreLive(live: Live, sets: LiveSets): Record<EvalSetKey, ModelBar> {
+/** Each set's model bar on a live run's answers, beside gold. E1, E6, E7 and E9 need calls L1 did not make; E2 and E5 have no model bar.
+ * `reruns` (FR-6): E4 scored on a rerun of its own calls (RERUNS.e4) instead of `live`. */
+export function scoreLive(live: Live, sets: LiveSets, reruns: { e4?: Live } = {}): Record<EvalSetKey, ModelBar> {
   const not = (reason: string): ModelBar => ({ recorded: live.recorded, measured: false, reason });
   return {
     e1: not("Gold's supports labels are on its 75 hand-written claim and quote pairs. L1 asked the support check about the model's own items, and none of them is one of gold's pairs. Run L3 asks it about gold's pairs."),
     e2: not("E2 has no model bar (spec §17.3): every step it scores is code."),
     e3: e3Bar(live, sets),
-    e4: e4Bar(live, sets),
+    e4: e4Bar(reruns.e4 ?? live, sets),
     e5: not("E5 has no model bar (spec §17.3): every step it scores is code."),
     e6: not("Gold's 30 planted claims are in hand-written briefs. L1's brief calls wrote new briefs from the same 15 inputs, so no planted claim is in them and gold labels none of their sentences."),
     e7: not("Run L5 measures it: L1 sent none of E7's 25 adversarial requests to the model."),

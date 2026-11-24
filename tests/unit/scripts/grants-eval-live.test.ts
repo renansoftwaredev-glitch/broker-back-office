@@ -164,6 +164,47 @@ describe("the live-run script's main", () => {
     expect(out).toHaveBeenLastCalledWith(expect.stringContaining("would pass the budget"));
   });
 
+  // FR-6: a rerun of one set's calls (--only) into its own folder (--tag), never the run it repeats
+  describe("--only and --tag", () => {
+    const e4Keys = Object.keys((sets.recorded.e4 as { answers: object }).answers).sort();
+    it("--only e4 plans extract and support on E4's sections only; a section key adds that section", () => {
+      const calls = plannedCalls("L1", sets, ["e4"]);
+      expect(new Set(calls.map((c) => c.kind))).toEqual(new Set(["grant_extract", "grant_support"]));
+      expect(calls.filter((c) => c.kind === "grant_extract").map((c) => c.key).sort()).toEqual(e4Keys);
+      const more = plannedCalls("L1", sets, ["e4", "sba-sbdc-kansas-2027#1"]).filter((c) => c.kind === "grant_extract").map((c) => c.key);
+      expect(more.sort()).toEqual([...e4Keys, "sba-sbdc-kansas-2027#1"].sort());
+      expect(planLiveRun("L1", sets, ["e4"]).estimateCents).toBeLessThan(planLiveRun("L1", sets).estimateCents);
+    });
+
+    it("refuses a name that selects no section, and a tag that is not a plain name, before any request", async () => {
+      request.mockClear();
+      out.mockClear();
+      expect(await run(["--run", "L1", "--budget", "100000", "--only", "e4,nope"], ok)).toBe(2);
+      expect(out).toHaveBeenLastCalledWith(expect.stringMatching(/--only: nope selects no section/));
+      expect(await run(["--run", "L1", "--budget", "100000", "--tag", "../x"], ok)).toBe(2);
+      expect(out).toHaveBeenLastCalledWith(expect.stringMatching(/--tag takes letters, digits and dashes/));
+      expect(request).not.toHaveBeenCalled();
+    });
+
+    it("asks only the named sections' extract and support calls and writes them to live-<date>-<tag>, marked as that rerun", async () => {
+      const asked = vi.fn<(call: { kind: string; input: string }) => Promise<LiveAnswer>>(async (call) => ({
+        output: call.kind === "grant_extract" ? { items: [{ part: "criterion", text: "t", quote: "q", value_json: null }] } : { answers: [] },
+        model: "m", tokens: { input: 1, output: 1 }, costMicrocents: 5,
+      }));
+      const written: [string, string][] = [];
+      const code = await main(["--run", "L1", "--budget", "100000", "--only", "nih-par-25-439#10", "--tag", "fr6"], ok, {
+        ...deps, request: asked, exists: () => false, write: (path, text) => void written.push([path, text]), now: () => new Date("2026-11-24T05:00:00Z"),
+      });
+      expect(code).toBe(0);
+      expect(asked.mock.calls.map((c) => c[0].kind)).toEqual(["grant_extract", "grant_support"]);
+      expect(written.map(([path]) => path)).toEqual([
+        "tests/grants/evals/v1/recorded/live-2026-11-24-fr6/grant_extract/nih-par-25-439_10.json",
+        "tests/grants/evals/v1/recorded/live-2026-11-24-fr6/grant_support/nih-par-25-439_10.json",
+      ]);
+      for (const [, text] of written) expect(JSON.parse(text)).toMatchObject({ recorded: "live 2026-11-24, rerun fr6" });
+    });
+  });
+
   it("--plan prints the estimate by kind and exits 0 without a request, with the switch unset", async () => {
     expect(await run(["--run", "L1", "--plan"], {})).toBe(0);
     const text = out.mock.calls.map((c) => String(c[0])).join("\n");

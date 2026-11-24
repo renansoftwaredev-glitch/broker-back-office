@@ -10,6 +10,8 @@
 //  * refuses to start when any planned answer file exists, unless --resume is given. With --resume a call whose file exists is not asked again:
 //    its recorded output is the answer later steps use, and its costMicrocents go into a separate "reused" total, never the budget. The budget
 //    and the worst-case guard cover the new calls only. A file is still never written over.
+//  * FR-6: --only <names> (sets e1, e3, e4, e10 or section keys, comma-separated) runs extract and support on those sections alone, and
+//    --tag <name> writes to live-<UTC date>-<name>/, marked "live <date>, rerun <name>", so a rerun never touches the run it repeats.
 // Only L1 can run for now; L2 to L5 print their estimate with --plan. Exit: 0 done, 1 a call or write failed, 2 refused or bad argument.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -24,8 +26,8 @@ import { EFFORT as INFER_EFFORT, SYSTEM as INFER_SYSTEM } from "@/lib/grants/res
 import { EFFORT as SUPPORT_EFFORT, SYSTEM as SUPPORT_SYSTEM } from "@/lib/grants/research/prompts/support";
 import { worstCaseMicrocents } from "@/lib/grants/research/reserve";
 import {
-  briefInputsOf, type CallKind, type EvalSets, guardLiveRun, inferDocs, inferOf, type Item, LIVE_RUNS, type LiveRun, loadSets, plannedCalls, planLiveRun,
-  sectionsOf, supportOf,
+  briefInputsOf, type CallKind, type EvalSection, type EvalSets, guardLiveRun, inferDocs, inferOf, type Item, LIVE_RUNS, type LiveRun, loadSets, onlySections,
+  plannedCalls, planLiveRun, sectionsOf, supportOf,
 } from "./grants-eval-live-plan";
 
 // Phase 4 imports the guard from grants-eval-live-plan.ts; these re-exports keep the brief's names on this script too.
@@ -60,26 +62,33 @@ const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 const safe = (key: string) => key.replace(/[^\w.-]/g, "_");
 
 const BAD_BUDGET = "--budget must be a whole number of cents, for example --budget 1200";
-function parseArgs(argv: string[]): { run: LiveRun | null; budget: number | null; plan: boolean; resume: boolean; bad: string | null } {
-  let run: LiveRun | null = null;
-  let budget: number | null = null;
-  let plan = false;
-  let resume = false;
+type Args = { run: LiveRun | null; budget: number | null; plan: boolean; resume: boolean; only: string[] | null; tag: string | null; bad: string | null };
+function parseArgs(argv: string[]): Args {
+  const args: Args = { run: null, budget: null, plan: false, resume: false, only: null, tag: null, bad: null };
+  const bad = (text: string): Args => ({ ...args, bad: text });
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--plan") plan = true;
-    else if (a === "--resume") resume = true;
+    if (a === "--plan") args.plan = true;
+    else if (a === "--resume") args.resume = true;
     else if (a === "--run") {
       const v = argv[++i];
-      if (!LIVE_RUNS.includes(v as LiveRun)) return { run, budget, plan, resume, bad: `--run takes one of ${LIVE_RUNS.join(", ")}.` };
-      run = v as LiveRun;
+      if (!LIVE_RUNS.includes(v as LiveRun)) return bad(`--run takes one of ${LIVE_RUNS.join(", ")}.`);
+      args.run = v as LiveRun;
     } else if (a === "--budget") {
       const v = argv[++i] ?? "";
-      if (!/^\d+$/.test(v)) return { run, budget, plan, resume, bad: BAD_BUDGET };
-      budget = Number(v);
-    } else return { run, budget, plan, resume, bad: `Unknown argument ${a}.` };
+      if (!/^\d+$/.test(v)) return bad(BAD_BUDGET);
+      args.budget = Number(v);
+    } else if (a === "--only") {
+      // FR-6: set names (e1, e3, e4, e10) or section keys, comma-separated; onlySections refuses one that selects nothing
+      args.only = (argv[++i] ?? "").split(",").filter(Boolean);
+      if (args.only.length === 0) return bad("--only takes set names or section keys, comma-separated.");
+    } else if (a === "--tag") {
+      // the folder name's last part, so never a path
+      args.tag = argv[++i] ?? "";
+      if (!/^[a-z0-9-]+$/i.test(args.tag)) return bad("--tag takes letters, digits and dashes, for example --tag fr6.");
+    } else return bad(`Unknown argument ${a}.`);
   }
-  return { run, budget, plan, resume, bad: run ? null : "--run is required." };
+  return args.run ? args : bad("--run is required.");
 }
 
 const GUARD_TEXT = {
@@ -97,19 +106,29 @@ export async function main(argv: string[], env: Record<string, string | undefine
     return 2;
   }
   const sets = d.sets();
-  const { calls, estimateCents } = planLiveRun(args.run, sets);
+  const only = args.only ?? undefined;
+  let sections: EvalSection[];
+  try {
+    sections = only ? onlySections(sectionsOf(sets), sets, only) : sectionsOf(sets);
+  } catch (caught) {
+    d.out(caught instanceof Error ? caught.message : String(caught));
+    return 2;
+  }
+  const { calls, estimateCents } = planLiveRun(args.run, sets, only);
   if (args.plan) {
     const byKind: Record<string, number> = {};
-    for (const c of plannedCalls(args.run, sets)) byKind[c.kind] = (byKind[c.kind] ?? 0) + 1;
+    for (const c of plannedCalls(args.run, sets, only)) byKind[c.kind] = (byKind[c.kind] ?? 0) + 1;
     d.out(`${args.run}: ${calls} calls`);
     for (const [kind, n] of Object.entries(byKind)) d.out(`  ${kind}: ${n}`);
     d.out(`Worst-case estimate: ${dollars(estimateCents)} (${estimateCents} cents). No request was made.`);
     return 0;
   }
   const date = d.now().toISOString().slice(0, 10);
-  const dir = `tests/grants/evals/v1/recorded/live-${date}`;
+  // FR-6: a tagged rerun gets its own folder and mark, so the run it repeats is never written over
+  const dir = `tests/grants/evals/v1/recorded/live-${date}${args.tag ? `-${args.tag}` : ""}`;
+  const mark = `live ${date}${args.tag ? `, rerun ${args.tag}` : ""}`;
   const pathOf = (kind: string, key: string) => `${dir}/${kind}/${safe(key)}.json`;
-  const planned = plannedCalls(args.run, sets);
+  const planned = plannedCalls(args.run, sets, only);
   // with --resume the guard prices only the planned calls whose file is missing: the recorded ones are not asked again
   const newMicro = planned.filter((c) => !d.exists(pathOf(c.kind, c.key))).reduce((sum, c) => sum + worstCaseMicrocents(c.size, AI_MODELS[c.kind]), 0);
   const guard = guardLiveRun(env, args.budget, args.resume ? Math.ceil(newMicro / 1_000_000) : estimateCents);
@@ -149,11 +168,10 @@ export async function main(argv: string[], env: Record<string, string | undefine
     const answer = await d.request({ kind, system, input, effort });
     if (!Number.isFinite(answer.costMicrocents) || answer.costMicrocents < 0) throw new Error(`Stopped after ${kind} ${key}: its cost is not a number (answer: ${JSON.stringify(answer.output)}).`);
     spent += answer.costMicrocents;
-    d.write(file, `${JSON.stringify({ recorded: `live ${date}`, kind, key, model: answer.model, tokens: answer.tokens, costMicrocents: answer.costMicrocents, input, output: answer.output }, null, 2)}\n`);
+    d.write(file, `${JSON.stringify({ recorded: mark, kind, key, model: answer.model, tokens: answer.tokens, costMicrocents: answer.costMicrocents, input, output: answer.output }, null, 2)}\n`);
     return answer.output;
   };
   try {
-    const sections = sectionsOf(sets);
     const items = new Map<string, Item[]>();
     for (const s of sections) {
       const out = (await ask("grant_extract", s.key, EXTRACT_SYSTEM, extractInput({ heading: s.heading, section_kind: s.kind as never, text: s.text }, s.doc), EXTRACT_EFFORT)) as { items: Item[] };
@@ -161,8 +179,9 @@ export async function main(argv: string[], env: Record<string, string | undefine
       const support = supportOf(s.text, out.items);
       if (support) await ask("grant_support", s.key, SUPPORT_SYSTEM, support, SUPPORT_EFFORT);
     }
-    for (const doc of inferDocs(sections, sets, (s) => items.get(s.key) ?? [])) await ask("grant_infer", doc.key, INFER_SYSTEM, inferOf(doc.items, doc.patterns), INFER_EFFORT);
-    for (const { key, inputs } of briefInputsOf(sets)) {
+    // --only runs extract and support alone (plannedCalls plans no more)
+    for (const doc of only ? [] : inferDocs(sections, sets, (s) => items.get(s.key) ?? [])) await ask("grant_infer", doc.key, INFER_SYSTEM, inferOf(doc.items, doc.patterns), INFER_EFFORT);
+    for (const { key, inputs } of only ? [] : briefInputsOf(sets)) {
       const codes = codeClaims(inputs);
       const kept: ReturnType<typeof codeClaims> = [];
       for (const call of [0, 1, 2, 3] as const) {

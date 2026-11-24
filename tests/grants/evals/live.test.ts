@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { recordedSources, SETS, V1 } from "./baseline";
-import { type Live, LIVE_DIR, type LiveAnswer, readLive, sameQuote, scoreLive } from "./live";
+import { type Live, LIVE_DIR, type LiveAnswer, readLive, RERUNS, sameQuote, scoreLive, strictQuote } from "./live";
 
 const live = readLive(LIVE_DIR);
 const sets = { gold: Object.fromEntries(SETS.map((s) => [s.key, JSON.parse(readFileSync(`${V1}/${s.folder}/gold.json`, "utf8"))])), sources: recordedSources() };
@@ -24,6 +24,30 @@ describe("sameQuote", () => {
   });
   it("does not match a stock phrase under another heading", () => {
     expect(sameQuote("Who May Serve as PI: There are no restrictions or limits.", "Limit on Number of Proposals per Organization: There are no restrictions or limits.")).toBe(false);
+  });
+});
+
+// FR-6 (ruling FR-bc): neither spec §17.3 nor gold defines the match, so E3 is also reported under the strict reading
+describe("strictQuote", () => {
+  it("matches only when one quote holds the other whole, so a list label or a shared half is not enough", () => {
+    expect(strictQuote("Estimated Available Funds: $253,000,000.", "Estimated Available Funds: $253,000,000. These estimated available funds are the total available for new awards")).toBe(true);
+    expect(strictQuote("Grant Funds and Matching funds must be used in equal proportions. This does not mean Funds have to be used equally by line item.", "(c) Grant Funds and Matching funds must be used in equal proportions.")).toBe(false);
+    expect(strictQuote("Who May Serve as PI: There are no restrictions or limits.", "Limit on Number of Proposals per Organization: There are no restrictions or limits.")).toBe(false);
+  });
+  it("E3's detail counts the requirements found under the strict reading too, never more than under the scored one", () => {
+    const d = detail(live, "e3");
+    expect(d.found_strict).toBeLessThan(d.found!);
+    expect(d.recall_strict_pct).toBe(Math.round((1000 * d.found_strict!) / d.requirements!) / 10);
+  });
+});
+
+describe("the E4 rerun (FR-6)", () => {
+  it("is its own folder with its own mark, and scoreLive reads E4 from it when given", () => {
+    const rerun = readLive(RERUNS.e4);
+    expect(rerun.recorded).toBe("live 2026-11-24, rerun fr6");
+    expect([...rerun.answers.keys()].every((k) => /^grant_(extract|support) /.test(k))).toBe(true);
+    expect(scoreLive(live, sets, { e4: rerun }).e4).toMatchObject({ recorded: "live 2026-11-24, rerun fr6", measured: true });
+    expect(scoreLive(live, sets, { e4: rerun }).e3).toEqual(scoreLive(live, sets).e3);
   });
 });
 

@@ -89,6 +89,8 @@
         "requirements": 215,
         "found": 197,
         "recall_pct": 91.6,
+        "found_strict": 191,
+        "recall_strict_pct": 88.8,
         "found_and_published": 197,
         "model_items": 1053,
         "model_items_kept": 1014
@@ -120,17 +122,17 @@
       }
     },
     "modelBar": {
-      "recorded": "live 2026-11-24",
+      "recorded": "live 2026-11-24, rerun fr6",
       "measured": true,
       "bar": "0 added requirements",
       "pass": false,
       "detail": {
         "criteria": 75,
-        "model_criteria": 66,
-        "model_criteria_kept": 66,
-        "added": 3,
-        "added_published": 3,
-        "criteria_found": 64
+        "model_criteria": 70,
+        "model_criteria_kept": 70,
+        "added": 2,
+        "added_published": 2,
+        "criteria_found": 68
       }
     },
     "goldHash": "1714a9eca2aba6967d8c1d794af831b5cdd78d07750a4361baff9d354e05519d"
