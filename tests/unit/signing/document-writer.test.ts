@@ -261,3 +261,30 @@ test("a click on the page's margin types at the first or last place of the neare
   part.innerHTML = "<ul><li>One</li><li>Two</li></ul>";
   expect(edgeOf(part, false)).toEqual([part.querySelectorAll("li")[1]!.firstChild, 3]);
 });
+
+// ES-2b fix round 1 (correctness 3): a move, an added or removed block and the logo are no input events, so the writer says each change
+// itself (onEdit), and the template editor saves as you go on it; opening the writer, and a render that changes nothing, say nothing
+test("onEdit is called on every block or logo change, never when nothing changed", () => {
+  const onEdit = vi.fn();
+  const written = writtenSchema.parse({
+    blocks: [
+      { type: "paragraph", lines: [[{ text: "Terms." }]] },
+      { type: "field", kind: "signature", signer: 1, label: null, required: true },
+      { type: "page_break" },
+      { type: "paragraph", lines: [[{ text: "Page two." }]] },
+    ],
+  });
+  const api: RefObject<WriterApi | null> = { current: null };
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  const render = () => act(() => root!.render(createElement(DocumentWriter, { clientId: 1, initial: written, initialLogo: LOGO, signers: SIGNERS, title: () => "Agreement", api, onEdit })));
+  render();
+  render(); // the editor's own render: nothing changed
+  expect(onEdit).not.toHaveBeenCalled();
+  click("Move down");
+  expect(onEdit).toHaveBeenCalledTimes(1);
+  click("Remove");
+  expect(onEdit).toHaveBeenCalledTimes(2);
+  click("Remove logo");
+  expect(onEdit).toHaveBeenCalledTimes(3);
+});

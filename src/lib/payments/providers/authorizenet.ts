@@ -6,7 +6,7 @@
 // live transaction status (rows 39-43) and sent at most once (row 46: there is no idempotency key). The keys come from Vault for one call
 // and never go into an error or a log; card data never reaches Trifecta (only the masked last four, read for a refund, row 42).
 import "server-only";
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { appUrl } from "@/lib/app-url";
 import { classify, DbError, ProviderError } from "@/lib/automation/errors";
 import type { PollSpec } from "@/lib/automation/polls";
@@ -611,6 +611,18 @@ async function payLink(ctx: PayContext, key: string): Promise<{ providerInvoiceI
   // a customer's pay link is https only (invoices.hosted_url's check): a local http address cannot make one
   if (!url.startsWith("https://")) throw new ProviderError("APP_URL_NOT_HTTPS", 400, false, null);
   return { providerInvoiceId: ref, url };
+}
+
+/**
+ * "Make a new link" for a sent Authorize.net invoice (C597, SEC-2 review m2): its reference gets a new key and the invoice's Pay button
+ * (hosted_url) the /pay/ link made with it, in one database write (anet_pay_rekey), so the old /pay/ link, keyed or made before SEC-2, stops.
+ */
+export async function rekeyPayLink(db: ScopedDb, clientId: number, invoiceId: number, ref: string): Promise<void> {
+  const key = randomBytes(32).toString("hex");
+  const url = appUrl(`/pay/${payToken(clientId, ref, key)}`);
+  if (!url.startsWith("https://")) throw new ProviderError("APP_URL_NOT_HTTPS", 400, false, null); // hosted_url is https only
+  const { error } = await db.rpc("anet_pay_rekey", { p_invoice_id: invoiceId, p_key: key, p_url: url });
+  if (error) throw new DbError("re-key the pay link", error.code);
 }
 
 // Before settlement only a void, and only of the whole amount; after it a refund, for up to what was settled (rows 39-43).

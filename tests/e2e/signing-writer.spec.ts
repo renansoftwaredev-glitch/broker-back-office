@@ -228,6 +228,30 @@ test("a person writes a document by hand, previews it and saves it, and it opens
   await page.keyboard.press("Home");
   await page.keyboard.type("Z");
   expect(await lineOf(page, "Signed by")).toBe("ZSigned by [contact.first_name]");
+
+  // ES-2b fix round 1 (correctness 3): a saved template saves as you go once the box is ticked, the writer's button edits too: the line says
+  // so from the change until its save lands, and leaving before then asks first
+  await page.getByLabel("This document is none of the kinds listed below, which cannot be signed this way.").click();
+  await expect(page.getByText(/^All changes saved at /)).toBeVisible({ timeout: PAGE_LOAD_MS });
+  const pageBreak = page.getByRole("group", { name: "Page break" });
+  await pageBreak.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await pageBreak.getByRole("button", { name: "Move down" }).click();
+  await expect(page.getByText("Not saved yet: it saves a moment after your last change.")).toBeVisible();
+  let asked = "";
+  page.once("dialog", (dialog) => {
+    asked = dialog.message();
+    void dialog.dismiss();
+  });
+  const here = page.url();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link").first().click();
+  await expect.poll(() => asked).toBe("Leave this page? Your last change is not saved yet.");
+  expect(page.url()).toBe(here);
+  await expect(page.getByText(/^All changes saved at /)).toBeVisible({ timeout: PAGE_LOAD_MS });
+  const moved = await written(page);
+  await page.reload();
+  await hydrated(page);
+  expect(await written(page)).toEqual(moved);
+  expect(moved.slice(-2)).toEqual(["Page break", "Signature box for signer 1 (Client)"]); // moved down past the next part, and saved
 });
 
 // Fix round 1 (I1, M5): Chromium and WebKit's list commands nested the list and everything after it in one paragraph, so a box or a break

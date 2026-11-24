@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
-import { copyTitles, type EmailState, type SigningRow } from "@/lib/signing/state";
+import { type CardFilters, type CardSigner, copyTitles, type EmailState, type SigningRow } from "@/lib/signing/state";
+import { wallClockToIso } from "@/lib/time";
 import { notesNoun, type TranscriptView, transcriptView } from "@/lib/calls/words";
 import { contactName } from "@/lib/contacts/phone";
 import { positiveInt } from "@/lib/ids";
@@ -364,6 +365,80 @@ export async function signingRows(
     contact: r.contacts ? contactName(r.contacts) : "",
     email: states.get(r.id) ?? null,
     signers: { signed: r.signing_signers.filter((x) => x.status === "signed").length, total: r.signing_signers.length },
+  }));
+}
+
+/** Task ES-2b (item 4): one request as a Documents card shows it. */
+export type SigningCard = {
+  id: number;
+  title: string;
+  status: string;
+  purpose: string | null;
+  sent_at: string;
+  signed_at: string | null;
+  contact_id: number | null;
+  contact: string;
+  template: string | null;
+  signers: CardSigner[];
+  email: EmailState | null;
+  last: { kind: string; at: string } | null;
+};
+
+// a signer's name or address holding these words (any case; % and _ are taken as they are), the requests' ids, at most 500
+async function signerMatches(supabase: Awaited<ReturnType<typeof createServerSupabase>>, clientId: number, words: string): Promise<number[]> {
+  const pattern = `%${words.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  const [byName, byEmail] = await Promise.all(
+    (["name", "email"] as const).map((column) => supabase.from("signing_signers").select("request_id").eq("client_id", clientId).ilike(column, pattern).limit(500)),
+  );
+  return [...new Set([...rows(byName!, "find the signers"), ...rows(byEmail!, "find the signers")].map((s) => s.request_id))];
+}
+
+/**
+ * Task ES-2b (item 4): the client's requests as Documents cards, newest first, by the filters (status, a signer's name or email, the day
+ * sent from and to in the client's time zone, the template or none), each with its signers, template, email state and latest event.
+ */
+export async function signingCards(supabase: Awaited<ReturnType<typeof createServerSupabase>>, clientId: number, timeZone: string, filters: CardFilters, limit = 100): Promise<SigningCard[]> {
+  let query = supabase
+    .from("signing_requests")
+    .select(
+      "id, title, status, purpose, sent_at, signed_at, contact_id, contacts(first_name, last_name, email, phone), signing_templates(name), signing_signers(position, signing_group, role, name, email, status, expires_at)",
+    )
+    .eq("client_id", clientId)
+    .order("sent_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(limit);
+  if (filters.statuses) query = query.in("status", filters.statuses);
+  if (filters.template === "none") query = query.is("template_id", null);
+  else if (filters.template !== "") query = query.eq("template_id", filters.template);
+  const from = filters.from ? wallClockToIso(`${filters.from}T00:00`, timeZone) : null;
+  const to = filters.to ? wallClockToIso(`${filters.to}T23:59`, timeZone) : null;
+  if (from) query = query.gte("sent_at", from);
+  if (to) query = query.lt("sent_at", new Date(Date.parse(to) + 60_000).toISOString());
+  if (filters.signer) {
+    const ids = await signerMatches(supabase, clientId, filters.signer);
+    if (ids.length === 0) return [];
+    query = query.in("id", ids);
+  }
+  const requests = rows(await query, "load the documents");
+  const ids = requests.map((r) => r.id);
+  const [states, last] = await Promise.all([
+    signingEmailStates(supabase, clientId, ids),
+    ids.length === 0 ? [] : rows(await supabase.rpc("signing_last_activity", { p_client_id: clientId, p_request_ids: ids }), "load the documents' latest events"),
+  ]);
+  const lastOf = new Map(last.map((e) => [e.request_id, { kind: e.kind, at: e.at }]));
+  return requests.map((r) => ({
+    id: r.id,
+    title: r.title,
+    status: r.status,
+    purpose: r.purpose,
+    sent_at: r.sent_at,
+    signed_at: r.signed_at,
+    contact_id: r.contact_id,
+    contact: r.contacts ? contactName(r.contacts) : "",
+    template: r.signing_templates?.name ?? null,
+    signers: [...r.signing_signers].sort((a, b) => a.position - b.position),
+    email: states.get(r.id) ?? null,
+    last: lastOf.get(r.id) ?? null,
   }));
 }
 

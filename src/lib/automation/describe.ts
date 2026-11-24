@@ -148,6 +148,9 @@ export const REASON_TEXT: Record<string, string> = {
   SG017: "at most 500 contacts go in one send",
   SG018: "no contact matches",
   SG019: "the contact is not one of the template's signers",
+  // Task ES-2b: two of a signing group signed at the same moment (the sign step signs again on its own); a template saved in another tab since
+  SG021: "another signer of the same group signed at the same moment",
+  SG022: "the template was saved somewhere else since it was opened",
   DUPLICATE: "they already have this document open",
   DEMO: "a demo client sends nothing",
   BLOCKED: "the sending rules stopped it",

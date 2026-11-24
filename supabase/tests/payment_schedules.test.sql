@@ -194,8 +194,8 @@ select ok(not exists (select 1 from invoices f where f.parent_invoice_id = (sele
 
 -- the customer's pages: the parent lists its payments; an installment says which it is and shows the late-fee policy (Task 34b carry)
 set local role service_role;
-select invoice_issue_token((select a from fx), (select id from invoices where description = 'Two parts'), sha256(convert_to(repeat('p', 43), 'UTF8')));
-select invoice_issue_token((select a from fx), x.id, sha256(convert_to(repeat('q', 43), 'UTF8')))
+select invoice_issue_link((select a from fx), (select id from invoices where description = 'Two parts'), sha256(convert_to(repeat('p', 43), 'UTF8')), null);
+select invoice_issue_link((select a from fx), x.id, sha256(convert_to(repeat('q', 43), 'UTF8')), null)
   from invoices x where x.installment_of = (select id from invoices where description = 'Two parts') and x.installment_seq = 2;
 select is(jsonb_path_query_array(invoice_view(repeat('p', 43), false), '$.installments[*].amount_cents'), '[10000, 10000]'::jsonb,
   'the parent lists its two payments');
@@ -283,7 +283,7 @@ set local role authenticated;
 select payment_record_manual(x.id, x.total_cents, 'other', null) from invoices x join invoices p on p.id = x.installment_of where p.description = 'One waived' and x.status = 'open';
 reset role;
 set local role service_role;
-select invoice_issue_token((select a from fx), (select id from invoices where description = 'One waived'), sha256(convert_to(repeat('w', 43), 'UTF8')));
+select invoice_issue_link((select a from fx), (select id from invoices where description = 'One waived'), sha256(convert_to(repeat('w', 43), 'UTF8')), null);
 select is((select array[v ->> 'status', v ->> 'due_cents', v ->> 'waived_cents'] from (select invoice_view(repeat('w', 43), false) as v) x), array['paid', '0', '10000'],
   'a paid invoice with a voided payment shows nothing due and the part waived');
 reset role;

@@ -463,20 +463,29 @@ test.describe.serial("invoices", () => {
     await editor.getByLabel("Line 1: price").fill("49");
     await editor.getByRole("checkbox", { name: "Line 1: taxed" }).uncheck();
     await editor.getByText("Repeat", { exact: true }).click();
-    await editor.getByLabel("First due date (optional)").fill("2027-01-31");
+    // C591 fix round 1 (correctness M5): the first due day is the 31st of the first 31-day month from the month after next, never a day
+    // that passes; each next one is its month's last day (UTC dates, as the editor's plain days)
+    const day = (y: number, m: number, d: number) => new Date(Date.UTC(y, m, d));
+    let start = day(new Date().getUTCFullYear(), new Date().getUTCMonth() + 2, 1);
+    while (day(start.getUTCFullYear(), start.getUTCMonth() + 1, 0).getUTCDate() !== 31) start = day(start.getUTCFullYear(), start.getUTCMonth() + 1, 1);
+    const monthEnd = (k: number) => day(start.getUTCFullYear(), start.getUTCMonth() + k + 1, 0); // the last day of the k-th month from the first
+    const words = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+    const second = monthEnd(1);
+    await editor.getByLabel("First due date (optional)").fill(monthEnd(0).toISOString().slice(0, 10));
     await editor.getByLabel("After a number of invoices").check();
     await editor.getByLabel("Invoices in all").fill("6");
     const next = editor.getByRole("table", { name: "The next invoices" });
-    await expect(next.getByRole("row").nth(1)).toContainText(/Jan 31, 2027.*Now.*\$49\.00/);
-    await expect(next.getByRole("row").nth(2)).toContainText(/Feb 28, 2027.*Feb 21, 2027.*\$49\.00/); // the month's last day, sent 7 days before
-    await expect(editor.getByText(/6 invoices in all, the last due Jun 30, 2027\./)).toBeVisible();
+    await expect(next.getByRole("row").nth(1)).toContainText(new RegExp(`${words(monthEnd(0))}.*Now.*\\$49\\.00`));
+    // the month's last day, sent 7 days before
+    await expect(next.getByRole("row").nth(2)).toContainText(new RegExp(`${words(second)}.*${words(day(second.getUTCFullYear(), second.getUTCMonth(), second.getUTCDate() - 7))}.*\\$49\\.00`));
+    await expect(editor.getByText(new RegExp(`6 invoices in all, the last due ${words(monthEnd(5))}\\.`))).toBeVisible();
     await axe(page);
     await editor.getByRole("button", { name: "Save and send" }).click();
     const notice = invoicesOf(page).getByText(/^ACME-\d{4} was sent by email\.$/);
     await expect(notice).toBeFocused();
     const sent = (await notice.textContent())!.match(/ACME-\d{4}/)![0];
     const row = invoicesOf(page).getByRole("listitem").filter({ hasText: `${sent} · Maintenance plan` }).first();
-    await expect(row).toContainText("Repeats every month · next due Feb 28, 2027");
+    await expect(row).toContainText(`Repeats every month · next due ${words(second)}`);
     page.once("dialog", (dialog) => void dialog.accept());
     await row.getByRole("button", { name: `Stop repeating ${sent}` }).click();
     await expect(invoicesOf(page).getByText(`${sent} no longer repeats.`)).toBeFocused();

@@ -323,7 +323,8 @@ test.describe.serial("payments", () => {
       expect(await paymentDefault(funding)).toBe("authorize_net");
       expect(account.webhooks).toHaveLength(1);
 
-      // an open invoice on Authorize.net for our reference, and its /pay/ link as the server makes it (src/lib/payments/providers/authorizenet.ts)
+      // an open invoice on Authorize.net for our reference, with no key, and its old-style /pay/ link (made before SEC-2: the secret's HMAC of the
+      // ids alone, which such an invoice keeps; keyed links are checked in tests/integration/payments-authorizenet.test.ts)
       const ref = "T0E2E000000000000001";
       await seedProviderInvoice(funding, "authorize_net", ref, 25_000, "Client fee");
       const body = Buffer.from(`${funding}.${ref}`).toString("base64url");

@@ -4,7 +4,7 @@ import { finalText, reasonText } from "@/lib/automation/describe";
 // (signing_email_states, fix round 1 I2), so a request with many events still reads right.
 
 /** The signer's email outcome since its latest link: whether an email went, and the latest email event, its code and the gate's decision. */
-export type EmailState = { emailed: boolean; last_kind: string | null; last_code: string | null; last_decision: string | null };
+export type EmailState = { emailed: boolean; last_kind: string | null; last_code: string | null; last_decision: string | null; held_positions?: number[] };
 
 export type SigningRow = {
   id: number;
@@ -108,4 +108,60 @@ export function copyTitles(requests: readonly CopyRequest[]): Map<number, string
     titles.set(r.signed_document_id, by ? `${r.title}, signed by ${by}` : `${r.title}, signed`);
   }
   return titles;
+}
+
+/** Task ES-2b (item 4): a signer on a Documents card: their name or address, role, place, group and status. */
+export type CardSigner = { position: number; signing_group: number; role: string | null; name: string | null; email: string | null; status: string; expires_at: string | null };
+
+const AND_LIST = new Intl.ListFormat("en", { type: "conjunction" });
+const who = (s: CardSigner) => s.name?.trim() || s.email || `signer ${s.position}`;
+
+/**
+ * Task ES-2b (item 4): what happens next with a request, in plain words, for its Documents card: who it waits for (every signer of the group
+ * whose turn it is), or what staff can do now. `waiting`: its latest email has not gone (signingState). Fix round 1 (correctness 5): who signs
+ * after them by name, and the held-email line names only the signers of the turn in `held` (signing_email_states' held_positions; the whole
+ * turn when none is named).
+ */
+export function nextStep(status: string, signers: readonly CardSigner[], waiting: boolean, held: readonly number[] = []): string {
+  const unsigned = signers.filter((s) => s.status !== "signed");
+  const group = (n: number) => unsigned.filter((s) => s.signing_group === n).sort((a, b) => a.position - b.position);
+  const turn = Math.min(...unsigned.map((s) => s.signing_group));
+  const current = group(turn);
+  const names = AND_LIST.format(current.map(who));
+  if (["sent", "viewed", "partly_signed"].includes(status)) {
+    const notGone = current.filter((s) => held.includes(s.position));
+    if (waiting) return `The email to ${AND_LIST.format((notGone.length > 0 ? notGone : current).map(who))} has not gone. Send it again from here or from the document.`;
+    const next = group(Math.min(...unsigned.filter((s) => s.signing_group > turn).map((s) => s.signing_group)));
+    const then = next.length === 0 ? "" : ` Then ${AND_LIST.format(next.map(who))} ${next.length === 1 ? "signs" : "sign"}.`;
+    return `Waiting for ${names} to sign${current.length > 1 ? ", at the same time" : ""}.${then}`;
+  }
+  if (status === "expired") return `The link to ${names} expired. Open the document to send it again or give it a new deadline.`;
+  if (status === "signed") return "Everyone signed. The signed copy is on the document's page.";
+  if (status === "declined") return `${AND_LIST.format(signers.filter((s) => s.status === "declined").map(who)) || "A signer"} declined. Nothing more happens unless you send a new one.`;
+  if (status === "paper_requested") return `${AND_LIST.format(signers.filter((s) => s.status === "paper_requested").map(who)) || "A signer"} asked for paper. Send it to them on paper.`;
+  if (status === "voided") return "Voided. Nothing more happens.";
+  return "";
+}
+
+/** The deadline a card shows: when the links of the group whose turn it is stop working (the earliest), or null when none is open. */
+export function cardDeadline(signers: readonly CardSigner[]): string | null {
+  const open = signers.filter((s) => ["sent", "viewed", "consented", "expired"].includes(s.status) && s.expires_at).map((s) => s.expires_at!);
+  return open.length > 0 ? open.sort()[0]! : null;
+}
+
+/** Task ES-2b (item 4): the Documents page's filters as the address carries them, each checked (anything else reads as no filter). */
+export type CardFilters = { status: string; statuses: string[] | null; signer: string; from: string; to: string; template: "" | "none" | number };
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+export function cardFilters(query: Record<string, string | string[] | undefined>): CardFilters {
+  const one = (key: string) => (typeof query[key] === "string" ? (query[key] as string).trim() : "");
+  const statuses = filterStatuses(one("status"));
+  const template = one("template");
+  return {
+    status: statuses ? one("status") : "",
+    statuses,
+    signer: Array.from(one("signer")).slice(0, 100).join(""),
+    from: DAY.test(one("from")) ? one("from") : "",
+    to: DAY.test(one("to")) ? one("to") : "",
+    template: template === "none" ? "none" : /^[1-9][0-9]{0,17}$/.test(template) ? Number(template) : "",
+  };
 }

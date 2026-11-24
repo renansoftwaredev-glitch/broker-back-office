@@ -1,6 +1,7 @@
 import { PDFDict, PDFDocument, PDFName } from "@pdfme/pdf-lib";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { dateSignedText, MIN_TEXT_BOX, minTextWidth } from "@/lib/signing/fields";
+import { readCjkFont } from "@/lib/signing/cjk-font";
 import { measureFaces, unprintable } from "@/lib/signing/fonts";
 import { certificateLines, facePen, fitValue, fits, MIN_FIT_SIZE, type StampInput, stampSigned, textToPdf } from "@/lib/signing/pdf";
 
@@ -50,7 +51,7 @@ async function pageText(bytes: Uint8Array): Promise<string> {
 }
 
 test("Polish, Vietnamese, Greek, Cyrillic, Chinese, Japanese and Korean names print as typed, on the signature page and the certificate", async () => {
-  const bytes = await stampSigned(await input(NAMES));
+  const bytes = await stampSigned(await input(NAMES), readCjkFont);
   const text = await pageText(bytes);
   for (const name of NAMES) expect(text.split(name).length - 1, name).toBeGreaterThanOrEqual(2); // typed signature, name line, certificate
   expect(text).not.toContain("?");
@@ -58,7 +59,7 @@ test("Polish, Vietnamese, Greek, Cyrillic, Chinese, Japanese and Korean names pr
 });
 
 test("each font is embedded as a subset: a copy with CJK names stays small, and the typed signature is Great Vibes", async () => {
-  const bytes = await stampSigned(await input(NAMES));
+  const bytes = await stampSigned(await input(NAMES), readCjkFont);
   expect(bytes.length).toBeLessThan(400_000); // the CJK font alone is 14 MB, Noto Sans 430 KB
   const names = await fontNames(bytes);
   expect(names).toMatch(/NotoSans-Regular/);
@@ -67,7 +68,7 @@ test("each font is embedded as a subset: a copy with CJK names stays small, and 
 });
 
 test("a copy of Latin names only never embeds the CJK font", async () => {
-  const bytes = await stampSigned(await input(["Ann Lee"]));
+  const bytes = await stampSigned(await input(["Ann Lee"]), readCjkFont);
   expect(await fontNames(bytes)).not.toMatch(/NotoSansCJK/);
 });
 
@@ -111,7 +112,7 @@ test("item 11: the characters no embedded font prints (Hebrew, Arabic, emoji) ar
 });
 
 test("item 11: a copy with Hebrew or an emoji never embeds the CJK font, and prints each such character as its code, never U+FFFD", async () => {
-  const bytes = await stampSigned(await input(["Dana כהן 😀"]));
+  const bytes = await stampSigned(await input(["Dana כהן 😀"]), readCjkFont);
   expect(await fontNames(bytes)).not.toMatch(/NotoSansCJK/);
   const text = await pageText(bytes);
   expect(text).not.toContain("�");
@@ -149,4 +150,26 @@ test("fix 1b: one character prints at 6 pt in a box at the width floor (8 points
   expect(fits(faces, page, { kind: "name", w: 3 / page.across, h: 20 / page.down, value: "H" })).toBe(true);
   expect(fits(faces, page, { kind: "initials", w: 9 / page.across, h: 20 / page.down, value: "HH" })).toBe(true);
   expect(fitValue(facePen(faces.regular), "name", "H", 3, 20)).toBeNull();
+});
+
+// C606: the fit check and the print check run on every send path (the workflow step, a bulk send, a booking page's workflow), so they read
+// the CJK font's widths and characters from a small table; only the signed copy itself reads the 14 MB font, so the build puts it only
+// into the routes that stamp a copy. A fresh module (vi.resetModules), so no font loaded by the tests above is reused.
+test("C606: the fit check and the print check never read the 14 MB CJK font, and measure CJK as it prints", async () => {
+  vi.resetModules();
+  const fs = (await import("node:fs/promises")).default;
+  const read = vi.spyOn(fs, "readFile");
+  try {
+    const fresh = await import("@/lib/signing/fonts");
+    expect(await fresh.unprintable("山田 太郎 김민준 ｱ ﾞ")).toEqual([]);
+    expect(await fresh.unprintable("山田 😀 כ")).toEqual(["😀", "כ"]);
+    const faces = await fresh.measureFaces("中文 かな 한글 ｱ");
+    // as Noto Sans CJK draws them: ideographs and kana one em wide, Hangul 0.92 em, half-width katakana half an em
+    expect(faces.regular.widthOfTextAtSize("中文かな", 10)).toBeCloseTo(40, 5);
+    expect(faces.regular.widthOfTextAtSize("한글", 10)).toBeCloseTo(18.4, 5);
+    expect(faces.regular.widthOfTextAtSize("ｱ", 10)).toBeCloseTo(5, 5);
+    expect(read.mock.calls.map(([file]) => String(file)).filter((file) => file.includes("NotoSansCJK") && file.endsWith(".ttf"))).toEqual([]);
+  } finally {
+    read.mockRestore();
+  }
 });

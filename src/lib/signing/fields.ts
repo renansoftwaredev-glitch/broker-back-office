@@ -112,6 +112,14 @@ export function fieldsForSigner<F extends Placed>(fields: readonly F[], position
 export const fieldName = (f: { kind: string; page: number; label?: string | null }): string =>
   `${f.label?.trim() || FIELD_WORDS[f.kind as FieldKind] || "Field"}, page ${f.page}`;
 
+/**
+ * ES-2b fix round 1 (security M2): whether another signer's page shows an entry: a value from the record, or one of a signer who signed.
+ * A group mate's entries are written before their signing (signing_field_fill), so they can still change or fail: never shown until then.
+ * The signer's own entries are in their form, never in this list.
+ */
+export const shownToOthers = (f: { value: string | null; prefill: string | null; signer_position: number }, position: number, signed: ReadonlySet<number>): boolean =>
+  f.value !== null && (f.prefill !== null || (f.signer_position !== position && signed.has(f.signer_position)));
+
 /** A field's value in words: a ticked box says so (fix round 1, I1). */
 export const valueWords = (kind: string, value: string): string => (kind === "checkbox" ? "ticked" : value);
 

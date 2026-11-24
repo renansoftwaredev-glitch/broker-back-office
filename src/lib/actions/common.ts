@@ -158,6 +158,9 @@ export const CODE_MESSAGES: Record<string, string> = {
   SG019: "The contact is not one of this template's signers. Choose another template.",
   // Task F1-2d fix round 1 (I1): a funding application is signed by its applicant only
   SG020: "The applicant signs their own funding application, so it cannot be handed to someone else. Send it to the applicant again instead.",
+  // Task ES-2b: two of a signing group at the same moment (the signer page signs again on its own); a template saved in another tab since
+  SG021: "Someone else signed at the same moment. Try again.",
+  SG022: "This template was saved in another tab or by someone else since you opened it. Nothing here was saved: reload the page to see their changes.",
   // the partner portal (Task 94a)
   // the partner portal (Tasks 94a-94c; EN211): PD, never PT and three digits, which PostgREST reads as the HTTP status to answer with
   PD001: "Start the partner program first.",

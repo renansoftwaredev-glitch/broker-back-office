@@ -44,6 +44,7 @@ test("a signature drawn with the mouse signs the document, and it reads signed a
   await page.mouse.up();
   await expect(page.getByText("Drawing ready.")).toBeVisible();
   await page.getByRole("button", { name: "Sign and agree" }).click();
+  await page.getByRole("dialog", { name: "Check before you sign" }).getByRole("button", { name: "Sign now" }).click(); // Task ES-2b: the Finish dialog
   await expect(page).toHaveURL(/\?done=signed$/);
 
   await page.reload(); // the signed page has no form or button left to wait for
@@ -113,6 +114,7 @@ test.describe("at twice the screen's density", () => {
     expect(after).not.toBe(before); // the saved drawing is the redrawn canvas
 
     await page.getByRole("button", { name: "Sign and agree" }).click();
+    await page.getByRole("dialog", { name: "Check before you sign" }).getByRole("button", { name: "Sign now" }).click(); // Task ES-2b: the Finish dialog
     await expect(page).toHaveURL(/\?done=signed$/);
     expect((await signingMethods(clientId)).at(-1)).toBe("drawn");
   });

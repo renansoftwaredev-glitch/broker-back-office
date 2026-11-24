@@ -524,6 +524,7 @@ test("a payment link for an accepted estimate's invoice held as a draft waits an
 
 // Task SEC-2 (C595 m3): an estimate whose last valid day passed more than 30 days ago has a closed link (SEC-1), and Extend would open
 // it again when the hourly sweep missed it (cron down, or the client back from Deleted): refused, with words, and nothing changes.
+// C597 (SEC-2 review m4): the words claim nothing about the link, which Make a new link opens again for 30 days.
 test("SEC-2: an estimate whose day passed more than 30 days ago is not extended", async () => {
   const shop = await stripeShop("Extend closed");
   const { ana, deal } = await customer(shop.c);
@@ -532,7 +533,7 @@ test("SEC-2: an estimate whose day passed more than 30 days ago is not extended"
   superuserQuery(`update private.invoice_link_keys set created_at = now() - interval '40 days' where invoice_id = ${est.id} returning invoice_id`); // sent long ago
   expect(await extendEstimate({ invoice_id: est.id })).toEqual({
     ok: false,
-    error: "This estimate's last valid day was more than 30 days ago, so its link is closed. Make a copy of it instead.",
+    error: "This estimate's last valid day was more than 30 days ago. Make a copy of it instead.",
   });
   expect(ok(await admin.from("invoices").select("status, expires_on").eq("id", est.id).single(), "read the estimate")).toEqual({ status: "open", expires_on: addDays(today(), -31) });
   expect(await admin.rpc("estimate_view", { p_token: est.token })).toMatchObject({ data: null, error: null });

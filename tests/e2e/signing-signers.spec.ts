@@ -2,7 +2,7 @@ import { PDFDocument } from "@pdfme/pdf-lib";
 import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
-import { axe, type Credentials, expand, hydrated, loginWithMfa } from "./helpers";
+import { axe, type Credentials, expand, hydrated, loginWithMfa, signAndAgree } from "./helpers";
 import { createMember, createPackClient, dealContact, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDeal, seedSigningSender } from "./users";
 
 // Documents & Contracts with several signers (engine Task 85a): an owner adds themself as countersigner in the send form with the keyboard,
@@ -55,7 +55,7 @@ async function contactSigns(page: Page, token: string) {
   await sign.goto(`/s/${token}`);
   await sign.getByLabel(/I agree to use electronic records/).check();
   await sign.getByLabel("Type your name").fill("Casey Multi");
-  await sign.getByRole("button", { name: "Sign and agree" }).click();
+  await signAndAgree(sign);
   await expect(sign).toHaveURL(/\?done=signed$/);
   await expect(sign.getByRole("status").first()).toHaveText("Signed 1 of 2. You will get the signed copy by email when everyone has signed.");
   await signer.close();
@@ -96,7 +96,7 @@ test.describe.serial("several signers", () => {
     await sign.goto(`/s/${tokenTo(ownerEmail)}`);
     await sign.getByLabel(/I agree to use electronic records/).check();
     await sign.getByLabel("Type your name").fill("Owner Countersigner");
-    await sign.getByRole("button", { name: "Sign and agree" }).click();
+    await signAndAgree(sign);
     await expect(sign.getByRole("status").first()).toHaveText("Thank you. You signed this document.");
     await own.close();
     expect(account.emails.filter((e) => e.subject === "Signed: E2E Two signers").map((e) => e.to[0]).sort()).toEqual([SIGNER, ownerEmail].sort());
@@ -126,7 +126,7 @@ test.describe.serial("several signers", () => {
     await expect(device.getByText(`You are signing in person on ${CLIENT}'s device.`)).toBeVisible();
     await device.getByLabel(/I agree to use electronic records/).check();
     await device.getByLabel("Type your name").fill("Casey Multi");
-    await device.getByRole("button", { name: "Sign and agree" }).click();
+    await signAndAgree(device);
     await expect(device.getByRole("heading", { level: 1 })).toHaveText("Thank you for signing");
     await expect(device.getByRole("status")).toContainText("Please hand the device back.");
     await page.reload();

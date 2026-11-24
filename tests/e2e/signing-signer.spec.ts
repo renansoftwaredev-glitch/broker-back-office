@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { PDFDocument } from "@pdfme/pdf-lib";
 import { expect, test } from "@playwright/test";
-import { axe, hydrated } from "./helpers";
+import { axe, hydrated, signAndAgree } from "./helpers";
 import { addSigningField, corruptSignedCopy, createClientAsAdmin, deleteClientsNamed, makePlatformOwner, restoreOwnAgency, seedSigningRequest, setDemoClient, setSigningAccessCode, setSigningEmailCode, signingEventKinds, signingMethods } from "./users";
 
 // The signer link, /s/<token> (engine Task 84a), opened in fresh browser contexts with no login. Each test seeds its own request with the
@@ -60,7 +60,7 @@ test("a drawn signature signs and the signer downloads the copy", async ({ brows
   for (let i = 1; i <= 10; i += 1) await page.mouse.move(box.x + 20 + i * 20, box.y + box.height / 2 + (i % 2 ? 15 : -15));
   await page.mouse.up();
   await expect(page.getByText("Drawing ready.")).toBeVisible();
-  await page.getByRole("button", { name: "Sign and agree" }).click();
+  await signAndAgree(page);
   await expect(page).toHaveURL(/\?done=signed$/);
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Download signed copy" }).click()]);
   const bytes = readFileSync((await download.path())!);
@@ -97,8 +97,46 @@ test("the signing page works at 375 px, leads with Open the document, and passes
   await page.keyboard.type("Casey Signer");
   await page.getByRole("button", { name: "Sign and agree" }).focus();
   await page.keyboard.press("Enter");
+  // Task ES-2b: the Finish dialog lists what will be signed, with Sign now focused, and passes axe; Enter signs
+  const finish = page.getByRole("dialog", { name: "Check before you sign" });
+  await expect(finish).toContainText("You sign as Casey Signer, with your typed name.");
+  await expect(finish.getByRole("button", { name: "Sign now" })).toBeFocused();
+  await axe(page);
+  await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\?done=signed$/);
   await axe(page);
+  await context.close();
+});
+
+// ES-2b fix round 1 (correctness 4): keyboard only through the Sign here boxes: a box by Enter on it, the next by Enter on the bar's Next,
+// which then hands the focus to the sign button; the Finish dialog; Enter signs
+test("keyboard only, through the Sign here boxes", async ({ browser }) => {
+  const token = await seedSigningRequest(clientId, await contract());
+  addSigningField(token, "signature", { x: 0.1, y: 0.8, w: 0.3, h: 0.06 });
+  addSigningField(token, "initials", { x: 0.6, y: 0.9, w: 0.15, h: 0.05 });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  await page.goto(`/s/${token}`);
+  await hydrated(page);
+  await expect(page.getByText("Page 2 of 2")).toBeVisible({ timeout: 60_000 });
+  await page.getByLabel(/I agree to use electronic records/).focus();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("Casey Signer");
+  await page.getByRole("button", { name: "Sign here: Signature, page 1", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Signature, page 1: signed. Press to take your signature out." })).toHaveAttribute("aria-pressed", "true");
+  const next = page.getByRole("button", { name: "Next: Sign here: Initials, page 1" });
+  await next.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Initials, page 1: signed. Press to take your signature out." })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Sign and agree" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  const finish = page.getByRole("dialog", { name: "Check before you sign" });
+  await expect(finish).toContainText("Initials, page 1: CS");
+  await expect(finish.getByRole("button", { name: "Sign now" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\?done=signed$/);
   await context.close();
 });
 

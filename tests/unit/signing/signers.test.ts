@@ -51,3 +51,14 @@ test("the missing signing box message says who needs a place to sign and how to 
     "Signer 1 (Client), signer 2 (Owner) and signer 3 (no role yet) need a place to sign. Use Add a signing box and choose Signature for each.",
   );
 });
+
+// ES-2b fix round 1 (security M1): a request's signer a template made from it keeps by name and email: neither the contact it went to nor a
+// team member (they are asked to sign every document sent from the template, so the form names each and asks a tick)
+test("the signers a template keeps by name and email", async () => {
+  const { keptByName } = await import("@/lib/signing/signers");
+  expect(keptByName({ contact_id: 7, user_id: null }, 7)).toBe(false); // the contact it went to
+  expect(keptByName({ contact_id: null, user_id: "11111111-1111-4111-8111-111111111111" }, 7)).toBe(false); // a team member
+  expect(keptByName({ contact_id: null, user_id: null }, 7)).toBe(true); // a name and email
+  expect(keptByName({ contact_id: 8, user_id: null }, 7)).toBe(true); // another contact, kept by name and email too
+  expect(keptByName({ contact_id: null, user_id: null }, null)).toBe(true);
+});

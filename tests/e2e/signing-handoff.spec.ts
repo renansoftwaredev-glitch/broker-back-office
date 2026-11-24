@@ -4,7 +4,7 @@ import { PDFDocument } from "@pdfme/pdf-lib";
 import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
-import { axe, type Credentials, expand, hydrated, localQuery, loginWithMfa } from "./helpers";
+import { axe, type Credentials, expand, hydrated, localQuery, loginWithMfa, signAndAgree } from "./helpers";
 import { addContact, createMember, createPackClient, dealContact, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDeal, seedSigningSender } from "./users";
 
 // Signing hand-off and bulk send (Task 87, EN175): on a phone, the signer hands the document to someone else, who gets their own link and
@@ -98,7 +98,7 @@ test.describe.serial("hand-off and bulk send", () => {
     await sign.goto(`/s/${tokenTo(JO)}`);
     await sign.getByLabel(/I agree to use electronic records/).check();
     await sign.getByLabel("Type your name").fill("Jo Lane");
-    await sign.getByRole("button", { name: "Sign and agree" }).click();
+    await signAndAgree(sign);
     await expect(sign.getByRole("status").first()).toHaveText("Thank you. You signed this document.");
     await phone.close();
 

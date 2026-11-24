@@ -14,7 +14,7 @@ vi.mock("@/lib/connectors/email", async (original) => ({ ...(await original<obje
 import { GET as payGet, POST as payPost } from "@/app/(public)/pay/[token]/route";
 import { POST as hook } from "@/app/api/hooks/authorizenet/[hookKey]/route";
 import { connectAuthorizeNet, disconnectProvider } from "@/lib/actions/connections";
-import { invoiceFee, sendInvoice } from "@/lib/actions/payments";
+import { invoiceFee, renewLink, saveInvoiceDraft, sendInvoice } from "@/lib/actions/payments";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { authorizeNetCard, ANET_EVENTS } from "@/lib/connectors/authorizenet/spec";
 import { loadAllPacks } from "@/lib/packs/load";
@@ -92,8 +92,11 @@ const tasksOf = async (clientId: number) => ok(await admin.from("tasks").select(
 // Task 92 (C06): the address names the connection's random key, never its number
 const deliver = (hookKey: string, n: { raw: string; headers: Record<string, string> }) =>
   hook(new Request(`${APP}/api/hooks/authorizenet/${hookKey}`, { method: "POST", headers: n.headers, body: n.raw }), { params: Promise.resolve({ hookKey }) });
-const pageOf = async (token: string, method: "GET" | "POST" = "GET", query = "") => {
-  const request = new Request(`${APP}/pay/${token}${query}`, { method });
+// C597: the page counts visits per address (x-forwarded-for, which the host sets), so each visit here comes from an address of its own
+// unless a test names one
+let visits = 0;
+const pageOf = async (token: string, method: "GET" | "POST" = "GET", query = "", address = `198.51.100.${(visits++ % 250) + 1}`) => {
+  const request = new Request(`${APP}/pay/${token}${query}`, { method, headers: { "x-forwarded-for": address } });
   const response = await (method === "GET" ? payGet : payPost)(request, { params: Promise.resolve({ token }) });
   return { status: response.status, headers: response.headers, html: await response.text() };
 };
@@ -370,6 +373,92 @@ test("SEC-2: a pay link sent before SEC-2 keeps working, and is made again the s
   expect(closed.status).toBe(404);
   expect(closed.html).toContain("This payment link is no longer active.");
   expect((await pageOf(old, "POST")).status).toBe(404);
+});
+
+// C597 (SEC-2 review m3): every well-shaped token costs a database read before its key checks it, so an address gets at most 60 pages
+// and clicks a minute, whatever the tokens; past that the same "Too many tries" page, and the database is not asked
+test("C597: one address gets at most 60 pay pages a minute, made-up tokens and real links alike", async () => {
+  const s = await shop("Anet address limit");
+  const link = await payable(s, 2_000);
+  const junk = `ref-${randomUUID()}.${"B".repeat(43)}`;
+  for (let i = 0; i < 59; i += 1) expect((await pageOf(junk, "GET", "", "203.0.113.77")).status, `visit ${i + 1}`).toBe(404);
+  expect((await pageOf(link.token, "GET", "", "203.0.113.77")).status).toBe(200);
+  for (const method of ["GET", "POST"] as const) {
+    const page = await pageOf(link.token, method, "", "203.0.113.77");
+    expect(page.status, method).toBe(429);
+    expect(page.headers.get("retry-after")).toBe("60");
+    expect(page.html).toContain("<h1>Too many tries.</h1>");
+  }
+  expect((await pageOf(link.token, "GET", "", "203.0.113.78")).status).toBe(200); // another address
+});
+
+// C597 (SEC-2 review m2): Make a new link also turns off an Authorize.net invoice's /pay/ link: a new key for its reference, and the
+// invoice's Pay button (hosted_url) carries the new link. A link sent before SEC-2 (the secret alone) stops the same way.
+test("C597: Make a new link re-keys the /pay/ link, the old one and one made before SEC-2 alike", async () => {
+  const s = await shop("Anet renew");
+  const anaId = await contact(s.c);
+  const made = await authorizeNetProvider.createLink(s.ctx, { amountCents: 3_000, description: "Furnace repair", contact: { email: null, name: null } }, `invoice:${s.c}:${randomUUID()}`);
+  const legacyRef = anetRef(s.c, `invoice:${s.c}:${randomUUID()}`);
+  const sentInvoice = async (ref: string, url: string) =>
+    ok(
+      await admin
+        .from("invoices")
+        .insert({ client_id: s.c, contact_id: anaId, provider: "authorize_net", provider_invoice_id: ref, kind: "invoice", status: "open", total_cents: 3_000, subtotal_cents: 3_000, description: "Furnace repair", hosted_url: url, sent_at: new Date().toISOString() })
+        .select("id")
+        .single(),
+      "keep the invoice",
+    ).id;
+  const keyed = await sentInvoice(made.providerInvoiceId, made.url);
+  const legacy = await sentInvoice(legacyRef, `${APP}/pay/${secretOnly(s.c, legacyRef)}`);
+  session.client = owner.client;
+  for (const id of [keyed, legacy]) {
+    const before = ok(await admin.from("invoices").select("hosted_url").eq("id", id).single(), "read the invoice").hosted_url!;
+    expect((await pageOf(before.slice(`${APP}/pay/`.length))).status).toBe(200);
+    expect(await renewLink({ invoice_id: id })).toMatchObject({ ok: true });
+    const after = ok(await admin.from("invoices").select("hosted_url").eq("id", id).single(), "read the invoice").hosted_url!;
+    expect(after).not.toBe(before);
+    expect(after.startsWith(`${APP}/pay/`)).toBe(true);
+    const old = await pageOf(before.slice(`${APP}/pay/`.length));
+    expect(old.status).toBe(404);
+    expect(old.html).toContain("This payment link is no longer active.");
+    expect((await pageOf(after.slice(`${APP}/pay/`.length))).html).toContain("Amount due: <strong>$30.00</strong>");
+  }
+});
+
+// C597 fix round 1 (correctness M1): an invoice paid in parts has a /pay/ link per part; Make a new link re-keys each sent part's link too
+test("C597 fix 1: Make a new link re-keys every part of an invoice paid in two parts", async () => {
+  const s = await shop("Anet renew parts");
+  const ana = await contact(s.c, `ana.${randomUUID().slice(0, 6)}@example.test`);
+  session.client = owner.client;
+  const saved = await saveInvoiceDraft({
+    client_id: s.c,
+    contact_id: ana,
+    lines: [{ description: "Furnace replacement", quantity: "1", price: "2,000", taxable: false }],
+    discount_kind: "none",
+    discount_value: "",
+    coupon_code: "",
+    tax_labels: [],
+    tax_inclusive: false,
+    due_on: "",
+    title: "Invoice",
+    plan: { kind: "split", deposit: "", count: "2", first_due: today(), every_days: "30" },
+  });
+  if (!saved.ok) throw new Error(saved.error);
+  const email = fakeEmail();
+  fakes.email = email.sender;
+  expect(await sendInvoice({ invoice_id: saved.data.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: true });
+  const partsOf = async () =>
+    ok(await admin.from("invoices").select("id, hosted_url").eq("installment_of", saved.data.id).order("installment_seq"), "read the parts").map((p) => p.hosted_url!);
+  const before = await partsOf();
+  expect(before).toHaveLength(2);
+  for (const url of before) expect((await pageOf(url.slice(`${APP}/pay/`.length))).status, url).toBe(200);
+  expect(await renewLink({ invoice_id: saved.data.id })).toMatchObject({ ok: true });
+  const after = await partsOf();
+  for (const [i, url] of after.entries()) {
+    expect(url, `part ${i + 1}`).not.toBe(before[i]);
+    expect((await pageOf(before[i]!.slice(`${APP}/pay/`.length))).html, `part ${i + 1}'s old link`).toContain("This payment link is no longer active.");
+    expect((await pageOf(url.slice(`${APP}/pay/`.length))).html, `part ${i + 1}'s new link`).toContain("Amount due: <strong>$1,000.00</strong>");
+  }
 });
 
 test("a signed payment is re-fetched, recorded once on our own reference, and pays the invoice and wins the deal", async () => {

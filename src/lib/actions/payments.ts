@@ -14,6 +14,7 @@ import { MAX_VALUE_CENTS, formatMoney, toCents } from "@/lib/money";
 import { isState } from "@/lib/funding/rules";
 import { isPaymentProvider, PAYMENT_PROVIDERS, PROVIDER_NAMES } from "@/lib/payments/capabilities";
 import { issueInvoiceLink } from "@/lib/payments/invoice-link";
+import { rekeyPayLink } from "@/lib/payments/providers/authorizenet";
 import { type Coupon, couponApplies, couponCode, couponDiscount, type Discount, invoiceTotals, type LateFeePolicy, type Line, type TaxRate } from "@/lib/payments/invoice-math";
 import { paymentProvider, paymentProvidersFor, paymentRegistry } from "@/lib/payments/provider";
 import { issueDate, MAX_INSTALLMENTS, periodDays, type RepeatRule, splitInstallments, splitProblem } from "@/lib/payments/schedule";
@@ -1208,7 +1209,7 @@ export async function extendEstimate(input: { invoice_id: number }): Promise<Act
     const today = localDate(new Date(), client.timezone);
     // SEC-2 (C595 m3): its link closed 30 days after its last valid day (SEC-1); Extend never opens it again (the sweep may have missed it)
     if (estimate.expires_on && estimate.expires_on < addDays(today, -30))
-      throw fail("This estimate's last valid day was more than 30 days ago, so its link is closed. Make a copy of it instead.");
+      throw fail("This estimate's last valid day was more than 30 days ago. Make a copy of it instead."); // C597: no claim about its link (Make a new link opens it)
     const from = estimate.expires_on && estimate.expires_on > today ? estimate.expires_on : today;
     const expires = addDays(from, (await invoiceDefaults(supabase, estimate.client_id)).estimateDays);
     // answered or swept meanwhile (both lock the row): nothing changes
@@ -1238,7 +1239,8 @@ export async function estimateLink(input: { invoice_id: number }): Promise<Actio
 /**
  * "Make a new link" (Task SEC-1): an owner or admin turns off a sent invoice's or estimate's customer link (one that went to the wrong
  * person, or was passed on) and gets its new link to copy. invoice_link_renew gives the record a new key and clears the old link's hash at
- * once; the new link is issued as Send and Copy link issue it, and every later Send carries it.
+ * once; the new link is issued as Send and Copy link issue it, and every later Send carries it. C597: an Authorize.net invoice's /pay/
+ * link (its Pay button), and each sent part's of one paid in parts, is re-keyed first, so the old ones stop too.
  */
 export async function renewLink(input: { invoice_id: number }): Promise<ActionResult<{ link: string }>> {
   return attempt(async () => {
@@ -1250,6 +1252,21 @@ export async function renewLink(input: { invoice_id: number }): Promise<ActionRe
     if (record.kind !== "invoice" && !estimate) throw fail(NOT_FOUND);
     if (record.status === "draft" || record.status === "void") throw fail(`Send the ${estimate ? "estimate" : "invoice"} first; its link is made then.`);
     const db = scopedDb(createAdminSupabase(), record.client_id);
+    try {
+      if (record.provider === "authorize_net" && record.provider_invoice_id) await rekeyPayLink(db, record.client_id, record.id, record.provider_invoice_id);
+      // fix round 1 (correctness M1): each sent part of an invoice paid in parts has its own /pay/ link
+      const { data: parts, error: partsError } = await db
+        .select("invoices", "id, provider_invoice_id")
+        .eq("installment_of", record.id)
+        .eq("provider", "authorize_net")
+        .not("provider_invoice_id", "is", null)
+        .not("status", "in", "(draft,void)");
+      if (partsError) throw new DbError("read the invoice's parts", partsError.code);
+      for (const part of (parts ?? []) as { id: number; provider_invoice_id: string }[]) await rekeyPayLink(db, record.client_id, part.id, part.provider_invoice_id);
+    } catch (failure) {
+      console.error("payments: the pay link was not re-keyed", { code: logCode(failure), clientId: record.client_id });
+      throw fail("Could not turn off the old link. Please try again.");
+    }
     const { error } = await db.rpc("invoice_link_renew", { p_invoice_id: record.id });
     if (error) throw dbFailure(error, "turn off the old link");
     try {

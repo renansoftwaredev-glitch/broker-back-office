@@ -6,7 +6,8 @@ import { ScanChip, useScanStatuses } from "@/components/funding/scan-chip";
 import { StepUp } from "@/components/funding/step-up";
 import { FormError, TextAreaField, TextField } from "@/components/text-field";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { archiveSigningTemplate, changeSigningDeadline, pauseBulkSend, replaceSigner, sendCopiesAgain, sendSigningAgain, startInPerson, voidSigning } from "@/lib/actions/signing";
+import { archiveSigningTemplate, changeSigningDeadline, pauseBulkSend, replaceSigner, saveRequestAsTemplate, sendCopiesAgain, sendSigningAgain, startInPerson, voidSigning } from "@/lib/actions/signing";
+import { FIXED_SIGNERS } from "@/lib/signing/signers";
 
 // Documents & Contracts for staff (engine Task 84b): Send again, and the signed copy's download; Task 85a: Void and Sign in person; Task
 // 85b: Archive a template; Task 87: Replace signer. Each says what happened in a live region.
@@ -178,7 +179,8 @@ export function SignedCopyButton({ clientId, requestId, documentId }: { clientId
  * A new deadline (Task ES-2a, item 10): the last day the current signer's link works, tomorrow to 60 days away (`min` and `max`, in the
  * client's time zone). The link they have keeps working until the end of that day; one that expired works again. No email goes.
  */
-export function DeadlineButton({ clientId, requestId, min, max, current }: { clientId: number; requestId: number; min: string; max: string; current: string }) {
+// ES-2b fix round 1 (correctness 5): `group`, a group signing at the same time: the words name every link of the turn
+export function DeadlineButton({ clientId, requestId, min, max, current, group = false }: { clientId: number; requestId: number; min: string; max: string; current: string; group?: boolean }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -195,7 +197,7 @@ export function DeadlineButton({ clientId, requestId, min, max, current }: { cli
       setStatus("");
       return setError(result.error);
     }
-    setStatus("Saved. The signer's link works until the end of that day.");
+    setStatus(group ? "Saved. Their links work until the end of that day." : "Saved. The signer's link works until the end of that day.");
     router.refresh();
   }
 
@@ -217,7 +219,11 @@ export function DeadlineButton({ clientId, requestId, min, max, current }: { cli
         min={min}
         max={max}
         defaultValue={current}
-        hint="The last day the signer's link works, tomorrow to 60 days from now. The link they have keeps working; no email goes."
+        hint={
+          group
+            ? "The last day the links of the signers whose turn it is work, tomorrow to 60 days from now. The links they have keep working; no email goes."
+            : "The last day the signer's link works, tomorrow to 60 days from now. The link they have keeps working; no email goes."
+        }
       />
       <Button type="submit" variant="outline" size="sm" disabled={busy}>
         Change the deadline
@@ -500,5 +506,115 @@ export function BulkSendControls({ clientId, bulkId, paused, canManage, active }
       </span>
       <FormError id={`bulk-${bulkId}-error`} message={error} />
     </span>
+  );
+}
+
+/**
+ * Task ES-2b (item 5): Save as template from a sent document (owners and admins; the page shows it only to them and the action checks
+ * again): its name (the title to start with) and the exclusions box, ticked by the person saving. The new template opens in the editor.
+ * Fix round 1 (M1): each signer it keeps by name and email (`fixed`) is named with a tick of its own, since they will be asked to sign every
+ * document sent from it; and the form says the pages are copied as they are.
+ */
+export function SaveAsTemplateButton({
+  clientId,
+  requestId,
+  title,
+  excluded,
+  fixed,
+}: {
+  clientId: number;
+  requestId: number;
+  title: string;
+  excluded: string[];
+  fixed: { name: string; email: string }[];
+}) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const id = `save-template-${requestId}`;
+
+  async function save(form: HTMLFormElement) {
+    const data = new FormData(form);
+    const ticked = data.getAll("fixed_signers").map(String);
+    const unticked = form.querySelector<HTMLInputElement>('input[name="fixed_signers"]:not(:checked)');
+    if (unticked) {
+      setError(FIXED_SIGNERS);
+      return unticked.focus();
+    }
+    setBusy(true);
+    setError(null);
+    setStatus("Saving the template…");
+    const result = await saveRequestAsTemplate({
+      client_id: clientId,
+      request_id: requestId,
+      name: String(data.get("name") ?? ""),
+      not_excluded: data.get("not_excluded") === "on",
+      fixed_signers: ticked,
+    }).catch(() => ({ ok: false as const, error: UNREACHABLE }));
+    if (!result.ok) {
+      setBusy(false);
+      setStatus("");
+      return setError(result.error);
+    }
+    setStatus("Saved. Opening the template…");
+    router.push(`/clients/${clientId}/documents/templates/${result.data.template_id}?saved=1`);
+  }
+
+  if (!open) {
+    return (
+      <div className="flex flex-col items-start gap-1">
+        <p className="meta">Save this document, its fields, its signers and its deadline as a template to send again.</p>
+        <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
+          Save as a template
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <form
+      method="post"
+      className="flex flex-col items-start gap-3 rounded-md border p-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save(event.currentTarget);
+      }}
+    >
+      <TextField label="Template name" id={`${id}-name`} name="name" required maxLength={120} autoComplete="off" defaultValue={title} hint="Only your team sees it." />
+      <p className="text-sm">Whatever is printed on the pages is copied as it is, into every document sent from this template.</p>
+      {fixed.length > 0 && (
+        <fieldset className="flex flex-col gap-2">
+          <legend className="mb-1 text-sm font-medium">Signers it keeps by name and email: tick each one</legend>
+          {fixed.map((s) => (
+            <label key={s.email} className="flex items-start gap-2 text-sm [overflow-wrap:anywhere]">
+              <input type="checkbox" name="fixed_signers" value={s.email} className="mt-1 size-5 shrink-0" />
+              <span>{`${s.name && s.name !== s.email ? `${s.name}, ${s.email}` : s.email} will be asked to sign every document sent from this template.`}</span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+      <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" name="not_excluded" className="mt-1 size-5 shrink-0" aria-describedby={`${id}-kinds`} />
+        <span>This document is none of the kinds listed below, which cannot be signed this way.</span>
+      </label>
+      <ul id={`${id}-kinds`} className="meta ml-6 list-disc">
+        {excluded.map((kind) => (
+          <li key={kind}>{kind}</li>
+        ))}
+      </ul>
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" size="sm" disabled={busy}>
+          Save as a template
+        </Button>
+        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setOpen(false)}>
+          Cancel
+        </Button>
+      </div>
+      <p role="status" className="meta min-h-5">
+        {status}
+      </p>
+      <FormError id={`${id}-error`} message={error} />
+    </form>
   );
 }

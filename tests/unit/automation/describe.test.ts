@@ -212,6 +212,13 @@ const NOT_REASONS: Record<string, string> = {
   PY004: "a closed link the database will not issue again",
   // Task ES-2a (item 8): signing_code_message_begin's answer to a code asked for on a locked signer link (the signer page's words); never a run's
   LOCKED: "a code not emailed because the signer link is locked",
+  // C603: a member's replace of a stored account number before a recorded call-back, and a call-back with no number on file (the vault
+  // panel's words, actions/vault.ts); never a run's
+  VT001: "a stored account number replaced before a call-back",
+  VT002: "a call-back with no phone number on file",
+  // C603 fix round 1: a call-back to a number on file that changed recently, and a new number not ending in the call-back's four digits
+  VT003: "a call-back to a recently changed number",
+  VT004: "a new account number not ending in the confirmed four digits",
 };
 // WF and BK (Task R5a-1, calendars and booking: a member's or the booking page's refusal) codes are CODE_MESSAGES; no run meets them.
 // RC (Task RXa-1, the receptionist: a session's hand-off and an owner's refusal) codes are CODE_MESSAGES too; no run meets them
