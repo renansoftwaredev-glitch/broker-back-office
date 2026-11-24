@@ -642,3 +642,6 @@ What is actually built and tested (F6). The spec and plan describe targets; this
     - `owner-interview` and `readiness-page` lacked the demo seed (rerunning after it).
     - `grants/writer-live-journey` exceeded the 480 s test timeout at the budget step's axe scan (line 436). It passed 2/2 alone at Task 27, so it is rerun now.
   - **After `demo:seed`:** demo-audit 3, demo-funding 10, demo-line 5 and demo-readiness 2 pass.
+- Gate 4G reruns alone (controller): `owner-interview` 6 passed and `readiness-page` 5 passed after `demo:seed`. `writer-live-journey` failed again alone (8.0 min), with the 480 s timeout inside `axe()`'s animation wait (`helpers.ts:31`), at the budget step (line 436). Two failures alone make it real.
+- Task 27 fix round 1 dispatched (resumed implementer), findings `task-27-round1-findings.md`, FIX_BASE 8082e047: root cause first, with evidence (an animation that keeps restarting, a slower journey, or other); fix it at its source, never by weakening the shared axe helper.
+- Gate 4G stands green apart from this spec and the baselines (B3: design, loading, navigation; load or port clashes in the 2-worker run that pass alone).
