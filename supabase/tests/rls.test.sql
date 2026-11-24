@@ -452,6 +452,50 @@ insert into grant_profile_items (profile_id, position, origin, part, claim_type,
   select id, 0, 'code', 'criterion', 'missing_evidence', 'This funder publishes no scoring criteria in the documents read.' from grant_funder_profiles where inputs_hash = repeat('c', 64);
 insert into grant_profile_reviews (owner_agency_id, profile_id, inputs_hash)
   select a.id, p.id, p.inputs_hash from agencies a, grant_funder_profiles p where a.name = 'agency-1' and p.inputs_hash = repeat('c', 64);
+-- Phase 4 Task 1: a writing run in each workspace (written by grant_writing_run_add only)
+insert into grant_writing_runs (client_id, workspace_id, workflow, outcome) select client_id, id, 'plan', 'ok' from grant_workspaces;
+-- Phase 4 Task 3: a frozen input per application and a ref of it (written by grant_writer_input_seed and grant_writer_input_take only)
+insert into grant_writer_inputs (client_id, workspace_id, application_id, contract_version, origin, data_origin, versions, packet, packet_hash, ai_scope, ai_rule)
+  select client_id, workspace_id, id, 'writer-packet/1', 'phase3', 'live', '{}', '{}', repeat('a', 64), 'full_drafting', 'allowed' from grant_applications;
+insert into grant_writer_refs (client_id, workspace_id, input_id, ref_key, kind, claim_type, label, text, text_hash, usable_for)
+  select client_id, workspace_id, id, 'fact:1', 'fact', 'verified_fact', 'A fact', 'A fact', repeat('b', 64), 'fact' from grant_writer_inputs;
+-- Phase 4 Task 4: a proposal per application (written by grant_writing_start only)
+insert into grant_proposals (client_id, workspace_id, application_id, input_id, data_origin)
+  select client_id, workspace_id, application_id, id, 'live' from grant_writer_inputs;
+-- Phase 4 Task 6: a plan section per proposal (written by the grant_plan_* functions only)
+insert into grant_proposal_sections (client_id, workspace_id, proposal_id, position, section_key, title, source_ref_keys)
+  select client_id, workspace_id, id, 1, 'narrative', 'Narrative', array['fact:1'] from grant_proposals;
+-- Phase 4 Task 9: a version of each section, a cite of it and an information request (written by grant_section_version_save and the
+-- grant_writer_request_* functions only)
+insert into grant_section_versions (client_id, workspace_id, section_id, version_no, input_id, action, author_kind, body, body_hash, word_count, char_count,
+                                    ai_derived)
+  select s.client_id, s.workspace_id, s.id, 1, p.input_id, 'manual_edit', 'staff', '{"paragraphs": []}', repeat('c', 64), 0, 0, false
+  from grant_proposal_sections s join grant_proposals p on p.id = s.proposal_id;
+insert into grant_section_cites (client_id, workspace_id, version_id, input_id, sentence_id, ref_key)
+  select client_id, workspace_id, id, input_id, 1, 'fact:1' from grant_section_versions;
+insert into grant_writer_requests (client_id, workspace_id, proposal_id, needed_fact_key, question)
+  select client_id, workspace_id, id, 'employees', 'How many people work there?' from grant_proposals;
+-- Phase 4 Task 14: a budget per proposal, a line of it and a link of the line (written by the grant_budget_* functions only)
+insert into grant_budgets (client_id, workspace_id, proposal_id, version_no, input_id, periods)
+  select client_id, workspace_id, id, 1, input_id, 1 from grant_proposals;
+insert into grant_budget_lines (client_id, workspace_id, budget_id, position, period, category, description, funding_source, basis_kind)
+  select client_id, workspace_id, id, 1, 1, 'personnel', 'A line', 'request', 'client_to_provide' from grant_budgets;
+insert into grant_budget_links (client_id, workspace_id, line_id, section_id, sentence_id)
+  select l.client_id, l.workspace_id, l.id, s.id, 1
+  from grant_budget_lines l join grant_budgets b on b.id = l.budget_id join grant_proposal_sections s on s.proposal_id = b.proposal_id;
+-- Phase 4 Task 17: a review round per proposal, a result of it and a finding of it (written by the grant_review_* and grant_finding_* functions only)
+insert into grant_reviews (client_id, workspace_id, proposal_id, round_no, input_id, version_ids, versions_hash, scope)
+  select client_id, workspace_id, id, 1, input_id, '{1}', repeat('d', 64), 'full_drafting' from grant_proposals;
+insert into grant_review_criteria (client_id, workspace_id, review_id, criterion_ref_key)
+  select client_id, workspace_id, id, 'item:1' from grant_reviews;
+insert into grant_review_findings (client_id, workspace_id, review_id, severity, kind, text, advice, origin, code_rule)
+  select client_id, workspace_id, id, 'major', 'compliance', 'A finding.', 'Fix it.', 'code', 'deadline_unknown' from grant_reviews;
+-- Phase 4 Task 22: an export per proposal (written by grant_export_create and grant_export_store only)
+insert into grant_exports (client_id, workspace_id, proposal_id, purpose, format, manifest, manifest_hash, content_hash, data_origin)
+  select client_id, workspace_id, id, 'internal_draft', 'pdf', '{}', repeat('e', 64), repeat('f', 64), data_origin from grant_proposals;
+-- Phase 4 Task 23: a sign-off per proposal (written by grant_writer_signoff_add and grant_writing_stage_move only)
+insert into grant_writer_signoffs (client_id, workspace_id, proposal_id, kind, person_name, person_role, covers, versions_hash, note)
+  select client_id, workspace_id, id, 'hand_checks_done', 'Pat Reviewer', 'Staff', '[]', repeat('a', 64), 'Checked by hand.' from grant_proposals;
 -- grants P3 Task 43a: the public record's program details, and agency 1's program lead and its unverifiable try (written by the grant_program_*
 -- functions only)
 insert into grant_program_details (opportunity_id) select id from grant_opportunities where source_id = 'rls-1';
@@ -822,6 +866,15 @@ select is(
                                  'grant_watched_pages', 'grant_source_checks', -- grants P3 Task 49: written by grant_watched_page_add and grant_source_check_save only
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks',
                                  'grant_eligibility_findings', -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only
+                                 'grant_writing_runs', -- Phase 4 Task 1: written by grant_writing_run_add only
+                                 'grant_writer_inputs', 'grant_writer_refs', -- Phase 4 Task 3: written by grant_writer_input_seed and grant_writer_input_take only
+                                 'grant_proposals', -- Phase 4 Task 4: written by grant_writing_start only
+                                 'grant_proposal_sections', -- Phase 4 Task 6: written by the grant_plan_* functions only
+                                 'grant_section_versions', 'grant_section_cites', 'grant_writer_requests', -- Phase 4 Task 9: written by grant_section_version_save and the grant_writer_request_* functions only
+                                 'grant_budgets', 'grant_budget_lines', 'grant_budget_links', -- Phase 4 Task 14: written by the grant_budget_* functions only
+                                 'grant_reviews', 'grant_review_criteria', 'grant_review_findings', -- Phase 4 Task 17: written by the grant_review_* and grant_finding_* functions only
+                                 'grant_exports', -- Phase 4 Task 22: written by grant_export_create and grant_export_store only
+                                 'grant_writer_signoffs', -- Phase 4 Task 23: written by grant_writer_signoff_add and grant_writing_stage_move only
                                  'funding_watches', -- F2-E: written by the watch's trigger and definers only
                                  'signing_copies', -- ES-2a (item 10): written by its definers only
                                  'client_ai_off', 'ai_runs', -- AIO-1: written by ai_switch_set, ai_run_begin and ai_run_finish only

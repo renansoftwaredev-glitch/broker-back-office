@@ -1,0 +1,75 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "nih-review-only.review.c-2409",
+  "kind": "grant_review",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 2523,
+    "output": 1135
+  },
+  "costMicrocents": 3279200,
+  "answer": {
+    "level": "does_not_meet",
+    "reason": "The Research Strategy has no methods, design, controls, data analysis or feasibility evidence. It contains only a framing sentence and a sentence saying the project is described, without describing it. Reviewers cannot judge whether the methods can answer a research question, because no research question or methods are given.",
+    "findings": [
+      {
+        "severity": "critical",
+        "kind": "unmet_requirement",
+        "sectionId": 1,
+        "sentenceIds": [
+          1,
+          2
+        ],
+        "evidenceRefKeys": [
+          "item:-2414"
+        ],
+        "text": "The section states no research question, aims, study design, methods, sample, controls, outcome measures or analysis plan. The reviewer guidance says reviewers check that the methods include the controls needed to trust the results. Without methods, the criterion cannot be scored as met.",
+        "advice": "Add a research question and methods that can answer it. Cover the study design, the setting and sample (such as which rural clinics and how many patients), and the comparison against a reference sodium measurement. Also describe the controls, the accuracy outcomes and the statistical analysis plan with sample-size justification.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          1,
+          2
+        ],
+        "evidenceRefKeys": [
+          "fact:-2104"
+        ],
+        "text": "No feasibility evidence is given, such as preliminary data on the paper strip's performance, team expertise, clinic access or a timeline. The only source, fact:-2104, is a one-line project summary and does not support any claim of feasibility.",
+        "advice": "Add preliminary results, partner clinic commitments, team qualifications and a timeline with milestones, each backed by a cited source. Also address risks and alternative approaches.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "unsupported_claim",
+        "sectionId": 1,
+        "sentenceIds": [
+          1
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 1 asserts that the section answers the funder's question, but the section contains no content that does so, and the sentence cites no source.",
+        "advice": "Remove sentence 1, or replace it with a statement of the specific research question the methods will address.",
+        "suggestedText": null
+      },
+      {
+        "severity": "minor",
+        "kind": "clarity",
+        "sectionId": 1,
+        "sentenceIds": [
+          2
+        ],
+        "evidenceRefKeys": [
+          "fact:-2104"
+        ],
+        "text": "Sentence 2 says the project is described but does not describe it. The cited source gives the actual content: a paper test strip that reads blood sodium at rural clinics.",
+        "advice": "Replace sentence 2 with a direct description of the project drawn from fact:-2104.",
+        "suggestedText": null
+      }
+    ]
+  }
+}

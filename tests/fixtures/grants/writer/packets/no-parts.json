@@ -1,0 +1,171 @@
+{
+  "recorded": "hand-written 2026-11-16 by the Phase 4 build",
+  "fixture": true,
+  "fixtureLabel": "TEST DATA: hand-written stand-in for a Phase 3 packet",
+  "contractVersion": "writer-packet/1",
+  "origin": "fixture",
+  "dataOrigin": "fixture",
+  "takenAt": "2026-11-16T09:20:00+00:00",
+  "opportunity": {
+    "id": -5003,
+    "title": "Classroom Technology Innovation Awards",
+    "opportunityNumber": "TEST-ED-26-310",
+    "funderName": "Department of Education",
+    "officialUrl": "https://www.example.org/fixtures/no-parts/rules",
+    "awardFloorCents": 5000000,
+    "awardCeilingCents": 5000000,
+    "costSharing": false,
+    "closeAt": "2027-04-01T06:59:00+00:00",
+    "closeTz": "America/Los_Angeles",
+    "closeTimeBasis": "stated",
+    "closeDateText": "March 31, 2027",
+    "dataOrigin": "fixture"
+  },
+  "packet": {
+    "application": { "id": -5001, "workspaceId": -5002, "opportunityId": -5003 },
+    "versions": {
+      "opportunityHash": "fixture-no-parts-opportunity-1",
+      "profileInputsHash": "fixture-no-parts-profile-1",
+      "briefInputsHash": "fixture-no-parts-brief-1",
+      "checkId": -5004,
+      "engineVersion": "grants-engine-1",
+      "assessVersion": "grants-assess-1"
+    },
+    "aiUse": {
+      "rule": "disclosure_encouraged",
+      "ruleId": -5006,
+      "citation": { "sectionId": -5703, "quote": "Applicants are encouraged to say which parts of the application were drafted with software help.", "page": 4, "title": "Test competition rules: Classroom Technology Innovation Awards", "url": "https://www.example.org/fixtures/no-parts/rules", "retrievedAt": "2026-11-08T20:00:00+00:00", "licenceStatus": "public_domain_us_gov" },
+      "scope": "full_drafting",
+      "disclosureText": "Parts of this application were drafted with software help.",
+      "disclosures": [{ "ruleId": -5006, "text": "Parts of this application were drafted with software help.", "licence": { "licenceStatus": "public_domain_us_gov", "maxQuoteWords": null, "url": "https://www.example.org/fixtures/no-parts/rules" } }]
+    },
+    "eligibility": {
+      "decision": "eligible",
+      "checkedAt": "2026-11-12T19:00:00+00:00",
+      "findings": [
+        { "id": -5201, "requirementId": -5301, "kind": "applicant_type", "outcome": "met", "text": "The applicant is a small business: its confirmed type of organization is an LLC.", "factId": -5102, "claim_type": "verified_fact" },
+        { "id": -5202, "requirementId": -5302, "kind": "naics", "outcome": "met", "text": "The applicant works in educational services: its confirmed NAICS code is 611710.", "factId": -5105, "claim_type": "verified_fact" }
+      ]
+    },
+    "requirements": {
+      "rules": [
+        { "id": -5301, "kind": "applicant_type", "rule": { "types": ["small_business"] }, "text": "Applicants must be small businesses.", "severity": "hard", "citation": { "sectionId": -5701, "quote": "Only small businesses may enter the competition.", "page": 2, "title": "Test competition rules: Classroom Technology Innovation Awards", "url": "https://www.example.org/fixtures/no-parts/rules", "retrievedAt": "2026-11-08T20:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "claim_type": "official_requirement" },
+        { "id": -5302, "kind": "naics", "rule": { "codes": ["611710"] }, "text": "Applicants work in educational services (NAICS 611710).", "severity": "adjustable", "citation": { "sectionId": -5701, "quote": "Entrants should work in educational support services, NAICS 611710.", "page": 2, "title": "Test competition rules: Classroom Technology Innovation Awards", "url": "https://www.example.org/fixtures/no-parts/rules", "retrievedAt": "2026-11-08T20:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "claim_type": "official_requirement" }
+      ],
+      "submission": [
+        { "id": -5401, "part": "submission_rule", "claim_type": "official_requirement", "text": "The answer on Need may not exceed 400 words.", "value": { "kind": "word_limit", "number": 400, "unit": "words", "name": "Need", "doc_kind": null }, "citation": { "sectionId": -5702, "quote": "The answer on Need may not exceed 400 words.", "page": 3, "title": "Test competition rules: Classroom Technology Innovation Awards", "url": "https://www.example.org/fixtures/no-parts/rules", "retrievedAt": "2026-11-08T20:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [], "requirementFindingId": null },
+        { "id": -5402, "part": "submission_rule", "claim_type": "official_requirement", "text": "The answer on Solution may not exceed 2,400 characters.", "value": { "kind": "word_limit", "number": 2400, "unit": "characters", "name": "Solution", "doc_kind": null }, "citation": { "sectionId": -5702, "quote": "The answer on Solution may not exceed 2,400 characters.", "page": 3, "title": "Test competition rules: Classroom Technology Innovation Awards", "url": "https://www.example.org/fixtures/no-parts/rules", "retrievedAt": "2026-11-08T20:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [], "requirementFindingId": null }
+      ],
+      "instructions": [
+        { "id": -5404, "part": "application_instruction", "claim_type": "official_requirement", "text": "Applications are submitted through the online form.", "value": null, "citation": { "sectionId": -5702, "quote": "Applications are submitted through the online form.", "page": 3, "title": "Test competition rules: Classroom Technology Innovation Awards", "url": "https://www.example.org/fixtures/no-parts/rules", "retrievedAt": "2026-11-08T20:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] },
+        { "id": -5405, "part": "application_instruction", "claim_type": "official_requirement", "text": "Each scoring criterion is answered in its own text box.", "value": null, "citation": { "sectionId": -5702, "quote": "Answer each scoring criterion in its own text box.", "page": 3, "title": "Test competition rules: Classroom Technology Innovation Awards", "url": "https://www.example.org/fixtures/no-parts/rules", "retrievedAt": "2026-11-08T20:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] },
+        { "id": -5406, "part": "application_instruction", "claim_type": "official_requirement", "text": "All text is in English.", "value": null, "citation": { "sectionId": -5702, "quote": "All text must be in English.", "page": 3, "title": "Test competition rules: Classroom Technology Innovation Awards", "url": "https://www.example.org/fixtures/no-parts/rules", "retrievedAt": "2026-11-08T20:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "budgetRules": [
+        { "id": -5407, "part": "budget_rule", "claim_type": "official_requirement", "text": "Each award is $50,000.", "value": { "kind": "fixed_amount", "amount_cents": 5000000, "pct": null }, "citation": { "sectionId": -5707, "quote": "Each selected entry receives an award of $50,000.", "page": 5, "title": "Test competition rules: Classroom Technology Innovation Awards", "url": "https://www.example.org/fixtures/no-parts/rules", "retrievedAt": "2026-11-08T20:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "deadline": { "closeAt": "2027-04-01T06:59:00+00:00", "basis": "stated", "text": "March 31, 2027, 11:59 p.m. Pacific Time", "textLicence": { "licenceStatus": "public_domain_us_gov", "maxQuoteWords": null, "url": "https://www.example.org/fixtures/no-parts/rules" } }
+    },
+    "rubric": {
+      "published": true,
+      "criteria": [
+        { "id": -5408, "part": "criterion", "claim_type": "official_requirement", "text": "Need: how clearly the application shows the classroom problem.", "value": { "points": 40, "weight_pct": null, "parent_item_id": null, "scored": true }, "citation": { "sectionId": -5704, "quote": "Need (40 points): how clearly the entry shows the classroom problem it solves.", "page": 4, "title": "Test competition rules: Classroom Technology Innovation Awards", "url": "https://www.example.org/fixtures/no-parts/rules", "retrievedAt": "2026-11-08T20:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] },
+        { "id": -5409, "part": "criterion", "claim_type": "official_requirement", "text": "Solution: how well the product addresses the problem.", "value": { "points": 40, "weight_pct": null, "parent_item_id": null, "scored": true }, "citation": { "sectionId": -5704, "quote": "Solution (40 points): how well the product addresses the problem.", "page": 4, "title": "Test competition rules: Classroom Technology Innovation Awards", "url": "https://www.example.org/fixtures/no-parts/rules", "retrievedAt": "2026-11-08T20:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] },
+        { "id": -5410, "part": "criterion", "claim_type": "official_requirement", "text": "Team: whether the team can deliver the product.", "value": { "points": 20, "weight_pct": null, "parent_item_id": null, "scored": true }, "citation": { "sectionId": -5704, "quote": "Team (20 points): whether the team can deliver the product.", "page": 4, "title": "Test competition rules: Classroom Technology Innovation Awards", "url": "https://www.example.org/fixtures/no-parts/rules", "retrievedAt": "2026-11-08T20:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+      ]
+    },
+    "funder": {
+      "mission": [
+        { "id": -5411, "part": "mission", "claim_type": "official_requirement", "text": "The department supports tools that help students learn to read.", "value": null, "citation": { "sectionId": -5705, "quote": "The department supports tools that help students learn to read.", "page": 1, "title": "Test competition rules: Classroom Technology Innovation Awards", "url": "https://www.example.org/fixtures/no-parts/rules", "retrievedAt": "2026-11-08T20:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "priorities": [
+        { "id": -5412, "part": "priority", "claim_type": "official_requirement", "text": "Products for early literacy are a priority this year.", "value": null, "citation": { "sectionId": -5705, "quote": "This year, products for early literacy are a priority.", "page": 1, "title": "Test competition rules: Classroom Technology Innovation Awards", "url": "https://www.example.org/fixtures/no-parts/rules", "retrievedAt": "2026-11-08T20:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "purpose": [
+        { "id": -5413, "part": "program_purpose", "claim_type": "official_requirement", "text": "Awards help small firms test classroom products with teachers.", "value": null, "citation": { "sectionId": -5705, "quote": "Awards help small firms test classroom products with teachers.", "page": 1, "title": "Test competition rules: Classroom Technology Innovation Awards", "url": "https://www.example.org/fixtures/no-parts/rules", "retrievedAt": "2026-11-08T20:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "restrictions": [],
+      "reviewerGuidance": [
+        { "id": -5414, "part": "reviewer_guidance", "claim_type": "official_requirement", "text": "Judges look for evidence that teachers asked for the product.", "value": { "criterion_item_id": -5408 }, "citation": { "sectionId": -5706, "quote": "Judges look for evidence that teachers asked for the product.", "page": 2, "title": "Test judging guide: Classroom Technology Innovation Awards", "url": "https://www.example.org/fixtures/no-parts/judging-guide", "retrievedAt": "2026-11-08T20:00:00+00:00", "licenceStatus": "public_domain_us_gov" }, "awardIds": [], "buildsOn": [] }
+      ],
+      "outcomes": [],
+      "analysis": [
+        { "id": -5415, "part": "priority", "claim_type": "reasonable_analysis", "text": "The early literacy priority suggests the Need answer should open with the reading problem in first grade.", "value": null, "citation": null, "awardIds": [], "buildsOn": [-5412] }
+      ]
+    },
+    "awards": {
+      "comparables": [
+        { "id": -5601, "claim_type": "verified_fact", "title": "Phonics practice game for early readers", "recipientName": "Fixture Recipient Mu LLC", "amountObligatedCents": 5000000, "awardDate": "2025-06-01", "officialUrl": "https://www.example.org/fixtures/awards/ed-5601", "retrievedAt": "2026-11-08T20:00:00+00:00" },
+        { "id": -5602, "claim_type": "verified_fact", "title": "Classroom tablet for reading aloud", "recipientName": "Fixture Recipient Nu Inc.", "amountObligatedCents": 5000000, "awardDate": "2024-06-03", "officialUrl": "https://www.example.org/fixtures/awards/ed-5602", "retrievedAt": "2026-11-08T20:00:00+00:00" },
+        { "id": -5603, "claim_type": "verified_fact", "title": "Teacher dashboard for reading fluency", "recipientName": "Fixture Recipient Xi LLC", "amountObligatedCents": 5000000, "awardDate": "2023-06-05", "officialUrl": "https://www.example.org/fixtures/awards/ed-5603", "retrievedAt": "2026-11-08T20:00:00+00:00" }
+      ],
+      "patterns": [
+        { "id": -5416, "part": "historical_award", "claim_type": "historical_pattern", "text": "In the 3 award records retrieved (Assistance Listing 84.305, fiscal years 2023 to 2025), no recipient appears more than once.", "value": { "pattern_kind": "repeat_recipients", "query": { "listings": ["84.305"], "fiscal_years": [2023, 2024, 2025], "filters": {} }, "m": 3, "n": 0, "numbers": { "repeat_recipients": 0 }, "capped": false }, "citation": null, "awardIds": [-5601, -5602, -5603], "buildsOn": [] }
+      ],
+      "note": "These are public records of money awarded. They are not applications, and they do not show why an applicant was chosen or how many applied."
+    },
+    "strategy": {
+      "briefId": -5005,
+      "approvedAt": "2026-11-14T22:00:00+00:00",
+      "approvedBy": "Fixture Admin",
+      "recommendation": "proceed",
+      "sections": {
+        "eligibility": [
+          { "id": -5501, "claim_type": "verified_fact", "text": "The applicant is a small business working in educational services.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "finding", "id": -5201 }, { "kind": "finding", "id": -5202 }], "citations": [] }
+        ],
+        "mission_fit": [
+          { "id": -5502, "claim_type": "verified_fact", "text": "A reading-practice app for early readers fits the department's support for tools that help students learn to read.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "fact", "id": -5104 }, { "kind": "profile_item", "id": -5411 }], "citations": [] }
+        ],
+        "criteria": [
+          { "id": -5503, "claim_type": "official_requirement", "text": "Need and Solution carry 40 points each, and Team carries 20.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "profile_item", "id": -5408 }, { "kind": "profile_item", "id": -5409 }, { "kind": "profile_item", "id": -5410 }], "citations": [{ "sectionId": -5704, "quote": "Team (20 points): whether the team can deliver the product.", "page": 4, "title": "Test competition rules: Classroom Technology Innovation Awards", "url": "https://www.example.org/fixtures/no-parts/rules", "retrievedAt": "2026-11-08T20:00:00+00:00", "licenceStatus": "public_domain_us_gov" }] }
+        ],
+        "comparable_awards": [],
+        "strengths": [
+          { "id": -5509, "claim_type": "verified_fact", "text": "The app was piloted in 6 classrooms with 140 students in 2025.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "fact", "id": -5106 }, { "kind": "profile_item", "id": -5409 }], "citations": [] }
+        ],
+        "weaknesses": [
+          { "id": -5505, "claim_type": "reasonable_analysis", "text": "The application does not yet show that teachers asked for the app.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "profile_item", "id": -5414 }], "citations": [] }
+        ],
+        "missing_evidence": [],
+        "objectives": [
+          { "id": -5507, "claim_type": "reasonable_analysis", "text": "Test the app with 10 first-grade teachers over one school term.", "needs": "ask_client", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "fact", "id": -5107 }], "citations": [] }
+        ],
+        "positioning": [
+          { "id": -5508, "claim_type": "reasonable_analysis", "text": "Present the app as practice that listens, so teachers see where each reader struggles.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "claim", "id": -5502 }], "citations": [] }
+        ],
+        "budget": [],
+        "risks": [],
+        "recommendation": [
+          { "id": -5512, "claim_type": "reasonable_analysis", "text": "Proceed: the app fits the early literacy priority and the team has a pilot to show.", "needs": "none", "neededFactKey": null, "neededDocKind": null, "neededOther": null, "refs": [{ "kind": "claim", "id": -5502 }, { "kind": "claim", "id": -5509 }], "citations": [] }
+        ]
+      },
+      "professionalReview": "recorded"
+    },
+    "client": {
+      "facts": [
+        { "id": -5101, "claim_type": "verified_fact", "fieldKey": "legal_name", "value": "Lanternfly Learning Studio LLC", "claim": "Legal name: Lanternfly Learning Studio LLC", "source": "staff_entry", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-01T17:00:00+00:00" },
+        { "id": -5102, "claim_type": "verified_fact", "fieldKey": "entity_type", "value": "llc", "claim": "Type of organization: LLC", "source": "staff_entry", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-01T17:00:00+00:00" },
+        { "id": -5103, "claim_type": "verified_fact", "fieldKey": "state", "value": "OR", "claim": "State: OR", "source": "staff_entry", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-01T17:00:00+00:00" },
+        { "id": -5104, "claim_type": "verified_fact", "fieldKey": "project_summary", "value": "A reading-practice app that listens to early readers and flags the words they struggle with. CANARY-no-parts-7f3a", "claim": "Project summary: A reading-practice app that listens to early readers and flags the words they struggle with. CANARY-no-parts-7f3a", "source": "client_statement", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-01T17:00:00+00:00" },
+        { "id": -5105, "claim_type": "verified_fact", "fieldKey": "naics", "value": "611710", "claim": "NAICS code: 611710", "source": "staff_entry", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-01T17:00:00+00:00" },
+        { "id": -5106, "claim_type": "verified_fact", "fieldKey": "prior_outcomes", "value": "Piloted in 6 classrooms with 140 students in 2025.", "claim": "Prior outcomes: Piloted in 6 classrooms with 140 students in 2025.", "source": "document", "documentId": -5801, "location": "page 2", "quote": "In 2025 we piloted the app in 6 classrooms with 140 students.", "confirmedAt": "2026-11-02T08:00:00+00:00" },
+        { "id": -5107, "claim_type": "verified_fact", "fieldKey": "beneficiaries", "value": "Students in first and second grade.", "claim": "Who benefits: Students in first and second grade.", "source": "client_statement", "documentId": null, "location": null, "quote": null, "confirmedAt": "2026-11-02T08:00:00+00:00" }
+      ],
+      "claimsWithoutEvidence": [
+        { "id": -5109, "claim_type": "missing_evidence", "fieldKey": "past_grants", "value": "A city small business grant in 2023.", "claim": "Past grants: A city small business grant in 2023.", "source": "document", "documentId": -5802, "location": "page 1", "quote": "[document disposed]", "confirmedAt": "2026-11-01T17:00:00+00:00" }
+      ],
+      "documents": [
+        { "id": -5801, "kind": "impact_report", "pages": 8, "docDate": "2026-01-15", "validUntil": null }
+      ],
+      "ownPastApplications": []
+    },
+    "guidance": {
+      "examples": [],
+      "sections": [
+        { "id": -5702, "title": "Test competition rules: Classroom Technology Innovation Awards", "heading": "How to apply", "licenceStatus": "public_domain_us_gov", "url": "https://www.example.org/fixtures/no-parts/rules", "retrievedAt": "2026-11-08T20:00:00+00:00", "page": 3, "maxQuoteWords": null, "text": "Applications are submitted through the online form. Answer each scoring criterion in its own text box. The answer on Need may not exceed 400 words. The answer on Solution may not exceed 2,400 characters. All text must be in English." },
+        { "id": -5706, "title": "Test judging guide: Classroom Technology Innovation Awards", "heading": "What judges look for", "licenceStatus": "public_domain_us_gov", "url": "https://www.example.org/fixtures/no-parts/judging-guide", "retrievedAt": "2026-11-08T20:00:00+00:00", "page": 2, "maxQuoteWords": null, "text": "Judges look for evidence that teachers asked for the product, and for a plan to test it in real classrooms." }
+      ]
+    },
+    "assessments": { "id": -5901, "researchConfidence": "high", "reasons": [] }
+  }
+}

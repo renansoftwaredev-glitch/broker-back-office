@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { fromBase64, seal, unseal } from "@/lib/vault/crypto";
-import { documentContext } from "@/lib/vault/files";
+import { documentContext, type VaultClass } from "@/lib/vault/files";
 import { checkPath, newWrappedKey, openDataKey } from "@/lib/vault/server";
 
 // Contracts in the vault, read and written on the server (Task 84a): the sealed file comes from Storage with the service role, only after
@@ -27,14 +27,15 @@ export async function readSealed(db: ScopedDb, admin: SupabaseClient<Database>, 
 
 type SealedKey = { storage_path: string; wrapped_key: string; kek_version: string };
 
-/** A contract's plain bytes from the key a check already gave out (signing_document_key, or vault_open for the staff download, Task 84b). */
-export async function openSealed(admin: SupabaseClient<Database>, key: SealedKey, docId: number): Promise<Uint8Array> {
+/** A contract's plain bytes from the key a check already gave out (signing_document_key, or vault_open for the staff download, Task 84b).
+ *  `cls`: the class it was sealed under (grant writer Task 22: a client package is grant_evidence). */
+export async function openSealed(admin: SupabaseClient<Database>, key: SealedKey, docId: number, cls: VaultClass = "contract"): Promise<Uint8Array> {
   const clientId = Number(key.storage_path.split("/")[0]);
   checkPath(clientId, key.storage_path);
   const { data: blob, error: downloadError } = await admin.storage.from("vault").download(key.storage_path);
   if (downloadError || !blob) throw failure("download a contract", "STORAGE");
   const dataKey = await openDataKey(fromBase64(key.wrapped_key), key.kek_version);
-  return unseal(dataKey, new Uint8Array(await blob.arrayBuffer()), documentContext(docId, "contract"));
+  return unseal(dataKey, new Uint8Array(await blob.arrayBuffer()), documentContext(docId, cls));
 }
 
 /** Stores the signed copy for the signer: a pending contract (signing_document_begin), sealed under its own row, put in Storage. */

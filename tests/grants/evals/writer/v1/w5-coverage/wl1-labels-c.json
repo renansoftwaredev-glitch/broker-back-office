@@ -1,0 +1,22 @@
+{
+  "cost-share-indirect-3": {
+    "level": "does_not_meet",
+    "reason": "The text states costs ($400,000 request, $135,000 cash match, 8.0% indirect rate, all matching sources) but no results, performance or per-person cost, so nothing shows the results justify the cost.",
+    "unsure": true
+  },
+  "no-parts-3": {
+    "level": "partly",
+    "reason": "The only delivery evidence is the verified 2025 pilot in 6 classrooms with 140 students; no team members, roles, qualifications or track record are given (all gaps).",
+    "unsure": true
+  },
+  "w5-r3-7": {
+    "level": "partly",
+    "reason": "It gives verified reach in outline (small farms, twenty field-tested units by project end) but no number of farms or people benefiting, no adoption estimate and no effects; those are all gaps.",
+    "unsure": true
+  },
+  "w5-r4-3": {
+    "level": "does_not_meet",
+    "reason": "It gives only company-level facts (14 employees, sensor business) and the project aim; no person, role, qualification or experience is named, so it does not say who does the work.",
+    "unsure": false
+  }
+}

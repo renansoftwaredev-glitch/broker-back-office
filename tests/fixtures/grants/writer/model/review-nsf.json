@@ -1,0 +1,65 @@
+{
+  "recorded": "hand-written",
+  "label": "TEST DATA: hand-written review answers for the nsf-rubric-full fixture packet, never a real review",
+  "note": "One answer per criterion key; the tests answer each review_proposal call with the one its criterion names. Section 1 of a job is the first section it gives: Project Description for item:-1408 and item:-1409, Commercialization Plan for item:-1410. The item:-1408 answer also holds a finding on a sentence the text does not have (id 9), which is dropped.",
+  "answers": {
+    "item:-1408": {
+      "level": "partly",
+      "reason": "The description names the sensor array but not the technical risks or how the field tests will check it works.",
+      "findings": [
+        {
+          "severity": "major",
+          "kind": "alignment",
+          "sectionId": 1,
+          "sentenceIds": [2],
+          "evidenceRefKeys": ["item:-1408"],
+          "text": "The sentence says what the company does but not why it can carry out this work.",
+          "advice": "Say what the company has built before that this project builds on.",
+          "suggestedText": "Quillfeather Robotics LLC designs and builds field sensors for farms."
+        },
+        {
+          "severity": "critical",
+          "kind": "unsupported_claim",
+          "sectionId": 1,
+          "sentenceIds": [9],
+          "evidenceRefKeys": [],
+          "text": "This sentence states a result its sources do not show.",
+          "advice": "Remove the result or cite where it comes from.",
+          "suggestedText": null
+        }
+      ]
+    },
+    "item:-1409": {
+      "level": "meets",
+      "reason": "The description says who gains from the sensor array and how small farms will use it.",
+      "findings": [
+        {
+          "severity": "minor",
+          "kind": "clarity",
+          "sectionId": 1,
+          "sentenceIds": [1],
+          "evidenceRefKeys": [],
+          "text": "The opening sentence is general.",
+          "advice": "Open with the problem the sensors solve for small farms.",
+          "suggestedText": null
+        }
+      ]
+    },
+    "item:-1410": {
+      "level": "cannot_judge",
+      "reason": "The plan names no market or first customers, so its commercial potential cannot be judged from the text.",
+      "findings": [
+        {
+          "severity": "human_judgement",
+          "kind": "missing_evidence",
+          "sectionId": 1,
+          "sentenceIds": [1],
+          "evidenceRefKeys": ["fact:-1107"],
+          "text": "Who will buy the sensors first is not stated.",
+          "advice": "Ask the client who their first customers are, and add them with a source.",
+          "suggestedText": null
+        }
+      ]
+    }
+  }
+}

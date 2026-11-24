@@ -1,0 +1,83 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "nsf-rubric-full.review.c-1409",
+  "kind": "grant_review",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 3981,
+    "output": 1741
+  },
+  "costMicrocents": 5074400,
+  "answer": {
+    "level": "does_not_meet",
+    "reason": "The section's only societal-benefit content is sentence 21: the sensors are meant to help small farms decide when to irrigate. Everything a reviewer would weigh for broader impacts is still a placeholder: who benefits and how many (22), what benefits such as water or cost savings and the evidence for them (23), and how the units will reach farms (24). With no stated benefit, beneficiaries, evidence or path to adoption, the criterion is not yet answered.",
+    "findings": [
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          23
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 23 is a placeholder for the expected societal benefits. No benefit (water saved, cost to farmers, crop effects) is stated or sourced anywhere in the section, and this is the core of the broader impacts criterion.",
+        "advice": "Have the client supply the expected benefits with evidence, such as pilot data, published studies on irrigation scheduling or partner farm records. State each benefit as a measurable target with its source cited.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          22
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 22 leaves the beneficiaries undefined. No target region, number or type of small farms, or scale of need is given, so a reviewer cannot judge how far the benefit reaches.",
+        "advice": "Add the target region and a sourced count or description of the small farms that could use the sensors, and say why they lack such tools today.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          24
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 24 is a placeholder for the path to market. Without a target price, customers or distribution route, the claim that the array will benefit small farms has no stated way of reaching them.",
+        "advice": "Have the client state the target price, the first customers and how units will reach small farms after this phase, such as dealers, cooperatives or extension services. Cite any letters or market data.",
+        "suggestedText": null
+      },
+      {
+        "severity": "minor",
+        "kind": "clarity",
+        "sectionId": 1,
+        "sentenceIds": [
+          21
+        ],
+        "evidenceRefKeys": [
+          "fact:-1104"
+        ],
+        "text": "Sentence 21 repeats the purpose already given in sentence 2. On its own it does not frame a societal benefit for the reviewer.",
+        "advice": "Once the benefit and beneficiary details are supplied, open the paragraph with a sentence that links the irrigation decision to those benefits. Until then, keep it short and avoid repeating sentence 2.",
+        "suggestedText": "The sensor array is designed to tell small farms when to irrigate."
+      },
+      {
+        "severity": "human_judgement",
+        "kind": "compliance",
+        "sectionId": 1,
+        "sentenceIds": [
+          14
+        ],
+        "evidenceRefKeys": [
+          "item:-1403"
+        ],
+        "text": "Sentence 14 anticipates partner farms for field testing. The funder requires a letter of support from each partner, and partner farms would also be the strongest evidence of societal uptake.",
+        "advice": "Confirm with the client whether partner farms are involved. If they are, name them, cite them as evidence of benefit, and attach a letter of support from each.",
+        "suggestedText": null
+      }
+    ]
+  }
+}

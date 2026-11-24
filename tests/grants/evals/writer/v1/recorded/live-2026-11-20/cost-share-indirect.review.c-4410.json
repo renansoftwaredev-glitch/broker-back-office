@@ -1,0 +1,131 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "cost-share-indirect.review.c-4410",
+  "kind": "grant_review",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 5696,
+    "output": 3826
+  },
+  "costMicrocents": 9930400,
+  "answer": {
+    "level": "does_not_meet",
+    "reason": "The sections never say what the demonstration will achieve or for whom, so reviewers cannot judge whether the results justify the cost. There is no count of people or connections served, no cost per person served, no comparison with similar systems as the guidance expects, no expected results and no itemized budget or total project cost. The framing in Section 1 also points the criterion at technical performance rather than cost. Two sentences name a funding agency the cited source does not state.",
+    "findings": [
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          10
+        ],
+        "evidenceRefKeys": [
+          "item:-4414"
+        ],
+        "text": "No section states how many people or service connections the demonstration sites serve. Without that number, reviewers cannot work out the cost per person served, which the guidance says they will compare with similar systems. The gap in sentence 10 does not ask for the population served.",
+        "advice": "Have the client supply the population and number of connections served at each demonstration site. Then state the cost per person served, using the federal request plus the match.",
+        "suggestedText": "Information needed: the names, locations, size, number of people and service connections served, and source water nitrate levels of each demonstration site, along with available sunlight and existing infrastructure."
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [],
+        "evidenceRefKeys": [
+          "item:-4414"
+        ],
+        "text": "There is no comparison of the skid's cost with similar systems, such as conventional nitrate treatment, blending or a new water source for small rural systems. The guidance says reviewers make exactly this comparison.",
+        "advice": "Add a paragraph comparing the skid's capital and operating cost per person served with the cost of the alternatives that small rural systems use now. Base it on sources the client can document.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "alignment",
+        "sectionId": 1,
+        "sentenceIds": [
+          9
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 9 frames the criterion as whether the skid will perform at each site. The criterion is cost effectiveness, meaning whether the results justify the cost, so the framing points reviewers away from what they score.",
+        "advice": "Reframe the criterion around results relative to cost, and keep technical performance as supporting evidence.",
+        "suggestedText": "The central question for this criterion is whether the results of the demonstration justify its cost, measured as cost per person served compared with similar systems."
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          7,
+          12
+        ],
+        "evidenceRefKeys": [],
+        "text": "The expected results are not stated anywhere: how much nitrate is removed, how much water is treated, how many people get compliant water, and what the skid costs to operate and maintain. The gaps in sentences 7 and 12 ask for performance data but not for operating cost or results tied to cost.",
+        "advice": "Ask the client for the targeted results and the skid's ongoing operating, maintenance and disposal costs. Present them next to the requested amount so the cost per result is visible.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "budget",
+        "sectionId": 2,
+        "sentenceIds": [
+          3,
+          7,
+          8,
+          18
+        ],
+        "evidenceRefKeys": [
+          "fact:-4107",
+          "fact:-4108"
+        ],
+        "text": "The Budget Justification has no itemized cost lines, and no budget lines appear in the data. The total project cost (federal request plus match) is never stated. Reviewers therefore cannot see what the $400,000 buys or test whether the costs are reasonable for the results.",
+        "advice": "Fill in the itemized direct cost lines with their bases of estimate. State the total project cost, and tie the major cost lines to the expected results and the number of people served.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "unsupported_claim",
+        "sectionId": 1,
+        "sentenceIds": [
+          17
+        ],
+        "evidenceRefKeys": [
+          "fact:-4107"
+        ],
+        "text": "Sentence 17 names the Department of Agriculture as the funder, but the cited source states only the amount wanted.",
+        "advice": "Remove the agency name, or have the client confirm it and add a source that states it.",
+        "suggestedText": "Copperkettle Water Works LLC requests $400,000.00 for this demonstration."
+      },
+      {
+        "severity": "major",
+        "kind": "unsupported_claim",
+        "sectionId": 2,
+        "sentenceIds": [
+          2
+        ],
+        "evidenceRefKeys": [
+          "fact:-4107",
+          "fact:-4104"
+        ],
+        "text": "Sentence 2 names the Department of Agriculture as the funder, but neither cited source states it.",
+        "advice": "Remove the agency name, or have the client confirm it and add a source that states it.",
+        "suggestedText": "Copperkettle Water Works LLC requests $400,000.00 to demonstrate a solar-powered filter skid that removes nitrates from small rural water systems."
+      },
+      {
+        "severity": "minor",
+        "kind": "unsupported_claim",
+        "sectionId": 3,
+        "sentenceIds": [
+          3
+        ],
+        "evidenceRefKeys": [
+          "fact:-4105"
+        ],
+        "text": "Sentence 3 is marked as a fact but adds that the project team will come from the existing staff. The cited source gives only the employee count.",
+        "advice": "Keep only the employee count in this fact sentence, or move the staffing intention into a plan sentence.",
+        "suggestedText": "The company had 22 employees on its payroll as of October 2026."
+      }
+    ]
+  }
+}

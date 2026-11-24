@@ -1,0 +1,97 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "w5-r2.review.c-6215",
+  "kind": "grant_review",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 3380,
+    "output": 2578
+  },
+  "costMicrocents": 6508000,
+  "answer": {
+    "level": "partly",
+    "reason": "The section states one general intent: the sensor array will continue as part of the company's existing field-sensor business. The sustainability plan itself is still missing. Five sentences are unfilled placeholders covering next steps after the award, funding, revenue, staff and facilities, and commercialization. The cited facts check out, but they describe the project and company rather than how the work will be continued and paid for.",
+    "findings": [
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          8
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 8 is a placeholder where the concrete steps after the award should be. Without them the section has no actual plan to continue the work, which is the core of this criterion.",
+        "advice": "Ask the client which path they will take after the award, such as a Phase II proposal, further field trials or market launch, and when. Replace the placeholder with those steps and remove the 'Information needed' text before submission.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          9,
+          10
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentences 9 and 10 are placeholders for the funding that will sustain the work and the company's financial capacity. Reviewers judging sustainability will look for a named funding source. None is given, and no revenue figure is in the sources.",
+        "advice": "Get from the client the funding they will rely on (revenue, investment, other awards) and a confirmed annual revenue figure. Add these as cited facts and replace both placeholders.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          11
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 11 is a placeholder for the staff, facilities and equipment that will remain after the project. Only the headcount in sentence 3 is given, and it is not tied to continuing the work.",
+        "advice": "Ask the client which staff roles, facilities and equipment will stay dedicated to the sensor array after the award. State them with sources and link them to the headcount in sentence 3.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          12
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 12 is a placeholder for the commercialization approach: target small-farm customers, pricing and sales. Without it the section does not show how the sensor array will be sustained by the market.",
+        "advice": "Get the client's commercialization approach and summarize it in one or two sourced sentences, or cite an attached plan if one exists. Remove the placeholder.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "weak_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          7
+        ],
+        "evidenceRefKeys": [
+          "fact:-1106",
+          "fact:-1107"
+        ],
+        "text": "Sentence 7 is the only plan sentence. It is general: it names no steps, timeline, responsible staff or funding. It rests on the company's line of business and the expected twenty units, which do not by themselves show how the work continues.",
+        "advice": "Once the client supplies the missing details, expand sentence 7 or follow it with specific steps, who carries them out, and how they are funded.",
+        "suggestedText": "After the grant, Quillfeather Robotics LLC will carry the soil sensor array forward within its existing work of designing and building field sensors for agriculture, starting from the twenty field-tested sensor units expected by the end of the project."
+      },
+      {
+        "severity": "minor",
+        "kind": "unsupported_claim",
+        "sectionId": 1,
+        "sentenceIds": [
+          6
+        ],
+        "evidenceRefKeys": [
+          "fact:-1106"
+        ],
+        "text": "Sentence 6 cites no source. It calls field sensors the company's core business and says the work is carried out every day. The available source states only that the company designs and builds field sensors for agriculture; it does not say this is its core business or describe daily work.",
+        "advice": "Cite fact:-1106 and limit the wording to what it states, for example that the company already designs and builds field sensors for agriculture. Alternatively, merge sentence 6 into sentence 7.",
+        "suggestedText": null
+      }
+    ]
+  }
+}

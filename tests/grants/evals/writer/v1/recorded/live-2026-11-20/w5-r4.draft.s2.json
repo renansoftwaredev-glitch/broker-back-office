@@ -1,0 +1,150 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "w5-r4.draft.s2",
+  "kind": "grant_write",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 2983,
+    "output": 2056
+  },
+  "costMicrocents": 5305200,
+  "answer": {
+    "paragraphs": [
+      {
+        "sentences": [
+          {
+            "text": "This section explains what the Quillfeather Robotics LLC project does and how it is meant to work for the farms it serves.",
+            "kind": "framing",
+            "cites": [],
+            "gap": null
+          },
+          {
+            "text": "Quillfeather Robotics LLC designs and builds field sensors for agriculture.",
+            "kind": "fact",
+            "cites": [
+              "fact:-1101",
+              "fact:-1106"
+            ],
+            "gap": null
+          },
+          {
+            "text": "The proposed project is a low-power soil sensor array that tells small farms when to irrigate.",
+            "kind": "fact",
+            "cites": [
+              "fact:-1104"
+            ],
+            "gap": null
+          }
+        ]
+      },
+      {
+        "sentences": [
+          {
+            "text": "Information needed: a technical description of how the sensor array works, including which soil conditions it measures, how the units communicate, and how the irrigation signal reaches the farmer.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": null,
+              "other": "Technical description of how the sensor array measures soil, communicates, and signals farmers when to irrigate."
+            }
+          },
+          {
+            "text": "Information needed: what makes the low-power design new compared with existing soil sensing and irrigation tools.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": null,
+              "other": "What is innovative about the low-power sensor array compared with existing soil sensing and irrigation tools."
+            }
+          }
+        ]
+      },
+      {
+        "sentences": [
+          {
+            "text": "By the end of the project, Quillfeather Robotics LLC will deliver twenty field-tested sensor units.",
+            "kind": "plan",
+            "cites": [
+              "fact:-1107"
+            ],
+            "gap": null
+          },
+          {
+            "text": "Information needed: the list of technical objectives, each stated as a result a reviewer can check, with the month it is due.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": null,
+              "other": "Technical objectives as checkable results, each with its due month."
+            }
+          },
+          {
+            "text": "Information needed: the planned project start date.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": "project_start",
+              "docKind": null,
+              "other": null
+            }
+          },
+          {
+            "text": "Information needed: the planned project end date.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": "project_end",
+              "docKind": null,
+              "other": null
+            }
+          },
+          {
+            "text": "Information needed: which small farms will host the field tests and who will benefit from the sensor array.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": "beneficiaries",
+              "docKind": null,
+              "other": null
+            }
+          }
+        ]
+      },
+      {
+        "sentences": [
+          {
+            "text": "Quillfeather Robotics LLC has 14 employees on payroll as of October 2026.",
+            "kind": "fact",
+            "cites": [
+              "fact:-1105"
+            ],
+            "gap": null
+          },
+          {
+            "text": "The company requests $275,000.00 for this Phase I project.",
+            "kind": "fact",
+            "cites": [
+              "fact:-1108"
+            ],
+            "gap": null
+          },
+          {
+            "text": "Information needed: how the requested funds will be used across the design, build and field-testing work.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": "intended_use",
+              "docKind": null,
+              "other": null
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

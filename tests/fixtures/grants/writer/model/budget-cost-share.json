@@ -1,0 +1,54 @@
+{
+  "recorded": "hand-written",
+  "label": "TEST DATA: a hand-written budget answer for the cost-share-indirect fixture packet, never a real budget",
+  "note": "Section 1 is the plan's first section (Project Narrative); the tests write its sentences 1 to 3 by hand first. The travel line cites a fact key no research holds (it enters for the client to provide), and the last line writes an amount in its words (it is dropped).",
+  "answer": {
+    "lines": [
+      {
+        "category": "personnel",
+        "period": 1,
+        "description": "Project engineer who installs and runs the two filter skids",
+        "quantityUnit": "months of effort",
+        "justification": "The engineer installs both skids and runs them for the twelve months of the demonstration.",
+        "amountFrom": "client_to_provide",
+        "links": [{ "sectionId": 1, "sentenceId": 1 }]
+      },
+      {
+        "category": "equipment",
+        "period": 1,
+        "description": "Two solar-powered filter skids",
+        "quantityUnit": "skids",
+        "justification": "One skid goes to each of the two demonstration water systems.",
+        "amountFrom": "client_to_provide",
+        "links": [{ "sectionId": 1, "sentenceId": 2 }]
+      },
+      {
+        "category": "travel",
+        "period": 1,
+        "description": "Site visits to the two demonstration systems",
+        "quantityUnit": "trips",
+        "justification": null,
+        "amountFrom": { "factKey": "fact:-9999" },
+        "links": []
+      },
+      {
+        "category": "equipment",
+        "period": 1,
+        "description": "Cost share toward the filter skids, from the company's matching funds",
+        "quantityUnit": "lump sum",
+        "justification": "The company's cash reserved for project matching covers the cost share the funder requires.",
+        "amountFrom": { "factKey": "fact:-4108" },
+        "links": [{ "sectionId": 1, "sentenceId": 3 }]
+      },
+      {
+        "category": "supplies",
+        "period": 1,
+        "description": "Replacement filter media",
+        "quantityUnit": "sets",
+        "justification": "Each set of filter media costs $2,500.",
+        "amountFrom": "client_to_provide",
+        "links": []
+      }
+    ]
+  }
+}

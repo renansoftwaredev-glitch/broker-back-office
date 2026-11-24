@@ -257,6 +257,47 @@ export const AUDIT_LABELS: Record<string, string> = {
   // grants Phase 3 Task 39: grant_consent_record and grant_consent_revoke
   "grant_consent.record": "Recorded a client's permission to use a document",
   "grant_consent.revoke": "Revoked a client's permission to use a document",
+  // Phase 4 Task 3: grant_writer_input_take (written from Task 26, when the take is switched on)
+  "grant_writing.input_take": "Took the research for grant writing",
+  // Phase 4 Task 4: grant_writing_start, grant_writing_stage_move (Task 23: to internal review, or back to drafting)
+  "grant_writing.start": "Started writing a grant application",
+  "grant_writing.stage_move": "Moved a grant application's writing to another stage",
+  // Phase 4 Task 6: grant_plan_build, grant_plan_save, grant_plan_confirm, grant_plan_notes_request
+  "grant_plan.build": "Built a grant application plan",
+  "grant_plan.save": "Edited a grant application plan",
+  "grant_plan.confirm": "Confirmed a grant application plan",
+  "grant_plan.notes_request": "Asked for grant plan notes",
+  // Phase 4 Task 9: grant_section_version_save, grant_writer_request_add, grant_writer_request_set
+  "grant_section.save": "Saved a grant application section",
+  "grant_section.revert": "Restored an earlier version of a grant section",
+  "grant_writer_request.add": "Asked for missing grant information",
+  "grant_writer_request.set": "Updated a request for missing grant information",
+  // Phase 4 Task 10: grant_section_write_request
+  "grant_section.write_request": "Asked for a draft of a grant section",
+  // Phase 4 Task 12: grant_writing_input_move, grant_section_rebase
+  "grant_writing.input_move": "Moved grant writing onto new research",
+  "grant_section.rebase": "Moved a grant section onto new research",
+  // Phase 4 Task 14: grant_budget_new, grant_budget_line_save, grant_budget_line_remove, grant_budget_link_set, grant_budget_confirm
+  "grant_budget.new": "Started a grant budget",
+  "grant_budget.line_save": "Saved a grant budget line",
+  "grant_budget.line_remove": "Removed a grant budget line",
+  "grant_budget.link_set": "Linked a grant budget line to the narrative",
+  "grant_budget.confirm": "Confirmed a grant budget",
+  // Phase 4 Task 15: grant_budget_proposal_request
+  "grant_budget.proposal_request": "Asked for a proposed grant budget structure",
+  // Phase 4 Task 17: grant_review_request, grant_finding_set, grant_finding_apply
+  "grant_review.request": "Asked for a grant application review",
+  "grant_finding.set": "Resolved a grant review finding",
+  "grant_finding.apply": "Used a grant reviewer's suggested wording",
+  // Phase 4 Task 22: grant_export_create, grant_export_downloaded; fix round 1 (M2): grant_export_tamper_detected
+  "grant_export.create": "Made a grant application file",
+  "grant_export.download": "Downloaded a grant application file",
+  "grant_export.tamper_detected": "Stored client package failed its check",
+  // Phase 4 Task 23: grant_writer_signoff_add, grant_writing_stage_move (the release to the client)
+  "grant_writer_signoff.add": "Recorded a grant application sign-off",
+  "grant_writing.release": "Released a grant application to the client",
+  // Phase 4 fix wave FW-d2: private.grant_section_version_write (a save that renumbers a section's sentences clears its budget links)
+  "grant_budget.links_clear": "Cleared grant budget links to a rewritten section",
   // grants Phase 3 Task 43a: grant_settings_services_save and the program writers (grant_program_candidate_add, _set, _verify, _retire)
   "grant_settings.services_save": "Changed the services we sell and the states we cover",
   "grant_program.candidate_add": "Added a program lead",

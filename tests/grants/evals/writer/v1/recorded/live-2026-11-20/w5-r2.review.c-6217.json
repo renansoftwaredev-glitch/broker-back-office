@@ -1,0 +1,83 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "w5-r2.review.c-6217",
+  "kind": "grant_review",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 5139,
+    "output": 1805
+  },
+  "costMicrocents": 5665600,
+  "answer": {
+    "level": "does_not_meet",
+    "reason": "The criterion asks for the cost per person served. None of the sections states a project cost, budget amount, or count of people or farms served, and no budget lines are provided. Section 1 sentence 9 leaves the number of beneficiaries open. The only stated outcome is twenty sensor units, which is not a count of people served. A reviewer cannot work out or judge a cost per person from this text.",
+    "findings": [
+      {
+        "severity": "major",
+        "kind": "budget",
+        "sectionId": 2,
+        "sentenceIds": [
+          6
+        ],
+        "evidenceRefKeys": [],
+        "text": "No section gives a total project cost, a requested amount, or any cost figure. No budget lines are provided. Without a cost, the cost per person served cannot be calculated or judged.",
+        "advice": "State the total project cost and the amount requested, tied to the budget, in Program Design or a short cost paragraph. Then divide it by the number of people or farms served and state the result and how it was worked out.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          9
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 9 is a placeholder. The number of small farms or people who would benefit is not given anywhere, so there is no denominator for a cost per person served.",
+        "advice": "Give a sourced count of the farms and people the project will serve during the project, such as partner farms hosting field tests and the farmers on them. Separately, give the reach expected after the project, and keep the two figures distinct.",
+        "suggestedText": null
+      },
+      {
+        "severity": "human_judgement",
+        "kind": "alignment",
+        "sectionId": 1,
+        "sentenceIds": [
+          8
+        ],
+        "evidenceRefKeys": [
+          "fact:-1107"
+        ],
+        "text": "The only quantified result is twenty field-tested sensor units. That counts devices, not people served, and the text does not say how many farms or people those units will reach. The client must decide what counts as a person served for this criterion: farms, farm operators, or acres.",
+        "advice": "Choose and state the unit of service that fits the work, and link the twenty units to it. For example, state how many farms will host units and how many people they serve. Use only figures the client can confirm.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 3,
+        "sentenceIds": [
+          12
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 12 leaves pricing and target customers open. Without a planned unit price or per-farm cost, there is no basis for showing cost per person or farm served beyond the grant period.",
+        "advice": "Add the expected cost or price per sensor array or per farm, and the number of small-farm customers targeted. This lets reviewers see the cost per person or farm served at scale.",
+        "suggestedText": null
+      },
+      {
+        "severity": "minor",
+        "kind": "unsupported_claim",
+        "sectionId": 3,
+        "sentenceIds": [
+          6
+        ],
+        "evidenceRefKeys": [
+          "fact:-1106"
+        ],
+        "text": "Sentence 6 says the company carries out this work every day. It cites no source, and fact:-1106 states only that the company designs and builds agricultural field sensors.",
+        "advice": "Remove the 'every day' wording, or cite a source that supports it.",
+        "suggestedText": "Because designing and building agricultural field sensors is already the company's core business, the soil sensor array fits within the work Quillfeather Robotics LLC already does rather than standing apart from it."
+      }
+    ]
+  }
+}

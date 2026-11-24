@@ -1,0 +1,192 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "cost-share-indirect.draft.s2",
+  "kind": "grant_write",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 2976,
+    "output": 2622
+  },
+  "costMicrocents": 6434400,
+  "answer": {
+    "paragraphs": [
+      {
+        "sentences": [
+          {
+            "text": "This Budget Justification explains each line of the proposed budget for the Rural Clean Water Technology Demonstration Grants, including the cost share that Copperkettle Water Works LLC will contribute.",
+            "kind": "framing",
+            "cites": [],
+            "gap": null
+          },
+          {
+            "text": "Copperkettle Water Works LLC requests $400,000.00 from the Department of Agriculture to demonstrate a solar-powered filter skid that removes nitrates from small rural water systems.",
+            "kind": "fact",
+            "cites": [
+              "fact:-4107",
+              "fact:-4104"
+            ],
+            "gap": null
+          },
+          {
+            "text": "Information needed: The itemized project budget showing each direct cost line, its amount, and its budget period, so each line can be justified below.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": "project_budget",
+              "other": null
+            }
+          }
+        ]
+      },
+      {
+        "sentences": [
+          {
+            "text": "The direct cost lines below cover the personnel, equipment, and other costs needed to build and operate the demonstration skid.",
+            "kind": "framing",
+            "cites": [],
+            "gap": null
+          },
+          {
+            "text": "Copperkettle Water Works LLC had 22 employees on its payroll as of October 2026, and the project team will be drawn from this staff.",
+            "kind": "plan",
+            "cites": [
+              "fact:-4105"
+            ],
+            "gap": null
+          },
+          {
+            "text": "Information needed: For each staff member charged to the project, the role, percent of time, salary or hourly rate, and fringe benefit rate.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": null,
+              "other": "Each project staff member's role, percent of time, salary or hourly rate, and fringe benefit rate."
+            }
+          },
+          {
+            "text": "Information needed: The equipment and materials cost for the filter skid, including the solar power system and nitrate removal components, with unit costs and quantities.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": null,
+              "other": "Unit costs and quantities for the filter skid, solar power system, and nitrate removal components."
+            }
+          },
+          {
+            "text": "Information needed: Any travel, supplies, water testing, contractual, or installation costs at the rural demonstration sites, with the basis for each estimate.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": null,
+              "other": "Travel, supplies, water testing, contractual, and site installation costs with the basis for each estimate."
+            }
+          }
+        ]
+      },
+      {
+        "sentences": [
+          {
+            "text": "Copperkettle Water Works LLC has a negotiated indirect cost rate of 8.0% of total direct costs, effective January 1, 2025.",
+            "kind": "fact",
+            "cites": [
+              "fact:-4106"
+            ],
+            "gap": null
+          },
+          {
+            "text": "The indirect cost line will be calculated by applying this negotiated rate to the total direct costs once the direct cost lines are final.",
+            "kind": "plan",
+            "cites": [
+              "fact:-4106"
+            ],
+            "gap": null
+          },
+          {
+            "text": "Information needed: A copy of the negotiated indirect cost rate agreement, including the name of the agency that approved it.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": "other",
+              "other": null
+            }
+          },
+          {
+            "text": "Information needed: Confirmation of whether indirect costs are included within the federal request or charged in part to the cost share.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": null,
+              "other": "Whether indirect costs are inside the federal request or partly charged to the cost share."
+            }
+          }
+        ]
+      },
+      {
+        "sentences": [
+          {
+            "text": "Cost share is shown as separate budget lines so reviewers can see who pays each cost and when.",
+            "kind": "framing",
+            "cites": [],
+            "gap": null
+          },
+          {
+            "text": "Copperkettle Water Works LLC has reserved $135,000 in cash for project matching.",
+            "kind": "fact",
+            "cites": [
+              "fact:-4108"
+            ],
+            "gap": null
+          },
+          {
+            "text": "Information needed: Which budget lines the cash match will pay for and in which budget period each portion will be spent.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": "matching_funds",
+              "docKind": null,
+              "other": null
+            }
+          },
+          {
+            "text": "Information needed: The grant's required cost share ratio, to confirm that the reserved match meets it.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": null,
+              "other": "The grant's required cost share ratio from the funding notice."
+            }
+          },
+          {
+            "text": "Information needed: A document showing the cash reserved for matching, such as a recent bank statement or financial statement.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": "financial_statement",
+              "other": null
+            }
+          }
+        ]
+      },
+      {
+        "sentences": [
+          {
+            "text": "Together, these lines will show how the federal request and the applicant's cost share combine to fund the full demonstration.",
+            "kind": "framing",
+            "cites": [],
+            "gap": null
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -181,6 +181,15 @@ select is(
                                  'grant_program_details', 'grant_program_candidates', 'grant_program_verifications', -- grants P3 Task 43a: written by the grant_program_* functions only, the service role included
                                  'grant_watched_pages', 'grant_source_checks', -- grants P3 Task 49: written by grant_watched_page_add and grant_source_check_save only, the service role included
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks', 'grant_eligibility_findings', -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only, the service role included
+                                 'grant_writing_runs', -- Phase 4 Task 1: written by grant_writing_run_add only, the service role included
+                                 'grant_writer_inputs', 'grant_writer_refs', -- Phase 4 Task 3: written by grant_writer_input_seed and grant_writer_input_take only, the service role included
+                                 'grant_proposals', -- Phase 4 Task 4: written by grant_writing_start only, the service role included
+                                 'grant_proposal_sections', -- Phase 4 Task 6: written by the grant_plan_* functions only, the service role included
+                                 'grant_section_versions', 'grant_section_cites', 'grant_writer_requests', -- Phase 4 Task 9: written by grant_section_version_save and the grant_writer_request_* functions only, the service role included
+                                 'grant_budgets', 'grant_budget_lines', 'grant_budget_links', -- Phase 4 Task 14: written by the grant_budget_* functions only, the service role included
+                                 'grant_reviews', 'grant_review_criteria', 'grant_review_findings', -- Phase 4 Task 17: written by the grant_review_* and grant_finding_* functions only, the service role included
+                                 'grant_exports', -- Phase 4 Task 22: written by grant_export_create and grant_export_store only, the service role included
+                                 'grant_writer_signoffs', -- Phase 4 Task 23: written by grant_writer_signoff_add and grant_writing_stage_move only, the service role included
                                  'funding_watches', -- F2-E: written by the watch's trigger and definers only, the service role included
                                  'client_ai_off', 'ai_runs', -- AIO-1: the AI switch and the run ledger, written by their definers only, the service role included
                                  'client_ai_jobs_off', -- AIO-1 fix round 1, item 12: the job switches, written by ai_job_set only, the service role included

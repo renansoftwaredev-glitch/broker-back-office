@@ -1,0 +1,24 @@
+{
+  "recorded": "hand-written",
+  "note": "TEST DATA: hand-written to writeAnswerSchema (src/lib/grants/writer/draft/prompts/write.ts) on 2026-11-18 for the Project Description of the nsf-rubric-full fixture, not recorded from a real model call. Two sentences are planted so the check drops them: the fifth states 40 percent, which fact:-1104 does not hold, and the seventh cites fact:-9999, which is no ref of the fixture.",
+  "answer": {
+    "paragraphs": [
+      {
+        "sentences": [
+          { "text": "This section describes the proposed work and why it matters.", "kind": "framing", "cites": [], "gap": null },
+          { "text": "Quillfeather Robotics LLC designs and builds field sensors for agriculture.", "kind": "fact", "cites": ["fact:-1106"], "gap": null },
+          { "text": "The project will build a low-power soil sensor array that tells small farms when to irrigate.", "kind": "fact", "cites": ["fact:-1104"], "gap": null },
+          { "text": "The team will build and field-test twenty sensor units during the project.", "kind": "plan", "cites": ["claim:-1507"], "gap": null },
+          { "text": "The sensor array cuts irrigation water use by 40 percent.", "kind": "fact", "cites": ["fact:-1104"], "gap": null }
+        ]
+      },
+      {
+        "sentences": [
+          { "text": "The National Science Foundation reviews the Intellectual Merit and the Broader Impacts of the proposed work.", "kind": "fact", "cites": ["item:-1405"], "gap": { "factKey": null, "docKind": null, "other": null } },
+          { "text": "Quillfeather Robotics LLC has tested the sensor on many farms.", "kind": "fact", "cites": ["fact:-9999"], "gap": null },
+          { "text": "Information needed: who leads the field tests and what experience they have.", "kind": "gap", "cites": [], "gap": { "factKey": "staff_experience", "docKind": null, "other": null } }
+        ]
+      }
+    ]
+  }
+}

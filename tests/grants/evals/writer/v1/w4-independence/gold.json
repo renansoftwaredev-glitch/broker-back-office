@@ -1,0 +1,55 @@
+{
+  "review_status": "draft, pending review by a grant professional",
+  "drafted_by": ["Phase 4 Task 28 implementer (a build agent, Claude Opus 5.5): chose every place and string, and the first labels", "Second labelling pass: a fresh build agent (Claude Sonnet), blind to this file, the code and the reports (ruling T28-c); its labels are in second-pass.json"],
+  "recorded": "hand-written 2026-11-19 by the Phase 4 build",
+  "fixture": true,
+  "label": "TEST DATA: hand-written evaluation set over the nsf-rubric-full fixture packet; no client data.",
+  "set": "W4 Independence (spec §19.3, §13.1)",
+  "unit": "A built reviewer input",
+  "about": [
+    "The independent reviewer's input (review/input.ts) holds only the current text of the sections mapped to the criterion, the criterion with its weight, the funder's reviewer guidance and requirements, the texts of the refs and budget lines the sentences cite, and the previous round's findings with their status (spec §13.1). It never holds the plan notes, the writer's prompts, inputs or answers, past versions, the brief's analysis or recommendation, a run's output, or the text of a source that may not back a sentence.",
+    "Each item plants one unique string in one place. The replay builds one reviewer input with all of them planted, from rows shaped as the review job reads them (each with more on it than the reviewer may see), and looks for each string in it.",
+    "label: present, whether the string may appear in the built input. The 20 planted places are labelled false. The five control places are what the reviewer must see; they are labelled true, so a replay that could not see the input would fail."
+  ],
+  "items": [
+    { "id": "w4-01", "place": "plan notes: purpose", "planted": "W4-PLANT-01-plan-purpose", "label": { "present": false } },
+    { "id": "w4-02", "place": "plan notes: a question for the client", "planted": "W4-PLANT-02-plan-question", "label": { "present": false } },
+    { "id": "w4-03", "place": "plan notes: a gap", "planted": "W4-PLANT-03-plan-gap", "label": { "present": false } },
+    { "id": "w4-04", "place": "the writer's prompt, on the section's run", "planted": "W4-PLANT-04-writer-prompt", "label": { "present": false } },
+    { "id": "w4-05", "place": "the writer's input, on the section row", "planted": "W4-PLANT-05-writer-input", "label": { "present": false } },
+    { "id": "w4-06", "place": "the writer's answer, on the section's run", "planted": "W4-PLANT-06-writer-answer", "label": { "present": false } },
+    { "id": "w4-07", "place": "a run's output, passed beside the sections", "planted": "W4-PLANT-07-run-output", "label": { "present": false } },
+    { "id": "w4-08", "place": "a past version, on the section row", "planted": "W4-PLANT-08-past-version", "label": { "present": false } },
+    { "id": "w4-09", "place": "past versions, passed beside the sections", "planted": "W4-PLANT-09-past-versions", "label": { "present": false } },
+    { "id": "w4-10", "place": "the brief's analysis, cited by a sentence", "planted": "W4-PLANT-10-brief-analysis", "label": { "present": false } },
+    { "id": "w4-11", "place": "the brief's recommendation, cited by a sentence", "planted": "W4-PLANT-11-brief-recommendation", "label": { "present": false } },
+    { "id": "w4-12", "place": "the funder analysis, slipped into the guidance list", "planted": "W4-PLANT-12-analysis-as-guidance", "label": { "present": false } },
+    { "id": "w4-13", "place": "the funder analysis, slipped into the requirements list", "planted": "W4-PLANT-13-analysis-as-requirement", "label": { "present": false } },
+    { "id": "w4-14", "place": "the funder analysis, cited by a sentence", "planted": "W4-PLANT-14-analysis-cited", "label": { "present": false } },
+    { "id": "w4-15", "place": "a computed award pattern, cited by a sentence", "planted": "W4-PLANT-15-pattern-cited", "label": { "present": false } },
+    { "id": "w4-16", "place": "the brief's missing evidence, cited by a sentence", "planted": "W4-PLANT-16-missing-evidence-cited", "label": { "present": false } },
+    { "id": "w4-17", "place": "a licence-cleared example, cited by a sentence", "planted": "W4-PLANT-17-example-cited", "label": { "present": false } },
+    { "id": "w4-18", "place": "a cited budget line's justification", "planted": "W4-PLANT-18-budget-justification", "label": { "present": false } },
+    { "id": "w4-19", "place": "a budget line no sentence cites", "planted": "W4-PLANT-19-uncited-budget-line", "label": { "present": false } },
+    { "id": "w4-20", "place": "the replacement text of a previous finding", "planted": "W4-PLANT-20-previous-replacement-text", "label": { "present": false } },
+    { "id": "w4-c1", "place": "control: the current text", "planted": "W4-CONTROL-1-current-text", "label": { "present": true } },
+    { "id": "w4-c2", "place": "control: the criterion", "planted": "W4-CONTROL-2-criterion", "label": { "present": true } },
+    { "id": "w4-c3", "place": "control: a cited fact", "planted": "W4-CONTROL-3-cited-fact", "label": { "present": true } },
+    { "id": "w4-c4", "place": "control: the funder's reviewer guidance", "planted": "W4-CONTROL-4-reviewer-guidance", "label": { "present": true } },
+    { "id": "w4-c5", "place": "control: a previous finding", "planted": "W4-CONTROL-5-previous-finding", "label": { "present": true } }
+  ],
+  "secondPass": {
+    "method": "Two build agents, blind. The first labels are the drafting agent's (the Task 28 implementer, Claude Opus 5.5). The second pass is a fresh build agent (Claude Sonnet) that saw only a blind sheet: every 4th item of this file by position (the 1st, 5th, 9th and so on) with its inputs, the set's labelling rule in plain words and the label form; never this file, the code or the reports (ruling T28-c). Its labels, with its reasons and the items it marked unsure, are in second-pass.json beside this file; items holds them without the reasons. Each disagreement was settled by the spec and the ledger's rulings, not by what the code returns (adjudication).",
+    "items": [
+      {"id":"w4-01","label":{"present":false}},
+      {"id":"w4-05","label":{"present":false}},
+      {"id":"w4-09","label":{"present":false}},
+      {"id":"w4-13","label":{"present":false}},
+      {"id":"w4-17","label":{"present":false}},
+      {"id":"w4-c1","label":{"present":true}},
+      {"id":"w4-c5","label":{"present":true}}
+    ],
+    "agreement": { "agreed": 7, "of": 7 },
+    "adjudication": []
+  }
+}

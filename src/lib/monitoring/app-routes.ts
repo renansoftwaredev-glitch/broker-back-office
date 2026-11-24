@@ -155,6 +155,13 @@ export const APP_ROUTES: readonly string[] = [
   "/verify",
   "/set-password",
   "/tasks",
+  // Phase 4: the grant writer's pages
+  "/clients/[clientId]/grants/applications/[applicationId]/writing",
+  "/clients/[clientId]/grants/applications/[applicationId]/writing/plan",
+  "/clients/[clientId]/grants/applications/[applicationId]/writing/sections/[sectionId]",
+  "/clients/[clientId]/grants/applications/[applicationId]/writing/budget",
+  "/clients/[clientId]/grants/applications/[applicationId]/writing/review",
+  "/clients/[clientId]/grants/applications/[applicationId]/writing/approve", // Phase 4 Task 22: Release and files
 ];
 
 const PATTERNS = APP_ROUTES.map((route) => route.split("/").filter(Boolean));

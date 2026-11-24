@@ -1,0 +1,83 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "state-no-rubric.plan.s2",
+  "kind": "grant_outline",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 4962,
+    "output": 1182
+  },
+  "costMicrocents": 4348800,
+  "answer": {
+    "purpose": "Show the State Office of Small Business Development's staff what exterior storefront work the bookshop will do, what it will cost and when it will be done, leading with the accessible entrance the office encourages.",
+    "answers": [],
+    "evidence": [
+      "item:-3405",
+      "item:-3401",
+      "section:-3702",
+      "fact:-3104",
+      "fact:-3107",
+      "fact:-3101",
+      "item:-3403",
+      "item:-3412",
+      "item:-3413",
+      "item:-3407",
+      "item:-3414",
+      "item:-3411"
+    ],
+    "carry": [
+      "claim:-3508",
+      "claim:-3502",
+      "claim:-3507",
+      "claim:-3506"
+    ],
+    "gaps": [
+      {
+        "factKey": "desired_amount",
+        "docKind": null,
+        "other": null
+      },
+      {
+        "factKey": "project_start",
+        "docKind": null,
+        "other": null
+      },
+      {
+        "factKey": "project_end",
+        "docKind": null,
+        "other": null
+      },
+      {
+        "factKey": null,
+        "docKind": "project_budget",
+        "other": null
+      },
+      {
+        "factKey": null,
+        "docKind": "other",
+        "other": null
+      },
+      {
+        "factKey": null,
+        "docKind": null,
+        "other": "Confirmation that the bookshop's building is in a designated downtown district."
+      },
+      {
+        "factKey": null,
+        "docKind": null,
+        "other": "Scope details of the ramp and windows (size, materials, accessibility standard met) from the contractor."
+      }
+    ],
+    "questions": [
+      "Do you have a written quote from a licensed contractor for the new windows and the entrance ramp, and can you send it to us?",
+      "What is the total cost in that quote, and how much of it are you asking the grant to pay?",
+      "When could the work start, and when does the contractor expect to finish the windows and the ramp?",
+      "Is your building inside the town's designated downtown district, and do you have something that shows this?",
+      "Will you pay any part of the cost from your own funds or another source?",
+      "Does the quote include anything other than exterior work, such as interior fixtures or inventory, that we should leave out of the grant request?",
+      "What accessibility standard will the new ramp meet, and what will change for customers who use wheelchairs or strollers?"
+    ]
+  }
+}

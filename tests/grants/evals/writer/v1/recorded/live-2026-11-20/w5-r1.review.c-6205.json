@@ -1,0 +1,87 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "w5-r1.review.c-6205",
+  "kind": "grant_review",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 3463,
+    "output": 2095
+  },
+  "costMicrocents": 5575200,
+  "answer": {
+    "level": "partly",
+    "reason": "The section shows that the company designs and builds agricultural field sensors, has 14 employees, and that the project fits its core business. These claims match the cited sources. But the criterion asks for staff and experience, and the section names no key staff, gives no qualifications or project roles, and offers no track record of past sensor work or grants. Those parts are left as information-needed placeholders, so reviewers cannot judge the team's capacity.",
+    "findings": [
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          7
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 7 is a placeholder. No key staff are named, and there is no principal investigator, lead engineer, or description of their qualifications. This is the core of a staff-and-experience criterion. Without it, reviewers have no basis to judge whether the team can do the soil sensor work.",
+        "advice": "Ask the client for the names, roles, degrees and relevant sensor design and field-deployment experience of the principal investigator and lead engineers. Then replace the placeholder with a short paragraph per person, citing the facts the client confirms.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          8,
+          3
+        ],
+        "evidenceRefKeys": [
+          "fact:-1105"
+        ],
+        "text": "Sentence 3 gives the company headcount but not how many of those people work on this project. Sentence 8 leaves the project staffing and task split as a placeholder. A headcount alone does not show the project is adequately staffed.",
+        "advice": "Get from the client the number of staff assigned to the project, their roles and time commitment. Then state this after sentence 3 so reviewers can link the team to the planned work, including the twenty units.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          9,
+          4,
+          5
+        ],
+        "evidenceRefKeys": [
+          "fact:-1106",
+          "fact:-1104"
+        ],
+        "text": "Sentences 4 and 5 rely on the company's sensor design and build experience. However, no past products, deployments or results are given; sentence 9 is a placeholder. The sources state only what the company does, not what it has delivered, so the claimed experience is not demonstrated.",
+        "advice": "Ask the client for concrete past sensor products or field deployments, with dates, scale and outcomes. Add them as cited facts to support the experience that sentences 4 and 5 rely on.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          12
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 12 is a placeholder for prior research grants and how they were managed. Reviewers use this to judge whether the company has the experience to run a funded research project.",
+        "advice": "Confirm with the client whether the company has received prior federal or other research awards. If so, add them with how they were managed. If not, decide with the client how to present the company's research management experience instead.",
+        "suggestedText": null
+      },
+      {
+        "severity": "minor",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          11
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 11 is a placeholder for facilities, equipment and field test sites. These are not named in the criterion, but they support the claim in sentence 5 that the team can produce twenty field-tested units.",
+        "advice": "Get from the client the build facilities, test equipment and field test sites available, and add a brief description. If space is tight, keep it short so the section stays focused on staff and experience.",
+        "suggestedText": null
+      }
+    ]
+  }
+}

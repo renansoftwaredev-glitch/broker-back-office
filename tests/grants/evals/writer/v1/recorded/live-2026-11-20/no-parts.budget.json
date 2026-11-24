@@ -1,0 +1,147 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "no-parts.budget",
+  "kind": "grant_budget",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 3772,
+    "output": 1656
+  },
+  "costMicrocents": 4820800,
+  "answer": {
+    "lines": [
+      {
+        "category": "personnel",
+        "period": 1,
+        "description": "Product lead effort to manage delivery of the reading-practice app, coordinate the team, and oversee classroom testing during the award period.",
+        "quantityUnit": "months of effort",
+        "justification": "The Team section asks who will manage delivery and how responsibilities are divided across the project period. A product lead is needed to carry the app from pilot to classroom use.",
+        "amountFrom": "client_to_provide",
+        "links": [
+          {
+            "sectionId": 3,
+            "sentenceId": 5
+          },
+          {
+            "sectionId": 3,
+            "sentenceId": 6
+          },
+          {
+            "sectionId": 3,
+            "sentenceId": 9
+          }
+        ]
+      },
+      {
+        "category": "personnel",
+        "period": 1,
+        "description": "Engineering effort to build and refine how the app listens to early readers, detects the words they struggle with, and shows flagged words to teachers or turns them into targeted practice.",
+        "quantityUnit": "months of effort",
+        "justification": "The Solution section centers on how the app detects struggled-with words and surfaces them for teachers and students. Engineering staff time is needed to deliver and improve these features.",
+        "amountFrom": "client_to_provide",
+        "links": [
+          {
+            "sectionId": 2,
+            "sentenceId": 2
+          },
+          {
+            "sectionId": 2,
+            "sentenceId": 6
+          },
+          {
+            "sectionId": 3,
+            "sentenceId": 6
+          }
+        ]
+      },
+      {
+        "category": "personnel",
+        "period": 1,
+        "description": "Early-literacy or reading expertise effort to align the app's flagging and practice features with the needs of first- and second-grade readers.",
+        "quantityUnit": "months of effort",
+        "justification": "The Team section names reading or early-literacy expertise as a key role. This effort ties the app's design to the reading problem early readers face.",
+        "amountFrom": "client_to_provide",
+        "links": [
+          {
+            "sectionId": 3,
+            "sentenceId": 6
+          },
+          {
+            "sectionId": 2,
+            "sentenceId": 3
+          },
+          {
+            "sectionId": 2,
+            "sentenceId": 5
+          }
+        ]
+      },
+      {
+        "category": "fringe",
+        "period": 1,
+        "description": "Fringe benefits for project personnel working on the app during the award period.",
+        "quantityUnit": null,
+        "justification": "Fringe benefits apply to the personnel effort budgeted for the product lead, engineering, and early-literacy roles.",
+        "amountFrom": "client_to_provide",
+        "links": []
+      },
+      {
+        "category": "contractual",
+        "period": 1,
+        "description": "Development contractors or advisors the team relies on to deliver the product.",
+        "quantityUnit": "contracts",
+        "justification": "The Team section asks which development, technical, and partner resources the team will rely on, such as contractors or advisors. This line covers that outside support.",
+        "amountFrom": "client_to_provide",
+        "links": [
+          {
+            "sectionId": 3,
+            "sentenceId": 8
+          }
+        ]
+      },
+      {
+        "category": "other_direct",
+        "period": 1,
+        "description": "Participation support for first-grade teachers at partner schools who test the app over one school term, such as stipends for their time giving feedback.",
+        "quantityUnit": "teachers",
+        "justification": "The approved strategy is to test the app with 10 first-grade teachers over one school term. The Team section names school partners as a resource for delivery.",
+        "amountFrom": "client_to_provide",
+        "links": [
+          {
+            "sectionId": 3,
+            "sentenceId": 8
+          }
+        ]
+      },
+      {
+        "category": "other_direct",
+        "period": 1,
+        "description": "Cloud hosting and computing services to run the app's listening and word-flagging features for classroom users during testing.",
+        "quantityUnit": "months of service",
+        "justification": "The app listens to students reading aloud and flags struggled-with words. Running these features in classrooms requires hosting and computing services.",
+        "amountFrom": "client_to_provide",
+        "links": [
+          {
+            "sectionId": 2,
+            "sentenceId": 2
+          },
+          {
+            "sectionId": 2,
+            "sentenceId": 6
+          }
+        ]
+      },
+      {
+        "category": "indirect",
+        "period": 1,
+        "description": "Indirect costs",
+        "quantityUnit": null,
+        "justification": null,
+        "amountFrom": "client_to_provide",
+        "links": []
+      }
+    ]
+  }
+}

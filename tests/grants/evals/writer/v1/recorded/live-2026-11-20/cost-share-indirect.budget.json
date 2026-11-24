@@ -1,0 +1,239 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "cost-share-indirect.budget",
+  "kind": "grant_budget",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 4480,
+    "output": 2434
+  },
+  "costMicrocents": 6660000,
+  "answer": {
+    "lines": [
+      {
+        "category": "personnel",
+        "period": 1,
+        "description": "Project director and key technical staff effort to build the filter skids, install them at the rural demonstration sites, run testing and prepare reporting.",
+        "quantityUnit": "months of effort",
+        "justification": "The project team comes from the company's existing staff and carries out the skid build, site installation, testing and reporting milestones across the demonstration.",
+        "amountFrom": "client_to_provide",
+        "links": [
+          {
+            "sectionId": 2,
+            "sentenceId": 5
+          },
+          {
+            "sectionId": 2,
+            "sentenceId": 6
+          },
+          {
+            "sectionId": 3,
+            "sentenceId": 4
+          },
+          {
+            "sectionId": 3,
+            "sentenceId": 5
+          },
+          {
+            "sectionId": 3,
+            "sentenceId": 8
+          }
+        ]
+      },
+      {
+        "category": "fringe",
+        "period": 1,
+        "description": "Fringe benefits for staff charged to the project.",
+        "quantityUnit": null,
+        "justification": "Fringe benefits follow the effort of each staff member charged to the demonstration.",
+        "amountFrom": "client_to_provide",
+        "links": [
+          {
+            "sectionId": 2,
+            "sentenceId": 6
+          }
+        ]
+      },
+      {
+        "category": "equipment",
+        "period": 1,
+        "description": "Two solar-powered nitrate filter skids, including the solar power and storage system and nitrate removal components.",
+        "quantityUnit": "skids",
+        "justification": "The approved strategy installs and runs two filter skids for twelve months, and the skid is the technology being demonstrated at small rural water systems.",
+        "amountFrom": "client_to_provide",
+        "links": [
+          {
+            "sectionId": 1,
+            "sentenceId": 3
+          },
+          {
+            "sectionId": 1,
+            "sentenceId": 4
+          },
+          {
+            "sectionId": 1,
+            "sentenceId": 6
+          },
+          {
+            "sectionId": 2,
+            "sentenceId": 4
+          },
+          {
+            "sectionId": 2,
+            "sentenceId": 7
+          }
+        ]
+      },
+      {
+        "category": "supplies",
+        "period": 1,
+        "description": "Consumable treatment media, replacement parts and field sampling supplies used while operating the skids at the demonstration sites.",
+        "quantityUnit": null,
+        "justification": "Operating the skids and sampling treated water at each site requires consumables throughout the demonstration.",
+        "amountFrom": "client_to_provide",
+        "links": [
+          {
+            "sectionId": 2,
+            "sentenceId": 8
+          },
+          {
+            "sectionId": 1,
+            "sentenceId": 12
+          }
+        ]
+      },
+      {
+        "category": "travel",
+        "period": 1,
+        "description": "Staff trips to the rural demonstration sites for skid installation, monitoring visits and maintenance.",
+        "quantityUnit": "trips",
+        "justification": "Staff must travel to each host water system to install the skids and carry out the monitoring and testing plan on site.",
+        "amountFrom": "client_to_provide",
+        "links": [
+          {
+            "sectionId": 2,
+            "sentenceId": 8
+          },
+          {
+            "sectionId": 1,
+            "sentenceId": 10
+          },
+          {
+            "sectionId": 1,
+            "sentenceId": 12
+          }
+        ]
+      },
+      {
+        "category": "contractual",
+        "period": 1,
+        "description": "Laboratory water testing of nitrate levels before and after treatment at each demonstration site.",
+        "quantityUnit": "samples analyzed",
+        "justification": "The monitoring and testing plan must show whether the skid works at each site and whether treated water meets the applicable nitrate drinking water standard.",
+        "amountFrom": "client_to_provide",
+        "links": [
+          {
+            "sectionId": 1,
+            "sentenceId": 8
+          },
+          {
+            "sectionId": 1,
+            "sentenceId": 9
+          },
+          {
+            "sectionId": 1,
+            "sentenceId": 12
+          },
+          {
+            "sectionId": 2,
+            "sentenceId": 8
+          }
+        ]
+      },
+      {
+        "category": "contractual",
+        "period": 1,
+        "description": "Installation services to connect the skids to existing infrastructure at the host rural water systems (no land purchase).",
+        "quantityUnit": "site installations",
+        "justification": "Each skid must be installed and connected at its host site before testing can begin; award funds may not buy land.",
+        "amountFrom": "client_to_provide",
+        "links": [
+          {
+            "sectionId": 2,
+            "sentenceId": 8
+          },
+          {
+            "sectionId": 3,
+            "sentenceId": 8
+          },
+          {
+            "sectionId": 1,
+            "sentenceId": 10
+          }
+        ]
+      },
+      {
+        "category": "other_direct",
+        "period": 1,
+        "description": "Handling and disposal of waste brine or spent media produced by the skids during the demonstration.",
+        "quantityUnit": null,
+        "justification": "The application must describe how waste brine or spent media from the skid will be handled.",
+        "amountFrom": "client_to_provide",
+        "links": [
+          {
+            "sectionId": 1,
+            "sentenceId": 8
+          }
+        ]
+      },
+      {
+        "category": "indirect",
+        "period": 1,
+        "description": "Indirect costs.",
+        "quantityUnit": null,
+        "justification": "Indirect costs are calculated on total direct costs once direct lines are final, using the funder's limit and the company's negotiated rate.",
+        "amountFrom": "client_to_provide",
+        "links": [
+          {
+            "sectionId": 2,
+            "sentenceId": 9
+          },
+          {
+            "sectionId": 2,
+            "sentenceId": 10
+          }
+        ]
+      },
+      {
+        "category": "other_direct",
+        "period": 1,
+        "description": "Applicant cash cost share (matching funds) reserved for the project; the client assigns which direct lines it pays for.",
+        "quantityUnit": null,
+        "justification": "The funder requires an applicant cost share of total project costs, and the company has reserved cash as matching funds for the demonstration.",
+        "amountFrom": {
+          "factKey": "fact:-4108"
+        },
+        "links": [
+          {
+            "sectionId": 1,
+            "sentenceId": 18
+          },
+          {
+            "sectionId": 2,
+            "sentenceId": 14
+          },
+          {
+            "sectionId": 2,
+            "sentenceId": 15
+          },
+          {
+            "sectionId": 3,
+            "sentenceId": 10
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,164 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "w5-r3.draft.s2",
+  "kind": "grant_write",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 3075,
+    "output": 1870
+  },
+  "costMicrocents": 4970000,
+  "answer": {
+    "paragraphs": [
+      {
+        "sentences": [
+          {
+            "text": "This section describes the people at Quillfeather Robotics LLC who will carry out the project, their experience, the results of their past work, and the role each person will hold.",
+            "kind": "framing",
+            "cites": [],
+            "gap": null
+          },
+          {
+            "text": "Quillfeather Robotics LLC is a limited liability company that designs and builds field sensors for agriculture.",
+            "kind": "fact",
+            "cites": [
+              "fact:-1101",
+              "fact:-1102",
+              "fact:-1106"
+            ],
+            "gap": null
+          },
+          {
+            "text": "The proposed project applies this work to a low-power soil sensor array that tells small farms when to irrigate.",
+            "kind": "fact",
+            "cites": [
+              "fact:-1104"
+            ],
+            "gap": null
+          }
+        ]
+      },
+      {
+        "sentences": [
+          {
+            "text": "The company had 14 employees on its payroll as of October 2026.",
+            "kind": "fact",
+            "cites": [
+              "fact:-1105"
+            ],
+            "gap": null
+          },
+          {
+            "text": "Because Quillfeather Robotics LLC designs and builds agricultural field sensors as its core business, the team works in the same domain as the proposed soil sensor array.",
+            "kind": "fact",
+            "cites": [
+              "fact:-1106",
+              "fact:-1104"
+            ],
+            "gap": null
+          },
+          {
+            "text": "Information needed: the name, degrees, years of experience and relevant technical background of the principal investigator for this project.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": null,
+              "other": "Name, degrees, years of experience and technical background of the principal investigator."
+            }
+          },
+          {
+            "text": "Information needed: the names and qualifications of the other key staff, such as hardware, firmware, low-power electronics and field-testing experience.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": "staff_experience",
+              "docKind": null,
+              "other": null
+            }
+          }
+        ]
+      },
+      {
+        "sentences": [
+          {
+            "text": "Turning to roles, the team will divide the work so that each person owns a clear part of the project.",
+            "kind": "framing",
+            "cites": [],
+            "gap": null
+          },
+          {
+            "text": "The team will design, build and field-test twenty sensor units by the end of the project.",
+            "kind": "plan",
+            "cites": [
+              "fact:-1107"
+            ],
+            "gap": null
+          },
+          {
+            "text": "Information needed: the specific role and responsibilities of each named team member on this project, including who leads design, who builds the units and who runs the field tests, and the share of time each will commit.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": null,
+              "other": "Each key person's project role, responsibilities and time commitment (design, build, field testing)."
+            }
+          },
+          {
+            "text": "Information needed: whether any consultants, subcontractors, university partners or partner farms will support the field testing, and what each will contribute.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": "resources",
+              "docKind": null,
+              "other": null
+            }
+          }
+        ]
+      },
+      {
+        "sentences": [
+          {
+            "text": "Reviewers also look for evidence that the team has delivered results on past projects.",
+            "kind": "framing",
+            "cites": [],
+            "gap": null
+          },
+          {
+            "text": "Information needed: measurable results from past sensor projects completed by the team, such as units built and deployed, accuracy or battery-life figures, or customer adoption.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": "prior_outcomes",
+              "docKind": null,
+              "other": null
+            }
+          },
+          {
+            "text": "Information needed: any past grants or research awards the company or its staff have received, with the funder, year and outcome of each.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": "past_grants",
+              "docKind": null,
+              "other": null
+            }
+          },
+          {
+            "text": "Information needed: biographical sketches or resumes for the principal investigator and key staff to support the experience described in this section.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": "other",
+              "other": null
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

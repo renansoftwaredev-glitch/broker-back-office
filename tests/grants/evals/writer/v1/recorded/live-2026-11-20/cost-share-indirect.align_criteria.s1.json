@@ -1,0 +1,220 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "cost-share-indirect.align_criteria.s1",
+  "kind": "grant_write",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 4988,
+    "output": 2095
+  },
+  "costMicrocents": 6185200,
+  "answer": {
+    "paragraphs": [
+      {
+        "sentences": [
+          {
+            "text": "This narrative addresses the technical merit of the demonstration, meaning whether the technology can work at the demonstration sites.",
+            "kind": "framing",
+            "cites": [],
+            "gap": null
+          },
+          {
+            "text": "Copperkettle Water Works LLC is a limited liability company based in IA with 22 employees on its payroll as of October 2026.",
+            "kind": "fact",
+            "cites": [
+              "fact:-4101",
+              "fact:-4102",
+              "fact:-4103",
+              "fact:-4105"
+            ],
+            "gap": null
+          },
+          {
+            "text": "The company's technology is a solar-powered filter skid designed to remove nitrates from small rural water systems.",
+            "kind": "fact",
+            "cites": [
+              "fact:-4104"
+            ],
+            "gap": null
+          },
+          {
+            "text": "Under this grant, Copperkettle Water Works LLC will demonstrate the solar-powered nitrate filter skid at small rural water systems.",
+            "kind": "plan",
+            "cites": [
+              "fact:-4104"
+            ],
+            "gap": null
+          }
+        ]
+      },
+      {
+        "sentences": [
+          {
+            "text": "Whether the technology can work depends first on how the skid is designed and how it has performed so far.",
+            "kind": "framing",
+            "cites": [],
+            "gap": null
+          },
+          {
+            "text": "Information needed: the technical design of the filter skid, including its nitrate removal method, treatment capacity in gallons per day, and solar power and storage sizing.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": null,
+              "other": "Technical design of the skid: nitrate removal method, treatment capacity, solar power and battery sizing."
+            }
+          },
+          {
+            "text": "Information needed: results from any prior bench, pilot or field testing of the skid, such as nitrate levels before and after treatment and uptime under solar power.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": "prior_outcomes",
+              "docKind": null,
+              "other": null
+            }
+          },
+          {
+            "text": "Information needed: how treated water will meet the applicable nitrate drinking water standard and how waste brine or spent media from the skid will be handled.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": null,
+              "other": "How treated water meets the nitrate standard and how residuals (brine or spent media) are handled."
+            }
+          }
+        ]
+      },
+      {
+        "sentences": [
+          {
+            "text": "The central question for this criterion is whether the skid will perform under the real conditions at each demonstration site.",
+            "kind": "framing",
+            "cites": [],
+            "gap": null
+          },
+          {
+            "text": "Information needed: the names, locations, size and source water nitrate levels of each demonstration site, along with available sunlight and existing infrastructure.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": null,
+              "other": "Demonstration sites: names, locations, population served, source water nitrate levels, solar exposure, existing infrastructure."
+            }
+          },
+          {
+            "text": "Information needed: letters from the participating rural water systems confirming they will host the demonstration.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": "support_letter",
+              "other": null
+            }
+          },
+          {
+            "text": "Information needed: the monitoring and testing plan that will show whether the skid works at each site, including sampling frequency and performance targets.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": "expected_outcomes",
+              "docKind": null,
+              "other": null
+            }
+          }
+        ]
+      },
+      {
+        "sentences": [
+          {
+            "text": "The capacity of the team and the timeline of the demonstration also bear on whether the technology can work at the sites.",
+            "kind": "framing",
+            "cites": [],
+            "gap": null
+          },
+          {
+            "text": "Information needed: the experience of key technical staff in water treatment, nitrate removal and solar-powered systems.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": "staff_experience",
+              "docKind": null,
+              "other": null
+            }
+          },
+          {
+            "text": "Information needed: the planned start date of the demonstration.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": "project_start",
+              "docKind": null,
+              "other": null
+            }
+          },
+          {
+            "text": "Information needed: the planned end date of the demonstration.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": "project_end",
+              "docKind": null,
+              "other": null
+            }
+          }
+        ]
+      },
+      {
+        "sentences": [
+          {
+            "text": "Copperkettle Water Works LLC requests $400,000.00 from the Department of Agriculture for this demonstration.",
+            "kind": "fact",
+            "cites": [
+              "fact:-4107"
+            ],
+            "gap": null
+          },
+          {
+            "text": "The company has reserved $135,000 in cash as matching funds for the project.",
+            "kind": "fact",
+            "cites": [
+              "fact:-4108"
+            ],
+            "gap": null
+          }
+        ]
+      }
+    ],
+    "answers": [
+      {
+        "paragraph": 1,
+        "criterionRefKeys": [
+          "item:-4408"
+        ]
+      },
+      {
+        "paragraph": 2,
+        "criterionRefKeys": [
+          "item:-4408"
+        ]
+      },
+      {
+        "paragraph": 3,
+        "criterionRefKeys": [
+          "item:-4408"
+        ]
+      },
+      {
+        "paragraph": 4,
+        "criterionRefKeys": [
+          "item:-4408"
+        ]
+      }
+    ]
+  }
+}

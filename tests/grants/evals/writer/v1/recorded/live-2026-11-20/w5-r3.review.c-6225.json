@@ -1,0 +1,82 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "w5-r3.review.c-6225",
+  "kind": "grant_review",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 3628,
+    "output": 1549
+  },
+  "costMicrocents": 4549200,
+  "answer": {
+    "level": "does_not_meet",
+    "reason": "The criterion asks for results of past projects, but the section gives none. Sentences 13 and 14, which should hold measurable past results and past awards, are only placeholders. The supported facts (what the company does, its staff count, the planned twenty units) describe capacity and future plans, not results already achieved.",
+    "findings": [
+      {
+        "severity": "critical",
+        "kind": "unmet_requirement",
+        "sectionId": 1,
+        "sentenceIds": [
+          13
+        ],
+        "evidenceRefKeys": [],
+        "text": "No result of any past project is stated. Sentence 13 is a placeholder, so the section does not address the criterion. None of the cited sources records past units built or deployed, accuracy, battery life or customer adoption.",
+        "advice": "Have the client supply verified, measurable results from completed sensor projects, such as units built and deployed, accuracy or battery-life figures, or customers using them. Cite a source for each figure and replace the placeholder with those facts.",
+        "suggestedText": null
+      },
+      {
+        "severity": "human_judgement",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          14
+        ],
+        "evidenceRefKeys": [],
+        "text": "Whether the company or its staff have received past grants or research awards, and what came of them, is a fact only the client knows. The sources do not record any.",
+        "advice": "Ask the client whether there are prior awards. If there are, list the funder, year and outcome of each, with a source. If there are none, delete the placeholder and rely on commercial project results.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "weak_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          5
+        ],
+        "evidenceRefKeys": [
+          "fact:-1106",
+          "fact:-1104"
+        ],
+        "text": "Sentence 5 shows the company works in the same domain as the project. It shows no past outcome. Domain overlap alone is weak evidence for a criterion about results of past work.",
+        "advice": "Follow sentence 5 with concrete results from past sensor work that relate to the soil sensor array, such as low-power designs delivered or field deployments completed, once the client verifies them.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          15
+        ],
+        "evidenceRefKeys": [],
+        "text": "No biographical sketches or resumes are provided. Nothing therefore documents the individual track records behind any past results.",
+        "advice": "Obtain biographical sketches for the principal investigator and key staff. Draw specific past project outcomes from them into this section.",
+        "suggestedText": null
+      },
+      {
+        "severity": "minor",
+        "kind": "consistency",
+        "sectionId": 1,
+        "sentenceIds": [
+          1
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 1 says the section describes the results of the team's past work, but the section contains no such results.",
+        "advice": "Keep this framing only once past results have been added. Otherwise remove the reference to past results so the framing matches the content.",
+        "suggestedText": "This section describes the people at Quillfeather Robotics LLC who will carry out the project, their experience, and the role each person will hold."
+      }
+    ]
+  }
+}

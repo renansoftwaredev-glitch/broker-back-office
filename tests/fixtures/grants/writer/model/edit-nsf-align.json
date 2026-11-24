@@ -1,0 +1,29 @@
+{
+  "recorded": "hand-written",
+  "note": "TEST DATA: hand-written to alignAnswerSchema (src/lib/grants/writer/draft/prompts/align.ts) on 2026-11-18 for an align-with-criteria edit of the Project Description of the nsf-rubric-full fixture (its version after edit-nsf-evidence.json), not recorded from a real model call. Every sentence stays word for word; one framing sentence is added, and one fact sentence citing fact:-1107, which the version does not cite (ruling T11-a); answers maps the section's two criteria (item:-1408, item:-1409) to its two paragraphs.",
+  "answer": {
+    "paragraphs": [
+      {
+        "sentences": [
+          { "text": "This part shows the merit of the proposed work.", "kind": "framing", "cites": [], "gap": null },
+          { "text": "This section describes the proposed work and why it matters.", "kind": "framing", "cites": [], "gap": null },
+          { "text": "The project will build a low-power soil sensor array that tells small farms when to irrigate.", "kind": "fact", "cites": ["fact:-1104"], "gap": null },
+          { "text": "The team will build and field-test twenty sensor units during the project.", "kind": "plan", "cites": ["claim:-1507"], "gap": null },
+          { "text": "The project expects twenty field-tested sensor units by its end.", "kind": "fact", "cites": ["fact:-1107"], "gap": null }
+        ]
+      },
+      {
+        "sentences": [
+          { "text": "Quillfeather Robotics LLC designs and builds field sensors for agriculture.", "kind": "fact", "cites": ["fact:-1106"], "gap": null },
+          { "text": "Quillfeather Robotics LLC has 14 employees.", "kind": "fact", "cites": ["fact:-1105"], "gap": null },
+          { "text": "The National Science Foundation reviews the Intellectual Merit and the Broader Impacts of the proposed work.", "kind": "fact", "cites": ["item:-1405"], "gap": null },
+          { "text": "Information needed: who leads the field tests and what experience they have.", "kind": "gap", "cites": [], "gap": { "factKey": "staff_experience", "docKind": null, "other": null } }
+        ]
+      }
+    ],
+    "answers": [
+      { "paragraph": 1, "criterionRefKeys": ["item:-1408"] },
+      { "paragraph": 2, "criterionRefKeys": ["item:-1409"] }
+    ]
+  }
+}

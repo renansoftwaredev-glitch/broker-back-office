@@ -444,7 +444,34 @@ insert into allowed (fn, role, definer, reason) values
   ('grant_workspace_contact_set(bigint, bigint)', 'authenticated', true, 'grants: a client the caller reaches only (require_client_access), for its owners and admins only (is_client_admin)'),
   ('grant_workspace_create(bigint, bigint, bigint, uuid[])', 'authenticated', true, 'grants: a client the caller reaches only (require_client_access), for its owners and admins only (is_client_admin)'),
   ('grant_workspace_staff_set(bigint, uuid[])', 'authenticated', true, 'grants: a client the caller reaches only (require_client_access), for its owners and admins only (is_client_admin)'),
-  ('grant_workspace_unarchive(bigint)', 'authenticated', true, 'grants: a client the caller reaches only (require_client_access), for its owners and admins only (is_client_admin)')
+  ('grant_workspace_unarchive(bigint)', 'authenticated', true, 'grants: a client the caller reaches only (require_client_access), for its owners and admins only (is_client_admin)'),
+  -- Phase 4 (final merge, point 5): the grant writer's member-called writers (ruling P7), each read from its body: a grant workspace the
+  -- caller reaches, by grant_workspace_ids itself or through private.grant_plan_proposal or private.grant_budget_open, which ask it first
+  ('grant_budget_confirm(bigint, jsonb)', 'authenticated', true, 'grants writer: a grant workspace the caller reaches only (private.grant_budget_open: grant_workspace_ids)'),
+  ('grant_budget_line_remove(bigint)', 'authenticated', true, 'grants writer: a grant workspace the caller reaches only (grant_workspace_ids)'),
+  ('grant_budget_line_save(bigint, jsonb)', 'authenticated', true, 'grants writer: a grant workspace the caller reaches only (private.grant_budget_open: grant_workspace_ids)'),
+  ('grant_budget_link_set(bigint, jsonb)', 'authenticated', true, 'grants writer: a grant workspace the caller reaches only (grant_workspace_ids)'),
+  ('grant_budget_new(bigint, integer)', 'authenticated', true, 'grants writer: a grant workspace the caller reaches only (private.grant_plan_proposal: grant_workspace_ids)'),
+  ('grant_budget_proposal_request(bigint)', 'authenticated', true, 'grants writer: a grant workspace the caller reaches only (grant_workspace_ids); the AI gate first (grant_ai_drafting_require)'),
+  ('grant_export_create(bigint, jsonb, text)', 'authenticated', true, 'grants writer: a grant workspace the caller reaches only (grant_workspace_ids); a client package for owners and admins only (is_client_admin)'),
+  ('grant_export_downloaded(bigint)', 'authenticated', true, 'grants writer: a grant workspace the caller reaches only (grant_workspace_ids)'),
+  ('grant_finding_apply(bigint, jsonb)', 'authenticated', true, 'grants writer: a grant workspace the caller reaches only (grant_workspace_ids); the AI gate first (grant_ai_drafting_require)'),
+  ('grant_finding_set(bigint, text, text, bigint)', 'authenticated', true, 'grants writer: a grant workspace the caller reaches only (grant_workspace_ids); a critical finding closed but fixed for owners and admins only (is_client_admin)'),
+  ('grant_plan_build(bigint, jsonb)', 'authenticated', true, 'grants writer: a grant workspace the caller reaches only (private.grant_plan_proposal: grant_workspace_ids)'),
+  ('grant_plan_confirm(bigint)', 'authenticated', true, 'grants writer: a grant workspace the caller reaches only (private.grant_plan_proposal: grant_workspace_ids)'),
+  ('grant_plan_notes_request(bigint, bigint[])', 'authenticated', true, 'grants writer: a grant workspace the caller reaches only (private.grant_plan_proposal: grant_workspace_ids)'),
+  ('grant_plan_save(bigint, jsonb, jsonb)', 'authenticated', true, 'grants writer: a grant workspace the caller reaches only (private.grant_plan_proposal: grant_workspace_ids)'),
+  ('grant_review_request(bigint, jsonb, bigint[])', 'authenticated', true, 'grants writer: a grant workspace the caller reaches only (grant_workspace_ids)'),
+  ('grant_section_rebase(bigint, jsonb, jsonb)', 'authenticated', true, 'grants writer: a grant workspace the caller reaches only (grant_workspace_ids)'),
+  ('grant_section_version_save(bigint, jsonb, text, bigint, jsonb)', 'authenticated', true, 'grants writer: a grant workspace the caller reaches only (grant_workspace_ids)'),
+  ('grant_section_write_request(bigint, text)', 'authenticated', true, 'grants writer: a grant workspace the caller reaches only (grant_workspace_ids); the AI gate first (grant_ai_drafting_require)'),
+  ('grant_writer_grant_closed(bigint)', 'authenticated', true, 'grants writer: a proposal of a grant workspace the caller reaches only (grant_workspace_ids); reads whether its grant has closed'),
+  ('grant_writer_request_add(bigint, jsonb, text)', 'authenticated', true, 'grants writer: a grant workspace the caller reaches only (grant_workspace_ids)'),
+  ('grant_writer_request_set(bigint, text, text)', 'authenticated', true, 'grants writer: a grant workspace the caller reaches only (grant_workspace_ids)'),
+  ('grant_writer_signoff_add(bigint, jsonb)', 'authenticated', true, 'grants writer: a grant workspace the caller reaches only (grant_workspace_ids); a professional review or its waiver for owners and admins only (is_client_admin)'),
+  ('grant_writing_input_move(bigint)', 'authenticated', true, 'grants writer: a grant workspace the caller reaches only (grant_workspace_ids)'),
+  ('grant_writing_stage_move(bigint, text, text, bigint)', 'authenticated', true, 'grants writer: a grant workspace the caller reaches only (grant_workspace_ids); the release to client review for owners and admins only (is_client_admin)'),
+  ('grant_writing_start(bigint)', 'authenticated', true, 'grants writer: a grant workspace the caller reaches only (grant_workspace_ids)')
 ;
 
 create temp view granted as

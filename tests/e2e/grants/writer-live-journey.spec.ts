@@ -1,0 +1,553 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { expect, type Page, test } from "@playwright/test";
+import yauzl, { type Entry } from "yauzl";
+import { type AnthropicMock, startAnthropicMock } from "../../integration/mocks/anthropic";
+import { ANTHROPIC_MOCK_PORT, APP_URL } from "../app-url";
+import { axe, type Credentials, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS } from "../helpers";
+import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, superuser } from "../users";
+
+// The live journey (grant writer Phase 4 Task 27 Step 1): the writer on live rows, end to end, from the application page to the client
+// package. beforeAll writes, as the database owner, the live rows of Phase 3's handoff fixture set as tests/integration/grants/
+// writer-contract.test.ts writes them (Task 26): a live grant with its approved rules and requirement review, the agency's approved research
+// with its statements, three award records and an approved `allowed` AI rule; the workspace of this spec's funding client with S assigned and
+// the customer's confirmed facts (its legal name among them, which a client package needs); the application, checked by the grant worker's
+// own re-check (Eligible, then assessed), then at strategy approval with an approved Proceed brief that cites them. No document, licence or
+// pattern row: those are the packet's coverage, not the journey's. The Claude stand-in writes the draft from the sources the write call sends
+// (a framing sentence, a fact sentence citing the edited fact, the criterion's own words citing it) and answers each review call "meets"
+// with no finding (never the real API).
+// S, staff on the workspace: opens the application, follows its Writing link, starts writing (the research taken from Phase 3 then, origin
+// phase3), confirms the plan. A cited fact is then edited as the database owner (a new confirmed row superseding it, as grant_fact_edit
+// writes it): the Writing page says the research changed, and Take the new research is refused with GR100's words while the edit holds the
+// brief stale; once the re-check the edit queued has run and the brief is approved again (as the database owner, for the person who reads the
+// edit), it is taken and the journey goes on: S drafts the section, builds and confirms the budget by hand and asks for a review. O, owner:
+// sends the text to internal review, waives the grant professional review, ticks the hand checks, releases it to the client and downloads the
+// client package. The application is at client_review; the package is the workspace's platform_export document, its bytes the stored ones,
+// and its narrative (PDF and DOCX) holds the drafted text with no test mark and no citation marker. Every page passes axe.
+const ownerEmail = "e2e-writer-live-owner@example.com";
+const staffEmail = "e2e-writer-live-staff@example.com";
+const CLIENT = "E2E Grant Writer Live Journey";
+const SRC = "e2e-writer-live";
+const GRANT = "Rural Equipment Grant E2E";
+const COMPANY = "Harbor Mill Co (synthetic)";
+const LEGAL = "Harbor Mill Co LLC";
+const NOFO_URL = `https://www.grants.gov/${SRC}/nofo`;
+const QUOTE = "Applicants may use software tools to prepare any part of this application."; // the allowed rule's quote
+const S = {
+  criterion: "Applications are scored on the project narrative and the budget.",
+  mission: "The program supports small businesses in rural areas.",
+  priority: "Projects that create jobs in rural counties are a priority.",
+  purpose: "The program funds equipment that helps a rural business grow.",
+  restriction: "Funds may not pay for land or buildings.",
+  outcome: "Grantees report the jobs created after one year.",
+  guidance: "Reviewers read the narrative for a clear plan and a budget that fits it.",
+  registration: "Applicants must be registered in SAM.gov before they apply.",
+  pages: "The project narrative may not exceed ten pages.",
+  instruction: "Describe the project and its jobs in the Project Narrative.",
+  budget: "Applicants must match one quarter of the amount asked for.",
+  removed: "Applicants should describe the history of their firm.",
+  ai: QUOTE,
+};
+const ANALYSIS = "The narrative should lead with the jobs the equipment creates, since jobs are a stated priority.";
+const SECTION = S.criterion; // the plan's one section: the criterion, as no instruction names a part
+const EDITED = "An LLC registered in Texas"; // the entity type fact's claim after the edit
+const FRAMING = "This section describes the proposed work and why it matters.";
+const FACT_SENTENCE = "The applicant is an LLC registered in Texas.";
+const CHANGED = "The research changed. Take the new research to go on.";
+const GR100 = "The research for this application is not ready for writing. Open the Strategy page to see what is missing.";
+const ASK = "This will use part of this month's AI allowance. Continue?";
+const TEST_MARK = "TEST DATA. NOT FOR SUBMISSION.";
+const MARKER = /\[\d+(?:, \d+)*\]/; // a draft's source marker, " [1]" or " [1, 2]"
+const LINE = "Milling equipment for the new line (synthetic)";
+const PACKAGE = "Rural-Equipment-Grant-E2E-client-package.zip";
+let owner: Credentials;
+let staff: Credentials;
+let claude: AnthropicMock;
+let clientId = 0;
+let workspaceId = 0;
+let appId = 0;
+let briefId = 0;
+
+async function open(page: Page, path: string) {
+  await page.goto(path);
+  await hydrated(page);
+}
+// superuser, with the database's own words when it refuses (the CLI writes them to stdout)
+function sql(statement: string) {
+  try {
+    superuser(statement);
+  } catch (error) {
+    throw new Error(`${(error as { stdout?: string }).stdout ?? ""}`.trim() || String(error));
+  }
+}
+const seed = (body: string) => sql(`do $$ begin perform set_config('app.grants_seed', 'on', true); ${body}; end $$`);
+const lit = (s: string) => `'${s.replaceAll("'", "''")}'`;
+const one = <T>(q: string) => localQuery<T>(q)[0]!;
+const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+const application = () => `/clients/${clientId}/grants/applications/${appId}`;
+const writing = () => `${application()}/writing`;
+const current = (page: Page) => page.getByRole("region", { name: "Writing guide" }).locator("li[aria-current='step']");
+const sentence = (page: Page, n: number) => page.getByRole("group", { name: `Sentence ${n}`, exact: true });
+// the brief approved again, as a person approves it once they read what changed (writer-contract.test.ts's restoreBrief)
+const restoreBrief = () => sql(`update public.grant_strategy_briefs set status = 'approved', stale_reason = null, recommendation = 'proceed',
+  professional_review = 'recorded' where id = ${briefId}`);
+
+// The grant worker, run until none of this client's jobs waits (a job queued for later is made due at once), as grants-guided-journey.spec.ts runs it.
+async function work() {
+  await expect.poll(async () => {
+    const worked = await fetch(`${APP_URL}/api/grants/worker`, { method: "POST", headers: { Authorization: `Bearer ${process.env.WORKER_SECRET}` } });
+    expect(worked.status).toBe(200);
+    superuser(`update public.grant_jobs set run_after = now() where client_id = ${clientId} and status = 'queued' and run_after > now()`);
+    return one<{ n: number }>(`select count(*)::int as n from grant_jobs where client_id = ${clientId} and status in ('queued', 'running')`).n;
+  }, { timeout: 150_000, intervals: [500, 1_000, 2_000] }).toBe(0);
+}
+
+// The Claude stand-in. The write call gets the draft from the sources it sends: the data is the input's JSON (final merge: no packet tags),
+// its "<" escaped.
+const dataOf = (content: string) => JSON.parse(/^<input>\n([\s\S]*)\n<\/input>$/.exec(content)?.[1] ?? "{}") as {
+  section?: { criteria?: { key: string; text: string }[] }; sources?: { key: string; text: string }[];
+};
+function answer(body: Record<string, unknown>) {
+  const content = String((body.messages as { content?: unknown }[] | undefined)?.[0]?.content ?? "");
+  let text: unknown = { level: "meets", reason: "The section names the applicant and answers the criterion in its own words.", findings: [] };
+  if (content.includes('"task":"Write the first draft of this section."')) {
+    const data = dataOf(content);
+    const fact = data.sources?.find((s) => s.text.startsWith(EDITED))?.key ?? "fact:0"; // none: the sentence is dropped, and the spec says so
+    const criterion = data.section?.criteria?.[0] ?? { key: "item:0", text: S.criterion };
+    text = { paragraphs: [{ sentences: [
+      { text: FRAMING, kind: "framing", cites: [], gap: null },
+      { text: FACT_SENTENCE, kind: "fact", cites: [fact], gap: null },
+      { text: criterion.text, kind: "fact", cites: [criterion.key], gap: null },
+    ] }] };
+  }
+  return {
+    status: 200,
+    body: { id: "msg_live", type: "message", role: "assistant", model: body.model, content: [{ type: "text", text: JSON.stringify(text) }], stop_reason: "end_turn",
+            stop_sequence: null, usage: { input_tokens: 4_000, output_tokens: 600 } },
+  };
+}
+
+// The entries of a zip (a client package or a DOCX), read with yauzl as tests/unit/grants/writer/export.test.ts reads them.
+const unzip = (bytes: Uint8Array) =>
+  new Promise<Map<string, Buffer>>((resolve, reject) => {
+    yauzl.fromBuffer(Buffer.from(bytes), { lazyEntries: true, validateEntrySizes: true, strictFileNames: true }, (error, file) => {
+      if (error || !file) return reject(error);
+      const read = new Map<string, Buffer>();
+      file.on("entry", (entry: Entry) =>
+        file.openReadStream(entry, (streamError, stream) => {
+          if (streamError || !stream) return reject(streamError);
+          const chunks: Buffer[] = [];
+          stream.on("data", (chunk: Buffer) => chunks.push(chunk));
+          stream.on("error", reject);
+          stream.on("end", () => {
+            read.set(entry.fileName, Buffer.concat(chunks));
+            file.readEntry();
+          });
+        }),
+      );
+      file.once("end", () => resolve(read));
+      file.once("error", reject);
+      file.readEntry();
+    });
+  });
+// The text of a PDF, through pdfjs-dist (the app's own reader, loaded here in the test's Node only).
+async function pdfText(bytes: Uint8Array): Promise<string> {
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const task = pdfjs.getDocument({ data: new Uint8Array(bytes), useSystemFonts: false, verbosity: 0 }); // a plain copy: pdfjs refuses a Buffer
+  const doc = await task.promise;
+  const texts: string[] = [];
+  for (let n = 1; n <= doc.numPages; n++) texts.push((await (await doc.getPage(n)).getTextContent()).items.map((i) => ("str" in i ? i.str : "")).join(" "));
+  await task.destroy();
+  return texts.join(" ").replace(/\s+/g, " ");
+}
+// The text of a DOCX: its document part's runs, the tags taken out.
+const docxText = async (bytes: Uint8Array) => (await unzip(bytes)).get("word/document.xml")!.toString("utf8").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
+// The client (its applications, writing, exports and files go with it), after its documents are disposed of as the approved disposal does
+// (linked documents are kept, GR003); then the grant (its research, rules, knowledge and AI rule go with it) and its award records.
+async function removeAll() {
+  superuser(`delete from public.grant_jobs where client_id in (select id from public.clients where name = ${lit(CLIENT)})`);
+  superuser(`do $$ begin perform set_config('app.grant_disposing', 'on', true);
+    update public.vault_documents d set status = 'disposed', disposed_at = now() from public.clients c
+    where c.id = d.client_id and c.name = ${lit(CLIENT)} and d.status <> 'disposed'; end $$`);
+  await deleteClientsNamed(CLIENT);
+  seed(`delete from public.grant_opportunities where source_id = ${lit(SRC)}; delete from public.grant_awards where source_id like ${lit(`${SRC}-aw-%`)}`);
+}
+
+test.describe.serial("grant writer live journey", () => {
+  test.beforeAll(async () => {
+    test.setTimeout(300_000); // the rows, two worker runs
+    await removeAll(); // left by an interrupted run
+    claude = await startAnthropicMock({ port: ANTHROPIC_MOCK_PORT });
+    claude.reply = answer;
+    owner = await signedUp(ownerEmail, { role: "owner" });
+    clientId = await createPackClient(owner, CLIENT, "funding");
+    staff = await signedUp(staffEmail, { role: "staff", clientIds: [clientId] });
+
+    // the workspace and its confirmed facts; the live grant with its approved rules and review, research, award records and AI rule
+    const record = {
+      source_key: "grants_gov", source_id: SRC, data_origin: "live", retrieved_from: "https://api.grants.gov", record_type: "opportunity", title: GRANT,
+      official_url: `https://www.grants.gov/search-results-detail/${SRC}`, instruments: ["grant"], source_status: "posted", close_date: inDays(90),
+      close_time_basis: "unknown", close_date_text: "Applications are due on the closing date.", applicant_codes: ["22", "23"],
+      eligibility_text: "For-profit businesses may apply.", detail: true,
+    };
+    const text = Object.values(S).join(" ");
+    sql(`do $$
+declare
+  v_staff uuid := (select id from auth.users where email = ${lit(staffEmail)});
+  v_owner uuid := (select id from auth.users where email = ${lit(ownerEmail)});
+  v_agency bigint := (select agency_id from public.clients where id = ${clientId});
+  v_company bigint; v_contact bigint; v_ws bigint; v_grant bigint; v_hash text; v_url text; v_item bigint; v_version bigint; v_section bigint; v_profile bigint;
+  v_text text := ${lit(text)};
+  v_ph text := encode(sha256(convert_to(${lit(SRC)}, 'UTF8')), 'hex');
+begin
+  perform set_config('app.grants_seed', 'on', true);
+  insert into public.companies (client_id, name) values (${clientId}, ${lit(COMPANY)}) returning id into v_company;
+  insert into public.contacts (client_id, company_id, first_name, last_name) values (${clientId}, v_company, 'Ines', 'Synthetic') returning id into v_contact;
+  insert into public.grant_workspaces (client_id, company_id, primary_contact_id, created_by) values (${clientId}, v_company, v_contact, v_owner) returning id into v_ws;
+  insert into public.grant_workspace_staff (client_id, workspace_id, user_id) values (${clientId}, v_ws, v_staff);
+  insert into public.grant_facts (client_id, workspace_id, field_key, claim, value, source, state, confirmed_by, confirmed_at, confirm_note, checked_on, valid_until, created_by)
+  select ${clientId}, v_ws, f.k, f.claim, f.v::jsonb, 'staff_entry', 'confirmed', v_staff, now(), 'Seen on the filing', current_date,
+         private.grant_fact_valid_until(f.k, f.v::jsonb), v_staff
+  from (values ('legal_name', ${lit(`The legal name is ${LEGAL}.`)}, ${lit(JSON.stringify(LEGAL))}), ('entity_type', 'An LLC', '"llc"'),
+               ('state', 'Located in Texas', '"TX"'), ('desired_amount', 'The customer asks for $40,000.', '4000000'),
+               ('registrations', 'Active in SAM.gov', '{"sam_gov": {"yes": true, "expires_on": null}}')) f (k, claim, v);
+
+  perform public.grant_opportunity_upsert(${lit(JSON.stringify(record))}::jsonb);
+  select id, content_hash, official_url into v_grant, v_hash, v_url from public.grant_opportunities where source_id = ${lit(SRC)};
+  insert into public.grant_requirements (opportunity_id, owner_agency_id, kind, rule, requirement_text, citation_url, citation_section, origin, review_state, approved_hash, severity)
+  values (v_grant, v_agency, 'registration', '{"name": "sam_gov"}', 'Active in SAM.gov', v_url, 'Section C', 'staff', 'approved', v_hash, 'hard');
+  update public.grant_requirements set review_state = 'approved', severity = 'hard' where opportunity_id = v_grant and kind = 'applicant_type';
+  insert into public.grant_requirement_reviews (owner_agency_id, opportunity_id, content_hash, sources_read, no_requirement, eligibility_text_resolved, outcome,
+                                                reviewed_by, reviewed_at, approved_by, approved_at)
+  values (v_agency, v_grant, v_hash, jsonb_build_array(jsonb_build_object('url', v_url, 'retrieved_on', current_date)), '[{"quote": "For-profit businesses may apply."}]',
+          true, 'complete', v_owner, now(), v_owner, now());
+
+  insert into public.grant_knowledge_items (scope, opportunity_id, doc_type, title, source_url, licence_status, licence_basis, evidence_label, data_origin, retrieved_from)
+  values ('program', v_grant, 'nofo', 'Rural Equipment NOFO', ${lit(NOFO_URL)}, 'public_domain_us_gov', '17 U.S.C. 105', 'verified', 'live', 'https://www.grants.gov')
+  returning id into v_item;
+  insert into public.grant_knowledge_versions (item_id, text_hash, text_status, text_stored, page_starts, retrieved_from, data_origin)
+  values (v_item, encode(sha256(convert_to(v_text, 'UTF8')), 'hex'), 'read', true, '{0}', 'https://www.grants.gov', 'live') returning id into v_version;
+  insert into public.grant_knowledge_sections (version_id, item_id, section_no, heading, char_start, char_end, section_hash, text, page_from)
+  values (v_version, v_item, 1, 'Section E. Application Review Information', 0, char_length(v_text), encode(sha256(convert_to(v_text, 'UTF8')), 'hex'), v_text, 1)
+  returning id into v_section;
+  update public.grant_knowledge_items set current_version_id = v_version where id = v_item;
+  insert into public.grant_funder_profiles (opportunity_id, version, status, inputs_hash, source_version_ids, data_origin)
+  values (v_grant, 1, 'ready', v_ph, array[v_version], 'live') returning id into v_profile;
+  insert into public.grant_profile_items (profile_id, position, origin, part, claim_type, text, section_id, quote, char_start, char_end, page, value)
+  select v_profile, x.pos, 'extract', x.part, 'official_requirement', x.t, v_section, x.t, strpos(v_text, x.t) - 1, strpos(v_text, x.t) - 1 + char_length(x.t), 1, x.v
+  from (values (0, 'criterion', ${lit(S.criterion)}, '{"points": 30, "weight_pct": null, "parent_item_id": null, "scored": true}'::jsonb),
+               (1, 'mission', ${lit(S.mission)}, null), (2, 'priority', ${lit(S.priority)}, null), (3, 'program_purpose', ${lit(S.purpose)}, null),
+               (4, 'restriction', ${lit(S.restriction)}, null), (5, 'outcome_information', ${lit(S.outcome)}, null),
+               (6, 'reviewer_guidance', ${lit(S.guidance)}, '{"criterion_item_id": null}'),
+               (7, 'submission_rule', ${lit(S.registration)}, '{"kind": "registration", "number": null, "unit": null, "name": "SAM.gov", "doc_kind": null}'),
+               (8, 'submission_rule', ${lit(S.pages)}, '{"kind": "page_limit", "number": 10, "unit": "pages", "name": "Project Narrative", "doc_kind": null}'),
+               (9, 'application_instruction', ${lit(S.instruction)}, null),
+               (10, 'budget_rule', ${lit(S.budget)}, '{"kind": "cost_share", "amount_cents": null, "pct": 25}'),
+               (11, 'application_instruction', ${lit(S.removed)}, null),
+               (12, 'ai_use_rule', ${lit(S.ai)}, null)) x (pos, part, t, v);
+  insert into public.grant_profile_items (profile_id, position, origin, part, claim_type, text, builds_on, confidence)
+  select v_profile, 13, 'infer', 'priority', 'reasonable_analysis', ${lit(ANALYSIS)}, array[i.id], 'medium' from public.grant_profile_items i
+  where i.profile_id = v_profile and i.position = 2;
+  insert into public.grant_profile_reviews (owner_agency_id, profile_id, inputs_hash, removed_item_ids, licence_checked, reviewed_at, approved_at)
+  values (v_agency, v_profile, v_ph, array(select id from public.grant_profile_items where profile_id = v_profile and position = 11), true, now(), now());
+  update public.grant_requirements set profile_item_id = (select id from public.grant_profile_items where profile_id = v_profile and position = 7)
+  where opportunity_id = v_grant and kind = 'registration';
+  insert into public.grant_awards (source_id, official_url, content_hash, retrieved_from, data_origin, recipient_name, recipient_classes, amount_obligated_cents,
+                                   fiscal_year, assistance_listings, recipient_state, award_date, title)
+  select ${lit(SRC)} || '-aw-' || g, 'https://www.usaspending.gov/award/' || ${lit(SRC)} || '-aw-' || g, 'x', 'https://api.usaspending.gov', 'live', 'Rural Mill ' || g,
+         '{small_business}', 1500000 * g + 1500000, 2025, '{10.351}', 'TX', date '2025-03-01' + g, 'Rural equipment award ' || g
+  from generate_series(1, 3) g;
+  insert into public.grant_award_links (award_id, opportunity_id, match_level) select id, v_grant, 'program' from public.grant_awards where source_id like ${lit(`${SRC}-aw-%`)};
+  insert into public.grant_ai_use_rules (opportunity_id, owner_agency_id, rule, section_id, quote, source_url, item_id, approved_at)
+  values (v_grant, v_agency, 'allowed', v_section, ${lit(QUOTE)}, ${lit(NOFO_URL)}, v_item, now());
+  -- the program details a brief claim cites (P3 Task 43a): nothing the agency sells
+  insert into public.grant_program_details (opportunity_id, eligible_expense_types) values (v_grant, '{equipment}');
+end $$`);
+    // the grant may not cover the agency's services (an agency setting another spec left would block the packet, disclosure_missing)
+    expect(one(`select private.grant_may_cover_services(o.id, c.agency_id) as covers from grant_opportunities o, clients c
+      where o.source_id = ${lit(SRC)} and c.id = ${clientId}`)).toEqual({ covers: false });
+    workspaceId = one<{ id: number }>(`select w.id from grant_workspaces w join companies k on k.id = w.company_id where k.name = ${lit(COMPANY)}`).id;
+
+    // the application, checked and assessed by the grant worker's own re-check (Eligible), then waiting at strategy approval
+    seed(`insert into public.grant_applications (client_id, workspace_id, opportunity_id, stage)
+      select ${clientId}, ${workspaceId}, id, 'eligibility_review' from public.grant_opportunities where source_id = ${lit(SRC)}`);
+    appId = one<{ id: number }>(`select id from grant_applications where workspace_id = ${workspaceId}`).id;
+    sql(`select private.grant_recheck_enqueue(${appId}, ${clientId}, 'manual')`);
+    await work();
+    expect(one(`select eligibility_decision, latest_assessment_id is not null as assessed from grant_applications where id = ${appId}`))
+      .toEqual({ eligibility_decision: "eligible", assessed: true });
+    sql(`update public.grant_applications set stage = 'strategy_approval' where id = ${appId}`);
+
+    // the approved Proceed brief: a claim per kind of reference (a program one among them), an agency's missing item, and one claim removed
+    sql(`do $$
+declare
+  a public.grant_applications;
+  v_owner uuid := (select id from auth.users where email = ${lit(ownerEmail)});
+  v_award bigint := (select min(id) from public.grant_awards where source_id like ${lit(`${SRC}-aw-%`)});
+  v_profile bigint; v_item0 bigint; v_finding bigint; v_fact bigint; v_brief bigint; v_c1 bigint; v_c2 bigint; v_c3 bigint; v_c5 bigint;
+begin
+  select x.* into a from public.grant_applications x where x.id = ${appId};
+  select id into v_profile from public.grant_funder_profiles where opportunity_id = a.opportunity_id;
+  select id into v_item0 from public.grant_profile_items where profile_id = v_profile and position = 0;
+  select id into v_finding from public.grant_eligibility_findings where check_id = a.latest_check_id and kind = 'registration' and outcome = 'met';
+  select id into v_fact from public.grant_facts where workspace_id = a.workspace_id and field_key = 'registrations';
+  if v_finding is null then
+    raise exception 'the check holds no met registration finding';
+  end if;
+  insert into public.grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version, status, inputs_hash, built_at, profile_id, profile_inputs_hash,
+       opportunity_hash, eligibility_check_id, facts_used, awards_used, recommendation_proposed, recommendation_cap, recommendation, professional_points, professional_review,
+       approved_by, approved_at)
+  values (a.client_id, a.workspace_id, a.id, a.opportunity_id, 1, 'approved', encode(sha256(convert_to(${lit(`brief-${SRC}`)}, 'UTF8')), 'hex'), now(), v_profile,
+          (select inputs_hash from public.grant_funder_profiles where id = v_profile), (select content_hash from public.grant_opportunities where id = a.opportunity_id),
+          a.latest_check_id,
+          (select jsonb_agg(jsonb_build_object('id', f.id, 'state', f.state, 'confirmed_at', f.confirmed_at, 'evidence_gone', false)) from public.grant_facts f where f.workspace_id = a.workspace_id),
+          jsonb_build_array(jsonb_build_object('award_id', v_award, 'rule', 'same program')), 'proceed', 'proceed', 'proceed', '["federal_award"]', 'recorded', v_owner, now())
+  returning id into v_brief;
+  insert into public.grant_brief_claims (client_id, workspace_id, brief_id, section, position, claim_type, text, origin, needs)
+  values (a.client_id, a.workspace_id, v_brief, 'eligibility', 0, 'verified_fact', 'The customer is active in SAM.gov.', 'code', 'none') returning id into v_c1;
+  insert into public.grant_brief_claims (client_id, workspace_id, brief_id, section, position, claim_type, text, origin, needs)
+  values (a.client_id, a.workspace_id, v_brief, 'criteria', 0, 'official_requirement', ${lit(S.criterion)}, 'code', 'none') returning id into v_c2;
+  insert into public.grant_brief_claims (client_id, workspace_id, brief_id, section, position, claim_type, text, origin, needs)
+  values (a.client_id, a.workspace_id, v_brief, 'positioning', 0, 'reasonable_analysis', 'Lead with the jobs, since the narrative is scored.', 'model', 'none') returning id into v_c3;
+  insert into public.grant_brief_claims (client_id, workspace_id, brief_id, section, position, claim_type, text, origin, needs, needed_other)
+  values (a.client_id, a.workspace_id, v_brief, 'missing_evidence', 0, 'missing_evidence', 'A person''s check of the registration rule.', 'code', 'agency', 'A person''s check of this rule');
+  insert into public.grant_brief_claims (client_id, workspace_id, brief_id, section, position, claim_type, text, origin, needs, removed_by, removed_at, remove_note)
+  values (a.client_id, a.workspace_id, v_brief, 'strengths', 0, 'reasonable_analysis', 'The firm is the strongest in the county.', 'model', 'none', v_owner, now(),
+          'Not supported by the research.') returning id into v_c5;
+  insert into public.grant_brief_claim_refs (client_id, workspace_id, brief_id, claim_id, kind, finding_id) values (a.client_id, a.workspace_id, v_brief, v_c1, 'finding', v_finding);
+  insert into public.grant_brief_claim_refs (client_id, workspace_id, brief_id, claim_id, kind, fact_id) values (a.client_id, a.workspace_id, v_brief, v_c1, 'fact', v_fact);
+  insert into public.grant_brief_claim_refs (client_id, workspace_id, brief_id, claim_id, kind, profile_item_id) values (a.client_id, a.workspace_id, v_brief, v_c2, 'profile_item', v_item0);
+  insert into public.grant_brief_claim_refs (client_id, workspace_id, brief_id, claim_id, kind, section_id, quote, char_start, char_end)
+  select a.client_id, a.workspace_id, v_brief, v_c2, 'section', section_id, quote, char_start, char_end from public.grant_profile_items
+  where profile_id = v_profile and position in (0, 8) order by id;
+  insert into public.grant_brief_claim_refs (client_id, workspace_id, brief_id, claim_id, kind, program_id) values (a.client_id, a.workspace_id, v_brief, v_c2, 'program', a.opportunity_id);
+  insert into public.grant_brief_claim_refs (client_id, workspace_id, brief_id, claim_id, kind, ref_claim_id) values (a.client_id, a.workspace_id, v_brief, v_c3, 'claim', v_c2);
+  insert into public.grant_brief_claim_refs (client_id, workspace_id, brief_id, claim_id, kind, ref_claim_id) values (a.client_id, a.workspace_id, v_brief, v_c3, 'claim', v_c5);
+  insert into public.grant_brief_claim_refs (client_id, workspace_id, brief_id, claim_id, kind, award_id) values (a.client_id, a.workspace_id, v_brief, v_c3, 'award', v_award);
+end $$`);
+    briefId = one<{ id: number }>(`select id from grant_strategy_briefs where application_id = ${appId}`).id;
+    expect(one<{ n: number }>(`select count(*)::int as n from grant_writer_inputs where application_id = ${appId}`).n).toBe(0); // nothing taken before Start writing
+  });
+  test.afterAll(async () => {
+    await claude?.close();
+    await removeAll();
+    for (const email of [staffEmail, ownerEmail]) await deleteUserByEmail(email);
+  });
+
+  test("S starts writing from the application page, takes the new research after a fact edit, drafts, budgets and asks for a review", async ({ page }) => {
+    test.setTimeout(480_000); // one journey: the plan, the take twice, three worker runs, many saves, axe on every page
+    await loginWithMfa(page, staff);
+    await open(page, application());
+    await axe(page);
+    await page.getByRole("main").getByRole("link", { name: "Writing", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`${writing()}$`), { timeout: PAGE_LOAD_MS });
+    await hydrated(page);
+    const now = current(page);
+    await expect(now).toContainText("Step 12. Start writing");
+    await expect(page.getByRole("note").filter({ hasText: "Test data" })).toHaveCount(0); // live research
+    await axe(page);
+
+    // Start writing takes Phase 3's research (origin phase3, live, taken by S) and builds the plan
+    await now.getByRole("button", { name: "Start writing" }).click();
+    await expect(page).toHaveURL(new RegExp(`${writing()}/plan$`), { timeout: PAGE_LOAD_MS });
+    await hydrated(page);
+    const staffId = one<{ id: string }>(`select id from auth.users where email = ${lit(staffEmail)}`).id;
+    expect(one(`select origin, data_origin, taken_by from grant_writer_inputs where application_id = ${appId} and superseded_at is null`))
+      .toEqual({ origin: "phase3", data_origin: "live", taken_by: staffId });
+    await expect(page.getByRole("note").filter({ hasText: "Test data" })).toHaveCount(0);
+    const unplaced = page.getByRole("region", { name: /^Not yet placed/ });
+    if ((await unplaced.count()) > 0) {
+      for (const field of await unplaced.getByLabel("Or say how the sections answer it").all()) await field.fill("Every section answers it together (synthetic).");
+      await unplaced.getByRole("button", { name: "Save" }).click();
+      await expect(unplaced.getByRole("status")).toHaveText("Saved.");
+    }
+    await axe(page);
+    await page.getByRole("button", { name: "Confirm plan" }).click();
+    await expect(page).toHaveURL(new RegExp(`${writing()}$`), { timeout: PAGE_LOAD_MS });
+    await hydrated(page);
+    await expect(now).toContainText("Step 14. Write each section");
+    await expect(now).toContainText("Draft each section from the verified facts, then read it."); // full drafting: the allowed rule
+
+    // the stale case: a fact the research cites is edited as the database owner, as grant_fact_edit writes it (a new confirmed row superseding
+    // it), which holds the brief stale and queues a re-check
+    sql(`insert into public.grant_facts (client_id, workspace_id, field_key, claim, value, source, state, confirmed_by, confirmed_at, confirm_note, checked_on,
+           valid_until, supersedes_id, created_by)
+      select f.client_id, f.workspace_id, f.field_key, ${lit(EDITED)}, f.value, 'staff_entry', 'confirmed', f.confirmed_by, now(), 'The new filing', current_date,
+             f.valid_until, f.id, f.created_by
+      from public.grant_facts f where f.workspace_id = ${workspaceId} and f.field_key = 'entity_type'`);
+    await open(page, writing());
+    await expect(page.getByRole("region", { name: "Research and AI rule" }).getByRole("note")).toHaveText(CHANGED);
+    await expect(now.getByRole("note")).toHaveText(CHANGED);
+    await axe(page);
+    await now.getByRole("button", { name: "Take the new research" }).click();
+    await expect(page.locator("#take-research-error")).toHaveText(GR100); // the brief went stale with the edit: Phase 3 holds its research back
+    // a person reads the edit: the re-check it queued runs, and the brief is approved again (as the database owner)
+    await work();
+    restoreBrief();
+    await open(page, writing());
+    await expect(now.getByRole("note")).toHaveText(CHANGED);
+    await now.getByRole("button", { name: "Take the new research" }).click();
+    await expect(page.getByText(CHANGED)).toHaveCount(0, { timeout: PAGE_LOAD_MS });
+    await expect(now).toContainText("Step 14. Write each section");
+    const taken = localQuery<{ current: boolean; edited: boolean }>(`select superseded_at is null as current, packet::text like ${lit(`%${EDITED}%`)} as edited
+      from grant_writer_inputs where application_id = ${appId} order by id`);
+    expect(taken).toEqual([{ current: false, edited: false }, { current: true, edited: true }]);
+    await axe(page);
+
+    // draft (the spend question first); the worker writes it from the stand-in's answer, every sentence traced
+    await now.getByRole("link", { name: `Open ${SECTION}` }).click();
+    await expect(page.getByRole("heading", { level: 1, name: SECTION })).toBeVisible({ timeout: PAGE_LOAD_MS });
+    await hydrated(page);
+    await axe(page);
+    await page.getByRole("button", { name: "Draft this section" }).click();
+    const ask = page.getByRole("dialog", { name: `Draft ${SECTION}?` });
+    await expect(ask).toContainText(ASK);
+    await ask.getByRole("button", { name: "Yes, write it" }).click();
+    await expect(ask).toHaveCount(0);
+    await work();
+    await page.reload();
+    await hydrated(page);
+    await expect(sentence(page, 1).getByRole("textbox")).toHaveValue(FRAMING);
+    await expect(sentence(page, 2).getByRole("textbox")).toHaveValue(FACT_SENTENCE);
+    await expect(sentence(page, 3).getByRole("textbox")).toHaveValue(S.criterion);
+    await expect(page.getByRole("main")).not.toContainText("could not be traced to a source");
+    await expect(page.getByRole("list", { name: /^Problems with sentence / })).toHaveCount(0);
+    await axe(page);
+
+    // the budget by hand: one line, its note at confirmation, confirmed
+    await open(page, writing());
+    await expect(now).toContainText("Step 15. Build the budget");
+    await now.getByRole("link", { name: "Build the budget" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Budget" })).toBeVisible({ timeout: PAGE_LOAD_MS });
+    await hydrated(page);
+    await page.getByLabel("Budget periods").selectOption("1");
+    await page.getByRole("button", { name: "Start the budget" }).click();
+    await expect(page.getByRole("main")).toContainText("No budget lines yet.", { timeout: PAGE_LOAD_MS });
+    await page.locator("summary", { hasText: "Add a line" }).click();
+    const add = page.getByRole("form", { name: "Add a line" });
+    await add.getByLabel("What it pays for").fill(LINE);
+    await add.getByLabel("Quantity").fill("4");
+    await add.getByLabel("Counted in").fill("machines");
+    await add.getByLabel("Unit cost, in dollars").fill("10000");
+    await add.getByLabel("Where the amount comes from").selectOption("staff_entry");
+    await add.getByRole("button", { name: "Add the line" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Added." })).toBeVisible({ timeout: PAGE_LOAD_MS });
+    await expect(page.getByRole("region", { name: "Totals" })).toContainText("$40,000.00");
+    await axe(page);
+    await page.getByRole("button", { name: "Confirm budget" }).first().click();
+    const confirm = page.getByRole("dialog", { name: "Confirm the budget?" });
+    await confirm.getByLabel(`Note for “${LINE}”`).fill("The narrative explains the milling equipment (synthetic).");
+    await confirm.getByRole("button", { name: "Confirm budget" }).click();
+    await expect(page.getByRole("main")).toContainText("Next step: The budget is confirmed.", { timeout: PAGE_LOAD_MS });
+
+    // the review (the spend question first); the worker reviews the criterion from the stand-in's answer
+    await open(page, writing());
+    await expect(now).toContainText("Step 16. Review the draft");
+    await now.getByRole("link", { name: "Open the review" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Review" })).toBeVisible({ timeout: PAGE_LOAD_MS });
+    await hydrated(page);
+    await page.getByRole("button", { name: "Ask for a review" }).click();
+    const review = page.getByRole("dialog", { name: "Ask for a review?" });
+    await expect(review).toContainText(ASK);
+    await review.getByRole("button", { name: /^Yes, review/ }).click();
+    await expect(review).toHaveCount(0);
+    await work();
+    await page.reload();
+    await hydrated(page);
+    await expect(page.getByRole("region", { name: "Where it stands" })).toContainText("Internal practice score: 30 of 30 points assessed.");
+    await axe(page);
+    expect(claude.requests.length).toBe(2); // one draft, one review of the one criterion
+  });
+
+  test("O sends it to internal review, waives the review, ticks the hand checks, releases it and downloads the client package", async ({ page }) => {
+    test.setTimeout(400_000);
+    await loginWithMfa(page, owner);
+    await open(page, writing());
+    const now = current(page);
+    await expect(now).toContainText("Step 16. Review the draft");
+    await now.getByRole("button", { name: "Send to internal review" }).click();
+    const send = page.getByRole("dialog", { name: "Send to internal review?" });
+    await axe(page);
+    await send.getByRole("button", { name: "Yes, send it" }).click();
+    await expect(page.getByText("Stage: Internal review")).toBeVisible({ timeout: PAGE_LOAD_MS });
+    await expect(now).toContainText("Step 17. Grant professional review");
+
+    // the waiver of every professional point, on the Release page
+    await now.getByRole("link", { name: "Record the review or waive it" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Release and files" })).toBeVisible({ timeout: PAGE_LOAD_MS });
+    await hydrated(page);
+    await expect(page.getByRole("note").filter({ hasText: "Test data" })).toHaveCount(0);
+    await axe(page);
+    const points = page.getByRole("region", { name: "Grant professional review" });
+    await points.locator("summary", { hasText: "Waive the review" }).click();
+    const waiver = points.getByRole("form", { name: "Waive the review" });
+    for (const box of await waiver.getByRole("checkbox").all()) await box.check();
+    await waiver.getByLabel("Your name").fill("Olive Owner");
+    await waiver.getByLabel("Your role").fill("Owner");
+    await waiver.getByLabel("Why the review is waived").fill("Waived to walk the live journey (synthetic).");
+    await waiver.getByRole("button", { name: "Waive the review" }).click();
+    await expect(points).toContainText("Waived by Olive Owner, Owner", { timeout: PAGE_LOAD_MS });
+    await expect(points).not.toContainText("Not covered yet");
+
+    // the checks by hand, ticked (the page limit no section takes, among them)
+    const checks = page.getByRole("region", { name: "Checks by hand" });
+    const tick = checks.getByRole("form", { name: "Record the checks" });
+    await expect(tick).toContainText("The project narrative may not exceed ten pages.");
+    for (const box of await tick.getByRole("checkbox").all()) await box.check();
+    await tick.getByLabel("Your name").fill("Olive Owner");
+    await tick.getByLabel("Your role").fill("Owner");
+    await tick.getByLabel("What you checked").fill("Counted the pages in the funder's form (synthetic).");
+    await tick.getByRole("button", { name: "Record the checks" }).click();
+    const items = checks.getByRole("list", { name: "Items to check by hand" });
+    await expect(items).toContainText("Checked by Olive Owner, Owner", { timeout: PAGE_LOAD_MS });
+    await expect(items).not.toContainText("Not checked yet");
+    await axe(page);
+
+    // the release: the package built, checked and stored, the application moved to client review
+    const release = page.getByRole("region", { name: "Release to the client" });
+    await expect(release).toContainText("Every check passes on the current text.");
+    const form = release.getByRole("form", { name: "Release to the client" });
+    await form.getByLabel("What was checked before the release").fill("Read every section and the budget against the plan (synthetic).");
+    await form.getByRole("button", { name: "Release to the client" }).click();
+    const sure = page.getByRole("dialog", { name: "Release to the client?" });
+    await axe(page);
+    await sure.getByRole("button", { name: "Yes, release it" }).click();
+    await expect(release).toContainText("Released to the client on", { timeout: 60_000 });
+    await expect(page.getByText("Stage: Client review")).toBeVisible();
+    expect(one(`select stage from grant_applications where id = ${appId}`)).toEqual({ stage: "client_review" });
+
+    // the client package: the workspace's platform_export document, downloaded as stored
+    const stored = one<{ id: number; content_hash: string; workspace_id: number; kind: string }>(`select e.id, e.content_hash, d.workspace_id, d.kind
+      from grant_exports e join grant_proposals p on p.id = e.proposal_id join grant_documents d on d.id = e.grant_document_id
+      where p.application_id = ${appId} and e.purpose = 'client_package'`);
+    expect(stored).toMatchObject({ workspace_id: workspaceId, kind: "platform_export" });
+    const files = page.getByRole("region", { name: "Files" });
+    const row = files.getByRole("listitem").filter({ hasText: "Client package, ZIP" });
+    await expect(row).toContainText("Stored for the client");
+    await expect(row).not.toContainText("Test data");
+    const download = page.waitForEvent("download");
+    await row.getByRole("button", { name: /^Download/ }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toBe(PACKAGE);
+    await expect(row.getByRole("status")).toHaveText("Downloaded.");
+    const bytes = new Uint8Array(readFileSync(await file.path()));
+    expect(createHash("sha256").update(bytes).digest("hex")).toBe(stored.content_hash);
+    const entries = await unzip(bytes);
+    expect([...entries.keys()]).toEqual(expect.arrayContaining(["narrative.docx", "narrative.pdf", "budget.docx", "budget.pdf", "README.txt"]));
+    // the narrative, in both files: the drafted text with no test mark and no source marker
+    for (const [name, text] of [["narrative.pdf", await pdfText(entries.get("narrative.pdf")!)], ["narrative.docx", await docxText(entries.get("narrative.docx")!)]]) {
+      expect(text, name).toContain(FACT_SENTENCE);
+      expect(text, name).toContain(`Applicant: ${LEGAL}`);
+      expect(text, name).not.toContain(TEST_MARK);
+      expect(text, name).not.toMatch(MARKER);
+    }
+    await axe(page);
+
+    // back on the Writing page: the guide stands at the client's approval
+    await open(page, writing());
+    await expect(now).toContainText("Step 20. Client approval and submission");
+    await expect(page.getByRole("region", { name: "Budget, review and sign-offs" })).toContainText("Released to the client on");
+    await axe(page);
+  });
+});

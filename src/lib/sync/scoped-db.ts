@@ -17,10 +17,14 @@ export type ScopedFunction = { [F in keyof Functions]: Functions[F]["Args"] exte
 type NewRow<T extends ScopedTable> = Omit<TablesInsert<T>, "client_id"> & { client_id?: number };
 type Changes<T extends ScopedTable> = Omit<TablesUpdate<T>, "client_id"> & { client_id?: number };
 
+// The schema without its views: ReturnType of from() takes its last overload, the views', which is loose only while there is no view
+// (grants writer Task 14 added the first, grant_budget_totals).
+type NoViews = Omit<Database, "public"> & { public: Omit<Database["public"], "Views"> & { Views: { [_ in never]: never } } };
+
 export function scopedDb(admin: SupabaseClient<Database>, clientId: number) {
   // The builders are typed per table; with the table chosen by the caller they are used loosely inside and typed
   // again on the way out.
-  const table = (name: ScopedTable) => admin.from(name) as unknown as ReturnType<SupabaseClient<Database>["from"]>;
+  const table = (name: ScopedTable) => admin.from(name) as unknown as ReturnType<SupabaseClient<NoViews>["from"]>;
   const withClient = <R extends { client_id?: number }>(rows: R | R[]) =>
     (Array.isArray(rows) ? rows : [rows]).map((row) => ({ ...row, client_id: clientId }));
 

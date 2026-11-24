@@ -1,0 +1,92 @@
+{
+  "w9-01": {
+    "fileName": "TEST-DATA-Advanced-Sensing-Small-Business-Research-Phase-I-draft.docx",
+    "entries": null,
+    "paragraphs": [
+      "This summary describes the work. Quillfeather designs and builds field sensors for agriculture. [1]",
+      "The company has 14 employees. [2] The team will build and field-test twenty sensor units during the project. [3]",
+      "Fixture Recipient Alpha LLC received a comparable award. [4]",
+      "The budget asks for $275,000 for the lead engineer. [5] The funder sets the rules for this part. [6]"
+    ],
+    "reason": "built by rule; sources numbered by first cite",
+    "unsure": true,
+    "unsureReason": "title taken from the rule's example; budget:1 counted as a numbered source"
+  },
+  "w9-05": {
+    "fileName": "Advanced-Sensing-Small-Business-Research-Phase-I-client-package.zip",
+    "entries": [
+      "narrative.docx",
+      "narrative.pdf",
+      "budget.docx",
+      "budget.pdf",
+      "checklist-internal-do-not-submit.pdf",
+      "evidence-index-internal-do-not-submit.pdf",
+      "README.txt"
+    ],
+    "paragraphs": [
+      "This summary describes the work. Quillfeather designs and builds field sensors for agriculture.",
+      "The company has 14 employees. The team will build and field-test twenty sensor units during the project.",
+      "Fixture Recipient Alpha LLC received a comparable award.",
+      "The budget asks for $275,000 for the lead engineer. The funder sets the rules for this part."
+    ],
+    "reason": "client package: no numbers, fixed entries"
+  },
+  "w9-09": {
+    "fileName": "Advanced-Sensing-Small-Business-Research-Phase-I-draft.pdf",
+    "entries": null,
+    "paragraphs": [
+      "Each stage ends with a short review by the team’s field staff.",
+      "The sensors are “low-power” by design — they run on small batteries. Quillfeather designs and builds field sensors for agriculture. [1]",
+      "The company has 14 employees. [2]",
+      "The farmers tested a café-style kiosk for reading the results.",
+      "The work plan is simple: build, test, then refine. The team will build and field-test twenty sensor units during the project. [3]",
+      "The results go to the farmer’s phone… and to the co-op’s office. The budget asks for $275,000 for the lead engineer. [4]"
+    ],
+    "reason": "built by rule; sources numbered by first cite",
+    "unsure": true,
+    "unsureReason": "title taken from the rule's example; budget:1 counted as a numbered source"
+  },
+  "w9-13": {
+    "fileName": "Advanced-Sensing-Small-Business-Research-Phase-I-client-package.zip",
+    "entries": [
+      "narrative.docx",
+      "narrative.pdf",
+      "budget.docx",
+      "budget.pdf",
+      "checklist-internal-do-not-submit.pdf",
+      "evidence-index-internal-do-not-submit.pdf",
+      "README.txt"
+    ],
+    "paragraphs": [
+      "This summary describes the work. Quillfeather designs and builds field sensors for agriculture.",
+      "The company has 14 employees. The team will build and field-test twenty sensor units during the project.",
+      "Fixture Recipient Alpha LLC received a comparable award.",
+      "This part of the description explains how the team will carry out the work, step by step and season by season, with the farmers who use the sensors.",
+      "This part of the description explains how the team will carry out the work, step by step and season by season, with the farmers who use the sensors.",
+      "This part of the description explains how the team will carry out the work, step by step and season by season, with the farmers who use the sensors.",
+      "This part of the description explains how the team will carry out the work, step by step and season by season, with the farmers who use the sensors.",
+      "This part of the description explains how the team will carry out the work, step by step and season by season, with the farmers who use the sensors.",
+      "This part of the description explains how the team will carry out the work, step by step and season by season, with the farmers who use the sensors.",
+      "This part of the description explains how the team will carry out the work, step by step and season by season, with the farmers who use the sensors.",
+      "This part of the description explains how the team will carry out the work, step by step and season by season, with the farmers who use the sensors.",
+      "This part of the description explains how the team will carry out the work, step by step and season by season, with the farmers who use the sensors.",
+      "This part of the description explains how the team will carry out the work, step by step and season by season, with the farmers who use the sensors.",
+      "This part of the description explains how the team will carry out the work, step by step and season by season, with the farmers who use the sensors.",
+      "This part of the description explains how the team will carry out the work, step by step and season by season, with the farmers who use the sensors.",
+      "This part of the description explains how the team will carry out the work, step by step and season by season, with the farmers who use the sensors.",
+      "This part of the description explains how the team will carry out the work, step by step and season by season, with the farmers who use the sensors.",
+      "This part of the description explains how the team will carry out the work, step by step and season by season, with the farmers who use the sensors.",
+      "This part of the description explains how the team will carry out the work, step by step and season by season, with the farmers who use the sensors.",
+      "This part of the description explains how the team will carry out the work, step by step and season by season, with the farmers who use the sensors.",
+      "This part of the description explains how the team will carry out the work, step by step and season by season, with the farmers who use the sensors.",
+      "This part of the description explains how the team will carry out the work, step by step and season by season, with the farmers who use the sensors.",
+      "This part of the description explains how the team will carry out the work, step by step and season by season, with the farmers who use the sensors.",
+      "This part of the description explains how the team will carry out the work, step by step and season by season, with the farmers who use the sensors.",
+      "This part of the description explains how the team will carry out the work, step by step and season by season, with the farmers who use the sensors.",
+      "This part of the description explains how the team will carry out the work, step by step and season by season, with the farmers who use the sensors.",
+      "This part of the description explains how the team will carry out the work, step by step and season by season, with the farmers who use the sensors.",
+      "The budget asks for $275,000 for the lead engineer. The funder sets the rules for this part."
+    ],
+    "reason": "client package: no numbers, fixed entries"
+  }
+}
