@@ -784,3 +784,8 @@ What is actually built and tested (F6). The spec and plan describe targets; this
     - The M3 fixture cases are pins, never red.
   - Next's dev output asks to run `next upgrade --agent=security`. It was not run (house rule); it is passed to Renan, and the final merge brings origin/main's next 16.4.6.
 - Delta fixes re-review dispatched (sonnet).
+- Delta fixes re-review (sonnet, `task-delta-fix-rereview.md`): PASS. All 7 items are addressed, with no new Critical or Important breakage. Two minors are deferred: `grant_plan_confirm` now also revokes `service_role`, which only tightens it; and the plan page at a stage other than drafting shows the stale note without a take link (Send back is on the page).
+- Delta review: complete (fixes 1cc61c7a..f5324678).
+- Open, waiting on Renan:
+  - (1) The Anthropic workspace usage limit, for WL2's writer part and FW-f step 4.
+  - (2) The order of WL2 and the final merge (M-b). The merge needs a database reset, which deletes WL2's brief 246 (a rebuild costs about $4).
