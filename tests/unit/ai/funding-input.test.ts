@@ -14,8 +14,8 @@ import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { AI_DOOR_JOBS, AI_DOORS, AI_JOBS } from "@/lib/ai/activity-words";
-import { fundingSafe, fundingSafeJson } from "@/lib/ai/funding-input";
-import { aiBlocked, type AiFacts, receptionistSystem, runAiStep, runAiStructured, streamReceptionist } from "@/lib/ai/step";
+import { fundingSafe, fundingSafeJson, grantSafe } from "@/lib/ai/funding-input";
+import { aiBlocked, type AiFacts, GRANT_STRIP_KINDS, receptionistSystem, runAiStep, runAiStructured, streamReceptionist } from "@/lib/ai/step";
 import { statementReaderBlocked } from "@/lib/ai/statement";
 import { mask } from "@/lib/calls/transcript-text";
 import { replyInput } from "@/lib/conversations/suggest";
@@ -211,6 +211,38 @@ describe("runAiStep for a funding client", () => {
   });
 });
 
+// Ruling FR-aw (merge review I-1): grant documents and strategy briefs are business records whose dates decide eligibility (Phase 1 spec
+// founded_on and min_years; Phase 3 spec §19, 3A), so their strip leaves dates, years, award numbers and amounts as written. People's numbers,
+// labelled birth dates and statement lines are still removed. The shared case table is tests/fixtures/grants/strip-cases.json.
+const STRIP = JSON.parse(readFileSync("tests/fixtures/grants/strip-cases.json", "utf8")) as { kept: string[]; removed: [string, string][] };
+describe("grantSafe, the grant strip", () => {
+  it.each(STRIP.kept)("leaves %s as written (fundingSafe does not)", (text) => {
+    expect(grantSafe(text)).toBe(text);
+    expect(fundingSafe(text)).not.toBe(text);
+  });
+  it.each(STRIP.removed)("still removes %s, as fundingSafe does", (text, safe) => {
+    expect(grantSafe(text)).toBe(safe);
+    expect(fundingSafe(text)).toBe(safe);
+  });
+  it("folds a range's dash as every strip does", () => {
+    expect(grantSafe("FY 2026–2027")).toBe("FY 2026-2027");
+  });
+  it("fundingSafeJson takes it for a JSON input", () => {
+    expect(fundingSafeJson({ founded: "Incorporated 2004-03-15", owner: ["SSN 123-45-6789"] }, grantSafe)).toEqual({ founded: "Incorporated 2004-03-15", owner: ["SSN [removed]"] });
+  });
+  it("runAiStructured uses it for grant_facts and grant_brief, and the full strip for every other kind", async () => {
+    const input = "Incorporated 2004-03-15. Award NOAA-OAR-CPO-2012-2003041. SSN 123-45-6789";
+    for (const kind of ["grant_facts", "grant_brief"] as const) {
+      const { client, create } = fake(JSON.stringify({ ok: true }));
+      await runAiStructured({ run: TEST_RUN, kind, system: "S", input, schema: z.object({ ok: z.boolean() }), funding: true, client });
+      expect(sentData(create), kind).toContain("Incorporated 2004-03-15. Award NOAA-OAR-CPO-2012-2003041. SSN [removed]");
+    }
+    const other = fake(JSON.stringify({ ok: true }));
+    await runAiStructured({ run: TEST_RUN, kind: "fact_check", system: "S", input, schema: z.object({ ok: z.boolean() }), funding: true, client: other.client });
+    expect(sentData(other.create)).toContain("Incorporated [removed]. Award NOAA-OAR-CPO-[removed]. SSN [removed]");
+  });
+});
+
 // review I3: the other doors take the flag too
 describe("runAiStructured and streamReceptionist for a funding client", () => {
   // fix round 2, m5: the receptionist's knowledge (gaps written from contacts' words among it) is stripped for a funding client
@@ -266,9 +298,14 @@ const FUNDING_FALSE: Record<string, string> = {
   // fix round 2 (m5): receptionistSystem takes the flag too; a typed demo is never a funding client's (aiBlocked refuses status-only lines first)
   "src/lib/demo/context.ts": "a typed demo's system prompt: a demo prospect's line, never a funding client's",
   // the merge with the grant desk (Phase 3): a funder's research is read word for word, so its quotes match the official page; a customer's
-  // own documents and the strategy brief (its customer facts) pass funding: true
+  // own documents and the strategy brief (its customer facts) pass funding: true, and get the grant strip, which keeps dates (GRANT_STRIP)
   "src/lib/grants/jobs/extract-section.ts": "a section of a funder's official public document (grant research), never a client's or a customer's data",
   "src/lib/grants/jobs/infer-profile.ts": "a funder's profile from its research statements only (public official documents), never a client's or a customer's data",
+};
+// Ruling FR-aw (merge review I-1): the kinds whose funding strip is grantSafe, each with its reason; every other kind gets fundingSafe
+const GRANT_STRIP: Record<string, string> = {
+  grant_facts: "a customer's grant documents: business records whose dates decide eligibility (founded_on, min_years, fiscal years, expiry dates); people's numbers, labelled birth dates and statement lines are still removed",
+  grant_brief: "the strategy brief: those customer facts beside public requirements and award records, whose dates and award numbers it cites as written; people's numbers, labelled birth dates and statement lines are still removed",
 };
 // fix round 2 (m7): the one file that may name Anthropic's API host (who takes the client factory: CLIENTS, below)
 const API_HOST_NAMED = { "src/lib/connectors/test-override.ts": "the real origin an override is checked against, never fetched" };
@@ -597,6 +634,9 @@ describe("the doors to the model", { timeout: 30_000 }, () => {
     expect(calls.filter((c) => !/\bfunding\s*[:,}]/.test(c.args)).map((c) => `${c.file} ${c.name}`)).toEqual([]);
     const literalFalse = [...new Set(calls.filter((c) => /\bfunding\s*:\s*false\b/.test(c.args)).map((c) => c.file))].sort();
     expect(literalFalse).toEqual(Object.keys(FUNDING_FALSE).sort());
+  });
+  it("only the listed kinds get the grant strip, each with its reason", () => {
+    expect([...GRANT_STRIP_KINDS].sort()).toEqual(Object.keys(GRANT_STRIP).sort());
   });
   // Task AIO-1 Part A (B3, B4, B12), fix round 1 (security M2) and fix round 2 (security L2): the function that holds each call to the model
   // begins that call's run itself, from its own required parameter, unconditionally, right before the call, so no helper reaches the model

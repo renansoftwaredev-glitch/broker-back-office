@@ -34,6 +34,8 @@ For whoever merges branch `claude/grant-intelligence-8d6ac1` into the shared lin
   the grant functions' "license" words. A branch that still holds the old names (Phases 4 and 5) must take the new names and move its own
   migrations after `20261124900001`.
 
+- **Grant work uses its own funding strip (ruling FR-aw, merge review I-1).** A funding client's grant documents (`grant_facts`) and strategy briefs (`grant_brief`) pass `funding: true`, and `runAiStructured` strips them with `grantSafe` (`src/lib/ai/funding-input.ts`; the kinds are `GRANT_STRIP_KINDS` in `step.ts`), not origin's `fundingSafe`. Grant documents are business records whose dates decide eligibility (Phase 1 spec `founded_on` and `min_years`; Phase 3 spec §19, 3A), so unlabelled dates, year and fiscal-year ranges, year columns, award and opportunity numbers and amounts reach the model as written. People's numbers (labelled IDs and accounts, SSNs, ITINs, cards, any other long number), labelled birth dates, statement and transaction lines and number words are still removed. Every other funding kind keeps `fundingSafe` unchanged. The shared cases are `tests/fixtures/grants/strip-cases.json`.
+
 ## Merge watch: shared files and objects the grant work changed
 
 Database functions and tables shared with the funding and vault lanes (each was re-created with its full body; a later lane's version must keep the grant lines):

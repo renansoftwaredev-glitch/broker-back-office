@@ -26,9 +26,12 @@ export const foldNumbers = (text: string): string => {
   const folded = text.normalize("NFKC").replace(HIDDEN, "").replace(DASHES, "-");
   return (asciiDigits(folded)?.text ?? folded).replace(ID_SHAPE, (shape) => shape.replace(/[ \t]/g, ""));
 };
+/** mask, but each long digit run `keep(run, at, text)` says yes to stays as written (the grant strip's dates and award numbers, ruling FR-aw). */
+export const maskKeeping = (line: string, keep: (run: string, at: number, text: string) => boolean) =>
+  stripSensitive(foldNumbers(line)).text.replace(SPOKEN, "[removed]").replace(DIGITS, (run: string, at: number, text: string) => (keep(run, at, text) ? run : "[removed]"));
 /** A line with card numbers, SSNs and any other long run of digits or number words removed (also used by Suggest reply, Task R4c-1), read
  *  folded (foldNumbers). */
-export const mask = (line: string) => stripSensitive(foldNumbers(line)).text.replace(SPOKEN, "[removed]").replace(DIGITS, "[removed]");
+export const mask = (line: string) => maskKeeping(line, () => false);
 
 export function transcriptText(sentences: readonly Sentence[], direction: "in" | "out"): string {
   const spoken = sentences.filter((s) => s.transcript.trim() !== "").toSorted((a, b) => a.sentence_index - b.sentence_index);

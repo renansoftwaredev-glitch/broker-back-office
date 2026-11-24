@@ -1,0 +1,24 @@
+{
+  "_": "Ruling FR-aw (merge review I-1): the grant strip (grantSafe) on a funding client's grant documents and strategy briefs. kept: reaches the model as written (fundingSafe removes part of each). removed: [text, what the model reads], the same under both strips. Read by tests/unit/ai/funding-input.test.ts and tests/integration/grants/extract.test.ts.",
+  "kept": [
+    "Incorporated 2004-03-15",
+    "FY2025-2026",
+    "Award NOAA-OAR-CPO-2012-2003041",
+    "Founded June 1, 2004 in Austin",
+    "Registered 03/15/1998, expires 2027-06-30",
+    "Revenue for 2022-2024",
+    "Years 2022 2023 2024",
+    "Budget $12500000",
+    "Total 12500000.00"
+  ],
+  "removed": [
+    ["SSN 123-45-6789", "SSN [removed]"],
+    ["Account 123456789", "Account [removed]"],
+    ["DOB 03/15/1990", "DOB [removed]"],
+    ["Ending balance 4,210.55", "[removed]"],
+    ["10/03 ACH DEPOSIT STRIPE TRANSFER 2,500.00", "[removed]"],
+    ["The owner's number is 123 45 6789", "The owner's number is [removed]"],
+    ["Employer Identification Number (EIN): 12-3456789", "Employer Identification Number (EIN): [removed]"],
+    ["Wire it to 000123456789", "Wire it to [removed]"]
+  ]
+}

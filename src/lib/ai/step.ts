@@ -17,7 +17,7 @@ import { KNOWLEDGE_BUDGET } from "@/lib/receptionist/knowledge-words";
 import { todayWords } from "@/lib/time";
 import { type AiJob, type AiJobOffCode, jobOffCode } from "./activity-words";
 import { hasAmount } from "./amounts";
-import { fundingSafe, fundingSafeJson } from "./funding-input";
+import { fundingSafe, fundingSafeJson, grantSafe } from "./funding-input";
 import { linkLike, SCHEME_LINK } from "./link-like";
 import { aiCostMicrocents } from "./prices";
 import { verifiedQuotes } from "./quotes";
@@ -301,15 +301,18 @@ export async function metered<T>(run: AiRun, model: string, call: () => Promise<
 const outUsage = (out: { model: string; tokens: { input: number; output: number }; costMicrocents: number }): AiUsage => ({ model: out.model, tokens: out.tokens, costMicrocents: out.costMicrocents });
 
 // F2-P fix round 1 (review I3): a structured call's JSON input with every string stripped (fundingSafeJson); text that is not JSON as text
-function safeJson(input: string): string {
+function safeJson(input: string, safe: (text: string) => string): string {
   let parsed: unknown;
   try {
     parsed = JSON.parse(input);
   } catch {
-    return fundingSafe(input);
+    return safe(input);
   }
-  return JSON.stringify(fundingSafeJson(parsed));
+  return JSON.stringify(fundingSafeJson(parsed, safe));
 }
+/** Ruling FR-aw (merge review I-1): the kinds whose funding strip keeps dates, years and award numbers (grantSafe): a customer's grant
+ *  documents and the strategy brief, business records whose dates decide eligibility. Every other kind gets fundingSafe. */
+export const GRANT_STRIP_KINDS: ReadonlySet<string> = new Set(["grant_facts", "grant_brief"]);
 
 /** Whether a call can be made at all: a client handed in (tests), else Trifecta's key (Task 92 C84: checked before a written reply is taken). */
 export const aiConfigured = (client?: Anthropic) => !!client || !!process.env.ANTHROPIC_API_KEY?.trim();
@@ -414,7 +417,7 @@ export async function runAiStructured<T>(step: {
   tokens: { input: number; output: number };
   costMicrocents: number;
 }> {
-  const data = step.funding ? safeJson(step.input) : step.input;
+  const data = step.funding ? safeJson(step.input, GRANT_STRIP_KINDS.has(step.kind) ? grantSafe : fundingSafe) : step.input;
   const maxTokens = step.kind === "grant_facts" ? GRANT_FACTS_MAX_TOKENS : step.kind in GRANT_RESEARCH_MAX_TOKENS ? GRANT_RESEARCH_MAX_TOKENS[step.kind as keyof typeof GRANT_RESEARCH_MAX_TOKENS] : STRUCTURED_MAX_TOKENS;
   return ask({ client: step.client, model: AI_MODELS[step.kind], system: step.system, data, schema: step.schema, maxTokens, timeoutMs: step.timeoutMs, effort: step.effort, run: step.run }, (answered) => {
     const parsed = step.schema.safeParse(answered.raw);

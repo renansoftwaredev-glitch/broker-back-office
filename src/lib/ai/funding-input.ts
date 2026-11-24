@@ -8,7 +8,7 @@
 // (its summary, a transaction, or two or more dated amounts on one line, as a pasted statement in a thread). Pure.
 // shortcut: dates and statement lines are matched by shape and words in English; a birth date or a statement line written another way gets
 // through. Widen the patterns if one is seen.
-import { foldNumbers, mask } from "@/lib/calls/transcript-text";
+import { foldNumbers, mask, maskKeeping } from "@/lib/calls/transcript-text";
 
 const REMOVED = "[removed]";
 // fix round 2 (re-review R2, m1): funding only: so the digit runs below see a number whole however it was spaced
@@ -68,27 +68,41 @@ function datedAmounts(line: string): number {
 // a full date in a year of birth: 1900 to 15 years ago
 const birthYear = (date: string, now = new Date().getUTCFullYear()) => (date.match(/\d{4}/g) ?? []).some((y) => Number(y) >= 1900 && Number(y) <= now - 15);
 
-export function fundingSafe(text: string): string {
+// Ruling FR-aw (merge review I-1): the long digit runs the grant strip leaves as written: years alone (a range, a fiscal year, a year
+// column), a full date with dashes or dots (ISO, or month first), an amount with cents or after "$", and an award or opportunity number
+// right after its capitals ("CPO-2012-2003041", "FY2025-2026"). Every other run (an unlabelled SSN, EIN or account number) is removed.
+// shortcut: shapes only; an award number after a space ("FAIN 12345678") or an amount with neither cents nor "$" is still removed, and a
+// capitals-and-dash label ("ACCT-0001234567") keeps its number. Widen or narrow the shapes if one is seen.
+const YEAR = "(?:19|20)\\d\\d";
+const MD = "(?:0?[1-9]|1[0-2])[.-](?:0?[1-9]|[12]\\d|3[01])";
+const KEPT_RUN = new RegExp(`^(?:${YEAR}(?:[ .-]${YEAR})+|${YEAR}[.-]${MD}|${MD}[.-]${YEAR}|\\d+\\.\\d\\d)$`);
+const keptRun = (run: string, at: number, text: string) => KEPT_RUN.test(run) || /(?:\$\s?|[A-Z]-?)$/.test(text.slice(Math.max(0, at - 2), at));
+
+function strip(text: string, grant: boolean): string {
   // re-review R1: the dated amounts are counted before the mask, whose digit runs can join an amount to the next row's date ("120.00 10-06")
   const rows = fundingFold(text)
     .split("\n")
     .map((line) => (datedAmounts(line) >= 2 ? REMOVED : line))
     .join("\n");
-  return mask(rows)
-    .replace(LABELLED_NUMBER, `$1${REMOVED}`)
-    .replace(LABELLED_DATE, `$1${REMOVED}`)
-    .replace(ANY_DATE, (date) => (birthYear(date) ? REMOVED : date))
+  const labelled = (grant ? maskKeeping(rows, keptRun) : mask(rows)).replace(LABELLED_NUMBER, `$1${REMOVED}`).replace(LABELLED_DATE, `$1${REMOVED}`);
+  // FR-aw: an unlabelled full date stays in grant work (a founding date, an expiry); a labelled birth date went just above
+  return (grant ? labelled : labelled.replace(ANY_DATE, (date) => (birthYear(date) ? REMOVED : date)))
     .replace(STATEMENT_LINE, REMOVED)
     .replace(DATED_LINE, REMOVED)
     .replace(TRANSACTION_LINE, REMOVED);
 }
 
-/** fundingSafe on every string of a JSON value (runAiStructured's input), the structure kept; re-review m6: a number is read as its text, and
- *  one that reads as sensitive ("123456789") becomes "[removed]". */
-export function fundingSafeJson(value: unknown): unknown {
-  if (typeof value === "string") return fundingSafe(value);
-  if (typeof value === "number") return fundingSafe(String(value)) === String(value) ? value : REMOVED;
-  if (Array.isArray(value)) return value.map(fundingSafeJson);
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, fundingSafeJson(v)]));
+export const fundingSafe = (text: string): string => strip(text, false);
+/** Ruling FR-aw: fundingSafe for a funding client's grant documents and strategy briefs (step.ts GRANT_STRIP_KINDS), which are business
+ *  records whose dates decide eligibility: unlabelled dates, years, award numbers and amounts stay; everything else fundingSafe removes goes. */
+export const grantSafe = (text: string): string => strip(text, true);
+
+/** `safe` (fundingSafe, or grantSafe) on every string of a JSON value (runAiStructured's input), the structure kept; re-review m6: a number
+ *  is read as its text, and one that reads as sensitive ("123456789") becomes "[removed]". */
+export function fundingSafeJson(value: unknown, safe: (text: string) => string = fundingSafe): unknown {
+  if (typeof value === "string") return safe(value);
+  if (typeof value === "number") return safe(String(value)) === String(value) ? value : REMOVED;
+  if (Array.isArray(value)) return value.map((v) => fundingSafeJson(v, safe));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, fundingSafeJson(v, safe)]));
   return value;
 }
