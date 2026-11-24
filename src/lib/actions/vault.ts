@@ -138,8 +138,8 @@ export async function saveVaultValue(input: { client_id: number; contact_id: num
 
 // C603 (EN1000 B14): a stored account number changes only after a call-back to the contact's number on file (never a number given in the
 // request to change it), recorded here by the person who called; the database keeps who, when and the number, and allows one change
-// within 24 hours. Fix round 1 (EN1024): only to a number known for 30 days and from before the account number was saved (VT003), and
-// with the confirmed new account's last four, which the saved number must end in (VT004).
+// within 24 hours. Fix round 1 (EN1024): only to a number on file unchanged for 30 days (VT003; fix 1b: whenever the account number was
+// saved), and with the confirmed new account's last four, which the saved number must end in (VT004).
 const REPLACE_POWER = "Only owners, admins and staff with vault access can replace a stored value.";
 const CALL_BACK_FIRST =
   "A stored account number changes only after a call-back. Call the contact on the number on file, confirm the new account with them, press Record the call-back, then save the new number.";
@@ -157,7 +157,7 @@ export async function recordCallBack(input: { client_id: number; contact_id: num
     }
     if (error?.code === "VT003") {
       throw fail(
-        "The phone number on file changed recently (in the last 30 days, or since the account number was saved), so it is not a known number. Call a number you knew before the change, or wait until the number on file is 30 days old.",
+        "The phone number on file changed in the last 30 days, so it is not a known number yet. Call a number known before the change, or wait until it is 30 days old.",
       );
     }
     if (error) throw vaultFailure(error, "record the call-back", REPLACE_POWER);
