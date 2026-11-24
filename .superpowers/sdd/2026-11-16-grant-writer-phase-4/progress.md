@@ -727,3 +727,15 @@ What is actually built and tested (F6). The spec and plan describe targets; this
   - A review at brief 246's scale carries up to about 140,000 characters (about $0.16 a call in input), so WL2's 37 review calls take most of the $12.
   - The diagnostic queued one job by SQL (job 4442, run 234, no audit row).
 - FW-f review dispatched (opus), package `review-ce793a521..157facc53.diff`.
+- FW-f review (opus, `task-fwf-review.md`): spec ❌, quality Needs fixes; 0 C, 4 I, 6 M.
+  - I1: criteria that no section holds, with their guidance and claims, reach no plan.
+  - I2: the narrowed input drops refs the spec gives the plan (award records, approved requirements, submission and budget rules, budget and missing-evidence claims, patterns); 45 of WL1's 237 cited keys are lost.
+  - I3: the scrub lets short prompt quotes, JSON echoes, header values, `Basic` credentials and cookie pairs into `error_message`.
+  - I4: untied guidance would push every plan past the guard.
+  - Named risks: (c) the guard and (e) `grant_writing_run_add` hold; (a), (b) and (d) do not, or only partly.
+- Ruling FW-f-e: revert FW-f-a. The plan's input goes back to Task 6's full input under `plan-1` — why: the 400 was the workspace usage limit, not size; the spec gives the plan the whole research; about 50,000 tokens is valid for the model — cost if wrong: higher spend per plan call (brief 246: about $0.20 real, $0.95 at its worst case), which WL2 measures. A spec-level narrowing or prompt caching is a follow-up.
+- Rulings for the fix round:
+  - The guard (FW-f-b) is kept, sized from the model's context window, and made read-only.
+  - FW-f-d: the words on `input_too_large` say the research is too large to send in one piece and the text can be written by hand.
+  - I3: `error_message` is stored only from an API response body, scrubbed and cut; SDK errors store a fixed name only.
+- FW-f fix round 1 dispatched (resumed implementer), findings `task-fwf-round1-findings.md` (FW-f-e, the guard sizing, FW-f-d, I3, M1, M3 to M6; M2 moot). FIX_BASE 157facc5.
