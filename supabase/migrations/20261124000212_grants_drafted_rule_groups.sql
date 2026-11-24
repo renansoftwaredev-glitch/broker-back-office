@@ -1,4 +1,5 @@
--- Grant intelligence Phase 3 FR-7 (ruling FR-bg; task-fr7-brief.md §1), with fix round 1 (ruling FR-bh; fr7-review.md F1 to F6, F9, F11).
+-- Grant intelligence Phase 3 FR-7 (ruling FR-bg; task-fr7-brief.md §1), with fix round 1 (ruling FR-bh; fr7-review.md F1 to F6, F9, F11)
+-- and fix round 2 (ruling FR-bj; fr7-fix1-re-review.md): every unclear case fails toward needs verification, as drafting did before FR-7.
 -- Phase 4's WL2 on EPA-OLEM-OBLR-26-02 drafted each entry of the notice's who-may-apply list as its own hard rule (10 of them), and the
 -- definition of a local government as a rule too. The engine requires every approved hard rule on its own (eligibility/decide.ts), so
 -- approving one entry refused every other type of applicant. 20261124000211 is unchanged; each function re-created here carries its full body
@@ -8,7 +9,7 @@
 --    draft ONE applicant_type rule over every code they name, which the engine already reads as any of them (comparators.ts byCodes); a list
 --    with an entry no code names adds 25 ("Others: see the eligibility text"), so a type the codes miss is checked by hand, never refused. The
 --    rule quotes the funder's words from the list's first entry to its last. The applicant types of one quoted sentence draft one rule too. A
---    definition of applicant types, or one with no figure, drafts no rule; one that narrows with a figure is an `other` rule judged by hand.
+--    definition of applicant types drafts no rule; any other definition is an `other` rule judged by hand.
 --  * public.grant_profile_item_remove (as 20261124000207): the rule a removed statement drafted is found by the statements behind it
 --    (item_ids), so removing any entry of a list resets the list's rule, as removing a statement resets its own rule (ruling T28a-a I-A).
 
@@ -17,14 +18,14 @@
 -- Whether p_quote opens by saying what a term means: an optional "For purposes of ...," and "The term", then up to eight words with no
 -- comma or full stop and none of the words a rule's own sentence uses (must, may, which ...), then "means", "shall mean", "is defined as" or
 -- "has the meaning". "Located in an area that means ..." or "as defined in section 45D" is not one, and neither is a quote that says must or
--- shall anywhere ("Eligibility means the applicant must be ...", F9). No API role calls it.
+-- shall anywhere but in "shall mean" ("Eligibility means the applicant must be ...", F9). No API role calls it.
 create function private.grant_is_definition(p_quote text) returns boolean
 language sql immutable set search_path = ''
 as $$
   select coalesce(p_quote ~* ('^\s*(for (the )?purposes? of [^,]{1,150},\s*)?(the terms?\s+)?'
     || '((?!(must|shall|may|will|would|should|can|cannot|could|not|only|what|which|that|who|whose)\M)[^\s.;:,]+\s+){1,8}'
     || '(means|shall mean|is defined as|are defined as|has the meaning|have the meaning)\M')
-    and p_quote !~* '\m(must|shall)\M', false);
+    and p_quote !~* '\mmust\M|\mshall\M(?! mean)', false);
 $$;
 revoke execute on function private.grant_is_definition(text) from public, anon, authenticated, service_role;
 
@@ -35,20 +36,25 @@ drop function private.grant_profile_drafts(bigint, bigint);
 -- The rules p_agency_id's approval of p_profile_id drafts: each eligibility statement the agency kept (its own included; a removed one, and
 -- any whose builds_on chain reaches one, left out), an official requirement with its quote. A kind spec §8.3 does not map, or a value that
 -- does not fit its kind (private.grant_rule_fits), is `other` with no parameters. As 20261124000106's insert. FR-7:
---  * A definition drafts no rule when it is an applicant_type statement or states no figure; any other is an `other` rule, judged by hand,
---    and never a list entry (F6: "Local government means a county or city of under 50,000 people" narrows the codes beside it).
+--  * A definition drafts no rule when it is an applicant_type statement; any other is an `other` rule, judged by hand, and never a list
+--    entry (F6: "Local government means a county or city of under fifty thousand people" narrows the codes beside it).
 --  * A list entry is an applicant_type statement, or an `other` one that sets no condition of its own (none of must, shall, required, needs,
 --    ineligible, only, unless, cannot, not, no, at least, more, fewer or less than, minimum, maximum, limited to, except, excluded,
 --    prohibited; F1). A bulleted one follows, in its own window's text, a bullet, a dash, the Symbol-font bullet U+F0B7, "(a)", "1." or
 --    "iv)", or a line break (F3).
 --  * The statements of one document version (all its windows: offsets are the document's, F2) in order make runs of entries. Any other
 --    statement ends a run, and so does what lies between two entries: a colon (a new lead-in), more than 400 characters with no statement,
---    text no one window holds, or a heading word (ineligible, not eligible, excluded, partners, subrecipients, subawards, contractors; F5).
---  * A run's list is from its first bulleted entry to its last, all between included (a note inside a bullet), and the applicant_type
---    entries before the first (a sentence of types just before the list, F4), when it has two bulleted entries and an applicant type. When
---    the 300 characters before the run's first entry say all of it must be met (must, shall, all, each, both, every, required, following
---    criteria or requirements, and not one, any or either of), only its applicant_type entries join; its `other` entries stay rules of
---    their own (F1).
+--    text no one window holds, or a heading word (ineligible, not eligible, excluded, partners, subrecipients, subawards, contractors,
+--    co-applicants, subgrantees, collaborating, secondary, fiscal agents; F5).
+--  * A run's list is from its first bulleted entry (b0) to its last, all between included (a note inside a bullet), and the applicant_type
+--    entries before b0 whose quote says none of only, must, shall, lead, primary or prime (a sentence of types just before the list, F4),
+--    when it has two bulleted entries and an applicant type. Its lead-in is the text from 300 characters before the run's first entry up to
+--    b0, through the quotes of the rows before b0, read in one window (round 2):
+--      - one that cannot be read in one window, or says all, each, both, every, following criteria or following requirements, groups
+--        nothing: every entry keeps its own rule (F1b);
+--      - an `other` entry joins only when the lead-in says none of must, shall or required and its last sentence reads as a list of who may
+--        apply (one, any or either of; may apply; eligible applicants, entities or organizations are or include; include). Otherwise each
+--        `other` entry keeps its own rule, judged by hand (F1).
 --  * A list drafts one applicant_type rule over every code it names, plus 25 when one entry is `other`, quoting the document's text from the
 --    first entry to the last (across two windows when it must be; cut to 5,000 characters).
 --  * Outside a list, applicant_type statements of one quote (one sentence naming several types) draft one rule over their codes.
@@ -72,7 +78,7 @@ as $$
   ), e as (
     select e0.id, e0.doc, e0.section_id, e0.char_start, e0.char_end, e0.quote, case when e0.def then 'other' else e0.kind end as kind,
            case when e0.def then '{}'::jsonb else e0.rule end as rule, e0.url, e0.cite, e0.s_text, e0.s_start, e0.s_end, e0.def
-    from e0 where not (e0.def and (e0.kind = 'applicant_type' or e0.quote !~ '[0-9]'))
+    from e0 where not (e0.def and e0.kind = 'applicant_type')
   ), m as (
     select e.*,
       not e.def and e.char_start is not null and e.s_text is not null
@@ -94,22 +100,40 @@ as $$
     from p
   ), r as (
     select q.*, sum(case when not q.entry or not coalesce(q.prev_entry, false) or q.gap is null or char_length(q.gap) > 400
-                           or q.gap ~* '(:|\m(ineligible|not eligible|excluded|partners?|sub-?recipients?|sub-?awards?|contractors?)\M)' then 1 else 0 end)
+                           or q.gap ~* ('(:|\m(ineligible|not eligible|excluded|partners?|sub-?recipients?|sub-?awards?|contractors?|co-?applicants?'
+                                        || '|sub-?grantees?|collaborat\w*|secondary|fiscal agents?)\M)') then 1 else 0 end)
                 over (partition by q.doc order by q.char_start, q.id) as run
     from q
   ), l as (
     select r.*, count(*) filter (where r.bulleted and r.entry) over w as bullets,
            min(r.char_start) filter (where r.bulleted and r.entry) over w as b0, max(r.char_start) filter (where r.bulleted and r.entry) over w as b1,
-           first_value(r.char_start) over wo as r0, first_value(r.s_text) over wo as r_text, first_value(r.s_start) over wo as r_s_start
-    from r window w as (partition by r.doc, r.run), wo as (partition by r.doc, r.run order by r.char_start, r.id)
+           first_value(r.char_start) over wo as r0, first_value(r.section_id) over wo as r_section,
+           first_value(r.section_id) over wb as b_section -- b0's window
+    from r window w as (partition by r.doc, r.run), wo as (partition by r.doc, r.run order by r.char_start, r.id),
+                  wb as (partition by r.doc, r.run order by r.bulleted and r.entry desc, r.char_start, r.id)
   ), t as (
-    -- the lead-in: up to 300 characters before the run's first entry, in its window
-    select l.*, substr(l.r_text, greatest(l.r0 - l.r_s_start - 300, 0) + 1, least(l.r0 - l.r_s_start, 300)) as lead from l
+    -- the lead-in: from 300 characters before the run's first entry (r0) up to b0, through the rows before b0, in a window that holds the
+    -- rows (b0's, else r0's), clipped at that window's start; null when neither holds them. `last` is its last sentence, bullets aside.
+    select l.*, w.lead, substring(regexp_replace(w.lead, '[\s•●○◦▪▫■□‣⁃∙·➢►▶✓✔❖*–—\uF0B7-]+$', '') from '([^.!?]*[.!?]?)$') as last
+    from l
+    left join public.grant_knowledge_sections bs on bs.id = l.b_section
+    left join public.grant_knowledge_sections rs on rs.id = l.r_section
+    cross join lateral (select case
+        when bs.char_start <= l.r0 then substr(bs.text, greatest(l.r0 - 300, bs.char_start) - bs.char_start + 1, l.b0 - greatest(l.r0 - 300, bs.char_start))
+        when rs.char_end >= l.b0 then substr(rs.text, greatest(l.r0 - 300, rs.char_start) - rs.char_start + 1, l.b0 - greatest(l.r0 - 300, rs.char_start))
+      end as lead) w
   ), u as (
-    select t.*, coalesce(t.entry and t.bullets >= 2 and t.char_start <= t.b1 and (t.char_start >= t.b0 or t.kind = 'applicant_type')
-                         and (t.kind = 'applicant_type'
-                              or not (t.lead ~* '\m(must|shall|all|each|both|every|required|following criteria|following requirements)\M'
-                                      and t.lead !~* '\m(one|any|either) of\M')), false) as listed
+    select t.*, coalesce(case
+        when not (t.entry and t.bullets >= 2 and t.char_start <= t.b1) then false
+        -- F1b: a lead-in that cannot be read, or says all of the list must be met, groups nothing
+        when t.lead is null or t.lead ~* '\m(all|each|both|every|following criteria|following requirements)\M' then false
+        -- F4: a row before b0 joins only as a type that restricts nothing
+        when t.char_start < t.b0 then t.kind = 'applicant_type' and t.quote !~* '\m(only|must|shall|lead|primary|prime)\M'
+        when t.kind = 'applicant_type' then true
+        -- F1: an `other` entry joins only under a lead-in that reads as a list of who may apply
+        else t.lead !~* '\m(must|shall|required)\M'
+             and t.last ~* ('\m(one|any|either) of\M|\mmay apply\M|\meligible (applicants|entities|organizations) (are|include)\M|\minclude\M')
+      end, false) as listed
     from t
   ), g as (
     select u.*, case
