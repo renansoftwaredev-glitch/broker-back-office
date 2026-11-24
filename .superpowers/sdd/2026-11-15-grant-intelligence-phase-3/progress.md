@@ -1894,3 +1894,111 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
   - The old overlay baseline (design:375, loading:100, navigation:47) passes on next 16.4.6.
   - The lock was released at 10:58:36Z; it held our line.
 - MERGE GATE: closed. merge/grant-p3 is created at the head after this ledger commit, and its sha goes to Phases 4 and 5. Nothing is pushed: a push to origin/main is the release lane's step and needs Renan's push yes.
+- Phase 4's WL2 built a real brief on EPA-OLEM-OBLR-26-02 with b7458b62 plus 9608e671 and c051dc32 (the extract-2 prompt): 23 calls, `$4.08, approved as Proceed. Their findings:
+  - (1) each who-may-apply entry was drafted as its own hard rule (10), and a definition was drafted as a rule too. The engine makes every approved hard rule must-meet, so approving one makes every other applicant type Ineligible.
+  - (2) the rubric is flat: sub-criteria have no parent, 2.d appears twice, and 3 general statements count as criteria (37 criteria).
+  - (3) brief call 1 wrote 15,663 tokens against the 16,000 cap.
+  - (4) 4 of 8 windows needed more than 8,000 tokens (up to 10,530), so the 16,000 cap holds.
+- Ruling FR-bg: FR-7 (opus, brief task-fr7-brief.md) on merge/grant-p3.
+  - (1) one any-of rule per list, and no rule from a definition. This is a correctness bug that rejects eligible applicants.
+  - (2) nest sub-criteria under their parents and collapse duplicates. The general-statement issue is likely fixed by extract-4; it is checked without a paid call, and the prompt is not changed again (FR-bf).
+  - (3) the brief cap goes to 20,000.
+  - No paid calls. Then the suites, and claude/grant-intelligence-8d6ac1 fast-forwards.
+  - Cost if wrong: one small migration and a contract note for Phase 4.
+- Phase 4 FYI: the model API refuses their key's workspace with 400 invalid_request_error 'You have reached your specified workspace API usage limits ... regain access on 2026-12-01 00:00 UTC'. Our .env.local key may share that workspace. No Phase 3 paid call is planned now: FR-7 makes no live calls, and L2 to L5 have no runner. Any later live run needs Renan to raise the limit in the Console. Phase 4 has asked him. No action here.
+- FR-7: DONE_WITH_CONCERNS. 5285c1ce (one any-of rule per list; a definition drafts none), 7bc2c366 (sub-criteria nest by parent_item_id; duplicates collapse), 9474ebcd (brief cap 20,000). New migration 000212. Both branches are at 9474ebcd.
+  - Runs: npm test 13,868 (P5's 2 fail); test:db 364 files, 17,652 tests; test:int 1,705; eval 102/5; typecheck and lint clean; e2e for research, drafted-rules, strategy and guided-journey, 40 passed.
+  - The L1 plan is now `$48.52.
+  - For Phase 4: no new field; more criteria carry parent_item_id; the list drafts one applicant_type rule; each brief call reserves up to `$0.08 more.
+  - Concerns:
+    - the implementer read Phase 4's stack (port 59322) read-only for evidence;
+    - the grouping relies on bullets and the absence of condition words;
+    - a definition's real limit now gives needs verification;
+    - a literal U+F0B7 sits in the migration's regex;
+    - "(2)" nesting after a numbered criterion;
+    - extract-4's general-statement fix is unverified without a paid call.
+- FR-7 review (opus, medium) dispatched; eligibility correctness is its focus.
+- FR-7 review (opus, medium): changes required. 1 Critical, 5 Important, 5 Minor (fr7-review.md).
+  - F1 (Critical): a must-meet bulleted list holding an 'other' condition becomes any-of, so that condition is lost and the applicant reads as Eligible.
+  - F2 to F6: a list across two windows stays split; a list with no glyphs stays split; an applicant-type sentence beside a list still refuses list members; two lists with no colon between them merge; a definition that narrows a coded type is lost.
+  - F7 to F11: Minors.
+  - Nesting, the 20,000 cap and the re-created functions pass.
+- Ruling FR-bh: all eleven are fixed in FR-7 fix round 1, with 000212 edited in place (it was never sent to anyone) and proven by a clean reset. Too loose is worse than too strict, because a lost condition reads as Eligible. The implementer was resumed. Phase 4 is told only after the round lands and is reviewed.
+- PUSH (Renan, typed: 'Push the branch'; this answers 'Push merge/grant-p3 to GitHub as a branch for the release lane?'): merge/grant-p3 was pushed to origin as a new branch at 9474ebcd, and it tracks origin/merge/grant-p3. Nothing else was pushed: not main, not claude/grant-intelligence-8d6ac1. The head still holds FR-7's known Critical (F1: a must-meet list can become any-of), and the fix round is running. Ruling FR-bi: push the fix round's commit too once it lands and its review passes, and tell the parent the branch is not release-ready until then. Cost if wrong: a release lane takes a head with a known rule bug; the parent note guards against that.
+- FR-7 fix round 1: 856b8e0a fixes F1 to F11, with 000212 edited in place and proven by a clean reset.
+  - Runs: pgTAP 20/20 (9 RED first); unit 140; test:db 364 files, 17,660 tests; npm test 13,869 of 13,872 (P5's 2 fail, plus sam-listings, which ran beside test:db and passed alone 78/78); test:int 1,705; eval 102/5; typecheck and lint clean; e2e research, drafted-rules and strategy, 31 passed.
+  - On WL2's EPA data: 15 rules, the list as one rule {07, 11, 12, 25}, its largest gap 180 characters.
+  - Accepted concerns, all of which fail too strict or are judged by hand:
+    - F3 does nothing on stored text, since normalizeText removes newlines;
+    - the lead-in can read a dropped definition;
+    - a condition word inside an any-of entry splits the list;
+    - #1060 conflicts with the list, and the reviewer should reject it (Phase 4 is told);
+    - a kept definition loses its kind.
+  - FR-7 fix re-review (opus, medium) dispatched; 'never too loose' is its focus.
+- FR-7 fix re-review (opus, medium): changes required. 1 Critical, 3 Important, 2 Minor (fr7-fix1-re-review.md).
+  - F1 is fixed only for its exact wording. The default stays any-of, so 8 too-loose texts remain: lead-in words the regex misses; a lead-in sitting in the gap; a lead-in inside the first quote; a stray 'any of'; codes OR'd under 'all'; a restricting sentence joining a list; a role heading that is not on the list; a narrowing definition with no digit.
+  - F2, F7, F10, F11, the function's security and the tests pass.
+- Ruling FR-bj: flip the design so it fails safe.
+  - An other entry joins only on a positive any-of lead-in read up to b0, taken from the lead's last sentence.
+  - Under all, each, both or every, nothing groups.
+  - F4's join is gated on restriction words. F5's heading words are widened.
+  - Only applicant_type definitions are dropped. F9 gets its fix.
+  - Every unclear case gives needs verification, as before FR-7.
+  - One pgTAP case per too-loose text.
+  - Cost if wrong: WL2's list may split into by-hand rules, which is safe and fixable by staff.
+  - Fix round 2 dispatched; merge/grant-p3 is not pushed until its review passes.
+- Phase 4 (on Renan's word in their session) takes merge/grant-p3 at 302bfbe9, the last closed gate. They do not take the FR-7 rounds until we send a closed sha. Their migrations are re-stamped to 20261124000300 and up, in steps of 10. Ours stay under 000300; FR-7 uses 000212, which fits. No reply needed now; the closed FR-7 sha goes to them when ready.
+- FR-7 fix round 2: 9bddb591, with 000212 edited in place and a clean reset.
+  - pgTAP 29/29 (8 new, RED first); related files 158; test:db 364 files, 17,669 tests; npm test 13,870 (P5's 2 fail); typecheck and lint clean; e2e drafted-rules and research, 18 passed.
+  - WL2 now drafts 22 rules: the 3 coded entries become one rule {07, 11, 12}, and the 7 uncoded entries each become a by-hand rule, because the lead-in read hits the dropped definition.
+- Ruling FR-bk: round 3, one targeted change.
+  - The lead-in cuts out dropped definitions and reads back to the previous non-definition statement, capped at 1,000 characters. The any-of test still uses the cleaned last sentence.
+  - Nothing loosens: there is no new positive word, and the F1b and F4 gates are unchanged. All 8 too-loose texts are re-checked.
+  - Why: 7 separate by-hand list entries invite a non-expert to mark an eligible applicant Ineligible, which is the WL2 bug class.
+  - Cost if wrong: one more small round.
+- FR-7 fix round 3: f587a013 (pgTAP 30/30; test:db 17,670; npm test bar P5's 2; e2e drafted-rules 3 passed). It did NOT group WL2: the lead's last sentence is the list's first bullet, or 'Organization types are consistent with definitions...', not the 'may apply' sentence. Its commit message 'WL2 groups again' overstates it; round 4's message says so. The implementer's untested variant (positive test over the whole cleaned lead) groups WL2 into 15 rules with the 8 too-loose texts still safe.
+- Ruling FR-bl: round 4 takes the variant, with precedence. A must, shall, required, all, each, both or every in the lead's last sentence wins over an earlier positive phrase. Three new RED-first cases: a stray 'any of' with a bare must; 'include' then 'Each applicant must'; WL2's real shape. Cost if wrong: one more round.
+- FR-7 fix round 4: 2da3155a, with 000212 in place and a clean reset.
+  - The any-of test reads the whole cleaned lead-in. The whole-lead must-meet gates come first, so must-meet wins wherever it stands.
+  - pgTAP 33/33 (the WL2 shape RED first); test:db 17,673; npm test bar P5's 2; typecheck and lint clean; e2e drafted-rules 3 passed.
+  - WL2 now drafts 15 rules: the ten entries form one rule {07, 11, 12, 25}, and the definition drafts nothing.
+- A combined re-review of rounds 2 to 4 (opus, medium) was dispatched, focused on adversarial too-loose texts. Push and the sha to Phase 4 follow if it passes.
+- FR-7 rounds 2 to 4, combined re-review (opus, medium): changes required. 1 Critical: the whole-lead positive phrase loosens must-meet lists, in 5 texts. Text 5, 'Eligible applicants are organizations that: • Have 501(c)(3) • Serve Appalachia', has a positive phrase yet must be met in full. Also 2 Important (the lead-in boundary; missing tests) and 1 Minor. The 8 earlier texts are safe, and WL2's code 25 is right.
+- Ruling FR-bm (fix round 5, the last, given to a fresh implementer one tier up, fable):
+  - Stop guessing from the lead-in. A pure coded type list groups any-of, unless the lead-in says all, each, both or every.
+  - A mixed list (any uncoded or other entry) drafts ONE by-hand rule over the whole list, so staff decide once, with no codes rule beside it.
+  - F4 is gated; only applicant_type definitions are dropped.
+  - Why: wording cannot tell any-of from must-meet (text 5). A single by-hand rule can never lose a condition and avoids 7 separate decisions.
+  - Cost: WL2's list needs one staff decision instead of auto-passing a 501(c)(3).
+  - Brief: task-fr7-round5-brief.md.
+- FR-7 fix round 5 (fable): 9b01c0b4, with 000212 in place and a clean reset.
+  - pgTAP 40/40 (RED 20/40 first); test:db 17,680; npm test bar P5's 2; typecheck and lint clean; e2e drafted-rules 3 passed.
+  - WL2 drafts 15 rules; the ten entries become ONE by-hand rule, with no codes rule.
+  - Of the 13 too-loose texts, 8 draft one by-hand rule and 5 draft separate rules (fix1-3 to 7, unchanged). None is too loose.
+  - Concerns:
+    - a pure type list under a bare 'must:' groups any-of, as the ruling said;
+    - removing a middle entry leaves the by-hand rule approved;
+    - Phase 4's stack is empty, so WL2 was checked from round 1's export;
+    - the commit trailer names Fable 5.2, which is accurate.
+  - Review of round 5 (opus, medium) dispatched. The fix-round breaker has tripped (round 5), so its findings are adjudicated.
+- FR-7 round 5 review (opus, medium): changes required. 0 Critical, 4 Important, 2 Minor. All 13 earlier texts fail safe. Still too loose:
+  - A: a conjunctive list of coded entries with no gate word ('Applicants must: • private IHE • 501(c)(3)');
+  - B: a coded entry whose quote carries a condition ('Nonprofit organizations that serve rural counties');
+  - C: a bridging sentence inside a run;
+  - D (from round 2): an applicant_type definition that is itself the rule is dropped.
+  - Minor: concern 2, and test gaps.
+- Ruling FR-bn (breaker tripped; the controller adjudicates): A to D are load-bearing, because a too-loose result gives a wrong Eligible. Round 6 goes to the same fable implementer, with the review's exact cheapest fix:
+  - only bare type names count as coded (a helper function);
+  - in-list gaps must hold only bullets, punctuation and and/or;
+  - an applicant_type definition is dropped only when it is a bare type.
+  Every change fails toward one by-hand rule or separate rules. Concern 2 goes to the follow-ups. Cost if wrong: one more pass.
+- 2026-11-24 (new controller session local_c3f99837, after Renan's account change; Renan: "Finish our grant thing we are working on"): this session now runs Phases 3, 4 and 5 itself; the old sessions are gone and nothing was running. Docker Desktop started again. Round 6 (FR-bn) goes to a fresh fable implementer with task-fr7-round6-brief.md, because the old one was stopped after writing its RED tests (uncommitted, kept). Added to FR-bn: the one-quote rule (`q`) is checked for the same loss, and the implementer attacks its own SQL with ten texts.
+- FR-7 fix round 6 (fable, fresh): 5e03dbd77. pgTAP 68/68, test:db 17,708, npm test bar P5's 2, typecheck and lint clean, e2e drafted-rules 3 passed; WL2 15 rules with its list one by-hand rule. It found six more too-loose texts of its own and fixed them, and the one-quote loss (`q`) was real and is fixed. Left: a place or adjective ("Counties in Ohio") still counts as a bare type name.
+- Ruling FR-bo (controller adjudication after the breaker): the bare-type test turns from a blacklist to a closed vocabulary of grants.gov's type names; anything else drafts one by-hand rule. Why: each blacklist round left another loose text, and a wrong Eligible is the one result that must not happen. Cost if wrong: staff judge more lists by hand, once each per customer. Round 7 goes to the same implementer (task-fr7-round7-brief.md); then one fresh review of rounds 6 and 7 together.
+- FR-7 round 7 (fable): 76d278976, the closed vocabulary. pgTAP 82/82; test:db 17,722; npm test bar P5's 2; typecheck and lint clean; e2e drafted-rules 3; WL2 still 15 rules. A fresh opus review of rounds 6 and 7 dispatched (reads the commit, not the tree). In parallel: the merge of origin/main 880d6335c and the re-stamp to 20261124100NNN (task-main-merge-2-brief.md, opus).
+- FR-7 rounds 6 and 7 review (opus, fresh; fr7-round7-review.md): CHANGES REQUIRED, 0 Critical, 8 Important, 11 Minor. Every Important is the same class: SQL reads from wording that a list means any-of.
+- Ruling FR-bp (controller): the any-of decision from a document's wording is removed. A list, and one quote naming several types, drafts one `other` rule judged by hand; no definition is dropped; a single applicant_type statement keeps its codes rule. Why: Grants.gov's structured codes (origin source_field) already draft the automatic any-of rule, seven rounds of wording tests did not converge, and deleting the branch removes the whole class. Cost if wrong: staff judge one more rule by hand per grant whose list came only from a document, once per customer. Round 8 (task-fr7-round8-brief.md) starts when the main merge and re-stamp have landed, because they touch the same file.
+- Main merge 2 (opus): 131721ab5 (origin/main 880d6335c), 92eed7810 (132 grant migrations now 20261124100001-100212), bd8a3aa28 (a saved contract in the one-off send shows its malware check). Gate: typecheck, lint, build; npm test bar P5's 2; test:db 17,848; test:int 1,721; eval 102; e2e 259 targeted, 2 failed under load and 54 of 54 alone; EN861 passed. Round 8 (FR-bp) dispatched to a fresh opus implementer.
+- FR-7 round 8 (opus, fresh): 604031ec5 (the any-of branch deleted: migration 322 to 183 lines) and 5011a8c90 (null AI limit). pgTAP 65/65; test:db 17,831; npm test bar P5's 2; e2e 40 passed; WL2 15 rules. Ruling FR-bq: concern 1 accepted (a grant with no applicant codes on its record stays at Needs verification until staff add an applicant type rule: the safe side). Scoped re-review sent to the round-7 reviewer; Phase 4's sync S4 starts in parallel.
+- FR-7 round 8 re-review: all 8 earlier Important findings ADDRESSED; 1 Important left (an approved by-hand list rule survives removing a middle entry). Ruling FR-br: fixed now (reset the rule when more than one statement is behind it), with the Minors that are words or one line; a single statement with several codes keeps its codes rule and the words say so. Round 9 to the round-8 implementer; then FR-7 closes without another review (the fix is the reviewer's own).
+- FR-7 round 9 (same implementer): 0931c6b7b. pgTAP 85/85; test:db 17,851; grants unit 2,022; e2e 18; WL2 15 rules. The reset also expires the judgements on that rule (Ruling FR-bt: accepted; a judgement made on words that changed must be made again; cost if wrong: one more judgement). FR-7 is CLOSED at 0931c6b7b; Phase 3 is closed on merge/grant-p3.
