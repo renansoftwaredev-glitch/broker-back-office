@@ -1,0 +1,69 @@
+# Grant Phase 5 bridges B4 and B5 (design and plan)
+
+Date: 2026-11-24. Branch `claude/grant-operations-p5`, after the merge of `merge/grant-p3` that holds Phase 4.
+Source rows: dependency map B4 and B5, contracts C-2 and C-5 (`2026-11-16-grant-platform-contracts-v1.md`), Phase 4's contract §12 on C-2 and C-5.
+
+Renan's rules that bind here: decide from facts and log each decision; design for an operator who knows nothing about grants; every feature is a
+whole flow (where results land, who is told, what comes next); client-facing words promise nothing and name no tool (FC32).
+
+## B4. The released client package becomes the version the client approves
+
+### The flow
+
+1. An owner or admin presses "Release to the client" on Phase 4's Release page (`releaseToClient`, `src/lib/actions/grant-release.ts`). It builds the package,
+   stores it as a workspace document of kind `platform_export`, and moves the application to `client_review`.
+2. NEW: the same action then registers that stored document as the application's newest version and fingerprints it. The version reads as approved
+   inside the agency, by the same person, with the release note.
+3. The staff see it on the application page, under Versions, as "Written on the platform" with its file name, its fingerprint and "Approved inside the
+   agency". The guide's next step is Phase 5's own: ask the client for approval, record it, submit, record the outcome.
+4. When the writing goes back to drafting (the client asked for changes) and is released again, the new package is a new version that replaces the old one,
+   and any approval of the old one stops counting (already so in `grant_version_begin`).
+
+### Decisions
+
+- **B4-a. The database registers it, in one function.** New `public.grant_version_from_release(p_application_id bigint, p_export_id bigint) returns bigint`
+  (security definer, empty search_path, authenticated only): reach (42501), owner or admin (GR113's code stays Phase 4's; use GR004 as Phase 5's admin
+  refusals do), workspace active (GR014), application at `client_review` and not on the outside track (22023), and the export is this application's proposal's `client_package`,
+  `consumed_at` set, with its `grant_document_id`, and no newer consumed package exists (22023). It then calls the same code as `grant_version_begin`
+  (`platform_export`, the export's document). Calling it again for an export already registered returns the same version id (idempotent), so a retry is safe.
+  `grant_version_begin` itself refuses a `platform_export` unless the export id and document match a consumed client package of this application's proposal, so
+  no caller can pass a made-up export. Cost if wrong: one function to change.
+- **B4-b. A released version is approved inside the agency by the release** (C-2 v1.1). After the fingerprint is set, the action calls
+  `grant_version_internal_approve` with the release note. A refusal there (GR516 cannot happen with a note; GR513 ineligible) leaves the version
+  registered, says so in plain words, and the existing "Approve inside the agency" button does it later. The release is never undone.
+- **B4-c. A failed registration never fails the release.** The release returns ok with `version: "pending"` and the words "The package was released. Open the application and press Use the
+  released package." The Versions section shows that button whenever the application is at `client_review` on the platform track and its newest consumed
+  package has no version. Owners and admins press it; staff see "An owner or admin needs to use the released package."
+- **B4-d. `export_ref` becomes `bigint` with a foreign key** `(workspace_id, export_ref) references public.grant_exports (workspace_id, id)`. Phase 5 is not on any
+  live database, so no data moves; the migration refuses loudly if a non-numeric value exists. `registerVersion`'s `exportRef` becomes a number. Contract C-2 goes to
+  1.2 and its change log says so.
+- **B4-e. The C-2 stand-in goes.** A client package is live data only (`grant_exports_package_live_check`, GR102), so a test-data fixture can no longer be a
+  `platform_export`. `tests/fixtures/grants/phase4/export.json` and its seed step are removed; the tests that used it build a real released package
+  (Phase 4's live test helpers) or keep an `outside_upload` where the source does not matter. Cleanup deletes the `grant_exports` row with the
+  `grant_documents` row (ruling P4-L).
+- **B4-f. The outside upload on the platform track stays possible** (staff may still upload a final file by hand at `client_review`), as today.
+- **B4-g. Uploading or releasing never submits anything** (Q1). The words on the page say the client approves and submits.
+
+### Where
+
+- Migration `20261125004000_grants_ops_bridge_releases.sql`: `export_ref` type and foreign key, `grant_version_begin` re-created from its newest body
+  with the export check, `grant_version_from_release`, grants, a row in `function_grants.test.sql`.
+- `src/lib/actions/grant-release.ts` (one call after the move), `src/lib/actions/grant-versions.ts` (a shared helper for register plus fingerprint plus approve),
+  `versions-section.tsx`, `ops-sections.tsx`, `next-step.ts`/`guide.ts` only if the next step needs it, `words.ts`.
+- pgTAP `grants_ops_bridge_releases.test.sql`; integration for the action; e2e: Phase 4's live journey continues into Phase 5 (release, version shown, client
+  approval recorded, submission recorded, outcome recorded), in a new spec `grants-full-journey.spec.ts`.
+
+## B5. Strategy and writing time in analytics
+
+- **B5-a.** The Throughput panel's "days between two stages" gains: from the first stage of the research (`eligibility_review`, or the first stage name the enum uses for it) to `drafting`
+  ("Finding and strategy"), `drafting` to `internal_review` ("Writing"), `internal_review` to `client_review` ("Our own review"). All come from
+  `grant_application_events`, as the existing pairs do. The median rule (under 3 shows the values) stays.
+- **B5-b.** A new figure: "Review rounds before release": per released application, the count of finished `grant_reviews` rounds, shown as the median over the
+  applications released in the period, with the count, by the same rule. Test data excluded as elsewhere.
+- **B5-c.** Nothing is projected or scored. Outside-track applications have no writing on the platform; they are left out of the writing and review pairs only
+  when they never had those stages (no row, no figure).
+- `grant_ops_analytics` re-created from its newest body in the same or the next migration (`20261125004100_grants_ops_bridge_analytics.sql`); `analytics.ts` schema and
+  words; unit, pgTAP and the analytics e2e updated.
+
+## Left out
+- B3 (C613): after the grant release, with Phase 3's review.
