@@ -739,3 +739,13 @@ What is actually built and tested (F6). The spec and plan describe targets; this
   - FW-f-d: the words on `input_too_large` say the research is too large to send in one piece and the text can be written by hand.
   - I3: `error_message` is stored only from an API response body, scrubbed and cut; SDK errors store a fixed name only.
 - FW-f fix round 1 dispatched (resumed implementer), findings `task-fwf-round1-findings.md` (FW-f-e, the guard sizing, FW-f-d, I3, M1, M3 to M6; M2 moot). FIX_BASE 157facc5.
+- FW-f fix round 1: implementer DONE_WITH_CONCERNS, commit 23681f11.
+  - What changed: FW-f-a reverted (`plan-1`, full input); the guard is sized to the model and read-only; the `input_too_large` words; the tighter scrub (API body only, fixed SDK names); M1, M3 to M6; new pgTAP `grants_p4_error_detail`.
+  - Runs: typecheck and lint clean; npm test 13,511 (2 baselines); eval:grants 131; writer integration 93; `grants_p4_plan` and `grants_p4_proposals` pass again.
+  - Three Phase 3 test:db files fail the same way on FIX_BASE^'s schema: `grants_p3_staleness`, `grants_p3_awards`, `grants_p3_delete_paths`. The extra rows are WL2 part A's 21 live Grants.gov grants under listing 47.084, which Phase 3's tests assume holds fixtures only. This is stack pollution from the live run. Ruling FW-f-f: these are recorded as stack baselines until WL2 ends and the local database is reset — cost if wrong: none to code.
+  - Concerns accepted:
+    - W10's gold gains one allowed phrase for migration 3600's re-created notices, with its hash and pin; the re-review checks it.
+    - The scrub can drop some of the API's own words; safety comes before fidelity.
+    - The other three jobs still filter their re-run checks by prompt version (deferred to the final review; same class as M1).
+    - The `too_large` words have no e2e case; W10 checks them.
+- FW-f re-review dispatched (sonnet), package `review-157facc53..23681f116.diff`.
