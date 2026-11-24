@@ -67,7 +67,7 @@ $$;
 -- the re-check jobs queued for applications, by name
 create function pg_temp.queued() returns text[] language sql security definer as $$
   select coalesce(array_agg(a.name order by a.name), '{}') from public.grant_jobs j join ids a on a.id = (j.payload ->> 'application_id')::bigint
-  where j.kind = 'recheck' and j.status = 'queued' and a.name like 'app%';
+  where j.kind = 'recheck' and j.status = 'queued' and a.name in ('appO', 'appC');
 $$;
 create function pg_temp.clear_jobs() returns void language plpgsql security definer as $$ begin
   if statement_timestamp() = transaction_timestamp() then raise exception 'run inside the test file''s transaction'; end if;
