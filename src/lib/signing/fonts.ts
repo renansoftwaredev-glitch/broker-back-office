@@ -3,7 +3,7 @@ import path from "node:path";
 import fontkit from "@pdf-lib/fontkit";
 import type { Color, PDFDocument, PDFFont, PDFPage, Rotation } from "@pdfme/pdf-lib";
 import { degrees } from "@pdfme/pdf-lib";
-import cjkTable from "@/assets/fonts/NotoSansCJKjp-metrics.json";
+import cjkTable from "@/assets/fonts/NotoSansCJKjp-metrics.json" with { type: "json" };
 import type { CjkFontReader } from "./cjk-font";
 
 // The signed copy's fonts (Task ES-2a, item 3): Noto Sans for every name and value, with Noto Sans CJK for Chinese, Japanese and Korean,
