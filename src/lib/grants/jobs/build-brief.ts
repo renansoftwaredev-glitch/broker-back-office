@@ -30,7 +30,7 @@ import {
 import type { ProposedClaim } from "../research/check-brief";
 import { briefAnswerSchema } from "../research/claims";
 import * as BRIEF from "../research/prompts/brief";
-import { batchReserve, type CallSize, capAllows, worstCaseMicrocents } from "../research/reserve";
+import { batchReserve, type CallSize, capAllows, capCentsOf, worstCaseMicrocents } from "../research/reserve";
 import { JOB_MAX_ATTEMPTS } from "./backoff";
 import { CALL_ROOM_MS, outcomeOf } from "./extract-document";
 import { addRun } from "./extract-section";
@@ -97,8 +97,8 @@ export const buildBrief: GrantJobHandler = async (job, { admin, deadline }) => {
     const allows = async (most: number) => {
       const { data: facts, error: factsError } = await db.rpc("ai_step_facts", {});
       if (factsError) throw dbError("read the AI limit", factsError);
-      const limit = facts as { used_microcents?: number; cap_cents?: number } | null;
-      return capAllows(limit?.used_microcents ?? 0, limit?.cap_cents ?? 0, most);
+      const limit = facts as { used_microcents?: number; cap_cents?: number | null } | null;
+      return capAllows(limit?.used_microcents ?? 0, capCentsOf(limit), most);
     };
 
     if (first) {

@@ -27,6 +27,7 @@ import { checkPath, openDataKey } from "@/lib/vault/server";
 import { FACTS_SYSTEM, factsAnswerSchema, factsInput } from "../extract/facts-prompt";
 import { checkQuotes } from "../extract/quote-check";
 import { documentPages } from "../extract/text";
+import { capAllows, capCentsOf } from "../research/reserve";
 import { scanFile, scanVerdict } from "../scan";
 import { JOB_MAX_ATTEMPTS } from "./backoff";
 import { type GrantJobHandler, JobError } from "./queue";
@@ -124,8 +125,8 @@ export function extractDocumentWith(deps: { scan?: typeof scanFile } = {}): Gran
       const most: AiUsage = { model: AI_MODELS.grant_facts, tokens, costMicrocents: aiCostMicrocents(AI_MODELS.grant_facts, tokens) };
       const { data: facts, error: factsError } = await db.rpc("ai_step_facts", {});
       if (factsError) throw dbError("read the AI limit", factsError);
-      const limit = facts as { used_microcents?: number; cap_cents?: number } | null;
-      if ((limit?.used_microcents ?? 0) + most.costMicrocents > (limit?.cap_cents ?? 0) * 1_000_000) {
+      const limit = facts as { used_microcents?: number; cap_cents?: number | null } | null;
+      if (!capAllows(limit?.used_microcents ?? 0, capCentsOf(limit), most.costMicrocents)) {
         await record(null, "cap_reached", "cap_reached");
         await end(scanned, "failed", { code: "cap_reached" });
         throw new JobError("cap_reached", false);
