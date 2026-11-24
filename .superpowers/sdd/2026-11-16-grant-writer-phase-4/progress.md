@@ -645,3 +645,14 @@ What is actually built and tested (F6). The spec and plan describe targets; this
 - Gate 4G reruns alone (controller): `owner-interview` 6 passed and `readiness-page` 5 passed after `demo:seed`. `writer-live-journey` failed again alone (8.0 min), with the 480 s timeout inside `axe()`'s animation wait (`helpers.ts:31`), at the budget step (line 436). Two failures alone make it real.
 - Task 27 fix round 1 dispatched (resumed implementer), findings `task-27-round1-findings.md`, FIX_BASE 8082e047: root cause first, with evidence (an animation that keeps restarting, a slower journey, or other); fix it at its source, never by weakening the shared axe helper.
 - Gate 4G stands green apart from this spec and the baselines (B3: design, loading, navigation; load or port clashes in the 2-worker run that pass alone).
+- Task 27 fix round 1: implementer DONE_WITH_CONCERNS, commit fc9f3e6e (`tests/e2e/helpers.ts` only).
+  - Root cause, with evidence: a race, not caused by the merges. On save, the budget form closes its `<details>` panel while "Add the line" is in a 150 ms colour transition. Chromium never settles that transition's `finished` promise, so `axe()` waited forever. At the hang the page listed no animations and its clock ran from 6.9 s to 162 s. An isolated test hangs at 5 s with the old wait and ends at 400 ms with the new one.
+  - Fix: `axe()` checks each animation's `playState` every frame (`requestAnimationFrame`) instead of awaiting `finished`, with the same condition and no new timeout.
+  - Runs: live journey 3 of 3 runs alone (2/2 each), plus an instrumented 4/4; all writer specs 17/17 at 1 worker.
+- Ruling T27-a: the shared helper change is accepted on the controller's read of its 4-line diff, with no separate reviewer — why: the same wait condition, read without a promise that can stay pending forever; any spec that depended on the old behaviour would have hung too — cost if wrong: the next full e2e run (the final-merge gate) shows it.
+- Task 27: complete (commits b4fdb0dd..94b38e93, fc9f3e6e).
+- Gate 4G: closed at fc9f3e6e.
+  - Suites, at d6e6635e: typecheck and lint clean; npm test only the 2 demo-safety baselines plus load timeouts that pass alone; test:db 16,941 with only Phase 3's `grants_judgements` #25/#27 (its own name filter, sent to Phase 3); test:int 1,634/1,634; eval:grants 131.
+  - Full e2e at 2 workers: 540 passed. Every failing file passes alone at 1 worker, except baseline B3 (design, loading, navigation) and the live journey race, now fixed.
+  - Benchmark v1 and the hash test are untouched.
+- Next: WL2's brief, following Phase 3's procedure. The free steps come first (customer, grant sync, registering and fetching the official notice, the split). Then N is counted and the cap recomputed (ruling WL2-b) before any paid call.
