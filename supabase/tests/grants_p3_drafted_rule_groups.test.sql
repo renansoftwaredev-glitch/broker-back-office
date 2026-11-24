@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(40);
+select plan(68);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -31,7 +31,12 @@ end $$;
 -- FR-bm) stops reading the lead-in for a mixed list: a list with an entry that is not a coded applicant type drafts ONE rule judged by hand
 -- over the whole list, and only a list of coded types alone drafts an any-of codes rule (separate rules when its lead-in says all, each, both
 -- or every). It adds W to AA (fr7-fix2-re-review.md's five too-loose texts), AB (a type with no code of its own) and AC (a list too long to
--- quote whole).
+-- quote whole). Fix round 6 (ruling FR-bn; fr7-round5-review.md) counts an applicant type as coded only when its quote is a bare type name,
+-- groups a list of coded types only when nothing but bullets, punctuation and "and"/"or" lies between its entries, and drops a definition of
+-- applicant types only when what follows "means" is bare type names (S's definition is now kept, and joins the list after it as part of its
+-- one rule judged by hand). It adds AD1 to AD6 (a list of coded types under each gate word), AE (a
+-- lead-in no window holds), AF (no applicant type), AG (code 99), AH to AK (the review's cases A and B), AL (case C), AM (case D), AN (one
+-- sentence coded as two types that also sets a condition) and AO to AZ (the round's own adversarial texts).
 insert into auth.users (id) values ('b0000000-0000-0000-0000-000000000002'), ('b0000000-0000-0000-0000-000000000003');
 insert into agencies (name) values ('agency-a');
 insert into agency_members (agency_id, user_id, role)
@@ -147,7 +152,47 @@ insert into grant_knowledge_sections (version_id, item_id, section_no, heading, 
      || 'the notice names in Section IX'),
     (30, 'Section AC. A Long List', 280000,
      'Eligible applicants include: • Nonprofits having a 501(c)(3) status' || repeat(' of the region', 130)
-     || ' • Port authorities' || repeat(' of the valley', 130) || ' • Regional councils' || repeat(' of the basin', 130))
+     || ' • Port authorities' || repeat(' of the valley', 130) || ' • Regional councils' || repeat(' of the basin', 130)),
+    (31, 'Section AD1. Gate Word all', 290000,
+     'All of the following apply • State governments of region 1 • County governments of region 1'),
+    (32, 'Section AD2. Gate Word each', 291000,
+     'Each of the following applies • State governments of region 2 • County governments of region 2'),
+    (33, 'Section AD3. Gate Word both', 292000,
+     'Applicants are both of these kinds • State governments of region 3 • County governments of region 3'),
+    (34, 'Section AD4. Gate Word every', 293000,
+     'Every one of these applies • State governments of region 4 • County governments of region 4'),
+    (35, 'Section AD5. Gate Word criteria', 294000,
+     'Applicants meet the following criteria • State governments of region 5 • County governments of region 5'),
+    (36, 'Section AD6. Gate Word requirements', 295000,
+     'The following requirements apply • State governments of region 6 • County governments of region 6'),
+    (39, 'Section AF. No Applicant Type', 310000, 'Eligible applicants: • Port districts of the coast • Levee districts of the coast'),
+    (40, 'Section AG. Code 99', 320000, 'Eligible applicants: • Parish governments of the delta • Any other entity of the delta'),
+    (41, 'Section AH. Applicants Must', 330000,
+     'Applicants must: • Be a private institution of higher education in Ohio • Have 501(c)(3) status in Ohio'),
+    (42, 'Section AI. Needs To', 340000, 'To be eligible, an applicant needs to: • Be a for-profit organization • Qualify as a small business'),
+    (43, 'Section AJ. A Clause', 350000,
+     'Eligible applicants: • State governments of the Northeast • Nonprofit organizations that serve rural counties'),
+    (44, 'Section AK. A Condition', 360000,
+     'Eligible applicants: • County governments of the Northeast • Nonprofits with at least three years of experience'),
+    (45, 'Section AL. A Bridging Sentence', 370000,
+     'Lead applicants: • State governments of the Midwest • Federally recognized Indian Tribes of the Midwest. Each lead applicant applies '
+     || 'together with one of • Nonprofits having a 501(c)(3) status in the Midwest • Private institutions of higher education in the Midwest'),
+    (46, 'Section AM. A Definition That Is The Rule', 380000,
+     'Eligible applicant means a nonprofit organization with 501(c)(3) status that serves residents of Appalachian counties.'),
+    (47, 'Section AN. One Sentence With A Condition', 390000,
+     'Eligible applicants are nonprofits and universities that serve rural counties of the South.'),
+    (48, 'Section AO. A Partnership', 400000, 'A partnership applies as one applicant made up of: • State agencies of the Gulf • Nonprofit groups of the Gulf'),
+    (49, 'Section AP. As Well As', 410000, 'Eligible applicants: • State governments of the Gulf as well as their agencies • County governments of the Gulf'),
+    (50, 'Section AQ. In Partnership With', 420000, 'Eligible applicants: • Nonprofits of the Gulf in partnership with a local government • Tribal governments of the Gulf'),
+    (51, 'Section AR. A Footnote', 430000, 'Eligible applicants: • Port cities of the Gulf 1 States must have an approved plan • Port counties of the Gulf'),
+    (52, 'Section AS. Provided They', 440000, 'Eligible applicants: • Island States • Island counties, provided they have adopted a plan.'),
+    (53, 'Section AT. Other Than', 450000, 'Eligible applicants: • Coastal States • Coastal counties other than those in Alaska'),
+    (54, 'Section AU. A Nested List', 460000, 'Eligible applicants: • Governments of the basin: ◦ Basin States ◦ Basin counties • Basin nonprofits'),
+    (55, 'Section AV. A Parenthesis', 470000, 'Eligible applicants: • Mountain States • Mountain counties (with populations under 50,000)'),
+    (56, 'Section AW. Semicolons And', 480000, 'Eligible applicants: • Prairie States; • Prairie counties; and • Prairie cities'),
+    (57, 'Section AX. A Slash Pair', 490000, 'Eligible applicants: • Lead applicant/State agency of the lakes • Partner/nonprofit of the lakes'),
+    (58, 'Section AY. A Team', 500000, 'The project team is made up of • Desert States • Desert nonprofits'),
+    (59, 'Section AZ. Together With', 510000, 'Eligible applicants: • River States, together with • River nonprofits')
   ) t (n, heading, at, body)
   where i.title = 'RG NOFO';
 -- F2: one list in two windows of the document at 50,000; the third entry is in both (the overlap), read in the first
@@ -159,6 +204,13 @@ insert into grant_knowledge_sections (version_id, item_id, section_no, heading, 
                      || '• Independent school districts of any kind.' as doc, 'City or township governments of any size.' as e3) d
   cross join lateral (values (6, 0, left(d.doc, strpos(d.doc, d.e3) - 1 + char_length(d.e3))),
                              (7, strpos(d.doc, d.e3) - 1, substr(d.doc, strpos(d.doc, d.e3)))) w (n, at, body)
+  where i.title = 'RG NOFO';
+-- round 6: a lead-in no window holds. The first window ends with the sentence before the list; the second starts inside that sentence.
+insert into grant_knowledge_sections (version_id, item_id, section_no, heading, char_start, char_end, section_hash, text)
+  select v.id, i.id, w.n, 'Section AE. A Lead No Window Holds', 300000 + w.at, 300000 + w.at + char_length(w.body), encode(sha256(convert_to(w.body, 'UTF8')), 'hex'), w.body
+  from grant_knowledge_items i join grant_knowledge_versions v on v.item_id = i.id
+  cross join (select 'Tribal colleges of the plains may apply. • Junior colleges of the plains • Senior colleges of the plains' as doc) d
+  cross join lateral (values (37, 0, left(d.doc, 40)), (38, 10, substr(d.doc, 11))) w (n, at, body)
   where i.title = 'RG NOFO';
 update grant_knowledge_items i set current_version_id = v.id from grant_knowledge_versions v where v.item_id = i.id and i.title = 'RG NOFO';
 
@@ -291,7 +343,68 @@ select public.grant_profile_save(jsonb_build_object('opportunity_id', (select id
     pg_temp.req(98, 29, 'Other public bodies the notice names in Section IX', pg_temp.codes('25')),
     pg_temp.req(99, 30, 'Nonprofits having a 501(c)(3) status' || repeat(' of the region', 130), pg_temp.codes('12')),
     pg_temp.req(100, 30, 'Port authorities' || repeat(' of the valley', 130), '{"kind": "other", "rule": {}}'),
-    pg_temp.req(101, 30, 'Regional councils' || repeat(' of the basin', 130), '{"kind": "other", "rule": {}}'))));
+    pg_temp.req(101, 30, 'Regional councils' || repeat(' of the basin', 130), '{"kind": "other", "rule": {}}'),
+    pg_temp.req(102, 31, 'State governments of region 1', pg_temp.codes('00')),
+    pg_temp.req(103, 31, 'County governments of region 1', pg_temp.codes('01')),
+    pg_temp.req(104, 32, 'State governments of region 2', pg_temp.codes('00')),
+    pg_temp.req(105, 32, 'County governments of region 2', pg_temp.codes('01')),
+    pg_temp.req(106, 33, 'State governments of region 3', pg_temp.codes('00')),
+    pg_temp.req(107, 33, 'County governments of region 3', pg_temp.codes('01')),
+    pg_temp.req(108, 34, 'State governments of region 4', pg_temp.codes('00')),
+    pg_temp.req(109, 34, 'County governments of region 4', pg_temp.codes('01')),
+    pg_temp.req(110, 35, 'State governments of region 5', pg_temp.codes('00')),
+    pg_temp.req(111, 35, 'County governments of region 5', pg_temp.codes('01')),
+    pg_temp.req(112, 36, 'State governments of region 6', pg_temp.codes('00')),
+    pg_temp.req(113, 36, 'County governments of region 6', pg_temp.codes('01')),
+    pg_temp.req(114, 37, 'Tribal colleges of the plains may apply.', pg_temp.codes('11')),
+    pg_temp.req(115, 38, 'Junior colleges of the plains', pg_temp.codes('06')),
+    pg_temp.req(116, 38, 'Senior colleges of the plains', pg_temp.codes('20')),
+    pg_temp.req(117, 39, 'Port districts of the coast', '{"kind": "other", "rule": {}}'),
+    pg_temp.req(118, 39, 'Levee districts of the coast', '{"kind": "other", "rule": {}}'),
+    pg_temp.req(119, 40, 'Parish governments of the delta', pg_temp.codes('01')),
+    pg_temp.req(120, 40, 'Any other entity of the delta', pg_temp.codes('99')),
+    pg_temp.req(121, 41, 'Be a private institution of higher education in Ohio', pg_temp.codes('20')),
+    pg_temp.req(122, 41, 'Have 501(c)(3) status in Ohio', pg_temp.codes('12')),
+    pg_temp.req(123, 42, 'Be a for-profit organization', pg_temp.codes('22')),
+    pg_temp.req(124, 42, 'Qualify as a small business', pg_temp.codes('23')),
+    pg_temp.req(125, 43, 'State governments of the Northeast', pg_temp.codes('00')),
+    pg_temp.req(126, 43, 'Nonprofit organizations that serve rural counties', pg_temp.codes('12')),
+    pg_temp.req(127, 44, 'County governments of the Northeast', pg_temp.codes('01')),
+    pg_temp.req(128, 44, 'Nonprofits with at least three years of experience', pg_temp.codes('12')),
+    pg_temp.req(129, 45, 'State governments of the Midwest', pg_temp.codes('00')),
+    pg_temp.req(130, 45, 'Federally recognized Indian Tribes of the Midwest', pg_temp.codes('07')),
+    pg_temp.req(131, 45, 'Nonprofits having a 501(c)(3) status in the Midwest', pg_temp.codes('12')),
+    pg_temp.req(132, 45, 'Private institutions of higher education in the Midwest', pg_temp.codes('20')),
+    pg_temp.req(133, 46, 'Eligible applicant means a nonprofit organization with 501(c)(3) status that serves residents of Appalachian counties.', pg_temp.codes('12')),
+    pg_temp.req(134, 47, 'Eligible applicants are nonprofits and universities that serve rural counties of the South.', pg_temp.codes('12')),
+    pg_temp.req(135, 47, 'Eligible applicants are nonprofits and universities that serve rural counties of the South.', pg_temp.codes('20')),
+    pg_temp.req(136, 48, 'State agencies of the Gulf', pg_temp.codes('00')),
+    pg_temp.req(137, 48, 'Nonprofit groups of the Gulf', pg_temp.codes('12')),
+    pg_temp.req(138, 49, 'State governments of the Gulf as well as their agencies', pg_temp.codes('00')),
+    pg_temp.req(139, 49, 'County governments of the Gulf', pg_temp.codes('01')),
+    pg_temp.req(140, 50, 'Nonprofits of the Gulf in partnership with a local government', pg_temp.codes('12')),
+    pg_temp.req(141, 50, 'Tribal governments of the Gulf', pg_temp.codes('07')),
+    pg_temp.req(142, 51, 'Port cities of the Gulf', pg_temp.codes('02')),
+    pg_temp.req(143, 51, 'Port counties of the Gulf', pg_temp.codes('01')),
+    pg_temp.req(144, 52, 'Island States', pg_temp.codes('00')),
+    pg_temp.req(145, 52, 'Island counties', pg_temp.codes('01')),
+    pg_temp.req(146, 53, 'Coastal States', pg_temp.codes('00')),
+    pg_temp.req(147, 53, 'Coastal counties other than those in Alaska', pg_temp.codes('01')),
+    pg_temp.req(148, 54, 'Governments of the basin', '{"kind": "other", "rule": {}}'),
+    pg_temp.req(149, 54, 'Basin States', pg_temp.codes('00')),
+    pg_temp.req(150, 54, 'Basin counties', pg_temp.codes('01')),
+    pg_temp.req(151, 54, 'Basin nonprofits', pg_temp.codes('12')),
+    pg_temp.req(152, 55, 'Mountain States', pg_temp.codes('00')),
+    pg_temp.req(153, 55, 'Mountain counties', pg_temp.codes('01')),
+    pg_temp.req(154, 56, 'Prairie States', pg_temp.codes('00')),
+    pg_temp.req(155, 56, 'Prairie counties', pg_temp.codes('01')),
+    pg_temp.req(156, 56, 'Prairie cities', pg_temp.codes('02')),
+    pg_temp.req(157, 57, 'Lead applicant/State agency of the lakes', pg_temp.codes('00')),
+    pg_temp.req(158, 57, 'Partner/nonprofit of the lakes', pg_temp.codes('12')),
+    pg_temp.req(159, 58, 'Desert States', pg_temp.codes('00')),
+    pg_temp.req(160, 58, 'Desert nonprofits', pg_temp.codes('12')),
+    pg_temp.req(161, 59, 'River States', pg_temp.codes('00')),
+    pg_temp.req(162, 59, 'River nonprofits', pg_temp.codes('12')))));
 reset role;
 
 set local role authenticated;
@@ -314,7 +427,7 @@ select results_eq($$select i.position, q.kind, q.rule::text from grant_requireme
   'a list of ten applicant types drafts one rule over all ten codes, a sentence naming two types one rule, and "Located in OH, PA" stays one rule; '
   || 'WL2''s list in small, three types no code names and two coded, drafts ONE rule judged by hand and no codes rule beside it (round 5), '
   || 'and the must-meet notes after it stay their own rules');
-select is((select count(*)::int from grant_requirements q where q.origin = 'document_extract' and q.requirement_text like 'Local government means a county, borough%'), 0,
+select is((select count(*)::int from grant_requirements q where q.origin = 'document_extract' and q.requirement_text like 'Local government means a county, borough%' and q.citation_section !~ '^Section S\.'), 0,
   'a definition drafts no rule');
 select is((select q.requirement_text from grant_requirements q where q.profile_item_id = pg_temp.item(0)),
   'State governments of the fifty States. • County governments within those States. • City or township governments of any size. '
@@ -373,8 +486,8 @@ select results_eq($$select * from pg_temp.drafted('Section L.')$$,
   $$values (50, 'applicant_type'::text, '{"codes": ["12"]}'::text), (51, 'other', '{}'), (52, 'other', '{}')$$,
   'text 3: a lead-in quoted inside the first statement is read, so nothing is grouped');
 select results_eq($$select * from pg_temp.drafted('Section M.')$$,
-  $$values (53, 'applicant_type'::text, '{"codes": ["20"]}'::text), (54, 'applicant_type', '{"codes": ["12"]}')$$,
-  'text 4 (F1b): under "must meet all", two codes stay two must-meet rules');
+  $$values (53, 'other'::text, '{}'::text)$$,
+  'text 4 (round 6): "Be a ..." and "Have ..." are not bare type names, so the two draft one rule judged by hand, never {12, 20}');
 select results_eq($$select * from pg_temp.drafted('Section N.')$$,
   $$values (55, 'applicant_type'::text, '{"codes": ["00"]}'::text), (56, 'applicant_type', '{"codes": ["01", "02"]}')$$,
   'text 5 (F4): "Only States may apply as lead applicants" stays its own rule, apart from the list after it');
@@ -391,8 +504,10 @@ select results_eq($$select * from pg_temp.drafted('Section R.')$$,
   $$values (67, 'other'::text, '{}'::text)$$,
   'round 5: a list with entries no code names drafts one rule judged by hand, whatever its lead-in says, and no codes rule');
 select results_eq($$select * from pg_temp.drafted('Section S.')$$,
-  $$values (71, 'other'::text, '{}'::text)$$,
-  'round 5: a dropped definition before a mixed list changes nothing: one rule judged by hand');
+  $$values (70, 'other'::text, '{}'::text)$$,
+  'round 6: a definition of applicant types that says more than type names ("as those terms are used ...") is kept: it joins the list after it, ONE rule judged by hand that quotes the definition too (WL2''s shape)');
+select is((select left(q.requirement_text, 40) || ' ... ' || right(q.requirement_text, 43) from grant_requirements q where q.profile_item_id = pg_temp.item(70)),
+  'Local government means a county, borough ... Independent school districts of the region.', 'that rule quotes from the definition to the list''s last entry');
 select results_eq($$select * from pg_temp.drafted('Section T.')$$,
   $$values (76, 'other'::text, '{}'::text)$$,
   'round 5: under "Applicants must:" the type and the condition draft one rule judged by hand');
@@ -421,11 +536,93 @@ select results_eq($$select * from pg_temp.drafted('Section AC.')$$,
   $$values (99, 'applicant_type'::text, '{"codes": ["12"]}'::text), (100, 'other', '{}'), (101, 'other', '{}')$$,
   'a mixed list longer than a rule''s 5,000 characters keeps each entry''s own rule, so no entry is cut from the quote');
 
+-- ---------------------------------------------------------------- fix round 6: fr7-round5-review.md's cases A to D, and its test gaps
+
+select results_eq($$select * from pg_temp.drafted('Section AD')$$,
+  $$values (102, 'applicant_type'::text, '{"codes": ["00"]}'::text), (103, 'applicant_type', '{"codes": ["01"]}'),
+           (104, 'applicant_type', '{"codes": ["00"]}'), (105, 'applicant_type', '{"codes": ["01"]}'),
+           (106, 'applicant_type', '{"codes": ["00"]}'), (107, 'applicant_type', '{"codes": ["01"]}'),
+           (108, 'applicant_type', '{"codes": ["00"]}'), (109, 'applicant_type', '{"codes": ["01"]}'),
+           (110, 'applicant_type', '{"codes": ["00"]}'), (111, 'applicant_type', '{"codes": ["01"]}'),
+           (112, 'applicant_type', '{"codes": ["00"]}'), (113, 'applicant_type', '{"codes": ["01"]}')$$,
+  'a list of coded types under all, each, both, every, "following criteria" or "following requirements" keeps each entry''s own rule');
+select results_eq($$select * from pg_temp.drafted('Section AE.')$$,
+  $$values (114, 'applicant_type'::text, '{"codes": ["11"]}'::text), (115, 'applicant_type', '{"codes": ["06"]}'), (116, 'applicant_type', '{"codes": ["20"]}')$$,
+  'a list of coded types whose lead-in no one window holds keeps each entry''s own rule');
+select results_eq($$select * from pg_temp.drafted('Section AF.')$$, $$values (117, 'other'::text, '{}'::text), (118, 'other', '{}')$$,
+  'a list with no applicant type is not grouped');
+select results_eq($$select * from pg_temp.drafted('Section AG.')$$, $$values (119, 'other'::text, '{}'::text)$$,
+  'a type coded only 99 makes the list mixed: one rule judged by hand');
+select results_eq($$select * from pg_temp.drafted('Section AH.')$$, $$values (121, 'other'::text, '{}'::text)$$,
+  'case A: "Applicants must: • Be a private institution ... • Have 501(c)(3) status" drafts one rule judged by hand, never {12, 20}');
+select results_eq($$select * from pg_temp.drafted('Section AI.')$$, $$values (123, 'other'::text, '{}'::text)$$,
+  'case A: "needs to: • Be a for-profit organization • Qualify as a small business" drafts one rule judged by hand, never {22, 23}');
+select results_eq($$select * from pg_temp.drafted('Section AJ.')$$, $$values (125, 'other'::text, '{}'::text)$$,
+  'case B: "Nonprofit organizations that serve rural counties" is not a bare type name, so the list drafts one rule judged by hand, never {00, 12}');
+select results_eq($$select * from pg_temp.drafted('Section AK.')$$, $$values (127, 'other'::text, '{}'::text)$$,
+  'case B: "Nonprofits with at least three years of experience" makes the list one rule judged by hand, never {01, 12}');
+select results_eq($$select * from pg_temp.drafted('Section AL.')$$,
+  $$values (129, 'applicant_type'::text, '{"codes": ["00"]}'::text), (130, 'applicant_type', '{"codes": ["07"]}'),
+           (131, 'applicant_type', '{"codes": ["12"]}'), (132, 'applicant_type', '{"codes": ["20"]}')$$,
+  'case C: a sentence between two entries ("Each lead applicant applies together with one of") groups nothing, never {00, 07, 12, 20}');
+select results_eq($$select * from pg_temp.drafted('Section AM.')$$, $$values (133, 'other'::text, '{}'::text)$$,
+  'case D: a definition that is itself the rule ("Eligible applicant means a nonprofit ... that serves ...") is kept, judged by hand');
+select results_eq($$select * from pg_temp.drafted('Section AN.')$$, $$values (134, 'other'::text, '{}'::text)$$,
+  'one sentence coded as two types that also sets a condition ("... that serve rural counties") drafts one rule judged by hand, never {12, 20}');
+-- round 6's own adversarial texts (task-fr7-report.md, "Fix round 6")
+select results_eq($$select * from pg_temp.drafted('Section AO.')$$, $$values (136, 'applicant_type'::text, '{"codes": ["00"]}'::text), (137, 'applicant_type', '{"codes": ["12"]}')$$,
+  'a list of coded types under a lead-in that joins them (a partnership made up of) keeps each entry''s own rule, never {00, 12}');
+select results_eq($$select * from pg_temp.drafted('Section AP.')$$, $$values (138, 'other'::text, '{}'::text)$$,
+  '"as well as" inside an entry is not a bare type name: one rule judged by hand');
+select results_eq($$select * from pg_temp.drafted('Section AQ.')$$, $$values (140, 'other'::text, '{}'::text)$$,
+  '"in partnership with" inside an entry: one rule judged by hand, never {07, 12}');
+select results_eq($$select * from pg_temp.drafted('Section AR.')$$, $$values (142, 'other'::text, '{}'::text)$$,
+  'a footnote after an entry, with a condition in it, makes the list one rule judged by hand, never {01, 02}');
+select results_eq($$select * from pg_temp.drafted('Section AS.')$$, $$values (144, 'other'::text, '{}'::text)$$,
+  'a condition after the last entry''s quote, in its sentence ("provided they ..."), makes the list one rule judged by hand, never {00, 01}');
+select is((select q.requirement_text from grant_requirements q where q.profile_item_id = pg_temp.item(144)),
+  'Island States • Island counties, provided they have adopted a plan',
+  'and that rule quotes the list through the condition after its last entry, so staff judge it with the condition in front of them');
+select results_eq($$select * from pg_temp.drafted('Section AT.')$$, $$values (146, 'other'::text, '{}'::text)$$,
+  'an exclusion in an entry ("other than those in Alaska") is not a bare type name: one rule judged by hand');
+select results_eq($$select * from pg_temp.drafted('Section AU.')$$, $$values (148, 'other'::text, '{}'::text), (149, 'applicant_type', '{"codes": ["00", "01", "12"]}')$$,
+  'a nested list: the parent line stays its own rule judged by hand, and the types under it group');
+select results_eq($$select * from pg_temp.drafted('Section AV.')$$, $$values (152, 'other'::text, '{}'::text)$$,
+  'a parenthesis with a condition after the entry''s quote makes the list one rule judged by hand, never {00, 01}');
+select results_eq($$select * from pg_temp.drafted('Section AW.')$$, $$values (154, 'applicant_type'::text, '{"codes": ["00", "01", "02"]}'::text)$$,
+  'a semicolon list ending in "and" is one any-of rule');
+select results_eq($$select * from pg_temp.drafted('Section AX.')$$, $$values (157, 'other'::text, '{}'::text)$$,
+  'a slash pair naming a role (lead, partner) is not a bare type name: one rule judged by hand');
+select results_eq($$select * from pg_temp.drafted('Section AY.')$$, $$values (159, 'applicant_type'::text, '{"codes": ["00"]}'::text), (160, 'applicant_type', '{"codes": ["12"]}')$$,
+  'a list of coded types under "The project team is made up of" keeps each entry''s own rule');
+select results_eq($$select * from pg_temp.drafted('Section AZ.')$$, $$values (161, 'other'::text, '{}'::text)$$,
+  'words after an entry that join it to the next ("together with") make the list one rule judged by hand, never {00, 12}');
+select is((select array_agg(v.q order by v.q collate "C") from (values
+    ('• State governments.'), ('Nonprofits having a 501(c)(3) status with the IRS'), ('Special district governments, such as water districts.'),
+    ('a county, borough, municipality, city, town, township or parish.'), ('Be a for-profit organization'), ('Have 501(c)(3) status'),
+    ('Qualify as a small business'), ('Nonprofit organizations that serve rural counties'), ('Nonprofits with annual budgets under $1 million'),
+    ('Nonprofits having offices in rural counties'), ('Counties located in Ohio'), ('Tribes, which are federally recognized'),
+    ('Cities of no more than 50,000 people'), (null),
+    ('Tribal organizations other than Federally recognized Tribal governments'), ('For profit organizations other than small businesses'),
+    ('Counties other than those in Alaska'), ('States as well as their agencies'), ('Counties, provided they have adopted a plan'),
+    ('Nonprofits in partnership with a city'), ('')) v (q) where private.grant_is_bare_type(v.q)),
+  array['For profit organizations other than small businesses', 'Nonprofits having a 501(c)(3) status with the IRS',
+        'Special district governments, such as water districts.', 'Tribal organizations other than Federally recognized Tribal governments',
+        'a county, borough, municipality, city, town, township or parish.', '• State governments.'],
+  'a bare type name holds no verb, no clause (that, which, who, with, having) and no condition word; "having a 501(c)(3) status with the IRS" and "other than small businesses" are the codes'' own names');
+
 -- ---------------------------------------------------------------- removing one entry resets the list's rule (as T28a-a I-A)
 
 set local role authenticated;
 select pg_temp.as_user('b0000000-0000-0000-0000-000000000002');
 select lives_ok($$select public.grant_requirement_decide(pg_temp.group_rule(), true, null)$$, 'the admin approves the list''s rule');
+select pg_temp.as_user('b0000000-0000-0000-0000-000000000003');
+select lives_ok($$select public.grant_profile_item_remove(pg_temp.item(17), 'This entry is read with the others.')$$,
+  'staff remove a middle entry of the list');
+reset role;
+select is((select review_state from grant_requirements where id = pg_temp.group_rule()), 'approved',
+  'removing a middle entry leaves the by-hand rule approved: it still quotes the same words of the document (round 5 review, concern 2; a follow-up)');
+set local role authenticated;
 select pg_temp.as_user('b0000000-0000-0000-0000-000000000003');
 select lives_ok($$select public.grant_profile_item_remove(pg_temp.item(18), 'This entry is read with the others.')$$,
   'staff remove one entry that is not the list''s first (its last: the rule''s quote ends there, so the rule drafted changes; round 5)');
@@ -439,9 +636,9 @@ select is((select array_agg(p.proname || ' ' || p.prosecdef || ' ' || array_to_s
                             || coalesce(array_to_string(array(select r from unnest(array['anon', 'authenticated', 'service_role']) r
                                                               where has_function_privilege(r, p.oid, 'execute') order by r), ','), '')
                             order by p.proname)
-           from pg_proc p where p.oid in ('private.grant_profile_drafts(bigint, bigint)'::regprocedure, 'private.grant_is_definition(text)'::regprocedure,
+           from pg_proc p where p.oid in ('private.grant_profile_drafts(bigint, bigint)'::regprocedure, 'private.grant_is_definition(text)'::regprocedure, 'private.grant_is_bare_type(text)'::regprocedure,
                                           'public.grant_profile_item_remove(bigint, text)'::regprocedure)),
-  array['grant_is_definition false search_path="" ', 'grant_profile_drafts false search_path="" ',
+  array['grant_is_bare_type false search_path="" ', 'grant_is_definition false search_path="" ', 'grant_profile_drafts false search_path="" ',
         'grant_profile_item_remove true search_path="" authenticated'],
   'the helpers have an empty search_path and no API role; item_remove stays security definer, for members only');
 select is((select array_agg(v.q order by v.q) from (values
