@@ -7,6 +7,7 @@
 import { z } from "zod";
 import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
 import { FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
+import { modelView } from "../../contract/model-view";
 import { WRITER_FACTS_MAX, type WriterInputV1 } from "../../contract/packet-v1";
 import { type Ref, refsOf } from "../../contract/refs";
 import type { PlanNotes } from "../../plan/notes";
@@ -89,7 +90,7 @@ export const criteriaOf = (input: WriterInputV1, section: SectionRow) =>
 /** The data the model writes one section from, and the current version as its draft: JSON with every "<" escaped. Final merge: JSON alone,
  *  as plan/prompt.ts says (the draft was a second <draft> block). */
 export function buildWriteInput(inputRow: { packet: WriterInputV1 }, section: SectionRow, action: WriteAction, current: SectionBody | null): string {
-  const input = inputRow.packet;
+  const input = modelView(inputRow.packet); // ruling M-k
   const p = input.packet;
   const refs = refsOf(input);
   const byKey = new Map(refs.map((r) => [r.key, r]));

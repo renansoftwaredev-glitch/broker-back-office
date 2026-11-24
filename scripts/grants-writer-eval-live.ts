@@ -39,6 +39,7 @@ import { scopeOf } from "@/lib/grants/research/ai-rule";
 import { worstCaseMicrocents } from "@/lib/grants/research/reserve";
 import { budgetCheckOf } from "@/lib/grants/writer/budget/reconcile";
 import { BUDGET_SYSTEM, budgetAnswerSchema, buildBudgetInput } from "@/lib/grants/writer/budget/prompt";
+import { modelView } from "@/lib/grants/writer/contract/model-view";
 import { parseWriterInput, type WriterInputV1 } from "@/lib/grants/writer/contract/packet-v1";
 import { namesOf, quoteLimitsOf, refsOf } from "@/lib/grants/writer/contract/refs";
 import type { SectionBody } from "@/lib/grants/writer/draft/body";
@@ -158,7 +159,7 @@ export function textCalls(c: Case, texts: (SectionBody | null)[], standIn: boole
       criterion: j.criterion,
       instructions: j.key !== null ? [] : p.requirements.instructions.filter((i) => chosen[0]!.source_ref_keys.includes(`item:${i.id}`)),
       sections: chosen.map((s, i) => ({ id: i + 1, title: s.title, body: s.body })),
-      refs: refsOf(c.input),
+      refs: refsOf(modelView(c.input)), // as the review job passes them (ruling M-k)
       guidance: j.criterion === null ? p.funder.reviewerGuidance.filter((g) => g.value === null)
         : p.funder.reviewerGuidance.filter((g) => g.value === null || g.value.criterion_item_id === j.criterion!.id),
       requirements: p.requirements.submission,

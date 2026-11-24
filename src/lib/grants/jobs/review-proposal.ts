@@ -28,6 +28,7 @@ import { scopedDb } from "@/lib/sync/scoped-db";
 import { capAllows, capCentsOf } from "../research/reserve";
 import type { BudgetCategory } from "../writer/budget/lines";
 import { type InputRow, inputCurrent } from "../writer/contract/currency";
+import { modelView } from "../writer/contract/model-view";
 import { parseWriterInput } from "../writer/contract/packet-v1";
 import { refsOf } from "../writer/contract/refs";
 import { SectionBodySchema } from "../writer/draft/body";
@@ -185,7 +186,7 @@ export const reviewProposal: GrantJobHandler = async (job, { admin, deadline }) 
     criterion,
     instructions,
     sections: given.map((s, i) => ({ id: i + 1, title: s.title, body: s.body })), // numbered from 1, no record id
-    refs: refsOf(parsed.input),
+    refs: refsOf(modelView(parsed.input)), // ruling M-k
     guidance: criterion === null ? packet.funder.reviewerGuidance.filter((g) => g.value === null)
       : packet.funder.reviewerGuidance.filter((g) => g.value === null || g.value.criterion_item_id === criterion.id),
     requirements: packet.requirements.submission,

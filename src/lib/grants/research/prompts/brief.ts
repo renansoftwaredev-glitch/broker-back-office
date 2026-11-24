@@ -2,6 +2,7 @@
 // of BRIEF_CALLS; each reads the same inputs with their ids, plus the claims kept so far (code's own first) with their numbers, so a later
 // section builds on an earlier one. checkBrief (Task 34) drops what breaks a rule. A workspace step: it reads the customer's facts, so it is
 // never cached across applications (spec §6.6). The model has no tools.
+import { modelWords } from "@/lib/grants/eligibility/judged";
 import { FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
 import type { FactRecord } from "@/lib/grants/data";
 import type { BriefInputs } from "../brief";
@@ -81,10 +82,13 @@ const inHand = (i: BriefInputs) => {
 
 /**
  * Call `call`'s input: the sections to write, then every input with its id inside <document> delimiters, every "<" escaped. `earlier` are
- * the claims kept so far, numbered from 1 in that order (the job keeps the same order); the model's own claims follow them.
+ * the claims kept so far, numbered from 1 in that order (the job keeps the same order); the model's own claims follow them. No staff
+ * person's email comes in with a judged finding (ruling M-k): the claims' stored words keep it.
  */
 export function briefInput(call: 0 | 1 | 2 | 3, inputs: BriefInputs, earlier: readonly ProposedClaim[]): string {
   const e = escapeSource;
+  const words = modelWords(inputs.findings);
+  const factWords = (f: FactRecord) => e(words(factText(f), [{ kind: "fact", id: f.id }]));
   const list = (lines: string[]) => (lines.length ? lines.join("\n") : "(none)");
   return [
     `Sections to write: ${BRIEF_CALLS[call].join(", ")}`,
@@ -92,21 +96,21 @@ export function briefInput(call: 0 | 1 | 2 | 3, inputs: BriefInputs, earlier: re
     "<document>",
     `Eligibility decision: ${inputs.decision === "eligible" ? "Eligible" : "Needs verification"}`,
     "Eligibility findings:",
-    list(inputs.findings.map((f) => `[finding ${f.id}] ${f.outcome}: ${e(f.text)}`)),
+    list(inputs.findings.map((f) => `[finding ${f.id}] ${f.outcome}: ${e(words(f.text, [{ kind: "finding", id: f.id }]))}`)),
     "Rules approved for this grant:",
     list(inputs.requirements.map((r) => `[requirement ${r.id}] ${r.severity}: ${e(r.text)}`)),
     "Funder research statements:",
     list(inputs.items.map((i) => `[item ${i.id}] ${i.part}, ${CLAIM_LABELS[i.claim_type]}: ${e(itemText(i))}`)),
     "Customer facts (confirmed):",
-    list(inputs.facts.map((f) => `[fact ${f.id}] ${e(factText(f))}`)),
+    list(inputs.facts.map((f) => `[fact ${f.id}] ${factWords(f)}`)),
     "Customer facts not yet confirmed (missing_evidence only, by fact key):",
-    list(inputs.unconfirmed.map((f) => `- fact key "${f.field_key ?? "other"}": ${e(factText(f))}`)),
+    list(inputs.unconfirmed.map((f) => `- fact key "${f.field_key ?? "other"}": ${factWords(f)}`)),
     // Task 42d (task-42c-review.md Minor 3): what checkBrief reads as in hand (its usableKeys and heldDocKinds), so the model is not dropped for it
     `Evidence in hand (never ask for it in missing_evidence): ${inHand(inputs)}`,
     "Comparable award records:",
     list(inputs.awards.map((a) => `[award ${a.id}] ${e(a.text)} (${e(inputs.comparables.find((c) => c.award_id === a.id)?.rule ?? "")})`)),
     "Claims so far:",
-    list(earlier.map((c, i) => `[claim ${i + 1}] ${c.section}, ${CLAIM_LABELS[c.claim_type]}: ${e(c.text)}`)),
+    list(earlier.map((c, i) => `[claim ${i + 1}] ${c.section}, ${CLAIM_LABELS[c.claim_type]}: ${e(words(c.text, c.refs))}`)),
     "</document>",
   ].join("\n");
 }

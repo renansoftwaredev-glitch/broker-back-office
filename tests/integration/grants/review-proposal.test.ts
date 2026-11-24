@@ -48,6 +48,7 @@ const PLANTED = {
   other: "PLANTED-OTHER-SECTION-8c2",
   brief: "PLANTED-BRIEF-ANALYSIS-9d4",
   funder: "PLANTED-FUNDER-ANALYSIS-4e8",
+  member: "planted-member@example.com", // ruling M-k: who confirmed a judged finding the description cites
 };
 let fx: Fixture;
 let claude: AnthropicMock;
@@ -155,7 +156,7 @@ beforeAll(async () => {
     sentences(
       { id: 1, text: "This section describes the proposed work and why it matters.", kind: "framing" },
       { id: 2, text: "Quillfeather Robotics LLC designs and builds field sensors for agriculture.", kind: "fact", cites: ["fact:-1106"] },
-      { id: 3, text: "The project will build a low-power soil sensor array that tells small farms when to irrigate.", kind: "fact", cites: ["fact:-1104"] },
+      { id: 3, text: "The project will build a low-power soil sensor array that tells small farms when to irrigate.", kind: "fact", cites: ["fact:-1104", "finding:-1201"] },
     ),
   ]);
   writeText(nsf.proposalId, "Commercialization Plan", [sentences({ id: 1, text: "The team will build and field-test twenty sensor units during the project.", kind: "plan" })]);
@@ -168,8 +169,10 @@ beforeAll(async () => {
     set plan_notes = '{"purpose": "${PLANTED.notes}", "answers": [], "evidence": [], "carry": [], "gaps": [], "questions": []}'
     where proposal_id = ${nsf.proposalId} and title = 'Project Description'`);
   superuserExec(`update public.grant_writer_inputs i
-    set packet = jsonb_set(jsonb_set(i.packet, '{packet,strategy,sections,weaknesses,0,text}', to_jsonb((i.packet #>> '{packet,strategy,sections,weaknesses,0,text}') || ' ${PLANTED.brief}')),
-                           '{packet,funder,analysis,0,text}', to_jsonb((i.packet #>> '{packet,funder,analysis,0,text}') || ' ${PLANTED.funder}'))
+    set packet = jsonb_set(jsonb_set(jsonb_set(i.packet, '{packet,strategy,sections,weaknesses,0,text}', to_jsonb((i.packet #>> '{packet,strategy,sections,weaknesses,0,text}') || ' ${PLANTED.brief}')),
+                           '{packet,funder,analysis,0,text}', to_jsonb((i.packet #>> '{packet,funder,analysis,0,text}') || ' ${PLANTED.funder}')),
+                           '{packet,eligibility,findings,0}', (i.packet #> '{packet,eligibility,findings,0}') || jsonb_build_object('kind', 'other',
+                             'text', 'A staff judgement says this is met: The team fits. Confirmed by ${PLANTED.member}: Read the filing'))
     where i.id = (select input_id from public.grant_proposals where id = ${nsf.proposalId})`);
   nsf.description = ok(await admin.from("grant_proposal_sections").select("id").eq("proposal_id", nsf.proposalId).eq("title", "Project Description").single(), "read the description").id;
 }, 300_000);
@@ -220,6 +223,7 @@ it("a round over the criteria: one high-effort call each, results and findings s
   const description = claude.bodies.find((b) => b.includes("item:-1408"))!;
   expect(description).toContain("Quillfeather Robotics LLC designs and builds field sensors for agriculture.");
   expect(description).toContain("Reviewers judge whether the technical risks"); // the criterion's own reviewer guidance
+  expect(description).toContain("The team fits. Confirmed by staff: Read the filing"); // ruling M-k: the cited judged finding, without the person
 
   const made = await runs(reviewId);
   expect(made.map((r) => [r.criterion_ref_key, r.workflow, r.prompt_version, r.model, r.input_tokens, r.output_tokens, r.cost_microcents, r.outcome, r.dropped])).toEqual([

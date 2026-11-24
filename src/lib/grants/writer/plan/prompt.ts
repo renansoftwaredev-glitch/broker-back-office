@@ -6,6 +6,7 @@ import { z } from "zod";
 import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
 import { FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
 import { formatMoney } from "@/lib/money";
+import { modelView } from "../contract/model-view";
 import type { WriterInputV1 } from "../contract/packet-v1";
 import { type Ref, refsOf } from "../contract/refs";
 import type { SkeletonSection } from "./skeleton";
@@ -57,8 +58,9 @@ export const refTextOf = (r: Ref) =>
 /** The data the model plans one section from: JSON with every "<" in it escaped. Final merge: JSON alone, so the grant strip reads each of
  *  its strings alone (runAiStructured's safeJson); in <packet> tags the whole input was one line to the strip's line rules. */
 export function buildPlanInput(input: WriterInputV1, section: SkeletonSection): string {
-  const p = input.packet;
-  const refs = refsOf(input);
+  const view = modelView(input); // ruling M-k
+  const p = view.packet;
+  const refs = refsOf(view);
   const textOf = new Map(refs.map((r) => [r.key, r.text]));
   const criteria = (p.rubric.published ? p.rubric.criteria : []).filter((c) => section.criterionRefKeys.includes(`item:${c.id}`));
   const data = {
