@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(30);
+select plan(33);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -25,7 +25,9 @@ end $$;
 -- (fr7-fix1-re-review.md, ruling FR-bj) adds sections J to Q at 90,000 to 160,000, the re-review's eight too-loose texts, and R, a lead-in
 -- that reads as a list of who may apply. Each section's quotes are its own: one agency's rules are unique by kind, rule and quote, so two
 -- sections quoting the same words would draft one rule. Fix round 3 (ruling FR-bk) adds S, WL2's shape: a "may apply" lead-in, then a
--- definition of local government longer than 300 characters (dropped), then bullets of three coded and two uncoded types. Every unclear case now fails toward needs verification: an `other` entry joins a list only on such a
+-- definition of local government longer than 300 characters (dropped), then bullets of three coded and two uncoded types. Fix round 4
+-- (ruling FR-bl) adds T and U, must-meet lead-ins after a positive phrase, and V, WL2's real shape ("may apply" two sentences before the
+-- list, then "Organization types are consistent with definitions ...", then a first bullet whose definition is dropped). Every unclear case now fails toward needs verification: an `other` entry joins a list only on such a
 -- lead-in, and a list whose lead-in says all, each, both or every groups nothing.
 insert into auth.users (id) values ('b0000000-0000-0000-0000-000000000002'), ('b0000000-0000-0000-0000-000000000003');
 insert into agencies (name) values ('agency-a');
@@ -113,7 +115,14 @@ insert into grant_knowledge_sections (version_id, item_id, section_no, heading, 
      'Only these types of organizations may apply for this grant. ' || 'Local government means a county, borough, municipality, city, town, township, parish, local public authority, school district, special district, intrastate district, council of governments, and any other agency or instrumentality of a multi-, regional, or intra-State or local government, as those terms are used in this notice.' || ' • Redevelopment Agency that is '
      || 'chartered or otherwise sanctioned by a State. • Federally recognized Indian Tribal governments of the region. • Nonprofit '
      || 'organizations with tax-exempt status. • Qualified community development entity named by the Treasury. • Independent school '
-     || 'districts of the region.')
+     || 'districts of the region.'),
+    (21, 'Section T. Stray Any Then Must', 190000,
+     'Funds may not be used for any of the activities in Section IV. Applicants must: • Be a nonprofit with 501(c)(3) status '
+     || '• Serve residents of Appalachian counties in Virginia'),
+    (22, 'Section U. Include Then Each', 200000,
+     'Eligible applicants include the following. Each applicant must also: • Be a 501(c)(3) organization in good standing '
+     || '• Serve Appalachia and its residents'),
+    (23, 'Section V. WL2 Real Shape', 210000, 'A. Eligible Applicants Only these types of organizations may apply for a regional assessment grant. Organization types are consistent with definitions at CERCLA § 104(k)(1) and 2 CFR § 200.1: • General Purpose Unit of Local Government. Local government means a county, borough, municipality, city, town, township, parish, local public authority, school district, special district, intrastate district or council of governments of the region. • Port Authority or another quasi-governmental entity of a General Purpose Unit of Local Government. • Federally recognized Indian Tribe of the region other than in Alaska. • Alaska Native Regional Corporation of the region. • Nonprofit organization described in section 501(c)(3) of the Code. • Qualified community development entity of the region.')
   ) t (n, heading, at, body)
   where i.title = 'RG NOFO';
 -- F2: one list in two windows of the document at 50,000; the third entry is in both (the overlap), read in the first
@@ -137,7 +146,7 @@ create function pg_temp.profile() returns bigint language sql security definer a
 create function pg_temp.item(p_position int) returns bigint language sql security definer as $$
   select id from public.grant_profile_items where profile_id = pg_temp.profile() and position = p_position $$;
 create function pg_temp.group_rule() returns bigint language sql security definer as $$
-  select id from public.grant_requirements where origin = 'document_extract' and rule = '{"codes": ["07", "12"]}' and citation_section like 'Section B.%' $$;
+  select id from public.grant_requirements where origin = 'document_extract' and rule = '{"codes": ["07", "12", "25"]}' and citation_section like 'Section B.%' $$;
 -- an eligibility statement quoting section p_n at its document offsets (the section's start plus the quote's place in its text)
 create function pg_temp.req(p_pos int, p_n int, p_quote text, p_value jsonb) returns jsonb language sql security definer as $$
   select jsonb_build_object('position', p_pos, 'origin', 'extract', 'part', 'eligibility', 'claim_type', 'official_requirement', 'text', p_quote,
@@ -230,7 +239,17 @@ select public.grant_profile_save(jsonb_build_object('opportunity_id', (select id
     pg_temp.req(72, 20, 'Federally recognized Indian Tribal governments of the region.', pg_temp.codes('07')),
     pg_temp.req(73, 20, 'Nonprofit organizations with tax-exempt status.', pg_temp.codes('12')),
     pg_temp.req(74, 20, 'Qualified community development entity named by the Treasury.', '{"kind": "other", "rule": {}}'),
-    pg_temp.req(75, 20, 'Independent school districts of the region.', pg_temp.codes('05')))));
+    pg_temp.req(75, 20, 'Independent school districts of the region.', pg_temp.codes('05')),
+    pg_temp.req(76, 21, 'Be a nonprofit with 501(c)(3) status', pg_temp.codes('12')),
+    pg_temp.req(77, 21, 'Serve residents of Appalachian counties in Virginia', '{"kind": "other", "rule": {}}'),
+    pg_temp.req(78, 22, 'Be a 501(c)(3) organization in good standing', pg_temp.codes('12')),
+    pg_temp.req(79, 22, 'Serve Appalachia and its residents', '{"kind": "other", "rule": {}}'),
+    pg_temp.req(80, 23, 'Local government means a county, borough, municipality, city, town, township, parish, local public authority, school district, special district, intrastate district or council of governments of the region.', pg_temp.codes('01', '02', '04', '05', '08')),
+    pg_temp.req(81, 23, 'Port Authority or another quasi-governmental entity of a General Purpose Unit of Local Government.', '{"kind": "other", "rule": {}}'),
+    pg_temp.req(82, 23, 'Federally recognized Indian Tribe of the region other than in Alaska.', pg_temp.codes('07')),
+    pg_temp.req(83, 23, 'Alaska Native Regional Corporation of the region.', pg_temp.codes('11')),
+    pg_temp.req(84, 23, 'Nonprofit organization described in section 501(c)(3) of the Code.', pg_temp.codes('12')),
+    pg_temp.req(85, 23, 'Qualified community development entity of the region.', '{"kind": "other", "rule": {}}'))));
 reset role;
 
 set local role authenticated;
@@ -247,15 +266,12 @@ select results_eq($$select i.position, q.kind, q.rule::text from grant_requireme
   $$values (0, 'applicant_type'::text, '{"codes": ["00", "01", "02", "04", "05", "06", "07", "08", "11", "12"]}'::text),
            (10, 'location', '{"states": ["OH", "PA"]}'),
            (11, 'applicant_type', '{"codes": ["00", "01"]}'),
-           (14, 'other', '{}'),
-           (15, 'applicant_type', '{"codes": ["07", "12"]}'),
-           (16, 'other', '{}'),
-           (18, 'other', '{}'),
+           (14, 'applicant_type', '{"codes": ["07", "12", "25"]}'),
            (19, 'for_profit', '{"for_profit": false}'),
            (20, 'other', '{}')$$,
   'a list of ten applicant types drafts one rule over all ten codes, a sentence naming two types one rule, and "Located in OH, PA" stays one rule; '
-  || 'in WL2''s list, whose lead-in does not read as a list of who may apply, the types draft one rule and each entry no code names is judged '
-  || 'by hand (round 2), and the must-meet notes after it stay their own rules');
+  || 'WL2''s list, whose lead-in says "may apply" before the dropped definition, drafts one rule with 25 for the types no code names (round 4), '
+  || 'and the must-meet notes after it stay their own rules');
 select is((select count(*)::int from grant_requirements q where q.origin = 'document_extract' and q.requirement_text like 'Local government means a county, borough%'), 0,
   'a definition drafts no rule');
 select is((select q.requirement_text from grant_requirements q where q.profile_item_id = pg_temp.item(0)),
@@ -266,11 +282,13 @@ select is((select q.requirement_text from grant_requirements q where q.profile_i
   || '• Nonprofits having a 501(c)(3) status with the IRS.',
   'the list''s rule quotes the funder''s words from its first entry to its last');
 select is((select q.requirement_text from grant_requirements q where q.id = pg_temp.group_rule()),
-  'Federally recognized Indian Tribe other than in Alaska. (The exclusion of Tribes from Alaska is statutory. Intertribal Consortia, '
-  || 'comprised of eligible Indian Tribes, are eligible for funding.) • Nonprofit organization described in section 501(c)(3) of the IRC.',
+  'Land Clearance Authority or another quasi-governmental entity of a local government. • Federally recognized Indian Tribe other than in '
+  || 'Alaska. (The exclusion of Tribes from Alaska is statutory. Intertribal Consortia, comprised of eligible Indian Tribes, are eligible for '
+  || 'funding.) • Nonprofit organization described in section 501(c)(3) of the IRC. • Qualified community development entity as defined in '
+  || 'section 45D of the IRC.',
   'and so does WL2''s, from the section''s own text at the document offsets of a section that does not start at 0');
 select is((select count(*)::int from grant_requirements q where q.origin = 'document_extract' and q.review_state = 'pending'
-             and q.citation_section ~ '^Section [AB]\. .*, page 1$'), 9, 'each is pending and cited to its section and page');
+             and q.citation_section ~ '^Section [AB]\. .*, page 1$'), 6, 'each is pending and cited to its section and page');
 
 -- ---------------------------------------------------------------- fix round 1: each direction of the grouping (fr7-review.md F1 to F6, F11)
 
@@ -333,6 +351,15 @@ select results_eq($$select * from pg_temp.drafted('Section R.')$$,
 select results_eq($$select * from pg_temp.drafted('Section S.')$$,
   $$values (71, 'applicant_type'::text, '{"codes": ["05", "07", "12", "25"]}'::text)$$,
   'round 3: the lead-in is read with the dropped definition cut out, so "may apply" before it groups the list, with 25');
+select results_eq($$select * from pg_temp.drafted('Section T.')$$,
+  $$values (76, 'applicant_type'::text, '{"codes": ["12"]}'::text), (77, 'other', '{}')$$,
+  'round 4: "any of" in an earlier sentence never loosens "Applicants must:", so the condition keeps its own rule');
+select results_eq($$select * from pg_temp.drafted('Section U.')$$,
+  $$values (78, 'applicant_type'::text, '{"codes": ["12"]}'::text), (79, 'other', '{}')$$,
+  'round 4: "include" in an earlier sentence never loosens "Each applicant must also:", so nothing is grouped');
+select results_eq($$select * from pg_temp.drafted('Section V.')$$,
+  $$values (81, 'applicant_type'::text, '{"codes": ["07", "11", "12", "25"]}'::text)$$,
+  'round 4: WL2''s real shape, "may apply" two sentences before the list, groups it with 25');
 
 -- ---------------------------------------------------------------- removing one entry resets the list's rule (as T28a-a I-A)
 

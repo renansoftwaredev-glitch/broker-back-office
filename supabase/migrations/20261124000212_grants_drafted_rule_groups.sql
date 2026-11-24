@@ -1,6 +1,7 @@
 -- Grant intelligence Phase 3 FR-7 (ruling FR-bg; task-fr7-brief.md §1), with fix round 1 (ruling FR-bh; fr7-review.md F1 to F6, F9, F11)
 -- and fix round 2 (ruling FR-bj; fr7-fix1-re-review.md): every unclear case fails toward needs verification, as drafting did before FR-7,
--- and fix round 3 (ruling FR-bk): a list's lead-in is read with each dropped definition cut out, back to the statement before it.
+-- and fix round 3 (ruling FR-bk): a list's lead-in is read with each dropped definition cut out, back to the statement before it, and
+-- fix round 4 (ruling FR-bl): the any-of test reads the whole lead-in, and a must-meet word anywhere in it wins over any positive phrase.
 -- Phase 4's WL2 on EPA-OLEM-OBLR-26-02 drafted each entry of the notice's who-may-apply list as its own hard rule (10 of them), and the
 -- definition of a local government as a rule too. The engine requires every approved hard rule on its own (eligibility/decide.ts), so
 -- approving one entry refused every other type of applicant. 20261124000211 is unchanged; each function re-created here carries its full body
@@ -51,12 +52,13 @@ drop function private.grant_profile_drafts(bigint, bigint);
 --    entries before b0 whose quote says none of only, must, shall, lead, primary or prime (a sentence of types just before the list, F4),
 --    when it has two bulleted entries and an applicant type. Its lead-in is the text up to b0, through the quotes of the rows before b0,
 --    from the end of the statement before the run (or its window's start), at most 1,000 characters before the run's first entry, read in
---    one window, with the quote of each dropped definition cut out, so a definition is never its last sentence (rounds 2 and 3):
+--    one window, with the quote of each dropped definition cut out (rounds 2 to 4). Must-meet words come first, so a positive phrase never
+--    loosens a must-meet list, wherever in the lead-in either stands (round 4):
 --      - one that cannot be read in one window, or says all, each, both, every, following criteria or following requirements, groups
 --        nothing: every entry keeps its own rule (F1b);
---      - an `other` entry joins only when the lead-in says none of must, shall or required and its last sentence reads as a list of who may
---        apply (one, any or either of; may apply; eligible applicants, entities or organizations are or include; include). Otherwise each
---        `other` entry keeps its own rule, judged by hand (F1).
+--      - a bare must, shall or required groups applicant types only;
+--      - otherwise an `other` entry joins only when the lead-in reads as a list of who may apply (one, any or either of; may apply; eligible
+--        applicants, entities or organizations are or include; include). Otherwise each `other` entry keeps its own rule, judged by hand (F1).
 --  * A list drafts one applicant_type rule over every code it names, plus 25 when one entry is `other`, quoting the document's text from the
 --    first entry to the last (across two windows when it must be; cut to 5,000 characters).
 --  * Outside a list, applicant_type statements of one quote (one sentence naming several types) draft one rule over their codes.
@@ -119,8 +121,8 @@ as $$
   ), t as (
     -- the lead-in, up to b0 through the rows before it, in a window that holds those rows (b0's, else r0's; null when neither does): from
     -- the end of the statement before the run, or the window's start, at most 1,000 characters before r0, with the dropped definitions in
-    -- it cut out (each leaves one space). `last` is its last sentence, bullets aside.
-    select l.*, w.lead, substring(regexp_replace(w.lead, '[\s•●○◦▪▫■□‣⁃∙·➢►▶✓✔❖*–—\uF0B7-]+$', '') from '([^.!?]*[.!?]?)$') as last
+    -- it cut out (each leaves one space).
+    select l.*, w.lead
     from l
     left join public.grant_knowledge_sections bs on bs.id = l.b_section
     left join public.grant_knowledge_sections rs on rs.id = l.r_section
@@ -143,9 +145,10 @@ as $$
         -- F4: a row before b0 joins only as a type that restricts nothing
         when t.char_start < t.b0 then t.kind = 'applicant_type' and t.quote !~* '\m(only|must|shall|lead|primary|prime)\M'
         when t.kind = 'applicant_type' then true
-        -- F1: an `other` entry joins only under a lead-in that reads as a list of who may apply
+        -- F1: an `other` entry joins only under a lead-in that reads as a list of who may apply; the must-meet words are read first and over
+        -- the whole lead-in (its last sentence included), so a positive phrase anywhere never outweighs them (round 4)
         else t.lead !~* '\m(must|shall|required)\M'
-             and t.last ~* ('\m(one|any|either) of\M|\mmay apply\M|\meligible (applicants|entities|organizations) (are|include)\M|\minclude\M')
+             and t.lead ~* ('\m(one|any|either) of\M|\mmay apply\M|\meligible (applicants|entities|organizations) (are|include)\M|\minclude\M')
       end, false) as listed
     from t
   ), g as (
