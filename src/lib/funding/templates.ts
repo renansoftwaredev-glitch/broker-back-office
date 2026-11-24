@@ -5,9 +5,13 @@ import type { Supabase } from "@/lib/actions/common";
 import { fail } from "@/lib/actions/result";
 import { type ClaimContext, claimProblems } from "./claims";
 
-// What a message is about. The engine's send gate lets a status-only client's texts through only for these four (spec §11 rule 14).
-export type ContentClass = "status" | "document" | "stip" | "appointment";
-export type TemplateKey = "documents_missing" | "stip_requested" | "offer_ready" | "application_ready" | "status_update" | "appointment_reminder" | SystemTemplate;
+// What a message is about. The engine's send gate lets a status-only client's texts through only for the first four (spec §11 rule 14).
+// Task F2-A0 (funding spec §5.2 h, G5): offer, the two "other funding" emails, which go by email only, as marketing (client_messages'
+// content_class check matches this list).
+export type ContentClass = "status" | "document" | "stip" | "appointment" | "offer";
+export type TemplateKey =
+  | "documents_missing" | "stip_requested" | "offer_ready" | "application_ready" | "status_update" | "appointment_reminder"
+  | "fee_agreement_ready" | "owner_sign_ready" | "renewal_ready" | "growth_steps" | "lenders_consent_ready" | SystemTemplate;
 // Task F1-2a (funding spec §15.5, I16): the two system emails, a named exception to FN003. The applicant asked for them a moment ago, they
 // carry the link and nothing of the file, and only their service-role definers queue them (funding_intake_submit, link_new_link_request),
 // to the email on file; the send adds their token (src/lib/connectors/client-messages.ts). No member queues one.
@@ -20,8 +24,8 @@ export const isSystemTemplate = (key: string): key is SystemTemplate => (SYSTEM_
 // lists the same templates. {missing}, {total} and {stip} are filled at send from the link's items now (I15), never stored.
 export const NEEDS_APPROVAL = "This message needs a person's approval before it goes."; // FN003 (CODE_MESSAGES)
 
-// Placeholders: {business}, {first_name}, {link}, {missing}, {total}, {stip}, {when}. Callers fill {when} with
-// formatDateTime(starts_at, clients.timezone) from src/lib/format.ts. Every placeholder sits next to non-letters, so no value can
+// Placeholders: {business}, {first_name}, {link}, {missing}, {total}, {stip}, {count}, {when}, {steps}. Callers fill an appointment's
+// {when} with formatDateTime(starts_at, clients.timezone) from src/lib/format.ts; the growth steps' {steps} and {when} are filled at approval. Every placeholder sits next to non-letters, so no value can
 // join a template word into a new one, and checking the raw template (tokens and all) is enough.
 // Fix round 1 (EN704, concern 4): `many` is a template's words for one message that names more than one item; renderTemplate uses them when
 // the send fills {count} with 2 or more.
@@ -71,6 +75,34 @@ export const CLIENT_TEMPLATES: Readonly<Record<TemplateKey, Readonly<{ content_c
     subject: "Your new link from {business}",
     body: "Hi {first_name}, here is a new link to your file with {business}: {link}",
   },
+  // Task F2-A0 (funding spec §5.2 h): the fee agreement (§5.4), an owner's signature (§6.5; the owner is the message's contact), a renewal
+  // (§10.4) and the growth steps (§11.4). The last two are class offer: a won or lost business funding deal, email marketing consent.
+  fee_agreement_ready: {
+    content_class: "document",
+    subject: "Please sign our fee agreement",
+    body: "Hi {first_name}, please read and sign {business}'s fee agreement for your funding file here: {link}",
+  },
+  owner_sign_ready: {
+    content_class: "document",
+    subject: "Please add your details and sign",
+    body: "Hi {first_name}, you are listed as an owner on a business funding application with {business}. Please add your details and sign here: {link}",
+  },
+  // Task F2-H (Must fix 2): the lenders' application consent, one request naming each lender (the link page names them)
+  lenders_consent_ready: {
+    content_class: "document",
+    subject: "Please allow us to send your application",
+    body: "Hi {first_name}, {business} would like to send your application to the lenders named at this link. Please read who they are and agree here: {link}",
+  },
+  renewal_ready: {
+    content_class: "offer",
+    subject: "Checking in about your business funding",
+    body: "Hi {first_name}, your business has paid down a good part of its current funding. Many lenders look at new funding at this stage. If you would like {business} to check what is open to you, reply to this email or call us. This is not an offer or an approval.",
+  },
+  growth_steps: {
+    content_class: "offer",
+    subject: "What lenders look for next",
+    body: "Hi {first_name}, here is what the lenders we work with look for, and where your business stands today:\n{steps}\nIf you want, we can check again on {when}. Lenders decide on their own; this is not a promise of approval.",
+  },
 };
 
 // Fills every {name} in one pass, so a value that itself holds "{link}" stays plain text. An absent or empty value throws: a client
@@ -105,10 +137,10 @@ export const renderTemplate = (key: TemplateKey, values: Record<string, string>)
   return { subject: fill(words.subject, values), body: fill(words.body, values) };
 };
 
-// The values staff type for one message: a stip's title, which the send fills from the link's request (I15) and checks again. The others
-// come from records (business, first_name, when) or the system (link, missing, total) and are never checked: a business or a person may
-// well be called "Claude".
-const STAFF_TYPED = ["stip"] as const;
+// The values staff type for one message: a stip's title, which the send fills from the link's request (I15) and checks again, and the
+// growth steps filled at approval (F2-A0, spec §11.2). The others come from records (business, first_name, when) or the system (link,
+// missing, total) and are never checked: a business or a person may well be called "Claude".
+const STAFF_TYPED = ["stip", "steps"] as const;
 
 // The claims check split by source: the raw template subject and body, and the staff-typed values. Never run claimProblems on
 // rendered output, which would read a record's name as copy.
@@ -140,7 +172,8 @@ export async function queueClientMessage(
   },
 ): Promise<void> {
   if (isSystemTemplate(input.template)) throw fail("The system sends this message itself."); // F1-2a (I16): their definers queue them
-  if (CLIENT_TEMPLATES[input.template].body.includes("{link}")) throw fail(NEEDS_APPROVAL);
+  // F2-A0 (funding spec G5): an offer email goes only from the Send dialog's approval too (client_messages_offer_check says the same)
+  if (CLIENT_TEMPLATES[input.template].body.includes("{link}") || CLIENT_TEMPLATES[input.template].content_class === "offer") throw fail(NEEDS_APPROVAL);
   const problem = messageProblems(input.template, input.values)[0];
   if (problem) throw fail(problem);
   const template = CLIENT_TEMPLATES[input.template];
@@ -162,7 +195,7 @@ export async function queueClientMessage(
     // the one unique rule on queued messages: one status update waits per deal (review m5)
     if (error?.code === "23505") throw fail("A status update is already waiting to go.");
     if (error) {
-      console.error("could not queue the client message", { code: error.code, message: error.message });
+      console.error("could not queue the client message", { code: error.code }); // SEC-1 fix round 1 (M1): the code only
       throw fail("Could not queue the message. Please try again.");
     }
     return;
@@ -176,8 +209,8 @@ export async function queueClientMessage(
     assignee_user_id: input.assignee_user_id,
   });
   if (error) {
-    // Code and message only, as dbFailure logs them (that helper is server-only, see the top of this file).
-    console.error("could not add the reminder task", { code: error.code, message: error.message });
+    // The code only, as dbFailure logs it (that helper is server-only, see the top of this file; SEC-1 fix round 1, M1).
+    console.error("could not add the reminder task", { code: error.code });
     throw fail("Could not add the reminder task. Please try again.");
   }
 }

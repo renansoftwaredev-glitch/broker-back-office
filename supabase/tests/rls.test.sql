@@ -126,6 +126,10 @@ insert into submissions (client_id, opportunity_id, lender_id, product, authoriz
   select o.client_id, o.id, l.id, 'Term loan', '{}' from opportunities o join lenders l on l.client_id = o.client_id;
 insert into submission_stips (client_id, submission_id, title) select client_id, id, 'Voided check' from submissions;
 insert into offers (client_id, submission_id, opportunity_id) select client_id, id, opportunity_id from submissions;
+-- F2-D: a current advance per deal (members add, edit, mark paid off and, EN918 I2, remove the rows a person added)
+insert into funding_advances (client_id, opportunity_id, lender_name, balance_cents, source, as_of) select client_id, id, 'Fixture Lender', 100, 'client', '2026-10-01' from opportunities;
+-- F2-E: a 120-day watch per deal (written by the watch's trigger and definers only), read by every member of the client
+insert into funding_watches (client_id, opportunity_id, starts_on, ends_on) select client_id, id, '2026-10-01', date '2026-10-01' + 120 from opportunities;
 -- money (written by deal_mark_funded and the money functions only, FR49; read under the money rule): a fee line and a commission per deal
 insert into deal_fees (client_id, opportunity_id, base_cents, rate_bp) select client_id, id, 5000000, 1000 from opportunities;
 insert into commissions (client_id, opportunity_id, lender_id) select o.client_id, o.id, l.id from opportunities o join lenders l on l.client_id = o.client_id;
@@ -232,6 +236,13 @@ insert into contact_scores (client_id, contact_id, score) select client_id, id, 
 insert into score_events (client_id, contact_id, rule_id, event_kind, points, automation_event_id)
   select k.client_id, k.id, r.id, 'payment.received', 20, k.id from contacts k join scoring_rules r on r.client_id = k.client_id;
 insert into ai_usage (client_id, month, cost_microcents, calls) select id, date_trunc('month', now() at time zone 'utc')::date, 100, 1 from clients;
+-- AIO-1: the AI switch (every member who reaches the client reads it) and a run of the ledger (owners and admins), written by their definers only
+insert into client_ai_off (client_id) select id from clients;
+insert into ai_runs (client_id, door, model, month) select id, 'workflow', 'claude-haiku-5-5', date_trunc('month', now())::date from clients;
+-- AIO-1 fix round 1, item 12: a job switched off (owners and admins read it), written by ai_job_set only
+insert into client_ai_jobs_off (client_id, job) select id, 'call_summary' from clients;
+-- AIO-1 B2: a confirmed standing rule (owners and admins read it), written by ai_rule_add and ai_rule_change only
+insert into ai_rules (client_id, body, status, confirmed_at) select id, 'Call it a visit.', 'confirmed', now() from clients;
 -- the partner portal (Task 94a): a program, a partner and its person per client (its links, sessions and tries are the service role's only)
 insert into partner_programs (client_id, name) select id, 'Program' from clients;
 insert into partners (client_id, code, name, kind) select id, 'P-0001', 'Partner', 'iso' from clients;
@@ -280,6 +291,8 @@ insert into signing_fields (client_id, request_id, signer_position, kind, page, 
 -- Task 87: a bulk send per client from its template, with an item per contact (written by the bulk functions only)
 insert into signing_bulk_sends (client_id, template_id, title, selection_label, total) select client_id, id, 'Agreement', 'Picked', 1 from signing_templates;
 insert into signing_bulk_items (client_id, bulk_id, contact_id) select b.client_id, b.id, k.id from signing_bulk_sends b join contacts k on k.client_id = b.client_id;
+-- Task ES-2a (item 10): a copy-only recipient per request (written by its definers only; members read every column but the link's hash)
+insert into signing_copies (client_id, request_id, position, email) select client_id, id, 1, 'copy@example.com' from signing_requests;
 -- appointments (Task 22): one per contact, members write them like tasks
 insert into appointments (client_id, contact_id, title, starts_at, ends_at) select client_id, id, 'Visit', now() + interval '1 day', now() + interval '25 hours' from contacts;
 -- Task R5d-1: a paid booking's deposit per appointment (written by its definers and the service role only; members read, the Calendar shows it)
@@ -357,6 +370,8 @@ insert into grant_settings (agency_id) select id from agencies;
 insert into grant_facts (client_id, workspace_id, field_key, claim, value, source) select client_id, id, 'state', 'Based in Texas', '"TX"', 'staff_entry' from grant_workspaces;
 -- grants Task 7: a run on each linked document (written by grant_ai_run_add only)
 insert into grant_ai_runs (client_id, workspace_id, document_id, outcome) select client_id, workspace_id, vault_document_id, 'ok' from grant_documents;
+-- grants P3 Task 21: a research run for each client (written by grant_research_run_add only; the cache has no privilege and no policy)
+insert into grant_research_runs (client_id, workflow, step, prompt_version, outcome) select id, 'source_extract', 'extract', 'v1', 'ok' from clients;
 -- grants Task 4: each workspace takes its agency's example policy (the first workspace seeds it; written by the grant_retention_* functions only)
 insert into grant_retention_assignments (client_id, workspace_id, policy_id)
   select w.client_id, w.id, p.id from grant_workspaces w join clients c on c.id = w.client_id join grant_retention_policies p on p.owner_agency_id = c.agency_id;
@@ -419,6 +434,71 @@ insert into grant_outcomes (client_id, workspace_id, application_id, submission_
   select client_id, workspace_id, application_id, id, 'withdrawn', current_date, false from grant_submissions;
 insert into grant_closeouts (client_id, workspace_id, application_id, closed_out_on, test_data)
   select distinct client_id, workspace_id, application_id, current_date, false from grant_outcomes;
+-- grants Phase 3 Task 29: a strategy brief on each application, its claim and the claim's reference to the workspace's fact (written by the
+-- grant_brief_* functions only)
+insert into grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version)
+  select client_id, workspace_id, id, opportunity_id, 1 from grant_applications;
+insert into grant_brief_claims (client_id, workspace_id, brief_id, section, position, claim_type, text, origin)
+  select client_id, workspace_id, id, 'eligibility', 0, 'verified_fact', 'Based in Texas.', 'code' from grant_strategy_briefs;
+insert into grant_brief_claim_refs (client_id, workspace_id, brief_id, claim_id, kind, fact_id)
+  select c.client_id, c.workspace_id, c.brief_id, c.id, 'fact', f.id from grant_brief_claims c join grant_facts f on f.workspace_id = c.workspace_id;
+-- grants Phase 3 Task 31: an assessment of each application's check (written by grant_assessment_save only)
+insert into grant_assessments (client_id, workspace_id, application_id, eligibility_check_id, match_points, match_possible, package_in_hand, package_total,
+                               research_confidence, components, inputs_hash, engine_version, computed_at)
+  select client_id, workspace_id, application_id, id, 0, 0, 0, 0, 'low', '{}', repeat('a', 64), 'grants-assess-1', now() from grant_eligibility_checks;
+-- grants Phase 3 Task 33: a client's confirmation on each application (written by grant_signoff_add only)
+insert into grant_step_signoffs (client_id, workspace_id, application_id, step_key, kind, person_name, person_role, note)
+  select client_id, workspace_id, id, 'objectives', 'client_confirmed', 'Ines Rivera', 'Owner', 'Confirmed on a call.' from grant_applications;
+-- grants Phase 3 Task 39: reviewer comments beside each linked document, with the client's permission, that document its signed form
+-- (written by grant_consent_record and grant_consent_revoke only)
+insert into vault_documents (client_id, company_id, class, file_name, mime, size_bytes, status, source, storage_path)
+  select client_id, company_id, 'grant_evidence', 'grant-evidence-1.pdf', 'application/pdf', 1, 'stored', 'staff', client_id || '/' || gen_random_uuid() from grant_documents;
+insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind)
+  select g.client_id, g.company_id, g.workspace_id, d.id, 'reviewer_feedback' from grant_documents g
+  join vault_documents d on d.client_id = g.client_id and d.company_id = g.company_id and d.class = 'grant_evidence';
+insert into grant_document_consents (client_id, workspace_id, document_id, purpose, scope, signer_name, signer_role, signed_on, applicant_not_reviewer,
+                                     evidence_document_id)
+  select r.client_id, r.workspace_id, r.id, 'reviewer_feedback_use', 'future_applications', 'Ines Rivera', 'Owner', current_date, true, e.id
+  from grant_documents r join grant_documents e on e.workspace_id = r.workspace_id and e.kind = 'other' where r.kind = 'reviewer_feedback';
+-- grants Phase 3 Task 47: on each application's grant, the client told it may pay for our services (written by grant_disclosure_record and
+-- grant_disclosure_review only)
+insert into grant_service_disclosures (client_id, workspace_id, opportunity_id, disclosure_version, client_person_name, told_how, told_at)
+  select client_id, workspace_id, opportunity_id, 1, 'Ines Rivera', 'phone', now() from grant_applications;
+-- grants P3 Task 5: a shared knowledge item with a version and a section (written by the grant_knowledge_* functions only)
+insert into grant_knowledge_items (scope, doc_type, title, source_url, licence_status, evidence_label, data_origin, retrieved_from)
+  values ('global', 'regulation', 'A regulation', 'https://www.ecfr.gov/rls-1', 'link_only', 'verified', 'live', 'https://www.ecfr.gov');
+insert into grant_knowledge_versions (item_id, text_hash, text_status, page_starts, retrieved_from, data_origin)
+  select id, repeat('a', 64), 'read', '{0}', 'https://www.ecfr.gov', 'live' from grant_knowledge_items where source_url = 'https://www.ecfr.gov/rls-1';
+insert into grant_knowledge_sections (version_id, item_id, section_no, char_start, char_end, section_hash)
+  select id, item_id, 1, 0, 10, repeat('b', 64) from grant_knowledge_versions where text_hash = repeat('a', 64);
+-- grants P3 Task 10: a public award, its link to the public record and a listing (written by the grant_award_* functions only)
+insert into grant_awards (source_id, official_url, content_hash, retrieved_from, data_origin, assistance_listings)
+  values ('rls-award-1', 'https://www.usaspending.gov/award/rls-award-1', 'x', 'https://api.usaspending.gov', 'live', '{00.001}');
+insert into grant_award_links (award_id, opportunity_id, match_level)
+  select a.id, o.id, 'program' from grant_awards a, grant_opportunities o where a.source_id = 'rls-award-1' and o.source_id = 'rls-1';
+insert into grant_award_listings (listing, data_origin, retrieved_from) values ('00.001', 'live', 'https://api.usaspending.gov');
+-- grants P3 Task 15: a funder-level AI-use rule citing that section (written by the grant_ai_rule_* functions only)
+insert into grant_ai_use_rules (funder_id, rule, item_id, section_id, quote, source_url)
+  select f.id, 'no_substantial_ai', s.item_id, s.id, 'A quote of the rule as it is written.', 'https://www.ecfr.gov/rls-1'
+  from grant_funders f, grant_knowledge_sections s where f.funder_key = 'us:nsf' and s.section_hash = repeat('b', 64);
+-- grants P3 Task 22: research on the public record, one statement of it and agency 1's review (written by grant_profile_save and the
+-- grant_profile_* functions only)
+insert into grant_funder_profiles (opportunity_id, version, status, inputs_hash, source_version_ids, data_origin)
+  select id, 1, 'ready', repeat('c', 64), '{}', 'live' from grant_opportunities where source_id = 'rls-1';
+insert into grant_profile_items (profile_id, position, origin, part, claim_type, text)
+  select id, 0, 'code', 'criterion', 'missing_evidence', 'This funder publishes no scoring criteria in the documents read.' from grant_funder_profiles where inputs_hash = repeat('c', 64);
+insert into grant_profile_reviews (owner_agency_id, profile_id, inputs_hash)
+  select a.id, p.id, p.inputs_hash from agencies a, grant_funder_profiles p where a.name = 'agency-1' and p.inputs_hash = repeat('c', 64);
+-- grants P3 Task 43a: the public record's program details, and agency 1's program lead and its unverifiable try (written by the grant_program_*
+-- functions only)
+insert into grant_program_details (opportunity_id) select id from grant_opportunities where source_id = 'rls-1';
+insert into grant_program_candidates (owner_agency_id, title, lead_url, lead_source)
+  select id, 'A lead', 'https://news.example.com/rls-1', 'news' from agencies where name = 'agency-1';
+insert into grant_program_verifications (owner_agency_id, candidate_id, status_set, contact_note, verified_by)
+  select owner_agency_id, id, 'unverifiable', 'No answer yet.', '11111111-1111-1111-1111-111111111111' from grant_program_candidates;
+-- grants P3 Task 49: the public record's watched page and one check (written by grant_watched_page_add and grant_source_check_save only)
+insert into grant_watched_pages (source_key, url, opportunity_id) select 'grants_gov', official_url, id from grant_opportunities where source_id = 'rls-1';
+insert into grant_source_checks (watched_page_id, http_status) select id, 200 from grant_watched_pages;
 
 create temp table fx as
 select
@@ -492,7 +572,7 @@ set local role authenticated;
 select is(
   pg_temp.visible_tables(),
   (select string_agg(tablename, ',' order by tablename) from pg_tables where schemaname = 'public'
-     and tablename not in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs')), -- grants Task 5: the service role's queue
+     and tablename not in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs', 'grant_research_cache', 'grant_brief_build_inputs')), -- grants Task 5: the service role's queue; grants P3 Task 21: the research cache; P3 FR-2 L-6: a building brief's inputs
   'member with MFA sees rows in every public table (but the partner portal''s service-only tables, Task 94a, and grant_jobs)');
 select is((select count(*) from contacts), 1::bigint, 'member sees only their own agency''s contacts');
 select is(
@@ -514,8 +594,16 @@ select is(
                                                      'grant_retention_policies', -- grants Task 4: an agency's library, no client_id
                                                      'grant_sources', 'grant_opportunities', 'grant_opportunity_changes', 'grant_requirements',
                                                      'grant_requirement_reviews', -- grants Task 13: shared or an agency's, no client_id
+                                                     'grant_funders', 'grant_funder_codes', -- grants P3 Task 4: public funders, no client_id
+                                                     'grant_knowledge_items', 'grant_knowledge_versions', 'grant_knowledge_sections', -- grants P3 Task 5: shared or an agency's, no client_id
+                                                     'grant_awards', 'grant_award_links', 'grant_award_listings', -- grants P3 Task 10: public awards (a link by its grant's rule), no client_id
+                                                     'grant_ai_use_rules', -- grants P3 Task 15: a funder's (shared) or an agency's, no client_id
+                                                     'grant_funder_profiles', 'grant_profile_items', 'grant_profile_reviews', -- grants P3 Task 22: research shared or an agency's, no client_id
+                                                     'grant_program_details', 'grant_program_candidates', 'grant_program_verifications', -- grants P3 Task 43a: a grant's or an agency's, no client_id
+                                                     'grant_watched_pages', 'grant_source_checks', -- grants P3 Task 49: a public page's or an agency's, no client_id
                                                      'grant_eligibility_findings', -- grants Task 20: a check's, by its workspace (no client_id)
-                                                     'grant_jobs')), -- grants Task 5: the service role's queue (members read codes through grant_job_status)
+                                                     'grant_jobs', 'grant_research_cache', -- grants Task 5: the service role's queue (members read codes through grant_job_status); grants P3 Task 21: the research cache, no client_id
+                                                     'grant_brief_build_inputs')), -- grants P3 FR-2 L-6: a building brief's copy of its inputs, the service role's only
   'the same check finds the member''s own client in every client table');
 
 -- cross-tenant writes
@@ -710,7 +798,7 @@ select is(
    where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p')
      and not exists (select 1 from pg_policies p
                      where p.schemaname = 'public' and p.tablename = c.relname and p.cmd = 'SELECT')
-     and c.relname not in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs')),
+     and c.relname not in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs', 'grant_research_cache', 'grant_brief_build_inputs')),
   0::bigint, 'every public table has a select policy (but the partner portal''s links, sessions and tries, Task 94a, and grant_jobs, grants Task 5: no privilege, no policy)');
 select is(
   (select count(*) from pg_class c
@@ -754,8 +842,21 @@ select is(
                                  'grant_facts', -- grants Task 3: written by the grant_fact_* and grant_facts_* functions only
                                  'grant_retention_policies', 'grant_retention_assignments', -- grants Task 4: written by the grant_retention_* functions only
                                  'grant_ai_runs', -- grants Task 7: written by grant_ai_run_add and grant_facts_save_extracted only
+                                 'grant_research_runs', -- grants P3 Task 21: written by grant_research_run_add only
                                  'grant_sources', 'grant_opportunities', 'grant_opportunity_changes', 'grant_requirements',
                                  'grant_requirement_reviews', -- grants Task 13: written by the service role and the grant_opportunity_* and grant_requirement_* functions only
+                                 'grant_funders', 'grant_funder_codes', -- grants P3 Task 4: written by grant_funder_upsert and grant_funder_code_set only
+                                 'grant_knowledge_items', 'grant_knowledge_versions', 'grant_knowledge_sections', -- grants P3 Task 5: written by the grant_knowledge_* functions only
+                                 'grant_awards', 'grant_award_links', 'grant_award_listings', -- grants P3 Task 10: written by the grant_award_* functions only
+                                 'grant_ai_use_rules', -- grants P3 Task 15: written by the grant_ai_rule_* functions only; nothing deletes a rule
+                                 'grant_funder_profiles', 'grant_profile_items', 'grant_profile_reviews', -- grants P3 Task 22: written by grant_profile_save and the grant_profile_* functions only
+                                 'grant_strategy_briefs', 'grant_brief_claims', 'grant_brief_claim_refs', -- grants P3 Task 29: written by the grant_brief_* functions only
+                                 'grant_assessments', -- grants P3 Task 31: written by grant_assessment_save only
+                                 'grant_step_signoffs', -- grants P3 Task 33: written by grant_signoff_add only
+                                 'grant_document_consents', -- grants P3 Task 39: written by grant_consent_record and grant_consent_revoke only
+                                 'grant_service_disclosures', -- grants P3 Task 47: written by grant_disclosure_record and grant_disclosure_review only
+                                 'grant_program_details', 'grant_program_candidates', 'grant_program_verifications', -- grants P3 Task 43a: written by the grant_program_* functions only
+                                 'grant_watched_pages', 'grant_source_checks', -- grants P3 Task 49: written by grant_watched_page_add and grant_source_check_save only
                                  'grant_applications', 'grant_application_events', 'grant_eligibility_checks',
                                  'grant_eligibility_findings', -- grants Task 20: written by grant_application_start, grant_application_withdraw and grant_check_save only
                                  -- Phase 5
@@ -766,8 +867,14 @@ select is(
                                  'grant_approval_requests', -- Task 8 fix round 1: written by grant_approval_request_link only
                                  'grant_submissions', 'grant_funder_events', -- Task 9: written by grant_submission_record and grant_funder_event_record only
                                  'grant_outcomes', 'grant_closeouts', -- Task 10: written by grant_outcome_record and grant_closeout_record only
+                                 'funding_watches', -- F2-E: written by the watch's trigger and definers only
+                                 'signing_copies', -- ES-2a (item 10): written by its definers only
+                                 'client_ai_off', 'ai_runs', -- AIO-1: written by ai_switch_set, ai_run_begin and ai_run_finish only
+                                 'client_ai_jobs_off', -- AIO-1 fix round 1, item 12: written by ai_job_set only
+                                 'ai_rules', -- AIO-1 B2: written by ai_rule_add and ai_rule_change only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
-              when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs') then '' -- grants Task 5: the service role's queue
+              when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs', 'grant_research_cache',
+                                 'grant_brief_build_inputs') then '' -- grants Task 5: the service role's queue; P3 FR-2 L-6: a building brief's inputs
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows', 'workflow_folders',
                                  'messaging_settings', 'clients', 'a2p_registrations', 'payment_settings', 'coupons')

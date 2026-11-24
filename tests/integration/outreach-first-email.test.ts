@@ -136,7 +136,8 @@ test("a lead that reaches Ready gets its contact and its first email, checked, w
 const later = (minutes: number) => new Date(MONDAY.getTime() + minutes * 60_000);
 
 test("a lead whose email cannot be written waits in Ready with its contact; a later call writes it once it can", { timeout: 90_000 }, async () => {
-  ok(await admin.from("client_billing").update({ ai_addon: null }).eq("client_id", own).select("client_id"), "take AI away");
+  // Ruling EN970 (F2-P): our own account has AI with no add-on, so no key stands in for an email that cannot be written
+  vi.stubEnv("ANTHROPIC_API_KEY", "");
   let leadId = 0;
   try {
     ({ leadId } = await findingLead());
@@ -147,7 +148,7 @@ test("a lead whose email cannot be written waits in Ready with its contact; a la
     expect(await firstEmails(leadId)).toEqual([]);
     expect(logged.filter((l) => l[1] === "first email not drafted")).toEqual([["error", "first email not drafted", { leadId, code: expect.any(String) }]]);
   } finally {
-    ok(await admin.from("client_billing").update({ ai_addon: "growth" }).eq("client_id", own).select("client_id"), "give AI back");
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-real");
   }
   answers();
   await findRun(scopedDb(admin, own), runId, later(10), Date.now() + 50_000);

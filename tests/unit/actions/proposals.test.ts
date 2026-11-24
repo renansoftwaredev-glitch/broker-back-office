@@ -154,7 +154,7 @@ test("a database error is a plain message and never logs the token", async () =>
   fake.fail("rpc.proposal_send", { code: "XX000", message: "boom" });
   const spy = vi.spyOn(console, "error").mockImplementation(() => {});
   expect(await send()).toEqual({ ok: false, error: "Could not send the proposal. Please try again." });
-  expect(spy).toHaveBeenCalledWith("could not send the proposal", { code: "XX000", message: "boom" });
+  expect(spy).toHaveBeenCalledWith("could not send the proposal", { code: "XX000" }); // SEC-1: the code only, never the text
 });
 
 // Audit Task 14: a draft that uses a reviewed audit. The send reads it again through the member's own session (the deal's company, then

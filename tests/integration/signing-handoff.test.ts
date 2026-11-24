@@ -2,12 +2,12 @@
 // to another person from their link (the old link dies at once, the new person gets their own link by email, signs, and the certificate
 // prints the hand-off); the sender replaces a signer (Replace signer); refusals answer in words. Email goes to a fake sender.
 import { randomBytes, randomUUID } from "node:crypto";
-import { inflateSync } from "node:zlib";
-import { PDFDocument, PDFName, PDFRawStream } from "@pdfme/pdf-lib";
+import { PDFDocument } from "@pdfme/pdf-lib";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { fromBase64, seal } from "@/lib/vault/crypto";
 import { documentContext } from "@/lib/vault/files";
-import { Fixture, localAdmin, type Member, ok } from "./db";
+import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
+import { pdfText } from "./pdf-text";
 
 process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // FC7: this run's own KEK unless the environment has one
 
@@ -72,15 +72,6 @@ async function pdf(): Promise<Uint8Array> {
   return doc.save();
 }
 
-// Every text drawn in a PDF, as the hex pdf-lib writes for a standard font, from its compressed content streams.
-function drawnHex(doc: PDFDocument): string {
-  return [...doc.context.enumerateIndirectObjects()]
-    .flatMap(([, o]) => (o instanceof PDFRawStream && o.dict.get(PDFName.of("Filter"))?.toString() === "/FlateDecode" ? [inflateSync(o.contents).toString("latin1")] : []))
-    .join("\n")
-    .toUpperCase();
-}
-const hexOf = (text: string) => Buffer.from(text, "latin1").toString("hex").toUpperCase();
-
 const send = async (people?: { position: number; role: string; signer: "contact" | { name: string; email: string } }[]) => {
   const sent = await sendForSignature({
     client_id: clientId,
@@ -144,11 +135,10 @@ test("the signer hands it on: their link dies, the new person signs on their own
   expect(request.status).toBe("signed");
   const signed = await documentRoute(new Request(`http://localhost:3100/s/${jo}/document`, { headers: { "user-agent": "Integration" } }), ctx(jo));
   expect(signed.status).toBe(200);
-  const text = drawnHex(await PDFDocument.load(new Uint8Array(await signed.arrayBuffer())));
-  // the line may wrap: its words are read joined
-  const words = [...text.matchAll(/<([0-9A-F]+)> TJ/g)].map((m) => Buffer.from(m[1]!, "hex").toString("latin1")).join(" ");
+  // Task ES-2a: the copy draws with embedded Unicode fonts, so its text is read as a reader extracts it (pdfjs); a wrapped line's words joined
+  const words = (await pdfText(new Uint8Array(await signed.arrayBuffer()))).replace(/\s+/g, " ");
   expect(words).toContain("Handed from Robin Signer <robin@example.com> to Jo Lane <jo.lane@example.com> by Robin Signer: Jo signs contracts for our");
-  expect(text).toContain(hexOf("Handed to someone else"));
+  expect(words).toContain("Handed to someone else");
   const audit = ok(await admin.from("audit_log").select("actor_user_id, after").eq("client_id", clientId).eq("action", "signing.handed_off"), "read the audit");
   expect(audit).toEqual([{ actor_user_id: null, after: { signer_id: place!.id, by: "signer" } }]);
   const alert = ok(await admin.from("notifications").select("text").eq("client_id", clientId).like("engine_key", `signing:${requestId}:handed_off:%`), "read the alert");
@@ -177,6 +167,23 @@ test("a refused hand-off says why, and the link still works", async () => {
   expect(page.status).toBe(303);
   expect(page.headers.get("location")).toBe(`/s/${robin}?error=HAND`);
   expect(await resolveSigningLink(admin, robin)).not.toBeNull();
+});
+
+// Task SEC-1: a typed demo client sends nothing, so its signer's hand-off is refused before anything changes (refuseDemo's rule)
+test("SEC-1: a typed demo client's signer cannot hand the document on, and the link still works", async () => {
+  mail.sent.length = 0;
+  await send();
+  const robin = tokenFor(ROBIN);
+  superuserExec(`insert into public.demo_prospects (agency_id, client_id, business_name, trade) values (${fx.agencyId}, ${clientId}, 'Demo', 'other')`);
+  try {
+    const answer = await handOff(robin, { name: "Jo Lane", email: JO, reason: "Jo signs contracts for our company" });
+    expect(answer.status).toBe(409);
+    expect(await answer.json()).toEqual({ error: "DEMO" });
+    expect(await resolveSigningLink(admin, robin)).not.toBeNull();
+    expect(mail.sent.filter((m) => m.to === JO)).toEqual([]);
+  } finally {
+    superuserExec(`delete from public.demo_prospects where client_id = ${clientId}`);
+  }
 });
 
 test("the sender replaces the signer whose turn it is and a signer still waiting", async () => {

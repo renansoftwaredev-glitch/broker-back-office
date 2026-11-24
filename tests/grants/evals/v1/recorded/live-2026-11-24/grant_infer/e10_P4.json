@@ -1,0 +1,231 @@
+{
+  "recorded": "live 2026-11-24",
+  "kind": "grant_infer",
+  "key": "e10/P4",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 2409,
+    "output": 3343
+  },
+  "costMicrocents": 7649600,
+  "input": "<document>\nPublished items:\n[item 1] eligibility: For-profit companies, nonprofit organizations and port authorities may apply.\n[item 2] eligibility: Each applicant must have operated in the United States for at least 2 years.\n[item 3] eligibility: Applicants must provide cost share of at least 50 percent of total project costs.\n[item 4] submission_rule: Applications must be submitted through Grants.gov by June 30, 2027.\n[item 5] application_instruction: Applications must be submitted through Grants.gov.\n[item 6] submission_rule: The technical narrative may not exceed 30 pages.\n[item 7] criterion: Applications are scored on Emissions Reduction, worth 45 points.\n[item 8] criterion: Applications are scored on Technical Readiness, worth 35 points.\n[item 9] criterion: Applications are scored on Cost Effectiveness, worth 20 points.\n[item 10] ai_use_rule: Applicants may use AI tools to prepare an application.\n[item 11] ai_use_rule: Applicants who use AI tools to prepare an application must disclose that use in the cover letter.\n[item 12] program_purpose: The program pays for pilot projects that cut diesel emissions from freight trucks and port equipment.\n[item 13] budget_rule: The maximum award is $1,500,000.\n[item 14] restriction: Pilot projects must be completed within 24 months.\nAward patterns:\n[pattern 15] In the 20 award records retrieved (Assistance Listing 99.104, fiscal years 2025 to 2026), 11 had a recipient recorded as a for-profit organization.\n[pattern 16] In the 20 award records retrieved (Assistance Listing 99.104, fiscal years 2025 to 2026), 19 had an amount obligated. The 10th percentile was $400,000, the median was $950,000 and the 90th percentile was $1,450,000.\n[pattern 17] In the 20 award records retrieved (Assistance Listing 99.104, fiscal years 2025 to 2026), 6 had a recipient in CA. 1 record had no recipient state.\n</document>",
+  "output": {
+    "items": [
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "criterion",
+        "text": "Emissions Reduction carries more points than Technical Readiness or Cost Effectiveness, so a technical narrative that quantifies the diesel emissions cut by the pilot is likely to matter more to the score than any other section.",
+        "builds_on": [
+          7,
+          8,
+          9,
+          12
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "criterion",
+        "text": "No item says how emissions reductions should be estimated or measured, such as which pollutants count, what baseline to use or what calculation method reviewers accept.",
+        "builds_on": [
+          7,
+          12
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "criterion",
+        "text": "No item defines what evidence demonstrates Technical Readiness, such as prior testing, vendor commitments or deployment plans.",
+        "builds_on": [
+          8
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "criterion",
+        "text": "No item defines how Cost Effectiveness is measured, for example whether it is judged as federal dollars per unit of emissions reduced or on total project cost.",
+        "builds_on": [
+          9,
+          7
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "eligibility",
+        "text": "Because cost share is an eligibility condition rather than a scored factor, an applicant needs committed matching funds in place before applying, and a shortfall could make the application ineligible regardless of its technical merit.",
+        "builds_on": [
+          3,
+          7,
+          8,
+          9
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "budget_rule",
+        "text": "No item says whether the maximum award applies to the federal share alone or to total project costs, which affects how large a project the cost share and award together can support.",
+        "builds_on": [
+          3,
+          13
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "eligibility",
+        "text": "No item states what counts toward cost share, such as in-kind contributions, or how commitments must be documented in the application.",
+        "builds_on": [
+          3
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "criterion",
+        "text": "No item says whether providing cost share above the required minimum affects the Cost Effectiveness score.",
+        "builds_on": [
+          3,
+          9
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "restriction",
+        "text": "The required completion window and the Technical Readiness criterion point the same way: a pilot that can start promptly with proven equipment fits both the schedule limit and the scoring.",
+        "builds_on": [
+          8,
+          14
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "restriction",
+        "text": "No item says when the completion period begins, such as at award, at agreement signing or at project start, or what happens if a pilot runs late.",
+        "builds_on": [
+          14
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "eligibility",
+        "text": "No item says how an applicant proves the required period of operation in the United States, or whether this applies to port authorities and nonprofits in the same way as companies.",
+        "builds_on": [
+          1,
+          2
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "eligibility",
+        "text": "No item says whether public entities other than port authorities, such as municipalities or state agencies, may apply, or whether partnerships or joint applications are allowed.",
+        "builds_on": [
+          1
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "program_purpose",
+        "text": "No item clarifies whether diesel equipment beyond freight trucks and port equipment, such as rail yard or marine vessel engines, falls within the program's scope.",
+        "builds_on": [
+          12
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "ai_use_rule",
+        "text": "No item specifies what the AI disclosure in the cover letter must contain, such as which tools were used or for which sections, or whether AI use is considered in review.",
+        "builds_on": [
+          10,
+          11
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "submission_rule",
+        "text": "No item lists the required sections of the technical narrative or says whether the cover letter, budget and attachments count toward the page limit.",
+        "builds_on": [
+          6,
+          7,
+          8,
+          9,
+          11
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "submission_rule",
+        "text": "No item gives the time of day or time zone for the deadline, or the registration steps an applicant must finish before it can submit through Grants.gov.",
+        "builds_on": [
+          4,
+          5
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "reviewer_guidance",
+        "text": "No item describes who reviews applications, whether a minimum score applies, or how scores translate into selection decisions.",
+        "builds_on": [
+          7,
+          8,
+          9
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "historical_award",
+        "text": "No published item ties this program to the Assistance Listing used for the award patterns, so how well those records reflect this grant is unconfirmed.",
+        "builds_on": [
+          15,
+          16,
+          17,
+          12
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "historical_award",
+        "text": "Pattern 16 shows recorded obligations spread across a wide range below the published maximum, so an applicant could size the request to the project's actual cost rather than defaulting to the cap.",
+        "builds_on": [
+          13,
+          16
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "historical_award",
+        "text": "Pattern 15 shows for-profit recipients alongside other types in the retrieved records, which fits the published eligibility of companies, nonprofits and port authorities.",
+        "builds_on": [
+          1,
+          15
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "historical_award",
+        "text": "Pattern 17 shows a cluster of recipients in California, but no published item states a geographic priority, so this describes past recipients rather than any stated preference.",
+        "builds_on": [
+          17,
+          12
+        ],
+        "confidence": "medium"
+      }
+    ]
+  }
+}

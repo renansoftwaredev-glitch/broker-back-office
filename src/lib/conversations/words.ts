@@ -127,3 +127,8 @@ export function dayWords(iso: string, now: Date, timeZone: string): string {
 export const dayKey = (iso: string, timeZone: string) => localDay(new Date(iso), timeZone);
 /** An entry's time of day: "2:19 PM". */
 export const timeWords = (iso: string, timeZone: string) => fmt(new Date(iso), timeZone, { hour: "numeric", minute: "2-digit" });
+
+/** The composer's subject for a reply to the newest email's: "Re: " once, at most 200 characters. C600 fix round 1 (M1): none when the
+ *  subject the member reads is masked ("[amount]"), so the mask is never sent back to the customer. */
+export const replySubject = (subject: string): string =>
+  subject.includes("[amount]") ? "" : (subject && !/^re:/i.test(subject) ? `Re: ${subject}` : subject).slice(0, 200);

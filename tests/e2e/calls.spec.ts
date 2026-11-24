@@ -64,19 +64,19 @@ test.describe.serial("calls", () => {
     await twilioCard.getByLabel("Auth Token").fill(account.token);
     await twilioCard.getByRole("button", { name: "Connect", exact: true }).click();
     await expect(twilioCard.getByRole("status").filter({ hasText: "Twilio connected." })).toBeVisible();
-    const numbers = twilioCard.getByRole("group", { name: "Numbers in this Twilio account" });
-    await numbers.getByRole("checkbox").check();
-    await twilioCard.getByRole("button", { name: "Use these numbers" }).click();
-    await expect(twilioCard.getByRole("status").filter({ hasText: "Texting through Trifecta now: +13125550188." })).toBeVisible();
 
     // who bills the minutes, and what the missed-call workflow texts (Task 93)
     await expect(twilioCard).toContainText("Calls and voicemail are billed by Twilio to your Twilio account.");
     await expect(twilioCard).toContainText(`We text callers you miss: "Sorry we missed your call at ${CLIENT}. How can we help?"`);
 
-    // one form, one Save: take calls here, one forward number, the default greeting (Settings, Phone numbers, Task R4b-4)
+    // one form, one Save: take calls here, one forward number, the default greeting (Settings, Phone numbers, Task R4b-4); the number is
+    // used there first, with one press (F2-O)
     await twilioCard.getByRole("link", { name: "Manage phone numbers" }).click();
     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/settings/phone-numbers$`));
     await hydrated(page);
+    const inAccount = page.getByRole("region", { name: "In your Twilio account" });
+    await inAccount.getByRole("button", { name: "Use this number +13125550188" }).click();
+    await expect(inAccount.getByRole("status").filter({ hasText: "In use here now: +13125550188." })).toBeVisible();
     const calls = await numberCalls(page, false);
     await expect(calls).toContainText("Calls to this number will come to Trifecta. Whatever answered them before stops.");
     await calls.getByLabel("Take calls here").check();

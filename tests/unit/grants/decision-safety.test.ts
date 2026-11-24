@@ -177,7 +177,7 @@ describe("minors", () => {
   });
 
   it("I-N3: the ended stages are the ones private.grant_stage_open (the daily re-check's skip) names", () => {
-    const sql = readFileSync("supabase/migrations/20261114002000_grants_applications.sql", "utf8");
+    const sql = readFileSync("supabase/migrations/20261124000015_grants_applications.sql", "utf8");
     const listed = sql.match(/grant_stage_open\(p_stage text\)[\s\S]*?not in \(([^)]*)\)/)?.[1];
     expect(listed?.split(",").map((s) => s.trim().replace(/'/g, ""))).toEqual([...ENDED_STAGES]);
   });

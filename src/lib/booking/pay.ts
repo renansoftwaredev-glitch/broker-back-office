@@ -14,6 +14,7 @@ import type { Providers } from "@/lib/automation/run";
 import type { Database } from "@/lib/database.types";
 import { CAPABILITIES, isPaymentProvider } from "@/lib/payments/capabilities";
 import { paymentProvider, paymentRegistry, type PaymentRegistry } from "@/lib/payments/provider";
+import { isLinkToken, tokenHash } from "@/lib/proposals/token";
 import { isRecord } from "@/lib/record";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
@@ -72,11 +73,26 @@ export function parsePayView(v: unknown): PayView | null {
   };
 }
 
-/** The booking a pay token names, as its page shows it; null for a token that is not genuine or a booking that is not there (one page). */
-export async function payView(token: string): Promise<{ clientId: number; appointmentId: number; view: PayView } | null> {
+// SEC-1: the booking a pay token opens: by its kept hash, or an old-style token's signed ids for a booking made before SEC-1 only
+async function payIds(admin: Admin, token: string): Promise<{ clientId: number; appointmentId: number } | null> {
+  if (isLinkToken(token)) {
+    const { data, error } = await admin.rpc("booking_pay_find", { p_hash: tokenHash(token) });
+    if (error) throw Object.assign(new Error("Could not read the booking"), { code: error.code });
+    const found = data as { client_id?: unknown; appointment_id?: unknown } | null;
+    return typeof found?.client_id === "number" && typeof found.appointment_id === "number" ? { clientId: found.client_id, appointmentId: found.appointment_id } : null;
+  }
   const ids = readPayToken(token);
   if (!ids) return null;
+  const { data, error } = await admin.rpc("booking_pay_legacy", { p_client_id: ids.clientId, p_appointment_id: ids.appointmentId });
+  if (error) throw Object.assign(new Error("Could not read the booking"), { code: error.code });
+  return data === true ? ids : null;
+}
+
+/** The booking a pay token names, as its page shows it; null for a token that is not genuine or a booking that is not there (one page). */
+export async function payView(token: string): Promise<{ clientId: number; appointmentId: number; view: PayView } | null> {
   const admin = createAdminSupabase();
+  const ids = await payIds(admin, token);
+  if (!ids) return null;
   const { data, error } = await admin.rpc("booking_pay_view", { p_client_id: ids.clientId, p_appointment_id: ids.appointmentId });
   if (error) throw Object.assign(new Error("Could not read the booking"), { code: error.code });
   const view = parsePayView(data);

@@ -77,12 +77,26 @@ const CODES = [
   "grant_client_approval.record", "grant_client_approval.revoke", "grant_submission.record", "grant_funder_event.record",
   "grant_outcome.record", "grant_outcome.correct", "grant_closeout.record",
   "grant_client_approval.send", // Task 8 fix round 1: grant_approval_request_link
+  "grant_source.register", "grant_source.approve", // grants Phase 3 Task 3: the platform owner's source registry
+  "grant_knowledge.add", "grant_knowledge.review", "grant_knowledge.exclude", "grant_knowledge.revoke", // grants Phase 3 Task 5: the knowledge store
+  "grant_knowledge.playbook_save", "grant_knowledge.unexclude",
+  "grant_ai_rule.record", "grant_ai_rule.approve", "grant_ai_rule.supersede", // grants Phase 3 Task 15: AI-use rules
+  "grant_profile_review.save", "grant_profile_review.approve", "grant_profile_item.add", "grant_profile_item.remove", // grants Phase 3 Task 22
+  "grant_brief.request", "grant_brief_claim.add", "grant_brief_claim.remove", // grants Phase 3 Task 29: strategy briefs
+  "grant_application.stage_move", "grant_brief.submit", "grant_brief.approve", "grant_signoff.add", // grants Phase 3 Task 33: stage moves and sign-offs
+  "grant_consent.record", "grant_consent.revoke", // grants Phase 3 Task 39: document consents
+  "grant_settings.services_save", "grant_program.candidate_add", "grant_program.candidate_set", "grant_program.verify", // grants Phase 3 Task 43a
+  "grant_program.retire",
+  "grant_disclosure.record", "grant_disclosure.review", // grants Phase 3 Task 47: the client told this grant may pay for our services
+  "grant_watched_page.add", // grants Phase 3 Task 49: a watched official page
+  "grant_watched_page.set", // grants Phase 3 Task 48a: stopped, watched again or spaced out
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {
   for (const code of CODES) expect(auditLabel(code), code).toMatch(/^[A-Z][a-z]+ [a-zA-Z' -]+$/);
   expect(Object.keys(AUDIT_LABELS).sort()).toEqual([...CODES].sort());
   expect(auditLabel("settings.pipelines.update")).toBe("Changed a pipeline");
+  expect(auditLabel("grant_watched_page.set")).toBe("Changed the automatic checks of an official page"); // Task 48a
   expect(auditLabel("member.assignments_changed")).toBe("Changed client access");
   expect(auditLabel("settings.client_billing.update")).toBe("Changed billing");
   expect(auditLabel("settings.agency_offer.update")).toBe("Changed plans and prices");

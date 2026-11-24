@@ -135,7 +135,6 @@ test.describe.serial("audits", () => {
   });
 
   test("a dismissed finding needs a reason, leaves the list and can be opened again", async ({ page }) => {
-    test.setTimeout(60_000); // C380: a sign-in and three waits on the server, each a page load's time; 25 s to over 30 s at 3x CPU load
     await loginWithMfa(page, owner);
     await open(page, auditPath);
     const found = page.getByRole("region", { name: "What we found" });
@@ -287,7 +286,6 @@ test.describe.serial("audits", () => {
   });
 
   test("staff log a missed call with a screenshot and a reviews check; the gaps appear with the person's evidence and the call-back task exists", async ({ page }) => {
-    test.setTimeout(90_000);
     await loginWithMfa(page, staff);
     await open(page, glowPath);
     const people = page.getByRole("region", { name: "Person checks" });
@@ -319,7 +317,6 @@ test.describe.serial("audits", () => {
   });
 
   test("review: dismiss one gap, show one assumption gain, freeze; the deal timeline says Audit reviewed", async ({ page }) => {
-    test.setTimeout(90_000);
     await loginWithMfa(page, owner);
     await open(page, glowPath);
     const found = page.getByRole("region", { name: "What we found" });
@@ -344,7 +341,6 @@ test.describe.serial("audits", () => {
   });
 
   test("the printed report: one Letter page, no dismissed gap, no AI or tool word, Google's attribution, axe, and nothing sideways at 390 px", async ({ page }) => {
-    test.setTimeout(90_000);
     await loginWithMfa(page, owner);
     await open(page, `${glowPath}/report`);
     const report = page.getByRole("article");

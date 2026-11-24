@@ -9,13 +9,13 @@
 // time; the engine's tick sends it through the same path with every gate.
 import { refresh } from "next/cache";
 import { z } from "zod";
-import { oneOffAction, oneOffProblem, oneOffWords, type Recipient, recipientOf } from "@/lib/automation/one-off";
+import { fundingOfferWords, oneOffAction, oneOffProblem, oneOffWords, type Recipient, recipientOf } from "@/lib/automation/one-off";
 import { addressList } from "@/lib/conversations/compose";
 import { assistOf } from "@/lib/conversations/suggest";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { wallClockToIso } from "@/lib/time";
-import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId, type Supabase } from "./common";
+import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId, refuseDemo, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
 const copies = z
@@ -62,12 +62,19 @@ type MessageInput = {
   suggestion?: { text: string; proof: string } | null;
 };
 
-// A number the composer offers is one of the client's, under the member's own session.
-async function checkNumber(supabase: Supabase, clientId: number, from: string | null | undefined) {
-  if (!from) return;
+// A number the composer offers is one of the client's, under the member's own session. None chosen (the contact page's form): a text goes
+// from the number given to this person (F2-O, EN963), else as before (the conversation's or the service's pick).
+async function checkNumber(supabase: Supabase, clientId: number, from: string | null | undefined, mine?: { userId: string; channel: "sms" | "email" }) {
+  if (!from) {
+    if (mine?.channel !== "sms") return undefined;
+    const own = await supabase.from("phone_numbers").select("e164").eq("client_id", clientId).eq("member_user_id", mine.userId).order("e164").limit(1);
+    if (own.error) throw dbFailure(own.error, "read the business's numbers");
+    return own.data?.[0]?.e164;
+  }
   const { data, error } = await supabase.from("phone_numbers").select("id").eq("client_id", clientId).eq("e164", from).limit(1);
   if (error) throw dbFailure(error, "read the business's numbers");
   if (!data?.length) throw invalid({ from: "That number is not one of this business's texting numbers." });
+  return from;
 }
 
 /** A text or an email to the contact now. A refused text says why and may offer the email (emailInstead). */
@@ -75,7 +82,8 @@ export async function sendContactMessage(input: MessageInput): Promise<ActionRes
   return attempt(async () => {
     const { data, supabase, userId } = await begin(messageSchema, input);
     const to = await recipientOf(supabase, data.contact_id);
-    await checkNumber(supabase, to.clientId, data.from);
+    await refuseDemo(supabase, to.clientId);
+    const from = await checkNumber(supabase, to.clientId, data.from, { userId, channel: data.channel });
     const aiAssist = assistOf({ userId, contactId: data.contact_id, channel: data.channel, suggestion: data.suggestion, body: data.body });
     return oneOffAction(scopedDb(createAdminSupabase(), to.clientId), to, {
       channel: data.channel,
@@ -83,10 +91,12 @@ export async function sendContactMessage(input: MessageInput): Promise<ActionRes
       body: data.body,
       requestId: data.request_id,
       userId,
-      ...(data.from && { from: data.from }),
+      ...(from && { from }),
       ...(data.cc?.length && { cc: data.cc }),
       ...(data.bcc?.length && { bcc: data.bcc }),
       ...(aiAssist && { aiAssist: aiAssist.assist, aiNonce: aiAssist.nonce }),
+      // Ruling EN968: the person's own words; Ruling EN970 (F2-P): a suggestion they send is their own text too (consent, the offer check)
+      typed: true,
     });
   });
 }
@@ -109,10 +119,12 @@ function sendAt(local: string, timeZone: string): string {
   if (Date.parse(iso) > Date.now() + YEAR_MS) throw invalid({ at: CODE_MESSAGES.CV003! });
   return iso;
 }
-// the database's refusals that belong to a field (CV003 the time, CR020 a sensitive number in the words), there
-function refusal(error: { code?: string; message?: string }, what: string) {
+// the database's refusals that belong to a field (CV003 the time, CR020 a sensitive number in the words, FN012 a funding text that reads as
+// an offer, with its first match as the detail: F2-N fix round 2, re-review M6), there
+function refusal(error: { code?: string; message?: string; details?: string | null }, what: string) {
   if (error.code === "CV003") return invalid({ at: CODE_MESSAGES.CV003! });
   if (error.code === "CR020") return invalid({ body: CODE_MESSAGES.CR020! });
+  if (error.code === "FN012") return invalid({ body: fundingOfferWords(error.details) });
   return dbFailure(error, what);
 }
 
@@ -143,14 +155,15 @@ export async function scheduleMessage(input: Omit<MessageInput, "request_id"> & 
   return attempt(async () => {
     const { data, supabase, userId } = await begin(laterSchema, input);
     const to = await recipientOf(supabase, data.contact_id);
-    await checkNumber(supabase, to.clientId, data.from);
+    await refuseDemo(supabase, to.clientId);
+    const from = await checkNumber(supabase, to.clientId, data.from, { userId, channel: data.channel });
     const when = sendAt(data.at, to.client.timezone);
     await precheck(to, data);
     const aiAssist = assistOf({ userId, contactId: data.contact_id, channel: data.channel, suggestion: data.suggestion, body: data.body });
     const { data: added, error } = await supabase.rpc("scheduled_message_add", {
       p_contact_id: data.contact_id,
       p_channel: data.channel,
-      p_from_number: (data.from ?? null) as string,
+      p_from_number: (from ?? null) as string,
       p_subject: data.channel === "email" ? data.subject : "",
       p_body: data.body,
       p_cc: data.cc ?? [],

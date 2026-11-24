@@ -146,14 +146,14 @@ describe("the mapper", () => {
   });
 
   it("its keys are exactly the upsert's: private.grant_opportunity_fields() as the migration states it, plus source_key, source_id and raw", () => {
-    const sql = readFileSync("supabase/migrations/20261114001300_grants_opportunities.sql", "utf8");
+    const sql = readFileSync("supabase/migrations/20261124000011_grants_opportunities.sql", "utf8");
     const fields = [.../create function private\.grant_opportunity_fields\(\)[\s\S]*?select array\[([\s\S]*?)\];/.exec(sql)![1]!.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]!);
     expect(fields).toHaveLength(33);
     expect(Object.keys(mapListing(listing())!).sort()).toEqual([...fields, "source_key", "source_id", "raw"].sort());
   });
 
   it("the migration accepts what it sends: a program with no close fields, a status the check lists", () => {
-    const sql = readFileSync("supabase/migrations/20261114001300_grants_opportunities.sql", "utf8");
+    const sql = readFileSync("supabase/migrations/20261124000011_grants_opportunities.sql", "utf8");
     expect(sql).toMatch(/when 'sam_listings' then source_status in \('active', 'inactive'\)/);
     expect(sql).toMatch(/\(close_at is not null\) = \(close_time_basis <> 'unknown'\)/); // close_at null with basis unknown satisfies it
     expect(sql).toMatch(/record_type in \('opportunity', 'program'\)/);
@@ -282,7 +282,7 @@ describe("page()", () => {
       for (const [n, count] of [[1, 999], [2, 1001], [3, 299], [3, 0]] as const) {
         await expect(available(KEY, stub(mk(n, count)).fetchImpl).page(n), `page ${n} with ${count}`).rejects.toMatchObject({ code: "SAM_SHAPE" });
       }
-    });
+    }, 30_000); // parses about 3,600 listings; the 5 s default fails on a loaded machine
     it("a silent size cap (an answer whose pageSize is not the one asked for) is a shape error", async () => {
       const capped = { ...page1(), pageSize: 100, totalRecords: 1 };
       await expect(available(KEY, stub(capped).fetchImpl).page(1)).rejects.toMatchObject({ code: "SAM_SHAPE" });

@@ -77,7 +77,7 @@ select throws_ok($$insert into client_messages (client_id, contact_id, template,
                  'CR020', null, 'nor a sensitive number');
 select throws_ok($$insert into client_messages (client_id, contact_id, template, content_class, fallback_title, due_at)
                    select f, fk, 'status_update', 'offer', 't', now() from fx$$,
-                 '23514', null, 'a message is status, document, stip or appointment only (no offer by text, FR80)');
+                 '23514', null, 'status_update with class offer is refused (offer is the two F-2 offer emails'' only, never texted, FR80)');
 
 -- ---------------------------------------------------------------- queue
 

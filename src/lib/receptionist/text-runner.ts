@@ -9,7 +9,8 @@ import type { ReceptionistOutcome } from "./outcomes";
 import type { ToolRequest, ToolResult } from "./tools";
 
 export type TextIO = {
-  model: (turns: Turn[]) => AsyncIterable<ReceptionistEvent>; // streamReceptionist bound to system, facts, tools; throws AiError
+  // streamReceptionist bound to system, the driver's facts and tools, with the brain's `facts` (DS-8) added; throws AiError
+  model: (turns: Turn[], facts: Record<string, string>) => AsyncIterable<ReceptionistEvent>;
   tool: (request: ToolRequest) => Promise<ToolResult>; // runTool bound to the session (kind chooses executors, I15)
   now: () => number;
 };
@@ -33,7 +34,7 @@ export async function runTurn(state: State, event: Event, ctx: Context, io: Text
       if (command.type === "say") {
         out.said.push(command.text);
         queue.push({ type: "played", now: io.now() });
-      } else if (command.type === "ask") queue.push(...(await answer(command.ask, command.turns)));
+      } else if (command.type === "ask") queue.push(...(await answer(command.ask, command.turns, command.facts)));
       else if (command.type === "tool") queue.push({ type: "tool_result", name: command.request.name, result: await tool(command.request), now: io.now() });
       else if (command.type === "card" || command.type === "life_safety") out.effects.push({ type: command.type });
       else if (command.type === "end") out.effects.push({ type: "end", next: command.next, outcome: command.outcome });
@@ -49,10 +50,10 @@ export async function runTurn(state: State, event: Event, ctx: Context, io: Text
   return out;
 
   // the model's answer to one ask, as the brain's events; a failure is model_failed after what streamed, its cost kept
-  async function answer(ask: number, turns: Turn[]): Promise<Event[]> {
+  async function answer(ask: number, turns: Turn[], facts: Record<string, string>): Promise<Event[]> {
     const events: Event[] = [];
     try {
-      for await (const streamed of io.model(turns)) {
+      for await (const streamed of io.model(turns, facts)) {
         if (streamed.type === "sentence") events.push({ type: "model_sentence", ask, text: streamed.text, now: io.now() });
         else if (streamed.type === "tool") events.push({ type: "model_tool", ask, name: streamed.name, input: streamed.input, now: io.now() });
         else {

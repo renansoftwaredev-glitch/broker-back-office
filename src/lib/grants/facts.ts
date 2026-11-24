@@ -95,6 +95,9 @@ const catalogue = {
 
 export type FactKey = keyof typeof catalogue;
 export const FACT_CATALOGUE: Readonly<Record<FactKey, FactSpec>> = catalogue;
+/** The facts staff look up and cite, never the customer (spec §7.1): extraction never reads them (facts-prompt.ts), and a gap in one is the
+ *  agency's work, never asked of the client (Task 42d fix round 1, ruling T42b-a; brief.ts codeClaims). */
+export const STAFF_LOOKED_UP = ["size_standard"] as const satisfies readonly FactKey[];
 
 // the facts the eligibility engine reads directly (Task 19)
 export const ELIGIBILITY_KEYS = ["entity_type", "state", "employees", "annual_revenue", "founded_on", "desired_amount"] as const satisfies readonly FactKey[];

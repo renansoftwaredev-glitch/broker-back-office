@@ -11,6 +11,7 @@ import { cancelAppointment, changeSeries, reassignAppointment, saveAppointmentNo
 import { BOARD_WORDS, type BoardAppointment, clock, dayShort, localSpot, reassignQuestion, tint } from "@/lib/calendars/board";
 import { type PlanVisit, SERIES_WORDS, seriesWords, stopWords, type Taken } from "@/lib/calendars/series";
 import { parseStatusValue, statusChoices, type Statuses, statusValue } from "@/lib/calendars/statuses";
+import { DEMO_WORDS } from "@/lib/demo/words";
 import { isoToWallClock } from "@/lib/time";
 import { PlanList, REPEAT_START, RepeatFields, repeatProblem, type RepeatState, ruleOf } from "./repeat-fields";
 import { Modal, openModal } from "./shared";
@@ -25,7 +26,7 @@ import { Modal, openModal } from "./shared";
 // Task R5d-2 (D11): a repeating visit says its rule, and its Cancel asks which visits (this one, this and the following ones, all ahead) and
 // whether to tell the contact (one message); a booked visit ahead that does not repeat has "Repeats every...".
 // Task R5d-4 (D23): Status offers the client's own statuses under the main one each counts as (one archived since stays shown on its own).
-export function AppointmentPanel({ a, clientId, statuses, business, zoneWords, timeZone, onClose, onMove, onCancelled, say }: {
+export function AppointmentPanel({ a, clientId, statuses, business, zoneWords, timeZone, onClose, onMove, onCancelled, say, demo = false }: {
   a: BoardAppointment;
   clientId: number;
   statuses: Statuses;
@@ -36,6 +37,7 @@ export function AppointmentPanel({ a, clientId, statuses, business, zoneWords, t
   onMove: () => void;
   onCancelled: (reason: string) => void;
   say: (words: string) => void;
+  demo?: boolean; // DS-10 (C549): a typed demo client: a repeating visit's Cancel tells no one, and says why
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   // the status chosen in the select, until it is saved; otherwise the appointment's own (so a cancel or a save shows at once). Task R5d-4: a
@@ -275,6 +277,7 @@ export function AppointmentPanel({ a, clientId, statuses, business, zoneWords, t
         <CancelDialog
           a={a}
           name={name}
+          demo={demo}
           onClosed={() => setCancelling(false)}
           onCancelled={(reason, words) => {
             onCancelled(reason);
@@ -344,11 +347,11 @@ function Reassign({ a, name, business, say }: { a: BoardAppointment; name: strin
   );
 }
 
-function CancelDialog({ a, name, onClosed, onCancelled }: { a: BoardAppointment; name: string; onClosed: () => void; onCancelled: (reason: string, words?: string) => void }) {
+function CancelDialog({ a, name, demo, onClosed, onCancelled }: { a: BoardAppointment; name: string; demo: boolean; onClosed: () => void; onCancelled: (reason: string, words?: string) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const { busy, error, fieldErrors, submit } = useSubmit();
   const [scope, setScope] = useState<"one" | "following" | "all">("one");
-  const [tell, setTell] = useState(true);
+  const [tell, setTell] = useState(!demo);
   const requestId = useRef(crypto.randomUUID());
   useEffect(() => openModal(dialog), []);
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -380,7 +383,8 @@ function CancelDialog({ a, name, onClosed, onCancelled }: { a: BoardAppointment;
               </label>
             ))}
             {a.series.held && <p className="meta mt-1">{SERIES_WORDS.heldCancel}</p>}
-            {!a.series.held && (
+            {!a.series.held && demo && <p className="meta mt-1">{DEMO_WORDS.noLive}</p>}
+            {!a.series.held && !demo && (
               <label className="mt-1 flex min-h-8 items-center gap-2 text-sm">
                 <input type="checkbox" className="size-4 shrink-0 accent-primary" checked={tell} onChange={(e) => setTell(e.target.checked)} />
                 {SERIES_WORDS.tell(name)}

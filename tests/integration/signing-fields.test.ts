@@ -3,11 +3,12 @@
 // (the service role through signing_send_from_template, review C2); two signers fill their own fields and sign, and the signed copy draws
 // every field; the template's PDF opens only through vault_open with a code in this sign-in (C490). Email goes to a fake sender.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { decodePDFRawStream, PDFArray, PDFDocument, type PDFRawStream } from "@pdfme/pdf-lib";
+import { PDFDocument } from "@pdfme/pdf-lib";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { fromBase64, seal } from "@/lib/vault/crypto";
 import { documentContext } from "@/lib/vault/files";
 import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
+import { pdfText } from "./pdf-text";
 import { publishWorkflow, tick } from "./engine-fixture";
 
 process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // FC7: this run's own KEK unless the environment has one
@@ -29,7 +30,7 @@ import { GET as templatePdf } from "@/app/(app)/clients/[clientId]/documents/tem
 import { POST as consentRoute } from "@/app/(public)/s/[token]/consent/route";
 import { POST as signRoute } from "@/app/(public)/s/[token]/sign/route";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
-import { saveSigningTemplate, sendFromTemplate } from "@/lib/actions/signing";
+import { saveSigningTemplate, sendFromTemplate, startBulkSend } from "@/lib/actions/signing";
 import { EXECUTORS } from "@/lib/automation/executors";
 import { beginVaultUpload, finishVaultUpload } from "@/lib/actions/vault";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -75,20 +76,8 @@ async function pdf(): Promise<Uint8Array> {
   return doc.save();
 }
 
-// the text drawn on every page of a PDF, as pdf-lib writes it (hex strings), decoded
-async function drawnText(bytes: Uint8Array): Promise<string> {
-  const doc = await PDFDocument.load(bytes);
-  const parts: string[] = [];
-  for (const page of doc.getPages()) {
-    const contents = page.node.Contents();
-    const streams = contents instanceof PDFArray ? Array.from({ length: contents.size() }, (_, i) => contents.lookup(i)) : [contents];
-    for (const stream of streams) {
-      const text = new TextDecoder("latin1").decode(decodePDFRawStream(stream as PDFRawStream).decode());
-      for (const match of text.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)) parts.push(Buffer.from(match[1]!, "hex").toString("latin1"));
-    }
-  }
-  return parts.join("\n");
-}
+// the text drawn on every page of a PDF, as a reader extracts it (Task ES-2a: the signed copy draws with Unicode fonts)
+const drawnText = pdfText;
 
 const field = (signer_position: number, kind: string, page: number, y: number, extra: Record<string, unknown> = {}) => ({ signer_position, kind, page, x: 0.1, y, w: 0.3, h: 0.05, required: true, ...extra });
 
@@ -277,7 +266,7 @@ test("two signers fill their own fields and the final PDF draws every field", as
   ]);
   // the signed copy draws every field on the pages (no separate signature page), then the certificate lists the fields filled
   const copy = await readSealed(scopedDb(admin, clientId), admin, request.signed_document_id!, null);
-  expect((await PDFDocument.load(copy)).getPageCount()).toBe(3);
+  expect((await PDFDocument.load(copy)).getPageCount()).toBe(4); // ES-2a (item 8): the identity line of each signer runs the certificate on to a second page
   const text = await drawnText(copy);
   for (const value of ["Robin Signer", "Acme LLC", "X", "Bo Partner", "BP", "Director"]) expect(text, value).toContain(value);
   expect(text).not.toContain("Other Inc");
@@ -320,4 +309,32 @@ test("the template PDF opens only through vault_open with MFA in this sign-in", 
   const later = await pdfGet(templateId);
   expect(later.status).toBe(200);
   expect((await opens()).at(-1)).toEqual({ action: "download", reason: "review", refusal: null });
+});
+
+// ---------------------------------------------------------------- ES-2a fix round 2 (EN996)
+
+// N3 (security re-review): a template saved before the floors (its name box 30 points wide) is refused at every send from it, with the words
+// of the box and the template to open and save again; the workflow step records that as its failure reason (TEMPLATE_RESAVE)
+test("fix 2 (N3): a template below the floors is refused at its send, its bulk send and its workflow step, naming the template to save again", async () => {
+  const templateId = await saveTemplate("Old boxes", [{ position: 1, role: "Client", signer: "contact" }], [field(1, "signature", 1, 0.8), field(1, "name", 1, 0.6)]);
+  superuserExec(`update public.signing_fields set w = 0.05 where template_id = ${templateId} and kind = 'name'`); // as saved before the floors
+  const said = '"Name, page 1" is too narrow to print a name. Make it at least 72 points wide (about 25 mm). Open the template "Old boxes" and save it again.';
+  session.client = owner.client;
+  expect(await sendFromTemplate({ client_id: clientId, template_id: templateId, contact_id: contactId, opportunity_id: null })).toEqual({ ok: false, error: said });
+  expect(await startBulkSend({ client_id: clientId, template_id: templateId, selection: { ids: [contactId] }, send_window: null })).toEqual({ ok: false, error: said });
+  const { workflowId } = await onlyWorkflow(templateId);
+  const dealId = await newDeal("Old boxes plan");
+  for (let i = 0; i < 3; i += 1) await tick({ log: quiet });
+  expect(await runSteps(workflowId)).toEqual([expect.objectContaining({ node_id: "n_sign0001", status: "failed", error_code: "TEMPLATE_RESAVE" })]);
+  expect(ok(await admin.from("signing_requests").select("id").eq("opportunity_id", dealId), "read the requests")).toEqual([]);
+});
+
+test("fix 2: a template whose dropdown option the copy cannot print is refused at save with plain words", async () => {
+  session.client = owner.client;
+  const saved = await saveSigningTemplate({
+    client_id: clientId, template_id: null, name: "Glyph option", title: "Glyph option agreement", document_id: contract,
+    roles: [{ position: 1, role: "Client", signer: "contact" }] as never, expires_in_days: 30, remind_every_days: 3, not_excluded: true,
+    fields: [field(1, "signature", 1, 0.8), field(1, "dropdown", 1, 0.5, { label: "Plan", options: ["Gold", "שלום"] })] as never,
+  });
+  expect(saved).toEqual({ ok: false, error: 'An option of "Plan, page 1" has a character the document cannot print, such as an emoji or Hebrew or Arabic letters. Change the option.' });
 });

@@ -3,13 +3,14 @@
 // Structured outputs take no "any" type, so a typed value comes back as JSON text and is checked against its key's schema afterwards
 // (quote-check.ts); the SBA size standard is never read from a document (staff look it up and cite it, spec §7.1).
 import { z } from "zod";
-import { ENTITY_TYPES, FACT_CATALOGUE, type FactKey } from "@/lib/grants/facts";
+import { ENTITY_TYPES, FACT_CATALOGUE, type FactKey, STAFF_LOOKED_UP } from "@/lib/grants/facts";
+import { escapeSource } from "@/lib/grants/research/prompts/extract";
 import type { PageText } from "./text";
 
 export const EXTRACT_MAX_FACTS = 60; // [A] spec §16; grant_facts_save_extracted holds the same cap
 
-type ExtractKey = Exclude<FactKey, "size_standard">;
-const EXTRACT_KEYS = Object.keys(FACT_CATALOGUE).filter((key) => key !== "size_standard") as [ExtractKey, ...ExtractKey[]];
+type ExtractKey = Exclude<FactKey, (typeof STAFF_LOOKED_UP)[number]>;
+const EXTRACT_KEYS = Object.keys(FACT_CATALOGUE).filter((key) => !(STAFF_LOOKED_UP as readonly string[]).includes(key)) as [ExtractKey, ...ExtractKey[]];
 
 export const factsAnswerSchema = z.strictObject({
   facts: z
@@ -79,6 +80,8 @@ export const FACTS_SYSTEM = [
     "confidence: from 0 to 1, how sure you are that the quote states the claim.",
     `At most ${EXTRACT_MAX_FACTS} facts, the most useful for a grant application first.`,
     "Never write an ID number (Social Security, EIN, UEI, account or card number) in a claim or a value.",
+    // FR-5 (merge review I-2): the funding strip's marker; checkQuotes withholds a fact that holds it
+    "Text shown as [removed] was hidden on purpose: never write it, never quote around it and never guess what it hid.",
   ].map((rule) => `- ${rule}`),
   "",
   "The keys and the form of their values:",
@@ -88,8 +91,9 @@ export const FACTS_SYSTEM = [
 /**
  * The document's pages as the model reads them, each after its "[page n]" marker, inside <document> delimiters. The wrapper is only a
  * reading aid: the boundary is runAiStructured's input tags, which the document cannot close because step.ts escapes every "<" in the
- * input (this wrapper's own tags included).
+ * input (this wrapper's own tags included). FR-2 L-5: each page goes through escapeSource, as the Phase 3 prompts' sources do (fix I-3),
+ * so a page's own "<" or "\u003c" (each written as &lt;) never looks like the wrapper's tag; checkQuotes reads &lt; back as "<".
  */
 export function factsInput(pages: readonly PageText[]): string {
-  return `<document>\n${pages.map((p) => `[page ${p.page}]\n${p.text}`).join("\n\n")}\n</document>`;
+  return `<document>\n${pages.map((p) => `[page ${p.page}]\n${escapeSource(p.text)}`).join("\n\n")}\n</document>`;
 }

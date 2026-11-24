@@ -1,5 +1,9 @@
 begin;
 create extension if not exists pgtap with schema extensions;
+-- C503: the session keeps A's zone. A time made as now() minus N days then lands on the local day N days back, even across a DST change.
+-- In UTC it did not: run in the last hour before midnight in New York after the November change, a submission 109 days back fell on
+-- the scorecard's first day (today - 108) and test 47 counted it.
+set local time zone 'America/New_York';
 -- QF-3 SA2: the access helpers need the token's session alive (auth.sessions). Every user gets a session whose id is the user's id,
 -- and the claims below carry it as session_id; users added later get theirs from this trigger. Rolled back with the file.
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
@@ -464,11 +468,11 @@ select is((select (v -> 'needs') - 'renewals' from route_m),
   'needs you: online applications still in New Application, messages whose fallback task is open, a blank business address, the older renewal checks');
 select is((select v -> 'needs' -> 'renewals' from route_m),
   jsonb_build_array(
-    jsonb_build_object('opportunity_id', pg_temp.deal('Funded paid'), 'name', 'Funded paid', 'check_on', (select today - 90 from fx), 'lender', 'Beta Funding'),
-    jsonb_build_object('opportunity_id', pg_temp.deal('Funded old'), 'name', 'Funded old', 'check_on', (select today - 5 from fx), 'lender', 'Alpha Capital'),
-    jsonb_build_object('opportunity_id', pg_temp.deal('Funded last month'), 'name', 'Funded last month', 'check_on', (select today + 10 from fx), 'lender', 'Beta Funding'),
-    jsonb_build_object('opportunity_id', pg_temp.deal('Personal funded'), 'name', 'Personal funded', 'check_on', (select today + 30 from fx), 'lender', null)),
-  'renewal checks from the last 90 days and every one due within 30 days, funded files only, soonest first, with the funded submission''s lender');
+    jsonb_build_object('opportunity_id', pg_temp.deal('Funded paid'), 'name', 'Funded paid', 'check_on', (select today - 90 from fx), 'lender', 'Beta Funding', 'paid_bp', null, 'paid_pct', null, 'basis', null, 'confirmed_on', null),
+    jsonb_build_object('opportunity_id', pg_temp.deal('Funded old'), 'name', 'Funded old', 'check_on', (select today - 5 from fx), 'lender', 'Alpha Capital', 'paid_bp', null, 'paid_pct', null, 'basis', null, 'confirmed_on', null),
+    jsonb_build_object('opportunity_id', pg_temp.deal('Funded last month'), 'name', 'Funded last month', 'check_on', (select today + 10 from fx), 'lender', 'Beta Funding', 'paid_bp', null, 'paid_pct', null, 'basis', null, 'confirmed_on', null),
+    jsonb_build_object('opportunity_id', pg_temp.deal('Personal funded'), 'name', 'Personal funded', 'check_on', (select today + 30 from fx), 'lender', null, 'paid_bp', null, 'paid_pct', null, 'basis', null, 'confirmed_on', null)),
+  'renewal checks from the last 90 days and every one due within 30 days, funded files only, soonest first, with the funded submission''s lender (F2-F: and no paid-down figure without our funding''s row)');
 select is((select jsonb_build_object('older', v #> '{needs,renewals_older}', 'listed', jsonb_path_query_array(v, '$.needs.renewals[*].name'))
            from route_m),
   '{"older": 1, "listed": ["Funded paid", "Funded old", "Funded last month", "Personal funded"]}',
@@ -488,7 +492,7 @@ select is((select jsonb_build_object('open', v -> 'open', 'files', jsonb_path_qu
 select is((select v -> 'needs' from route_s),
   jsonb_build_object('new_applications', 1, 'message_fallbacks', 1, 'broker_address_missing', true, 'renewals_older', 1, 'renewals',
     jsonb_build_array(jsonb_build_object('opportunity_id', pg_temp.deal('Funded last month'), 'name', 'Funded last month', 'check_on', (select today + 10 from fx),
-                                         'lender', 'Beta Funding'))),
+                                         'lender', 'Beta Funding', 'paid_bp', null, 'paid_pct', null, 'basis', null, 'confirmed_on', null))),
   'with an owner: needs you follows that owner''s files; the business address is the client''s');
 
 -- staff without the money grant: the same counts, no dollar of money anywhere

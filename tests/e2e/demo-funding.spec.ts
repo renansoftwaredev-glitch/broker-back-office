@@ -1,8 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { type Browser, expect, type Page, test } from "@playwright/test";
+import { dayWords } from "../../src/lib/format";
 import { CERTIFICATION } from "../../src/lib/funding/application-pdf";
 import { claimProblems } from "../../src/lib/funding/claims";
+import { GROWTH_WORDS } from "../../src/lib/funding/gaps";
+import { WATCH_WORDS } from "../../src/lib/funding/watch";
+import { addDays } from "../../src/lib/time";
 import { newLinkToken } from "../../src/lib/proposals/token";
 import { describeScope } from "../../src/lib/vault/link-text";
 import { axe, type Credentials, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
@@ -86,14 +90,17 @@ const ORDER_SQL = (client: number) => `
     or exists (select 1 from public.consents n where n.contact_id = k.id and n.captured_at > now()) or exists (select 1 from public.authorizations a where a.contact_id = k.id and a.captured_at > now()))
   union all select 'funded or paid after today', o.name from public.opportunities o left join public.commissions m on m.opportunity_id = o.id
     where o.client_id = ${client} and greatest((o.custom ->> 'funded_on')::date, m.received_on) > (now() at time zone 'America/New_York')::date`;
+// the client's day the demo was seeded (its created_at in its own time zone), "YYYY-MM-DD"
+const seededDay = () => localQuery<{ d: string }>(`select (created_at at time zone timezone)::date::text as d from public.clients where id = ${clientId}`)[0]!.d;
 const linkOf = (dealId: number, source?: string) =>
   localQuery<{ id: number }>(`select id from public.document_links where client_id = ${clientId} and opportunity_id = ${dealId}${source ? ` and source = '${source}'` : ""} and revoked_at is null order by id desc limit 1`)[0]!.id;
 async function portal(browser: Browser) {
   return (await browser.newContext()).newPage(); // no login: the client's own page
 }
-// the 3 months before the client's month (New York), as the seed reads them, by name
-const monthsRead = () => {
-  const month = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date()).slice(0, 7);
+// the 3 months before the client's month on the day the demo was seeded (`seeded`, its day in New York), as the seed reads them, by name;
+// EN942 (2): from the seed's day, never today, so a demo seeded before midnight still reads right after it
+const monthsRead = (seeded: string) => {
+  const month = seeded.slice(0, 7);
   const back = (n: number) => {
     const d = new Date(`${month}-01T00:00:00Z`);
     d.setUTCMonth(d.getUTCMonth() - n);
@@ -127,7 +134,8 @@ test.describe("the funding demo, screen by screen", () => {
       await expect(needs).toContainText("2 new applications");
       await expect(needs.getByRole("listitem").filter({ hasText: "Statement numbers" })).toContainText("6 numbers wait to be confirmed");
       await expect(needs).toContainText(/\$750 commission, late since /);
-      await expect(needs.getByRole("listitem").filter({ hasText: /Renewal check (was )?due / })).toContainText("Example Capital (Demo)"); // the lender it funded through
+      // the lender it funded through; C581's walk-through file (Roaster expansion, Sample Funding) has a renewal check card of its own
+      await expect(needs.getByRole("listitem").filter({ hasText: /Renewal check (was )?due / }).filter({ hasText: "Example Capital (Demo)" })).toHaveCount(1);
       await expect(p.getByRole("main")).toContainText("Inventory for the busy season");
       // the table shows this year's files only (fix round 1, EN756 I1): the clawed-back file is this year's at any date; the late one is
       // from 40 days into the year (a commission is late 30 days and 5 business days after funding), before then on the card above only
@@ -162,8 +170,8 @@ test.describe("the funding demo, screen by screen", () => {
         await expect(p.getByRole("region", { name: "Check this" })).toContainText("Possible lender payment not read on page 3");
       },
     ],
-    // fix round 1 (M1): a term loan both active lenders fit, not sent yet
-    ["Equipment upgrade", "Lenders", "deal-lenders", async (p) => await expect(p.getByRole("main")).toContainText(/2 of 2\s*lenders you work with fit this file/)],
+    // fix round 1 (M1): a term loan every active lender fits, not sent yet (C581: three, the walk-through's several-lenders press)
+    ["Equipment upgrade", "Lenders", "deal-lenders", async (p) => await expect(p.getByRole("main")).toContainText(/3 of 3\s*lenders you work with fit this file/)],
     [
       "Seasonal inventory",
       "Offers",
@@ -233,7 +241,7 @@ test.describe("the funding demo, screen by screen", () => {
       }
       await expect(main.getByRole("heading", { level: 2, name: "Sample Funding (Demo) asked for these before it decides" })).toBeVisible();
       await expect(main).toContainText("A voided business check");
-      await expect(main).toContainText(`We read your bank statements for ${monthsRead()}; our team confirmed the figures on `);
+      await expect(main).toContainText(`We read your bank statements for ${monthsRead(seededDay())}; our team confirmed the figures on `);
       await expect(main.locator("footer")).toContainText("500 Meridian Avenue, Suite 900, New York, NY 10001");
       await expect(main).toContainText("(212) 555-0142");
       // fix round 1 (M1): the specialist card names the deal's owner, the demo owner
@@ -278,6 +286,71 @@ test.describe("the funding demo, screen by screen", () => {
     await page.context().close();
   });
 
+  // C581 (ruling EN926; funding F-2 spec §16 "Before the walk-through"): what the 12 steps need is on the demo client after demo:seed. The
+  // rows first, as the database holds them; then two of them as the co-owner reads them.
+  test("the 10/10 walk-through's set: three lenders you work with, consent, the funded, closed and declined files", async ({ page }) => {
+    test.setTimeout(120_000);
+    const one = <T>(query: string) => localQuery<T>(query)[0]!;
+    // C583: the seed dates the set from its own day (the client's calendar on the day demo:seed made the client), so the checks read that
+    // day, never today: a demo seeded yesterday still shows 70 business days back from its seed day
+    const seeded = one<{ d: string }>(`select (created_at at time zone timezone)::date::text as d from public.clients where id = ${clientId}`).d;
+    // step 5: three lenders you work with take term loans, each with an active agreement and its requirements
+    expect(
+      localQuery(`select l.name from public.lenders l where l.client_id = ${clientId} and l.status = 'active'
+        and exists (select 1 from public.lender_agreements a where a.client_id = l.client_id and a.lender_id = l.id and a.status = 'active')
+        and exists (select 1 from public.lender_criteria c where c.client_id = l.client_id and c.lender_id = l.id and c.product = 'Term loan' and c.min_months is not null)
+        order by l.name`),
+    ).toEqual([{ name: "Example Capital (Demo)" }, { name: "Fictional Lending (Demo)" }, { name: "Sample Funding (Demo)" }]);
+    const [funded, closed, declined] = ["Roaster expansion", "Landscape trucks", "Wide-format printer"].map((label) => deal(label));
+    // steps 9 and 11: the funded and declined files' contacts agreed to marketing email
+    for (const d of [funded!, declined!]) {
+      const consent = `select count(*)::int as n from public.consents where client_id = ${clientId} and contact_id = ${d.contact_id} and channel = 'email' and purpose = 'marketing' and status = 'granted'`;
+      expect(one<{ n: number }>(consent).n).toBe(1);
+    }
+    // step 9: funded 70 business days before the seed's day (the client's calendar, holidays out) on a daily-payment offer; our funding's row
+    // with its payment and payback, which renewals read; the fee agreement in force and its fee line billed and paid
+    expect(
+      one(`select o.status, private.business_days_between((o.custom ->> 'funded_on')::date, '${seeded}'::date) as days,
+          f.payment_every as every, f.payment_cents > 0 and f.total_repayment_cents > f.amount_cents as figures,
+          a.payment_every as ours, a.payment_cents = f.payment_cents and a.payback_cents = f.total_repayment_cents as same,
+          private.authorization_in_force(o.client_id, o.contact_id, 'fee_terms', '{"agreement_version": 1}') is not null as agreement, x.status as fee
+        from public.opportunities o
+        join public.offers f on f.client_id = o.client_id and f.opportunity_id = o.id and f.client_choice = 'accepted'
+        join public.funding_advances a on a.client_id = o.client_id and a.opportunity_id = o.id and a.source = 'funded_here'
+        join public.deal_fees x on x.client_id = o.client_id and x.opportunity_id = o.id
+        where o.id = ${funded!.id}`),
+    ).toEqual({ status: "won", days: 70, every: "daily", figures: true, ours: "daily", same: true, agreement: true, fee: "paid" });
+    // step 10: closed 60 days before the seed's day after going to 2 lenders under the agreement; its watch open, the midway check due that day
+    expect(
+      one(`select o.status, w.starts_on::text as starts, w.ends_on::text as ends, w.mid_done_on,
+          (select count(*)::int from private.funding_watch_lenders(o.client_id, o.id)) as lenders,
+          to_char(t.due_at at time zone c.timezone, 'YYYY-MM-DD') as mid_due, t.done_at is null as mid_open
+        from public.opportunities o join public.clients c on c.id = o.client_id
+        join public.funding_watches w on w.client_id = o.client_id and w.opportunity_id = o.id and w.outcome is null and w.cancelled_on is null
+        join public.tasks t on t.client_id = o.client_id and t.id = w.mid_task_id
+        where o.id = ${closed!.id}`),
+    ).toEqual({ status: "lost", starts: addDays(seeded, -60), ends: addDays(seeded, 60), mid_done_on: null, lenders: 2, mid_due: seeded, mid_open: true });
+    // steps 8 and 11: every lender it went to declined it, and it closed at Declined by All, with no watch
+    expect(
+      one(`select o.status, s.key as stage, (select array_agg(distinct x.status) from public.submissions x where x.opportunity_id = o.id) as sends,
+          (select count(*)::int from public.submissions x where x.opportunity_id = o.id) as sent,
+          (select count(*)::int from public.funding_watches w where w.opportunity_id = o.id) as watches
+        from public.opportunities o join public.pipeline_stages s on s.id = o.stage_id where o.id = ${declined!.id}`),
+    ).toEqual({ status: "lost", stage: "declined_by_all", sends: ["declined"], sent: 3, watches: 0 });
+    // as the co-owner reads them: Funding HQ's watch row with the check due on the seed's day ("was due" once that day has passed), and the
+    // declined file's growth card with its steps
+    const business = (id: number) => one<{ name: string }>(`select co.name from public.opportunities o join public.companies co on co.id = o.company_id where o.id = ${id}`).name;
+    await loginWithMfa(page, admin);
+    await page.goto(`/clients/${clientId}/funding`);
+    await hydrated(page);
+    const row = page.getByRole("region", { name: WATCH_WORDS.title }).getByRole("listitem").filter({ hasText: business(closed!.id) });
+    await expect(row).toContainText(new RegExp(`Midway check (was )?due ${dayWords(seeded)}`));
+    await page.goto(`/clients/${clientId}/opportunities/${declined!.id}`);
+    await hydrated(page);
+    await expect(page.getByRole("heading", { level: 2, name: GROWTH_WORDS.title(business(declined!.id), false) })).toBeVisible();
+    await expect(page.getByRole("list", { name: "What the lenders ask for" }).getByRole("listitem")).not.toHaveCount(0);
+  });
+
   // (c) demo:reset deletes every row and file of the old run with the demo agency, and builds the demo again
   test("demo:reset leaves nothing of the old run", async () => {
     test.setTimeout(900_000);
@@ -295,7 +368,9 @@ test.describe("the funding demo, screen by screen", () => {
             + (select count(*) from public.authorizations where client_id = ${old}) + (select count(*) from public.consents where client_id = ${old})
             + (select count(*) from public.vault_documents where client_id = ${old}) + (select count(*) from private.funding_application_texts where client_id = ${old})
             + (select count(*) from storage.objects where bucket_id = 'vault' and name = any ('{${paths.join(",")}}'))
-            + (select count(*) from public.broker_profiles where client_id = ${old}) as n`,
+            + (select count(*) from public.broker_profiles where client_id = ${old})
+            + (select count(*) from public.companies where client_id = ${old}) + (select count(*) from public.funding_advances where client_id = ${old})
+            + (select count(*) from public.deal_fees where client_id = ${old}) + (select count(*) from public.funding_watches where client_id = ${old}) as n`,
     )[0]!.n;
     expect(left).toBe(0);
     expect(localQuery(`select count(*)::int as n from public.clients c join public.agencies g on g.id = c.agency_id where g.is_demo and c.name = '${CLIENT}'`)).toEqual([{ n: 1 }]);

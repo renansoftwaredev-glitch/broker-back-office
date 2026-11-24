@@ -74,6 +74,15 @@ export function A2pSection({ clientId }: { clientId: number }) {
 
   if (loadError) return <FormError id={errorId} message={loadError} />;
   if (!view) return <p className="meta" role="status">Reading the texting registration…</p>;
+  // F2-O (EN964): a shared registered service's registration was filed with its other app: its status only, as Twilio reads it
+  if (view.shared)
+    return (
+      <section aria-labelledby={`${errorId}-title`} className="flex flex-col gap-2 border-t pt-4">
+        <h3 id={`${errorId}-title`} className="text-base font-semibold">Business texting registration (A2P 10DLC)</h3>
+        <p className="text-sm">{view.statusWords}</p>
+        <p className="meta">Read every day from the campaign of the shared Messaging Service in your Twilio account. It is changed where it was filed.</p>
+      </section>
+    );
   const editing = !view.feesAccepted || fixing;
   return (
     <section aria-labelledby={`${errorId}-title`} className="flex flex-col gap-4 border-t pt-4">

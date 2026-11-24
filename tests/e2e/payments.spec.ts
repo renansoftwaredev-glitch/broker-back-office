@@ -261,12 +261,13 @@ test.describe.serial("payments", () => {
       await open(page, `/clients/${c}/settings/payments`);
       await expect(page.getByLabel("Default payment provider").locator("option")).toHaveText(["Manual (cash, check)"]);
     }
-    // review M5: the contact's message form says texts are status updates only
+    // review M5: the contact's message form says what texts may say; Ruling EN968 (F2-N fix round 1): on funding a person's own text goes to
+    // anyone who agreed to texts, with no offer or amount
     await open(page, `/clients/${funding}/contacts/${await addContact(funding, "Fay", "Funding")}`);
     await hydrated(page);
     await page.getByRole("button", { name: "Send a message", exact: true }).click();
     const message = await headerPanel(page, "Send a message");
-    await expect(message).toContainText("Texts to this client's contacts are status updates only. Send offers by email.");
+    await expect(message).toContainText("Texts go only to people who agreed to texts. Send offers and amounts by email.");
   });
 
   // C01 (Task 98-4e): a client moved to credit repair after its Stripe account was connected. The pack hides Stripe, but a connected account

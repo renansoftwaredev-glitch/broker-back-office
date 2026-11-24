@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { DbError } from "@/lib/automation/errors";
 import { kickEngine } from "@/lib/automation/kick";
 import { hookBlocked, hookRefused, keyMatches, type Mapping, mappingSchema, mapPayload, PRESETS, readPath, verifyStandardWebhook } from "@/lib/automation/webhooks";
-import { prepareImportRows } from "@/lib/contacts/prepare-import";
+import { fitCustom, prepareImportRows } from "@/lib/contacts/prepare-import";
 import type { Database, Json } from "@/lib/database.types";
 import type { FieldDefinition } from "@/lib/fields/validate";
 import { noteFailure, retryRepeats } from "@/lib/monitoring/webhooks";
@@ -174,8 +174,12 @@ async function deliver(db: ScopedDb, endpoint: Endpoint, headers: Headers, raw: 
     if (error) throw new DbError("read the custom fields", error.code);
     defs = (data ?? []) as FieldDefinition[];
   }
+  // C576 fix round 1 (EN900): long text cut to its field's bound, a ZIP mended or left out (fitCustom); each change logged by field and
+  // reason only, never the value
+  const fitted = fitCustom(defs, mapped.row.custom ?? {});
+  for (const warning of fitted.warnings) console.warn("webhook lead custom value changed", { code: "CUSTOM_VALUE_FITTED", endpointId: endpoint.id, warning });
   // A custom value its field refuses is left out on its own: prepareImportRows would skip the whole row, and a lead is never dropped.
-  const custom = Object.fromEntries(Object.entries(mapped.row.custom ?? {}).filter(([key, value]) => prepareImportRows([{ custom: { [key]: value } }], defs).rows.length > 0));
+  const custom = Object.fromEntries(Object.entries(fitted.input).filter(([key, value]) => prepareImportRows([{ custom: { [key]: value } }], defs).rows.length > 0));
   const row = prepareImportRows([{ ...mapped.row, custom }], defs).rows[0];
   // Nothing to save, so nothing a contact's workflow could start for: said with 422 so a tool's test step shows it (fix round 1, I3). A
   // signed sender retries anything but a 2xx, so it gets 200; the card still shows 422.

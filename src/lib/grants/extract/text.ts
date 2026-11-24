@@ -10,6 +10,9 @@ export type { PageText, PageTextResult } from "@/lib/funding/statement-scan";
 
 export const EXTRACT_MAX_PAGES = 150; // [A] spec §16
 export const EXTRACT_MAX_CHARS = 400_000; // [A] spec §16
+// Phase 3 spec §16: an official funder document, never a customer upload
+export const OFFICIAL_LIMITS = Object.freeze({ maxPages: 400, maxChars: 1_500_000 } as const);
+export type ReadLimits = { maxPages: number; maxChars: number };
 const PARSE_TIMEOUT_MS = 20_000; // [A] spec §16: the parse worker's hard timeout
 const PARSE_LIMITS = { maxOldGenerationSizeMb: 256 }; // [A] spec §16
 const PDF = "application/pdf";
@@ -18,7 +21,7 @@ const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.doc
 const failed = (code: string): PageTextResult => ({ status: "failed", code });
 
 /** The DOCX read in the parse worker: its answer, or parse_timeout past 20 s, or parse_crashed (a throw, its heap limit, an exit). */
-function docxInWorker(bytes: Uint8Array): Promise<PageTextResult> {
+function docxInWorker(bytes: Uint8Array, maxChars: number): Promise<PageTextResult> {
   return new Promise((resolve) => {
     let worker: Worker;
     try {
@@ -42,24 +45,24 @@ function docxInWorker(bytes: Uint8Array): Promise<PageTextResult> {
       worker.removeAllListeners();
     });
     const copy = new Uint8Array(bytes);
-    worker.postMessage({ bytes: copy, maxChars: EXTRACT_MAX_CHARS }, [copy.buffer]);
+    worker.postMessage({ bytes: copy, maxChars }, [copy.buffer]);
   });
 }
 
 /**
- * The document's text by page, with EXTRACT_MAX_PAGES and EXTRACT_MAX_CHARS applied (each worker also stops collecting past the char cap,
- * so a small file that inflates to megabytes of text never ships them here); a type other than PDF or DOCX starts no worker.
+ * The document's text by page, with `limits` applied (the customer limits unless a caller passes OFFICIAL_LIMITS). Each worker also
+ * stops collecting past the char cap, so a small file that inflates to megabytes of text never ships them here; a type other than PDF or DOCX starts no worker.
  */
-export async function documentPages(bytes: Uint8Array, mime: string): Promise<PageTextResult> {
+export async function documentPages(bytes: Uint8Array, mime: string, limits: Readonly<ReadLimits> = { maxPages: EXTRACT_MAX_PAGES, maxChars: EXTRACT_MAX_CHARS }): Promise<PageTextResult> {
   const read =
     mime === PDF
-      ? await pdfPageTexts(bytes, { maxPages: EXTRACT_MAX_PAGES, maxChars: EXTRACT_MAX_CHARS }).catch(() => failed("parse_crashed")) // fix round 1: never a throw
+      ? await pdfPageTexts(bytes, limits).catch(() => failed("parse_crashed")) // fix round 1: never a throw
       : mime === DOCX
-        ? await docxInWorker(bytes)
+        ? await docxInWorker(bytes, limits.maxChars)
         : failed("unsupported_type");
   if (read.status !== "read") return read;
-  if (read.pages.length > EXTRACT_MAX_PAGES) return { status: "too_large", code: "too_many_pages" };
-  if (read.pages.reduce((sum, page) => sum + page.text.length, 0) > EXTRACT_MAX_CHARS) return { status: "too_large", code: "too_many_chars" };
+  if (read.pages.length > limits.maxPages) return { status: "too_large", code: "too_many_pages" };
+  if (read.pages.reduce((sum, page) => sum + page.text.length, 0) > limits.maxChars) return { status: "too_large", code: "too_many_chars" };
   if (read.pages.every((page) => !page.text.trim())) return { status: "no_text", code: "no_text" };
   return read;
 }

@@ -1,0 +1,381 @@
+{
+  "recorded": "live 2026-11-24",
+  "kind": "grant_brief",
+  "key": "PINES/3",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 7518,
+    "output": 4221
+  },
+  "costMicrocents": 11449200,
+  "input": "Sections to write: budget, risks, recommendation\nYour first claim is number 49.\n<document>\nEligibility decision: Eligible\nEligibility findings:\n[finding 1451] met: Tribal governments, tribal organizations or local governments; the customer is a local government\n[finding 1452] met: Up to $500,000; the customer asks for $300,000\n[finding 1453] met: Serves a tribal or rural community; the customer serves a rural county in Montana\nRules approved for this grant:\n[requirement 6511] hard: Tribal governments, tribal organizations or local governments\n[requirement 6512] hard: Up to $500,000\n[requirement 6513] hard: Serves a tribal or rural community\nFunder research statements:\n[item 651] mission, Official requirement: The program pays for broadband planning in tribal and rural communities that lack reliable internet service. (quote: \"The program pays for broadband planning in tribal and rural communities that lack reliable internet service.\")\n[item 652] eligibility, Official requirement: Tribal governments, tribal organizations and local governments may apply. (quote: \"Tribal governments, tribal organizations and local governments may apply.\")\n[item 653] submission_rule, Official requirement: Applications are due on June 18, 2027, by 5:00 p.m. Mountain Time. (quote: \"Applications are due on June 18, 2027, by 5:00 p.m. Mountain Time.\")\n[item 654] budget_rule, Official requirement: Awards are up to $500,000 for a planning period of 18 months. (quote: \"Awards are up to $500,000 for a planning period of 18 months.\")\n[item 655] criterion, Official requirement: The planning approach is worth up to 40 points. (quote: \"The planning approach is worth up to 40 points.\")\n[item 656] criterion, Official requirement: Community engagement is worth up to 35 points. (quote: \"Community engagement is worth up to 35 points.\")\n[item 657] priority, Official requirement: Applications that serve tribal lands receive priority. (quote: \"Applications that serve tribal lands receive priority.\")\nCustomer facts (confirmed):\n[fact 1401] Legal name: Lodgepole County Board of Supervisors\n[fact 1402] Type of organization: Organized as government\n[fact 1403] State: Located in MT\n[fact 1404] Founded on: Founded on February 14, 1911\n[fact 1405] Employees: 120 employees on the payroll\n[fact 1406] Amount wanted: Asks for $300,000\n[fact 1407] What the organization does: Governs a rural county with small towns and ranch land between them\n[fact 1408] Expected outcomes: Plans to survey 900 households and hold 5 public meetings\nCustomer facts not yet confirmed (missing_evidence only, by fact key):\n(none)\nEvidence in hand (never ask for it in missing_evidence): fact keys \"legal_name\", \"entity_type\", \"state\", \"founded_on\", \"employees\", \"desired_amount\", \"activities\", \"expected_outcomes\"\nComparable award records:\n[award 6503] Award record: Big Sky Rural Telecom District (MT), $260,000 obligated, awarded 2024-05-09. (same program, recipient state matches)\n[award 6506] Award record: Cedar Bluff County (WY), $150,000 obligated, awarded 2026-04-15. (same program, recipient class matches)\nClaims so far:\n[claim 1] eligibility, Verified fact: Rule met: Tribal governments, tribal organizations or local governments; the customer is a local government\n[claim 2] eligibility, Verified fact: Rule met: Up to $500,000; the customer asks for $300,000\n[claim 3] eligibility, Verified fact: Rule met: Serves a tribal or rural community; the customer serves a rural county in Montana\n[claim 4] criteria, Official requirement: The planning approach is worth up to 40 points.\n[claim 5] criteria, Official requirement: Community engagement is worth up to 35 points.\n[claim 6] comparable_awards, Historical pattern: In the 8 award records retrieved (Assistance Listing 99.205, fiscal years 2024 to 2026), 8 had an amount obligated. The 10th percentile was $174,500, the median was $315,000 and the 90th percentile was $478,500.\n[claim 7] comparable_awards, Historical pattern: In the 8 award records retrieved (Assistance Listing 99.205, fiscal years 2024 to 2026), 5 had a recipient recorded as a tribal organization.\n[claim 8] comparable_awards, Verified fact: Award record: Big Sky Rural Telecom District (MT), $260,000 obligated, awarded 2024-05-09. Listed as comparable: same program, recipient state matches.\n[claim 9] comparable_awards, Verified fact: Award record: Cedar Bluff County (WY), $150,000 obligated, awarded 2026-04-15. Listed as comparable: same program, recipient class matches.\n[claim 10] budget, Verified fact: The customer's request is $300,000.\n[claim 11] budget, Historical pattern: In the 8 award records retrieved (Assistance Listing 99.205, fiscal years 2024 to 2026), 8 had an amount obligated. The 10th percentile was $174,500, the median was $315,000 and the 90th percentile was $478,500.\n[claim 12] risks, Official requirement: The earliest deadline in the funder's statement is June 18, 2027.\n[claim 13] mission_fit, Official requirement: The program pays for broadband planning in tribal and rural communities that lack reliable internet service.\n[claim 14] mission_fit, Verified fact: Lodgepole County Board of Supervisors governs a rural county in Montana with small towns and ranch land between them.\n[claim 15] mission_fit, Analysis, not a published rule: The customer's rural county matches the rural communities the program names, but the confirmed facts do not yet show that the county lacks reliable internet service or that the project is broadband planning.\n[claim 16] mission_fit, Missing evidence: The application needs evidence that the county's communities lack reliable internet service, which the program's stated purpose requires.\n[claim 17] mission_fit, Missing evidence: A project summary confirming the request is for broadband planning is needed, since the confirmed facts do not describe the project itself.\n[claim 18] criteria, Analysis, not a published rule: The customer's plan to survey 900 households and hold 5 public meetings gives concrete material for the community engagement criterion, worth up to 35 points.\n[claim 19] criteria, Missing evidence: The planning approach criterion, worth up to 40 points, needs a described planning method and work plan that the confirmed facts do not contain.\n[claim 20] criteria, Official requirement: Applications that serve tribal lands receive priority.\n[claim 21] criteria, Analysis, not a published rule: The confirmed facts describe small towns and ranch land with no mention of tribal lands, so the tribal lands priority is not shown to apply to this application.\n[claim 22] criteria, Missing evidence: The customer's service area should be confirmed, including whether it covers any tribal lands, because applications serving tribal lands receive priority.\n[claim 23] strengths, Verified fact: Every approved hard rule is met: the customer is a local government, asks for $300,000 against a limit of up to $500,000, and serves a rural county in Montana.\n[claim 24] strengths, Analysis, not a published rule: The customer's request sits between the low and high ends of obligated amounts in the retrieved award records for this program, so its size is in line with past awards.\n[claim 25] strengths, Verified fact: Big Sky Rural Telecom District in Montana received $260,000 under the same program, awarded 2024-05-09.\n[claim 26] strengths, Analysis, not a published rule: The award to Cedar Bluff County under the same program shows that county governments appear among past recipients, so a county applicant is not out of place here.\n[claim 27] strengths, Analysis, not a published rule: A plan to survey 900 households and hold 5 public meetings is a concrete, countable engagement plan that supports the community engagement criterion.\n[claim 28] comparable_awards, Analysis, not a published rule: The retrieved award records show tribal organizations recorded as recipients of this program, a different applicant type from the customer's county government.\n[claim 29] weaknesses, Analysis, not a published rule: The confirmed facts describe small towns and ranch land with no mention of tribal lands, so the customer cannot currently claim the priority given to applications that serve tribal lands.\n[claim 30] weaknesses, Analysis, not a published rule: The program is for communities that lack reliable internet service, but nothing confirmed so far shows the county's internet gaps.\n[claim 31] weaknesses, Analysis, not a published rule: The confirmed facts describe engagement activities but no planning method, leaving the planning approach criterion, worth up to 40 points, without support yet.\n[claim 32] weaknesses, Analysis, not a published rule: Tribal organizations appear among recorded recipients and tribal lands receive priority, so a county application without tribal lands may compete against applicants holding an advantage the customer lacks.\n[claim 33] weaknesses, Analysis, not a published rule: The confirmed facts give the $300,000 request but no budget breakdown or schedule showing how the work fits the 18-month planning period.\n[claim 34] missing_evidence, Missing evidence: Documentation that the county's communities lack reliable internet service is needed to match the program's stated purpose.\n[claim 35] missing_evidence, Missing evidence: A project summary confirming the request is for broadband planning is needed, since the program pays for broadband planning.\n[claim 36] missing_evidence, Missing evidence: The service area should be confirmed, including whether it covers any tribal lands, because applications serving tribal lands receive priority.\n[claim 37] missing_evidence, Missing evidence: A project budget is needed to show how the requested amount is spent within the award limit and planning period.\n[claim 38] missing_evidence, Missing evidence: A project start date is needed to lay out the 18-month planning period.\n[claim 39] missing_evidence, Missing evidence: A described planning method and work plan are needed to address the planning approach criterion.\n[claim 40] missing_evidence, Missing evidence: Letters of support from community partners would help document the community engagement the criterion scores.\n[claim 41] objectives, Analysis, not a published rule: A realistic objective, for the customer to confirm, is to complete a survey of 900 households across the county within the 18-month planning period, giving countable evidence for the community engagement criterion.\n[claim 42] objectives, Analysis, not a published rule: A second objective, for the customer to confirm, is to hold 5 public meetings within the 18-month planning period, with attendance and feedback recorded to support the community engagement criterion.\n[claim 43] objectives, Analysis, not a published rule: The household survey could also be framed as an objective to map where county residents lack reliable internet service, tying the engagement work to the program's stated purpose, subject to the customer's confirmation.\n[claim 44] objectives, Missing evidence: Measurable objectives for the planning approach criterion cannot be set until the customer confirms a project summary describing the broadband planning work and its deliverables.\n[claim 45] positioning, Analysis, not a published rule: The application can be positioned as broadband planning for a rural county of small towns and ranch land, matching the program's rural focus, once the county's lack of reliable internet service is documented.\n[claim 46] positioning, Analysis, not a published rule: Community engagement is a natural lead theme, since the plan to survey 900 households and hold 5 public meetings speaks directly to the criterion worth up to 35 points.\n[claim 47] positioning, Analysis, not a published rule: The application should not claim the tribal lands priority unless the service area is confirmed to include tribal lands, and should instead rest on the rural community eligibility it already meets.\n[claim 48] positioning, Analysis, not a published rule: The budget request can be presented as in line with past obligated amounts for this program, since it falls near the middle of the retrieved award amounts and within the published award limit.\n</document>",
+  "output": {
+    "claims": [
+      {
+        "section": "budget",
+        "claim_type": "official_requirement",
+        "text": "Awards are capped at $500,000 and cover a planning period of 18 months.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 654,
+            "quote": null
+          },
+          {
+            "kind": "requirement",
+            "id": 6512,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "budget",
+        "claim_type": "verified_fact",
+        "text": "The customer asks for $300,000, which meets the rule that awards are up to $500,000.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "finding",
+            "id": 1452,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 1406,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "budget",
+        "claim_type": "reasonable_analysis",
+        "text": "The customer's request sits near the middle of the obligated amounts in the retrieved award records for this program, so its size does not stand out against past awards.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "claim",
+            "id": 11,
+            "quote": null
+          },
+          {
+            "kind": "claim",
+            "id": 10,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "budget",
+        "claim_type": "reasonable_analysis",
+        "text": "The $300,000 request is larger than both comparable awards listed, $260,000 to Big Sky Rural Telecom District and $150,000 to Cedar Bluff County, so the budget should clearly justify the higher amount.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 1406,
+            "quote": null
+          },
+          {
+            "kind": "award",
+            "id": 6503,
+            "quote": null
+          },
+          {
+            "kind": "award",
+            "id": 6506,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "budget",
+        "claim_type": "reasonable_analysis",
+        "text": "The planned survey of 900 households and 5 public meetings are concrete cost items that a budget for the 18-month planning period should price out.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 1408,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 654,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "budget",
+        "claim_type": "missing_evidence",
+        "text": "A project budget is needed showing how the requested amount is spent within the award limit and the 18-month planning period.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 654,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": "project_budget",
+        "needed_other": null
+      },
+      {
+        "section": "budget",
+        "claim_type": "missing_evidence",
+        "text": "The intended use of the funds should be confirmed so the budget can show it pays for broadband planning, which is what the program funds.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 651,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 654,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": "intended_use",
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "official_requirement",
+        "text": "Applications are due on June 18, 2027, by 5:00 p.m. Mountain Time.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 653,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "reasonable_analysis",
+        "text": "The project summary, project budget and evidence of internet-service gaps are all still missing, so assembling them before the June 18, 2027 deadline is a schedule risk.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 653,
+            "quote": null
+          },
+          {
+            "kind": "claim",
+            "id": 37,
+            "quote": null
+          },
+          {
+            "kind": "claim",
+            "id": 34,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "reasonable_analysis",
+        "text": "The program pays for planning in communities that lack reliable internet service, and nothing confirmed yet shows the county's internet gaps, which is the main fit risk for this application.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 651,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 1407,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "reasonable_analysis",
+        "text": "Applications serving tribal lands receive priority, and the confirmed facts describe only small towns and ranch land, so the customer may compete without that priority.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 657,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 1407,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "reasonable_analysis",
+        "text": "Tribal organizations appear among recorded recipients of this program, so a county government applicant should expect to compete against applicants of a different type.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "claim",
+            "id": 7,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "reasonable_analysis",
+        "text": "The planning approach criterion is worth up to 40 points, and the confirmed facts contain no planning method, leaving the largest scored criterion without support so far.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 655,
+            "quote": null
+          },
+          {
+            "kind": "claim",
+            "id": 19,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "missing_evidence",
+        "text": "Data showing which parts of the county lack reliable internet service is needed to reduce the fit risk against the program's stated purpose.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 651,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": "Data on where county residents lack reliable internet service"
+      },
+      {
+        "section": "risks",
+        "claim_type": "missing_evidence",
+        "text": "The service area should be confirmed, including any tribal lands, to settle whether the tribal lands priority applies.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 657,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": "service_area",
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "missing_evidence",
+        "text": "Staff experience with planning or broadband work should be confirmed to support the planning approach criterion.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 655,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": "staff_experience",
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "recommendation",
+        "claim_type": "reasonable_analysis",
+        "text": "Investigate before committing: every hard rule is met, but the county's lack of reliable internet service, the broadband planning scope and the planning method are not yet documented, and these gaps should be closed before a full application is worth the work.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "claim",
+            "id": 23,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 651,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 655,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "recommendation",
+        "claim_type": "reasonable_analysis",
+        "text": "The concrete engagement plan to survey 900 households and hold 5 public meetings gives a solid starting point for the community engagement criterion worth up to 35 points, which supports continuing the review.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 1408,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 656,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      }
+    ],
+    "recommendation": "investigate",
+    "recommendation_refs": []
+  }
+}

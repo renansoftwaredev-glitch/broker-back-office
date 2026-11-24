@@ -1,4 +1,4 @@
-// Usage: npm run demo:seed     builds the demo workspace "Trifecta Demo" with six sample clients (docs/demo.md)
+// Usage: npm run demo:seed     builds the demo workspace "Trifecta Demo" with six sample clients (docs/demo.md); once built, it changes nothing
 //        npm run demo:reset    deletes the demo workspace (its clients, all their data and their vault files) and builds it again
 // LOCAL ONLY: it stops, before touching anything, unless NEXT_PUBLIC_SUPABASE_URL is localhost, 127.0.0.1 or [::1].
 // Needs NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, SUPABASE_SERVICE_ROLE_KEY and VAULT_KEK_V1 (environment or .env.local).
@@ -16,8 +16,9 @@
 // the demo owner and stops unless "Workflow failing" is on exactly the client with the failed sample run.
 // Audits (seedAudit, seedReadiness): Trifecta (Demo)'s two prospects, each frozen as Freeze report does; the HVAC prospect's owner interview
 // is saved through the save definer as the demo owner, and its report shows page 2 with Show hours and money back on (docs/demo.md "Audit").
+// The funding client also gets the 10/10 walk-through's set (seedWalkThrough, Task C581: funding F-2 spec §16).
 import { execFileSync } from "node:child_process";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomInt, randomUUID, scryptSync } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
@@ -39,8 +40,8 @@ import { clientFlags, FLAG_LABELS } from "@/lib/hq/flags";
 import { type RawHqRow, toHqRows } from "@/lib/hq/summary";
 import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS } from "@/lib/funding/thresholds";
 import { formatPhone } from "@/lib/contacts/phone";
-import { applicationAnswers, applicationPdf, applicationText } from "@/lib/funding/application-pdf";
-import { FUNDING_KINDS, INTAKE_FORM_VERSION, intakeFormText, step2Schema, step3Schema } from "@/lib/funding/intake";
+import { answersJson, applicationAnswers, applicationPdf, type ApplicationRows, applicationText } from "@/lib/funding/application-pdf";
+import { FUNDING_KINDS, homeSchema, INTAKE_FORM_VERSION, intakeFormText, step2Schema, step3Schema } from "@/lib/funding/intake";
 import { type FigureKey, proposeFigures, type SavedPeriod } from "@/lib/funding/statements";
 import { portalDisclosureText } from "@/lib/signing/disclosure";
 import { describeScope, signedApplicationText } from "@/lib/vault/link-text";
@@ -70,6 +71,7 @@ import {
   type DemoClient,
   type DemoStatements,
   type DemoRunStep,
+  type DemoWalkFile,
   type DemoWorkflowPlan,
   demoAudit,
   demoCalendars,
@@ -84,6 +86,8 @@ import {
   placeholderPdf,
   sealPlaceholder,
   statementPeriod,
+  WALK_FUNDED_BUSINESS_DAYS,
+  walkThroughPlan,
   withChanges,
 } from "./demo-data";
 import { removeOpsFixture } from "./seed-grants-ops";
@@ -675,7 +679,9 @@ async function seedFunding(db: Db, owner: DemoUser, plan: DemoClient, ids: Seede
   console.log(
     `${plan.name}: ${f.lenders.length} demo lenders, ${directory.added} directory programs, 1 deal funded ($${(f.funded.fundedCents / 100).toLocaleString("en-US")}; fee line and commission made), ${f.tradelines.rows.length} verified tradelines`,
   );
-  return seedDesk(db, owner, plan, ids, kek, { lenderIds, fundedLink: linkId });
+  const portals = await seedDesk(db, owner, plan, ids, kek, { lenderIds, fundedLink: linkId });
+  console.log(`  Walk-through (funding F-2 spec §16): ${await seedWalkThrough(db, owner, plan, clientId, kek, lenderIds)}`);
+  return portals;
 }
 
 // ---------------------------------------------------------------- the funding desk (Task F1-8)
@@ -747,6 +753,25 @@ async function readStatements(db: Db, owner: DemoUser, kek: Uint8Array, clientId
   }
 }
 
+// ES-2a fix rounds 4 and 4b (EN1001, EN1003): the portal signs only for a browser that passed its code (fix round 1, item 1), so the
+// applicant passes it as /d/<token>/code does for a client of the demo agency: link_code_message_begin answers demo (no email; the code is
+// live and the page would show it), then link_identity_try as tryLinkCode calls it, with the code the seed made. Returns the pass's session
+// hash, which the sign definers check (p_session_hash).
+async function passPortalCode(db: Db, on: { p_client_id: number; p_token_hash: string }) {
+  const code = String(randomInt(0, 1_000_000)).padStart(6, "0"); // as emailCode
+  const salt = randomBytes(16);
+  const hash = bytea(scryptSync(code, salt, 32)); // as codeHash; the typed code hashes the same with the salt link_identity_state gives
+  const begun = must(
+    await db.rpc("link_code_message_begin", { ...on, p_code_salt: bytea(salt), p_code_hash: hash, p_subject: "Your code", p_body: "Your code is [code]" }),
+    "ask for the portal's code",
+  ) as { demo?: boolean; reason?: string };
+  if (!begun.demo) throw new Error(`The portal's code was not a demo one: ${begun.reason ?? "no reason"}`);
+  const session = newLinkToken();
+  const tried = must(await db.rpc("link_identity_try", { ...on, p_hash: hash, p_session_hash: session.hash, p_ip: null as unknown as string, p_user_agent: CLIENT_AGENT }), "type the portal's code");
+  if (tried !== "passed") throw new Error(`The portal's code did not pass: ${tried}`);
+  return session.hash;
+}
+
 // Someone applying on the client's online application (/apply/<slug>): step 1 through the page's own definer (as the send route calls it,
 // with the service role), then steps 2 and 3 as the portal's answers route posts them, checked by the same schemas. With `sign`, the
 // portal's sign steps: the two permissions ticked (link_authorize), the application composed from the deal's answers (application-pdf.ts),
@@ -781,6 +806,7 @@ async function apply(db: Db, owner: DemoUser, kek: Uint8Array, plan: DemoClient,
     const { kind, ...rest } = step3Schema(day).parse(a.step3);
     done(await db.rpc("link_application_answers", { ...on, p_step: 3, p_answers: { ...rest, product: FUNDING_KINDS[kind] } as Json }), "save step 3");
   }
+  if (a.home) done(await db.rpc("link_application_answers", { ...on, p_step: 4, p_answers: homeSchema.parse(a.home) as Json }), "save step 4"); // F2-C1
   if (!a.sign) return { dealId, token };
 
   // the permissions signed with the application, each ticked
@@ -792,8 +818,19 @@ async function apply(db: Db, owner: DemoUser, kek: Uint8Array, plan: DemoClient,
   // the application as the sign route composes it: the deal's answers, its applicant and business, nothing on file in the vault
   const deal = must(await db.from("opportunities").select("custom, contacts(id, first_name, last_name, email, phone, custom, company_id)").eq("id", dealId).single(), "read the application");
   const person = deal.contacts!;
-  const company = person.company_id === null ? null : must(await db.from("companies").select("name, custom").eq("id", person.company_id).single(), "read the business");
-  const rows = { deal: { custom: deal.custom }, applicant: person, company, others: [], values: [] } as unknown as Parameters<typeof applicationAnswers>[0]; // custom is jsonb
+  const company = person.company_id === null ? null : must(await db.from("companies").select("name, domain, custom").eq("id", person.company_id).single(), "read the business");
+  // F2-D: the loans or advances step 2 saved are the deal's rows, as the sign route reads them
+  const advances = must(await db.from("funding_advances").select("lender_name, balance_cents, payment_cents, payment_every, source").eq("opportunity_id", dealId).order("id"), "read the advances");
+  // EN918 (M3): typed as the sign route's rows, so a field the answers need is never left out unseen; only the jsonb custom values are cast
+  const custom = (v: unknown) => v as Record<string, unknown> | null;
+  const rows: ApplicationRows = {
+    deal: { custom: custom(deal.custom) },
+    applicant: { ...person, custom: custom(person.custom) },
+    company: company && { ...company, custom: custom(company.custom) },
+    others: [],
+    values: [],
+    advances,
+  };
   const answers = applicationAnswers(rows);
   const { bytes, pages } = await applicationPdf(answers, plan.name);
   const dataKey = generateDataKey();
@@ -802,8 +839,15 @@ async function apply(db: Db, owner: DemoUser, kek: Uint8Array, plan: DemoClient,
     "start the application's file",
   );
   await upload(db, begun!.storage_path, await seal(dataKey, bytes, documentContext(begun!.id, "contract")));
+  const passed = { ...on, p_session_hash: await passPortalCode(db, on) }; // the code step, before Sign
   const signed = must(
-    await db.rpc("link_application_sign", { ...on, p_document_id: begun!.id, p_sha256: `\\x${createHash("sha256").update(bytes).digest("hex")}`, p_page_count: pages }),
+    await db.rpc("link_application_sign", {
+      ...passed,
+      p_document_id: begun!.id,
+      p_sha256: `\\x${createHash("sha256").update(bytes).digest("hex")}`,
+      p_page_count: pages,
+      p_answers_sha256: `\\x${createHash("sha256").update(answersJson(answers)).digest("hex")}`, // C575, as the sign route keeps it (EN908 M9)
+    }),
     "sign the application",
   ) as { request_id: number; signer_id: number };
   // the text step 5 showed, kept with the request, as the sign route builds it (Task F1-11 part B, C479: signedApplicationText from the pure
@@ -814,7 +858,7 @@ async function apply(db: Db, owner: DemoUser, kek: Uint8Array, plan: DemoClient,
     boxes.flatMap((b) => (b.authorization_texts ? [{ ...b.authorization_texts, scope: describeScope(b.scope, b.authorization_kind) }] : [])),
     disclosure,
   );
-  done(await db.rpc("link_application_text", { ...on, p_request_id: signed.request_id, p_lines: lines }), "keep the signed application's text");
+  done(await db.rpc("link_application_text", { ...passed, p_request_id: signed.request_id, p_lines: lines }), "keep the signed application's text");
   const at = new Date().toISOString();
   const copy = await storeDocument(db, owner, kek, { clientId, contactId: person.id, opportunityId: dealId, cls: "contract" });
   must(
@@ -990,6 +1034,156 @@ async function seedDesk(db: Db, owner: DemoUser, plan: DemoClient, ids: Seeded, 
     `  Funding desk: broker profile, /apply/${d.slug}, ${d.applicants.length} online applications (1 signed), statements read on 2 deals (6 numbers confirmed on 1), 2 offers on a client's link, ${d.history.length} files funded on earlier days, 1 sharing stopped; ${portals.length} portal links in ${LOGIN_FILE}`,
   );
   return portals;
+}
+
+// ---------------------------------------------------------------- the 10/10 walk-through (Task C581, ruling EN926)
+
+// Funding F-2 spec §16 "Before the walk-through": the files the walk-through opens on the funding demo client (a demo client, so every send
+// ends at the demo guard). The funded file's day is SQL's (70 business days back, holidays out: G4); every other date is the plan's, from
+// the client's today. Each file's business, person, deal, moves and marketing consent are written as seedClient writes the plan's, and its
+// permissions and sends as rows, as the history files' are (the Fee Agreement's grant on its exact terms, as link_authorize leaves it).
+// Then the app's own functions close each one, as the demo owner: Mark funded (the fee line on the agreement's terms, our funding's row with
+// the offer's daily payment and payback), the bill and the payment on that fee line; a move to Changed Mind (the 120-day watch's trigger
+// opens the watch and its two tasks) or to Declined by All (every lender declined it: no watch). Each close and the watch go on their day.
+async function seedWalkThrough(db: Db, owner: DemoUser, plan: DemoClient, clientId: number, kek: Uint8Array, lenderIds: number[]): Promise<string> {
+  const f = plan.funding!;
+  const mine = { client_id: clientId };
+  const lenderOf = (name: string) => lenderIds[f.lenders.findIndex((l) => l.name === name)] ?? missing(`the lender ${name}`);
+  const [day] = localSql<{ on: string }>(
+    `select private.add_business_days(private.add_business_days(private.client_today(${clientId}), 1), -${WALK_FUNDED_BUSINESS_DAYS + 1})::text as on`,
+  );
+  const w = walkThroughPlan(new Date(), plan.timezone, day!.on);
+  const pipeline = must(await db.from("pipelines").select("id").eq("client_id", clientId).eq("key", "business_funding").single(), "read the business funding pipeline");
+  const stages = must(await db.from("pipeline_stages").select("id, key").eq("pipeline_id", pipeline.id), "read its stages");
+  const stage = (key: string) => stages.find((s) => s.key === key)?.id ?? missing(`the stage business_funding/${key}`);
+  const fields = must(await db.from("field_definitions").select("object, key, type, options, required").eq("client_id", clientId), "read the fields");
+  const defs = (object: string): FieldDefinition[] => fields.filter((d) => d.object === object);
+  const { id: locationId } = must(await db.from("locations").select("id").eq("client_id", clientId).order("id").limit(1).single(), "read the location");
+  // a close made now, put on its day: the deal's closed_at and the move the close logged (as the history files')
+  const putOn = (dealId: number, at: string) =>
+    localSql(
+      `with o as (update public.opportunities set closed_at = ${sqlText(at)}::timestamptz where client_id = ${clientId} and id = ${dealId} returning id)
+       update public.activities a set created_at = ${sqlText(at)}::timestamptz from o
+       where a.client_id = ${clientId} and a.opportunity_id = o.id and a.type = 'stage_change' and a.created_at > now() - interval '10 minutes' returning a.id`,
+    );
+
+  const made = new Map<DemoWalkFile, { deal: number; contact: number; sends: number[] }>();
+  for (const file of [w.funded, w.closed, w.declined]) {
+    const { first, last, email, phone } = file.person;
+    const company = must(await db.from("companies").insert({ ...mine, name: file.business, created_at: file.contactAt, updated_at: file.contactAt }).select("id").single(), `add ${file.business}`);
+    const contact = must(
+      await db
+        .from("contacts")
+        .insert({
+          ...mine, location_id: locationId, company_id: company.id, first_name: first, last_name: last, email, phone, source: "Referral", tags: [],
+          custom: stored(defs("contact"), { purpose_of_funds: "Business" }, `${first} ${last}`), owner_user_id: owner.userId, created_at: file.contactAt, updated_at: file.contactAt,
+        })
+        .select("id")
+        .single(),
+      `add ${first} ${last}`,
+    );
+    const deal = must(
+      await db
+        .from("opportunities")
+        .insert({
+          ...mine, location_id: locationId, pipeline_id: pipeline.id, stage_id: stage(file.stage), contact_id: contact.id, company_id: company.id, name: `${file.label}: ${last}`,
+          value_cents: Number(file.custom.amount_requested) * 100, status: "open", owner_user_id: owner.userId, custom: stored(defs("opportunity"), file.custom, file.label),
+          created_at: file.openedAt, updated_at: file.moves.at(-1)!.at,
+        })
+        .select("id")
+        .single(),
+      `add ${file.label}`,
+    );
+    const moves = file.moves.map((m) => ({
+      ...mine, contact_id: contact.id, opportunity_id: deal.id, type: "stage_change", body: { from_stage_id: stage(m.from), to_stage_id: stage(m.to) }, actor_user_id: owner.userId,
+      created_at: m.at, updated_at: m.at,
+    }));
+    must(await db.from("activities").insert(moves).select("id"), `add the moves of ${file.label}`);
+    if (file.emailConsent) {
+      const consent = { ...mine, contact_id: contact.id, channel: "email", purpose: "marketing", status: "granted", source: "Entered by staff", evidence: "Agreed to email updates; noted by staff.", captured_at: file.emailConsent };
+      must(await db.from("consents").insert(consent).select("id"), `record ${first}'s email consent`);
+    }
+    // the permissions to share the file and check credit, naming its lenders, and the Fee Agreement on its exact terms (its text made on
+    // first use, as an applicant link's request makes it): rows on the local stack, as the link's agreement leaves them (link_authorize
+    // stamps only now); then each send, as the history files' are
+    const lenders = [...new Set(file.sends.map((s) => s.lender))];
+    const named = `jsonb_build_object('lender_ids', to_jsonb(array[${lenders.map(lenderOf).join(", ")}]::bigint[]), 'lender_names', to_jsonb(array[${lenders.map(sqlText).join(", ")}]::text[]))`;
+    const grants = localSql<{ id: number }>(
+      `insert into public.authorizations (client_id, contact_id, opportunity_id, kind, status, text_id, text_sha256, scope, captured_at, user_agent)
+       select ${clientId}, ${contact.id}, ${deal.id}, t.kind, 'granted', t.id, t.body_sha256,
+              ${named} || case t.kind when 'data_sharing' then '{"data_classes": ["Application", "Bank statements"]}'::jsonb else '{"pull_type": "soft"}'::jsonb end,
+              ${sqlText(file.agreedAt)}::timestamptz, ${sqlText(CLIENT_AGENT)}
+       from public.authorization_texts t where t.client_id = ${clientId} and t.kind in ('data_sharing', 'credit_pull') order by t.kind returning id`,
+    );
+    if (file.agreement) {
+      localSql(
+        `insert into public.authorizations (client_id, contact_id, opportunity_id, kind, status, text_id, text_sha256, scope, captured_at, user_agent)
+         select ${clientId}, ${contact.id}, ${deal.id}, 'fee_terms', 'granted', t.id, t.body_sha256, private.fee_agreement_terms(), ${sqlText(file.agreedAt)}::timestamptz, ${sqlText(CLIENT_AGENT)}
+         from (select private.fee_agreement_text_id(${clientId}) as id) a join public.authorization_texts t on t.id = a.id returning id`,
+      );
+    }
+    const sends = file.sends.map((s) => ({
+      ...mine, opportunity_id: deal.id, lender_id: lenderOf(s.lender), product: s.product, authorization_ids: grants.map((g) => g.id), status: s.status, submitted_at: s.sentAt,
+      offer_at: s.offerAt, decided_at: s.decidedAt, decline_code: s.declineCode,
+    }));
+    const sent = inOrder(must(await db.from("submissions").insert(sends).select("id"), `send ${file.label}`), sends.length, `sends of ${file.label}`);
+    made.set(file, { deal: deal.id, contact: contact.id, sends: sent });
+  }
+
+  // ---- the funded file: the lender's offer (published with its disclosure, the client's yes taken on a call), the funding confirmation,
+  // Mark funded on SQL's day, its close and move put on that day; then the bill and the payment on its fee line, on the days the client had
+  const fd = made.get(w.funded)!;
+  const disclosure = await storeDocument(db, owner, kek, { clientId, contactId: fd.contact, opportunityId: fd.deal, cls: "lender_disclosure" });
+  const offer = {
+    ...mine, opportunity_id: fd.deal, submission_id: fd.sends[0]!, ...w.funded.offer, disclosure_document_id: disclosure, published_at: w.funded.sends[0]!.offerAt,
+    client_choice: "accepted", chosen_at: w.funded.chosenAt, chosen_by: owner.userId, chosen_note: w.funded.chosenNote,
+  };
+  must(await db.from("offers").insert(offer).select("id").single(), "record the funded file's offer");
+  await storeDocument(db, owner, kek, { clientId, contactId: fd.contact, opportunityId: fd.deal, cls: "funding_confirmation" });
+  const marked = must(
+    await owner.session.rpc("deal_mark_funded", {
+      p_opportunity_id: fd.deal, p_lender_id: lenderOf(w.funded.lender), p_funded_on: w.funded.close.on, p_funded_cents: w.funded.cents, p_net_disbursed_cents: w.funded.netCents,
+    }),
+    `mark ${w.funded.label} funded`,
+  ) as { fee?: string };
+  if (marked.fee !== "created") throw new Error(`Mark funded made no fee line for ${w.funded.label}: ${JSON.stringify(marked)}`);
+  putOn(fd.deal, w.funded.close.at);
+  const fee = must(await owner.session.from("deal_fees").select("id, amount_cents, due_on").eq("opportunity_id", fd.deal).single(), "find the fee line");
+  done(
+    await owner.session.rpc("fee_update", {
+      p_fee_id: fee.id, p_rate_bp: null as unknown as number, p_status: "invoiced", p_invoice_ref: null as unknown as string, p_invoiced_on: w.funded.close.on,
+      p_paid_on: null as unknown as string, p_paid_cents: null as unknown as number,
+    }),
+    "record the bill",
+  );
+  const paid = must(await owner.session.rpc("fee_payment_add", { p_fee_id: fee.id, p_cents: fee.amount_cents ?? missing("the fee line's amount"), p_on: fee.due_on ?? missing("the fee line's due day") }), "record the payment") as { status?: string };
+  if (paid.status !== "paid") throw new Error(`The walk-through's fee line is not paid: ${JSON.stringify(paid)}`);
+
+  // ---- the closed and declined files, closed by a move as the deal page's Move does; the watch the closed file's move opened (its signed
+  // fee agreement, two lenders that did not decline) and its two tasks are put on its closing day, so the midway check is due today
+  for (const file of [w.closed, w.declined]) {
+    const { deal } = made.get(file)!;
+    done(await owner.session.rpc("move_opportunity", { p_opportunity_id: deal, p_stage_id: stage(file.close.to) }), `close ${file.label}`);
+    putOn(deal, file.close.at);
+  }
+  const { on, at } = w.closed.close;
+  const tasks = localSql<{ id: number }>(
+    `with w as (update public.funding_watches x set starts_on = ${sqlText(on)}::date, ends_on = ${sqlText(on)}::date + 120, created_at = ${sqlText(at)}::timestamptz
+                where x.client_id = ${clientId} and x.opportunity_id = ${made.get(w.closed)!.deal} and x.outcome is null and x.cancelled_on is null
+                returning x.client_id, x.starts_on, x.mid_task_id, x.end_task_id)
+     update public.tasks t set created_at = ${sqlText(at)}::timestamptz,
+            due_at = (w.starts_on + case when t.id = w.mid_task_id then 60 else 120 end + time '17:00') at time zone ${sqlText(plan.timezone)}
+     from w where t.client_id = w.client_id and t.id in (w.mid_task_id, w.end_task_id) returning t.id`,
+  );
+  if (tasks.length !== 2) throw new Error(`${w.closed.label} closed without its 120-day watch and two tasks (${tasks.length} tasks)`);
+  const [unwatched] = localSql<{ n: number }>(`select count(*)::int as n from public.funding_watches where client_id = ${clientId} and opportunity_id = ${made.get(w.declined)!.deal}`);
+  if (unwatched!.n !== 0) throw new Error(`${w.declined.label} has a 120-day watch, but every lender declined it`);
+
+  return (
+    `${w.funded.business} funded ${w.funded.close.on} (${WALK_FUNDED_BUSINESS_DAYS} business days back) on a daily-payment offer, its fee billed and paid; ` +
+    `${w.closed.business} closed ${on} after 2 lenders, its 120-day watch at the midway check; ${w.declined.business} declined by ${w.declined.sends.length} lenders; ` +
+    `email consent on 2 contacts (the renewal date of the funded file comes with F2-F's Mark funded)`
+  );
 }
 
 // ---------------------------------------------------------------- workflow folders (Task 97)
@@ -1736,7 +1930,11 @@ async function main() {
 
   const { data: existing, error } = await db.from("agencies").select("id").eq("is_demo", true);
   if (error) throw error;
-  if (existing.length && !reset) throw new Error("The demo workspace already exists. Run npm run demo:reset to delete it and build it again.");
+  // C581: run again, demo:seed changes nothing and succeeds (only demo:reset deletes the workspace)
+  if (existing.length && !reset) {
+    console.log("The demo workspace already exists, so nothing was changed. Run npm run demo:reset to delete it and build it again.");
+    return;
+  }
   if (reset && existing.length) {
     await removeOpsFixture(db); // the grant operations fixture's documents are protected (GR003) and would stop the delete below
     // Only agencies flagged is_demo; their clients and everything under them go with them (on delete cascade). A deleted vault row does not

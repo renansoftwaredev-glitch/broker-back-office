@@ -1,6 +1,6 @@
 import { describe, expect, it, test } from "vitest";
 import { noEntitlements } from "@/lib/plans/setup";
-import { asksGrantReview, clientIdIn, clientNav, currentClient, menuClientId, monogram, showDemoBadge, type SidebarClient, switcherClients, toSidebarClients } from "@/lib/shell";
+import { asksGrantPrograms, asksGrantReview, clientIdIn, clientNav, currentClient, menuClientId, monogram, showDemoBadge, type SidebarClient, switcherClients, toSidebarClients } from "@/lib/shell";
 
 const clients: SidebarClient[] = [
   { id: 4, name: "Smith Heating", city: "Chicago", pack: "HVAC pack v1", packKey: "hvac", demo: false },
@@ -172,4 +172,15 @@ test("asksGrantReview: an owner or admin of a funding client with the grant desk
   expect(asksGrantReview(funding({ admin: false }))).toBe(false);
   expect(asksGrantReview(funding({ packKey: "hvac" }))).toBe(false);
   expect(asksGrantReview(undefined)).toBe(false);
+});
+
+// Phase 3 Task 44: the Programs to verify count is asked for every member, staff too, where its item shows: a funding client with the grant desk
+test("asksGrantPrograms: any member of a funding client with the grant desk", () => {
+  const funding = (over: Partial<SidebarClient>): SidebarClient => ({ ...clients[0]!, packKey: "funding", admin: false, entitlements: { ...noEntitlements(4), modules: ["grant_desk"] }, ...over });
+  expect(asksGrantPrograms(funding({}))).toBe(true); // staff
+  expect(asksGrantPrograms(funding({ admin: true }))).toBe(true);
+  expect(asksGrantPrograms(funding({ entitlements: noEntitlements(4) }))).toBe(false); // no grant desk on the plan
+  expect(asksGrantPrograms(funding({ entitlements: undefined }))).toBe(false); // the plan could not be read
+  expect(asksGrantPrograms(funding({ packKey: "hvac" }))).toBe(false);
+  expect(asksGrantPrograms(undefined)).toBe(false);
 });

@@ -93,6 +93,11 @@ export function localDate(now: Date, timeZone: string): string {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
+// AIO-1 B12: today where the business is, as every date-aware prompt reads it ("Monday 2026-11-23"): the receptionist's call.today and the AI
+// step's "today". Throws a RangeError for a time zone name Intl does not know.
+export const todayWords = (timeZone: string, now: Date = new Date()): string =>
+  `${new Intl.DateTimeFormat("en-US", { timeZone, weekday: "long" }).format(now)} ${localDate(now, timeZone)}`;
+
 // The city a time zone names, for display: "America/New_York" is "New York", "UTC" stays "UTC".
 export const cityOf = (timeZone: string): string => (timeZone.split("/").pop() ?? timeZone).replaceAll("_", " ");
 

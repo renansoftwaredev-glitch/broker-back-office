@@ -23,8 +23,9 @@ let templatePath = "";
 
 async function contract(): Promise<Buffer> {
   const doc = await PDFDocument.create();
-  doc.addPage().drawText("Service agreement page 1", { x: 72, y: 700, size: 12 });
-  doc.addPage().drawText("Service agreement page 2", { x: 72, y: 700, size: 12 });
+  // Letter (612 x 792 points): 1 % of the height is 7.9 points, under the 8 a text box needs (fix round 1, item 6)
+  doc.addPage([612, 792]).drawText("Service agreement page 1", { x: 72, y: 700, size: 12 });
+  doc.addPage([612, 792]).drawText("Service agreement page 2", { x: 72, y: 700, size: 12 });
   return Buffer.from(await doc.save());
 }
 const tokenTo = (to: string) => /\/s\/([A-Za-z0-9_-]{43})/.exec(account.emails.findLast((e) => e.to.includes(to))?.text ?? "")?.[1] ?? "";
@@ -119,6 +120,34 @@ test.describe.serial("fields and templates", () => {
     await expect(page.getByRole("button", { name: "Company name for signer 1 (Client), page 1", exact: true })).toBeVisible();
   });
 
+  // ES-2a fix round 1 (item 6, review R2): a box that prints text must hold one line at 6 pt; the editor says so before saving
+  test("the editor refuses to save a text box too small to print a line, and says how tall to make it", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await page.goto(templatePath);
+    await hydrated(page);
+    await expect(page.getByText("Page 1 of 2")).toBeVisible();
+    await page.getByRole("button", { name: "Company name for signer 1 (Client), page 1", exact: true }).first().click();
+    await press(page, "Height (%)", "Control+a");
+    await page.keyboard.type("1");
+    await expect(page.getByLabel("Height (%)")).toHaveValue("1");
+    await press(page, "Save template", "Enter");
+    await expect(page.getByText('"Company name, page 1" is too small to print a line of text. Make it at least 8 points tall (about 3 mm). On this page that is 1.1 % of its height or more.')).toBeVisible();
+  });
+
+  // ES-2a fix round 1b: and wide enough for one character at 6 pt
+  test("the editor refuses to save a text box too narrow to print one character, and says how wide to make it", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await page.goto(templatePath);
+    await hydrated(page);
+    await expect(page.getByText("Page 1 of 2")).toBeVisible();
+    await page.getByRole("button", { name: "Company name for signer 1 (Client), page 1", exact: true }).first().click();
+    await press(page, "Width (%)", "Control+a");
+    await page.keyboard.type("1");
+    await expect(page.getByLabel("Width (%)")).toHaveValue("1");
+    await press(page, "Save template", "Enter");
+    await expect(page.getByText('"Company name, page 1" is too narrow to print one character. Make it at least 8 points wide (about 3 mm). On this page that is 1.4 % of its width or more.')).toBeVisible();
+  });
+
   test("a client signs, then the countersigner signs, and the deal moves to won", async ({ page, browser }) => {
     test.setTimeout(120_000);
     await loginWithMfa(page, owner);
@@ -129,10 +158,13 @@ test.describe.serial("fields and templates", () => {
     await page.getByRole("button", { name: "Turn on" }).click();
     await expect(page.getByRole("switch", { name: "Contract signed: deal won is on" })).toBeChecked();
 
-    // one choice and one click from the deal
-    await page.goto(`/clients/${clientId}/opportunities/${dealId}`);
-    await hydrated(page);
-    const form = await expand(page, "Send for signature");
+    // one choice and one click from the deal. C504: the list refreshes after Turn on, and the deal page after Send. A goto in that tab while a
+    // refresh runs is interrupted (Firefox, WebKit), and on next dev a refresh can stream past the test's time (Chromium, signing.spec.ts), so
+    // the deal opens in a new tab of the same session, here and at the end
+    const deal = await page.context().newPage();
+    await deal.goto(`/clients/${clientId}/opportunities/${dealId}`);
+    await hydrated(deal);
+    const form = await expand(deal, "Send for signature");
     await form.getByLabel("Template").selectOption({ label: TEMPLATE });
     await form.getByRole("button", { name: "Send for signature" }).click();
     await expect(form.getByRole("status").first()).toHaveText("Sent for signature.");
@@ -141,6 +173,7 @@ test.describe.serial("fields and templates", () => {
     const client = await browser.newContext();
     const sign = await client.newPage();
     await sign.goto(`/s/${tokenTo(SIGNER)}`);
+    await hydrated(sign); // C504: a click while the page is still loading can miss the box (seen in WebKit, and in Chromium too)
     await expect(sign.getByText("Signature, page 1: your signature goes here when you sign")).toBeVisible();
     await expect(sign.getByText(/Countersigner|signer 2/)).toHaveCount(0); // only their own fields
     await sign.getByLabel(/I agree to use electronic records/).check();
@@ -154,6 +187,7 @@ test.describe.serial("fields and templates", () => {
     const own = await browser.newContext();
     const counter = await own.newPage();
     await counter.goto(`/s/${tokenTo(ownerEmail)}`);
+    await hydrated(counter);
     // fix round 1 (I1): what the client typed is shown before the countersigner signs
     await expect(counter.getByText("Filled by signer 1 (Client): Company name, page 1: Casey Co LLC")).toBeVisible();
     await counter.getByLabel(/I agree to use electronic records/).check();
@@ -165,13 +199,14 @@ test.describe.serial("fields and templates", () => {
     // the workflow moves the deal to Won (an engine tick or two)
     for (let i = 0; i < 4 && (await dealStage(dealId)).stage !== "won"; i += 1) expect((await engineTick(page)).status()).toBe(200);
     expect(await dealStage(dealId)).toEqual({ status: "won", stage: "won" });
-    await page.goto(`/clients/${clientId}/opportunities/${dealId}`);
+    const won = await page.context().newPage();
+    await won.goto(`/clients/${clientId}/opportunities/${dealId}`);
     // the request page lists each signer's fields, filled
-    await page.getByRole("region", { name: "Documents for signature" }).getByRole("link", { name: "Service agreement" }).click();
-    const signers = page.getByRole("region", { name: "Signers" });
+    await won.getByRole("region", { name: "Documents for signature" }).getByRole("link", { name: "Service agreement" }).click();
+    const signers = won.getByRole("region", { name: "Signers" });
     await expect(signers).toContainText("Company name, page 1: Casey Co LLC");
     await expect(signers).toContainText("Signature, page 2: Owner Countersigner");
-    await expect(page.getByRole("region", { name: "Status" })).toContainText(TEMPLATE);
+    await expect(won.getByRole("region", { name: "Status" })).toContainText(TEMPLATE);
   });
 
   test("the field editor and signer page pass axe at 375 px", async ({ page, browser }) => {

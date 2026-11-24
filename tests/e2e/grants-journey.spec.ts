@@ -4,7 +4,7 @@ import { type Browser, expect, type Locator, type Page, test } from "@playwright
 import { addDays, localDate } from "@/lib/time";
 import { type AnthropicMock, startAnthropicMock } from "../integration/mocks/anthropic";
 import { ANTHROPIC_MOCK_PORT } from "./app-url";
-import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
+import { axe, type Credentials, hydrated, localQuery, loginWithMfa, openMenu } from "./helpers";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, superuser } from "./users";
 
 // The grant journey (grant intelligence Task 25, spec §9.1-§9.4, §9.7, §9.8, §13 E2E row; R1, R2, R3, F4; rulings T20-d, T25-b, T25-c). One
@@ -172,6 +172,7 @@ async function approveRules(page: Page, title: string, testData: boolean, more: 
     else await expect(rule.locator("[data-slot=grant-status]")).toHaveCount(0);
     await rule.getByRole("button", { name: "Approve" }).click();
     await expect(rules.getByRole("status")).toContainText("Approved the rule");
+    await expect(rule).toHaveCount(0); // the refreshed page (Task 42c, carry T41): axe after this reads the settled page
   }
 }
 
@@ -219,6 +220,7 @@ test.describe.serial("grant journey", () => {
   test("1-2: the owner adds the customer with S1 and completes onboarding steps 1 to 4, leaving employees empty", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}`);
+    await openMenu(page); // UI-1: the menu's other groups are folded
     await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Grant customers", exact: true }).click();
     await hydrated(page);
     await axe(page);
@@ -351,6 +353,7 @@ test.describe.serial("grant journey", () => {
   test("4 (test data): the owner finds the fixture grant and checks the customer: the engine's reasons, a task on the primary contact", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}`);
+    await openMenu(page); // UI-1: the menu's other groups are folded
     await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Grant Finder", exact: true }).click();
     await hydrated(page);
     await page.getByRole("searchbox", { name: "Search grants" }).fill("neighborhood food");
@@ -370,6 +373,7 @@ test.describe.serial("grant journey", () => {
     await main.getByRole("button", { name: "Check eligibility" }).click();
     await expect(main.getByRole("status").filter({ hasText: `Checked ${COMPANY}` })).toContainText("Needs verification");
     await neverLive(main);
+    await expect(main.getByRole("region", { name: "Customers checked" }).getByRole("link", { name: COMPANY })).toBeVisible(); // the refreshed page (T41)
     await axe(page);
     await shots(page, "grant");
 
@@ -417,9 +421,10 @@ test.describe.serial("grant journey", () => {
     await form.getByLabel("The funder's eligibility text (optional)").fill(SENTENCES.slice(0, 2).join(" "));
     await axe(page);
     await form.getByRole("button", { name: "Add grant" }).click();
-    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/grants/\\d+$`));
-    await hydrated(page);
+    // Task 44 (carry 2): the form ends on the new grant's verification screen (grants-programs.spec.ts records a check there); its page next
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/grants/programs/grant/\\d+$`));
     staffGrantId = Number(new URL(page.url()).pathname.split("/").at(-1));
+    await open(page, `/clients/${clientId}/grants/${staffGrantId}`);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(STAFF_TITLE);
     await expect(page.getByRole("main").getByRole("region", { name: "Status and deadline" }).locator("[data-slot=grant-status]")).toHaveText("Unverified");
     await axe(page);
@@ -440,9 +445,17 @@ test.describe.serial("grant journey", () => {
   });
 
   test("5 (staff-entered): the owner approves the grant and its rules; checking the customer asks for the employee count, with a task", async ({ page }) => {
+    // Task 43b (ruling T43b-c): an Open grant is approved only after staff check it against its official page; S1's check is written as a
+    // fixture (grants-programs.spec.ts records one on the verification screen, Task 44). Fix round 1 (M-3): as grant_program_verify writes it, with the program's details, so
+    // the grant waits under Programs waiting for review and is approved there
+    superuser(`insert into public.grant_program_details (opportunity_id) values (${staffGrantId})`);
+    superuser(`insert into public.grant_program_verifications (owner_agency_id, opportunity_id, status_set, evidence, for_profit_quote, verified_by)
+      select o.owner_agency_id, o.id, 'open', jsonb_build_array(jsonb_build_object('url', o.official_url, 'quote', 'Applications are open until the close date (synthetic).',
+        'seen_at', now())), '${WHO}', u.id
+      from public.grant_opportunities o, auth.users u where o.id = ${staffGrantId} and u.email = '${s1Email}'`);
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/grants/review`);
-    const grants = page.getByRole("region", { name: /^Grants waiting for review/ });
+    const grants = page.getByRole("region", { name: /^Programs waiting for review/ });
     const item = grants.getByRole("listitem").filter({ has: page.getByRole("link", { name: STAFF_TITLE }) });
     await expect(item).toContainText(STAFF_URL);
     await item.getByLabel("Note").fill("Checked the official page: open, Texas only (synthetic).");
@@ -519,6 +532,7 @@ test.describe.serial("grant journey", () => {
     await expect(waiting).toContainText("1 of 1 sources read");
     await waiting.getByRole("button", { name: "Approve the review" }).click();
     await expect(reviews.getByRole("status")).toContainText(`Approved the review of ${STAFF_TITLE}`);
+    await expect(waiting).toHaveCount(0); // the refreshed page (T41)
     await axe(ownerPage);
 
     // the re-check the approval queued (spec §9.8), run by the grant worker
@@ -534,7 +548,8 @@ test.describe.serial("grant journey", () => {
     await expect(results.getByRole("definition").nth(1)).toContainText("Every reviewed rule is met on confirmed facts. Ready for strategy research.");
     // readiness, a warning only (R3)
     await expect(results.getByRole("definition").nth(2)).toContainText("On track");
-    await expect(results.getByRole("definition").nth(2)).toContainText(/\d+ days left; this application usually needs 21/);
+    // the review recorded no deadline of its own, so the days count to the close date staff entered (FR-3 fix round 1, M-5)
+    await expect(results.getByRole("definition").nth(2)).toContainText(/\d+ days left to the close date on the grant's record; this application usually needs 21 days/);
     const findings = ownerPage.getByRole("table", { name: "Findings" });
     for (const rule of SENTENCES.slice(0, 2)) await expect(findings.getByRole("row").filter({ hasText: rule })).toContainText("Met");
     // T25-c: a staff entry's fact names its question once
@@ -568,6 +583,7 @@ test.describe.serial("grant journey", () => {
 
     const ownerPage = await signIn(browser, owner);
     await open(ownerPage, `/clients/${clientId}`);
+    await openMenu(ownerPage); // UI-1: the menu's other groups are folded
     await ownerPage.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Review \(\d+ waiting\)$/ }).click();
     await expect(ownerPage).toHaveURL(new RegExp(`/clients/${clientId}/grants/review$`));
     await hydrated(ownerPage);
@@ -580,6 +596,7 @@ test.describe.serial("grant journey", () => {
     await shots(ownerPage, "review");
     await waiting.getByRole("button", { name: "Approve the review" }).click();
     await expect(reviews.getByRole("status")).toContainText(`Approved the review of ${TITLE}`);
+    await expect(waiting).toHaveCount(0); // the refreshed page (T41)
     await axe(ownerPage);
     await ownerPage.context().close();
   });
@@ -607,7 +624,8 @@ test.describe.serial("grant journey", () => {
     await expect(results.getByRole("definition").nth(1)).toContainText("Needs verification");
     await expect(results.getByRole("list", { name: "Why it needs verification" }).getByRole("listitem")).toHaveText(["Source out of date"]);
     await expect(results.getByRole("definition").nth(2)).toContainText("On track");
-    await expect(results.getByRole("definition").nth(2)).toContainText(/[\d,]+ days left; this application usually needs 21/);
+    // its review recorded no deadline either: the days count to the record's close date (M-5)
+    await expect(results.getByRole("definition").nth(2)).toContainText(/[\d,]+ days left to the close date on the grant's record; this application usually needs 21 days/);
     const findings = page.getByRole("table", { name: "Findings" });
     for (const rule of ["Eligible applicant codes: 22, 23", ...SENTENCES.slice(0, 2)]) await expect(findings.getByRole("row").filter({ hasText: rule })).toContainText("Met");
     await expect(findings.getByRole("row").filter({ hasText: "The full eligibility rules of this grant have not been reviewed yet" })).toHaveCount(0);

@@ -1,6 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { expect, test, vi } from "vitest";
 import { AnswerError, runAnswerCheck } from "@/lib/business-audit/answers";
+import { TEST_RUN } from "../ai/run-fixture";
 
 // Audit Batch C fix round 1, M1-M3: the answer sample reads only finished answers, bounds its requests by the worker's time left, and keeps
 // what a failed sample spent with the model that answered.
@@ -26,20 +27,20 @@ test.each([
   ["blank text", { content: [{ type: "text", text: "  ", citations: null }] }],
 ])("%s is no answer, never 'not named'; what it spent is kept with the model that answered", async (_, over) => {
   const { client } = fake((_b, n) => message(n === 1 ? over : {}));
-  const error = await runAnswerCheck(input, client, later(80_000)).catch((e: unknown) => e);
+  const error = await runAnswerCheck(input, client, later(80_000), TEST_RUN).catch((e: unknown) => e);
   expect(error).toBeInstanceOf(AnswerError);
   expect(error).toMatchObject({ code: "AI_NO_ANSWER", costMicrocents: 3 * ONE, model: "claude-haiku-5-5" });
 });
 
 test("each request's timeout fits in the time the worker has left; with too little left nothing is asked", async () => {
   const { client, create } = fake(() => message());
-  await runAnswerCheck(input, client, later(40_000));
+  await runAnswerCheck(input, client, later(40_000), TEST_RUN);
   const timeouts = create.mock.calls.map(([, options]) => options?.timeout ?? Infinity);
   expect(timeouts).toHaveLength(3);
   expect(timeouts[0]).toBeLessThanOrEqual(20_000); // the first question takes at most half of what is left
   for (const t of timeouts) expect(t).toBeLessThanOrEqual(40_000);
   const none = fake(() => message());
-  await expect(runAnswerCheck(input, none.client, later(5_000))).rejects.toMatchObject({ code: "AI_NO_TIME", costMicrocents: 0 });
+  await expect(runAnswerCheck(input, none.client, later(5_000), TEST_RUN)).rejects.toMatchObject({ code: "AI_NO_TIME", costMicrocents: 0 });
   expect(none.create).not.toHaveBeenCalled();
 });
 
@@ -48,7 +49,7 @@ test("each request's timeout fits in the time the worker has left; with too litt
 test("the first question's timeout is half the time left, up to 60 s", async () => {
   const firstTimeout = async (ms: number) => {
     const { client, create } = fake(() => message());
-    await runAnswerCheck(input, client, later(ms));
+    await runAnswerCheck(input, client, later(ms), TEST_RUN);
     return create.mock.calls[0]![1]!.timeout!;
   };
   expect(await firstTimeout(80_000)).toBeGreaterThan(39_000);
@@ -60,7 +61,7 @@ test("the first question's timeout is half the time left, up to 60 s", async () 
     if (body.model === "claude-haiku-5-5") throw new BadRequestError(400, { type: "error", error: { type: "invalid_request_error", message: "no" } }, "no", new Headers());
     return message({ model: "claude-sonnet-5-5" });
   });
-  await runAnswerCheck(input, client, later(80_000));
+  await runAnswerCheck(input, client, later(80_000), TEST_RUN);
   expect(create.mock.calls[1]![0].model).toBe("claude-sonnet-5-5");
   expect(create.mock.calls[1]![1]!.timeout).toBeGreaterThan(39_000);
 });
@@ -71,5 +72,5 @@ test("a sample that falls back to the mid model records that model", async () =>
     if (body.model === "claude-haiku-5-5") throw new BadRequestError(400, { type: "error", error: { type: "invalid_request_error", message: "no" } }, "no", new Headers());
     return message({ model: "claude-sonnet-5-5", stop_reason: "refusal" });
   });
-  await expect(runAnswerCheck(input, client, later(80_000))).rejects.toMatchObject({ code: "AI_NO_ANSWER", model: "claude-sonnet-5-5" });
+  await expect(runAnswerCheck(input, client, later(80_000), TEST_RUN)).rejects.toMatchObject({ code: "AI_NO_ANSWER", model: "claude-sonnet-5-5" });
 });

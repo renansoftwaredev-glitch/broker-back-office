@@ -6,11 +6,13 @@ import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { sendApplicationToSign } from "@/lib/actions/applications";
 import { cancelClientMessages } from "@/lib/actions/client-messages";
+import { DEMO_WORDS } from "@/lib/demo/words";
 
 // The deal header's ⋮ panels that F1-6b adds (spec §17.1 item 1, C412): Send the application to sign (signing's own email, the press is
 // the approval, F1-2d) and Cancel reminders (one approval's messages that still wait, client_message_cancel).
 
-export function SendApplication({ opportunityId, state, again }: { opportunityId: number; state: string; again: boolean }) {
+// F2-H (Should fix 3): on a demo client the panel shows the demo words, as every other send does, and no button (the action refuses too)
+export function SendApplication({ opportunityId, state, again, demo = false }: { opportunityId: number; state: string; again: boolean; demo?: boolean }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -32,16 +34,22 @@ export function SendApplication({ opportunityId, state, again }: { opportunityId
   return (
     <div className="flex flex-col gap-3">
       <p className="text-sm">{state}</p>
-      <p className="meta">The client gets an email from the business with a link to review the application and sign it. Pressing the button is your approval of that email.</p>
+      {demo ? (
+        <p className="meta">{DEMO_WORDS.refused}</p>
+      ) : (
+        <p className="meta">The client gets an email from the business with a link to review the application and sign it. Pressing the button is your approval of that email.</p>
+      )}
       <FormError id="send-application-error" message={error} />
       <p role="status" className="text-sm empty:hidden">
         {status}
       </p>
-      <div>
-        <Button type="button" disabled={busy} className="max-md:h-11 max-md:w-full" onClick={() => void send()}>
-          {again ? "Sign again" : "Send the application to sign"}
-        </Button>
-      </div>
+      {!demo && (
+        <div>
+          <Button type="button" disabled={busy} className="max-md:h-11 max-md:w-full" onClick={() => void send()}>
+            {again ? "Sign again" : "Send the application to sign"}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

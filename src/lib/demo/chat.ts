@@ -8,6 +8,9 @@
 import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import { dbFailure, fail } from "@/lib/actions/common";
+import { jobOffCode, jobOffWords } from "@/lib/ai/activity-words";
+import { aiRun } from "@/lib/ai/run";
+import { loadRules } from "@/lib/ai/rules";
 import { AiError, type AiFacts, type AiUsage, aiBlocked, aiConfigured, type ReceptionistEvent, streamReceptionist } from "@/lib/ai/step";
 import { isStatusOnly } from "@/lib/automation/content";
 import { summarizeCall } from "@/lib/calls/transcripts";
@@ -90,7 +93,7 @@ async function endSession(db: ScopedDb, row: SessionRow, end: { state: State | n
 }
 // the call's three-line summary under every AI guard; it writes only while the call has no summary and no reason for none, so asking again
 // (End on a chat the receptionist ended, End twice) calls nothing
-const summarize = (db: ScopedDb, line: DemoLine, row: SessionRow) => summarizeCall(db, row.call_id, { statusOnly: isStatusOnly(line.packKey) });
+const summarize = (db: ScopedDb, line: DemoLine, row: SessionRow) => summarizeCall(db, row.call_id, { statusOnly: isStatusOnly(line.packKey), funding: line.packKey === "funding" });
 
 // every open typed chat of this client, newest first (provider demo: a phone call's live session is never touched here)
 async function openSessions(db: ScopedDb): Promise<SessionRow[]> {
@@ -140,7 +143,9 @@ const failureCode = (error: unknown) =>
   (error instanceof Error ? error.name : "unknown");
 
 // an AI guard's refusal, in the words the screen shows (§7)
-const blockedWords = (code: string) => (code === "AI_CAP_REACHED" ? DEMO_WORDS.aiCap : code === "AI_NOT_CONFIGURED" ? DEMO_WORDS.aiKey : DEMO_WORDS.aiOff);
+// AIO-1 fix round 1, item 12: the Demo line's job off says so by its name
+const blockedWords = (code: string) =>
+  code === "AI_CAP_REACHED" ? DEMO_WORDS.aiCap : code === "AI_NOT_CONFIGURED" ? DEMO_WORDS.aiKey : code === jobOffCode("demo_line") ? jobOffWords("demo_line") : DEMO_WORDS.aiOff;
 
 /** One typed line (Flow B): the text runner on the stored state with the real model and the live tools, saved; the cards and notifications for
  *  the on-call hand-off, a gas call and a message taken; the chat ended when the brain ends it or at 40 caller lines. A line that needs the
@@ -160,18 +165,18 @@ export async function sayLine(db: ScopedDb, line: DemoLine, input: { session: st
   const tools = demoTools() as Anthropic.Tool[];
   // §4.6: aiBlocked and a key before every model call; the system prompt (the pack's never lines, code's script, the approved knowledge)
   // built once a line
-  async function* model(turns: Turn[]): AsyncGenerator<ReceptionistEvent> {
+  async function* model(turns: Turn[], callFacts: Record<string, string>): AsyncGenerator<ReceptionistEvent> {
     const read = await db.rpc("ai_step_facts", {});
     if (read.error) throw dbFailure(read.error, "read the AI add-on");
     const ai = read.data as AiFacts | null;
-    const blocked = aiBlocked(isStatusOnly(line.packKey), ai) ?? (aiConfigured(opts.client) ? null : "AI_NOT_CONFIGURED");
+    const blocked = aiBlocked(isStatusOnly(line.packKey), ai, "demo_line") ?? (aiConfigured(opts.client) ? null : "AI_NOT_CONFIGURED");
     if (blocked) {
       refused = blockedWords(blocked);
       throw new AiError("AI_NOT_CONFIGURED");
     }
-    system ??= demoSystem(line.prospect, ai!.never, await loadKnowledge(db, { business, timeZone: line.zone }));
+    system ??= demoSystem(line.prospect, ai!.never, await loadKnowledge(db, { business, timeZone: line.zone, funding: line.packKey === "funding" }), await loadRules(db, business));
     try {
-      yield* streamReceptionist({ system, facts: ctx.hours ? { "business.hours": ctx.hours } : {}, tools, turns, client: opts.client });
+      yield* streamReceptionist({ system, facts: { ...(ctx.hours ? { "business.hours": ctx.hours } : {}), ...callFacts }, tools, turns, funding: line.packKey === "funding", run: aiRun(db, "demo_chat"), client: opts.client });
     } catch (error) {
       if (!(error instanceof AiError)) console.error("typed demo: model call failed", { session: row!.id, code: failureCode(error) });
       throw error;
@@ -197,9 +202,12 @@ export async function sayLine(db: ScopedDb, line: DemoLine, input: { session: st
   // the brain asks the model before any tool on a line (brain.ts: ask() is a caller turn's last resort), so a refusal there changed nothing
   if (refused !== null && toolsRan === 0) throw fail(refused);
 
-  let state = out.state;
+  // DS-7 (C534): a typed chat has no tone: the brain's trouble line (the voicemail's) in the typed demo's own words, on screen and in the
+  // saved turns (the transcript); the chat still ends. brain.ts and lines.ts keep the voice line.
+  const typed = (text: string) => (text === LINES.trouble ? DEMO_WORDS.trouble(business) : text);
+  let state: State = { ...out.state, turns: out.state.turns.map((t) => (t.who === "receptionist" ? { ...t, text: typed(t.text) } : t)) };
   const ending = out.effects.find((e) => e.type === "end");
-  const said = [...out.said];
+  const said = out.said.map(typed);
   // §4.6: the chat ends itself at 40 caller lines
   if (!ending && state.phase !== "ended" && state.callerTurns >= MAX_CALLER_LINES) {
     const goodbye = LINES.goodbye(business);
@@ -212,6 +220,8 @@ export async function sayLine(db: ScopedDb, line: DemoLine, input: { session: st
   await save(db, row, { state, cost });
   // every model call counted, a cancelled or failed one too (§4.6)
   await spend(db, out.usage);
+  // DS-9 (C541): the trouble line promises a call back, so the promise is kept
+  if (out.said.includes(LINES.trouble)) await callBack(db, line, row);
 
   const cards: ChatCard[] = [];
   const next = ending?.type === "end" ? ending.next : null;
@@ -234,6 +244,16 @@ async function callerName(db: ScopedDb, contactId: number | null): Promise<strin
   if (contactId === null) return "the caller";
   const read = must(await db.select("contacts", "first_name").eq("id", contactId).maybeSingle(), "read the contact") as { first_name: string | null } | null;
   return read?.first_name?.trim() || "the caller";
+}
+
+// DS-9 (C541): the chat's call-back task, as a message taken makes one (the same key, so one a chat): on the contact, for the member running
+// the chat (their My tasks), named in the after-chat panel. A task that cannot be written is logged by its code, as an alert is. With no name
+// typed the contact is "Demo caller" (demo_chat_begin): the task names "the caller" (EN846 M1).
+async function callBack(db: ScopedDb, line: DemoLine, row: SessionRow) {
+  const name = await callerName(db, row.contact_id);
+  const task = { contact_id: row.contact_id, title: `Call ${name === "Demo caller" ? "the caller" : name} back`, assignee_user_id: line.userId, engine_key: `receptionist_message:${row.id}` };
+  const added = await db.upsert("tasks", task, { onConflict: "client_id,engine_key", ignoreDuplicates: true });
+  if (added.error) console.error("typed demo: call-back task not added", { session: row.id, code: added.error.code });
 }
 
 // D-g: the alert is an in-app notification for the owner running the chat (members only), once per chat and kind, linking the contact.
@@ -267,7 +287,7 @@ async function afterChat(db: ScopedDb, line: DemoLine, session: string): Promise
   const row = await sessionRow(db, session);
   if (!row) throw fail(DEMO_WORDS.unavailable);
   const [transcript, visit, task] = await Promise.all([
-    db.select("call_transcripts", "status, body, summary, summary_skip, failure, created_at, updated_at").eq("call_id", row.call_id).maybeSingle(),
+    db.select("call_transcripts", "status, body, summary, summary_skip, failure, created_at, updated_at, intent, urgency, follow_up").eq("call_id", row.call_id).maybeSingle(),
     row.appointment_id === null ? Promise.resolve({ data: null, error: null }) : db.select("appointments", "starts_at").eq("id", row.appointment_id).maybeSingle(),
     db.select("tasks", "title").eq("engine_key", `receptionist_message:${row.id}`).maybeSingle(),
   ]);

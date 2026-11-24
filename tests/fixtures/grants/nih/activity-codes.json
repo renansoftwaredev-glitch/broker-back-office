@@ -1,0 +1,1517 @@
+{
+ "recorded": "2026-11-16T19:25:06Z to 2026-11-16T19:25:37Z POST https://api.reporter.nih.gov/v2/projects/search (live, keyless, grant-intelligence Phase 3 Task 12, LIVE CHECK 2). One limit-1 search for each of R44, U43, U44, R41, R42, U41 and U42 (all fiscal years), and for the contract codes N01, N43 and N44 (fiscal year 2024), sent one at a time at least 1.3 s apart. Each row as received except: principal_investigators and program_officers names (and PI profile_id, set to null) and contact_pi_name replaced by \"<person name removed>\"; abstract_text replaced by \"<abstract removed>\" and phr_text (the public health relevance narrative) by \"<description removed>\"; organization.org_zipcode replaced by \"<zip removed>\". No email or phone is in the record. The U41 and U42 rows are sub-projects (subproject_id set) of Research Centers, not SBIR/STTR.",
+ "url": "https://api.reporter.nih.gov/v2/projects/search",
+ "searches": {
+  "R44": {
+   "recorded": "2026-11-16T19:25:06Z",
+   "request": {
+    "criteria": {
+     "activity_codes": [
+      "R44"
+     ]
+    },
+    "offset": 0,
+    "limit": 1
+   },
+   "response": {
+    "meta": {
+     "search_id": "cRJMMwbySEe1HlH6vZFw5Q",
+     "total": 27914,
+     "offset": 0,
+     "limit": 1,
+     "sort_field": null,
+     "sort_order": "ASC",
+     "sorted_by_relevance": false,
+     "properties": {
+      "URL": "https:/reporter.nih.gov/search/cRJMMwbySEe1HlH6vZFw5Q/projects"
+     }
+    },
+    "results": [
+     {
+      "appl_id": 11186928,
+      "subproject_id": null,
+      "fiscal_year": 2026,
+      "project_num": "1R44MH140727-01",
+      "project_serial_num": "MH140727",
+      "organization": {
+       "org_name": "DELIBERATE SOLUTIONS, INC.",
+       "city": null,
+       "country": null,
+       "org_city": "New York",
+       "org_country": "UNITED STATES",
+       "org_state": "NY",
+       "org_state_name": null,
+       "dept_type": null,
+       "fips_country_code": null,
+       "org_duns": [
+        "117419307"
+       ],
+       "org_ueis": [
+        "JEAGCLNNLEA7"
+       ],
+       "primary_duns": "117419307",
+       "primary_uei": "JEAGCLNNLEA7",
+       "org_fips": "US",
+       "org_ipf_code": "10060421",
+       "org_zipcode": "<zip removed>",
+       "external_org_id": 10060421
+      },
+      "award_type": "1",
+      "activity_code": "R44",
+      "award_amount": 1415720,
+      "is_active": true,
+      "project_num_split": {
+       "appl_type_code": "1",
+       "activity_code": "R44",
+       "ic_code": "MH",
+       "serial_num": "140727",
+       "support_year": "01",
+       "full_support_year": "01",
+       "suffix_code": ""
+      },
+      "principal_investigators": [
+       {
+        "profile_id": null,
+        "first_name": "<person name removed>",
+        "middle_name": "",
+        "last_name": "<person name removed>",
+        "is_contact_pi": true,
+        "full_name": "<person name removed>",
+        "title": "<person name removed>"
+       },
+       {
+        "profile_id": null,
+        "first_name": "<person name removed>",
+        "middle_name": "<person name removed>",
+        "last_name": "<person name removed>",
+        "is_contact_pi": false,
+        "full_name": "<person name removed>",
+        "title": "<person name removed>"
+       }
+      ],
+      "contact_pi_name": "<person name removed>",
+      "program_officers": [
+       {
+        "first_name": "<person name removed>",
+        "middle_name": "<person name removed>",
+        "last_name": "<person name removed>",
+        "full_name": "<person name removed>"
+       }
+      ],
+      "agency_ic_admin": {
+       "code": "MH",
+       "abbreviation": "NIMH",
+       "name": "National Institute of Mental Health",
+       "admin_org_id": "12500050",
+       "admin_funding_url": ""
+      },
+      "agency_ic_fundings": [
+       {
+        "fy": 2026,
+        "code": "MH",
+        "name": "National Institute of Mental Health",
+        "abbreviation": "NIMH",
+        "total_cost": 1415720,
+        "direct_cost_ic": 1074141,
+        "indirect_cost_ic": 341579
+       }
+      ],
+      "cong_dist": "NY-12",
+      "spending_categories": null,
+      "project_start_date": "2026-08-05T00:00:00",
+      "project_end_date": "2027-07-31T00:00:00",
+      "organization_type": {
+       "name": "Domestic For-Profits",
+       "code": "FP",
+       "is_other": false
+      },
+      "geo_lat_lon": {
+       "lon": -73.953301,
+       "lat": 40.802311
+      },
+      "opportunity_number": "PA-24-245",
+      "full_study_section": {
+       "srg_code": "ZRG1",
+       "srg_flex": null,
+       "sra_designator_code": "HSS",
+       "sra_flex_code": "J",
+       "group_code": "10",
+       "name": "Special Emphasis Panel[ZRG1 HSS-J (10)]"
+      },
+      "award_notice_date": "2026-08-07T00:00:00",
+      "is_new": false,
+      "mechanism_code_dc": "SB",
+      "core_project_num": "R44MH140727",
+      "terms": "<AI Augmented><AI assisted><AI based><AI based model><AI controlled><AI driven><AI enabled><AI enhanced><AI integrated><AI model><AI powered><Address><Admission><Admission activity><Adoption><Affect><Architecture><Artificial Intelligence enhanced><Attenuated><Augmented by AI><Augmented by the AI><Augmented with AI><Augmented with the AI><Biological Markers><Cell Communication and Signaling><Cell Signaling><Clinical><Clinical Trials><Consumption><Critical Paths><Critical Pathways><Cross Sectional Analysis><Data><Data Collection><Development><Documentation><Drugs><Engineering / Architecture><Ensure><Environment><Evaluation Reports><FDA approved><Failure><Feasibility Studies><Foundations><Grant><HAM-D><Hamilton Depression Scale><Hamilton Rating Scale for Depression><Health><Human><Impairment><Industry><Interview><Intracellular Communication and Signaling><Major Depressive Disorder><Measurement><Measures><Medication><Medicine><Mental Depression><Methods><Modeling><Modern Man><Modification><Montgomery and Asberg depression rating scale><Nature><Neurosciences><Outcomes Research><Participant><Patients><Performance><Pharmaceutical Preparations><Phase><Phase 3 Clinical Trials><Phase III Clinical Trials><Preparedness><Psychiatry><Public Health><Qualifying><Quality Control><Readiness><Regulatory approval><Research><Risk Management><SBIR><Science><Severities><Signal Transduction><Signal Transduction Systems><Signaling><Small Business Innovation Research><Small Business Innovation Research Grant><Standardization><System><Technology><Technology Assessment><Testing><Time><Validation><Work><artificial intelligence assisted><artificial intelligence augmented><artificial intelligence based><artificial intelligence controlled><artificial intelligence driven><artificial intelligence enabled><artificial intelligence integrated><artificial intelligence model><artificial intelligence powered><artificial intelligence-based model><attenuate><attenuates><bio-markers><biologic marker><biological signal transduction><biomarker><clinical depression><clinical outcome assessment><clinical validation><college><collegiate><commercialization><deep learning><deep learning based model><deep learning method><deep learning model><deep learning strategy><depression><determine efficacy><developmental><digital health innovations><digital health platform><digital health technologies><digital health tools><drug development><drug/agent><effective therapy><effective treatment><efficacious therapy><efficacious treatment><efficacy analysis><efficacy assessment><efficacy determination><efficacy evaluation><efficacy examination><enhanced with AI><enhanced with Artificial Intelligence><evaluate efficacy><examine efficacy><expectation><explainable AI><explainable artificial intelligence><improved><innovate><innovation><innovative><interpretable AI><interpretable artificial intelligence><major depression><major depression disorder><migration><multi-modality><multimodality><new approaches><new drug treatments><new drugs><new pharmacological therapeutic><new therapeutics><new therapy><next generation therapeutics><novel><novel approaches><novel drug treatments><novel drugs><novel pharmaco-therapeutic><novel pharmacological therapeutic><novel strategies><novel strategy><novel therapeutics><novel therapy><phase 3 trial><phase III protocol><phase III trial><processing speed><programs><prospective><recruit><regulatory authorization><regulatory certification><regulatory clearance><societal costs><suicidal risk><suicide risk><tool><tool development><user-friendly><validations>",
+      "pref_terms": "Address;Admission activity;Adoption;Affect;Architecture;Artificial Intelligence enhanced;Attenuated;Biological Markers;Clinical;Clinical Trials;Consumption;Critical Pathways;Cross Sectional Analysis;Data;Data Collection;Development;Documentation;Ensure;Environment;Evaluation Reports;FDA approved;Failure;Feasibility Studies;Foundations;Grant;Hamilton Rating Scale for Depression;Health;Human;Impairment;Industry;Interview;Major Depressive Disorder;Measurement;Measures;Medicine;Mental Depression;Methods;Modeling;Modification;Montgomery and Asberg depression rating scale;Nature;Neurosciences;Outcomes Research;Participant;Patients;Performance;Pharmaceutical Preparations;Phase;Phase III Clinical Trials;Psychiatry;Public Health;Qualifying;Quality Control;Readiness;Regulatory approval;Research;Risk Management;Science;Severities;Signal Transduction;Small Business Innovation Research Grant;Standardization;System;Technology;Technology Assessment;Testing;Time;Validation;Work;artificial intelligence based;artificial intelligence model;clinical outcome assessment;clinical validation;college;commercialization;deep learning;deep learning model;digital health tools;drug development;effective therapy;efficacious treatment;efficacy evaluation;expectation;explainable artificial intelligence;improved;innovation;migration;multimodality;novel;novel strategies;novel therapeutics;phase III trial;processing speed;programs;prospective;recruit;societal costs;suicidal risk;tool;tool development;user-friendly",
+      "abstract_text": "<abstract removed>",
+      "project_title": "AI-Clinical Outcome Assessment (AI-COA) for Depression: an Innovative Drug Development Tool",
+      "phr_text": "<description removed>",
+      "spending_categories_desc": null,
+      "agency_code": "NIH",
+      "covid_response": null,
+      "arra_funded": "N",
+      "budget_start": "2026-08-05T00:00:00",
+      "budget_end": "2027-07-31T00:00:00",
+      "cfda_code": "93.242",
+      "funding_mechanism": "SBIR/STTR",
+      "direct_cost_amt": 1074141,
+      "indirect_cost_amt": 341579,
+      "project_detail_url": "https://reporter.nih.gov/project-details/11186928",
+      "date_added": "2026-08-08T17:03:55"
+     }
+    ]
+   }
+  },
+  "U43": {
+   "recorded": "2026-11-16T19:25:08Z",
+   "request": {
+    "criteria": {
+     "activity_codes": [
+      "U43"
+     ]
+    },
+    "offset": 0,
+    "limit": 1
+   },
+   "response": {
+    "meta": {
+     "search_id": "YwWT1JpiXEKdkZT9ny0YYw",
+     "total": 48,
+     "offset": 0,
+     "limit": 1,
+     "sort_field": null,
+     "sort_order": "ASC",
+     "sorted_by_relevance": false,
+     "properties": {
+      "URL": "https:/reporter.nih.gov/search/YwWT1JpiXEKdkZT9ny0YYw/projects"
+     }
+    },
+    "results": [
+     {
+      "appl_id": 8518927,
+      "subproject_id": null,
+      "fiscal_year": 2012,
+      "project_num": "3U43CA156841-01A1S1",
+      "project_serial_num": "CA156841",
+      "organization": {
+       "org_name": "PARABON NANOLABS, INC.",
+       "city": null,
+       "country": null,
+       "org_city": "RESTON",
+       "org_country": "UNITED STATES",
+       "org_state": "VA",
+       "org_state_name": null,
+       "dept_type": null,
+       "fips_country_code": null,
+       "org_duns": [
+        "828881305"
+       ],
+       "org_ueis": [
+        "MXWGP7E3TFM8"
+       ],
+       "primary_duns": "828881305",
+       "primary_uei": "MXWGP7E3TFM8",
+       "org_fips": "US",
+       "org_ipf_code": "10021474",
+       "org_zipcode": "<zip removed>",
+       "external_org_id": 10021474
+      },
+      "award_type": "3",
+      "activity_code": "U43",
+      "award_amount": 43019,
+      "is_active": false,
+      "project_num_split": {
+       "appl_type_code": "3",
+       "activity_code": "U43",
+       "ic_code": "CA",
+       "serial_num": "156841",
+       "support_year": "01",
+       "full_support_year": "01A1S1",
+       "suffix_code": "A1S1"
+      },
+      "principal_investigators": [
+       {
+        "profile_id": null,
+        "first_name": "<person name removed>",
+        "middle_name": "<person name removed>",
+        "last_name": "<person name removed>",
+        "is_contact_pi": true,
+        "full_name": "<person name removed>",
+        "title": "<person name removed>"
+       }
+      ],
+      "contact_pi_name": "<person name removed>",
+      "program_officers": [
+       {
+        "first_name": "<person name removed>",
+        "middle_name": "<person name removed>",
+        "last_name": "<person name removed>",
+        "full_name": "<person name removed>"
+       }
+      ],
+      "agency_ic_admin": {
+       "code": "CA",
+       "abbreviation": "NCI",
+       "name": "National Cancer Institute",
+       "admin_org_id": "12500008",
+       "admin_funding_url": ""
+      },
+      "agency_ic_fundings": [
+       {
+        "fy": 2012,
+        "code": "CA",
+        "name": "National Cancer Institute",
+        "abbreviation": "NCI",
+        "total_cost": 43019,
+        "direct_cost_ic": 43019,
+        "indirect_cost_ic": null
+       }
+      ],
+      "cong_dist": "VA-11",
+      "spending_categories": [
+       101,
+       117,
+       118,
+       132,
+       496,
+       525,
+       556,
+       729,
+       796,
+       803
+      ],
+      "project_start_date": "2011-09-26T00:00:00",
+      "project_end_date": "2013-08-31T00:00:00",
+      "organization_type": {
+       "name": "Domestic For-Profits",
+       "code": "FP",
+       "is_other": false
+      },
+      "geo_lat_lon": {
+       "lon": -77.334591,
+       "lat": 38.952091
+      },
+      "opportunity_number": "PAR-10-286",
+      "full_study_section": {
+       "srg_code": "ZCA1",
+       "srg_flex": null,
+       "sra_designator_code": "SRLB",
+       "sra_flex_code": "X",
+       "group_code": "O1",
+       "name": "ZCA1-SRLB-X(O1)"
+      },
+      "award_notice_date": "2012-08-03T00:00:00",
+      "is_new": false,
+      "mechanism_code_dc": "SB",
+      "core_project_num": "U43CA156841",
+      "terms": "<1,1,3,3,3-pentafluoro-2-(fluoromethoxy)-1-propene><Accounting><Adverse effects><Affinity><Assay><Astrocytes><Astrocytus><Astroglia><Binding><Binding (Molecular Function)><Bioassay><Biodistribution><Biologic Assays><Biological Assay><Brain><Brain Cancer><Brain Neoplasia><Brain Neoplasms><Brain Nervous System><Brain Tumors><Cell Count><Cell Line><Cell Number><Cell Surface Receptors><CellLine><Cells><Coloring Agents><Compound A><Confocal Microscopy><Convection><Corynebacterium Diphtheriae Toxin><DNA><Deoxyribonucleic Acid><Diphtheria Toxin><Dose><Drugs><Dyes><EGF Receptor><EGFR><EGFR Protein Overexpression><ERBB Protein><Encephalon><Engineering><Epidermal Growth Factor Receptor><Epidermal Growth Factor Receptor Kinase><Epidermal Growth Factor Receptor Overexpression><Epidermal Growth Factor Receptor Protein-Tyrosine Kinase><Epidermal Growth Factor-Urogastrone Receptors><Evaluation><Exhibits><FDTVE><FDVE-2,2><Fluorescence Agents><Fluorescent Agents><Fluorescent Dyes><Future><Glioblastoma><Government><Grade IV Astrocytic Neoplasm><Grade IV Astrocytic Tumor><Grade IV Astrocytoma><HER1><Heterograft><Heterologous Transplantation><Human><Human Cell Line><IC50><Image><In Vitro><Inhibitory Concentration 50><Label><Lead><Ligands><Lytotoxicity><Malignant Tumor of the Brain><Malignant neoplasm of brain><Man (Taxonomy)><Mean Survival Times><Measures><Medication><Methods><Mice><Mice Mammals><Modern Man><Molecular><Molecular Interaction><Murine><Mus><Nanostructures><Neoplastic Colony-Forming Units><Neoplastic Stem Cells><Nerve Cells><Nerve Unit><Neural Cell><Neural Stem Cell><Neurocyte><Neurons><Normal Cell><Pb element><Peptides><Persons><Pharmaceutic Preparations><Pharmaceutical Agent><Pharmaceutical Preparations><Pharmaceuticals><Pharmacologic Substance><Pharmacological Substance><Phase><Play><Plug-in><Preparation><Progenitor Cells><Prognosis><Receptor Protein><Recurrence><Recurrent><Resistance><SBIR><SBIRS (R43/44)><Safety><Small Business Innovation Research><Small Business Innovation Research Grant><Specificity><Stem cells><Strains Cell Lines><Structure><Suggestion><TGF-alpha Receptor><Test Result><Testing><Therapeutic><Toxic effect><Toxicities><Tracer><Transforming Growth Factor alpha Receptor><Treatment Side Effects><Tumor Angiogenesis><Tumor Cell><Tumor Stem Cells><Urogastrone Receptor><Variant><Variation><Xenograft><Xenograft procedure><Xenotransplantation><brain cell><c-erbB-1><c-erbB-1 Protein><cultured cell line><cytotoxic><cytotoxicity><design><designing><drug development><drug/agent><efficacy testing><erbB-1><erbB-1 Proto-Oncogene Protein><erbBl><fluorescent dye/probe><fluoromethyl 2,2-difluoro-1-(trifluoromethyl)vinyl ether><glioblastoma multiforme><heavy metal Pb><heavy metal lead><imaging><improved><in vitro testing><in vivo><mouse model><nano><nano carrier><nano compound><nano-structures><nanocarrier><nanocompound><neoplastic cell><nerve stem cell><neural precursor><neural progenitor><neural progenitor cells><neuronal><neuronal progenitor><neuronal progenitor cells><novel><opioid peptide E><outcome forecast><overexpress><overexpression><pentafluoroisopropenyl fluoromethyl ether><peptide E><peptide E (adrenal medulla)><peptide P><peptide P glycosylase><preference><proenkephalin peptide E><proto-oncogene protein c-erbB-1><receptor><receptor binding><resistant><side effect><site targeted delivery><spongioblastoma multiforme><standard of care><stem><targeted delivery><therapy adverse effect><treatment adverse effect><tumor><tumor growth><tumor specificity><tumorigenic><tumors in the brain>",
+      "pref_terms": "Accounting;Adverse effects;Affinity;Astrocytes;Binding (Molecular Function);Biodistribution;Biological Assay;Brain;Brain Neoplasms;Cell Count;Cell Line;Cell Surface Receptors;Cells;Confocal Microscopy;Convection;DNA;Diphtheria Toxin;Dose;Dyes;EGFR Protein Overexpression;Engineering;Epidermal Growth Factor Receptor;Evaluation;Exhibits;Fluorescent Dyes;Future;Glioblastoma;Government;Human;Human Cell Line;Image;In Vitro;Inhibitory Concentration 50;Label;Lead;Ligands;Malignant neoplasm of brain;Mean Survival Times;Measures;Methods;Molecular;Mus;Nanostructures;Neurons;Normal Cell;Peptides;Persons;Pharmaceutical Preparations;Pharmacologic Substance;Phase;Play;Plug-in;Preparation;Recurrence;Resistance;Safety;Small Business Innovation Research Grant;Specificity;Stem cells;Structure;Suggestion;Test Result;Testing;Therapeutic;Toxic effect;Tracer;Tumor Angiogenesis;Tumor Stem Cells;Variant;Xenograft procedure;brain cell;cytotoxic;cytotoxicity;design;drug development;efficacy testing;fluoromethyl 2,2-difluoro-1-(trifluoromethyl)vinyl ether;improved;in vitro testing;in vivo;mouse model;nano;nanocarrier;nanocompound;neoplastic cell;nerve stem cell;novel;outcome forecast;overexpression;peptide E (adrenal medulla);peptide P;preference;receptor;receptor binding;standard of care;stem;targeted delivery;tumor;tumor growth;tumor specificity;tumorigenic",
+      "abstract_text": "<abstract removed>",
+      "project_title": "Mixed-Ligand Targeting of a Nano-Pharmaceutical Against GBM Stem Cells",
+      "phr_text": "<description removed>",
+      "spending_categories_desc": "Bioengineering; Brain Cancer; Brain Disorders; Cancer; Nanotechnology; Neurosciences; Orphan Drug; Rare Diseases; Stem Cell Research; Stem Cell Research - Nonembryonic - Non-Human",
+      "agency_code": "NIH",
+      "covid_response": null,
+      "arra_funded": "N",
+      "budget_start": "2011-09-26T00:00:00",
+      "budget_end": "2013-08-31T00:00:00",
+      "cfda_code": "93.395",
+      "funding_mechanism": "SBIR/STTR",
+      "direct_cost_amt": 43019,
+      "indirect_cost_amt": null,
+      "project_detail_url": "https://reporter.nih.gov/project-details/8518927",
+      "date_added": "2012-08-05T12:03:01"
+     }
+    ]
+   }
+  },
+  "U44": {
+   "recorded": "2026-11-16T19:25:09Z",
+   "request": {
+    "criteria": {
+     "activity_codes": [
+      "U44"
+     ]
+    },
+    "offset": 0,
+    "limit": 1
+   },
+   "response": {
+    "meta": {
+     "search_id": "VPIzrNdp7UqfhaZx5YfpRA",
+     "total": 405,
+     "offset": 0,
+     "limit": 1,
+     "sort_field": null,
+     "sort_order": "ASC",
+     "sorted_by_relevance": false,
+     "properties": {
+      "URL": "https:/reporter.nih.gov/search/VPIzrNdp7UqfhaZx5YfpRA/projects"
+     }
+    },
+    "results": [
+     {
+      "appl_id": 10914787,
+      "subproject_id": null,
+      "fiscal_year": 2024,
+      "project_num": "5U44AG074108-04",
+      "project_serial_num": "AG074108",
+      "organization": {
+       "org_name": "DORIAN THERAPEUTICS, INC.",
+       "city": null,
+       "country": null,
+       "org_city": "SAN CARLOS",
+       "org_country": "UNITED STATES",
+       "org_state": "CA",
+       "org_state_name": null,
+       "dept_type": null,
+       "fips_country_code": null,
+       "org_duns": [
+        "117683211"
+       ],
+       "org_ueis": [
+        "UFE1FEMNA536"
+       ],
+       "primary_duns": "117683211",
+       "primary_uei": "UFE1FEMNA536",
+       "org_fips": "US",
+       "org_ipf_code": "10061991",
+       "org_zipcode": "<zip removed>",
+       "external_org_id": 10061991
+      },
+      "award_type": "5",
+      "activity_code": "U44",
+      "award_amount": 1235850,
+      "is_active": false,
+      "project_num_split": {
+       "appl_type_code": "5",
+       "activity_code": "U44",
+       "ic_code": "AG",
+       "serial_num": "074108",
+       "support_year": "04",
+       "full_support_year": "04",
+       "suffix_code": ""
+      },
+      "principal_investigators": [
+       {
+        "profile_id": null,
+        "first_name": "<person name removed>",
+        "middle_name": "",
+        "last_name": "<person name removed>",
+        "is_contact_pi": true,
+        "full_name": "<person name removed>",
+        "title": "<person name removed>"
+       }
+      ],
+      "contact_pi_name": "<person name removed>",
+      "program_officers": [
+       {
+        "first_name": "<person name removed>",
+        "middle_name": "<person name removed>",
+        "last_name": "<person name removed>",
+        "full_name": "<person name removed>"
+       }
+      ],
+      "agency_ic_admin": {
+       "code": "AG",
+       "abbreviation": "NIA",
+       "name": "National Institute on Aging",
+       "admin_org_id": "12500002",
+       "admin_funding_url": ""
+      },
+      "agency_ic_fundings": [
+       {
+        "fy": 2024,
+        "code": "AG",
+        "name": "National Institute on Aging",
+        "abbreviation": "NIA",
+        "total_cost": 1235850,
+        "direct_cost_ic": 965000,
+        "indirect_cost_ic": 190000
+       }
+      ],
+      "cong_dist": "CA-15",
+      "spending_categories": [
+       31,
+       55,
+       616,
+       276,
+       2599,
+       618,
+       731,
+       796,
+       802
+      ],
+      "project_start_date": "2021-09-30T00:00:00",
+      "project_end_date": "2025-05-02T00:00:00",
+      "organization_type": {
+       "name": "Domestic For-Profits",
+       "code": "FP",
+       "is_other": false
+      },
+      "geo_lat_lon": {
+       "lon": -122.257406,
+       "lat": 37.511769
+      },
+      "opportunity_number": "RFA-AG-21-026",
+      "full_study_section": {
+       "srg_code": "ZAG1",
+       "srg_flex": null,
+       "sra_designator_code": "ZIJ",
+       "sra_flex_code": "1",
+       "group_code": "M1",
+       "name": "ZAG1-ZIJ-1(M1)"
+      },
+      "award_notice_date": "2024-09-03T00:00:00",
+      "is_new": false,
+      "mechanism_code_dc": "SB",
+      "core_project_num": "U44AG074108",
+      "terms": "<21+ years old><APF-1><ATP-Dependent Proteolysis Factor 1><Adult><Adult Human><Affect><Aging><Analgesic Agents><Analgesic Drugs><Analgesic Preparation><Analgesics><Anodynes><Antinociceptive Agents><Antinociceptive Drugs><Apoptosis><Apoptosis Pathway><Assay><B lymphoma Mo MLV insertion><BAC clone><BACs><BMI1><BMI1 gene><Bacterial Artificial Chromosomes><Bioassay><Biochemical><Biological Assay><Blood Plasma><Body Tissues><Bone marrow-derived mesenchymal stem cells><CDK4I><CDKN2><CDKN2 Genes><CDKN2A><CDKN2A gene><CMM2><Cartilage><Cartilaginous Tissue><Catabolism><Cell Aging><Cell Body><Cell Senescence><Cells><Cellular Aging><Cellular Senescence><Chondrocytes><Chromatin><Chromatin Remodeling Complex><Chromatin Remodeling Factor><Chromosome 21><Chronic><Clinical Trials><Collagen><Common Rat Strains><Congenital Disorders><Cyclin-Dependent Kinase Inhibitor 2A Gene><Data><Degenerative Arthritis><Degenerative polyarthritis><Deposit><Deposition><Development><Disease><Disorder><Dose><Down's Syndrome><Down-Regulation><Drug Kinetics><Drugs><EOAD><Early Onset Alzheimer Disease><Enzyme Gene><Enzymes><Epigenetic><Epigenetic Change><Epigenetic Mechanism><Epigenetic Process><Esteroproteases><Formulation><Gene Expression><Gene variant><Genes><Genetic><Goals><HMG-20><Health><High Mobility Protein 20><Histology><Histone H2A><Histones><Human><INK4><INK4A><Immune Diseases><Immune Disorders><Immune Dysfunction><Immune System Diseases><Immune System Disorder><Immune System Dysfunction><Immune System and Related Disorders><Immunodeficiency and Immunosuppression Disorders><Immunologic Diseases><Immunological Diseases><Immunological Dysfunction><Immunological System Dysfunction><In Vitro><Injections><Intra-Articular Injections><Intraarticular Injections><Kinetics><Knee><Knee Osteoarthritis><Knee arthroplasty><Knee joint replacement operation><Knee replacement><L-Lysine><Langdon Down syndrome><Lead><Link><Luciferase Immunologic><Luciferases><Lysine><Lytotoxicity><MTS1><MTS1 Genes><Maintenance><Measures><Mediating><Medication><Mesenchymal Progenitor Cell><Mesenchymal Stem Cells><Mesenchymal progenitor><Mesenchymal stromal/stem cells><Microarray Analysis><Microarray-Based Analysis><Mitochondria><Modeling><Modern Man><Mongolism><Musculoskeletal Diseases><Natural regeneration><Obesity><Operative Procedures><Operative Surgical Procedures><Osteoarthritis><Osteoarthrosis><Osteoporosis><PK/PD><Pathology><Patients><Pb element><Peptidases><Peptide Hydrolases><Permeability><Persons><Pharmaceutical Preparations><Pharmacodynamics><Pharmacokinetics><Phase><Physiologic><Physiological><Plasma><Plasma Serum><Population><Prevalence><Programmed Cell Death><Proliferation Marker><Property><Protease Gene><Proteases><Proteinases><Proteolytic Enzymes><RNA marker><Rat><Rats Mammals><Rattus><Recombinants><Regeneration><Regulation><Replicative Senescence><Reticuloendothelial System, Serum, Plasma><Role><SBIR><Safety><Series><Short interfering RNA><Site><Small Business Innovation Research><Small Business Innovation Research Grant><Small Interfering RNA><Solubility><Specificity><Staining method><Stains><Stratification><Surgical><Surgical Interventions><Surgical Procedure><Synovia><Synovial Fluid><TP16><TSG9A><Testing><Therapeutic Index><Time><Tissues><Total Knee Replacement><Toxic effect><Toxicities><Toxicity Testing><Toxicity Tests><Toxicology><Treatment Efficacy><Trisomy 21><Ubiquitin><Variant><Variation><accelerated aging><accelerated biological age><accelerated biological aging><adiposity><adult progenitor><adult stem cell><adulthood><age acceleration><aging associated><aging related><allele variant><allelic variant><analog><antagonism><antagonist><bone marrow mesenchymal progenitor><bone marrow mesenchymal stem cell><burden of disease><burden of illness><cell regeneration><cellular regeneration><chromatin modifier><chromosome 21 trisomy syndrome><congenital acromicria syndrome><corpulence><cytotoxicity><de-ubiquitinase><de-ubiquitinating enzyme><degenerative joint disease><developmental><differential expression><differentially expressed><disease burden><drug candidate><drug development><drug/agent><early onset AD><early onset Alzheimer's><efficacy testing><epigenetically><functional improvement><gene locus><genetic locus><genetic variant><genomic location><genomic locus><genomic variant><heavy metal Pb><heavy metal lead><human tissue><hypertrophic arthritis><improve function><improved><improved functional outcomes><in vivo><innovate><innovation><innovative><intervention efficacy><joint degeneration><joint degradation><joint destruction><joint tissue degeneration><knee OA><knee joint OA><knee joint osteoarthritis><knee replacement arthroplasty><knock-down><knockdown><lead candidate><lead optimization><lead series><mesenchymal stromal progenitor cells><mesenchymal-derived stem cells><meter><microarray analyses><microarray technology><mitochondrial><morbus Down><mouse model><murine model><musculoskeletal disorder><novel><osteoarthritic><osteoarthritis associated pain><osteoarthritis pain><p14ARF><p16 Genes><p16INK4 Genes><p16INK4A Genes><p16INK4a><pain killer><pain medication><pain reliever><painkiller><patient biomarkers><patient population><patient stratification><pharmacokinetics and pharmacodynamics><pre-clinical efficacy><preclinical efficacy><prevent><preventing><progenitor cell function><progenitor cell regeneration><progenitor cell self renewal><progenitor function><progenitor regeneration><progenitor self renewal><promoter><promotor><pseudohypertrophic progressive muscular dystrophy><regenerate><response><response to therapy><response to treatment><restraint><scaffold><scaffolding><senescence><senescent><siRNA><side effect><small molecular inhibitor><small molecule><small molecule inhibitor><social role><somatic progenitor><somatic stem cell><stem and progenitor cell function><stem and progenitor cell regeneration><stem and progenitor cell self renewal><stem and progenitor function><stem cell function><stem cell regeneration><stem cell self renewal><stratified patient><surgery><systemic toxicity><therapeutic efficacy><therapeutic response><therapy efficacy><therapy response><total knee arthroplasty><transcriptional differences><treatment response><treatment responsiveness><trisomy 21 syndrome><ubiquitin isopeptidase><ubiquitin-specific isopeptidase><vector>",
+      "pref_terms": "Adult;Affect;Aging;Analgesics;Apoptosis;BMI1 gene;Bacterial Artificial Chromosomes;Biochemical;Biological Assay;CDKN2A gene;Cartilage;Catabolism;Cell Aging;Cells;Chondrocytes;Chromatin;Chromatin Remodeling Factor;Chromosome 21;Chronic;Clinical Trials;Collagen;Congenital Disorders;Data;Degenerative polyarthritis;Deposition;Development;Disease;Dose;Down's Syndrome;Down-Regulation;Drug Kinetics;Early Onset Alzheimer Disease;Enzymes;Epigenetic Process;Formulation;Gene Expression;Genes;Genetic;Goals;Health;Histology;Histone H2A;Histones;Human;Immune System Diseases;In Vitro;Injections;Intra-Articular Injections;Kinetics;Knee;Knee Osteoarthritis;Lead;Link;Luciferases;Lysine;Maintenance;Measures;Mediating;Mesenchymal Stem Cells;Microarray Analysis;Mitochondria;Modeling;Musculoskeletal Diseases;Natural regeneration;Obesity;Operative Surgical Procedures;Osteoporosis;Pathology;Patients;Peptide Hydrolases;Permeability;Persons;Pharmaceutical Preparations;Pharmacodynamics;Phase;Physiological;Plasma;Population;Prevalence;Proliferation Marker;Property;RNA marker;Rattus;Recombinants;Regulation;Role;Safety;Series;Site;Small Business Innovation Research Grant;Small Interfering RNA;Solubility;Specificity;Stains;Stratification;Synovial Fluid;Testing;Therapeutic Index;Time;Tissues;Toxic effect;Toxicity Tests;Toxicology;Treatment Efficacy;Ubiquitin;Variant;adult stem cell;age acceleration;aging related;analog;antagonist;bone marrow mesenchymal stem cell;burden of illness;cell regeneration;cytotoxicity;differential expression;drug candidate;drug development;efficacy testing;functional improvement;genetic variant;genomic locus;human tissue;improved;in vivo;innovation;joint destruction;knee replacement arthroplasty;knock-down;lead candidate;lead optimization;lead series;meter;mouse model;novel;osteoarthritis pain;patient biomarkers;patient population;patient stratification;pharmacokinetics and pharmacodynamics;preclinical efficacy;prevent;promoter;response;restraint;scaffold;senescence;side effect;small molecule;small molecule inhibitor;stem cell function;stem cell self renewal;systemic toxicity;treatment response;ubiquitin isopeptidase;vector",
+      "abstract_text": "<abstract removed>",
+      "project_title": "Small molecule targeting an epigenetic regulator for the treatment of osteoarthritis",
+      "phr_text": "<description removed>",
+      "spending_categories_desc": "Aging; Arthritis; Chronic Pain; Genetics; Osteoarthritis; Pain Research; Regenerative Medicine; Stem Cell Research; Stem Cell Research - Nonembryonic - Human",
+      "agency_code": "NIH",
+      "covid_response": null,
+      "arra_funded": "N",
+      "budget_start": "2024-09-01T00:00:00",
+      "budget_end": "2025-05-02T00:00:00",
+      "cfda_code": "93.866",
+      "funding_mechanism": "SBIR/STTR",
+      "direct_cost_amt": 965000,
+      "indirect_cost_amt": 190000,
+      "project_detail_url": "https://reporter.nih.gov/project-details/10914787",
+      "date_added": "2024-09-07T16:29:48"
+     }
+    ]
+   }
+  },
+  "R41": {
+   "recorded": "2026-11-16T19:25:11Z",
+   "request": {
+    "criteria": {
+     "activity_codes": [
+      "R41"
+     ]
+    },
+    "offset": 0,
+    "limit": 1
+   },
+   "response": {
+    "meta": {
+     "search_id": "ZrJ0JStYEU22RfiKVbNlsQ",
+     "total": 5138,
+     "offset": 0,
+     "limit": 1,
+     "sort_field": null,
+     "sort_order": "ASC",
+     "sorted_by_relevance": false,
+     "properties": {
+      "URL": "https:/reporter.nih.gov/search/ZrJ0JStYEU22RfiKVbNlsQ/projects"
+     }
+    },
+    "results": [
+     {
+      "appl_id": 9908228,
+      "subproject_id": null,
+      "fiscal_year": 2020,
+      "project_num": "1R41GM136037-01",
+      "project_serial_num": "GM136037",
+      "organization": {
+       "org_name": "SCRIBE BIOSCIENCES, INC.",
+       "city": null,
+       "country": null,
+       "org_city": "SAN FRANCISCO",
+       "org_country": "UNITED STATES",
+       "org_state": "CA",
+       "org_state_name": null,
+       "dept_type": null,
+       "fips_country_code": null,
+       "org_duns": [
+        "079569722"
+       ],
+       "org_ueis": [
+        "QMCJSMLF9TP1"
+       ],
+       "primary_duns": "079569722",
+       "primary_uei": "QMCJSMLF9TP1",
+       "org_fips": "US",
+       "org_ipf_code": "10042125",
+       "org_zipcode": "<zip removed>",
+       "external_org_id": 10042125
+      },
+      "award_type": "1",
+      "activity_code": "R41",
+      "award_amount": 225000,
+      "is_active": false,
+      "project_num_split": {
+       "appl_type_code": "1",
+       "activity_code": "R41",
+       "ic_code": "GM",
+       "serial_num": "136037",
+       "support_year": "01",
+       "full_support_year": "01",
+       "suffix_code": ""
+      },
+      "principal_investigators": [
+       {
+        "profile_id": null,
+        "first_name": "<person name removed>",
+        "middle_name": "<person name removed>",
+        "last_name": "<person name removed>",
+        "is_contact_pi": true,
+        "full_name": "<person name removed>",
+        "title": ""
+       }
+      ],
+      "contact_pi_name": "<person name removed>",
+      "program_officers": [
+       {
+        "first_name": "<person name removed>",
+        "middle_name": "<person name removed>",
+        "last_name": "<person name removed>",
+        "full_name": "<person name removed>"
+       }
+      ],
+      "agency_ic_admin": {
+       "code": "GM",
+       "abbreviation": "NIGMS",
+       "name": "National Institute of General Medical Sciences",
+       "admin_org_id": "12500024",
+       "admin_funding_url": ""
+      },
+      "agency_ic_fundings": [
+       {
+        "fy": 2020,
+        "code": "GM",
+        "name": "National Institute of General Medical Sciences",
+        "abbreviation": "NIGMS",
+        "total_cost": 225000,
+        "direct_cost_ic": 188773,
+        "indirect_cost_ic": 21509
+       }
+      ],
+      "cong_dist": "CA-11",
+      "spending_categories": [
+       101,
+       108
+      ],
+      "project_start_date": "2020-02-07T00:00:00",
+      "project_end_date": "2021-08-06T00:00:00",
+      "organization_type": {
+       "name": "Domestic For-Profits",
+       "code": "FP",
+       "is_other": false
+      },
+      "geo_lat_lon": {
+       "lon": -122.433321,
+       "lat": 37.771158
+      },
+      "opportunity_number": "PA-18-575",
+      "full_study_section": {
+       "srg_code": "ZRG1",
+       "srg_flex": null,
+       "sra_designator_code": "IMST",
+       "sra_flex_code": "F",
+       "group_code": "10",
+       "name": "Special Emphasis Panel[ZRG1 IMST-F (10)]"
+      },
+      "award_notice_date": "2020-02-07T00:00:00",
+      "is_new": false,
+      "mechanism_code_dc": "SB",
+      "core_project_num": "R41GM136037",
+      "terms": "<Abate><Academia><Assay><Attention><Bioassay><Biochemistry><Biologic Assays><Biological Assay><Biological Chemistry><Case Study><Closure by Ligation><Collaborations><Coupled><Cysteine><DNA Molecular Biology><Development><Development and Research><Engineering><Enzyme Gene><Enzymes><FDA approved><FRET><Fluorescence Resonance Energy Transfer><Förster Resonance Energy Transfer><Genetic Alteration><Genetic Change><Genetic defect><Genetics-Mutagenesis><Goals><Half-Cystine><High Throughput Assay><Hydrolysis><Institution><Kinetics><L-Cysteine><Lead><Libraries><Ligase><Ligase Gene><Ligation><Mediating><Medicine><Methods><Microfluidics><Modernization><Molecular Biology><Mutagenesis><Mutagenesis Molecular Biology><Mutation><N-terminal><NH2-terminal><Nature><Optics><Pb element><Peptide Synthesis><Peptides><Performance><Pharmaceutical Agent><Pharmaceuticals><Pharmacologic Substance><Pharmacological Substance><Phase><Process><Production><Property><Protein Engineering><Proteins><R & D><R&D><Reaction><Renaissance><Research><Research Resources><Resources><Services><Sorting - Cell Movement><Specificity><Structure><Synthetases><System><Testing><Time><Variant><Variation><base><case report><chemical synthesis><design><designing><developmental><experience><experiment><experimental research><experimental study><genetic protein engineering><genome mutation><heavy metal Pb><heavy metal lead><high throughput screening><improved><instrument><interest><manufacturing process><member><next generation><novel><optical><peptide drug><protein design><racemization><research and development><screening><sortase><sorting><srtA gene product><subtiligase><therapeutic peptide><µfluidic>",
+      "pref_terms": "Abate;Academia;Attention;Biochemistry;Biological Assay;Case Study;Collaborations;Coupled;Cysteine;Development;Engineering;Enzymes;FDA approved;Fluorescence Resonance Energy Transfer;Goals;Hydrolysis;Institution;Kinetics;Lead;Libraries;Ligase;Ligation;Mediating;Medicine;Methods;Microfluidics;Modernization;Molecular Biology;Mutagenesis;Mutation;N-terminal;Nature;Optics;Peptide Synthesis;Peptides;Performance;Pharmacologic Substance;Phase;Process;Production;Property;Protein Engineering;Proteins;Reaction;Renaissance;Research;Resources;Services;Sorting - Cell Movement;Specificity;Structure;System;Testing;Time;Variant;base;chemical synthesis;design;experience;experimental study;high throughput screening;improved;instrument;interest;manufacturing process;member;next generation;novel;peptide drug;racemization;research and development;screening;sortase;subtiligase",
+      "abstract_text": "<abstract removed>",
+      "project_title": "A platform for engineering peptide ligase for building next generation peptide therapeutics.",
+      "phr_text": "<description removed>",
+      "spending_categories_desc": "Bioengineering; Biotechnology",
+      "agency_code": "NIH",
+      "covid_response": null,
+      "arra_funded": "N",
+      "budget_start": "2020-02-07T00:00:00",
+      "budget_end": "2021-08-06T00:00:00",
+      "cfda_code": "93.859",
+      "funding_mechanism": "SBIR/STTR",
+      "direct_cost_amt": 188773,
+      "indirect_cost_amt": 21509,
+      "project_detail_url": "https://reporter.nih.gov/project-details/9908228",
+      "date_added": "2020-02-08T19:28:57"
+     }
+    ]
+   }
+  },
+  "R42": {
+   "recorded": "2026-11-16T19:25:13Z",
+   "request": {
+    "criteria": {
+     "activity_codes": [
+      "R42"
+     ]
+    },
+    "offset": 0,
+    "limit": 1
+   },
+   "response": {
+    "meta": {
+     "search_id": "xKz2bgzX3UCL3_moVS_QXA",
+     "total": 2994,
+     "offset": 0,
+     "limit": 1,
+     "sort_field": null,
+     "sort_order": "ASC",
+     "sorted_by_relevance": false,
+     "properties": {
+      "URL": "https:/reporter.nih.gov/search/xKz2bgzX3UCL3_moVS_QXA/projects"
+     }
+    },
+    "results": [
+     {
+      "appl_id": 2715372,
+      "subproject_id": null,
+      "fiscal_year": 1999,
+      "project_num": "2R42HL055054-02A1",
+      "project_serial_num": "HL055054",
+      "organization": {
+       "org_name": "ALLOS THERAPEUTICS, INC.",
+       "city": null,
+       "country": null,
+       "org_city": "DENVER",
+       "org_country": "UNITED STATES",
+       "org_state": "CO",
+       "org_state_name": null,
+       "dept_type": null,
+       "fips_country_code": null,
+       "org_duns": null,
+       "org_ueis": null,
+       "primary_duns": null,
+       "primary_uei": null,
+       "org_fips": "US",
+       "org_ipf_code": "3384701",
+       "org_zipcode": "<zip removed>",
+       "external_org_id": 3384701
+      },
+      "award_type": "2",
+      "activity_code": "R42",
+      "award_amount": 377076,
+      "is_active": false,
+      "project_num_split": {
+       "appl_type_code": "2",
+       "activity_code": "R42",
+       "ic_code": "HL",
+       "serial_num": "055054",
+       "support_year": "02",
+       "full_support_year": "02A1",
+       "suffix_code": "A1"
+      },
+      "principal_investigators": [
+       {
+        "profile_id": null,
+        "first_name": "<person name removed>",
+        "middle_name": "<person name removed>",
+        "last_name": "<person name removed>",
+        "is_contact_pi": true,
+        "full_name": "<person name removed>",
+        "title": ""
+       }
+      ],
+      "contact_pi_name": "<person name removed>",
+      "program_officers": [],
+      "agency_ic_admin": {
+       "code": "HL",
+       "abbreviation": "NHLBI",
+       "name": "National Heart Lung and Blood Institute",
+       "admin_org_id": "12500068",
+       "admin_funding_url": ""
+      },
+      "agency_ic_fundings": [
+       {
+        "fy": 1999,
+        "code": "HL",
+        "name": "National Heart Lung and Blood Institute",
+        "abbreviation": "NHLBI",
+        "total_cost": 377076,
+        "direct_cost_ic": 377076,
+        "indirect_cost_ic": null
+       }
+      ],
+      "cong_dist": "CO-07",
+      "spending_categories": null,
+      "project_start_date": "1995-09-30T00:00:00",
+      "project_end_date": "2001-08-31T00:00:00",
+      "organization_type": {
+       "name": "Domestic For-Profits",
+       "code": "FP",
+       "is_other": false
+      },
+      "geo_lat_lon": {
+       "lon": -105.00954,
+       "lat": 39.83442
+      },
+      "opportunity_number": null,
+      "full_study_section": {
+       "srg_code": "ZRG7",
+       "srg_flex": null,
+       "sra_designator_code": "SSS",
+       "sra_flex_code": "W",
+       "group_code": "10",
+       "name": "Special Emphasis Panel[ZRG7 SSS-W (10)]"
+      },
+      "award_notice_date": "1999-09-10T00:00:00",
+      "is_new": false,
+      "mechanism_code_dc": "SB",
+      "core_project_num": "R42HL055054",
+      "terms": "<dog><heart /lung bypass><allosteric site><chemical synthesis><clinical trial><pharmacokinetics><drug screening /evaluation><drug design /synthesis /production><hemoglobin><human subject><hypoxia><clinical research>",
+      "pref_terms": "allosteric site; chemical synthesis; clinical research; clinical trials; dogs; drug design /synthesis /production; drug screening /evaluation; heart /lung bypass; hemoglobin; human subject; hypoxia; pharmacokinetics",
+      "abstract_text": "<abstract removed>",
+      "project_title": "DESIGN & DEVELOPMENT OF HEMOGLOBIN ALLOSTERIC EFFECTORS",
+      "phr_text": "<description removed>",
+      "spending_categories_desc": null,
+      "agency_code": "NIH",
+      "covid_response": null,
+      "arra_funded": null,
+      "budget_start": "1999-09-15T00:00:00",
+      "budget_end": "2000-08-31T00:00:00",
+      "cfda_code": "93.839",
+      "funding_mechanism": "SBIR/STTR",
+      "direct_cost_amt": 377076,
+      "indirect_cost_amt": null,
+      "project_detail_url": "https://reporter.nih.gov/project-details/2715372",
+      "date_added": "2011-03-09T00:00:00"
+     }
+    ]
+   }
+  },
+  "U41": {
+   "recorded": "2026-11-16T19:25:14Z",
+   "request": {
+    "criteria": {
+     "activity_codes": [
+      "U41"
+     ]
+    },
+    "offset": 0,
+    "limit": 1
+   },
+   "response": {
+    "meta": {
+     "search_id": "KwiuzHcG2kupO2paMnFGXw",
+     "total": 1304,
+     "offset": 0,
+     "limit": 1,
+     "sort_field": null,
+     "sort_order": "ASC",
+     "sorted_by_relevance": false,
+     "properties": {
+      "URL": "https:/reporter.nih.gov/search/KwiuzHcG2kupO2paMnFGXw/projects"
+     }
+    },
+    "results": [
+     {
+      "appl_id": 6339338,
+      "subproject_id": "0088",
+      "fiscal_year": 2000,
+      "project_num": "5U41RR007707-09",
+      "project_serial_num": "RR007707",
+      "organization": {
+       "org_name": null,
+       "city": null,
+       "country": null,
+       "org_city": null,
+       "org_country": null,
+       "org_state": null,
+       "org_state_name": null,
+       "dept_type": null,
+       "fips_country_code": null,
+       "org_duns": null,
+       "org_ueis": null,
+       "primary_duns": null,
+       "primary_uei": null,
+       "org_fips": null,
+       "org_ipf_code": null,
+       "org_zipcode": null,
+       "external_org_id": null
+      },
+      "award_type": "5",
+      "activity_code": "U41",
+      "award_amount": 6861,
+      "is_active": false,
+      "project_num_split": {
+       "appl_type_code": "5",
+       "activity_code": "U41",
+       "ic_code": "RR",
+       "serial_num": "007707",
+       "support_year": "09",
+       "full_support_year": "09",
+       "suffix_code": ""
+      },
+      "principal_investigators": [
+       {
+        "profile_id": null,
+        "first_name": "<person name removed>",
+        "middle_name": "",
+        "last_name": "<person name removed>",
+        "is_contact_pi": true,
+        "full_name": "<person name removed>",
+        "title": ""
+       }
+      ],
+      "contact_pi_name": "<person name removed>",
+      "program_officers": [],
+      "agency_ic_admin": {
+       "code": "RR",
+       "abbreviation": "NCRR",
+       "name": "National Center for Research Resources",
+       "admin_org_id": "12500071",
+       "admin_funding_url": ""
+      },
+      "agency_ic_fundings": [
+       {
+        "fy": 2000,
+        "code": "RR",
+        "name": "National Center for Research Resources",
+        "abbreviation": "NCRR",
+        "total_cost": 6861,
+        "direct_cost_ic": 6861,
+        "indirect_cost_ic": null
+       }
+      ],
+      "cong_dist": null,
+      "spending_categories": null,
+      "project_start_date": "2000-08-15T00:00:00",
+      "project_end_date": "2001-08-14T00:00:00",
+      "organization_type": {
+       "name": "Unavailable",
+       "code": null,
+       "is_other": false
+      },
+      "geo_lat_lon": null,
+      "opportunity_number": null,
+      "full_study_section": {
+       "srg_code": null,
+       "srg_flex": null,
+       "sra_designator_code": null,
+       "sra_flex_code": null,
+       "group_code": null,
+       "name": null
+      },
+      "award_notice_date": null,
+      "is_new": false,
+      "mechanism_code_dc": "RC",
+      "core_project_num": "U41RR007707",
+      "terms": "<biomedical resource><structural biology>",
+      "pref_terms": "biomedical resource; structural biology",
+      "abstract_text": "<abstract removed>",
+      "project_title": "MAD STRUCTURAL DETERMINATION OF 9 ARNINO DERIVATIVE OF ANTICANCER AGENT DACA",
+      "phr_text": "<description removed>",
+      "spending_categories_desc": null,
+      "agency_code": "NIH",
+      "covid_response": null,
+      "arra_funded": null,
+      "budget_start": "1998-10-01T00:00:00",
+      "budget_end": "1999-09-30T00:00:00",
+      "cfda_code": null,
+      "funding_mechanism": "Research Centers",
+      "direct_cost_amt": 6861,
+      "indirect_cost_amt": null,
+      "project_detail_url": "https://reporter.nih.gov/project-details/6339338",
+      "date_added": "2011-03-09T00:00:00"
+     }
+    ]
+   }
+  },
+  "U42": {
+   "recorded": "2026-11-16T19:25:16Z",
+   "request": {
+    "criteria": {
+     "activity_codes": [
+      "U42"
+     ]
+    },
+    "offset": 0,
+    "limit": 1
+   },
+   "response": {
+    "meta": {
+     "search_id": "b3CQqVOgY0WSqixKF-baJQ",
+     "total": 1937,
+     "offset": 0,
+     "limit": 1,
+     "sort_field": null,
+     "sort_order": "ASC",
+     "sorted_by_relevance": false,
+     "properties": {
+      "URL": "https:/reporter.nih.gov/search/b3CQqVOgY0WSqixKF-baJQ/projects"
+     }
+    },
+    "results": [
+     {
+      "appl_id": 7621984,
+      "subproject_id": "5785",
+      "fiscal_year": 2007,
+      "project_num": "5U42RR015090-07",
+      "project_serial_num": "RR015090",
+      "organization": {
+       "org_name": "UNIVERSITY OF TX MD ANDERSON CAN CTR",
+       "city": null,
+       "country": null,
+       "org_city": "HOUSTON",
+       "org_country": "UNITED STATES",
+       "org_state": "TX",
+       "org_state_name": null,
+       "dept_type": "VETERINARY SCIENCES",
+       "fips_country_code": null,
+       "org_duns": [
+        "800772139"
+       ],
+       "org_ueis": [
+        "S3GMKS8ELA16"
+       ],
+       "primary_duns": "800772139",
+       "primary_uei": "S3GMKS8ELA16",
+       "org_fips": "US",
+       "org_ipf_code": "578407",
+       "org_zipcode": "<zip removed>",
+       "external_org_id": 578407
+      },
+      "award_type": "5",
+      "activity_code": "U42",
+      "award_amount": 601563,
+      "is_active": false,
+      "project_num_split": {
+       "appl_type_code": "5",
+       "activity_code": "U42",
+       "ic_code": "RR",
+       "serial_num": "015090",
+       "support_year": "07",
+       "full_support_year": "07",
+       "suffix_code": ""
+      },
+      "principal_investigators": [
+       {
+        "profile_id": null,
+        "first_name": "<person name removed>",
+        "middle_name": "<person name removed>",
+        "last_name": "<person name removed>",
+        "is_contact_pi": true,
+        "full_name": "<person name removed>",
+        "title": "<person name removed>"
+       }
+      ],
+      "contact_pi_name": "<person name removed>",
+      "program_officers": [],
+      "agency_ic_admin": {
+       "code": "RR",
+       "abbreviation": "NCRR",
+       "name": "National Center for Research Resources",
+       "admin_org_id": "12500071",
+       "admin_funding_url": ""
+      },
+      "agency_ic_fundings": [
+       {
+        "fy": 2007,
+        "code": "RR",
+        "name": "National Center for Research Resources",
+        "abbreviation": "NCRR",
+        "total_cost": 601563,
+        "direct_cost_ic": 464131,
+        "indirect_cost_ic": 137432
+       }
+      ],
+      "cong_dist": "TX-09",
+      "spending_categories": null,
+      "project_start_date": "2007-09-01T00:00:00",
+      "project_end_date": "2008-08-31T00:00:00",
+      "organization_type": {
+       "name": "OVERALL MEDICAL",
+       "code": "10",
+       "is_other": false
+      },
+      "geo_lat_lon": {
+       "lon": -95.397195,
+       "lat": 29.706319
+      },
+      "opportunity_number": null,
+      "full_study_section": {
+       "srg_code": "ZRR1",
+       "srg_flex": null,
+       "sra_designator_code": "CM",
+       "sra_flex_code": "6",
+       "group_code": "03",
+       "name": "ZRR1-CM-6(03)"
+      },
+      "award_notice_date": "2007-09-10T00:00:00",
+      "is_new": false,
+      "mechanism_code_dc": "RC",
+      "core_project_num": "U42RR015090",
+      "terms": "<AIDS><Acquired Immune Deficiency><Acquired Immune Deficiency Syndrome><Acquired Immuno-Deficiency Syndrome><Acquired Immunodeficiency Syndrome><Age><Animal Model><Animal Models and Related Studies><Awareness><Biohazard><Biohazard Substance><Biohazardous Substance><Biomedical Research><Breeding><CRISP><Cancer Center><Caring><Charge><Chimp><Chimpanzee><Chimpanzee troglodytes><Clinical Trials><Clinical Trials, Unspecified><Complement><Complement Proteins><Computer Retrieval of Information on Scientific Projects Database><Cooperative Agreements><Cooperative Agreements, U-Series><Country><Doctor of Medicine><Equilibrium><Flexibility><Funding><Genetic><Grant><Habitats><Health><Health Care Research><Health Services Evaluation><Health Services Research><Healthcare Research><Housing><Human Resources><Immunologic Deficiency Syndrome, Acquired><Individual><Institution><Investigation><Investigators><M.D.><Manpower><Medical Care Research><Mission><Modeling><NIH><National Institutes of Health><National Institutes of Health (U.S.)><Numbers><PFA><Pan><Pan Genus><Pan Species><Pan troglodytes><Pathology, Clinical><Peer Review><Personal Satisfaction><Pliability><Procedures><Reinforcements, Positive><Research><Research Personnel><Research Resources><Research Support><Researchers><Resources><Source><Training Technics><Training Technique><United States National Institutes of Health><Viral><abstracting><balance><balance function><clinical investigation><cost effective><design><designing><expectation><experience><improved><model organism><molecular array><personnel><polyfunctional aziridine><programs><services research><success><veterinary science><well-being>",
+      "pref_terms": "Acquired Immunodeficiency Syndrome;Age;Animal Model;Awareness;Biohazardous Substance;Biomedical Research;Breeding;Cancer Center;Caring;Charge;Clinical Trials;Complement;Computer Retrieval of Information on Scientific Projects Database;Cooperative Agreements, U-Series;Country;Doctor of Medicine;Equilibrium;Funding;Genetic;Grant;Habitats;Health;Health Services Research;Housing;Human Resources;Individual;Institution;Investigation;Mission;Modeling;Numbers;Pan Genus;Pan troglodytes;Pathology, Clinical;Peer Review;Personal Satisfaction;Pliability;Procedures;Reinforcements, Positive;Research;Research Personnel;Research Support;Resources;Source;Training Technics;United States National Institutes of Health;Viral;abstracting;cost effective;design;expectation;experience;improved;molecular array;polyfunctional aziridine;programs;success;veterinary science",
+      "abstract_text": "<abstract removed>",
+      "project_title": "ESTABLISH & MAINTAIN CHIMP BIOMEDICAL RES COLONY: ANIMAL MODEL",
+      "phr_text": "<description removed>",
+      "spending_categories_desc": null,
+      "agency_code": "NIH",
+      "covid_response": null,
+      "arra_funded": "N",
+      "budget_start": "2007-09-01T00:00:00",
+      "budget_end": "2008-08-31T00:00:00",
+      "cfda_code": "93.389",
+      "funding_mechanism": "Research Centers",
+      "direct_cost_amt": 464131,
+      "indirect_cost_amt": 137432,
+      "project_detail_url": "https://reporter.nih.gov/project-details/7621984",
+      "date_added": "2011-03-09T00:00:00"
+     }
+    ]
+   }
+  },
+  "N01": {
+   "recorded": "2026-11-16T19:25:34Z",
+   "request": {
+    "criteria": {
+     "activity_codes": [
+      "N01"
+     ],
+     "fiscal_years": [
+      2024
+     ]
+    },
+    "offset": 0,
+    "limit": 1
+   },
+   "response": {
+    "meta": {
+     "search_id": "ZSrkHAARnkWhyBJGRwZF6w",
+     "total": 1025,
+     "offset": 0,
+     "limit": 1,
+     "sort_field": null,
+     "sort_order": "ASC",
+     "sorted_by_relevance": false,
+     "properties": {
+      "URL": "https:/reporter.nih.gov/search/ZSrkHAARnkWhyBJGRwZF6w/projects"
+     }
+    },
+    "results": [
+     {
+      "appl_id": 11063079,
+      "subproject_id": null,
+      "fiscal_year": 2024,
+      "project_num": "273201600003I-P00005-759602100003-1",
+      "project_serial_num": null,
+      "organization": {
+       "org_name": "SOCIAL AND SCIENTIFIC SYSTEMS,  INC.",
+       "city": null,
+       "country": null,
+       "org_city": "SILVER SPRING",
+       "org_country": "UNITED STATES",
+       "org_state": "MD",
+       "org_state_name": null,
+       "dept_type": null,
+       "fips_country_code": null,
+       "org_duns": [
+        "091340943"
+       ],
+       "org_ueis": [
+        "XKMBEM2BTLK3"
+       ],
+       "primary_duns": "091340943",
+       "primary_uei": "XKMBEM2BTLK3",
+       "org_fips": "US",
+       "org_ipf_code": "10007277",
+       "org_zipcode": "<zip removed>",
+       "external_org_id": 10007277
+      },
+      "award_type": null,
+      "activity_code": "N01",
+      "award_amount": 600000,
+      "is_active": false,
+      "project_num_split": null,
+      "principal_investigators": [
+       {
+        "profile_id": null,
+        "first_name": "<person name removed>",
+        "middle_name": "",
+        "last_name": "<person name removed>",
+        "is_contact_pi": true,
+        "full_name": "<person name removed>",
+        "title": ""
+       }
+      ],
+      "contact_pi_name": "<person name removed>",
+      "program_officers": [],
+      "agency_ic_admin": {
+       "code": "ES",
+       "abbreviation": "NIEHS",
+       "name": "National Institute of Environmental Health Sciences",
+       "admin_org_id": "12500022",
+       "admin_funding_url": ""
+      },
+      "agency_ic_fundings": [
+       {
+        "fy": 2024,
+        "code": "ES",
+        "name": "National Institute of Environmental Health Sciences",
+        "abbreviation": "NIEHS",
+        "total_cost": 600000,
+        "direct_cost_ic": null,
+        "indirect_cost_ic": null
+       }
+      ],
+      "cong_dist": "MD-08",
+      "spending_categories": [
+       176
+      ],
+      "project_start_date": "2021-06-30T00:00:00",
+      "project_end_date": "2024-06-29T00:00:00",
+      "organization_type": {
+       "name": "Domestic For-Profits",
+       "code": "FP",
+       "is_other": false
+      },
+      "geo_lat_lon": {
+       "lon": -77.030297,
+       "lat": 38.998435
+      },
+      "opportunity_number": null,
+      "full_study_section": {
+       "srg_code": null,
+       "srg_flex": null,
+       "sra_designator_code": null,
+       "sra_flex_code": null,
+       "group_code": null,
+       "name": null
+      },
+      "award_notice_date": null,
+      "is_new": false,
+      "mechanism_code_dc": "NSRDC",
+      "core_project_num": "27320160000",
+      "terms": "<Ag element><Air><Aliquot><Archives><Assay><Bioassay><Biological><Biological Assay><Blinded><Body Fluids><Body Tissues><Cell Count><Cell Isolation><Cell Number><Cell Segregation><Cell Separation><Cell Separation Technology><Collection><Contracting Opportunities><Contractor><Contracts><Cryofixation><Cryopreservation><DNA><Data><Data Base Management><Data Base Management Systems><Data Bases><Database Management Systems><Databases><Deoxyribonucleic Acid><Development><Dust><Epidemiology><Equipment><Equipment and supply inventories><Guidelines><Hereditary><Hydrogen Oxide><Inherited><Institution><Inventory><Investigators><Laboratories><Liquid substance><Maintenance><Maryland><Monitor><Movement><NIEHS><National Institute of Environmental Health Sciences><Nitrogen><Phase><Preventive><Procedures><Process><Protocol><Protocols documentation><Regulation><Reporting><Research><Research Personnel><Research Specimen><Researchers><Safety><Sampling><Services><Silver><Soil><Specific qualifier value><Specified><Specimen><Testing><Tissues><Training><Urinalysis><Water><biologic><body movement><cell sorting><cold preservation><cold storage><cost><data base><database management><database systems><developmental><environmental transport><epidemiologic><epidemiological><field based data><field learning><field study><field test><fluid><internet portal><liquid><meeting><meetings><on-line portal><online portal><operation><operations><quality assurance><relational database management systems><repair><repaired><sample collection><specimen collection><vapor><web portal><web-based portal>",
+      "pref_terms": "Air;Aliquot;Archives;Biological;Biological Assay;Blinded;Body Fluids;Cell Count;Cell Separation;Collection;Contractor;Contracts;Cryopreservation;DNA;Data;Database Management Systems;Databases;Development;Dust;Epidemiology;Equipment;Equipment and supply inventories;Guidelines;Inherited;Institution;Laboratories;Liquid substance;Maintenance;Maryland;Monitor;Movement;National Institute of Environmental Health Sciences;Nitrogen;Phase;Preventive;Procedures;Process;Protocols documentation;Regulation;Reporting;Research;Research Personnel;Safety;Sampling;Services;Silver;Soil;Specific qualifier value;Specimen;Testing;Tissues;Training;Urinalysis;Water;cost;environmental transport;field study;meetings;operation;quality assurance;repaired;sample collection;vapor;web portal",
+      "abstract_text": "<abstract removed>",
+      "project_title": "TO3R: SPECIMENS",
+      "phr_text": "<description removed>",
+      "spending_categories_desc": "Clinical Research",
+      "agency_code": "NIH",
+      "covid_response": null,
+      "arra_funded": "N",
+      "budget_start": null,
+      "budget_end": null,
+      "cfda_code": null,
+      "funding_mechanism": "R and D Contracts",
+      "direct_cost_amt": null,
+      "indirect_cost_amt": null,
+      "project_detail_url": "https://reporter.nih.gov/project-details/11063079",
+      "date_added": "2024-10-19T16:12:55"
+     }
+    ]
+   }
+  },
+  "N43": {
+   "recorded": "2026-11-16T19:25:36Z",
+   "request": {
+    "criteria": {
+     "activity_codes": [
+      "N43"
+     ],
+     "fiscal_years": [
+      2024
+     ]
+    },
+    "offset": 0,
+    "limit": 1
+   },
+   "response": {
+    "meta": {
+     "search_id": "BzywPaOJcUK62QkrgJo5cg",
+     "total": 68,
+     "offset": 0,
+     "limit": 1,
+     "sort_field": null,
+     "sort_order": "ASC",
+     "sorted_by_relevance": false,
+     "properties": {
+      "URL": "https:/reporter.nih.gov/search/BzywPaOJcUK62QkrgJo5cg/projects"
+     }
+    },
+    "results": [
+     {
+      "appl_id": 11203921,
+      "subproject_id": null,
+      "fiscal_year": 2024,
+      "project_num": "75N93024C00014-0-9999-1",
+      "project_serial_num": null,
+      "organization": {
+       "org_name": "FLAG BIO, INC.",
+       "city": null,
+       "country": null,
+       "org_city": "EAST AURORA",
+       "org_country": "UNITED STATES",
+       "org_state": "NY",
+       "org_state_name": null,
+       "dept_type": null,
+       "fips_country_code": null,
+       "org_duns": null,
+       "org_ueis": [
+        "LZTAN53LY9V9"
+       ],
+       "primary_duns": null,
+       "primary_uei": "LZTAN53LY9V9",
+       "org_fips": "US",
+       "org_ipf_code": "10069733",
+       "org_zipcode": "<zip removed>",
+       "external_org_id": 10069733
+      },
+      "award_type": null,
+      "activity_code": "N43",
+      "award_amount": 594566,
+      "is_active": false,
+      "project_num_split": null,
+      "principal_investigators": [
+       {
+        "profile_id": null,
+        "first_name": "<person name removed>",
+        "middle_name": "",
+        "last_name": "<person name removed>",
+        "is_contact_pi": true,
+        "full_name": "<person name removed>",
+        "title": ""
+       }
+      ],
+      "contact_pi_name": "<person name removed>",
+      "program_officers": [],
+      "agency_ic_admin": {
+       "code": "AI",
+       "abbreviation": "NIAID",
+       "name": "National Institute of Allergy and Infectious Diseases",
+       "admin_org_id": "12500003",
+       "admin_funding_url": ""
+      },
+      "agency_ic_fundings": [
+       {
+        "fy": 2024,
+        "code": "AI",
+        "name": "National Institute of Allergy and Infectious Diseases",
+        "abbreviation": "NIAID",
+        "total_cost": 594566,
+        "direct_cost_ic": null,
+        "indirect_cost_ic": null
+       }
+      ],
+      "cong_dist": "NY-23",
+      "spending_categories": [
+       5680,
+       101,
+       108,
+       4835,
+       5014,
+       246,
+       276,
+       331,
+       338,
+       343,
+       496,
+       693,
+       701,
+       877
+      ],
+      "project_start_date": "2024-09-01T00:00:00",
+      "project_end_date": "2026-08-31T00:00:00",
+      "organization_type": {
+       "name": "Domestic For-Profits",
+       "code": "FP",
+       "is_other": false
+      },
+      "geo_lat_lon": {
+       "lon": -78.6069,
+       "lat": 42.7405
+      },
+      "opportunity_number": null,
+      "full_study_section": {
+       "srg_code": null,
+       "srg_flex": null,
+       "sra_designator_code": null,
+       "sra_flex_code": null,
+       "group_code": null,
+       "name": null
+      },
+      "award_notice_date": null,
+      "is_new": false,
+      "mechanism_code_dc": "SRDC",
+      "core_project_num": "75N93024C00",
+      "terms": "<2019-nCoV vaccine><Agonist><COVID-19 vaccine><California><Contractor><Dependence><Dose><Formulation><Grippe><H1N1><H1N1 Virus><Hemagglutinin><Immune response><Immunological response><In Vitro><Influenza><Influenza A Virus, H1N1 Subtype><Influenza HA><Influenza Hemagglutinin><Messenger RNA><Mice><Mice Mammals><Murine><Mus><Pharmacodynamics><RNA vaccine><RNA-based vaccine><SARS-CoV-2 vaccine><SARS-coronavirus-2 vaccine><Series><Severe Acute Respiratory Syndrome CoV 2 vaccine><Severe acute respiratory syndrome coronavirus 2 vaccine><Specificity><TIL3><TLR5><TLR5 gene><TLR5 receptor><Toll-Like Receptor 5><Toll/Interleukin-1 Receptor-Like Protein 3><Toxicology><Transcript><Vaccinated><Vaccine Adjuvant><Vaccines><Variant><Variation><anti-flu><anti-influenza><antiflu><cell transduction><cellular transduction><coronavirus disease 2019 vaccine><coronavirus disease-19 vaccine><de-immunization><de-immunize><deimmunization><deimmunize><design><designing><determine efficacy><develop a vaccine><develop vaccines><development of a vaccine><efficacy analysis><efficacy assessment><efficacy determination><efficacy evaluation><efficacy examination><evaluate efficacy><examine efficacy><flu HA><flu hemagglutinin><flu infection><flu virus infection><host response><immune system response><immunoresponse><infected with flu><infected with flu virus><infected with influenza><infected with influenza virus><influenza infection><influenza viral HA><influenza viral hemagglutinin><influenza virus HA><influenza virus hemagglutinin><influenza virus infection><mRNA><mRNA lipid nano particle vaccine><mRNA vaccine><mRNA-LNP based vaccine><mRNA-LNP combination vaccines><mRNA-LNP vaccines><mRNA-based vaccine><mouse model><murine model><nCoV vaccine><nCoV-19 vaccine><nCoV19 vaccine><polypeptide><pre-clinical efficacy><preclinical efficacy><toll-5 receptor><transduced cells><vaccine against 2019-nCov><vaccine against COVID-19><vaccine against SARS-CoV-2><vaccine against SARS-coronavirus-2><vaccine against Severe Acute Respiratory Syndrome CoV 2><vaccine against Severe acute respiratory syndrome coronavirus 2><vaccine candidates against SARS-CoV-2><vaccine development><vaccine for novel coronavirus><vaccines preventing COVID><vaccines to prevent COVID>",
+      "pref_terms": "Agonist;COVID-19 vaccine;California;Contractor;Dependence;Dose;Formulation;Hemagglutinin;Immune response;In Vitro;Influenza;Influenza A Virus, H1N1 Subtype;Influenza Hemagglutinin;Messenger RNA;Mus;Pharmacodynamics;RNA vaccine;Series;Specificity;TLR5 gene;Toxicology;Transcript;Vaccinated;Vaccine Adjuvant;Vaccines;Variant;anti-influenza;cellular transduction;de-immunization;design;efficacy evaluation;influenza infection;mRNA lipid nano particle vaccine;mouse model;polypeptide;preclinical efficacy;vaccine development",
+      "abstract_text": "<abstract removed>",
+      "project_title": "MRNA VACCINE DEVELOPMENT",
+      "phr_text": "<description removed>",
+      "spending_categories_desc": "Biodefense and Related Countermeasures; Bioengineering; Biotechnology; Coronaviruses; Coronaviruses Vaccines; Emerging Infectious Diseases; Genetics; Immunization; Infectious Diseases; Influenza; Nanotechnology; Pneumonia and Influenza; Prevention; Vaccine Related",
+      "agency_code": "NIH",
+      "covid_response": null,
+      "arra_funded": "N",
+      "budget_start": null,
+      "budget_end": null,
+      "cfda_code": null,
+      "funding_mechanism": "R and D Contracts",
+      "direct_cost_amt": null,
+      "indirect_cost_amt": null,
+      "project_detail_url": "https://reporter.nih.gov/project-details/11203921",
+      "date_added": "2024-10-04T10:11:56"
+     }
+    ]
+   }
+  },
+  "N44": {
+   "recorded": "2026-11-16T19:25:37Z",
+   "request": {
+    "criteria": {
+     "activity_codes": [
+      "N44"
+     ],
+     "fiscal_years": [
+      2024
+     ]
+    },
+    "offset": 0,
+    "limit": 1
+   },
+   "response": {
+    "meta": {
+     "search_id": "jVrOx0IxD0-yceW6ZlAcJQ",
+     "total": 18,
+     "offset": 0,
+     "limit": 1,
+     "sort_field": null,
+     "sort_order": "ASC",
+     "sorted_by_relevance": false,
+     "properties": {
+      "URL": "https:/reporter.nih.gov/search/jVrOx0IxD0-yceW6ZlAcJQ/projects"
+     }
+    },
+    "results": [
+     {
+      "appl_id": 11202510,
+      "subproject_id": null,
+      "fiscal_year": 2024,
+      "project_num": "75N91024C00086-0-9999-1",
+      "project_serial_num": null,
+      "organization": {
+       "org_name": "PIECES TECHNOLOGIES, INC.",
+       "city": null,
+       "country": null,
+       "org_city": "IRVING",
+       "org_country": "UNITED STATES",
+       "org_state": "TX",
+       "org_state_name": null,
+       "dept_type": null,
+       "fips_country_code": null,
+       "org_duns": [
+        "080278280"
+       ],
+       "org_ueis": [
+        "TSLXDK3239L8"
+       ],
+       "primary_duns": "080278280",
+       "primary_uei": "TSLXDK3239L8",
+       "org_fips": "US",
+       "org_ipf_code": "10062142",
+       "org_zipcode": "<zip removed>",
+       "external_org_id": 10062142
+      },
+      "award_type": null,
+      "activity_code": "N44",
+      "award_amount": 1999994,
+      "is_active": false,
+      "project_num_split": null,
+      "principal_investigators": [
+       {
+        "profile_id": null,
+        "first_name": "<person name removed>",
+        "middle_name": "",
+        "last_name": "<person name removed>",
+        "is_contact_pi": true,
+        "full_name": "<person name removed>",
+        "title": ""
+       }
+      ],
+      "contact_pi_name": "<person name removed>",
+      "program_officers": [],
+      "agency_ic_admin": {
+       "code": "CA",
+       "abbreviation": "NCI",
+       "name": "National Cancer Institute",
+       "admin_org_id": "12500008",
+       "admin_funding_url": ""
+      },
+      "agency_ic_fundings": [
+       {
+        "fy": 2024,
+        "code": "CA",
+        "name": "National Cancer Institute",
+        "abbreviation": "NCI",
+        "total_cost": 1999994,
+        "direct_cost_ic": null,
+        "indirect_cost_ic": null
+       }
+      ],
+      "cong_dist": "TX-06",
+      "spending_categories": [
+       101,
+       132,
+       176,
+       180,
+       5546,
+       5599,
+       4372,
+       329,
+       701,
+       4793
+      ],
+      "project_start_date": "2024-09-16T00:00:00",
+      "project_end_date": "2026-09-15T00:00:00",
+      "organization_type": {
+       "name": "Domestic For-Profits",
+       "code": "FP",
+       "is_other": false
+      },
+      "geo_lat_lon": {
+       "lon": -96.941087,
+       "lat": 32.869539
+      },
+      "opportunity_number": null,
+      "full_study_section": {
+       "srg_code": null,
+       "srg_flex": null,
+       "sra_designator_code": null,
+       "sra_flex_code": null,
+       "group_code": null,
+       "name": null
+      },
+      "award_notice_date": null,
+      "is_new": false,
+      "mechanism_code_dc": "SRDC",
+      "core_project_num": "75N91024C00",
+      "terms": "<AI system><Artificial Intelligence><Cancer Center><Cancer Patient><Cancer Treatment><Caring><Categories><Client><Client satisfaction><Clinical><Clinical Trials><Community Services><Computer Reasoning><Data><Data Analyses><Data Analysis><Data Bases><Databases><Development><EHR system><Environment><Ethics><Evaluation><Feedback><IRB><IRBs><Inpatients><Institutional Review Boards><Intervention><Intervention Strategies><Machine Intelligence><Malignant Neoplasm Therapy><Malignant Neoplasm Treatment><Measures><Methods><Notification><Oncology><Oncology Cancer><Out-patients><Outcome><Outpatients><Output><Patient Recruitments><Patient Satisfaction><Patients><Performance><Phase><Play><Process><Prognosis><Protocol><Protocols documentation><Questionnaires><Reporting><Research><Role><SBIR><Screening procedure><Site><Small Business Innovation Research><Small Business Innovation Research Grant><Survey Instrument><Surveys><System><Testing><accountable AI><accountable artificial intelligence><anti-cancer therapy><cancer therapy><cancer-directed therapy><chat bot><chatbot><conversational agent><data base><data interpretation><data streams><design><designing><developmental><effectiveness measure><electronic health record system><ethical><ethical AI><ethical artificial intelligence><improved><improved outcome><intelligent agent><interventional strategy><participant recruitment><patient population><programs><response><responsible AI><responsible artificial intelligence><screening><screening tools><screenings><social health determinants><social role><tool><trustworthy AI><trustworthy artificial intelligence>",
+      "pref_terms": "Artificial Intelligence;Cancer Center;Cancer Patient;Caring;Categories;Client;Client satisfaction;Clinical;Clinical Trials;Community Services;Data;Data Analyses;Databases;Development;Environment;Ethics;Evaluation;Feedback;Inpatients;Institutional Review Boards;Intervention;Measures;Methods;Notification;Oncology;Outcome;Outpatients;Output;Patient Recruitments;Patients;Performance;Phase;Play;Process;Prognosis;Protocols documentation;Questionnaires;Reporting;Research;Role;Screening procedure;Site;Small Business Innovation Research Grant;Surveys;System;Testing;cancer therapy;chatbot;data streams;design;effectiveness measure;electronic health record system;improved;improved outcome;intelligent agent;patient population;programs;response;responsible artificial intelligence;screening;social health determinants;tool",
+      "abstract_text": "<abstract removed>",
+      "project_title": "FY24 SBIR PHASE IITOPIC NO. 423 PROJECT TITLE: \"PASSIVE AND ACTIVE AI SCREENING FOR SOCIAL DETERMINANTS OF HEALTH AND INTERVENTIONS TO IMPROVE OUTCOMES IN THE CANCER PATIENT POPULATION\".",
+      "phr_text": "<description removed>",
+      "spending_categories_desc": "Bioengineering; Cancer; Clinical Research; Clinical Trials and Supportive Activities; Health Disparities Research; Health Disparities and Racial or Ethnic Minority Health Research; Machine Learning and Artificial Intelligence; Networking and Information Technology R&D (NITRD); Prevention; Social Determinants of Health",
+      "agency_code": "NIH",
+      "covid_response": null,
+      "arra_funded": "N",
+      "budget_start": null,
+      "budget_end": null,
+      "cfda_code": null,
+      "funding_mechanism": "R and D Contracts",
+      "direct_cost_amt": null,
+      "indirect_cost_amt": null,
+      "project_detail_url": "https://reporter.nih.gov/project-details/11202510",
+      "date_added": "2024-10-12T16:11:41"
+     }
+    ]
+   }
+  }
+ }
+}

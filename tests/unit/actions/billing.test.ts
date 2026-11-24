@@ -5,7 +5,7 @@ vi.mock("@/lib/supabase/server", async () => {
   return {
     createServerSupabase: async () => {
       const client = fake.client();
-      return { ...client, auth: { ...client.auth, getClaims: async () => ({ data: { claims: { sub: "user-1" } } }) } };
+      return { ...client, auth: { ...client.auth, getClaims: async () => ({ data: fake.user ? { claims: { sub: fake.user.id, aal: "aal2" } } : null }) } };
     },
   };
 });
@@ -145,10 +145,10 @@ test("a write that returns no row is a client that is not there", async () => {
   expect(await saveClientBilling(form)).toEqual({ ok: false, error: "Client not found." });
 });
 
-test("another database error is a plain message, and only its code and message are logged", async () => {
+test("another database error is a plain message, and only its code is logged (SEC-1: never the database's text)", async () => {
   fake.fail("client_billing.upsert", { code: "23514", message: "new row violates check constraint" });
   expect(await saveClientBilling(form)).toEqual({ ok: false, error: "Could not save the billing record. Please try again." });
-  expect(console.error).toHaveBeenCalledWith("could not save the billing record", { code: "23514", message: "new row violates check constraint" });
+  expect(console.error).toHaveBeenCalledWith("could not save the billing record", { code: "23514" });
 });
 
 // ---------------------------------------------------------------- who may see billing

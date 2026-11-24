@@ -16,7 +16,8 @@ import { textOf } from "../actions/fake-supabase";
 
 const NONE: OfferFigures = {
   amount_cents: null, net_disbursed_cents: null, total_repayment_cents: null, term_months: null, payment_cents: null, payment_frequency: null, fees_text: null,
-  prepayment_text: null, personal_guarantee: null, collateral_text: null, holdback_text: null, rate_text: null, expires_on: null,
+  prepayment_text: null, personal_guarantee: null, collateral_text: null, holdback_text: null, rate_text: null, expires_on: null, payoff_cents: null,
+  lender_fees_cents: null, payment_every: null,
 };
 const MCA: OfferFigures = { ...NONE, amount_cents: 5_000_000, net_disbursed_cents: 4_850_000, total_repayment_cents: 6_000_000, rate_text: "1.20 factor" };
 const FOOTER = "Example Funding LLC · 1 Main St, Springfield · (555) 555-0100";

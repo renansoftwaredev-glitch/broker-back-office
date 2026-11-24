@@ -1,0 +1,9 @@
+[
+  { "days": 0, "late_cents_per_business_day": 2500, "late_max_business_days": 100, "late_cents": 0 },
+  { "days": 1, "late_cents_per_business_day": 2500, "late_max_business_days": 100, "late_cents": 2500 },
+  { "days": 3, "late_cents_per_business_day": 2500, "late_max_business_days": 100, "late_cents": 7500 },
+  { "days": 100, "late_cents_per_business_day": 2500, "late_max_business_days": 100, "late_cents": 250000 },
+  { "days": 101, "late_cents_per_business_day": 2500, "late_max_business_days": 100, "late_cents": 250000 },
+  { "days": 365, "late_cents_per_business_day": 100000, "late_max_business_days": 365, "late_cents": 36500000 },
+  { "days": 5, "late_cents_per_business_day": 1, "late_max_business_days": 1, "late_cents": 1 }
+]

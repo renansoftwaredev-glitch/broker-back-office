@@ -1,0 +1,262 @@
+{
+  "recorded": "live 2026-11-24, rerun fr6r2",
+  "kind": "grant_extract",
+  "key": "doe-de-foa-0003647-aspect#7",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 10216,
+    "output": 6837
+  },
+  "costMicrocents": 17760400,
+  "input": "Document: Accelerating Scale-up and Pre-piloting of Emerging Chemical Technologies (ASPECT), NOFO Part 1 (nofo)\nSection: Section II: Eligibility (award_information)\n<document>\nSection II: Eligibility of this NOFO. All key requirements (as listed in Section III.D and topic area specific requirements in Section III.E) have been addressed. Concept does not fall within areas specifically not of interest as listed in Section III.F as well as Section III.E for Topic Area 1. Stage 1 Applications Stage 1 applications will be evaluated against the technical review criteria shown below. All sub-criteria are of equal weight. Review Criterion Overview Criterion Topic Area 1 Weighting Topic Area 2 Weighting Technical Merit, Innovation, and Impact 40% N/A Project Demonstration and Market Transformation Plan 40% N/A Team and Resources 20% N/A Technical Approach and Impact N/A 30% Financial and Market Viability N/A 25% Management and Organization N/A 25% Workplan N/A 20% Topic Area 1 - Criterion 1: Technical Merit, Innovation, and Impact (40%) Technical Merit and Innovation Extent to which the proposed technology, process, or project is innovative or replicable Degree to which you clearly describe the current state of the technology and the proposed advancement Extent to which the application specifically and convincingly demonstrates how you will move the state of the art to the proposed advancement Extent to which the application provides sufficient technical detail—including relevant data, calculations, and discussion of prior work with analyses that support the viability of the proposed work—to assess whether the proposed work is scientifically meritorious and revolutionary Extent to which the project has buy-in from needed stakeholders to ensure success Degree to which relevant key manufacturing and supply chain challenges are considered for viable scale-up in this and future demonstrations Degree to which siting and environmental constraints are considered for deployment Extent to which the project could reduce criteria air pollutants Extent to which the project will help advance administration priorities of enabling energy addition and lowering costs for businesses and consumers The sufficiency of existing infrastructure to support the added use of the proposed demonstration Extent to which the proposed project will communicate scientific results through peer-reviewed journal Extent to which the proposed project demonstrates hypothesis-driven research—articulating clear, falsifiable hypotheses with explicitly defined, measurable criteria and supported by solid experimental designs and statistical methods Extent to which the proposed project uses practices that enhance falsifiability (e.g., pre-registration of study protocols, use of appropriate control groups) and will encourage transparent reporting of null or negative results in publications and data repositories Impact of Technology Advancement Ability of the project to advance industry adoption Extent to which the project supports the topic area objectives and target specifications and metrics Potential impact of the project on advancing the state of the art Extent to which demonstration is replicable and may lead to future demonstrations Extent to which the project facilitates stakeholder relationships across new or existing stakeholders to gain technical buy-in and increase potential for future deployments Project Management Adequacy of proposed project management systems, including the ability to track scope, cost, and schedule progress and changes Reasonableness of budget and spend plan as detailed in the budget justification workbook for proposed project and objectives Adequacy of contingency funding based on quality of cost estimate and identified risks Adequacy, reasonableness, and soundness of the project schedule, as well as periodic go/no-go decisions (prior to further funds disbursement), interim milestones, and metrics to track process Comprehensive identification of risks, including labor and community opposition or disputes, and timely and appropriate strategies for mitigation and resolution Soundness of a plan to expeditiously address environmental, siting, and other regulatory requirements for the project Completeness, comprehensiveness, accuracy, and strength of the application deliverables, such that DOE and independent experts will be able to identify project risk Topic Area 1 - Criterion 2: Project Demonstration and Market Transformation Plan (40%) Research and/or Demonstration Approach, Workplan, and Statement of Project Objectives (SOPO) Degree to which you clearly describe and thoughtfully consider the approach and critical path Degree to which the task descriptions are clear, detailed, timely, and reasonable, resulting in a high likelihood that the proposed Workplan will succeed in meeting the project goals Identification of Technical Risks Discussion and demonstrated understanding of the key technical risk areas involved in the proposed work and the quality of the mitigation strategies to address them Baseline, Metrics, and Deliverables Level of clarity in the definition of the baseline, metrics, and milestones Relative to a clearly defined project baseline, the strength of the quantifiable metrics, milestones, and midpoint deliverables defined in the application, such that meaningful interim progress can be tracked and verified Market Transformation Plan Identification of target market, competitors, and distribution channels for the proposed technology Identification of known or perceived barriers to market penetration, to be accompanied by a plan to address those barriers Comprehensiveness of market transformation plan, including but not limited to: Product development or service plan Commercialization timeline Financing plan Product marketing plan Identification and discussion of legal and regulatory considerations, including intellectual property (IP) rights, infrastructure requirements, an open-source software distribution plan, and product distribution Discussion of the extent of industry adoption, commitments, and interest in the technology and processes Topic Area 1 - Criterion 3: Team and Resources (20%) Capability of the project managers and the proposed team to address all aspects of the proposed work with a high probability of success (the qualifications, relevant expertise, and time commitment of the individuals on the team) Comprehensiveness of expertise and perspectives of the team and the involvement of industry partners that will amplify impact Sufficiency of the facilities to support the work Degree to which the proposed consortia or team demonstrates the ability to facilitate and expedite further demonstration, development, and commercial deployment of the proposed technologies Level of participation by project participants as evidenced by letters of commitment and how well they are integrated into the Workplan Reasonableness of the budget and spend plan for the proposed project and objectives Topic Area 2 - Criterion 1: Technical Approach and Impact (30%) Project Technical Approach and Impact Project objectives: Degree to which the proposed project approach will advance the technical maturity and commercial readiness of the proposed technology Project relevance: Extent to which the application specifically and reasonably demonstrates how the proposed project will meet the technical objectives and system requirements outlined in the NOFO Project timeline: Degree to which the proposed project can substantiate its ability to quickly achieve its technical objectives Project description: Degree to which the proposed technology, site, testing plan, and commercialization activities are clearly described in the application Project work scope: Degree to which technical work scope to achieve full pilot system operation is clearly defined, including testing and validation plans, project development, construction, commissioning, and testing Project environmental impact: Adequacy of the details in the preliminary environmental impact evaluation to assess relative environmental value of the technology proposed versus existing technologies and the environmental viability of the technology if widely commercialized Project government collaboration: Where appropriate, the extent to which you demonstrate how you plan to use other federal or state programs and partnerships Project technical risks: Adequacy and clarity of the project technical risk assessment and management discussion, including risks related to: Technology Systems integration Control approach Infrastructure Engineering Scale-up and similar elements The quality of the mitigation strategies planned to address the aforementioned risks Project security: Adequacy and clarity of the security risk assessment and management discussion, including preliminary cybersecurity, physical security, internal and external threat identification, and response planning Liftoff Technical Approach and Impact Replicability: Degree to which the proposed project's approaches are replicable and extensible to commercial-scale systems Industry adoption: Degree to which the proposed project reasonably expects to enable, encourage, and accelerate broader industry-wide adoption Design scalability: Sufficiency of technical detail in the application addressing whether the proposed technologies and systems would be commercially viable at scale Liftoff risks: Adequacy and clarity of the technical risk assessment of scale-up and future market adoption, including: Needed technology improvements and cost reductions Manufacturing and supply chain expansion Broader infrastructure engagement and similar elements The quality of the mitigation strategies to address the aforementioned risks related to market liftoff Topic Area 2 - Criterion 2: Financial and Market Viability (25%) Project Financial and Market Viability Project competitiveness and economic sustainability: Degree to which you assess and demonstrate potential market competitiveness and economic sustainability for the technologies and processes in your proposed project, through project assessment using ARL framework Project TEA: Adequacy of the details in the preliminary TEA to justify viability and feasibility of the project and the value proposition and timeline of the technology to be replicated Project financing: Availability, credibility, risk, and terms of nonfederal cost share sources and funds necessary to meet ongoing cost share needs, including the ability to use DOE financial assistance funding from this NOFO along with state and local incentives and private financing Financial commitment: Degree to which you address each key participating organization's financial commitment to the proposed project, including overall financial strength and financial capability to implement the proposed plan Existing resource utilization: Degree to which the proposed project uses available resources such as testing infrastructure, workforce, supplies, or equipment to meet the required NOFO objectives Project budget: Adequacy and justification of the proposed budget and spend plan covering both DOE funding and nonfederal cost share, including your ability to provide contingency to meet unknown project cost overruns often seen with demonstration projects Project development plan: Adequacy of the business plan for developing key project agreements such as financing, acquisition strategies, supply chain, site control, securing skilled workforce and a variety of suppliers, and other relevant project documents Impact of DOE funding: Degree to which DOE funding is necessary to achieve the project's objectives Liftoff Financial and Market Viability Demonstration impact: Degree to which project would mitigate or reduce barriers to broader market adoption identified in ARL assessment Liftoff potential: Degree to which the application justifies the potential replication or extension—beyond DOE funding—of the system to be demonstrated, including the likelihood of securing follow-on investments Degree to which the application justifies the viability and economic sustainability of the technology to be demonstrated Financial risk assessment: Adequacy and clarity of the financial risk assessment and management discussion, including risks related to: Project finance Market and regulatory structures Commercial business models and similar elements The quality of the mitigation strategies to address the aforementioned risks Topic Area 2 - Criterion 3: Management and Organization (25%) Management capability: Capability of the recipient, the proposed team, and key personnel to manage and address all aspects of the proposed work with a high probability of success Team experience: Qualifications and relevant experience—including number of years and specific project experience—of the key project participants in performing similar projects The allocation of responsibility in line with the aforementioned qualifications and experience Time commitment: Reasonableness of time commitment from key personnel to successfully manage a project of the proposed size and complexity Safety history: Demonstrated safety performance history of all team organizations Participation: Level of participation by subrecipients and other partners as evidenced by letters of commitment and how well they are integrated into the Workplan Facilities and infrastructure use: Degree to which existing facilities and infrastructure provided by the applicant team are used to support the project Project management discussion: Strength of the project management discussion in the project Workplan to give confidence in a high likelihood of project success Project management structure: Degree to which you defined and described a project management structure that addresses interfaces with DOE and key team members Team roles: Clarity and appropriateness of the roles of the team members Organizational risk: Adequacy and clarity of the organizational risk assessment and management discussion, including project team, project management structure, and similar elements, as well as the quality of the mitigation strategies to address them Topic Area 2 - Criterion 4: Workplan (20%) Project schedule: Overall reasonableness of the integrated project schedule based on the complexity of the proposal Overall workplan clarity: Degree to which you clearly and thoroughly described and thoughtfully considered the proposed Workplan, ensuring it makes sense as a coherent, integrated whole Workplan tasks: Degree to which the task descriptions are clear, detailed, timely, and reasonable, resulting in a high likelihood that the proposed Workplan will succeed in meeting the project goals Milestone clarity: Strength and level of clarity in the definition of the project phases, metrics, integrated project schedule, and go/no-go criteria Deliverables: Strength of the deliverables as defined in the application, such that DOE and independent experts will be able to review key technical, financial, regulatory and permitting milestones at appropriate project go/no-go decision points to mitigate project risk and enable the successful design, procurement, construction, and operation of the proposed project Execution risk: Adequacy and clarity of the execution risk assessment and management discussion, including risks related to: Engineering Procurement Construction Permitting Safety Testing Operations and similar elements The quality of the mitigation strategies to address the aforementioned risks Other Selection Factors In addition to the above criteria, the Selection Official may consider the following program policy factors: The degree to which the proposed project exhibits technological diversity when compared with the existing DOE project portfolio and other projects selected as part of the subject NOFO The degree to which the proposed project, including proposed cost share, optimizes the use of available DOE funding to achieve programmatic objectives The level of industry involvement and demonstrated ability to accelerate demonstration and commercialization and overcome key market barriers The degree to which the proposed project is likely to lead to increased high-quality employment and manufacturing in the United States The degree to which the proposed project will accelerate transformational technological advances in areas that industry by itself is not likely to undertake because of technical and financial uncertainty The degree to which the proposed project contributes to a desired geographic distribution of projects (considering past awards and current applications) The degree to which the proposed project will procure U.S. iron, steel, manufactured products, and construction materials The degree to which the proposed project enables new and expanding market segments The degree to which the project's solution or strategy will maximize deployment or replication VII. Selection and Award Notices The NOFO Part 2, Selection and Award Notices, provides information on notifications for concept papers (if applicable), applications, award negotiations, and post-selection information requests. VIII. Award Administration Information Post-Award Requirements and Administration DOE requires all award recipients to follow and accept requirements governed by laws and policies—both federal and DOE. These post-award requirements include: National and administrative policy requirements National Assurance Policies Financial assistance general certifications and representations Build America, Buy America requirements Davis-Bacon Act requirements Infrastructure Investment and Jobs Act-specific requirements Fraud, waste, and abuse requirements Safety, security, and regulatory requirements Environmental review with the National Environmental Policy Act requirements Please review the Standard Award Terms and Conditions (energy.gov/node/4857326), the sample Federal Assistance Reporting Checklist (energy.gov/articles/federal-assistance-reporting-checklist), and standard Intellectual Property (IP) Provisions (energy.gov/gc/standard-intellectual-property-ip-provisions-financial-assistance-awards) to better understand post-award requirements and administration. Post-award requirements and administration that apply to awards funded under this NOFO are identified below. Detailed descriptions of standard requirements are provided in NOFO Part 2, Post-Award Requirements and Administration. Detailed descriptions of NOFO-specific requirements are provided below the table. Post Award Requirements and Administration Title Location Additional Information Cybersecurity Plan NOFO Part 1 Does not apply to awards made under this NOFO Government Rights in Data NOFO Part 1 Applies to awards made under this NOFO Real Property and Equipment Continued Use NOFO Part 2 Applies to awards made under this NOFO Program Down-Select NOFO Part 2 Does not apply to awards made under this NOFO Go/No-Go Review NOFO Part 2 Applies to awards made under this NOFO Energy Data eXchange NOFO Part 2 Does not apply to awards made under this NOFO Invoice Review and Approval NOFO Part 2 Applies to awards made under this NOFO Cost-Share Payment NOFO Part 2 Applies to awards made under this NOFO U.S. Manufacturing Commitments NOFO Part 2 Applies to awards made under this NOFO Subject Invention Utilization Reporting NOFO Part 2 Does not apply to awards made under this NOFO Data Management and Sharing Plan (DMSP) NOFO Part 2 Does not apply to awards made under this NOFO Government Rights in Data You can find the U.S. government rights to application information in Section IV.A. Use and Disclosure of Application Information. The U.S. government rights to data produced under an award or used in the performance of the award varies according to the following classifications. Limited Rights Data: Limited-rights data are data (other than computer software) developed at private expense that embody trade secrets or are commercial or financial and confidential or privileged. For limited-rights data used in the performance of an award, the U.S. government may inspect such data to verify the limited-rights dat\n</document>",
+  "output": {
+    "items": [
+      {
+        "part": "eligibility",
+        "text": "All key requirements (as listed in Section III.D and topic area specific requirements in Section III.E) must have been addressed.",
+        "quote": "All key requirements (as listed in Section III.D and topic area specific requirements in Section III.E) have been addressed.",
+        "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+      },
+      {
+        "part": "eligibility",
+        "text": "The concept must not fall within areas specifically not of interest as listed in Section III.F as well as Section III.E for Topic Area 1.",
+        "quote": "Concept does not fall within areas specifically not of interest as listed in Section III.F as well as Section III.E for Topic Area 1.",
+        "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "All sub-criteria used to evaluate Stage 1 applications are of equal weight.",
+        "quote": "All sub-criteria are of equal weight.",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "criterion",
+        "text": "Topic Area 1 Criterion 1 is Technical Merit, Innovation, and Impact, weighted 40%.",
+        "quote": "Topic Area 1 - Criterion 1: Technical Merit, Innovation, and Impact (40%)",
+        "value_json": "{\"points\":null,\"weight_pct\":40,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Topic Area 1 Criterion 2 is Project Demonstration and Market Transformation Plan, weighted 40%.",
+        "quote": "Topic Area 1 - Criterion 2: Project Demonstration and Market Transformation Plan (40%)",
+        "value_json": "{\"points\":null,\"weight_pct\":40,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Topic Area 1 Criterion 3 is Team and Resources, weighted 20%.",
+        "quote": "Topic Area 1 - Criterion 3: Team and Resources (20%)",
+        "value_json": "{\"points\":null,\"weight_pct\":20,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Topic Area 2 Criterion 1 is Technical Approach and Impact, weighted 30%.",
+        "quote": "Topic Area 2 - Criterion 1: Technical Approach and Impact (30%)",
+        "value_json": "{\"points\":null,\"weight_pct\":30,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Topic Area 2 Criterion 2 is Financial and Market Viability, weighted 25%.",
+        "quote": "Topic Area 2 - Criterion 2: Financial and Market Viability (25%)",
+        "value_json": "{\"points\":null,\"weight_pct\":25,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Topic Area 2 Criterion 3 is Management and Organization, weighted 25%.",
+        "quote": "Topic Area 2 - Criterion 3: Management and Organization (25%)",
+        "value_json": "{\"points\":null,\"weight_pct\":25,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Topic Area 2 Criterion 4 is Workplan, weighted 20%.",
+        "quote": "Topic Area 2 - Criterion 4: Workplan (20%)",
+        "value_json": "{\"points\":null,\"weight_pct\":20,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Extent to which the proposed technology, process, or project is innovative or replicable.",
+        "quote": "Extent to which the proposed technology, process, or project is innovative or replicable",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Degree to which the applicant clearly describes the current state of the technology and the proposed advancement.",
+        "quote": "Degree to which you clearly describe the current state of the technology and the proposed advancement",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Extent to which the application specifically and convincingly demonstrates how the applicant will move the state of the art to the proposed advancement.",
+        "quote": "Extent to which the application specifically and convincingly demonstrates how you will move the state of the art to the proposed advancement",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Extent to which the project could reduce criteria air pollutants.",
+        "quote": "Extent to which the project could reduce criteria air pollutants",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Extent to which the project will help advance administration priorities of enabling energy addition and lowering costs for businesses and consumers.",
+        "quote": "Extent to which the project will help advance administration priorities of enabling energy addition and lowering costs for businesses and consumers",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Extent to which the proposed project will communicate scientific results through peer-reviewed journal.",
+        "quote": "Extent to which the proposed project will communicate scientific results through peer-reviewed journal",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Ability of the project to advance industry adoption.",
+        "quote": "Ability of the project to advance industry adoption",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Adequacy of proposed project management systems, including the ability to track scope, cost, and schedule progress and changes.",
+        "quote": "Adequacy of proposed project management systems, including the ability to track scope, cost, and schedule progress and changes",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Adequacy of contingency funding based on quality of cost estimate and identified risks.",
+        "quote": "Adequacy of contingency funding based on quality of cost estimate and identified risks",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Degree to which the applicant clearly describes and thoughtfully considers the approach and critical path.",
+        "quote": "Degree to which you clearly describe and thoughtfully consider the approach and critical path",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Identification of target market, competitors, and distribution channels for the proposed technology.",
+        "quote": "Identification of target market, competitors, and distribution channels for the proposed technology",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Identification of known or perceived barriers to market penetration, accompanied by a plan to address those barriers.",
+        "quote": "Identification of known or perceived barriers to market penetration, to be accompanied by a plan to address those barriers",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Sufficiency of the facilities to support the work.",
+        "quote": "Sufficiency of the facilities to support the work",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Level of participation by project participants as evidenced by letters of commitment and how well they are integrated into the Workplan.",
+        "quote": "Level of participation by project participants as evidenced by letters of commitment and how well they are integrated into the Workplan",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Replicability: degree to which the proposed project's approaches are replicable and extensible to commercial-scale systems.",
+        "quote": "Replicability: Degree to which the proposed project's approaches are replicable and extensible to commercial-scale systems",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Project security: adequacy and clarity of the security risk assessment and management discussion, including preliminary cybersecurity, physical security, internal and external threat identification, and response planning.",
+        "quote": "Project security: Adequacy and clarity of the security risk assessment and management discussion, including preliminary cybersecurity, physical security, internal and external threat identification, and response planning",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Project TEA: adequacy of the details in the preliminary TEA to justify viability and feasibility of the project and the value proposition and timeline of the technology to be replicated.",
+        "quote": "Project TEA: Adequacy of the details in the preliminary TEA to justify viability and feasibility of the project and the value proposition and timeline of the technology to be replicated",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Impact of DOE funding: degree to which DOE funding is necessary to achieve the project's objectives.",
+        "quote": "Impact of DOE funding: Degree to which DOE funding is necessary to achieve the project's objectives",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Safety history: demonstrated safety performance history of all team organizations.",
+        "quote": "Safety history: Demonstrated safety performance history of all team organizations",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Team roles: clarity and appropriateness of the roles of the team members.",
+        "quote": "Team roles: Clarity and appropriateness of the roles of the team members",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Project schedule: overall reasonableness of the integrated project schedule based on the complexity of the proposal.",
+        "quote": "Project schedule: Overall reasonableness of the integrated project schedule based on the complexity of the proposal",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Milestone clarity: strength and level of clarity in the definition of the project phases, metrics, integrated project schedule, and go/no-go criteria.",
+        "quote": "Milestone clarity: Strength and level of clarity in the definition of the project phases, metrics, integrated project schedule, and go/no-go criteria",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Program policy factor the Selection Official may consider: technological diversity compared with the existing DOE project portfolio and other projects selected under the NOFO.",
+        "quote": "The degree to which the proposed project exhibits technological diversity when compared with the existing DOE project portfolio and other projects selected as part of the subject NOFO",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Program policy factor: degree to which the proposed project, including proposed cost share, optimizes the use of available DOE funding to achieve programmatic objectives.",
+        "quote": "The degree to which the proposed project, including proposed cost share, optimizes the use of available DOE funding to achieve programmatic objectives",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Program policy factor: level of industry involvement and demonstrated ability to accelerate demonstration and commercialization and overcome key market barriers.",
+        "quote": "The level of industry involvement and demonstrated ability to accelerate demonstration and commercialization and overcome key market barriers",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Program policy factor: degree to which the proposed project is likely to lead to increased high-quality employment and manufacturing in the United States.",
+        "quote": "The degree to which the proposed project is likely to lead to increased high-quality employment and manufacturing in the United States",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Program policy factor: degree to which the project will accelerate transformational technological advances in areas industry by itself is not likely to undertake because of technical and financial uncertainty.",
+        "quote": "The degree to which the proposed project will accelerate transformational technological advances in areas that industry by itself is not likely to undertake because of technical and financial uncertainty",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Program policy factor: degree to which the project contributes to a desired geographic distribution of projects (considering past awards and current applications).",
+        "quote": "The degree to which the proposed project contributes to a desired geographic distribution of projects (considering past awards and current applications)",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Program policy factor: degree to which the project will procure U.S. iron, steel, manufactured products, and construction materials.",
+        "quote": "The degree to which the proposed project will procure U.S. iron, steel, manufactured products, and construction materials",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Program policy factor: degree to which the proposed project enables new and expanding market segments.",
+        "quote": "The degree to which the proposed project enables new and expanding market segments",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Program policy factor: degree to which the project's solution or strategy will maximize deployment or replication.",
+        "quote": "The degree to which the project's solution or strategy will maximize deployment or replication",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      }
+    ]
+  }
+}

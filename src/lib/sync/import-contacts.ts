@@ -1,4 +1,4 @@
-import { MAX_TAGS, prepareImportRows, tagsNotAdded, type PreparedRow } from "@/lib/contacts/prepare-import";
+import { fitCustom, MAX_TAGS, prepareImportRows, tagsNotAdded, type PreparedRow } from "@/lib/contacts/prepare-import";
 import { validateCustom } from "@/lib/fields/validate";
 import { dndOn, type GhlContact, type GhlDndChannel } from "@/lib/ghl/types";
 import { isRecord } from "@/lib/record";
@@ -46,14 +46,17 @@ function customOf(c: GhlContact, fields: Fields, notes: string[]): Record<string
     const def = fields.byGhlId.get(id);
     if (def) input[def.key] = fromGhlValue(def.type, value);
   }
-  const checked = validateCustom(fields.defs.map((d) => ({ ...d, required: false })), input);
+  // C576 fix round 1 (EN900): text past its field's bound is cut to it and noted, not dropped whole (fitCustom)
+  const fitted = fitCustom(fields.defs, input);
+  notes.push(...fitted.warnings);
+  const checked = validateCustom(fields.defs.map((d) => ({ ...d, required: false })), fitted.input);
   if (!checked.ok) {
     for (const [key, reason] of Object.entries(checked.errors)) {
       notes.push(`Field ${key}: ${reason}`);
-      delete input[key];
+      delete fitted.input[key];
     }
   }
-  return input;
+  return fitted.input;
 }
 
 // GHL's do-not-disturb: the whole contact (`dnd`), or per channel, active or permanent (dndOn; engine Task 70). WhatsApp, Google and

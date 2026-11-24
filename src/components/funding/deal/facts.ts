@@ -3,8 +3,10 @@
 // client's own calendar days.
 import { CLOSED_STATUSES } from "@/lib/funding/deal-facts";
 import type { HeadlineFacts, ReaderFacts } from "@/lib/funding/headline";
+import { staffTitle } from "@/lib/funding/items";
 import type { MissingState } from "@/lib/funding/missing";
-import { costPerDollar, OFF_LINK_STATUSES } from "@/lib/funding/offers";
+import type { FeeFigures } from "@/lib/funding/money";
+import { costPerDollar, netIfAddsUp, OFF_LINK_STATUSES, type OfferFigures } from "@/lib/funding/offers";
 import { type FileRecords, type Needs, type Phase, phaseNeeds } from "@/lib/funding/phases";
 import { localDate } from "@/lib/time";
 
@@ -18,7 +20,7 @@ export type RouteSubmission = {
   status: string;
   submitted_at: string | null;
   stips: { status: string; phase?: string }[];
-  offers: { net_disbursed_cents: number | null; published_at: string | null; client_choice: string | null; amount_cents?: number | null; total_repayment_cents?: number | null }[];
+  offers: (Pick<OfferFigures, "amount_cents" | "lender_fees_cents" | "net_disbursed_cents" | "total_repayment_cents" | "payoff_cents"> & { published_at: string | null; client_choice: string | null })[];
 };
 
 export type RouteInput = {
@@ -37,12 +39,13 @@ export type RouteInput = {
   checklistReady: boolean | null; // personal funding's readiness checklist, every lane ready; null without it
   hub: boolean;
   application: { signedAt: string | null }; // F1-6b C433: the deal's contact signed the application request (band.ts applicationSignedAt)
-  wanted: { title: string; state: MissingState }[]; // F1-6b: what the file needs (missingItems' items, §14.3)
+  // F1-6b: what the file needs (missingItems' items, §14.3); `by` (F2-J fix round 1, EN944): the other owners who give it now, by first name
+  wanted: { title: string; state: MissingState; by?: string }[];
   statements: ReaderFacts | null; // F1-6b: the reader's numbers; null for a person who cannot read them, or no statement on the deal
   lenders: { name: string; fits: boolean; declined: boolean; open: boolean }[]; // the joined lenders, best first
   submissions: RouteSubmission[]; // newest first
   mark: "form" | "waiting" | "hidden";
-  feeToInvoice: boolean | null;
+  fee: FeeFigures | null; // F2-A: the fee line, for a money-grant holder only (G8)
   smsConsent: { status: string; captured_at: string } | null; // the contact's newest text consent for status messages
   smsDnd: boolean; // Do not disturb on for texts
 };
@@ -57,7 +60,9 @@ export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs;
   const subs = i.submissions;
   const sent = subs.filter((s) => s.submitted_at !== null);
   const offers = subs.flatMap((s) => s.offers.map((o) => ({ s, o })));
-  const accepted = subs.find((s) => s.status === "accepted" || s.status === "funded") ?? offers.find(({ o }) => o.client_choice === "accepted")?.s ?? null;
+  // F2-H fix round 2 (EN935, 1): a choice counts only while its submission is not declined or withdrawn, as Mark funded reads it (money.ts)
+  const accepted =
+    subs.find((s) => s.status === "accepted" || s.status === "funded") ?? offers.find(({ s, o }) => o.client_choice === "accepted" && !OFF_LINK_STATUSES.includes(s.status))?.s ?? null;
   const asked = i.requests.filter((q) => ITEM_KINDS.includes(q.kind));
   const accept = (status: string) => status === "accepted" || status === "done"; // an authorization asked on the link is "done" once given
   const firstSent = sent.map((s) => s.submitted_at!).sort()[0] ?? null;
@@ -87,6 +92,7 @@ export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs;
       ...phaseNeeds({
         requests: asked,
         submissions: subs.map((s) => ({ status: s.status, stips: s.stips, offers: s.offers.map((o) => ({ published: o.published_at !== null })) })),
+        chosen: records.accepted, // F2-K (C586): once the client chose, a lender still to answer needs nobody
       }),
       // fix round 2 (EN731, N3): a file received on any link waits for a person, a turned-off link's too, as the band says
       documents: phaseNeeds({ requests: asked, submissions: [] }).documents || i.wanted.some((w) => w.state === "received"),
@@ -105,7 +111,7 @@ export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs;
       grants: inForce.map((g) => ({ label: g.label, on: day(g.captured_at) })),
       documents: {
         received: i.wanted.filter((w) => w.state === "received").length,
-        items: i.wanted.map((w) => ({ title: w.title, accepted: w.state === "accepted" })),
+        items: i.wanted.map((w) => ({ title: staffTitle(w.title), accepted: w.state === "accepted", ...(w.by && { by: w.by }) })), // F2-K (C586): staff words
       },
       numbers: i.numbers,
       hub: i.hub,
@@ -117,12 +123,12 @@ export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs;
       sent: { names: unique(sent.map((s) => s.lender)), firstOn: firstSent ? day(firstSent) : null },
       offers: offers.map(({ s, o }) => ({
         lender: s.lender,
-        netCents: o.net_disbursed_cents,
+        netCents: netIfAddsUp(o), // Most cash skips figures that do not add up (F2-1 fix round 2)
         published: o.published_at !== null,
         offLink: OFF_LINK_STATUSES.includes(s.status),
         choice: o.client_choice,
         waitingItems: CLOSED_STATUSES.includes(s.status) ? 0 : s.stips.filter((t) => t.status !== "cleared").length,
-        costPerDollar: costPerDollar({ amount_cents: o.amount_cents ?? null, total_repayment_cents: o.total_repayment_cents ?? null, net_disbursed_cents: o.net_disbursed_cents })?.value ?? null,
+        costPerDollar: costPerDollar(o)?.value ?? null,
       })),
       chosen: accepted?.lender ?? null,
       // §14.2: the conditions to fund, the open funding-phase stips of the accepted submission (the client's pick)
@@ -130,7 +136,7 @@ export function routeFacts(i: RouteInput): { records: FileRecords; needs: Needs;
       statements: i.statements,
       mark: i.mark,
       fundedOn: isDay(i.custom.funded_on) ? i.custom.funded_on : null,
-      feeToInvoice: i.feeToInvoice,
+      fee: i.fee,
       // the send gate's text consent (EN654 (d)): the newest consent for status texts granted, and texts not turned off
       textsSince: i.smsConsent?.status === "granted" && !i.smsDnd ? day(i.smsConsent.captured_at) : null,
     },

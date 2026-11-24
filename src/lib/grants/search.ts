@@ -27,6 +27,7 @@ const Q_MAX = 200;
 export const SOURCE_NAMES: Readonly<Record<string, string>> = {
   grants_gov: "Grants.gov",
   sam_listings: "SAM.gov Assistance Listings",
+  ca_grants_portal: "California Grants Portal",
   staff: "Entered by staff",
 };
 export const sourceName = (key: string): string => SOURCE_NAMES[key] ?? "Another source";
@@ -133,8 +134,9 @@ const SUPERSET: Readonly<Record<FinderStatus, string>> = {
   program_only: "and(data_origin.eq.live,record_type.eq.program)",
   historical: `and(${LIVE_OPPORTUNITY},or(source_status.eq.archived,archive_date.not.is.null))`,
   upcoming: `and(${LIVE_OPPORTUNITY},source_status.in.(forecasted,upcoming))`,
-  open: `and(${LIVE_OPPORTUNITY},source_status.in.(posted,open))`,
-  closed: `and(${LIVE_OPPORTUNITY},source_status.in.(closed,posted,open))`,
+  // active: the California Grants Portal's posted (readsAsPosted); SAM.gov's active listings are programs, left out by record_type
+  open: `and(${LIVE_OPPORTUNITY},source_status.in.(posted,open,active))`,
+  closed: `and(${LIVE_OPPORTUNITY},source_status.in.(closed,posted,open,active))`,
   unverified: `and(${LIVE_OPPORTUNITY},source_status.not.in.(closed,archived))`,
 };
 const superset = (statuses: readonly FinderStatus[]) => (Object.keys(SUPERSET) as FinderStatus[]).filter((s) => statuses.includes(s)).map((s) => SUPERSET[s]).join(",");
@@ -160,8 +162,11 @@ export async function reviewedDeadlines(supabase: Supabase, agencyId: number, id
 export const statusInput = (r: ListRecord, reviewed: Reviewed): StatusInput =>
   ({ ...r, reviewed_deadline: reviewed.get(`${r.id}:${r.content_hash}`) ?? null }) as unknown as StatusInput; // the table's checks hold these unions
 
-/** Searches the grants (see the top of this file). `now` decides each status; the deadline window counts from today in New York. */
-export async function searchOpportunities(supabase: Supabase, q: FinderQuery, { agencyId, now = new Date() }: { agencyId: number; now?: Date }): Promise<{ rows: FinderRow[]; total: number }> {
+/** Searches the grants (see the top of this file). `now` decides each status; the deadline window counts from today in New York. `only`: just
+ *  these records, ranked as without it (Task 47: the programs that may cover our services; shortcut: the ids go in the address, fine for a few
+ *  hundred programs; past that, filter through an embed of grant_program_details instead). */
+export async function searchOpportunities(supabase: Supabase, q: FinderQuery, { agencyId, now = new Date(), only }: { agencyId: number; now?: Date; only?: readonly number[] }): Promise<{ rows: FinderRow[]; total: number }> {
+  if (only?.length === 0) return { rows: [], total: 0 };
   const today = localDate(now, "America/New_York");
   const filtered = (count: boolean) => {
     let query = supabase.from("grant_opportunities").select(LIST_COLUMNS, { count: count ? "exact" : undefined })
@@ -186,6 +191,7 @@ export async function searchOpportunities(supabase: Supabase, q: FinderQuery, { 
       detail(`award_floor_cents.lte.${c},and(award_floor_cents.is.null,award_ceiling_cents.lte.${c})`);
     }
     if (q.status.length > 0) query = query.or(superset(q.status));
+    if (only) query = query.in("id", [...only]);
     return query.order("open_date", { ascending: false, nullsFirst: false }).order("id", { ascending: false });
   };
   const from = (q.page - 1) * FINDER_PAGE;
@@ -320,9 +326,10 @@ const squash = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").re
 /**
  * A source's text (Grants.gov sends titles with entities and descriptions as HTML) as plain paragraphs: entities read, tags dropped,
  * scripts and styles dropped with their content, a paragraph per block element, <br> and blank line. Walked with a stack, so deep nesting
- * cannot exhaust the call stack.
+ * cannot exhaust the call stack. `limit`: the most of the markup read (Phase 3 Task 7: an official page passes OFFICIAL_LIMITS.maxChars and
+ * refuses a longer page itself, so its text is never cut short).
  */
-export function sourceText(html: string | null | undefined): string[] {
+export function sourceText(html: string | null | undefined, limit = MAX_HTML): string[] {
   if (!html) return [];
   const lines: string[] = [];
   let line = "";
@@ -331,7 +338,7 @@ export function sourceText(html: string | null | undefined): string[] {
     if (t) lines.push(t);
     line = "";
   };
-  const stack: (T.ChildNode | "end")[] = [...parseFragment(html.slice(0, MAX_HTML)).childNodes].reverse();
+  const stack: (T.ChildNode | "end")[] = [...parseFragment(html.slice(0, limit)).childNodes].reverse();
   while (stack.length > 0) {
     const node = stack.pop()!;
     if (node === "end") flush();

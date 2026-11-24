@@ -7,7 +7,7 @@ export type Instrument = "grant" | "cooperative_agreement" | "procurement_contra
 export type CloseTimeBasis = "stated" | "source_default" | "unknown";
 
 export type NormalizedOpportunity = {
-  source_key: "grants_gov" | "sam_listings"; source_id: string; record_type: "opportunity" | "program"; backend: "legacy" | "simpler" | null;
+  source_key: "grants_gov" | "sam_listings" | "ca_grants_portal"; source_id: string; record_type: "opportunity" | "program"; backend: "legacy" | "simpler" | null;
   opportunity_number: string | null; simpler_id: string | null; title: string; funder_name: string | null; funder_code: string | null;
   official_url: string; additional_info_url: string | null; instruments: Instrument[]; source_status: string;
   open_date: string | null; close_date: string | null; close_date_text: string | null; rolling: boolean; archive_date: string | null;

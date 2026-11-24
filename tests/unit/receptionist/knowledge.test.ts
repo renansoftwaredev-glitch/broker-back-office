@@ -204,7 +204,9 @@ describe("keptPage's text passes the loader's check as one text (fix round 1, I1
     const cases: [string, string][] = [
       ["<p>Serving Tampa since 1998. 2024 was our best year yet.</p>", "Serving Tampa since 1998."],
       ["<p>Our office is in Tampa, FL 33602</p><p>2020 winner of Best Plumber in the county.</p>", "Our office is in Tampa, FL 33602"],
-      ["<p>We began with 5. Dollars were short then, and we grew.</p>", "We began with 5."],
+      // C600 fix round 2 (EN1002): the shared amount shapes need the figure and the money word together, so "5. Dollars" across two sentences
+      // is no amount and both are kept (the check on the whole still passes, below)
+      ["<p>We began with 5. Dollars were short then, and we grew.</p>", "We began with 5. Dollars were short then, and we grew."],
     ];
     for (const [body, kept] of cases) {
       const page = keptPage(html(body), "Joe's");

@@ -27,7 +27,7 @@ import { TRADE_FACTS, TRADES, type Trade } from "@/lib/demo/trades";
 import { toCents } from "@/lib/money";
 import { wordProblem } from "@/lib/receptionist/checks";
 import { createServerSupabase } from "@/lib/supabase/server";
-import { attempt, CODE_MESSAGES, dbFailure, fail, invalid, phone, planSetArgs, recordId, type Supabase, timeZone } from "./common";
+import { attempt, CODE_MESSAGES, dbFailure, fail, invalid, phone, planSetArgs, recordId, sessionUserId, type Supabase, timeZone } from "./common";
 import type { ActionResult } from "./result";
 
 const CALENDAR = { name: "Service visits", slug: "service-visits" }; // D-e 2
@@ -62,13 +62,12 @@ export type SiteNotice = { read: boolean; words: string };
 // DM001's words before anything else is read or made.
 async function ownerSession(): Promise<{ supabase: Supabase; userId: string; agencyId: number }> {
   const supabase = await createServerSupabase();
-  const { data: auth } = await supabase.auth.getUser();
-  if (!auth.user) throw fail("Sign in to continue.");
-  const { data, error } = await supabase.from("agency_members").select("agency_id").eq("user_id", auth.user.id).eq("role", "owner");
+  const userId = await sessionUserId(supabase); // SEC-1: a full MFA session (aal2)
+  const { data, error } = await supabase.from("agency_members").select("agency_id").eq("user_id", userId).eq("role", "owner");
   if (error) throw dbFailure(error, "check your role");
   if (!data?.length) throw fail(CODE_MESSAGES.DM001!);
   if (data.length > 1) throw fail("Your account owns more than one agency, which is not supported yet.");
-  return { supabase, userId: auth.user.id, agencyId: data[0]!.agency_id };
+  return { supabase, userId, agencyId: data[0]!.agency_id };
 }
 
 // The prospect, read with the member's own session: none unless they own its agency.
@@ -158,8 +157,9 @@ const saveSchema = z
 // The words the receptionist reads (the services and the area) pass its word checks, as every stored fact does (RC009).
 function checkWords(data: { services: string[]; area: string }, business: string): void {
   const errors: Record<string, string> = {};
-  if (data.services.some((s) => wordProblem(s, business, true))) errors.services = "Use plain service names: no prices, offers, links, phone numbers or promises";
-  if (wordProblem(data.area, business, true)) errors.area = "Use plain words for the area: no prices, offers, links, phone numbers or promises";
+  // C600 fix 2b: a demo prospect is never a funding client (the demo line refuses one), so a bare figure ("50k BTU") is plain words
+  if (data.services.some((s) => wordProblem(s, business, true, false))) errors.services = "Use plain service names: no prices, offers, links, phone numbers or promises";
+  if (wordProblem(data.area, business, true, false)) errors.area = "Use plain words for the area: no prices, offers, links, phone numbers or promises";
   if (Object.keys(errors).length > 0) throw invalid(errors);
 }
 
@@ -221,6 +221,10 @@ const siteNotice = (website: string | null, site: Prefill | null): SiteNotice =>
 export async function startProspect(input: z.input<typeof startSchema>): Promise<ActionResult<{ prospectId: number; clientId: number; form: ProspectForm; notice: SiteNotice }>> {
   return attempt(async () => {
     const { supabase, userId, agencyId } = await ownerSession();
+    // C609: our own agency only, before anything is read or made (demo_prospect_save refuses anyone else too, but after the client exists)
+    const open = await supabase.rpc("demo_line_open");
+    if (open.error) throw dbFailure(open.error, "check the demo line");
+    if (open.data !== true) throw fail(CODE_MESSAGES.DM006!);
     const data = parsed(startSchema, input);
     const trade = TRADE_FACTS[data.trade];
     const pack = step(await supabase.from("packs").select("version").eq("key", trade.pack).order("version", { ascending: false }).limit(1).maybeSingle(), "read the trade's pack");

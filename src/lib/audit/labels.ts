@@ -248,6 +248,50 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant_outcome.record": "Recorded a grant decision",
   "grant_outcome.correct": "Corrected a grant decision",
   "grant_closeout.record": "Recorded a grant closeout",
+  // grants Phase 3 Task 3: grant_source_register and grant_source_approve, the platform owner's (on the platform's own agency)
+  "grant_source.register": "Added a grant source",
+  "grant_source.approve": "Recorded that a grant source's terms allow its use",
+  // grants Phase 3 Task 5: the grant_knowledge_* writers (a shared item's on the platform's own agency)
+  "grant_knowledge.add": "Added a grant knowledge item",
+  "grant_knowledge.review": "Recorded the license check of a knowledge item",
+  "grant_knowledge.exclude": "Excluded a knowledge item from use",
+  "grant_knowledge.revoke": "Revoked the license of a knowledge item",
+  "grant_knowledge.unexclude": "Took a knowledge item off the excluded list", // Task 5 fix round 1 (M4)
+  "grant_knowledge.playbook_save": "Saved a grant playbook",
+  // grants Phase 3 Task 15: the grant_ai_rule_* writers (a funder-level rule's on the platform's own agency)
+  "grant_ai_rule.record": "Recorded a funder's AI-use rule",
+  "grant_ai_rule.approve": "Approved a funder's AI-use rule",
+  "grant_ai_rule.supersede": "Replaced a funder's AI-use rule",
+  // grants Phase 3 Task 22: the funder research review writers (grant_profile_review_* and grant_profile_item_*)
+  "grant_profile_review.save": "Saved a review of funder research",
+  "grant_profile_review.approve": "Approved funder research",
+  "grant_profile_item.add": "Added a statement to funder research",
+  "grant_profile_item.remove": "Removed a statement from funder research",
+  // grants Phase 3 Task 29: grant_brief_request and the staff edits of a brief (grant_brief_claim_add, grant_brief_claim_remove)
+  "grant_brief.request": "Asked for a strategy brief",
+  "grant_brief_claim.add": "Added a statement to a strategy brief",
+  "grant_brief_claim.remove": "Removed a statement from a strategy brief",
+  // grants Phase 3 Task 33: grant_application_stage_move, grant_brief_submit, grant_brief_approve and grant_signoff_add
+  "grant_application.stage_move": "Moved a grant application to another stage",
+  "grant_brief.submit": "Submitted a strategy brief for approval",
+  "grant_brief.approve": "Approved a strategy brief",
+  "grant_signoff.add": "Recorded a sign-off on a strategy brief",
+  // grants Phase 3 Task 39: grant_consent_record and grant_consent_revoke
+  "grant_consent.record": "Recorded a client's permission to use a document",
+  "grant_consent.revoke": "Revoked a client's permission to use a document",
+  // grants Phase 3 Task 43a: grant_settings_services_save and the program writers (grant_program_candidate_add, _set, _verify, _retire)
+  "grant_settings.services_save": "Changed the services we sell and the states we cover",
+  "grant_program.candidate_add": "Added a program lead",
+  "grant_program.candidate_set": "Changed a program lead",
+  "grant_program.verify": "Checked a program against its official page",
+  "grant_program.retire": "Retired a program",
+  // grants Phase 3 Task 47: grant_disclosure_record and grant_disclosure_review
+  "grant_disclosure.record": "Recorded that the client was told a grant may pay for our services",
+  "grant_disclosure.review": "Reviewed a disclosure to the client",
+  // grants Phase 3 Task 49: grant_watched_page_add (the platform owner)
+  "grant_watched_page.add": "Started checking an official page automatically",
+  // grants Phase 3 Task 48a: grant_watched_page_set (the platform owner's Stop watching and Watch again)
+  "grant_watched_page.set": "Changed the automatic checks of an official page",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

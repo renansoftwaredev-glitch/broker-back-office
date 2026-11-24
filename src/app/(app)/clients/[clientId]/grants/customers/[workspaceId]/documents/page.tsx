@@ -5,7 +5,7 @@ import { DocumentUpload } from "@/components/grants/document-upload";
 import { LinkDocumentForm } from "@/components/grants/link-document-form";
 import { NotInPlan } from "@/components/not-in-plan";
 import { canManageBilling, getClient, getClientPowers, getMemberRoles, parseId } from "@/lib/data/load";
-import { getWorkspace, linkableDocuments, loadDocuments, loadUnscannedPolicy } from "@/lib/grants/data";
+import { getWorkspace, linkableDocuments, loadApplicationTitles, loadDocuments, loadUnscannedPolicy } from "@/lib/grants/data";
 import { documentView, type UnscannedPolicy } from "@/lib/grants/documents";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -34,14 +34,18 @@ export default async function DocumentsPage({ params }: PageProps<"/clients/[cli
   const workspace = await getWorkspace(parseId(workspaceId));
   if (!workspace || workspace.clientId !== client.id) notFound();
   const supabase = await createServerSupabase();
-  const [records, policy, powers, linkable] = await Promise.all([
+  const [records, policy, powers, linkable, applications] = await Promise.all([
     loadDocuments(supabase, workspace.id),
     loadUnscannedPolicy(supabase, client.agency_id),
     getClientPowers(client.id),
     workspace.archived ? [] : linkableDocuments(supabase, workspace.id),
+    loadApplicationTitles(supabase, workspace.id),
   ]);
   const base = `/clients/${client.id}/grants/customers/${workspace.id}`;
-  const views = records.map((r) => documentView(r, { policy, archived: workspace.archived, timeZone: client.timezone }));
+  const titles = new Map(applications.map((a) => [a.id, a.label]));
+  const views = records.map((r) => documentView(r, { policy, archived: workspace.archived, timeZone: client.timezone, applications: titles }));
+  // Task 39: a signed permission form is one of the customer's documents that can be opened (stored, not blocked)
+  const forms = views.filter((v) => v.canOpen).map((v) => ({ id: v.id, label: `${v.name} (${v.kind})` }));
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -58,7 +62,7 @@ export default async function DocumentsPage({ params }: PageProps<"/clients/[cli
         ) : (
           <ul className="flex flex-col" aria-label="Documents">
             {views.map((doc) => (
-              <DocumentRow key={doc.id} doc={doc} workspaceId={workspace.id} evidenceHref={`${base}/evidence`} />
+              <DocumentRow key={doc.id} doc={doc} workspaceId={workspace.id} evidenceHref={`${base}/evidence`} documents={forms} applications={applications} />
             ))}
           </ul>
         )}

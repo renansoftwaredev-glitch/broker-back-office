@@ -6,7 +6,7 @@ import { FormError, SelectField, TextAreaField, TextField } from "@/components/t
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { saveAgreement } from "@/lib/actions/lenders";
-import { AGREEMENT_TERMS, type AgreementTerms, agreementTermWords, ENDS_ON_HINT, type TermKey, termFormValue } from "@/lib/funding/lenders";
+import { AGREEMENT_TERMS, type AgreementTerms, agreementTermWords, ENDS_ON_HINT, RENEWAL_CHECK_HINT, type TermKey, termFormValue } from "@/lib/funding/lenders";
 import { isRecord } from "@/lib/record";
 
 // A lender agreement on the lender page (Funding Task 21, spec §5.3): its terms in words, "not stated" for every one left blank (never a
@@ -137,7 +137,7 @@ export function AgreementForm({
                 {...shared}
                 inputMode={t.kind === "money" ? "decimal" : "numeric"}
                 defaultValue={value}
-                hint={t.kind === "money" ? "In dollars" : t.kind === "months" ? "In months" : "In days"}
+                hint={t.kind === "money" ? "In dollars" : t.kind === "months" ? "In months" : t.key === "renewal_check_days" ? RENEWAL_CHECK_HINT : "In days"}
               />
             );
           return (

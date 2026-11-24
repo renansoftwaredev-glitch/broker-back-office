@@ -1,12 +1,13 @@
 import { z } from "zod";
 import { PLACEHOLDERS, type PlaceholderContext } from "@/lib/automation/placeholders";
+import { findSensitive } from "@/lib/funding/sensitive";
 import { MAX_SIGNERS } from "./signers";
 
 // Fields on a document's pages (Task 85b), pure, so the field editor, the signer page, the actions, the engine step and the tests share
 // them; signing_fields checks the same again. A box is a fraction of the page as it is displayed (after its /Rotate, inside its CropBox),
 // from the top-left corner (I20): what a person sees in the editor is where it is drawn.
 
-export const FIELD_KINDS = ["signature", "initials", "name", "date_signed", "text", "checkbox"] as const;
+export const FIELD_KINDS = ["signature", "initials", "name", "date_signed", "text", "checkbox", "number", "dropdown", "radio"] as const;
 export type FieldKind = (typeof FIELD_KINDS)[number];
 export const FIELD_WORDS: Record<FieldKind, string> = {
   signature: "Signature",
@@ -15,9 +16,38 @@ export const FIELD_WORDS: Record<FieldKind, string> = {
   date_signed: "Date signed",
   text: "Text",
   checkbox: "Checkbox",
+  number: "Number",
+  dropdown: "Dropdown",
+  radio: "Radio group",
 };
 // filled by the signing itself (the typed or drawn signature, the name, the day); the signer types or ticks the rest (M15)
 export const SIGNED_KINDS: readonly FieldKind[] = ["signature", "initials", "name", "date_signed"];
+// Task ES-2a (item 10): the kinds the signer fills themselves, each required or optional
+export const FILLED_KINDS: readonly FieldKind[] = ["text", "checkbox", "number", "dropdown", "radio"];
+// a dropdown and a radio group carry their options: 1 to 20, each 1 to 80 characters, no two the same (signing_fields checks the same)
+export const CHOICE_KINDS: readonly FieldKind[] = ["dropdown", "radio"];
+export const MAX_OPTIONS = 20; // [A]
+// a number as typed: an optional minus, digits, an optional decimal point with digits after it, at most 15 digits; no thousands
+// separators (private.signing_number_ok). ES-2a fix round 1 (item 13): and none the database's masking would change (a card's number,
+// signing_field_fill's redact_text check), found by the same rules (findSensitive is private.sensitive_kind's twin)
+const NUMBER = /^-?[0-9]+(\.[0-9]+)?$/;
+export const isNumberValue = (value: string): boolean => NUMBER.test(value) && value.replace(/[-.]/g, "").length <= 15 && findSensitive(value) === null;
+// ES-2a fix round 1 (item 6, review R2): every kind but a checkbox prints its value as a line of text, which must fit at 6 pt (MIN_FIT_SIZE):
+// a box at least 8 points tall (the first size tried is 0.75 x the height). A checkbox's mark may sit in a smaller box.
+export const MIN_TEXT_BOX = 8;
+export const tooSmallToPrint = (kind: FieldKind, heightPoints: number): boolean => kind !== "checkbox" && heightPoints < MIN_TEXT_BOX;
+export const tooSmallWords = (f: { kind: string; page: number; label?: string | null }): string =>
+  `"${fieldName(f)}" is too small to print a line of text. Make it at least ${MIN_TEXT_BOX} points tall (about 3 mm).`;
+// ES-2a fix round 1b: and wide enough for one character at 6 pt inside its padding: 8 points (Noto Sans's widest characters, a dash or a
+// CJK one, are 6 points), 12 for a typed signature (the script face's widest capitals, Œ and H, are about 9 points). Fix round 2 (I2): a name
+// box 72 points (about 1 inch), initials 30 (three wide script capitals, "WWW", are 24.3 points at 6 pt), a date-signed box 61 (the longest
+// date, "September 30, 2026", is 56.4 points at 6 pt, plus its padding); a name, initials or typed signature then never refuses, it prints
+// smaller, then cut (pdf.ts), and the certificate holds it whole.
+const FLOORS: Partial<Record<FieldKind, [number, string]>> = { signature: [12, "one character"], name: [72, "a name"], initials: [30, "initials"], date_signed: [61, "the date"] };
+export const minTextWidth = (kind: FieldKind): number => FLOORS[kind]?.[0] ?? MIN_TEXT_BOX;
+export const tooNarrowToPrint = (kind: FieldKind, widthPoints: number): boolean => kind !== "checkbox" && widthPoints < minTextWidth(kind);
+export const tooNarrowWords = (f: { kind: FieldKind; page: number; label?: string | null }): string =>
+  `"${fieldName(f)}" is too narrow to print ${FLOORS[f.kind]?.[1] ?? "one character"}. Make it at least ${minTextWidth(f.kind)} points wide (about ${Math.round((minTextWidth(f.kind) * 25.4) / 72)} mm).`;
 export const MAX_FIELDS = 100; // [A]
 const MAX_PAGES = 100; // as MAX_PDF_PAGES (pdf.ts, which this file must not import: the editor runs in the browser)
 
@@ -53,13 +83,20 @@ export const fieldSchema = z
     required: z.boolean().default(true),
     label: z.string().trim().max(80, "Use 80 characters or fewer").refine((t) => !CONTROL.test(t), NO_CONTROL).nullish(),
     prefill: z.enum(PREFILL_KEYS, "Choose a value from the list").nullish(),
+    options: z
+      .array(z.string().trim().min(1, "Leave no option empty").max(80, "Use 80 characters or fewer for each option").refine((t) => !CONTROL.test(t), NO_CONTROL))
+      .max(MAX_OPTIONS, `Use at most ${MAX_OPTIONS} options`)
+      .refine((list) => new Set(list.map((o) => o.toLowerCase())).size === list.length, "Use each option once")
+      .nullish(),
   })
   .refine((f) => fifth(f.x) + fifth(f.w) <= 1 + 1e-9 && fifth(f.y) + fifth(f.h) <= 1 + 1e-9, INSIDE)
   .refine((f) => !f.prefill || f.kind === "text", "Only a text field can be filled in from the record")
+  .refine((f) => !CHOICE_KINDS.includes(f.kind) || (f.options?.length ?? 0) > 0, "Give the list at least one option")
   .transform((f) => {
     const x = fifth(f.x);
     const y = fifth(f.y);
-    return { ...f, x, y, w: Math.min(fifth(f.w), fifth(1 - x)), h: Math.min(fifth(f.h), fifth(1 - y)), label: f.label || null, prefill: f.prefill ?? null };
+    const options = CHOICE_KINDS.includes(f.kind) ? f.options! : null; // only a dropdown or a radio group keeps options
+    return { ...f, x, y, w: Math.min(fifth(f.w), fifth(1 - x)), h: Math.min(fifth(f.h), fifth(1 - y)), label: f.label || null, prefill: f.prefill ?? null, options };
   });
 export type Field = z.output<typeof fieldSchema>;
 export const fieldsSchema = z.array(fieldSchema).max(MAX_FIELDS, `Place at most ${MAX_FIELDS} fields`);
@@ -78,10 +115,10 @@ export const fieldName = (f: { kind: string; page: number; label?: string | null
 /** A field's value in words: a ticked box says so (fix round 1, I1). */
 export const valueWords = (kind: string, value: string): string => (kind === "checkbox" ? "ticked" : value);
 
-/** The signer's required fields still empty: the text and checkbox fields they fill (not those filled from the record, nor by signing). */
+/** The signer's required fields still empty: the fields they fill (FILLED_KINDS; not those filled from the record, nor by signing). */
 export function missingRequired(fields: readonly { id: number; kind: string; required: boolean; prefill?: string | null }[], values: Record<number, string | boolean | null | undefined>): number[] {
   return fields
-    .filter((f) => (f.kind === "text" || f.kind === "checkbox") && f.required && !f.prefill)
+    .filter((f) => FILLED_KINDS.includes(f.kind as FieldKind) && f.required && !f.prefill)
     .filter((f) => {
       const value = values[f.id];
       return value === undefined || value === null || value === false || (typeof value === "string" && value.trim() === "");

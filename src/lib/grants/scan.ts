@@ -6,3 +6,15 @@ export async function scanFile(bytes: Uint8Array): Promise<"clean" | "infected" 
   void bytes;
   return "unscanned";
 }
+
+/**
+ * The agency's rule for a file's scan (spec §11, F3), the one rule the extraction job and the writer's page read follow: infected and
+ * scan_failed are never read; an unscanned file is read under allow, never under block (GR010), and under ask only once someone chose Read it
+ * anyway (GR009 until then).
+ */
+export function scanVerdict(scanned: "clean" | "infected" | "unscanned" | "scan_failed", policy: string, acked: boolean): "read" | "blocked" | "ask" {
+  if (scanned === "infected" || scanned === "scan_failed") return "blocked";
+  if (scanned === "clean" || policy === "allow") return "read";
+  if (policy === "block") return "blocked";
+  return acked ? "read" : "ask";
+}

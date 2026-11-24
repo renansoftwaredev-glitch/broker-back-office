@@ -1,0 +1,15 @@
+[
+  { "payment_cents": 38900, "every": "daily", "monthly_cents": 816900 },
+  { "payment_cents": 0, "every": "daily", "monthly_cents": 0 },
+  { "payment_cents": 100000000000, "every": "daily", "monthly_cents": 2100000000000 },
+  { "payment_cents": 100000, "every": "weekly", "monthly_cents": 433333 },
+  { "payment_cents": 3, "every": "weekly", "monthly_cents": 13 },
+  { "payment_cents": 1, "every": "weekly", "monthly_cents": 4 },
+  { "payment_cents": 2, "every": "weekly", "monthly_cents": 9 },
+  { "payment_cents": 3, "every": "every_2_weeks", "monthly_cents": 7 },
+  { "payment_cents": 250000, "every": "every_2_weeks", "monthly_cents": 541667 },
+  { "payment_cents": 1, "every": "every_2_weeks", "monthly_cents": 2 },
+  { "payment_cents": 500000, "every": "monthly", "monthly_cents": 500000 },
+  { "payment_cents": null, "every": "weekly", "monthly_cents": null },
+  { "payment_cents": 38900, "every": null, "monthly_cents": null }
+]

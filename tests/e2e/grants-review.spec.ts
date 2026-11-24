@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { deadlineWords, zonedInstant } from "@/lib/grants/status";
 import { addDays, localDate } from "@/lib/time";
-import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
+import { axe, type Credentials, hydrated, localQuery, loginWithMfa, openMenu } from "./helpers";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, superuser } from "./users";
 
 // Manual grants, the review queue and the requirement review (grant intelligence Task 22, spec §9.7, §9.8, §10; R1, R2, F2, F4; Review Focus
@@ -30,6 +30,8 @@ const SENTENCES = ["Applicants must be located in Texas.", "Applicants must have
 const WHO = "Arts businesses of any size may apply (synthetic).";
 const WHO_RULE = "Applicants: For-profits other than small businesses (22); Small businesses (23)";
 const GR007 = "This review cannot be approved while official documents are missing.";
+const KNOWLEDGE = "Harbor Arts grant guidance (synthetic e2e review)";
+const KNOWLEDGE_URL = "https://example.org/grants/e2e-harbor-arts/guidance";
 const SHOTS = ".superpowers/sdd/2026-11-13-grant-intelligence/screens";
 const today = localDate(new Date(), "America/Chicago");
 const closes = addDays(today, 60);
@@ -70,6 +72,7 @@ async function removeAll() {
   superuser(`delete from public.grant_applications where opportunity_id in (${mine})`);
   await deleteClientsNamed(CLIENT);
   superuser(`delete from public.grant_opportunities where id in (${mine})`);
+  superuser(`delete from public.grant_knowledge_items where source_url = '${KNOWLEDGE_URL}'`);
 }
 
 test.describe.serial("grant review", () => {
@@ -152,9 +155,10 @@ test.describe.serial("grant review", () => {
     await shots(page, "manual-grant");
     await form.getByRole("button", { name: "Add grant" }).click();
 
-    await expect(page).toHaveURL(new RegExp(`${base}/\\d+$`));
-    await hydrated(page);
+    // Task 44 (carry 2): the form ends on the new grant's verification screen (grants-programs.spec.ts records a check there); its page next
+    await expect(page).toHaveURL(new RegExp(`${base}/programs/grant/\\d+$`));
     grantId = Number(new URL(page.url()).pathname.split("/").at(-1));
+    await open(page, `${base}/${grantId}`);
     const main = page.getByRole("main");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(TITLE);
     const status = main.getByRole("region", { name: "Status and deadline" });
@@ -168,13 +172,22 @@ test.describe.serial("grant review", () => {
   });
 
   test("the owner sees the count on Review and approves the grant there", async ({ page }) => {
+    // Task 43b (ruling T43b-c): an Open grant is approved only after staff check it against its official page; S's check is written as a
+    // fixture (grants-programs.spec.ts records one on the verification screen, Task 44). Fix round 1 (M-3): as grant_program_verify writes it, with the program's details, so
+    // the grant waits under Programs waiting for review and is approved there
+    superuser(`insert into public.grant_program_details (opportunity_id) values (${grantId})`);
+    superuser(`insert into public.grant_program_verifications (owner_agency_id, opportunity_id, status_set, evidence, for_profit_quote, verified_by)
+      select o.owner_agency_id, o.id, 'open', jsonb_build_array(jsonb_build_object('url', o.official_url, 'quote', 'Applications are open until the close date (synthetic).',
+        'seen_at', now())), '${WHO}', u.id
+      from public.grant_opportunities o, auth.users u where o.id = ${grantId} and u.email = '${staffEmail}'`);
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}`);
+    await openMenu(page); // UI-1: the menu's other groups are folded
     await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Review \(\d+ waiting\)$/ }).click();
     await expect(page).toHaveURL(new RegExp(`${base}/review$`));
     await hydrated(page);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Review");
-    const grants = page.getByRole("region", { name: /^Grants waiting for review/ });
+    const grants = page.getByRole("region", { name: /^Programs waiting for review/ });
     const item = grants.getByRole("listitem").filter({ has: page.getByRole("link", { name: TITLE }) });
     await expect(item).toContainText(OFFICIAL);
     await axe(page);
@@ -295,6 +308,7 @@ test.describe.serial("grant review", () => {
     await expect(rules.getByRole("status")).toContainText("Approved the rule");
     await waiting.getByRole("button", { name: "Approve the review" }).click();
     await expect(reviews.getByRole("status")).toContainText(`Approved the review of ${TITLE}`);
+    await expect(waiting).toHaveCount(0); // the refreshed page (Task 42c, carry T41): axe reads the settled page
     await axe(ownerPage);
 
     // the re-check the approval queued, run by the grant worker
@@ -321,12 +335,14 @@ test.describe.serial("grant review", () => {
       from grant_opportunities o where o.id = ${grantId} returning id`);
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}`);
+    await openMenu(page); // UI-1: the menu's other groups are folded
     const menu = page.getByRole("navigation", { name: "Main" }).locator(`a[href="${base}/review"]`); // not the client's Reviews
     const before = Number(/\((\d+) waiting\)/.exec(await menu.ariaSnapshot())?.[1] ?? 0); // the link's accessible name
     superuser(`insert into grant_facts (client_id, workspace_id, claim, value, source, requirement_id, created_by)
       select ${clientId}, ${workspaceId}, 'Cedar is in Bastrop County, rural on the USDA map (synthetic).', '{"outcome": "met"}', 'staff_entry', ${rule!.id}, id
       from auth.users where email = '${staffEmail}'`);
     await open(page, `/clients/${clientId}`);
+    await openMenu(page); // UI-1: the menu's other groups are folded
     await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: `Review (${before + 1} waiting)` })).toBeVisible();
     await open(page, `${base}/review`);
     const judgements = page.getByRole("region", { name: "Judgements waiting for confirmation (1)" });
@@ -338,5 +354,38 @@ test.describe.serial("grant review", () => {
     await shots(page, "review-judgements");
     await link.click();
     await expect(page).toHaveURL(new RegExp(`/grants/applications/${app!.id}#judge-${rule!.id}$`));
+  });
+
+  // Task 38 (spec §14, §16.1; ruling T38-f; carries 26b, 28c): Cedar's brief submitted for approval (its application at strategy_approval, the
+  // brief ready, written as grant_brief_submit leaves them) and a document the agency added that nobody has checked the licence of are listed on
+  // Review, each linking to where it is decided, and the menu's count still equals the page's total.
+  test("Task 38: a brief waiting for approval and a knowledge item waiting for license review are on Review, and the menu counts them", async ({ page }) => {
+    const [app] = localQuery<{ id: number }>(`select id from grant_applications where opportunity_id = ${grantId} and workspace_id = ${workspaceId}`);
+    superuser(`do $$ begin
+      perform set_config('app.grants_seed', 'on', true);
+      update grant_applications set stage = 'strategy_approval' where id = ${app!.id};
+      insert into grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version, status, inputs_hash, built_at, submitted_at)
+      values (${clientId}, ${workspaceId}, ${app!.id}, ${grantId}, 1, 'ready', repeat('b', 64), now() - interval '1 minute', now());
+      insert into grant_knowledge_items (owner_agency_id, scope, doc_type, title, source_url, licence_status, evidence_label, data_origin, retrieved_from)
+      select agency_id, 'global', 'guidance_page', '${KNOWLEDGE}', '${KNOWLEDGE_URL}', 'link_only', 'verified', 'live', 'https://example.org'
+      from clients where id = ${clientId};
+    end $$`);
+    const [item] = localQuery<{ id: number }>(`select id from grant_knowledge_items where source_url = '${KNOWLEDGE_URL}'`);
+    await loginWithMfa(page, owner);
+    await open(page, `${base}/review`);
+    const briefs = page.getByRole("region", { name: /^Briefs waiting for approval \(\d+\)$/ });
+    const brief = briefs.getByRole("listitem").filter({ hasText: TITLE });
+    await expect(brief.getByRole("link", { name: TITLE })).toHaveAttribute("href", `${base}/applications/${app!.id}/strategy`);
+    await expect(brief).toContainText(CEDAR);
+    const knowledge = page.getByRole("region", { name: /^Knowledge items waiting for license review \(\d+\)$/ });
+    await expect(knowledge.getByRole("link", { name: KNOWLEDGE })).toHaveAttribute("href", `${base}/knowledge#knowledge-item-${item!.id}`);
+    // Task 26b: the menu's count is the page's total, the two new lists included
+    const menu = page.getByRole("navigation", { name: "Main" }).locator(`a[href="${base}/review"]`);
+    await expect(menu).toHaveAccessibleName(/^Review \(\d+ waiting\)$/);
+    const counted = Number(/\((\d+) waiting\)/.exec((await menu.textContent()) ?? "")?.[1]);
+    const total = Number(/^(\d+) items? waiting$/.exec(((await page.getByRole("main").getByText(/^\d+ items? waiting$/).textContent()) ?? "").trim())?.[1]);
+    expect(counted).toBe(total);
+    await axe(page);
+    await shots(page, "review-briefs-knowledge");
   });
 });

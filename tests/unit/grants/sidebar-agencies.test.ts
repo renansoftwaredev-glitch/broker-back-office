@@ -17,12 +17,14 @@ vi.mock("@/lib/data/load", async (importOriginal) => ({
   getTrifectaClientIds: async () => new Set<number>(),
   getDemoProspectClientIds: async () => new Set<number>(),
 }));
+// UI-1: the layout reads the folded groups' cookie; none is set here
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn(), usePathname: () => path.current, useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }) }));
 vi.mock("next/link", () => ({
   default: ({ href, children, ...rest }: { href: string; children: ReactNode }) => createElement("a", { href, ...Object.fromEntries(Object.entries(rest).filter(([k]) => k !== "prefetch")) }, children),
 }));
 vi.mock("next/image", () => ({ default: ({ alt }: { alt: string }) => createElement("img", { alt }) }));
-vi.mock("@/lib/shell-client", () => ({ askAttention: async () => 0, askUnread: async () => 0, askProspecting: async () => 0, askGrantReview: async () => 0 }));
+vi.mock("@/lib/shell-client", () => ({ askAttention: async () => 0, askUnread: async () => 0, askProspecting: async () => 0, askGrantReview: async () => 0, askGrantPrograms: async () => 0 }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 import AppLayout from "@/app/(app)/layout";

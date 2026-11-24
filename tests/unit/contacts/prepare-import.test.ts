@@ -257,3 +257,65 @@ test("a required field left out for a sensitive number counts as missing; a requ
   expect(rows[0]!.missing_required).toEqual(["site"]);
   expect(rows[0]!.custom).toEqual({ notes: "[removed]" });
 });
+
+// C576 fix round 1 (EN900 item 2, ruling 49): a value past its field's bound, or a ZIP a spreadsheet shortened, keeps the row
+const homeZip = { key: "home_zip", label: "Home ZIP code", type: "text", options: null, required: false };
+const billing = { key: "billing", type: "email", options: null, required: false };
+
+test("text past 5000 characters is cut to 5000, counted in code points, and the row is kept", () => {
+  const { rows, warnings } = prepareImportRows(
+    [{ email: "a@x.com", custom: { notes: "x".repeat(6000) } }, { email: "b@x.com", custom: { notes: "👨‍👩‍👧".repeat(1001) } }],
+    [notes],
+  );
+  expect(rows.map((r) => r.custom)).toEqual([{ notes: "x".repeat(5000) }, { notes: "👨‍👩‍👧".repeat(1000) }]);
+  expect(warnings).toEqual([
+    { row: 1, message: "custom.notes: cut to 5000 characters" },
+    { row: 2, message: "custom.notes: cut to 5000 characters" },
+  ]);
+});
+
+test("text at the bound is kept as it is, with no warning", () => {
+  const { rows, warnings } = prepareImportRows([{ email: "a@x.com", custom: { notes: "x".repeat(5000) } }], [notes]);
+  expect(rows[0]!.custom).toEqual({ notes: "x".repeat(5000) });
+  expect(warnings).toEqual([]);
+});
+
+// EN902 C: a mended ZIP is said, so a person checks it (webhook and GoHighLevel data most of all)
+test.each([
+  ["2134", "02134", ["custom.home_zip: leading zeros added"]],
+  ["501", "00501", ["custom.home_zip: leading zeros added"]],
+  [" 2134 ", "02134", ["custom.home_zip: leading zeros added"]],
+  ["021341234", "02134-1234", ["custom.home_zip: written as ZIP+4"]],
+  ["30309", "30309", []],
+  ["30309-1234", "30309-1234", []],
+  [" 30309 ", "30309", []],
+])("a ZIP written %j is stored as %j, with the warnings %j", (raw, zip, said) => {
+  const { rows, warnings } = prepareImportRows([{ email: "a@x.com", custom: { home_zip: raw } }], [homeZip]);
+  expect(rows[0]!.custom).toEqual({ home_zip: zip });
+  expect(warnings).toEqual(said.map((message) => ({ row: 1, message })));
+});
+
+test.each(["12", "303091", "30309-12", "ABCDE", "30309 1234"])("a ZIP written %j is left out with a warning, and the row is kept", (raw) => {
+  const { rows, warnings } = prepareImportRows([{ email: "a@x.com", custom: { home_zip: raw, notes: "hi" } }], [homeZip, notes]);
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.custom).toEqual({ notes: "hi" });
+  expect(warnings).toEqual([{ row: 1, message: "custom.home_zip: not a 5-digit ZIP code, left out" }]);
+});
+
+test("a url or email past its bound is left out with a warning, and the row is kept", () => {
+  const { rows, warnings } = prepareImportRows(
+    [{ email: "a@x.com", custom: { site: `https://acme.com/${"a".repeat(5000)}`, billing: `${"b".repeat(250)}@x.com` } }],
+    [site, billing],
+  );
+  expect(rows[0]!.custom).toEqual({});
+  expect(warnings).toEqual([
+    { row: 1, message: "custom.site: over 5000 characters, left out" },
+    { row: 1, message: "custom.billing: over 254 characters, left out" },
+  ]);
+});
+
+test("any other refused custom value still skips the row", () => {
+  const { rows, warnings } = prepareImportRows([{ email: "a@x.com", custom: { home_zip: "02134", system_type: "boiler" } }], [homeZip, systemType]);
+  expect(rows).toEqual([]);
+  expect(warnings).toEqual([{ row: 1, message: "Row skipped. system_type: Must be one of: furnace, ac" }]);
+});

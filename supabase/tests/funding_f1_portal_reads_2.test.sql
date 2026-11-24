@@ -50,13 +50,25 @@ grant select on fx to service_role;
 
 create function pg_temp.h(p text) returns bytea language sql immutable as $$ select sha256(convert_to(p, 'UTF8')) $$;
 -- an application request made through the portal's own steps (the document begun, then the request), as the sign route makes it
+-- ES-2a fix round 1 (item 1): the portal signs only for a browser that passed the emailed code on that link token; this marks the token's
+-- link passed for the browser 'browser' and gives that browser's session hash
+create function pg_temp.passed(p_client bigint, p_token bytea) returns bytea language sql security definer as $$
+  insert into private.link_identities (link_id, client_id, link_hash, session_hash, session_expires_at, passed_at)
+  select l.id, l.client_id, p_token, sha256('browser'::bytea), now() + interval '1 hour', now() from private.document_link_by_token(p_client, p_token) l where l.id is not null
+  on conflict (link_id) do update set link_hash = excluded.link_hash, session_hash = excluded.session_hash, session_expires_at = excluded.session_expires_at,
+    passed_at = excluded.passed_at;
+  select sha256('browser'::bytea)
+$$;
+grant execute on function pg_temp.passed(bigint, bytea) to authenticated, service_role;
 create function pg_temp.request(p_file text, p_answers text) returns bigint language sql as $$
   select (public.link_application_sign((select f from fx), pg_temp.h('own-' || p_file),
             (select id from public.link_application_document_begin((select f from fx), pg_temp.h('own-' || p_file), 1000, '\x01', 'v1')),
-            sha256(convert_to(p_answers, 'UTF8')), 2) ->> 'request_id')::bigint
+            sha256(convert_to(p_answers, 'UTF8')), 2, null, pg_temp.passed((select f from fx), pg_temp.h('own-' || p_file))) ->> 'request_id')::bigint
 $$;
 create function pg_temp.keep(p_file text, p_request bigint, p_lines text[], p_client bigint default null) returns void language sql as $$
-  select public.link_application_text(coalesce(p_client, (select f from fx)), pg_temp.h('own-' || p_file), p_request, p_lines)
+  -- ES-2a fix round 3 (P1): with the browser's pass, which the definer reads before any lock
+  select public.link_application_text(coalesce(p_client, (select f from fx)), pg_temp.h('own-' || p_file), p_request, p_lines,
+                                      pg_temp.passed(coalesce(p_client, (select f from fx)), pg_temp.h('own-' || p_file)))
 $$;
 create function pg_temp.view(p_file text) returns jsonb language sql as $$
   select public.link_portal_view((select f from fx), pg_temp.h('own-' || p_file))
@@ -82,7 +94,7 @@ grant select on rq to service_role;
 select is((select string_agg(r || ':' || p, ',') from unnest(array['anon', 'authenticated', 'service_role']) r, unnest(array['select', 'insert', 'update', 'delete']) p
            where has_table_privilege(r, 'private.funding_application_texts', p)),
   null, 'the kept text is no API role''s, the service role included: only its definer writes it and link_portal_view reads it');
-select is((select string_agg(r || ':' || has_function_privilege(r, 'public.link_application_text(bigint, bytea, bigint, text[])', 'execute'), ',' order by r)
+select is((select string_agg(r || ':' || has_function_privilege(r, 'public.link_application_text(bigint, bytea, bigint, text[], bytea)', 'execute'), ',' order by r)
            from unnest(array['anon', 'authenticated', 'service_role']) r),
   'anon:false,authenticated:false,service_role:true', 'the definer is the service role''s only');
 select is((select string_agg(p.oid::regprocedure::text, ', ') from pg_proc p

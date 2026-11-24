@@ -60,7 +60,7 @@ const nextConfig: NextConfig = {
       { source: "/p/:token", headers: PRIVATE_LINK },
       { source: "/d/:path*", headers: PRIVATE_LINK },
       { source: "/s/:token", headers: PRIVATE_LINK },
-      { source: "/s/:token/:action(view|consent|sign|paper|decline|hand-off)", headers: PRIVATE_LINK },
+      { source: "/s/:token/:action(view|consent|sign|paper|decline|hand-off|fit)", headers: PRIVATE_LINK },
       { source: "/s/:token/document", headers: SIGNING_DOCUMENT },
       { source: "/i/:token", headers: PRIVATE_LINK }, // the customer's invoice (Task 34a)
       { source: "/e/:path*", headers: PRIVATE_LINK }, // the customer's estimate and its answer route (Task 36)
@@ -87,9 +87,19 @@ const nextConfig: NextConfig = {
   // Task F1-3b (C404): the statement worker's scan opens each PDF in a worker thread whose code is a string (src/lib/funding/statement-scan.ts),
   // so file tracing cannot see its import of pdfjs-dist: the files it loads are listed here for that route. Grants Task 7: the grant worker's
   // fact extraction reads PDFs through the same scan (src/lib/grants/extract/text.ts), so its route lists them too
+  // Task ES-2a: the signed copy and the fit check read their fonts and HarfBuzz's subsetter from disk (src/lib/signing/fonts.ts). "/**"
+  // puts the Latin and script fonts and the wasm (about 2 MB) in every function, since the send action's dry run can stamp on any page.
+  // The 14 MB CJK font is in /s/** and /d/** by the lines below, and the tracer also follows fonts.ts's own reads into every route that
+  // imports it, which since fix round 2's box and option checks is every send path and the workflow step: 117 of 197 functions in the
+  // Release 10.17 build (2026-11-23; 78 client pages, 1 HQ and 1 agency page, 22 under /s/ and /d/, 8 under /b/, 1 under /e/, 5 under
+  // /api/hooks/, 1 at /api/engine), each 30 MB or more, the largest 35.4 MB. Fonts load lazily, so the copy costs only bundle size, well under
+  // Vercel's 250 MB. Keeping the CJK read out of the shared paths is parked as C606.
   outputFileTracingIncludes: {
     "/api/statement-worker": ["./node_modules/pdfjs-dist/package.json", "./node_modules/pdfjs-dist/legacy/build/*.mjs"],
     "/api/grants/worker": ["./node_modules/pdfjs-dist/package.json", "./node_modules/pdfjs-dist/legacy/build/*.mjs"],
+    "/**": ["./src/assets/fonts/NotoSans-*.ttf", "./src/assets/fonts/GreatVibes-Regular.ttf", "./node_modules/harfbuzzjs/dist/harfbuzz-subset.wasm"],
+    "/s/**": ["./src/assets/fonts/NotoSansCJKjp-Regular.ttf"],
+    "/d/**": ["./src/assets/fonts/NotoSansCJKjp-Regular.ttf"],
   },
   turbopack: {
     rules: {

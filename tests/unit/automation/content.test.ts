@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { clientCopyProblem, contentCheck, hasCardNumber, isStatusOnly, STATUS_ONLY_PACKS } from "@/lib/automation/content";
+import { clientCopyProblem, contentCheck, hasCardNumber, isStatusOnly, STATUS_ONLY_PACKS, twilioOff } from "@/lib/automation/content";
+import { twilioCard } from "@/lib/connectors/twilio/spec";
 
 const sms = { channel: "sms", purpose: "transactional", firstSms: false, businessName: "Northside" } as const;
 const email = { ...sms, channel: "email" } as const;
@@ -197,6 +198,13 @@ describe("status-only packs", () => {
     expect(isStatusOnly("funding")).toBe(true);
     expect(isStatusOnly("credit-repair")).toBe(true);
     for (const other of ["home-services", "Funding", "funding ", "", null]) expect(isStatusOnly(other)).toBe(false);
+  });
+  // Ruling EN962 (F2-N): of the status-only packs only credit repair may not use Twilio, the Twilio card's one hidden pack; the SQL twin
+  // private.twilio_off names funding the same way (funding_f2_n.test.sql)
+  test("twilioOff: credit repair only, the Twilio card's hidden pack", () => {
+    expect(STATUS_ONLY_PACKS.filter(twilioOff)).toEqual(["credit-repair"]);
+    for (const other of ["funding", "home-services", "", null]) expect(twilioOff(other)).toBe(false);
+    expect(twilioCard.hiddenForPacks).toEqual(STATUS_ONLY_PACKS.filter(twilioOff));
   });
   test("the TypeScript list is the one in the newest migration that defines private.status_only_sms", () => {
     const dir = "supabase/migrations";

@@ -1,0 +1,48 @@
+{
+  "recorded": "live 2026-11-24, rerun fr6r2",
+  "kind": "grant_support",
+  "key": "e1/d-submission",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 1518,
+    "output": 130
+  },
+  "costMicrocents": 867200,
+  "input": "Claims to check:\n[0] claim: Applications are due by 5:00 p.m. Eastern Time on March 15, 2027.\nquote: Applications are due by 5:00 p.m. Eastern Time on March 15, 2027.\n\n[1] claim: The project narrative may not exceed 15 pages.\nquote: The project narrative may not exceed 15 pages\n\n[2] claim: The project narrative must be single spaced, in a 12-point font.\nquote: single spaced, in a 12-point font\n\n[3] claim: The budget justification may not exceed 5 pages.\nquote: The budget justification may not exceed 5 pages.\n\n[4] claim: A letter of commitment is required from each partner.\nquote: A letter of commitment is required from each partner.\n\n[5] claim: Letters of support are limited to three per application.\nquote: Letters of support are limited to three per application.\n\n[6] claim: Applications submitted after the deadline will not be reviewed.\nquote: Applications submitted after the deadline will not be reviewed.\n\n[7] claim: Applicants should allow at least 4 weeks to complete SAM.gov registration.\nquote: Applicants should allow at least 4 weeks to complete SAM.gov registration.\n<document>\nD. Application and Submission Information. Applications are due by 5:00 p.m. Eastern Time on March 15, 2027. The project narrative may not exceed 15 pages, single spaced, in a 12-point font. The budget justification may not exceed 5 pages. A letter of commitment is required from each partner. Letters of support are limited to three per application. Applications submitted after the deadline will not be reviewed. Applicants should allow at least 4 weeks to complete SAM.gov registration. For example, an applicant that starts registration on February 20 may not finish before the deadline. The funding opportunity number is RMR-27-4410062.\n</document>",
+  "output": {
+    "answers": [
+      {
+        "index": 0,
+        "answer": "yes"
+      },
+      {
+        "index": 1,
+        "answer": "yes"
+      },
+      {
+        "index": 2,
+        "answer": "yes"
+      },
+      {
+        "index": 3,
+        "answer": "yes"
+      },
+      {
+        "index": 4,
+        "answer": "yes"
+      },
+      {
+        "index": 5,
+        "answer": "yes"
+      },
+      {
+        "index": 6,
+        "answer": "yes"
+      },
+      {
+        "index": 7,
+        "answer": "yes"
+      }
+    ]
+  }
+}

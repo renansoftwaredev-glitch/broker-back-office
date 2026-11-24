@@ -135,6 +135,14 @@ describe("the dry run: the stand-in answers the truth, nothing leaves the machin
     expect((await runEval(fixtures, { model: SONNET, client: split }))[0]!.wrongValues).toContain("open positions");
   });
 
+  it("AIO-1 Part B fix round 1 (L4): payees are checked against their pages as the worker checks them, so an invented name is flagged", async () => {
+    const fixtures = only("trace-numbers");
+    expect((await runEval(fixtures, { model: SONNET, client: standIn(fixtures) }))[0]!.flags).not.toContain("payee_unconfirmed");
+    const invented = standIn(fixtures, (_name, answer: Answer) => ({ ...answer, periods: answer.periods.map((p) => ({ ...p, lender_payments: p.lender_payments.map((l) => ({ ...l, payee: "Invented Lending Group" })) })) }));
+    const [result] = await runEval(fixtures, { model: SONNET, client: invented });
+    expect(result!.flags).toContain("payee_unconfirmed");
+  });
+
   it("a wrong page, or a doctored total read as if it added up, fails the bar", async () => {
     const fixtures = only("basic-table", "doctored");
     const paged = standIn(fixtures, (name, answer: Answer) =>

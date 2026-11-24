@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { defineConfig } from "@playwright/test";
-import { ANET_MOCK_URL, ANTHROPIC_MOCK_URL, ANTHROPIC_TEST_KEY, APP_PORT, AUDIT_SITE_MOCK_URL, CALENDLY_MOCK_URL, DNS_MOCK_URL, PLACES_MOCK_URL, APP_URL, GOOGLE_MOCK_URL, GOOGLE_TEST_CLIENT, RESEND_MOCK_URL, STRIPE_MOCK_URL, STRIPE_TEST, TWILIO_MOCK_URL } from "./tests/e2e/app-url"; // also loads .env.local (Supabase URL and keys for the app, global setup and tests)
+import { ANET_MOCK_URL, ANTHROPIC_MOCK_URL, ANTHROPIC_TEST_KEY, APP_PORT, AUDIT_SITE_MOCK_URL, CALENDLY_MOCK_URL, DNS_MOCK_URL, PLACES_MOCK_URL, APP_URL, GOOGLE_MOCK_URL, GOOGLE_TEST_CLIENT, OFFICIAL_DOCS_MOCK_URL, RESEND_MOCK_URL, STRIPE_MOCK_URL, STRIPE_TEST, TWILIO_MOCK_URL } from "./tests/e2e/app-url"; // also loads .env.local (Supabase URL and keys for the app, global setup and tests)
 import { GHL_MOCK_URL } from "./tests/e2e/mock-ghl";
 
 // The secret of POST /api/worker for this run: the app gets it through webServer.env, the specs read it from process.env. Workers load
@@ -18,8 +18,7 @@ export default defineConfig({
   // One worker: the specs that use the GHL mock share its port, and the sync worker run by tests/e2e/crm-flow.spec.ts picks up
   // any client's queued job, which would take the job that tests/e2e/sync-settings.spec.ts is looking at.
   workers: 1,
-  // Ruling EN844: the PC runs a game at full CPU during test runs, so the budgets fit a loaded machine. A test that still times out at
-  // these budgets, or sees a wrong value, is a real failure.
+  // budgets for a loaded PC (EN841, EN844: a game keeps the CPU at 100% during gates); a spec's own longer test timeout stays
   timeout: 120_000,
   expect: { timeout: 15_000 },
   use: { baseURL: APP_URL, actionTimeout: 45_000, navigationTimeout: 45_000 },
@@ -74,6 +73,12 @@ export default defineConfig({
       SIMPLER_GRANTS_BASE_URL: "http://127.0.0.1:9",
       SAM_API_KEY: "",
       SAM_BASE_URL: "http://127.0.0.1:9",
+      USASPENDING_BASE_URL: "http://127.0.0.1:9",
+      NIH_REPORTER_BASE_URL: "http://127.0.0.1:9",
+      NSF_AWARDS_BASE_URL: "http://127.0.0.1:9",
+      CA_GRANTS_BASE_URL: "http://127.0.0.1:9",
+      // grants Phase 3 Task 16: official documents from the official-docs mock that global setup starts (the seed's attachment), never a real site
+      GRANT_DOCS_BASE_URL: OFFICIAL_DOCS_MOCK_URL,
       // Task R6c-2: an outreach domain's records are the DNS stand-in's (outreach-sending.spec.ts), and the outreach workspace's own app is the
       // Google mock's test-only client too, never real keys
       DNS_BASE_URL: DNS_MOCK_URL,

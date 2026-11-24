@@ -1,12 +1,19 @@
 import "server-only";
 // The grant job handlers by kind, which POST /api/grants/worker hands to runGrantWorker. Each later task adds its kind's handler here; a
 // claimed job whose kind has none is failed with no_handler (and reported: private.grant_job_failed, Task 18).
+import { buildBrief } from "./build-brief";
 import { extractDocument } from "./extract-document";
+import { extractSection } from "./extract-section";
 import { fetchDetail } from "./fetch-detail";
+import { fetchOfficialDocument } from "./fetch-official-document";
+import { inferProfile } from "./infer-profile";
 import type { GrantJobHandler, GrantJobKind } from "./queue";
 import { recheck } from "./recheck";
+import { syncAwards } from "./sync-awards";
+import { syncCaPortal } from "./sync-ca-portal";
 import { syncGrantsGov } from "./sync-grants-gov";
 import { syncSam } from "./sync-sam";
+import { watchPage } from "./watch-page";
 
 // Task 18 (spec §9.6): the daily fact expiry. grant_facts_expire tells each affected workspace's people how many expired; Task 20's
 // trigger on grant_facts queues the re-checks.
@@ -22,4 +29,11 @@ export const grantJobHandlers: Partial<Record<GrantJobKind, GrantJobHandler>> = 
   fetch_detail: fetchDetail, // Task 18: one Grants.gov record in full
   expire_facts: expireFacts, // Task 18
   recheck, // Task 20: one application's eligibility re-check, or the fan-out of a changed record's
+  fetch_official_document: fetchOfficialDocument, // Phase 3 Task 7: a grant's documents registered, or one official document read
+  sync_awards: syncAwards, // Phase 3 Task 13: one step of a listing's award records (list, detail or the NIH and NSF additions)
+  extract_section: extractSection, // Phase 3 Task 23: one section of an official document read by the model, or its support check
+  infer_profile: inferProfile, // Phase 3 Task 24: a grant's research profile assembled, with its one analysis call when final
+  build_brief: buildBrief, // Phase 3 Task 35: one of a strategy brief's four calls, and its save after the last
+  sync_ca_portal: syncCaPortal, // Phase 3 Task 45: one page of the California Grants Portal
+  watch_page: watchPage, // Phase 3 Task 50: one check of a watched official page (grants-watch-hourly)
 };

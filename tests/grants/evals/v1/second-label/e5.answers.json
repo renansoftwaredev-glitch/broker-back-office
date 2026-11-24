@@ -1,0 +1,43 @@
+{
+  "labelled_by": "independent-second-labeller",
+  "note": "The Task 27a implementer added this note in pass 2. labelled_by and every value under items are the second labeller's, unchanged (the file was re-written with 2-space indents when the note was added): an independent build agent the controller dispatched (ruling P3-11) to label e5.json. These answers are not gold. Agreement with gold, and how each flagged call was settled, are in tests/grants/evals/README.md. Not reviewed by a grant professional.",
+  "items": [
+    {
+      "id": "E5-01",
+      "status": "current",
+      "check_again": false
+    },
+    {
+      "id": "E5-05",
+      "status": "superseded",
+      "check_again": true
+    },
+    {
+      "id": "E5-09",
+      "status": "current",
+      "check_again": true,
+      "note": "91 days from 2024-05-20 to 2024-08-19, one past the 90-day window."
+    },
+    {
+      "id": "E5-13",
+      "status": "current",
+      "check_again": true
+    },
+    {
+      "id": "E5-17",
+      "status": "not_yet_effective",
+      "check_again": false
+    },
+    {
+      "id": "E5-21",
+      "status": "current",
+      "check_again": false,
+      "note": "Check date is one day before NOT-OD-24-010 takes effect; 84 days against the 90-day reviewer_guidance window."
+    },
+    {
+      "id": "E5-25",
+      "status": "superseded",
+      "check_again": true
+    }
+  ]
+}

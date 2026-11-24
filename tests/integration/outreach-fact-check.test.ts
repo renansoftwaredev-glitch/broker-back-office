@@ -3,6 +3,7 @@
 // result and reasons; with no key nothing is called and nothing is passed; the check's prompt holds the fact sheet and the draft only (never
 // the writer's prompt, the pack's guardrails or what the site said); a person's edit is checked again on save; a demo agency calls no model.
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { aiRun } from "@/lib/ai/run";
 import { draftOutreachForLead, outreachContext, reviseOutreachDraft } from "@/lib/automation/outreach-draft";
 import { runChecks, saveCheck } from "@/lib/outreach/checks-pipeline";
 import { FACT_UNAVAILABLE, factCheck } from "@/lib/outreach/fact-check";
@@ -175,7 +176,7 @@ test("a timeout is unavailable and the check is not passed", async () => {
   const lead = await newLead();
   answers({ sentences: "supported", lateMs: 4_000 });
   const context = await outreachContext(db(), lead.leadId, 1);
-  const result = await runChecks({ structure: valid(lead), ...context, fact: (sheet, r) => factCheck(sheet, r, { deadline: Date.now() + 2_500 }) });
+  const result = await runChecks({ structure: valid(lead), ...context, fact: (sheet, r) => factCheck(sheet, r, { run: aiRun(db(), "fact_check"), deadline: Date.now() + 2_500 }) });
   expect([result.rules, result.fact, result.factReasons]).toEqual([[], "unavailable", [FACT_UNAVAILABLE]]);
   const check = await checkOf(await saveCheck(db(), { leadId: lead.leadId, key: { kind: "draft", step: 1 }, result }));
   expect([check.rules_result, check.fact_result, check.passed]).toEqual(["passed", "unavailable", false]);
@@ -188,7 +189,7 @@ test("with no key nothing is called, the check is unavailable and not passed", a
   const before = mock.requests.length;
   vi.stubEnv("ANTHROPIC_API_KEY", "");
   try {
-    const result = await runChecks({ structure: valid(lead), ...context, fact: (sheet, r) => factCheck(sheet, r) });
+    const result = await runChecks({ structure: valid(lead), ...context, fact: (sheet, r) => factCheck(sheet, r, { run: aiRun(db(), "fact_check") }) });
     expect(result.fact).toBe("unavailable");
     const check = await checkOf(await saveCheck(db(), { leadId: lead.leadId, key: { kind: "draft", step: 1 }, result }));
     expect([check.fact_result, check.passed]).toEqual(["unavailable", false]);
@@ -198,7 +199,7 @@ test("with no key nothing is called, the check is unavailable and not passed", a
   expect(mock.requests.length).toBe(before);
 });
 
-test("a person's edit is checked again on save: the Fact check runs, and a supported edit is passed; with no AI for the account it is unavailable", async () => {
+test("a person's edit is checked again on save: the Fact check runs, and a supported edit is passed; with the model out of reach it is unavailable", async () => {
   const lead = await newLead();
   answers({ structure: valid(lead), email: "unsupported" });
   const { checkId } = await draftOutreachForLead(db(), lead.leadId, 1);
@@ -208,15 +209,16 @@ test("a person's edit is checked again on save: the Fact check runs, and a suppo
   expect(mock.requests.slice(before).map((r) => r.model)).toEqual([CHECKER, CHECKER]);
   const check = await checkOf(edited.checkId);
   expect([check.revision, check.rules_result, check.fact_result, check.passed]).toEqual([2, "passed", "supported", true]);
-  // the account's AI taken away: the edit is saved, the Fact check does not run, and it is not passed
-  ok(await admin.from("client_billing").update({ ai_addon: null }).eq("client_id", own).select("client_id"), "take AI away");
+  // the model out of reach: the edit is saved, the Fact check does not run, and it is not passed. Ruling EN970 (F2-P): our own account has AI
+  // with no add-on, so no key stands in for "no AI" (an outside agency's account without AI is unavailable the same way, aiBlocked)
+  vi.stubEnv("ANTHROPIC_API_KEY", "");
   try {
     const again = await reviseOutreachDraft(owner.client, db(), { clientId: own, checkId: edited.checkId, structure: withWords(lead, "Your site has no way to book online yet.") });
     expect(mock.requests.length - before).toBe(2);
     const unchecked = await checkOf(again.checkId);
     expect([unchecked.fact_result, unchecked.fact_reasons, unchecked.passed]).toEqual(["unavailable", [FACT_UNAVAILABLE], false]);
   } finally {
-    ok(await admin.from("client_billing").update({ ai_addon: "growth" }).eq("client_id", own).select("client_id"), "give AI back");
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-real");
   }
   quiet();
 });

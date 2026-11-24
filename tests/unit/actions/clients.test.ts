@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 type DbError = { code?: string; message?: string };
 const supabase = vi.hoisted(() => ({
   user: { id: "user-1" } as { id: string } | null,
+  aal: "aal2", // SEC-1 fix round 1 (M6): the session's assurance level
   memberships: [{ agency_id: 7 }] as { agency_id: number }[],
   membershipError: null as DbError | null,
   // The stored pack row the action reads for its internal flag (null: no such pack); the match filter it was read with.
@@ -16,7 +17,7 @@ const supabase = vi.hoisted(() => ({
 
 vi.mock("@/lib/supabase/server", () => ({
   createServerSupabase: async () => ({
-    auth: { getUser: async () => ({ data: { user: supabase.user } }) },
+    auth: { getClaims: async () => ({ data: supabase.user ? { claims: { sub: supabase.user.id, aal: supabase.aal } } : null }) }, // SEC-1: aal2 claims
     from: (table: string) => ({
       select: () =>
         table === "packs"
@@ -32,7 +33,7 @@ const revalidate = vi.hoisted(() => vi.fn());
 vi.mock("next/cache", () => ({ revalidatePath: revalidate }));
 
 import { createClientWithPack } from "@/lib/actions/clients";
-import { CODE_MESSAGES } from "@/lib/actions/common";
+import { CODE_MESSAGES, MFA_WORDS } from "@/lib/actions/common";
 
 const valid = {
   name: "Acme HVAC",
@@ -49,6 +50,7 @@ const calls = (name: string) => supabase.rpc.mock.calls.filter(([called]) => cal
 beforeEach(() => {
   revalidate.mockReset();
   supabase.user = { id: "user-1" };
+  supabase.aal = "aal2";
   supabase.memberships = [{ agency_id: 7 }];
   supabase.membershipError = null;
   supabase.pack = { data: { definition: {} }, error: null };
@@ -219,6 +221,12 @@ test.each([
   supabase.memberships = memberships;
   const result = await createClientWithPack(valid);
   expect(result).toMatchObject({ ok: false, error: expect.stringMatching(message) });
+  expect(supabase.rpc).not.toHaveBeenCalled();
+});
+
+test("SEC-1 fix round 1 (M6): a password-only session (aal1) is refused before anything is read or called", async () => {
+  supabase.aal = "aal1";
+  expect(await createClientWithPack(valid)).toEqual({ ok: false, error: MFA_WORDS });
   expect(supabase.rpc).not.toHaveBeenCalled();
 });
 

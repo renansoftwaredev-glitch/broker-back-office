@@ -69,7 +69,7 @@ function valueOf(kind: Kind, text: string): unknown {
 // The funding-readiness checklist of one contact (Funding Task 15, spec §8): the label first, then each lane as "N of M ready" with a bar
 // that shows the same count (Task 98-3e), its blockers as rows with where to fix each one (the inputs below, or `fixes` on the page), the
 // inputs not judged yet, the ones that need a refresh and the ones shown without a pass or fail. Counts and words only, never a score.
-// `lanes` picks the lanes shown, and the inputs asked for: a business funding deal shows the business lane only (Task 36).
+// `lanes` picks the lanes shown, in their order, and the inputs asked for: a business funding deal shows the business lane only (Task 36).
 export function ReadinessCard({ clientId, contactId, today, result, inputs, lanes = ["personal", "business"], fixes = {} }: {
   clientId: number;
   contactId: number;
@@ -90,8 +90,9 @@ export function ReadinessCard({ clientId, contactId, today, result, inputs, lane
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm">{READINESS_LABEL}</p>
-      {lanes.includes("personal") && <LaneView id={`${p}-personal`} name="Personal" lane={result.personal} fixes={fixes} openInputs={openInputs} />}
-      {lanes.includes("business") && <LaneView id={`${p}-business`} name="Business" lane={result.business} fixes={fixes} openInputs={openInputs} />}
+      {lanes.map((lane) => (
+        <LaneView key={lane} id={`${p}-${lane}`} name={lane === "personal" ? "Personal" : "Business"} lane={result[lane]} fixes={fixes} openInputs={openInputs} />
+      ))}
       <div id={`${p}-inputs`}>
         <Collapsible flat title={W.update}>
           <ReadinessForm clientId={clientId} contactId={contactId} today={today} inputs={inputs} lanes={lanes} />

@@ -6,7 +6,7 @@
 // page's contact line reads one place.
 import type { Supabase } from "@/lib/actions/common";
 import { consentsInForce } from "@/lib/consents";
-import { AUTH_KIND_LABELS, type AuthKind, inForce } from "@/lib/funding/authorizations";
+import { AUTH_KIND_LABELS, type AuthKind, inForce, sameSort } from "@/lib/funding/authorizations";
 import { isRecord } from "@/lib/record";
 import { rows } from "./load";
 
@@ -46,10 +46,11 @@ export async function loadFundingConsents(supabase: Supabase, clientId: number, 
     const texts = rows(await supabase.from("authorization_texts").select("id, version").in("id", textIds), "load the authorization texts");
     for (const t of texts) versions.set(t.id, t.version);
   }
-  // FR25, as inForce reads it: the revocation that points at the grant, or a later one of the same contact and kind; the first of them
+  // FR25, as inForce reads it: the revocation that points at the grant, or a later one of the same contact and kind (for a fee consent, of the
+  // same sort: EN901, I1); the first of them
   const revokedOn = (grant: (typeof all)[number]): string | null =>
     all
-      .filter((r) => r.status === "revoked" && (r.revokes_id === grant.id || (r.contact_id === grant.contact_id && r.kind === grant.kind && Date.parse(r.captured_at) > Date.parse(grant.captured_at))))
+      .filter((r) => r.status === "revoked" && (r.revokes_id === grant.id || (sameSort(r, grant) && Date.parse(r.captured_at) > Date.parse(grant.captured_at))))
       .map((r) => r.captured_at)
       .sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
 

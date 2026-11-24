@@ -349,8 +349,9 @@ test("turning GHL texting off leaves the GHL sync token in Vault", async () => {
   expect(audit).toEqual([{ action: "connection.disconnected", after: { provider: "ghl" } }]);
 });
 
-test("a funding client's Text through offers GoHighLevel only", async () => {
-  const c = await ghlClient("GHL funding", "funding");
+// Ruling EN962 (F2-N): a funding account may text through Twilio or GoHighLevel; credit repair through GoHighLevel only
+test("a credit-repair client's Text through offers GoHighLevel only; a funding client's Twilio too", async () => {
+  const c = await ghlClient("GHL credit", "credit-repair");
   const rules = { client_id: c.id, quiet_start: "09:00", quiet_end: "20:00", sunday_start: "12:00", marketing_sms_per_day: 3, sms_per_day: 5, hold_all: false, held_workflow_ids: [] };
   expect(await as(owner, () => saveSendingRules({ ...rules, sms_provider: "twilio" }))).toEqual({
     ok: false,
@@ -359,6 +360,11 @@ test("a funding client's Text through offers GoHighLevel only", async () => {
   });
   expect(await as(owner, () => saveSendingRules({ ...rules, sms_provider: "ghl" }))).toEqual({ ok: true, data: { client_id: c.id } });
   expect((await settingsOf(c.id))?.sms_provider).toBe("ghl");
+  const f = await ghlClient("GHL funding", "funding");
+  for (const provider of ["twilio", "ghl"]) {
+    expect(await as(owner, () => saveSendingRules({ ...rules, client_id: f.id, sms_provider: provider })), provider).toEqual({ ok: true, data: { client_id: f.id } });
+    expect((await settingsOf(f.id))?.sms_provider).toBe(provider);
+  }
 });
 
 // ---------------------------------------------------------------- fix round 1 (review I1, M3, M5)

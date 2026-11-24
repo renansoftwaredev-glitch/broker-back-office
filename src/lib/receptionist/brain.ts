@@ -12,7 +12,8 @@
 // - Task DS-1 (demo spec §4.2, EN808; voice gets the same): urgent words get code's on-call offer, and a code-read yes puts the caller
 //   through; after "are you a person?" or "is this AI?" a yes hands over to a person; a price question says the fee line only when
 //   Context.fee is set (only the demo driver sets it), else the price line. The text runner (text-runner.ts) drives this same function.
-import { addressProblem, addressTurn, addressWords, asksForPersonVoice, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, maskTurn, moneyQuestion, namesFee, namesPlace, notMe, numberBeyond, numbersOnly, plainYes, realYes, saidYes, sameAddress, saysAny, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, wordProblem, yesTo } from "./checks";
+import { addressProblem, addressTurn, addressWords, askedAddress, asksForPersonVoice, asksForVisit, bookingYes, bookYesWord, correctsAddress, endsOnPhoneOrZip, identityQuestion, lifeSafety, lineAddress, maskTurn, moneyQuestion, namesFee, namesPlace, notMe, numberBeyond, numbersOnly, pickedSlot, plainNo, plainYes, realYes, saidYes, sameAddress, saysAny, sameUnit, sensitiveSaid, sentenceProblem, unitOnly, visitDay, wordProblem, yesTo } from "./checks";
+import { localDate, todayWords } from "@/lib/time";
 import { type Fee, LINES, spokenTime, withoutFee } from "./lines";
 import { cardScan, maskVoice } from "./numbers";
 import type { ReceptionistOutcome } from "./outcomes";
@@ -31,6 +32,7 @@ import {
   type SessionKind,
   type Slot,
   textRefusal,
+  visitService,
   toolCall,
   type ToolName,
   type ToolRequest,
@@ -88,6 +90,9 @@ export type Context = {
   fields: readonly string[]; // allowed_fields, "contact.<key>"
   workflows: readonly number[]; // allowed_workflows
   fee: Fee | null; // DS-1 (EN808): set only by the demo driver (risk 5); every other driver passes null (EN514 Q2: no price is spoken)
+  funding: boolean; // C600 fix 2b: the client is on funding (a bare figure such as "50k" is an amount there too; the word checks read it)
+  // DS-8 round 3 (EN831): code asks find_times itself for a visit line (the typed demo); voice leaves it to the model until it is checked
+  codeTimes?: boolean;
 };
 
 export type Turn = { who: "caller" | "receptionist"; text: string };
@@ -95,7 +100,8 @@ export type Next = { kind: "hang_up" } | { kind: "voicemail" } | { kind: "transf
 export type Command =
   | { type: "say"; text: string; interruptible: boolean }
   | { type: "stop" } // clear what is playing (barge-in)
-  | { type: "ask"; ask: number; turns: Turn[] } // stream the model's answer to these turns, tagged with this ask's number
+  // stream the model's answer to these turns, tagged with this ask's number; `facts` go into the model's facts beside the driver's own
+  | { type: "ask"; ask: number; turns: Turn[]; facts: Record<string, string> }
   | { type: "cancel" } // cancel the model's answer in flight
   | { type: "tool"; request: ToolRequest }
   | { type: "card" } // a card number was read: stop and hide the recording, delete it, tell the owner (§8.7)
@@ -143,6 +149,7 @@ export type State = {
   cardRun: string; // memory only (NI4)
   dangerSaid: boolean;
   urgentOffered: boolean; // DS-1: code's on-call offer for urgent words, once a call
+  othersOffered?: boolean; // DS-10 (C554): the typed demo offered the other times after a no to the read-back, once a chat (none in older stored states)
   lifeSafety: boolean;
   key1Playing: boolean; // key 1 on a gas template: the gas line and the prompt are playing; a press now counts as nothing (C2)
   key1At: number | null; // when the prompt finished playing: the second press's window
@@ -272,6 +279,12 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
   };
   // RXc-2 (§8.6): the caller's last turn (masked in the turns), noted as a knowledge gap once per question a call; not one of the model's
   // actions, and its result says nothing
+  // find_times for one of the client's own services (C3), never a deposit one (I6: its booking page); the model's and, in the typed demo,
+  // code's own (DS-8 round 3)
+  const findTimes = (service: Service | null, fromDay?: string) => {
+    if (depositService(ctx.services, service?.id ?? null)) return followUp(LINES.deposit);
+    request({ name: "find_times", input: fromDay ? { from_day: fromDay } : {}, serviceId: service?.id ?? null });
+  };
   const quietGap = () => {
     const question = s.turns.findLast((turn) => turn.who === "caller")?.text ?? "";
     const key = gapKey(question);
@@ -280,12 +293,26 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
     s.quietGaps += 1;
     request({ name: "note_gap", input: { question } }, false);
   };
+  // DS-8 round 3 (EN832 I3): the times code read can still be booked only while no booking is made or in flight: the model is given
+  // them, and code picks from them, only then
+  const onOffer = () => s.slots.length > 0 && s.booked === 0 && !s.waiting.includes("book");
   const ask = () => {
     s.ask += 1;
     s.phase = "thinking";
     Object.assign(s, { askedAt: now, answered: false, sentences: 0, chars: 0, momentSaid: false, dropped: false });
     // DS-1 fix round 1 (EN813 I2): the model's copy holds no fee amount; s.turns keep the line as said
-    out.push({ type: "ask", ask: s.ask, turns: s.turns.map((turn) => (turn.who === "receptionist" ? { ...turn, text: withoutFee(turn.text) } : turn)) });
+    const turns = s.turns.map((turn) => (turn.who === "receptionist" ? { ...turn, text: withoutFee(turn.text) } : turn));
+    // DS-8: what the spoken turns (no tool history) cannot show the model: today in the business's zone, for find_times' from_day, and the
+    // times code last read, by the number book takes, with their service
+    const day = new Date(now);
+    const today = todayWords(ctx.zone, day); // AIO-1 B12: the one form every date-aware prompt reads
+    const offered = !onOffer() ? "" : s.slots.map((slot, i) => `${i + 1} ${spokenTime(slot.start, ctx.zone, day)} (${visitName(slot.serviceId) ?? "your visit"})`).join("; ");
+    out.push({ type: "ask", ask: s.ask, turns, facts: { "call.today": today, ...(offered ? { "call.times_offered": offered } : {}) } });
+  };
+  // EN547 I2: the owner's service name only when it passes the word checks (no amount, link or vendor is ever spoken or given the model)
+  const visitName = (id: number | null) => {
+    const name = serviceName(ctx.services, id);
+    return name !== null && wordProblem(name, ctx.business, false, ctx.funding) === null ? name : null;
   };
   const services = ctx.services.map((service) => service.name);
   // what set_field's guard reads about the call's contact (§8.4, §10.10)
@@ -414,9 +441,10 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         const read = card ? "unclear" : addressTurn(event.text);
         // fix round 6 (EN571 S2; §10.7, EN514 Q2): code speaks the address back, so it must pass the word checks the service name passes (no
         // amount, link or vendor; fix round 6b, EN574: a long house number is no phone number); one that fails is asked for again. Fix round
-        // 6b (EN574 point 2): what is held and spoken is the address alone, without the caller's leading yes, correction or filler words
-        const held = addressWords(event.text);
-        const unspeakable = card || (read === "address" && addressProblem(held, ctx.business) !== null);
+        // 6b (EN574 point 2): what is held and spoken is the address alone, without the caller's leading yes, correction or filler words.
+        // DS-10 fix round 2 (EN855): nor "I'm at" and the like, and of a line that names a time too, only its address
+        const held = askedAddress(event.text);
+        const unspeakable = card || (read === "address" && addressProblem(held, ctx.business, ctx.funding) !== null);
         // fix rounds 1 and 2 (EN556 M1, EN559 R1, R2): the caller is looking it up: the address stays open, with one short line
         if (read === "stall") {
           say(LINES.takeYourTime);
@@ -498,8 +526,14 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         else message();
         break;
       }
-      if (pending && pending.name !== "on_call" && pending.name !== "person" && saidYes(event.text) && !yes.change) {
-        if (pending.name === "book") {
+      // round 4 (EN835 I1): a read-back takes perfect, great, alright and awesome as yes words too; a text link keeps saidYes
+      if (pending && pending.name !== "on_call" && pending.name !== "person" && (pending.name === "book" ? bookYesWord(event.text) : saidYes(event.text)) && !yes.change) {
+        if (pending.name === "text_link") {
+          request({ name: "text_link", input: pending.input, serviceId: pending.serviceId, value: maskTurn(event.text) });
+          break;
+        }
+        // the booking's yes; `break booking` leaves a line that is no plain yes to go on as any turn does (EN832 C1)
+        booking: {
           // fix round 6 (EN571 BL1, N1): only a yes right after a read-back heard to its end books; else the booking is read back again
           if (!pending.heard) {
             bookChoice(pending.choice);
@@ -520,7 +554,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
             // C357 item 5 (N-e): a unit said with the yes ("Yes, but the apartment is 4B") joins the address, and the joined one is read back
             // (the unit the address holds is never said twice); fix round 1 (EN613 M1): only words that name a place are read back as one
             const next = read === "address" && unitOnly(held) ? (sameUnit(held, pending.address) ? pending.address : `${pending.address}, ${held}`) : held;
-            if (read === "address" && namesPlace(next) && addressProblem(next, ctx.business) === null) {
+            if (read === "address" && namesPlace(next) && addressProblem(next, ctx.business, ctx.funding) === null) {
               s.address = next;
               bookChoice(pending.choice);
             } else {
@@ -531,6 +565,8 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
             }
             break;
           }
+          // DS-8 round 3 (EN832 C1): only a plain yes books; any other line goes on as any turn does
+          if (!bookingYes(event.text, yes.rest, pending.address)) break booking;
           s.booking = pending.slot;
           // C312: a call with no contact books with the number the caller typed (RXb-1 makes or matches the contact from it); C334: the
           // address the caller gave goes into the visit's notes, as take_message carries it into the message (NI5), at the business's own
@@ -542,12 +578,25 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
           // own request: the database fills a blank field, notes a filled one for staff); never before this yes
           if (pending.address && fieldRefusal(ADDRESS_FIELD, { ...writes(), byCode: true }) === null)
             request({ name: "set_field", input: { key: ADDRESS_FIELD, value: pending.address } });
-        } else request({ name: "text_link", input: pending.input, serviceId: pending.serviceId, value: maskTurn(event.text) });
-        break;
+          break;
+        }
       }
       // fix round 5 (EN569): no yes to a read-back that held the address: it is not confirmed, so it is let go (nothing was written) and the
-      // next booking asks for it again
-      if (pending?.name === "book" && pending.address !== null) s.address = null;
+      // next booking asks for it again. DS-8 round 4 (EN835 I1): a line with a yes word and no no word that is no plain yes ("Ok, what else
+      // do you have?") keeps it: the next read-back says it again and still needs a plain yes, and nothing is written before that. DS-10 fix
+      // round 1 (EN852 R1): so does the typed demo's offer of the other times below, with the same rules. Fix round 2 (re-review m1): once
+      // that offer is made, a no to a read-back that held none lets the kept address go too (the offer turn itself sets it back)
+      if (pending?.name === "book" && (pending.address !== null || s.othersOffered) && !bookYesWord(event.text)) s.address = null;
+      // DS-10 (C554): the typed demo's first plain no to a read-back offers the other times code read, once; a second no goes on as any turn
+      // does (the model ends the chat politely), and voice keeps its own path. Fix round 1 (review M3): never a denial ("That's not me")
+      const others = pending?.name === "book" ? s.slots.filter((_, i) => i + 1 !== pending.choice) : [];
+      if (ctx.codeTimes && pending?.name === "book" && !s.othersOffered && onOffer() && others.length > 0 && plainNo(event.text) && !notMe(event.text, ctx.caller.firstName)) {
+        s.othersOffered = true;
+        s.slots = others; // review I1: "the second one" counts from the times the caller heard
+        s.address = pending.address; // EN852 R1: the address given is kept for them, read back again and saved only on a plain yes
+        say(LINES.otherTimes(others.map((slot) => spokenTime(slot.start, ctx.zone, new Date(now)))));
+        break;
+      }
       // DS-1 (§9.4 kind 2): urgent words, after life safety: the on-call offer at once, once a call, where on-call people can be reached;
       // anything but a yes to it goes on as any turn does. Fix round 1 (EN813 Minor 2): an identity question in the same turn is answered
       // first (EN514 Q4), and the urgent offer's yes is the one waited for
@@ -568,11 +617,30 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         break;
       }
       const money = moneyQuestion(event.text, services, ctx.business); // fix round 2 (Ruling EN588 R1): the business's own name is no money term
+      // DS-8 round 2 (EN829): a line naming exactly one time on offer picks it by code, whatever the model would ask (find_times again, on
+      // staging); its read-back and the caller's yes book it. Never once a booking is made or in flight (the model answers a second one)
+      // round 3 (EN832 M1): never on a line naming danger or urgent words
+      const picking = onOffer() && danger === null && !saysAny(event.text, ctx.template.urgent);
+      const bookable = ctx.services.filter((service) => !service.deposit).map((service) => service.name);
+      const pick = picking ? pickedSlot(event.text, s.slots.map((slot) => slot.start), ctx.zone, bookable, new Date(now), ctx.codeTimes === true) : null;
       // DS-1 (EN808): the fee line only with a fee set, never the model's
       if (money === "price" && fee) say(LINES.feeQuote(fee));
       else if (money === "price") followUp(LINES.price);
       else if (money === "topic") handover("topic");
-      else ask();
+      else if (pick !== null) {
+        // round 3 (EN832 M2): the read-back's own time said again ("Monday at 9 works", no yes word) keeps the address it read back
+        if (pending?.name === "book" && pending.choice === pick && pending.address !== null) s.address = pending.address;
+        // the address said with it is held as an asked one is (the same checks, masking and read-back), else bookChoice asks for it. DS-10
+        // fix round 1 (EN852 R1): it replaces one kept from before (the offer after a no), on voice too. Fix round 2 (re-review m1): whatever
+        // the visit's place, so a visit at the business's place carries the latest address the caller gave in its notes, never an older one
+        const held = lineAddress(event.text, ctx.funding);
+        if (held !== null && addressProblem(held, ctx.business, ctx.funding) === null) s.address = held;
+        bookChoice(pick);
+      } else if (ctx.codeTimes && s.slots.length === 0 && !s.waiting.includes("find_times") && danger === null && asksForVisit(event.text)) {
+        // DS-8 round 3 (EN831): the typed demo's visit line gets its times from code, whatever the model would ask (Haiku 5.5 asked none, or
+        // others, on the live eval): from the day the line asks for, for the service it names, else the first that books
+        findTimes(visitService(ctx.services, event.text), visitDay(event.text, localDate(new Date(now), ctx.zone)) ?? undefined);
+      } else ask();
       break;
     }
 
@@ -598,7 +666,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
       }
       const thread = [...s.turns, ...s.unplayed].map((turn) => turn.text).join("\n");
       // DS-1 fix round 2 (EN815 Minor 1): while the demo's fee is set, a sentence naming its figure fails as a check does
-      if (sentenceProblem(text, { business: ctx.business, thread, hours: ctx.hours, services }) !== null || (fee !== null && namesFee(text, fee.cents))) {
+      if (sentenceProblem(text, { business: ctx.business, thread, hours: ctx.hours, services, funding: ctx.funding }) !== null || (fee !== null && namesFee(text, fee.cents))) {
         handover("checks");
         break;
       }
@@ -806,11 +874,9 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
     }
     // EN547 m2: the fee the database read with the time; a dry run's time has none, so the call's services decide
     if (slot.fee ?? feeService(ctx.services, slot.serviceId)) say(LINES.fee);
-    // EN547 I2: the owner's service name only when it passes the word checks (no amount, link or vendor is ever spoken), else "your visit"
-    const name = serviceName(ctx.services, slot.serviceId);
     // fix round 5 (EN569): the read-back holds the address the booking carries, so the caller's yes confirms it (the turns keep it masked)
     const when = spokenTime(slot.start, ctx.zone, new Date(now));
-    const what = name !== null && wordProblem(name, ctx.business) === null ? name : "your visit";
+    const what = visitName(slot.serviceId) ?? "visit"; // C542: read back as "for your visit"
     // fix round 6 (EN571 M1): only a visit at the caller's address reads it back (and writes it on the yes); C334's notes still carry it
     const where = slot.address ? s.address : null;
     say(LINES.readBack(when, what, where ?? undefined), true, "read_back", where !== null ? LINES.readBack(when, what, maskVoice(where)) : undefined);
@@ -854,8 +920,7 @@ export function step(previous: State, event: Event, ctx: Context): { state: Stat
         // C3: the model's service, as one of the client's own by id, or refused: its words are never passed on or spoken
         const service = resolveService(ctx.services, call.input.service);
         if (call.input.service !== undefined && !service) return handover("unsure");
-        if (depositService(ctx.services, service?.id ?? null)) return followUp(LINES.deposit);
-        return request({ name: "find_times", input: call.input.from_day ? { from_day: call.input.from_day } : {}, serviceId: service?.id ?? null });
+        return findTimes(service, call.input.from_day);
       }
       case "book":
         return bookChoice(call.input.choice);

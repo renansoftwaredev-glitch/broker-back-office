@@ -131,6 +131,6 @@ test("the same actions go on once the plan holds the lender hub", async () => {
   expect(await saveLender(lender)).toEqual({ ok: true, data: { id: 5 } });
   fake.ok("commissions.select", { client_id: 7 });
   fake.ok("rpc.commission_record", null);
-  expect(await recordCommission({ commission_id: 8, received: "100", received_on: "2026-10-10" })).toEqual({ ok: true, data: { id: 8 } });
+  expect(await recordCommission({ commission_id: 8, received: "100", received_on: "2026-10-10" })).toEqual({ ok: true, data: { id: 8, received_cents: 10_000 } });
   expect(writes().map((c) => c.key)).toEqual(["lenders.insert", "rpc.commission_record"]);
 });

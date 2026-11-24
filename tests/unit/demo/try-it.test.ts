@@ -81,6 +81,27 @@ test("Try again moves focus to the Chat ended heading before its button goes", a
   await act(async () => panel.settle({ ok: false, error: "Could not end the chat. Please try again." }));
 });
 
+// DS-7 (C538): New chat started at once as "Demo caller"; it goes back to the start form, focus in the first-name field
+test("New chat after Chat ended shows the start form with focus in the first-name field; the chat starts only on Start chat, with the name", async () => {
+  await open();
+  actions.endDemoChat.mockResolvedValueOnce({ ok: true, data: { contactPath: "/clients/1/contacts/2", summary: null, visit: null, task: null } });
+  await send("I smell gas");
+  const again = button(DEMO_WORDS.newChat);
+  expect(again).not.toBeNull();
+  await act(async () => again!.click());
+  expect(actions.startDemoChat).not.toHaveBeenCalled();
+  const name = document.getElementById("firstName") as HTMLInputElement | null;
+  expect(name).not.toBeNull();
+  expect(document.activeElement).toBe(name);
+  expect(button(DEMO_WORDS.start)).not.toBeNull();
+  expect(document.querySelector("[role=log]")).toBeNull(); // the ended chat's lines are gone with it
+  actions.startDemoChat.mockResolvedValueOnce({ ok: true, data: { session: "s-2", gen: 1, lines: [{ who: "receptionist", text: "How can I help, Dana?" }] } });
+  name!.value = "Dana";
+  await act(async () => (name!.form as HTMLFormElement).requestSubmit());
+  expect(actions.startDemoChat).toHaveBeenCalledWith({ prospectId: 7, firstName: "Dana" });
+  expect(document.activeElement).toBe(box());
+});
+
 test("an End that fails puts the chat back with focus in the line box", async () => {
   await open();
   actions.endDemoChat.mockResolvedValueOnce({ ok: false, error: "Could not end the chat. Please try again." });

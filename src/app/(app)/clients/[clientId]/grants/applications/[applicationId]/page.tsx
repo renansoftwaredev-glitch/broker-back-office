@@ -3,7 +3,10 @@ import { cache } from "react";
 import { AppLink } from "@/components/app-link";
 import { Section } from "@/components/contact-sections";
 import { ApplicationActions } from "@/components/grants/application-actions";
+import { AssessmentsRow } from "@/components/grants/assessments-row";
+import { RecordDisclosureForm, ReviewDisclosureForm } from "@/components/grants/disclosure-form";
 import { FindingsTable } from "@/components/grants/findings-table";
+import { GuideSteps } from "@/components/grants/guide-steps";
 import { type JudgementItem, JudgementPanel } from "@/components/grants/judgement-panel";
 import { SourceLink } from "@/components/grants/source-line";
 import { ThreeResults } from "@/components/grants/three-results";
@@ -13,14 +16,18 @@ import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data
 import { getClientTeam } from "@/lib/data/team";
 import { dayIn, formatDateTime, humanize } from "@/lib/format";
 import { type CheckTrigger, whatChanged } from "@/lib/grants/check-service";
-import { getWorkspace, loadApplication } from "@/lib/grants/data";
+import { getWorkspace, loadApplication, loadAssessment, loadDisclosure, loadDocuments, loadGuideSnapshot } from "@/lib/grants/data";
+import { TOLD_HOW } from "@/lib/grants/discovery/services";
+import { DOC_KIND_LABELS, type GrantDocKind } from "@/lib/grants/documents";
 import { NV_REASONS, type NvReason } from "@/lib/grants/eligibility";
+import { guideFor } from "@/lib/grants/guide/steps";
 import { httpsUrl, originWords, plainText } from "@/lib/grants/search";
-import { checkedWords, closedOn, ENDED_STAGES, grantStatus, neverRechecked, readiness, type StatusInput } from "@/lib/grants/status";
+import { checkedWords, closedOn, ENDED_STAGES, grantStatus, neverRechecked, readiness, type StatusInput, triggerWords, unsettledWords } from "@/lib/grants/status";
 import { dateWords } from "@/lib/grants/time";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { OpsSections } from "./ops-sections";
+import { localDate } from "@/lib/time";
 
 const getApplication = cache(async (applicationId: number, agencyId: number) => loadApplication(await createServerSupabase(), applicationId, agencyId));
 
@@ -32,10 +39,6 @@ export async function generateMetadata({ params }: PageProps<"/clients/[clientId
 }
 
 const DECISION: Readonly<Record<string, string>> = { eligible: "Eligible", ineligible: "Ineligible", needs_verification: "Needs verification" };
-const TRIGGER: Readonly<Record<string, string>> = {
-  manual: "run by a person", fact_change: "the customer's facts changed", opportunity_change: "the grant's record changed", fact_expired: "a fact expired",
-  review_approved: "the grant's rules were reviewed", scheduled: "the daily re-check",
-};
 const ENDED = new Set<string>(ENDED_STAGES);
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -44,6 +47,9 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 // decision and still offers Withdraw); what changed at the latest check; the findings with their citations and next steps; and the
 // history. Check eligibility runs the check again, except on a closed grant, which is never checked again (ruling T23-c); Withdraw asks why.
 // Judged by hand (Task 23b, ruling T23-e): each `other` rule's staff judgements, recorded here, confirmed or rejected by owners and admins.
+// Phase 3 Task 37 (spec §11, §13): the guide leads the page, one step current, and the three assessments sit in their own row under the three
+// results; the Strategy page is one link away. Task 47 (spec §12.6, §13.2 step 5): on a grant that may cover our services, the client is told
+// so (the words read to them, who, how, the day) and a second person reviews the record; until both are done strategy work cannot start.
 // Checked in the house order: the client is a funding client, the grant
 // desk is on its plan, and the application is one the viewer reaches (row-level security on its workspace: owners and admins every one of
 // the client's, staff the ones assigned to them), else the house 404.
@@ -57,8 +63,17 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
   const workspace = await getWorkspace(found.app.workspace_id);
   if (!workspace) notFound();
   const { app, record: r, review, checks, latest, previous, events, findings, facts, changes, taskOpen, judgements } = found;
-  const [team, roles] = await Promise.all([getClientTeam(client.id), getMemberRoles()]);
+  const supabase = await createServerSupabase();
+  const [team, roles, snapshot, assessment] = await Promise.all([
+    getClientTeam(client.id), getMemberRoles(), loadGuideSnapshot(supabase, client.id, app.id), loadAssessment(supabase, app),
+  ]);
   const emails = new Map(team.map((m) => [m.userId, m.email]));
+  const disclosure = snapshot.mayCoverServices ? await loadDisclosure(supabase, workspace.id, r.id) : null;
+  // the customer's stored documents a disclosure may point to as its evidence (never a vault listing)
+  const evidence = snapshot.mayCoverServices && disclosure === null
+    ? (await loadDocuments(supabase, workspace.id)).filter((d) => d.vault_status === "stored")
+      .map((d) => ({ id: d.id, label: `${d.file_name} (${DOC_KIND_LABELS[d.kind as GrantDocKind] ?? "Other"})` }))
+    : [];
   const who = (id: string | null) => (id === null ? "The automatic re-check" : (emails.get(id) ?? "A former team member"));
 
   const now = new Date();
@@ -98,7 +113,9 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
   }));
   const history = [
     ...events.map((e) => ({ key: `e${e.id}`, at: e.at, text: `${e.from_stage ? `${humanize(e.from_stage)} to ` : ""}${humanize(e.to_stage)}${e.note ? `: ${e.note}` : ""}`, by: who(e.actor) })),
-    ...checks.map((c) => ({ key: `c${c.id}`, at: c.checked_at, text: `Checked: ${DECISION[c.decision] ?? c.decision} (${TRIGGER[c.trigger] ?? "re-check"})`, by: who(c.checked_by) })),
+    // FR-3 (L43; fix round 1, M-1): one account per entry: a person named only when one ran it (who: a former member when gone), the worker's
+    // re-check after a step that could not finish in its own words (triggerWords), never "run by a person" beside "The automatic re-check"
+    ...checks.map((c) => ({ key: `c${c.id}`, at: c.checked_at, text: `Checked: ${DECISION[c.decision] ?? c.decision} (${triggerWords(c.trigger, c.checked_by)})`, by: who(c.checked_by) })),
   ].sort((a, b) => b.at.localeCompare(a.at));
 
   return (
@@ -106,20 +123,62 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
       <PageHeader
         back={{ href: `${wsBase}/applications`, label: "Applications" }}
         title={plainText(r.title)}
-        intro={[workspace.company, plainText(r.funder_name)].filter(Boolean).join(" · ")}
+        // Task 38 (spec §13.1): what the screen is for; the funder goes to the meta line
+        intro={`Tracks whether ${workspace.company} may apply for this grant and what to do next to get its application ready.`}
         meta={
           <span className="flex flex-wrap gap-x-3 gap-y-1">
+            {r.funder_name && <span>{plainText(r.funder_name)}</span>}
             <span>Stage: {humanize(app.stage)}</span>
             <span>Started {dayIn(app.created_at, client.timezone)}</span>
             <AppLink href={`${grants}/${r.id}`}>Open the grant</AppLink>
+            <AppLink href={`${grants}/applications/${app.id}/strategy`}>Strategy</AppLink>
           </span>
         }
       />
 
+      <GuideSteps steps={guideFor(snapshot)} here={`${grants}/applications/${app.id}`} anchors={{ disclosure: "#disclosure", "*": "#application-actions" }} primary
+        openEvidence={snapshot.brief.state === "none" ? null : snapshot.openEvidence} waived={snapshot.signoffs.professional === "waived"} />
+
+      {snapshot.mayCoverServices && (
+        // its own anchor (Section names its heading only): the guide's disclosure step and the review notice link here
+        <div id="disclosure" className="scroll-mt-24">
+          <Section id="disclosure" title="Tell the client this grant may pay for our services">
+            <p className="max-w-[70ch] text-sm text-muted-foreground">
+              This grant may pay for services we sell, so {workspace.company} hears that from us before we advise on it. A second person then reviews
+              the record. Strategy work starts only after both.
+            </p>
+            {disclosure === null ? (
+              open ? <RecordDisclosureForm clientId={client.id} applicationId={app.id} today={localDate(now, client.timezone)} documents={evidence} />
+                : <p className="text-sm text-muted-foreground">Not recorded. This application can no longer change.</p>
+            ) : (
+              <div className="flex min-w-0 flex-col gap-3">
+                <p className="text-sm [overflow-wrap:anywhere]">
+                  {disclosure.client_person_name} was told {TOLD_HOW[disclosure.told_how as keyof typeof TOLD_HOW]?.toLowerCase() ?? "so"} on{" "}
+                  {dayIn(disclosure.told_at, client.timezone)}. Recorded by {person(disclosure.recorded_by)}.
+                </p>
+                {disclosure.second_reviewed_at ? (
+                  <p className="text-sm [overflow-wrap:anywhere]">
+                    {disclosure.second_reviewer === disclosure.recorded_by
+                      ? `Reviewed by the same person, the agency's only member, ${formatDateTime(disclosure.second_reviewed_at, client.timezone)}: ${disclosure.review_note ?? ""}`
+                      : `Reviewed by ${person(disclosure.second_reviewer)}, ${formatDateTime(disclosure.second_reviewed_at, client.timezone)}${disclosure.review_note ? `: ${disclosure.review_note}` : "."}`}
+                  </p>
+                ) : (
+                  <>
+                    <p className="text-sm font-medium text-warning">A second person must review this before strategy work starts.</p>
+                    {open && <ReviewDisclosureForm clientId={client.id} disclosureId={disclosure.id} />}
+                  </>
+                )}
+              </div>
+            )}
+          </Section>
+        </div>
+      )}
+
       <Section id="results" title="Status, decision and preparation time">
         <ThreeResults
           status={status} lastVerifiedAt={r.last_verified_at} timeZone={client.timezone} closed={closed.closed} closedOn={closed.on}
-          decision={decision} reasons={reasons} checked={checkedWords(latest?.checked_at ?? null, now, client.timezone, neverRechecked(app.stage, closed.closed))} ready={readiness(input, app.prep_days, now)} prepDays={app.prep_days}
+          decision={decision} reasons={reasons} unsettled={decision === "needs_verification" && reasons.length === 0 ? unsettledWords(findings) : []} checked={checkedWords(latest?.checked_at ?? null, now, client.timezone, neverRechecked(app.stage, closed.closed))} ready={readiness(input, app.prep_days, now)} prepDays={app.prep_days}
+          reviewed={input.reviewed_deadline !== null}
         />
         {latest && previous && (
           <div className="flex flex-col gap-0.5 text-sm">
@@ -140,11 +199,13 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
             A task to get the missing information is open on {workspace.contact ? <AppLink href={`/clients/${client.id}/contacts/${workspace.contact.id}`}>{workspace.contact.name}</AppLink> : "the customer's primary contact"}. It is completed when the application is withdrawn.
           </p>
         )}
-        <div className="border-t pt-4">
+        <div id="application-actions" className="scroll-mt-24 border-t pt-4">
           <ApplicationActions workspaceId={workspace.id} opportunityId={r.id} applicationId={app.id} checked={latest !== null} ended={ended} closed={closed.closed} />
         </div>
       </Section>
       <OpsSections clientId={client.id} agencyId={client.agency_id} timeZone={client.timezone} applicationId={app.id} workspace={workspace} />
+
+      <AssessmentsRow data={assessment} />
 
       {/* the table is its own card, so the findings are a plain section rather than a card around one */}
       <section aria-labelledby="findings-heading" className="flex min-w-0 flex-col gap-2">
@@ -152,7 +213,7 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
         {latest ? (
           <>
             <p className="meta">
-              Checked {formatDateTime(latest.checked_at, client.timezone)} ({TRIGGER[latest.trigger] ?? "re-check"}). Each requirement cites where the funder states it.
+              Checked {formatDateTime(latest.checked_at, client.timezone)} ({triggerWords(latest.trigger, latest.checked_by)}). Each requirement cites where the funder states it.
             </p>
             {findings.length > 0 ? (
               <FindingsTable findings={findings} facts={facts} checkedStates={checkedStates} links={{ workspace: wsBase, requirements: `${grants}/${r.id}/requirements` }} />

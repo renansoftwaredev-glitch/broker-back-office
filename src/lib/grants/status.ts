@@ -1,5 +1,6 @@
 // What a grant shows as its status, how its deadline reads, and whether there is time to prepare (spec section 6, F2, F4, R3).
 // Pure: no I/O, and `now` is always passed in.
+import { plural } from "@/lib/format";
 import { DAY_MS, localDate } from "@/lib/time";
 import { dateWords, unknownTimeWindow, zonedInstant, zonedWords } from "./time";
 
@@ -45,6 +46,10 @@ function byDeadline(r: StatusInput, now: Date): { underlying: BaseStatus; reason
   return { underlying: "open", reason: "no close date stated", verification: "no_close_date" };
 }
 
+/** Phase 3 Task 45 (spec §4.9's source map): a status that reads as posted, open by its deadline. The California Grants Portal's own word is active. */
+export const readsAsPosted = (r: Pick<StatusInput, "source_key" | "source_status">): boolean =>
+  r.source_status === "posted" || r.source_status === "open" || (r.source_key === "ca_grants_portal" && r.source_status === "active");
+
 // Callers never render `underlying` ("last seen ...") when shown is "test_data".
 export function grantStatus(r: StatusInput, now: Date): { shown: BaseStatus | "unverified" | "test_data"; underlying: BaseStatus; reason: string | null; verification: Verification } {
   let underlying: BaseStatus;
@@ -55,7 +60,7 @@ export function grantStatus(r: StatusInput, now: Date): { shown: BaseStatus | "u
   if (r.record_type === "program") underlying = "program_only";
   else if (r.source_status === "archived" || (r.archive_date !== null && r.archive_date <= localDate(now, "America/New_York"))) underlying = "historical";
   else if (r.source_status === "forecasted" || r.source_status === "upcoming") underlying = "upcoming";
-  else if (r.source_status === "posted" || r.source_status === "open") ({ underlying, reason, verification } = byDeadline(r, now));
+  else if (readsAsPosted(r)) ({ underlying, reason, verification } = byDeadline(r, now));
   else if (r.source_status === "closed") underlying = "closed";
   else {
     underlying = "closed"; // stays non-open for gating, but we do not know the status, so it is never shown as Closed
@@ -107,11 +112,37 @@ export function readiness(r: Pick<StatusInput, "close_date" | "close_at" | "clos
   return { level: daysLeft >= prepDays ? "on_track" : daysLeft >= prepDays / 2 ? "tight" : "not_enough_time", daysLeft };
 }
 
+/** FR-3 (L13, L41): the days left with the deadline they count to (readiness's: the rules review's deadline, else the grant record's), and the days needed with their unit. */
+export const preparationWords = (daysLeft: number, prepDays: number, reviewed: boolean): string =>
+  `${plural(daysLeft, "day")} left to ${reviewed ? "the deadline recorded in the rules review" : "the close date on the grant's record"}; this application usually needs ${plural(prepDays, "day")}`;
+
+const TRIGGER_WORDS: Readonly<Record<string, string>> = {
+  manual: "run by a person", fact_change: "the customer's facts changed", opportunity_change: "the grant's record changed", fact_expired: "a fact expired",
+  review_approved: "the grant's rules were reviewed", scheduled: "the daily re-check",
+};
+/**
+ * FR-3 fix round 1 (M-1): what ran a check, from its trigger. checked_by is null only for the worker (no foreign key clears it), and the
+ * worker saves "manual" when it runs again a first check or an assessment that could not finish (grant-applications.ts, build-brief.ts).
+ */
+export const triggerWords = (trigger: string, checkedBy: string | null): string =>
+  trigger === "manual" && checkedBy === null ? "run again automatically after a step could not finish" : (TRIGGER_WORDS[trigger] ?? "re-check");
+
+export const NO_REASON_RECORDED = "This check recorded no reason, and every finding below is met. Next: choose Check eligibility again.";
+/**
+ * FR-3 (L11): what a NEEDS VERIFICATION check left to settle when it recorded no reason (the engine always records one; an older or hand-saved
+ * check may not), from its own findings: each one not met or not known, with what is missing and its next step; with none, that it runs again.
+ */
+export function unsettledWords(findings: readonly { outcome: string; requirement_text: string; missing: string | null; action: string | null }[]): string[] {
+  const open = findings.filter((f) => f.outcome !== "met");
+  if (open.length === 0) return [NO_REASON_RECORDED];
+  return open.map((f) => `${f.requirement_text}: ${f.missing ? `${f.missing} is missing` : "not settled yet"}.${f.action ? ` Next: ${f.action.replace(/\.$/, "")}.` : ""}`);
+}
+
 // Task 23a (spec §9.4, R3): whether a grant is closed, as grant_application_start refuses it (private.grant_opportunity_closed: archived
 // or past its archive date, closed at the source, or posted past its deadline), and the day of its deadline when that has passed, for
 // "Closed on <date>: the deadline has passed". A closed grant never changes an eligibility decision.
 export function closedOn(r: StatusInput, s: ReturnType<typeof grantStatus>, now: Date): { closed: boolean; on: string | null } {
-  const closed = r.record_type !== "program" && (s.underlying === "historical" || (s.underlying === "closed" && ["closed", "posted", "open"].includes(r.source_status)));
+  const closed = r.record_type !== "program" && (s.underlying === "historical" || (s.underlying === "closed" && (r.source_status === "closed" || readsAsPosted(r))));
   if (!closed) return { closed, on: null };
   const e = effectiveDeadline(r);
   if (e) return { closed, on: now >= e.at ? dateWords(localDate(e.at, e.tz ?? "America/New_York")) : null };

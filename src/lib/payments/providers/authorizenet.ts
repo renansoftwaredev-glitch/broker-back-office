@@ -186,26 +186,36 @@ export const anetRef = (clientId: number, key: string) => `T${createHash("sha256
 const SECRET_MIN_BYTES = 32;
 const PAY = /^([A-Za-z0-9_-]{1,100})\.([A-Za-z0-9_-]{43})$/;
 const REF = /^T[0-9A-F]{19}$/;
-const payTag = (secret: string, body: string) => createHmac("sha256", secret).update(`pay.${body}`).digest("base64url");
+const payTag = (secret: string, body: string, key: string | null) => createHmac("sha256", secret).update(key === null ? `pay.${body}` : `pay.${body}.${key}`).digest("base64url");
 
-/** The /pay/ token: the client and our reference, signed with LINK_TOKEN_SECRET (made by the server only, EN153). Throws LINK_SECRET_MISSING. */
-export function payToken(clientId: number, ref: string, secret = process.env.LINK_TOKEN_SECRET): string {
+/**
+ * The /pay/ token (made by the server only, EN153): the client and our reference, and the HMAC under LINK_TOKEN_SECRET of them and the
+ * reference's own key, which only the database holds (anet_pay_key; Task SEC-2, C592), so the secret alone makes no link. `key` null: a
+ * reference an invoice carried before SEC-2, whose link is the HMAC of the ids alone, as before. Throws LINK_SECRET_MISSING.
+ */
+export function payToken(clientId: number, ref: string, key: string | null, secret = process.env.LINK_TOKEN_SECRET): string {
   if (secret === undefined || Buffer.byteLength(secret, "utf8") < SECRET_MIN_BYTES) throw new Error("LINK_SECRET_MISSING");
   const body = Buffer.from(`${clientId}.${ref}`).toString("base64url");
-  return `${body}.${payTag(secret, body)}`;
+  return `${body}.${payTag(secret, body, key)}`;
 }
 
-/** The token's client and reference, or null for anything else (a changed token, another secret, no secret). */
-export function readPayToken(token: string): { clientId: number; ref: string } | null {
-  const secret = process.env.LINK_TOKEN_SECRET;
-  const match = PAY.exec(token);
-  if (!secret || Buffer.byteLength(secret, "utf8") < SECRET_MIN_BYTES || !match) return null;
-  const [, body, given] = match as unknown as [string, string, string];
-  const expected = Buffer.from(payTag(secret, body));
-  if (expected.length !== Buffer.byteLength(given) || !timingSafeEqual(expected, Buffer.from(given))) return null;
+/** The client and reference a token names, or null for anything not shaped like one. Nothing is checked yet: payTokenOk does, with the key. */
+export function payTokenIds(token: string): { clientId: number; ref: string } | null {
+  const body = PAY.exec(token)?.[1];
+  if (!body) return null;
   const [client, ref, ...rest] = Buffer.from(body, "base64url").toString("utf8").split(".");
   const clientId = Number(client);
   return rest.length === 0 && Number.isSafeInteger(clientId) && clientId > 0 && ref && REF.test(ref) ? { clientId, ref } : null;
+}
+
+/** Whether the token is the server's for its reference's key (null: a link made before SEC-2). False with no secret. */
+export function payTokenOk(token: string, key: string | null): boolean {
+  const secret = process.env.LINK_TOKEN_SECRET;
+  const match = PAY.exec(token);
+  if (!secret || Buffer.byteLength(secret, "utf8") < SECRET_MIN_BYTES || !match) return false;
+  const [, body, given] = match as unknown as [string, string, string];
+  const expected = Buffer.from(payTag(secret, body, key));
+  return expected.length === Buffer.byteLength(given) && timingSafeEqual(expected, Buffer.from(given));
 }
 
 // ---------------------------------------------------------------- the hosted payment page (rows 1-7, 11, 12)
@@ -589,9 +599,12 @@ async function payLink(ctx: PayContext, key: string): Promise<{ providerInvoiceI
   if (!row || row.status === "pending") throw new ProviderError("CONNECTION_MISSING", 400, false, null);
   if (row.status !== "connected") throw new ProviderError(row.last_error_code?.startsWith("ANET_") ? row.last_error_code : "ANET_E00007", 401, false, null);
   const ref = anetRef(ctx.clientId, key);
+  // the reference's own key (SEC-2, C592), the same on every retry of `key`; null: the old link an invoice already carries
+  const own = await ctx.db.rpc("anet_pay_key", { p_ref: ref });
+  if (own.error) throw new DbError("make the pay link's key", own.error.code);
   let url: string;
   try {
-    url = appUrl(`/pay/${payToken(ctx.clientId, ref)}`);
+    url = appUrl(`/pay/${payToken(ctx.clientId, ref, typeof own.data === "string" ? own.data : null)}`);
   } catch (error) {
     throw new ProviderError(error instanceof Error && error.message === "LINK_SECRET_MISSING" ? "LINK_SECRET_MISSING" : "APP_URL_MISSING", 400, false, null);
   }

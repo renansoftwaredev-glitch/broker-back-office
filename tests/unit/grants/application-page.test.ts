@@ -31,7 +31,8 @@ describe("ThreeResults: when the decision was checked (fix wave A, F-A4)", () =>
 });
 
 describe("ThreeResults readiness (Minor 3)", () => {
-  it("counts the days for an open grant", () => expect(results("open", false)).toContain("30 days left; this application usually needs 21"));
+  it("counts the days for an open grant, to the deadline it names (FR-3, L13)", () =>
+    expect(results("open", false).replaceAll("&#x27;", "'")).toContain("30 days left to the close date on the grant's record; this application usually needs 21 days"));
   it.each([["closed", true], ["historical", true], ["program_only", false]])("counts no time for a grant whose status is %s", (underlying, closed) => {
     const out = results(underlying, closed);
     expect(out).not.toContain("On track");

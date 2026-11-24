@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { ProviderError } from "@/lib/automation/errors";
 import type { EmailSender } from "@/lib/connectors/email";
-import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
+import { asOwnAgency, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
 import { tick } from "./engine-fixture";
 
 const admin = localAdmin();
@@ -139,6 +139,27 @@ test("a funding client's email is in its own words: no sources, no revenue, noth
   expect(body).toContain("Funded deals: 0 (0)");
   expect(body).toContain("Fees collected: $0.00 ($0.00)");
   expect(body).not.toMatch(/sources|Revenue|recovered|lender|\bAI\b|Zed/i);
+});
+
+// Task F2-P (Ruling EN970): our own agency's funding client's email has the money lines too (owners hold the money power); no sources
+test("our own funding client's email has the revenue, recovered and installment lines", async () => {
+  const restore = asOwnAgency(fx.agencyId);
+  try {
+    await alertClient();
+    const c = await client("Our Summit", "funding");
+    queue(c, owner.id);
+    const mail = email();
+    await tick({ providers: { email: mail.sender }, alertEmails: emailsOf });
+    expect(mail.sent).toHaveLength(1);
+    const body = mail.sent[0]!.body;
+    expect(body).toContain("Applications in: 0 (0)");
+    expect(body).toContain("Revenue from paid invoices: $0.00 ($0.00)");
+    expect(body).toContain("Money recovered after a reminder: $0.00 ($0.00)");
+    expect(body).toContain("Deposits and installments collected: $0.00 ($0.00)");
+    expect(body).not.toMatch(/sources|lender|\bAI\b/i);
+  } finally {
+    restore();
+  }
 });
 
 test("an alert client in Deleted sends nothing: skipped NO_SENDER (review I-4)", async () => {

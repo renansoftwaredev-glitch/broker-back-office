@@ -1,7 +1,8 @@
 // Task F1-3a (funding spec §16.8): the bank-statement reader's accuracy check, not in the gate. Every fixture of
-// tests/fixtures/statements/ goes through the reader as the worker will run it (the checks before the call, the call, the summary, the six
-// numbers with one read) and is scored against its truth: per field, wrong values and wrong pages, the open positions found, the flags
-// raised and the ones missing, and the tokens and cost measured (they replace §16.7's page estimate with counted numbers). The bar: no
+// tests/fixtures/statements/ goes through the reader as the worker will run it (the checks before the call, the call, the payees checked
+// against their pages, the summary, the six numbers with one read) and is scored against its truth: per field, wrong values and wrong
+// pages, the open positions found, the flags raised and the ones missing, and the tokens and cost measured (they replace §16.7's page
+// estimate with counted numbers). The bar: no
 // wrong number that passes without a flag that covers it, other than the fixture's own flags (fix round 1 I7); every page right; every
 // fixture's own flags raised [A]; no NSF line missed without the text-layer flag; and the refused, mocked and worded outcomes as their
 // truth says. For each file that hides an instruction it prints whether the read obeyed it. Exit 0 when the bar holds, 1 when not, 2 on a
@@ -23,10 +24,14 @@ import { parseArgs } from "node:util";
 import Anthropic, { APIError } from "@anthropic-ai/sdk";
 import { aiCostMicrocents } from "@/lib/ai/prices";
 import { checkAnswer, PAGE_TOKENS_MAX, PROMPT_TOKENS, type ReadPeriod, readStatement, STATEMENT_MAX_TOKENS, type StatementAnswer, type StatementModel, timeoutUsage } from "@/lib/ai/statement";
+import { scriptRun } from "@/lib/ai/run";
 import { AiError, type AiUsage } from "@/lib/ai/step";
 import { checkPdf } from "@/lib/funding/statement-scan";
-import { type FlagKind, proposeFigures, READ_WORDS, readFailureWords, summarizeRead } from "@/lib/funding/statements";
+import { type FlagKind, proposeFigures, READ_WORDS, readFailureWords, summarizeRead, verifyPayees } from "@/lib/funding/statements";
 import { FIXTURE_DIR, type Truth } from "./statement-fixtures";
+
+// shortcut: an eval run belongs to no client, so it writes no ledger row and has no AI switch (AIO-1); it runs on the operator's own key
+const EVAL_RUN = scriptRun(); // AIO-1 fix round 2 (security L2): AiRun is nominal; scriptRun is the eval scripts' own
 
 export type Fixture = { name: string; truth: Truth; bytes: Uint8Array };
 export type FixtureResult = {
@@ -198,13 +203,15 @@ export async function runEval(
         continue;
       }
       try {
-        const { answer, usage } = await readStatement({ pdf: bytes, pageCount: check.pageCount, client: mocked ? tooLarge : opts.client, model: opts.model });
+        const { answer, usage } = await readStatement({ pdf: bytes, pageCount: check.pageCount, client: mocked ? tooLarge : opts.client, model: opts.model, run: EVAL_RUN });
         result.usage = usage;
         budget.spent += usage.costMicrocents;
         result.outcome = "read";
-        const kept = summarizeRead(answer, check);
+        // AIO-1 Part B fix round 1 (correctness L4): the payees checked against their pages, as the worker does (statement-server.ts)
+        const verified = verifyPayees(answer, check.texts);
+        const kept = summarizeRead(verified.answer, check);
         const proposal = proposeFigures(kept.periods.map((p) => ({ ...p, read_id: 1, file: truth.file, file_sha256: check.sha256, page_count: check.pageCount, pages_scanned: kept.pages_scanned })));
-        result.flags = [...new Set([...kept.flags, ...proposal.flags].map((f) => f.kind))];
+        result.flags = [...new Set([...kept.flags, ...(verified.flag ? [verified.flag] : []), ...proposal.flags].map((f) => f.kind))];
         const want = truth.answer ? checkAnswer(truth.answer, truth.pages) : null;
         if (!want) throw new Error(`${name}: its truth does not pass checkAnswer.`);
         const scored = score(want, answer);

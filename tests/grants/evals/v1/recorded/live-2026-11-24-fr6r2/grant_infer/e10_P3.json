@@ -1,0 +1,173 @@
+{
+  "recorded": "live 2026-11-24, rerun fr6r2",
+  "kind": "grant_infer",
+  "key": "e10/P3",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 2334,
+    "output": 2780
+  },
+  "costMicrocents": 6493600,
+  "input": "<document>\nPublished items:\n[item 1] eligibility: Nonprofit organizations, public institutions of higher education and State or local governments may apply.\n[item 2] eligibility: For-profit organizations may not apply.\n[item 3] submission_rule: The project narrative may not exceed 20 pages.\n[item 4] submission_rule: A letter of support from at least one rural health clinic is required.\n[item 5] criterion: Need for the Project is scored up to 30 points.\n[item 6] criterion: Training Plan is scored up to 40 points.\n[item 7] criterion: Evaluation Plan is scored up to 20 points.\n[item 8] criterion: Sustainability is scored up to 10 points.\n[item 9] budget_rule: The maximum award is $400,000 per year for up to 3 years.\n[item 10] budget_rule: Cost sharing is not required.\n[item 11] budget_rule: Approximately 20 awards will be made.\n[item 12] mission: The agency's mission is to improve access to care for people who live far from a hospital.\n[item 13] program_purpose: The program trains and keeps health care workers in rural areas.\nAward patterns:\n[pattern 14] In the 15 award records retrieved (Assistance Listing 99.103, fiscal years 2022 to 2025), 8 had a recipient recorded as a nonprofit organization. 2 records had no recipient type.\n[pattern 15] In the 15 award records retrieved (Assistance Listing 99.103, fiscal years 2022 to 2025), the records fell in these fiscal years: 2022 (3 records), 2023 (4 records), 2024 (4 records), 2025 (4 records).\n[pattern 16] In the 15 award records retrieved (Assistance Listing 99.103, fiscal years 2022 to 2025), 4 had a recipient recorded as an institution of higher education. 2 records had no recipient type.\n</document>",
+  "output": {
+    "items": [
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "criterion",
+        "text": "Training Plan carries the heaviest weight among the scored criteria, and together with Need for the Project it outweighs Evaluation and Sustainability combined, so the narrative page budget should give these sections proportionate space within the page limit.",
+        "builds_on": [
+          3,
+          5,
+          6,
+          7,
+          8
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "program_purpose",
+        "text": "Because the program trains and keeps health care workers in rural areas under a mission of improving access for people who live far from a hospital, the need and training sections should tie workforce training and retention directly to access for those distant populations.",
+        "builds_on": [
+          5,
+          6,
+          12,
+          13
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "submission_rule",
+        "text": "The required letter of support must come from a rural health clinic, but no item defines what qualifies as a rural health clinic or what commitments the letter must contain.",
+        "builds_on": [
+          4
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "program_purpose",
+        "text": "No item defines what counts as a rural area for this program, so applicants cannot confirm from the documents read whether their service area qualifies.",
+        "builds_on": [
+          12,
+          13
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "eligibility",
+        "text": "The eligibility items name nonprofit organizations, public institutions of higher education and State or local governments but do not say whether tribal governments or private institutions of higher education that are not nonprofits may apply.",
+        "builds_on": [
+          1,
+          2
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "criterion",
+        "text": "The Evaluation Plan criterion is scored, but no item states which measures, such as worker retention in rural areas, reviewers expect the plan to track.",
+        "builds_on": [
+          7,
+          13
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "criterion",
+        "text": "The Sustainability criterion is scored, but no item says what evidence shows that training or retention efforts will continue after the award period ends.",
+        "builds_on": [
+          8,
+          13
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "reviewer_guidance",
+        "text": "The documents read give point values for each criterion but no reviewer guidance on how points within a criterion are assigned.",
+        "builds_on": [
+          5,
+          6,
+          7,
+          8
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "budget_rule",
+        "text": "Since cost sharing is not required, an applicant can build a budget up to the annual ceiling for the full project period without identifying matching funds.",
+        "builds_on": [
+          9,
+          10
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "budget_rule",
+        "text": "No item says whether voluntary cost sharing affects scoring, or whether applicants may propose a shorter project period or varying annual amounts below the ceiling.",
+        "builds_on": [
+          9,
+          10
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "submission_rule",
+        "text": "The narrative page limit is stated, but no item gives formatting rules or says whether attachments such as the letter of support count toward the limit.",
+        "builds_on": [
+          3,
+          4
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "historical_award",
+        "text": "The award patterns show recipients recorded as nonprofit organizations and as institutions of higher education, which is consistent with the eligible applicant types, though records with no recipient type limit how far this can be read.",
+        "builds_on": [
+          1,
+          14,
+          16
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "historical_award",
+        "text": "No award pattern given reports recipients recorded as State or local governments, so the record of awards to that eligible applicant type is not settled by the input.",
+        "builds_on": [
+          1,
+          14,
+          16
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "historical_award",
+        "text": "The retrieved award records appear in every fiscal year covered, yet their total looks small against the anticipated award count for a single competition, so the retrieved records may be incomplete or may reflect multi-year awards counted once.",
+        "builds_on": [
+          11,
+          15
+        ],
+        "confidence": "low"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "submission_rule",
+        "text": "No item states an application deadline or how often the competition is held, even though the award patterns show records across successive fiscal years.",
+        "builds_on": [
+          15
+        ],
+        "confidence": "medium"
+      }
+    ]
+  }
+}

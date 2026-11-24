@@ -3,7 +3,8 @@
 import { z } from "zod";
 import { requireFundingClient } from "@/lib/data/lenders";
 import { claimProblems } from "@/lib/funding/claims";
-import { CHOICE_FIRST, DECISION_STATUSES, DECLINE_CODES, NO_DISCLOSURE_CHOICES, OFFER_WORDS, STIP_SET_STATUSES } from "@/lib/funding/offers";
+import { isChosen } from "@/lib/funding/money";
+import { CHOICE_FIRST, DECISION_STATUSES, DECLINE_CODES, NO_DISCLOSURE_CHOICES, OFFER_WORDS, PAYMENT_EVERY, STIP_SET_STATUSES } from "@/lib/funding/offers";
 import { statusWords } from "@/lib/funding/submissions";
 import { isItemKey } from "@/lib/funding/items";
 import { LINK_COPY } from "@/lib/funding/templates";
@@ -25,6 +26,8 @@ import type { ActionResult } from "./result";
 // Each needs the lender hub on the client's plan (plans spec §9.4: requireModule, PL001); a row the plan hides reads as not found.
 
 const PACK_ONLY = "Lender submissions are for deals of clients on the funding pack.";
+// the answers before an offer that submission_set_status moves on to Offer received (its chain)
+const BEFORE_OFFER = ["submitted", "acknowledged", "in_underwriting", "stips_requested"];
 
 async function submissionOf(supabase: Supabase, id: number) {
   const { data, error } = await supabase.from("submissions").select("client_id, opportunity_id, status").eq("id", id).maybeSingle();
@@ -32,6 +35,14 @@ async function submissionOf(supabase: Supabase, id: number) {
   if (!data) throw fail("Submission not found.");
   await requireFundingClient(supabase, data.client_id, PACK_ONLY);
   return data;
+}
+
+// Whether the client chose this submission (isChosen, as Mark funded reads it): its status, or an offer of it the client chose
+async function chosenSubmission(supabase: Supabase, id: number, status: string): Promise<boolean> {
+  if (isChosen(status, [])) return true;
+  const { data, error } = await supabase.from("offers").select("client_choice").eq("submission_id", id);
+  if (error) throw dbFailure(error, "check the client's choice");
+  return isChosen(status, data ?? []);
 }
 
 // A database refusal raised with one of these texts is said as is; any other 22023 gets `otherwise`.
@@ -84,6 +95,9 @@ const statusSchema = z
     if (v.status === "declined" && v.decline_code === null) ctx.addIssue({ code: "custom", path: ["decline_code"], message: "Choose why the lender declined" });
   });
 
+// submission_set_status's own words for FR47, said as CHOICE_FIRST (fix round 1, EN883, M3)
+const CHOICE_FIRST_SAID = "Record the client's choice first: they choose the offer on their link.";
+
 // Records the lender's answer on a sent submission. A decline carries its reason code; accepted needs the client's choice on their link
 // first (FR47); the moves the database refuses are said in status words.
 export async function setSubmissionStatus(input: {
@@ -100,7 +114,7 @@ export async function setSubmissionStatus(input: {
       p_status: data.status,
       p_decline_code: (data.status === "declined" ? data.decline_code : null) as string, // the generated type cannot say null
     });
-    if (error?.code === "22023") throw fail(error.message === CHOICE_FIRST ? CHOICE_FIRST : `This submission cannot go from ${statusWords(sub.status)} to ${statusWords(data.status)}.`);
+    if (error?.code === "22023") throw fail(error.message === CHOICE_FIRST_SAID ? CHOICE_FIRST : `This submission cannot go from ${statusWords(sub.status)} to ${statusWords(data.status)}.`);
     if (error) throw dbFailure(error, "save the answer");
     return { ok: true, data: { id: data.submission_id } };
   });
@@ -139,11 +153,13 @@ export async function saveStip(input: {
     const { data, supabase } = await begin(stipSchema, input);
     const sub = await submissionOf(supabase, data.submission_id);
     await requireModule(sub.client_id, "lender_hub");
+    // F2-J (ruling EN941, 1): a condition added once the client chose this lender's offer is needed before funding, with no field of its own
+    const toFund = data.id === undefined && data.phase === undefined && (await chosenSubmission(supabase, data.submission_id, sub.status));
     const fields = {
       title: data.title,
       due_on: data.due_on,
       ...(data.item_key !== undefined && { item_key: data.item_key }),
-      ...(data.phase && { phase: data.phase }),
+      ...(data.phase ? { phase: data.phase } : toFund ? { phase: "funding" as const } : {}),
       ...(data.status ? { status: data.status } : {}),
     };
     const { data: rows, error } =
@@ -281,7 +297,9 @@ const offerSchema = z.object({
   total_repayment: optionalDollars(),
   term_months: optionalWhole(0, 1200),
   payment: optionalDollars(),
-  payment_frequency: blankText(60),
+  // F2-2a (F-2 spec §9.2): How often, one of four or not stated. The old free-text frequency and the state rule's basis amount are no
+  // longer the form's (D10): not taken, so a save leaves them as they are
+  payment_every: z.enum([...PAYMENT_EVERY, ""], { error: "Choose how often from the list" }).transform((v) => v || null),
   fees_text: blankText(2000),
   prepayment_text: blankText(2000),
   personal_guarantee: z.enum(["yes", "no", ""], { error: "Choose yes, no or not stated" }).transform((v) => (v === "" ? null : v === "yes")),
@@ -289,10 +307,11 @@ const offerSchema = z.object({
   holdback_text: blankText(2000),
   rate_text: blankText(2000),
   expires_on: optionalDay,
-  basis_amount: optionalDollars(),
   // Task F1-2b (§17.6 R5, §18.2): the lender's own figures as numbers, beside its words above; optional, so a form without them leaves them
   lender_fees: optionalDollars().optional(),
   payoff: optionalDollars().optional(),
+  // F2-D (F-2 spec §7.2): the advance on the deal's list it pays off, by id (blank: none); the database keeps it to the offer's own deal
+  payoff_advance: z.string().trim().regex(/^(?:[1-9]\d{0,14})?$/, "Choose an advance from the list").transform((v) => (v === "" ? null : Number(v))).optional(),
   term_text: blankText(60).optional(),
   factor_rate: decimal(1, 10, 4, "Enter the factor as the lender states it, from 1 to 10, like 1.35").optional(),
   apr: decimal(0, 1000, 2, "Enter the APR as a percent from 0 to 1000, like 45.99").transform(bp).optional(),
@@ -307,7 +326,7 @@ const offerSchema = z.object({
 export type OfferInput = { [K in keyof z.input<typeof offerSchema>]: z.input<typeof offerSchema>[K] };
 
 // Records an offer's figures as the lender states them, or saves an offer's figures while it is unpublished.
-export async function saveOffer(input: OfferInput): Promise<ActionResult<{ id: number }>> {
+export async function saveOffer(input: OfferInput): Promise<ActionResult<{ id: number; note?: string }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(offerSchema, input);
     const sub = await submissionOf(supabase, data.submission_id);
@@ -318,7 +337,7 @@ export async function saveOffer(input: OfferInput): Promise<ActionResult<{ id: n
       total_repayment_cents: data.total_repayment,
       term_months: data.term_months,
       payment_cents: data.payment,
-      payment_frequency: data.payment_frequency,
+      payment_every: data.payment_every,
       fees_text: data.fees_text,
       prepayment_text: data.prepayment_text,
       personal_guarantee: data.personal_guarantee,
@@ -326,10 +345,10 @@ export async function saveOffer(input: OfferInput): Promise<ActionResult<{ id: n
       holdback_text: data.holdback_text,
       rate_text: data.rate_text,
       expires_on: data.expires_on,
-      basis_amount_cents: data.basis_amount,
       // the new figures only when the form gives them: an older form leaves them as they are
       ...(data.lender_fees !== undefined && { lender_fees_cents: data.lender_fees }),
       ...(data.payoff !== undefined && { payoff_cents: data.payoff }),
+      ...(data.payoff_advance !== undefined && { payoff_advance_id: data.payoff_advance }),
       ...(data.term_text !== undefined && { term_text: data.term_text }),
       ...(data.factor_rate !== undefined && { factor_rate: data.factor_rate }),
       ...(data.apr !== undefined && { apr_bp: data.apr }),
@@ -344,7 +363,71 @@ export async function saveOffer(input: OfferInput): Promise<ActionResult<{ id: n
             .select("id")
         : await supabase.from("offers").update(figures).eq("id", data.id).eq("submission_id", data.submission_id).select("id");
     // a published offer is not the member's to change: the update matches no row
-    return writtenId(rows, error, "save the offer", "This offer is published: its figures no longer change.");
+    const saved = writtenId(rows, error, "save the offer", "This offer is published: its figures no longer change.");
+    // F2-J (ruling EN941, 3): Record an offer sits on the lender's row; a new offer on a submission whose answer comes before an offer is the
+    // lender's answer too (Offer received), so nobody records the answer first. Fix round 1 (EN944, 3): every such answer, as
+    // submission_set_status allows; the offer is saved first, so when only the move fails it stays saved and the note says so (no error:
+    // nothing invites a second offer)
+    if (data.id === undefined && BEFORE_OFFER.includes(sub.status)) {
+      const { error: moved } = await supabase.rpc("submission_set_status", { p_submission_id: data.submission_id, p_status: "offer", p_decline_code: null as unknown as string });
+      if (moved) return { ok: true, data: { id: saved.data.id, note: OFFER_WORDS.answerNotMoved } };
+    }
+    return saved;
+  });
+}
+
+// ---------------------------------------------------------------- F2-2a: the client's choice, recorded by staff (F-2 spec §9.2)
+
+// The offer's client and its deal's contact's first name, for the refusal that names them
+async function offerOf(supabase: Supabase, id: number) {
+  const { data, error } = await supabase.from("offers").select("client_id, submissions!inner(opportunities!inner(contacts(first_name)))").eq("id", id).maybeSingle();
+  if (error) throw dbFailure(error, "check the offer");
+  if (!data) throw fail("Offer not found.");
+  await requireFundingClient(supabase, data.client_id, PACK_ONLY);
+  return { clientId: data.client_id, first: data.submissions.opportunities.contacts?.first_name?.trim() || null };
+}
+
+// offer_choice_record's and offer_choice_undo's refusals; the link's names the client by first name (spec §9.2)
+const NOT_ON_LINK = "This offer is not on the client's link or has expired, so a choice cannot be recorded.";
+const CHOICE_REFUSALS = [
+  "This submission is no longer open with the lender, so a choice cannot be recorded.",
+  "A choice is already recorded on this offer.",
+  "Only a choice recorded from a call can be undone. The client made this choice on their link.",
+  "The lender's acceptance is recorded, so this choice stays.",
+] as const;
+const choiceRefused = (error: { code?: string; message?: string }, first: string | null, what: string) =>
+  error.code === "22023" && error.message === NOT_ON_LINK
+    ? fail(first ? OFFER_WORDS.notOnLink.replace("{first}", first) : NOT_ON_LINK)
+    : said(error, CHOICE_REFUSALS, `Could not ${what}. Reload the page and try again.`, what);
+
+const choiceSchema = z.object({
+  offer_id: recordId(),
+  choice: z.enum(["accepted", "declined"], { error: "Choose what they decided" }),
+  note: requiredText("Say what they said, and when", 300),
+});
+
+// Records what the client decided on a call, with what they said and when (staff only, never the client's words on the link): the
+// database checks the offer is on the client's link and not expired, its submission still open with the lender, and no choice yet.
+export async function recordOfferChoice(input: { offer_id: number; choice: "accepted" | "declined"; note: string }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(choiceSchema, input);
+    const { clientId, first } = await offerOf(supabase, data.offer_id);
+    await requireModule(clientId, "lender_hub");
+    const { error } = await supabase.rpc("offer_choice_record", { p_offer_id: data.offer_id, p_choice: data.choice, p_note: data.note });
+    if (error) throw choiceRefused(error, first, "record the choice");
+    return { ok: true, data: { id: data.offer_id } };
+  });
+}
+
+// Takes back a choice staff recorded, until the lender's acceptance is recorded; the client can then choose on the link again.
+export async function undoOfferChoice(input: { offer_id: number }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(z.object({ offer_id: recordId() }), input);
+    const { clientId, first } = await offerOf(supabase, data.offer_id);
+    await requireModule(clientId, "lender_hub");
+    const { error } = await supabase.rpc("offer_choice_undo", { p_offer_id: data.offer_id });
+    if (error) throw choiceRefused(error, first, "undo the choice");
+    return { ok: true, data: { id: data.offer_id } };
   });
 }
 

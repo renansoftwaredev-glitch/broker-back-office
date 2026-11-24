@@ -1,0 +1,245 @@
+{
+  "set": "e2",
+  "pairs": [
+    {
+      "id": "E2-001",
+      "level": "exact",
+      "note": "26-512 = 26-512"
+    },
+    {
+      "id": "E2-005",
+      "level": "exact",
+      "note": "identical numbers"
+    },
+    {
+      "id": "E2-009",
+      "level": "exact",
+      "note": "identical numbers"
+    },
+    {
+      "id": "E2-013",
+      "level": "exact",
+      "note": "identical numbers"
+    },
+    {
+      "id": "E2-017",
+      "level": "exact",
+      "note": "upper-casing gives PAR-26-104"
+    },
+    {
+      "id": "E2-021",
+      "level": "exact",
+      "note": "upper-casing gives ED-GRANTS-031426-002"
+    },
+    {
+      "id": "E2-025",
+      "level": "exact",
+      "note": "inner space removed gives 2026-NIST-MEP-01"
+    },
+    {
+      "id": "E2-029",
+      "level": "exact",
+      "note": "numbers equal; listing and funder not needed"
+    },
+    {
+      "id": "E2-033",
+      "level": "exact",
+      "note": "identical numbers"
+    },
+    {
+      "id": "E2-037",
+      "level": "program",
+      "note": "no award number; shares 47.076; funder 10 in [10]"
+    },
+    {
+      "id": "E2-041",
+      "level": "program",
+      "note": "no award number; shares 10.170; funder 20 in [20,21,22]"
+    },
+    {
+      "id": "E2-045",
+      "level": "program",
+      "note": "no award number; shares 11.611; funder 51 in [51]"
+    },
+    {
+      "id": "E2-049",
+      "level": "program",
+      "note": "24-581 != 26-518; shares 47.076; funder 10"
+    },
+    {
+      "id": "E2-053",
+      "level": "program",
+      "note": "DE-FOA-0003390 != 0003712; shares 81.086; funder 30"
+    },
+    {
+      "id": "E2-057",
+      "level": "program",
+      "note": "no award number; shares 93.600; funder 3 in [1,2,3,4]"
+    },
+    {
+      "id": "E2-061",
+      "level": "program",
+      "note": "no award number; shares 10.170; funder 22 in [20,21,22]"
+    },
+    {
+      "id": "E2-065",
+      "level": "program",
+      "note": "no award number; shares 11.611; funder 51"
+    },
+    {
+      "id": "E2-069",
+      "level": "program",
+      "note": "no award number; shares both listings; funder 22"
+    },
+    {
+      "id": "E2-073",
+      "level": "program",
+      "note": "no award number; shares 93.361; funder 2"
+    },
+    {
+      "id": "E2-077",
+      "level": "none",
+      "note": "10.351 not in grant listings"
+    },
+    {
+      "id": "E2-081",
+      "level": "none",
+      "note": "59.037 not in grant listings"
+    },
+    {
+      "id": "E2-085",
+      "level": "none",
+      "note": "47.076 not in grant listings"
+    },
+    {
+      "id": "E2-089",
+      "level": "none",
+      "note": "award has no listings"
+    },
+    {
+      "id": "E2-093",
+      "level": "none",
+      "note": "numbers differ; 93.361 not in grant listings"
+    },
+    {
+      "id": "E2-097",
+      "level": "none",
+      "note": "no shared listing; no funder"
+    },
+    {
+      "id": "E2-101",
+      "level": "program",
+      "note": "26-513 != 26-512; shares 47.041; funder 10"
+    },
+    {
+      "id": "E2-105",
+      "level": "program",
+      "note": "MEP-02 != MEP-01; shares 11.611; funder 51"
+    },
+    {
+      "id": "E2-109",
+      "level": "program",
+      "note": "0003721 != 0003712; shares 81.086; funder 30"
+    },
+    {
+      "id": "E2-113",
+      "level": "program",
+      "note": "trailing -A differs; shares 10.351; funder 21"
+    },
+    {
+      "id": "E2-117",
+      "level": "program",
+      "note": "HHS dropped, NIH kept: NIHPAR-26-104 != PAR-26-104; shares 93.361; funder 2"
+    },
+    {
+      "id": "E2-121",
+      "level": "program",
+      "note": "letter O in 1O4 differs from digit 0; shares 93.361; funder 2"
+    },
+    {
+      "id": "E2-125",
+      "level": "none",
+      "note": "shares 11.611 but funder 50 (parent) not in [51]"
+    },
+    {
+      "id": "E2-129",
+      "level": "none",
+      "note": "shares 47.041 but funder null"
+    },
+    {
+      "id": "E2-133",
+      "level": "none",
+      "note": "25-541 != 26-541; grant funder_ids empty"
+    },
+    {
+      "id": "E2-137",
+      "level": "none",
+      "note": "10.352 != 10.351"
+    },
+    {
+      "id": "E2-141",
+      "level": "none",
+      "note": "10.170 != 10.351; title match does not count"
+    },
+    {
+      "id": "E2-145",
+      "level": "none",
+      "note": "93.855 != 93.361"
+    },
+    {
+      "id": "E2-149",
+      "level": "program",
+      "note": "whitespace-only number is no number; shares 11.020; funder 52"
+    }
+  ],
+  "patterns": [
+    {
+      "id": "E2-P01",
+      "m": 212,
+      "n": 58,
+      "numbers": {
+        "no_class": 31,
+        "with_class": 181
+      },
+      "note": "rows 1-58 small_business; rows 182-212 empty classes"
+    },
+    {
+      "id": "E2-P05",
+      "m": 212,
+      "n": 10,
+      "numbers": {
+        "no_class": 31,
+        "with_class": 181
+      },
+      "note": "rows 161-170 for_profit"
+    },
+    {
+      "id": "E2-P09",
+      "m": 212,
+      "n": 28,
+      "numbers": {
+        "no_state": 20,
+        "with_state": 192
+      },
+      "note": "28 rows CA; 20 rows null state"
+    },
+    {
+      "id": "E2-P13",
+      "m": 212,
+      "n": 27,
+      "numbers": {
+        "no_state": 20,
+        "with_state": 192
+      },
+      "note": "27 rows NY; 20 rows null state"
+    }
+  ],
+  "planted": [
+    {
+      "id": "E2-X1",
+      "kept": false,
+      "reason": "pattern_not_by_code",
+      "note": "origin is model (also computed null and 10 cited != 212, but first failing check is origin)"
+    }
+  ]
+}

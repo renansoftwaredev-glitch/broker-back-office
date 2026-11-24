@@ -39,6 +39,14 @@ export function superuserExec(sql: string): void {
   runLocal(sql);
 }
 
+// Task F2-P (Ruling EN970): names `agencyId` as Trifecta's own agency (private.platform_settings.own_agency_id), so its funding clients get
+// AI, their workflow's own texts and the small money items; the function returned puts the one before back (the demo agency, locally).
+export function asOwnAgency(agencyId: number): () => void {
+  const before = (superuserQuery("select own_agency_id from private.platform_settings") as { own_agency_id: number | null }[])[0]!.own_agency_id;
+  superuserExec(`update private.platform_settings set own_agency_id = ${Number(agencyId)} where id`);
+  return () => superuserExec(`update private.platform_settings set own_agency_id = ${before === null ? "null" : Number(before)} where id`);
+}
+
 // Task 92-1 fix round 2 (Ruling EN240): the open Health problems that webhook failures opened (they stay until an owner or admin marks them
 // done). The routes record them after their answer, so this waits (at most 5 seconds) for `want` rows when it is given.
 export type FailureProblem = { id: number; key: string; words: string; todo: string };

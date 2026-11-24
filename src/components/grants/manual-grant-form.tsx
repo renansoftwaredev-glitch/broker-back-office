@@ -1,7 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useId, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
+import { useActionStatus } from "@/components/action-status";
 import { AppLink } from "@/components/app-link";
 import { Section } from "@/components/contact-sections";
 import { FocusedError } from "@/components/focused-error";
@@ -10,6 +11,7 @@ import { useSubmit } from "@/components/use-submit";
 import { Button } from "@/components/ui/button";
 import { addManualGrant, reviewManualGrant } from "@/lib/actions/grant-opportunities";
 import type { Duplicate } from "@/lib/grants/duplicates";
+import { CHECK_WHERE } from "@/lib/grants/program-words";
 import { DEADLINE_ZONES } from "@/lib/grants/time";
 
 // Add a grant manually (grant spec §9.7; F2; Review Focus 4): the grant's official page, its program and funder, status, dates, award range
@@ -17,7 +19,9 @@ import { DEADLINE_ZONES } from "@/lib/grants/time";
 // stated, with the zone the funder states it in, or not stated; a time without a zone is refused. When the Grant Finder already has the grant
 // (its official page or opportunity number), the form says so with a link to it and adds nothing; otherwise the new grant's page opens, where
 // it shows Unverified: awaiting review. Its rules are written on its requirement review, from its eligibility text. Fix wave B (Minor 2): a
-// match by the opportunity number alone (the same funder or website) offers Add anyway, with a note on when to use it.
+// match by the opportunity number alone (the same funder or website) offers Add anyway, with a note on when to use it. Phase 3 Task 44 (spec
+// §4.6; task-44-carries.md carry 2): the new grant's verification screen opens next, where staff record its check of the official page, the
+// evidence an Open or Upcoming grant needs before an owner or admin can approve it.
 const FIELDS = ["official_url", "opportunity_number", "title", "funder_name", "source_status", "open_date", "close_date", "close_time", "close_tz", "close_date_text",
   "award_floor", "award_ceiling", "cost_sharing", "additional_info_url", "eligibility_text", "submission_text"];
 
@@ -25,6 +29,7 @@ export function ManualGrantForm({ clientId }: { clientId: number }) {
   const router = useRouter();
   const uid = useId();
   const id = (name: string) => `${uid}${name}`;
+  const say = useActionStatus();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [stated, setStated] = useState(false);
   const [rolling, setRolling] = useState(false);
@@ -71,7 +76,10 @@ export function ManualGrantForm({ clientId }: { clientId: number }) {
       }
       return result;
     }, true);
-    if (added && "opportunity_id" in added) router.push(`${base}/${added.opportunity_id}`);
+    if (!added || !("opportunity_id" in added)) return;
+    const check = `${base}/programs/grant/${added.opportunity_id}`;
+    say?.(`Added ${get("title").trim()}. Now check it against its official page: follow the steps below, then save.`, check);
+    router.push(check);
   }
 
   const others = Object.entries(fieldErrors).filter(([key]) => !FIELDS.includes(key)).map(([, words]) => words);
@@ -195,7 +203,7 @@ export function ManualGrantForm({ clientId }: { clientId: number }) {
         <Button type="submit" focusableWhenDisabled disabled={busy}>
           {busy ? "Adding…" : "Add grant"}
         </Button>
-        <p className="text-sm text-muted-foreground">It shows as Unverified: awaiting review until an owner or admin checks it.</p>
+        <p className="text-sm text-muted-foreground">Next, you check it against its official page. It shows as Unverified until an owner or admin approves that check.</p>
       </div>
     </form>
   );
@@ -203,9 +211,11 @@ export function ManualGrantForm({ clientId }: { clientId: number }) {
 
 // An owner's or admin's decision on a grant entered by hand (spec §9.7), on the Review page: a note on what was checked on the official
 // page, then Approve (verified until its 30-day re-check) or Reject (its author is told). `again`: past its re-check, approving starts a
-// new 30 days.
-export function GrantDecision({ clientId, grant, again = false, onDone }: {
-  clientId: number; grant: { id: number; title: string }; again?: boolean; onDone: (notice: string) => void;
+// new 30 days. Task 28c fix round 1 (ruling T28c-a, 26b M-8): one of a list of equal decisions, so Approve is not the page's primary action.
+// Task 44 (carry 9): a refusal for want of staff's check links to the grant's verification screen (`checkHref`), where staff record it.
+export function GrantDecision({ clientId, grant, again = false, checkHref, approveOff = null, onDone }: {
+  clientId: number; grant: { id: number; title: string }; again?: boolean; checkHref?: string; onDone: (notice: string) => void;
+  approveOff?: string | null; // FR-3 (L26): why Approve is off (approveOff), a refusal it could only meet
 }) {
   const uid = useId();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
@@ -214,31 +224,37 @@ export function GrantDecision({ clientId, grant, again = false, onDone }: {
     if (busy || !formRef.current) return;
     const note = String(new FormData(formRef.current).get(`${uid}note`) ?? "");
     if ((await submit(() => reviewManualGrant({ client_id: clientId, opportunity_id: grant.id, state, note }))) === null) return;
-    onDone(state === "approved" ? `Approved ${grant.title}. It is verified for 30 days, and its applications are checked again.` : `Rejected ${grant.title}. Its author is told.`);
+    onDone(state === "approved" ? `Approved ${grant.title}. It is verified until its re-check, and its applications are checked again.` : `Rejected ${grant.title}. Its author is told.`);
   }
 
   return (
     <form ref={formRef} method="post" onSubmit={(event) => event.preventDefault()} noValidate className="flex min-w-0 flex-col gap-2">
       <TextAreaField label="Note" id={`${uid}note`} maxLength={2000} error={fieldErrors.note}
-        hint={again ? "What you checked on the official page this time. Approving starts a new 30 days." : "What you checked on the official page. Its author reads it."} />
+        hint={again ? "What you checked on the official page this time. Approving sets its next re-check." : "What you checked on the official page. Its author reads it."} />
       <FocusedError id={`${uid}error`} message={Object.keys(fieldErrors).length > 0 ? null : error} />
+      {checkHref && error?.endsWith(CHECK_WHERE) && <AppLink href={checkHref} className="w-fit text-sm">Open its verification screen</AppLink>}
       <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" focusableWhenDisabled disabled={busy} onClick={() => void decide("approved")}>
+        {/* focusable when off, so a screen reader reaches it and hears why (aria-describedby); dimmed as a disabled one is */}
+        <Button type="button" size="sm" variant="outline" focusableWhenDisabled disabled={busy || approveOff !== null} aria-describedby={approveOff ? `${uid}off` : undefined}
+          className={approveOff ? "cursor-not-allowed opacity-50" : undefined} onClick={() => void decide("approved")}>
           {again ? "Approve again" : "Approve"}
         </Button>
         <Button type="button" size="sm" variant="outline" focusableWhenDisabled disabled={busy} onClick={() => void decide("rejected")}>
           Reject
         </Button>
       </div>
+      {approveOff && <p id={`${uid}off`} className="text-sm text-muted-foreground">{approveOff}</p>}
     </form>
   );
 }
 
 // The Review page's list of grants entered by hand (waiting, or past their re-check), with the notice of the last decision above it: an
-// item that leaves the list on a decision takes nothing of the notice with it.
+// item that leaves the list on a decision takes nothing of the notice with it. Task 44 (carries 9 to 11): `check`, what staff recorded of its
+// official page (or that nothing is), beside the decision; `checkHref`, its verification screen; `waiting`, a re-check that only staff's new
+// check of the page can settle, so it says so in place of a decision that could only be refused.
 export function GrantQueue({ clientId, items, again = false, empty }: {
   clientId: number;
-  items: { id: number; title: string; funder: string | null; officialUrl: string | null; when: string }[];
+  items: { id: number; title: string; funder: string | null; officialUrl: string | null; when: string; check?: ReactNode; checkHref?: string; waiting?: boolean; approveOff?: string | null }[];
   again?: boolean;
   empty: string;
 }) {
@@ -262,7 +278,15 @@ export function GrantQueue({ clientId, items, again = false, empty }: {
                   </a>
                 )}
               </div>
-              <GrantDecision clientId={clientId} grant={g} again={again} onDone={setDone} />
+              {g.check}
+              {g.waiting ? (
+                <p className="text-sm">
+                  Waiting for staff to check its official page again.{" "}
+                  {g.checkHref && <AppLink href={g.checkHref}>Open its verification screen</AppLink>}
+                </p>
+              ) : (
+                <GrantDecision clientId={clientId} grant={g} again={again} checkHref={g.checkHref} approveOff={g.approveOff ?? null} onDone={setDone} />
+              )}
             </li>
           ))}
         </ul>

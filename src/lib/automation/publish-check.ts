@@ -41,9 +41,32 @@ const preApproved = (node: WorkflowNode) => node.type === "action" && node.kind 
 
 const without = (names: ReadonlySet<string>, drop: string[]) => new Set([...names].filter((name) => !drop.includes(name)));
 
+// AIO-1 Part B fix round 2 (re-review note): the drafts every path through an if/else's branches (its else too) or a split's paths writes,
+// so they reach the step after it; null when every path ends the run (then nothing after it runs). Any other step joins nothing.
+function joinedDrafts(node: WorkflowNode): Set<string> | null {
+  const lists = node.type === "if_else" ? [...node.branches.map((branch) => branch.nodes), node.else] : node.type === "split" ? node.paths.map((path) => path.nodes) : [];
+  if (!lists.length) return new Set();
+  const open = lists.map(writtenOnEveryPath).filter((names) => names !== null);
+  if (!open.length) return null;
+  return new Set([...open[0]!].filter((name) => open.every((names) => names.has(name))));
+}
+// The drafts a list writes on every path through it to its end; null when every path ends the run first (an exit: it counts as having all)
+function writtenOnEveryPath(list: WorkflowNode[]): Set<string> | null {
+  const written = new Set<string>();
+  for (const node of list) {
+    if (node.type === "exit") return null;
+    for (const name of draftName(node)) written.add(name);
+    const joined = joinedDrafts(node);
+    if (joined === null) return null;
+    for (const name of joined) written.add(name);
+  }
+  return written;
+}
+
 // The scope for the steps after `node`. What a branch, an else list, an on_fail path or a timeout list adds never reaches it (an approval
 // in one branch does not cover a send after the if/else), but two things inside them do, because the run leaves them for the next step:
 // a new draft of a name takes that name's approval away, and a step a jump can land on means the run may arrive without the approvals.
+// Fix round 2: a draft written on every path of an if/else or a split does reach it (joinedDrafts); its approval never does.
 function after(node: WorkflowNode, scope: Scope, jumpTargets: ReadonlySet<string>): Scope {
   let { drafts, approved } = scope;
   if (node.type === "approval") approved = new Set([...approved, ...node.reviews]);
@@ -52,6 +75,7 @@ function after(node: WorkflowNode, scope: Scope, jumpTargets: ReadonlySet<string
     drafts = new Set([...drafts, ...written]);
     approved = preApproved(node) ? new Set([...approved, ...written]) : without(approved, written); // a new draft needs a new approval
   }
+  drafts = new Set([...drafts, ...(joinedDrafts(node) ?? [])]);
   const inside = childLists(node).flatMap(([, list]) => walkNodes({ nodes: list }));
   approved = inside.some((inner) => jumpTargets.has(inner.node.id)) ? new Set() : without(approved, inside.flatMap((inner) => draftName(inner.node)));
   return { drafts, approved };
@@ -150,6 +174,14 @@ export function publishErrors(def: WorkflowDefinition, fields?: { object: string
       if (node.paths.reduce((sum, path) => sum + path.percent, 0) !== 100) add(node.id, "SPLIT_TOTAL", SPLIT_TOTAL_WORDS);
     } else if (node.type === "approval") {
       if (walkNodes({ nodes: node.on_timeout }).some((inner) => inner.node.type === "action" && actionSpec(inner.node.kind)?.sends)) add(node.id, "APPROVAL_TIMEOUT_SENDS", "A timed-out approval never sends.");
+      // AIO-1 Part B fix round 1 (correctness L2): a run that reaches it without a draft it reviews could never be approved (AP008)
+      const missing = node.reviews.find((name) => !scope.drafts.has(name));
+      if (missing !== undefined)
+        add(
+          node.id,
+          "APPROVAL_DRAFT_MISSING",
+          `This approval step reviews the draft "${missing}", but a run can reach it without that draft written, and then it could never be approved. Put the AI draft step that writes "${missing}" before this approval on every path, or take "${missing}" out of this approval.`,
+        );
     } else if (node.type === "action") {
       const spec = actionSpec(node.kind);
       const params = paramsOf(node);

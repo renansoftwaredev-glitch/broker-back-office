@@ -12,6 +12,10 @@ describe("originFor", () => {
     ["GRANTS_GOV_BASE_URL", "https://api.grants.gov"],
     ["SIMPLER_GRANTS_BASE_URL", "https://api.simpler.grants.gov"],
     ["SAM_BASE_URL", "https://api.sam.gov"],
+    ["USASPENDING_BASE_URL", "https://api.usaspending.gov"],
+    ["NIH_REPORTER_BASE_URL", "https://api.reporter.nih.gov"],
+    ["NSF_AWARDS_BASE_URL", "https://api.nsf.gov"],
+    ["CA_GRANTS_BASE_URL", "https://data.ca.gov"],
   ] as const)("%s unset: live, from %s", (name, vendor) => {
     vi.stubEnv(name, "");
     expect(originFor(name)).toEqual({ data_origin: "live", retrieved_from: vendor });
@@ -20,6 +24,11 @@ describe("originFor", () => {
   it("the vendor's own origin (a trailing slash or spaces are trimmed): live", () => {
     vi.stubEnv("GRANTS_GOV_BASE_URL", " https://api.grants.gov/ ");
     expect(originFor("GRANTS_GOV_BASE_URL")).toEqual({ data_origin: "live", retrieved_from: "https://api.grants.gov" });
+  });
+
+  it("a Phase 3 source pointed at a mock: simulated", () => {
+    vi.stubEnv("USASPENDING_BASE_URL", "http://127.0.0.1:54321");
+    expect(originFor("USASPENDING_BASE_URL")).toEqual({ data_origin: "simulated", retrieved_from: "http://127.0.0.1:54321" });
   });
 
   it("a mock: simulated, with the mock's origin", () => {
@@ -52,6 +61,10 @@ describe("jobErrorOf", () => {
     expect(jobErrorOf("grants_gov", new ProviderError("SIMPLER_GRANTS_GOV_HTTP_429", 429, true, 7_000))).toMatchObject({ code: "http_429", retryable: true, retryAfterMs: 7_000 });
     expect(jobErrorOf("grants_gov", new ProviderError("GRANTS_GOV_TIMEOUT", null, true, null))).toMatchObject({ code: "timeout", retryable: true });
     expect(jobErrorOf("grants_gov", new ProviderError("GRANTS_GOV_SHAPE", 200, true, null))).toMatchObject({ code: "shape", retryable: true });
+    // Phase 3 Task 13: the award sources' tags too (NSF's error notice is a 200 that does not parse)
+    expect(jobErrorOf("usaspending", new ProviderError("USASPENDING_HTTP_503", 503, true, null))).toMatchObject({ code: "http_503", retryable: true });
+    expect(jobErrorOf("nih_reporter", new ProviderError("NIH_REPORTER_NETWORK", null, true, null))).toMatchObject({ code: "network", retryable: true });
+    expect(jobErrorOf("nsf_awards", new ProviderError("NSF_AWARDS_SHAPE", 200, true, null))).toMatchObject({ code: "shape", retryable: true });
   });
 
   it("a refused request (4xx) does not retry; a SAM.gov 429 is its daily quota and does not retry", () => {

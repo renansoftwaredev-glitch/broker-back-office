@@ -5,7 +5,7 @@ import { z } from "zod";
 import { HELD_PACKS, isInternalPack } from "@/lib/packs/schema";
 import { PLAN_KEYS, type PlanKey } from "@/lib/proposals/offer";
 import { createServerSupabase } from "@/lib/supabase/server";
-import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, planSetArgs, recordId, type Supabase, timeZone } from "./common";
+import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, MFA_WORDS, planSetArgs, recordId, type Supabase, timeZone } from "./common";
 import type { ActionResult } from "./result";
 
 const createClientSchema = z.object({
@@ -62,14 +62,17 @@ export async function createClientWithPack(
   const { name, timezone, location, packKey, packVersion, planKey } = parsed.data;
 
   const supabase = await createServerSupabase();
-  const { data: auth } = await supabase.auth.getUser();
-  if (!auth.user) return { ok: false, error: "Sign in to create a client." };
+  // SEC-1: a full MFA session (aal2), from the session's verified claims, as begin() asks
+  const { data: auth } = await supabase.auth.getClaims();
+  if (!auth?.claims.sub) return { ok: false, error: "Sign in to create a client." };
+  if (auth.claims.aal !== "aal2") return { ok: false, error: MFA_WORDS };
+  const userId = auth.claims.sub;
 
   // Row-level security shows the caller only their own agencies, and none until they have completed MFA.
   const { data: memberships, error: membershipError } = await supabase
     .from("agency_members")
     .select("agency_id")
-    .eq("user_id", auth.user.id);
+    .eq("user_id", userId);
   if (membershipError) return { ok: false, error: describeError(membershipError) };
   const [membership, otherMembership] = memberships;
   if (!membership) {

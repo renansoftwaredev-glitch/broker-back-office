@@ -1,7 +1,7 @@
 import { readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
-import { agencyMenu, clientFooter, clientMenu, currentOf, hasAudits, menuHome, REPLACED_WORDS, SETTINGS_GROUPS, settingsFor } from "@/lib/nav";
+import { agencyMenu, clientFooter, clientMenu, currentOf, groupOpen, hasAudits, menuHome, NAV_COOKIE, navCookie, readNavCookie, REPLACED_WORDS, SETTINGS_GROUPS, settingsFor } from "@/lib/nav";
 
 const labels = (groups: ReturnType<typeof clientMenu>) => groups.flatMap((g) => g.items.map((i) => i.label));
 
@@ -31,6 +31,10 @@ describe("clientMenu", () => {
     const staff = hrefs({ funding: true, grants: true, grantAdmin: false });
     expect(staff).toContain("/clients/7/grants");
     expect(staff).toContain("/clients/7/grants/customers");
+    expect(staff).toContain("/clients/7/grants/knowledge"); // Phase 3 Task 8: every member searches the knowledge
+    expect(staff).toContain("/clients/7/grants/programs"); // Phase 3 Task 44: every member checks programs, with its count
+    expect(clientMenu(7, { funding: true, grants: true }).flatMap((g) => g.items).find((i) => i.href === "/clients/7/grants/programs")).toMatchObject({ label: "Programs to verify", count: "grantPrograms" });
+    expect(staff).toContain("/clients/7/grants/coverage"); // Phase 3 Task 46: every member reads the coverage report
     expect(staff).not.toContain("/clients/7/grants/review");
     expect(staff).not.toContain("/clients/7/grants/sources");
     expect(staff).not.toContain("/clients/7/grants/retention");
@@ -46,7 +50,8 @@ describe("clientMenu", () => {
     for (const admin of [false, true]) {
       expect(grantItems(admin)).toEqual(expect.arrayContaining([["Applications", "/clients/7/grants/board"], ["My grant work", "/clients/7/grants/my-work"]]));
     }
-    expect(grantItems(false).map(([label]) => label)).toEqual(["Grant Finder", "Grant customers", "Applications", "My grant work"]);
+    // after the Phase 3 merge staff also see Phase 3's Programs to verify, Knowledge and Coverage
+    expect(grantItems(false).map(([label]) => label)).toEqual(["Grant Finder", "Grant customers", "Applications", "My grant work", "Programs to verify", "Knowledge", "Coverage"]);
     // Task 13 (spec §7, §8): Grant analytics for owners and admins only, after My grant work
     expect(grantItems(true).map(([label]) => label).slice(0, 5)).toEqual(["Grant Finder", "Grant customers", "Applications", "My grant work", "Grant analytics"]);
     expect(grantItems(true)).toContainEqual(["Grant analytics", "/clients/7/grants/analytics"]);
@@ -92,14 +97,18 @@ describe("agencyMenu", () => {
   it("shows the admin groups by role", () => {
     expect(labels(agencyMenu({ offer: false, owner: false }))).toEqual(["HQ", "Clients", "My tasks", "Industry packs"]);
     expect(labels(agencyMenu({ offer: true, owner: false }))).toEqual(["HQ", "Clients", "My tasks", "Plans and prices", "Team", "Industry packs", "Audit log", "State rules", "Site opt-outs"]);
-    expect(agencyMenu({ offer: true, owner: true }).map((g) => g.label)).toEqual([null, "Sales", "Run the agency", "Records and compliance"]);
+    expect(agencyMenu({ offer: true, owner: true, demoLine: true }).map((g) => g.label)).toEqual([null, "Sales", "Run the agency", "Records and compliance"]);
     expect(labels(agencyMenu({ offer: true, owner: true })).at(-1)).toBe("Incidents");
   });
   // Task DS-4 (demo-sprint-spec.md §2 D-b, D-c): the demo line is for owners only; it is the home of every page under it
-  it("shows Demo line to owners only, in its own group", () => {
-    const owners = agencyMenu({ offer: true, owner: true });
+  // AIO-1 fix round 1 (security side note): and only to an owner of our own agency (demo_line_open)
+  it("shows Demo line to owners of our own agency only, in its own group", () => {
+    const owners = agencyMenu({ offer: true, owner: true, demoLine: true });
     expect(owners[1]).toMatchObject({ label: "Sales", items: [{ href: "/agency/demo", label: "Demo line", below: true }] });
-    expect(labels(agencyMenu({ offer: true, owner: false }))).not.toContain("Demo line");
+    expect(labels(agencyMenu({ offer: true, owner: true }))).not.toContain("Demo line");
+    expect(labels(agencyMenu({ offer: true, owner: true, demoLine: false }))).not.toContain("Demo line");
+    expect(labels(agencyMenu({ offer: true, owner: true, demoLine: false })).at(-1)).toBe("Incidents");
+    expect(labels(agencyMenu({ offer: true, owner: false, demoLine: true }))).not.toContain("Demo line");
     expect(labels(agencyMenu({ offer: false, owner: false }))).not.toContain("Demo line");
   });
 });
@@ -109,9 +118,9 @@ describe("words", () => {
     const words = [
       ...labels(clientMenu(1, { funding: true })),
       ...clientFooter(1).map((i) => i.label),
-      ...labels(agencyMenu({ offer: true, owner: true })),
+      ...labels(agencyMenu({ offer: true, owner: true, demoLine: true })),
       ...clientMenu(1, { funding: true }).flatMap((g) => (g.label ? [g.label] : [])),
-      ...agencyMenu({ offer: true, owner: true }).flatMap((g) => (g.label ? [g.label] : [])),
+      ...agencyMenu({ offer: true, owner: true, demoLine: true }).flatMap((g) => (g.label ? [g.label] : [])),
     ];
     for (const word of words) for (const replaced of REPLACED_WORDS) expect(word.split(/\s+/)).not.toContain(replaced);
     expect(words).toContain("Deals");
@@ -142,7 +151,7 @@ describe("menuHome", () => {
   };
   walk(root);
   const clientItems = [...clientMenu(1, { funding: true, audits: true, prospecting: true, grants: true, grantAdmin: true }).flatMap((g) => g.items), ...clientFooter(1)];
-  const agencyItems = agencyMenu({ offer: true, owner: true }).flatMap((g) => g.items);
+  const agencyItems = agencyMenu({ offer: true, owner: true, demoLine: true }).flatMap((g) => g.items);
 
   it("finds the pages", () => expect(pages.length).toBeGreaterThan(40));
   it.each(pages)("/%s has a menu home", (page) => {
@@ -161,6 +170,7 @@ describe("menuHome", () => {
     expect(menuHome("/clients/1/grants/board/deadlines", clientItems)?.label).toBe("Applications"); // Phase 5 Task 12
     expect(menuHome("/clients/1/grants/my-work", clientItems)?.label).toBe("My grant work");
     expect(menuHome("/clients/1/grants/analytics", clientItems)?.label).toBe("Grant analytics"); // Phase 5 Task 13
+    expect(menuHome("/clients/1/grants/programs/grant/2", clientItems)?.label).toBe("Programs to verify"); // Task 44: a program's check is the queue's
     expect(menuHome("/clients/1/settings/tags", clientItems)?.label).toBe("Settings");
     expect(menuHome("/alerts", agencyItems)?.label).toBe("HQ");
   });
@@ -168,7 +178,7 @@ describe("menuHome", () => {
 
 describe("settings", () => {
   it("has the seven groups of the direction, and Prospecting (Task R6c-2)", () => {
-    expect(SETTINGS_GROUPS.map((g) => g.label)).toEqual(["Business", "Sales setup", "Messages and connections", "Receptionist", "Prospecting", "Payments", "Team and access", "Plan and billing", "Import and sync"]);
+    expect(SETTINGS_GROUPS.map((g) => g.label)).toEqual(["Business", "Sales setup", "Messages and connections", "AI", "Receptionist", "Prospecting", "Payments", "Team and access", "Plan and billing", "Import and sync"]);
   });
   it("lists every settings route once", () => {
     const slugs = SETTINGS_GROUPS.flatMap((g) => g.pages.map((p) => p.slug)).sort();
@@ -182,12 +192,14 @@ describe("settings", () => {
     const staff = settingsFor({ admin: false, packKey: "hvac" }).flatMap((g) => g.pages.map((p) => p.slug));
     expect(staff).toEqual(["locations", "business-hours", "closed-days", "my-availability", "my-alerts", "my-calendar", "pipelines", "fields", "tags", "scoring", "connections", "phone-numbers", "saved-replies", "ai-replies", "my-calls", "ghl", "sync"]);
     const admin = settingsFor({ admin: true, packKey: "hvac" }).flatMap((g) => g.pages.map((p) => p.slug));
-    expect(admin).toEqual(["locations", "business-hours", "closed-days", "calendars", "my-availability", "my-alerts", "my-calendar", "pipelines", "fields", "tags", "scoring", "connections", "phone-numbers", "saved-replies", "ai-replies", "my-calls", "receptionist-knowledge", "payments", "access", "plan", "billing", "ghl", "sync"]);
+    expect(admin).toEqual(["locations", "business-hours", "closed-days", "calendars", "my-availability", "my-alerts", "my-calendar", "pipelines", "fields", "tags", "scoring", "connections", "phone-numbers", "saved-replies", "ai-replies", "my-calls", "ai", "receptionist-knowledge", "payments", "access", "plan", "billing", "ghl", "sync"]);
+    // AIO-1 B3: the AI switch and activity are owners' and admins', on every pack (a funding client's statement reading too)
+    expect(settingsFor({ admin: true, packKey: "funding" }).flatMap((g) => g.pages.map((p) => p.slug))).toContain("ai");
     const funding = settingsFor({ admin: true, packKey: "funding" }).flatMap((g) => g.pages.map((p) => p.slug));
     expect(funding).toEqual(expect.arrayContaining(["registrations", "authorizations", "vault-log"]));
     expect(funding).not.toContain("fees"); // FX-0: no default fee; staff set each client's fee in its fee consent
-    // Task R4b-4: Phone numbers is for clients that text through Twilio; funding and credit repair text through GoHighLevel only
-    expect(funding).not.toContain("phone-numbers");
+    // Task R4b-4: Phone numbers is for clients that text through Twilio; Ruling EN962: funding may, credit repair texts through GoHighLevel only
+    expect(funding).toContain("phone-numbers");
     expect(funding).not.toContain("ai-replies"); // Task R4c-2: never for funding and credit repair
     // Task RXc-1: the receptionist's knowledge is owners' and admins', never for funding and credit repair (RC001)
     expect(funding).not.toContain("receptionist-knowledge");
@@ -206,5 +218,45 @@ describe("settings", () => {
     expect(slugs(false)).not.toContain("data-sources");
     expect(slugs(true, false)).toEqual(expect.arrayContaining(["sending", "data-sources"]));
     expect(settingsFor({ admin: true, packKey: "ai-agency", own: true }).find((g) => g.label === "Prospecting")!.pages.map((p) => p.slug)).toEqual(["sending", "data-sources"]);
+  });
+});
+
+// UI-1 (EN858): the menu's groups fold and remember it, and a long client menu starts with Automate and Get paid folded, so a funding
+// client's whole menu fits a 1366x768 laptop without scrolling
+describe("folding the menu's groups", () => {
+  const links = (groups: ReturnType<typeof clientMenu>) => groups.reduce((n, g) => n + g.items.length, 0);
+  // fix round 1 (EN860, I4): a long menu (more than 13 links: a funding client's, Trifecta's own) starts with every named group folded but
+  // the one holding the page (on a page none holds, the first), so it fits a 1366x650 laptop page; a shorter menu starts open
+  const opened = (groups: ReturnType<typeof clientMenu>, holding: string | null, saved: Record<string, boolean> = {}) =>
+    groups.filter((g) => g.label).map((g) => [g.label, groupOpen(g.label!, { saved, holding, foldedHere: null, links: links(groups), first: groups.find((x) => x.label)!.label })]);
+  it("a long client menu starts folded but for the group holding the page, else the first; a shorter one starts open", () => {
+    const funding = clientMenu(7, { funding: true });
+    expect(links(funding)).toBe(17);
+    expect(opened(funding, null)).toEqual([["Funding", true], ["Customers", false], ["Automate", false], ["Get paid", false]]);
+    expect(opened(funding, "Customers")).toEqual([["Funding", false], ["Customers", true], ["Automate", false], ["Get paid", false]]);
+    const own = clientMenu(7, { funding: false, audits: true, prospecting: true });
+    expect(opened(own, null).filter(([, o]) => o).map(([l]) => l)).toEqual(["Customers"]);
+    expect(opened(clientMenu(7, { funding: false }), null).every(([, o]) => o)).toBe(true);
+    expect(opened(clientMenu(7, { funding: false, audits: true }), "Automate").every(([, o]) => o)).toBe(true);
+    const agency = agencyMenu({ offer: true, owner: true, demoLine: true });
+    expect(opened(agency, null).every(([, o]) => o)).toBe(true);
+  });
+  // fix round 1 (EN860, I3): the group holding the page opens on arrival whatever was saved, and folds for this view only; a saved choice
+  // holds everywhere else
+  it("the person's choice holds on every page but the holding group's own, which opens on arrival and folds for that view only", () => {
+    const funding = clientMenu(7, { funding: true });
+    expect(opened(funding, "Customers", { Funding: true, Customers: false })).toEqual([["Funding", true], ["Customers", true], ["Automate", false], ["Get paid", false]]);
+    expect(opened(funding, null, { Customers: false, Automate: true })).toEqual([["Funding", true], ["Customers", false], ["Automate", true], ["Get paid", false]]);
+    const ctx = { saved: { Customers: true }, holding: "Customers", links: 17, first: "Funding" };
+    expect(groupOpen("Customers", { ...ctx, foldedHere: "Customers" })).toBe(false);
+    expect(groupOpen("Customers", { ...ctx, foldedHere: null })).toBe(true);
+    expect(groupOpen("Get paid", { ...ctx, saved: { "Get paid": false }, links: 12, foldedHere: null })).toBe(false);
+  });
+  it("keeps the choices in one cookie, and reads back only what it wrote", () => {
+    const cookie = navCookie({ Automate: true, "Get paid": false });
+    expect(cookie).toMatch(new RegExp(`^${NAV_COOKIE}=[^;]+; Path=/; Max-Age=31536000; SameSite=Lax$`));
+    expect(readNavCookie(decodeURIComponent(cookie.split(";")[0]!.slice(NAV_COOKIE.length + 1)))).toEqual({ Automate: true, "Get paid": false });
+    for (const raw of [undefined, "", "not json", "[1,2]", '{"Automate":"yes"}', "null"]) expect(readNavCookie(raw), String(raw)).toEqual({});
+    expect(readNavCookie('{"Automate":true,"x":1}')).toEqual({ Automate: true });
   });
 });

@@ -78,6 +78,8 @@ export function ChannelChoice({ name, channel, onChange }: { name: string; chann
 type OutcomeProps = { id: string; error: string | null; fieldErrors: Record<string, string>; offer: boolean; notice: string; status: RefObject<HTMLParagraphElement | null>; busy: boolean; onEmail: () => void };
 // review M5 (the funding offer policy): a status-only client's customers get status texts only
 export const STATUS_ONLY_HINT = "Texts to this client's contacts are status updates only. Send offers by email.";
+// Ruling EN968 (F2-N fix round 1): on funding a person's own text goes to anyone who agreed to texts, with no offer or amount
+export const FUNDING_TEXT_HINT = "Texts go only to people who agreed to texts. Send offers and amounts by email.";
 
 export function Outcome({ id, error, fieldErrors, offer, notice, status, busy, onEmail }: OutcomeProps) {
   return (
@@ -166,7 +168,7 @@ export function RequestPaymentForm({ contactId, hasPhone, statusOnly, deals = []
 
 // `channel`: the one to start on (the funding deal page's "Email Dana" opens it on email, F1-6a fix round 1, EN654 (c)); else a text when
 // the contact has a phone.
-export function SendMessageForm({ contactId, hasPhone, statusOnly, channel: start }: { contactId: number; hasPhone: boolean; statusOnly: boolean; channel?: Channel }) {
+export function SendMessageForm({ contactId, hasPhone, statusOnly, funding = false, channel: start }: { contactId: number; hasPhone: boolean; statusOnly: boolean; funding?: boolean; channel?: Channel }) {
   const { formRef, busy, error, fieldErrors, offer, notice, status, send } = useOneOff();
   const [channel, setChannel] = useState<Channel>(start ?? (hasPhone ? "sms" : "email"));
   async function go(form: HTMLFormElement, by: Channel) {
@@ -184,7 +186,7 @@ export function SendMessageForm({ contactId, hasPhone, statusOnly, channel: star
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} onKeyDown={stopEnterSubmit} noValidate className="flex flex-col gap-3">
       <ChannelChoice name="msg-channel" channel={channel} onChange={setChannel} />
-      {statusOnly && <p className="meta">{STATUS_ONLY_HINT}</p>}
+      {statusOnly && <p className="meta">{funding ? FUNDING_TEXT_HINT : STATUS_ONLY_HINT}</p>}
       {channel === "email" && <TextField label="Subject" id="msg-subject" autoComplete="off" maxLength={200} error={fieldErrors.subject} />}
       <TextAreaField label="Message" id="msg-body" maxLength={5000} hint="Placeholders such as {{contact.first_name}} are filled in." error={fieldErrors.body} />
       <Button type="submit" disabled={busy} className="w-fit">

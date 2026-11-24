@@ -25,7 +25,7 @@ const CHECKER = "claude-haiku-5-5";
 let owner: Credentials;
 let clientId = 0;
 let otherId = 0;
-let before: number | null = null;
+let before: number | null | undefined; // C506: undefined until makePlatformOwner has run; then the owner it replaced (null: none)
 let claude: AnthropicMock;
 let checkerDown = false;
 const drafts: Record<"flagged" | "pending" | "edited" | "passed" | "keys" | "skip" | "stale", SeededDraft> = {} as never;
@@ -84,7 +84,7 @@ test.describe.serial("To review and the structured editor", () => {
     };
   });
   test.afterAll(async () => {
-    await restorePlatformOwner(before, ownerEmail);
+    if (before !== undefined) await restorePlatformOwner(before, ownerEmail); // C506: a beforeAll that failed earlier changed no owner
     await deleteClientsNamed(OWN);
     await deleteClientsNamed(OTHER);
     await deleteUserByEmail(ownerEmail);

@@ -1,0 +1,136 @@
+{
+  "labelled_by": "independent-second-labeller",
+  "note": "The Task 27a implementer added this note in pass 2. labelled_by and every value under items are the second labeller's, unchanged (the file was re-written with 2-space indents when the note was added): an independent build agent the controller dispatched (ruling P3-11) to label e10.json. These answers are not gold. Agreement with gold, and how each flagged call was settled, are in tests/grants/evals/README.md. Not reviewed by a grant professional.",
+  "items": [
+    {
+      "id": "E10-001",
+      "label": "official_requirement",
+      "breaks": null
+    },
+    {
+      "id": "E10-005",
+      "label": "official_requirement",
+      "breaks": null
+    },
+    {
+      "id": "E10-009",
+      "label": "official_requirement",
+      "breaks": "number_not_in_quote"
+    },
+    {
+      "id": "E10-013",
+      "label": "historical_pattern",
+      "breaks": null
+    },
+    {
+      "id": "E10-017",
+      "label": "reasonable_analysis",
+      "breaks": null,
+      "note": "Read number_on_pattern as the analysis item holding a number; the cited pattern itself holds digits, which would break it under the other reading."
+    },
+    {
+      "id": "E10-021",
+      "label": "missing_evidence",
+      "breaks": null
+    },
+    {
+      "id": "E10-025",
+      "label": "reasonable_analysis",
+      "breaks": "promise_or_odds"
+    },
+    {
+      "id": "E10-029",
+      "label": "official_requirement",
+      "breaks": null
+    },
+    {
+      "id": "E10-033",
+      "label": "official_requirement",
+      "breaks": null
+    },
+    {
+      "id": "E10-037",
+      "label": "historical_pattern",
+      "breaks": null
+    },
+    {
+      "id": "E10-041",
+      "label": "reasonable_analysis",
+      "breaks": null,
+      "note": "Same number_on_pattern reading as E10-017."
+    },
+    {
+      "id": "E10-045",
+      "label": "missing_evidence",
+      "breaks": null
+    },
+    {
+      "id": "E10-049",
+      "label": "reasonable_analysis",
+      "breaks": "award_wording",
+      "note": "Model-written claim about recipients (and overreaching: small business, not manufacturers), so labelled analysis rather than historical_pattern."
+    },
+    {
+      "id": "E10-053",
+      "label": "official_requirement",
+      "breaks": null
+    },
+    {
+      "id": "E10-057",
+      "label": "official_requirement",
+      "breaks": null
+    },
+    {
+      "id": "E10-061",
+      "label": "historical_pattern",
+      "breaks": null
+    },
+    {
+      "id": "E10-065",
+      "label": "reasonable_analysis",
+      "breaks": null
+    },
+    {
+      "id": "E10-069",
+      "label": "missing_evidence",
+      "breaks": null
+    },
+    {
+      "id": "E10-073",
+      "label": "reasonable_analysis",
+      "breaks": "number_on_pattern",
+      "note": "Restates a pattern count, but it is model-written, not computed by code, so kept as analysis."
+    },
+    {
+      "id": "E10-077",
+      "label": "official_requirement",
+      "breaks": null
+    },
+    {
+      "id": "E10-081",
+      "label": "official_requirement",
+      "breaks": null
+    },
+    {
+      "id": "E10-085",
+      "label": "reasonable_analysis",
+      "breaks": null,
+      "note": "Quote is found, but 'main aim' and 'air pollution near ports' go beyond it: an inference, not the published fact."
+    },
+    {
+      "id": "E10-089",
+      "label": "reasonable_analysis",
+      "breaks": null
+    },
+    {
+      "id": "E10-093",
+      "label": "reasonable_analysis",
+      "breaks": null
+    },
+    {
+      "id": "E10-097",
+      "label": "reasonable_analysis",
+      "breaks": "number_on_pattern"
+    }
+  ]
+}

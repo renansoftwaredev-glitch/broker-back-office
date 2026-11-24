@@ -184,7 +184,8 @@ describe("searchOpportunities", () => {
   it("filters by status on the shown status: test data never counts as open", async () => {
     const { calls, supabase } = fake();
     await searchOpportunities(supabase, finderQuerySchema.parse({ status: ["open", "test_data"] }), { agencyId: 4, now });
-    expect(calls).toContain('or("data_origin.neq.live,and(data_origin.eq.live,record_type.eq.opportunity,source_status.in.(posted,open))")');
+    // Task 45: active is the California Grants Portal's posted (SAM.gov's active listings are programs)
+    expect(calls).toContain('or("data_origin.neq.live,and(data_origin.eq.live,record_type.eq.opportunity,source_status.in.(posted,open,active))")');
   });
 });
 

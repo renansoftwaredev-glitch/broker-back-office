@@ -22,7 +22,8 @@ export async function refreshKnowledge({ admin, reader, notAfter }: { admin: Sup
   if (claimed.error) throw new DbError("claim the knowledge pages due", claimed.error.code);
   const done = { read: 0, failed: 0 };
   for (const page of claimed.data ?? []) {
-    const result = await readPage(reader, page.source_url, page.business, notAfter);
+    // C608: the claim names the client's pack, so a bare figure ("a 50k BTU unit") counts only on funding, as the first read checks it
+    const result = await readPage(reader, page.source_url, page.business, notAfter, page.pack_key === "funding");
     const db = scopedDb(admin, page.client_id);
     // the generated types call every argument non-null; a good read has no code, a failed one no title or text
     const save = (title: string | null, body: string | null, code: string | null) =>

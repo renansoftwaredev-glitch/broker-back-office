@@ -52,8 +52,14 @@ test("lenderTab puts each status in its tab, and the tabs keep their words", () 
 
 // Task 98-3 review m2: Programs in the Lenders pattern: three tabs, a gates figure per row, and "see how to join" opening the program's tab.
 test("program tabs, gate words and the program link", () => {
-  expect(PROGRAM_TABS.map((t) => t.words)).toEqual(["Open now", "Gates not published", "Not yet"]);
-  expect([gatesWords("open", 0, 0), gatesWords("not-published", 0, 0), gatesWords("not-yet", 2, 4)]).toEqual(["Every gate met", "Gates not published", "2 of 4 gates met"]);
+  // UI-1 (EN858): "Requirements", the same word in the tabs and the cells
+  expect(PROGRAM_TABS.map((t) => t.words)).toEqual(["Open now", "Requirements not published", "Not yet"]);
+  expect([gatesWords("open", 0, 0), gatesWords("not-published", 0, 0), gatesWords("not-yet", 2, 4)]).toEqual([
+    "Every requirement met",
+    "Requirements not published",
+    "2 of 4 requirements met",
+  ]);
+  expect(Object.values(PROGRAM_WORDS).join(" ")).not.toMatch(/\bgates?\b/i);
   expect(programHref(7, "kapitus_sales_partner")).toBe("/clients/7/funding/programs?program=kapitus_sales_partner#program-kapitus_sales_partner");
   expect(PROGRAM_WORDS.intro.match(/\./g)).toHaveLength(1); // one sentence
 });

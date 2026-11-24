@@ -4,11 +4,11 @@
 // the page's client part imports it, and it imports only pure modules.
 import { formatPhone } from "@/lib/contacts/phone";
 import type { HoursRange } from "@/lib/conversations/hours";
-import type { OfferFee, PortalFile, PortalView, ScopeView } from "@/lib/vault/link";
+import type { OfferFee, OfferTerms, PortalFile, PortalView, ScopeView } from "@/lib/vault/link";
 import { money } from "./headline";
 import { LINK_COPY } from "./link-copy";
 import { feeCents, type NoFeeReason } from "./money";
-import { numberOverText, type OfferView } from "./offers";
+import { everyWords, monthlyLine, numberOverText, type OfferView } from "./offers";
 import { clientPhase, clientStop, clientStopWords, fileStagePhase, type Phase, PHASES } from "./phases";
 
 /**
@@ -227,7 +227,7 @@ export function hoursLine(hours: readonly HoursRange[], timeZone: string): strin
 // ---------------------------------------------------------------- Task F1-10
 
 export type OfferRow = { label: string; value: string; asStated: string | null };
-const MONEY_ROWS: readonly string[] = [LINK_COPY.figureAmount, LINK_COPY.figureTotalRepayment, LINK_COPY.figurePayment, LINK_COPY.figureTotalCost];
+const MONEY_ROWS: readonly string[] = [LINK_COPY.figureAmount, LINK_COPY.figurePayoff, LINK_COPY.figureTotalRepayment, LINK_COPY.figurePayment, LINK_COPY.figureTotalCost];
 const percent = (bp: number) => `${bp / 100}%`;
 
 /**
@@ -237,7 +237,7 @@ const percent = (bp: number) => `${bp / 100}%`;
  * may be nothing to pay off, and no APR is ever worked out), and money in the page's one style ("$58,800"). The view holds no commission and
  * no money-grant figure, so none can show.
  */
-export function offerRows(offer: Pick<OfferView, "figures" | "stated">): OfferRow[] {
+export function offerRows(offer: Pick<OfferView, "figures" | "stated" | "monthly">): OfferRow[] {
   const s = offer.stated;
   const numbers: Record<string, string | null> = {
     [LINK_COPY.figureFees]: s.lenderFeesCents === null ? null : money(s.lenderFeesCents),
@@ -255,8 +255,9 @@ export function offerRows(offer: Pick<OfferView, "figures" | "stated">): OfferRo
     if (f.label === LINK_COPY.figureTerm) return [row(f.label, numberOverText(words, s.termText))]; // the months over the term as stated
     if (Object.hasOwn(numbers, f.label)) return [row(f.label, numberOverText(numbers[f.label]!, words))];
     // money the link worded with cents: "$60,000.00" reads "$60,000" (never the lender's own words, which stay as typed)
-    const shown = { label: f.label, value: MONEY_ROWS.includes(f.label) ? f.value.replace(/\.00$/, "") : f.value, asStated: null };
-    return f.label === LINK_COPY.figureAmount && s.payoffCents !== null ? [shown, { label: LINK_COPY.figurePayoff, value: money(s.payoffCents), asStated: null }] : [shown];
+    // F2-2a fix round 1 (EN883, M5): about a month under How often, by the payment rows
+    const shown = { label: f.label, value: MONEY_ROWS.includes(f.label) ? f.value.replace(/\.00$/, "") : f.value, asStated: f.label === LINK_COPY.figurePaymentFrequency ? offer.monthly : null };
+    return [shown]; // the payoff is the link's own row, after the amount (F2-1 fix round 2)
   }).flatMap((r) =>
     // the APR right under the rate, only as the lender states it
     r.label === LINK_COPY.figureRate && s.aprBp !== null
@@ -290,6 +291,26 @@ export function feeLine(fee: OfferFee | undefined, timeZone: string): string | n
   if (terms === null) return null;
   const about = bp !== null && basis === "funded_amount" && fee.amountCents !== null ? fill(LINK_COPY.feeAbout, { fee: money(feeCents(fee.amountCents, bp)), amount: money(fee.amountCents) }) : null;
   return fill(LINK_COPY.feeAgreed, { date: portalDate(agreedAt, timeZone, true), terms: about ? `${terms}, ${about}` : terms });
+}
+
+/**
+ * F2-2a (funding F-2 spec §9.2): an offer card with the portal view's terms for it (portalView's offerTerms, by offer id): How often in
+ * words in place of the old free text, "About $8,169 a month · ..." from the payment, and for a choice staff recorded after a call, "You
+ * chose Harbor's offer on a call on Nov 6." in the client's zone (the lender named only once the client agreed to share with it, QF-6). A
+ * choice said no to on a call keeps today's words; with no terms, the card as it is.
+ */
+export function withOfferTerms(offer: OfferView, terms: OfferTerms | undefined, timeZone: string): OfferView {
+  if (!terms) return offer;
+  const every = everyWords(terms.every);
+  const call = terms.chosenOnCall && terms.chosenAt !== null && offer.choice === "accepted";
+  return {
+    ...offer,
+    figures: every ? offer.figures.map((f) => (f.label === LINK_COPY.figurePaymentFrequency ? { ...f, value: every } : f)) : offer.figures,
+    monthly: monthlyLine(offer.paymentCents, terms.every),
+    onCall: call
+      ? fill(offer.lender === null ? LINK_COPY.chosenOnCallAny : LINK_COPY.chosenOnCall, { lender: offer.lender ?? "", date: portalDate(terms.chosenAt!, timeZone) })
+      : null,
+  };
 }
 
 export type SignedCard = { key: string; title: string; date: string; stopped: string | null; text: { body: string; version: number | null; scope: ScopeView | null } | null };

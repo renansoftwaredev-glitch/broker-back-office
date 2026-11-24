@@ -18,6 +18,10 @@ export const HQ_WORDS = {
   allProcessors: "All processors",
   formerMember: "Someone no longer on this client",
   newDeal: "New deal",
+  // F2-H (Nice to have 1): the public online application, to share
+  applyLink: "Your online application",
+  applyLinkLead: "Share this link on your website or in an email. Each application opens a file here.",
+  applyLinkCopy: "Copy the online application link",
   needs: "Needs you",
   money: "Commissions, promised and paid",
   moneyLead: "By the month the files funded, this year. Promised comes from each lender agreement and stays an estimate until paid.",
@@ -35,10 +39,15 @@ export const HQ_WORDS = {
   periodRefused: "Those dates could not be read as a period, so the scorecard shows Jan 1 to today.",
   noLenders: "No lender to show yet. Lenders you add show here.",
   moneyHidden: "Commission columns show only to people with money access.",
-  joinLead: "Its entry gates match your broker profile.",
+  joinLead: "Its requirements match your broker profile.", // UI-1 (EN858): the word Programs uses
   join: "Start the application",
   joinNone: "No program is open to you now. Programs says what each one still needs.",
   noHub: "The route, the commissions and the lender scorecard come with the lender hub, which is not on this client's plan.",
+  feesOwed: "Fees owed",
+  feesOwedLead: "Fees from funded files not paid yet, oldest due first.",
+  feesOwedEmpty: "No fee is waiting for payment.",
+  feesOwedCaption: "Fees owed, oldest due first",
+  lateMeaning: "Late fee so far: the business days late times the agreed late fee, up to its cap. It is owed once added on the deal.",
 } as const;
 
 // ---------------------------------------------------------------- the address
@@ -92,16 +101,23 @@ const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1
 /**
  * The facts line, from the route only, a part with no data left out: the open files and the dollars asked; the oldest stuck file (C437:
  * "has sat N days in <stage>" only when the stage is among its reasons, else the needs-you card's words for its first reason); the newest
- * late commission, which the route gives money-grant holders only.
+ * late commission, which the route gives money-grant holders only. `boards`: each funding pipeline's board, its open files and its word
+ * (UI-1, EN858; fix round 1, EN860 M1): the count opens the one board that holds the open files, else it is split by pipeline ("16 files
+ * are open (14 business, 2 personal)"), each part opening its own board, so every link's count is its board's.
  */
-export function headlineFacts(clientId: number, route: HqRoute): Part[][] {
+export type FilesBoard = { href: string; files: number; word: string };
+export function headlineFacts(clientId: number, route: HqRoute, boards: FilesBoard[] = []): Part[][] {
   const { files, asked_cents: asked } = route.open;
+  const holding = boards.filter((b) => b.files > 0);
   const lines: Part[][] = [
     files === 0
       ? [{ text: "No files are open." }]
       : [
-          { text: plural(files, "file"), strong: true },
+          { text: plural(files, "file"), strong: true, ...(holding.length === 1 ? { href: holding[0]!.href } : {}) },
           { text: ` ${files === 1 ? "is" : "are"} open` },
+          ...(holding.length > 1
+            ? [{ text: " (" }, ...holding.flatMap((b, i) => [...(i > 0 ? [{ text: ", " }] : []), { text: `${formatCount(b.files)} ${b.word}`, href: b.href }]), { text: ")" }]
+            : []),
           ...(asked > 0 ? [{ text: " with " }, { text: usd(asked), strong: true as const }, { text: " asked" }] : []),
           { text: "." },
         ],
@@ -218,9 +234,70 @@ export function ledgerRows(money: HqMoney, today: string): LedgerRow[] {
   });
 }
 
-/** "Fees to invoice from January: $4,275": the fee lines of the period's funded files still To invoice. */
-export const feesLine = (money: HqMoney, from: string): string =>
-  `Fees to invoice from ${monthName(from)}: ${money.to_invoice.files === 0 ? "none" : usd(money.to_invoice.cents)}`;
+// ---------------------------------------------------------------- Fees owed (F2-A, funding F-2 spec §5.2 (g), §5.4; money grant)
+
+/** A row of public.funding_fees_owed: a fee line not paid or void, with the late fee so far as of the client's today (the generated types
+ * mark every column of a function's rows non-null; these may be null). */
+export type FeeOwed = {
+  fee_id: number;
+  opportunity_id: number;
+  business: string;
+  status: string;
+  amount_cents: number;
+  late_fee_cents: number;
+  paid_cents: number | null;
+  owed_cents: number;
+  due_on: string | null;
+  invoiced_on: string | null;
+  late_days: number;
+  late_so_far_cents: number;
+};
+
+const businessDays = (n: number) => plural(n, "business day");
+const feeHref = (clientId: number, dealId: number) => `/clients/${clientId}/opportunities/${dealId}#phase-funded`;
+// late and still counting: the fee itself not fully paid (once it is, only its late fee is owed)
+const lateNow = (f: FeeOwed) => f.late_days > 0 && (f.paid_cents ?? 0) < f.amount_cents;
+
+/**
+ * Fees owed, oldest due first (the read's order): the business, the fee (and what is owed when it differs), due or late or not billed, the
+ * late fee so far (and whether it is added), and the next action on the deal: Record the bill you sent, else Mark paid.
+ */
+export function feesOwedRows(clientId: number, fees: FeeOwed[]) {
+  return fees.map((f) => ({
+    key: f.fee_id,
+    business: f.business,
+    fee: f.owed_cents === f.amount_cents ? `${usd(f.amount_cents)} fee` : `${usd(f.amount_cents)} fee · ${usd(f.owed_cents)} owed`,
+    // fix round 1 (EN894, minor 6): the fee itself paid and its late fee still owed is Part paid, as the headline and the Money section say
+    when: lateNow(f)
+      ? `Late ${businessDays(f.late_days)}`
+      : (f.paid_cents ?? 0) > 0
+        ? "Part paid"
+        : f.status === "to_invoice"
+          ? "Not billed yet"
+          : f.due_on
+            ? `Due ${dayWords(f.due_on)}`
+            : "No due date",
+    late: f.late_so_far_cents > 0 ? `Late fee so far ${usd(f.late_so_far_cents)}${f.late_fee_cents < f.late_so_far_cents ? " · not added yet" : ""}` : null,
+    action: { label: f.status === "to_invoice" ? "Record the bill you sent" : "Mark paid", href: feeHref(clientId, f.opportunity_id) },
+  }));
+}
+
+/** The needs-you card: the fees late or not billed yet, the most pressing named (the oldest late one, else the oldest not billed). */
+export function feesOwedCard(fees: FeeOwed[]): AttentionItem | null {
+  const todo = fees.filter((f) => f.status === "to_invoice" || lateNow(f));
+  const late = todo.find(lateNow);
+  const first = late ?? todo[0];
+  if (!first) return null;
+  return {
+    key: "fees-owed",
+    kind: "overdue_work",
+    tone: late ? "warning" : "info",
+    who: HQ_WORDS.feesOwed,
+    title: `${plural(todo.length, "fee")} to bill or collect`,
+    sentence: late ? `${first.business}'s ${usd(first.amount_cents)} fee is ${businessDays(first.late_days)} late.` : `${first.business}'s ${usd(first.amount_cents)} fee is not billed yet.`,
+    action: { label: "See the fees", href: "#fees-owed" },
+  };
+}
 
 // ---------------------------------------------------------------- lender upkeep (existing alerts, kept on Needs you)
 

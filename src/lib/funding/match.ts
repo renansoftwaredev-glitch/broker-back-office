@@ -74,43 +74,48 @@ function notOn(list: string[] | null, have: string | null, field: string, fail: 
   return hit ? { fail: fail(hit) } : { met: met(have.trim()) };
 }
 
-// In criterion order: the first failing check is the reason a lender is excluded.
-const CHECKS: Check[] = [
-  (d, c) => atLeast(c.min_months, d.months_in_business, "months in business", (l, h) => [`${count(h, "month")} in business (needs ${l})`, `needs ${count(l, "month")} in business; this file has ${h}`]),
-  (d, c) => atLeast(c.min_monthly_revenue_cents, d.monthly_revenue_cents, "monthly revenue", (l, h) => [`${usd(h)} a month in revenue (needs ${usd(l)})`, `needs ${usd(l)} a month in revenue; this file shows ${usd(h)} a month`]),
+// What a lender's range of amounts reads as: "$5,000 to $250,000", "$5,000 or more", "up to $250,000" (also gaps.ts's words).
+export const amountRange = (low: number | null, high: number | null) =>
+  low !== null && high !== null ? `${usd(low)} to ${usd(high)}` : low !== null ? `${usd(low)} or more` : `up to ${usd(high as number)}`;
+
+// In criterion order: the first failing check is the reason a lender is excluded. By key, so growth steps (gaps.ts, F2-G) word every
+// failing rule for the client.
+export const RULES = {
+  months: (d, c) => atLeast(c.min_months, d.months_in_business, "months in business", (l, h) => [`${count(h, "month")} in business (needs ${l})`, `needs ${count(l, "month")} in business; this file has ${h}`]),
+  monthly_revenue: (d, c) => atLeast(c.min_monthly_revenue_cents, d.monthly_revenue_cents, "monthly revenue", (l, h) => [`${usd(h)} a month in revenue (needs ${usd(l)})`, `needs ${usd(l)} a month in revenue; this file shows ${usd(h)} a month`]),
   // FR43: compared as the monthly figure times 12.
-  (d, c) => atLeast(c.min_annual_revenue_cents, d.monthly_revenue_cents === null ? null : d.monthly_revenue_cents * 12, "monthly revenue", (l, h) => [
+  annual_revenue: (d, c) => atLeast(c.min_annual_revenue_cents, d.monthly_revenue_cents === null ? null : d.monthly_revenue_cents * 12, "monthly revenue", (l, h) => [
     `${usd(h)} a year in revenue (needs ${usd(l)})`, `needs ${usd(l)} a year in revenue; this file shows ${usd(h)} a year (${usd(h / 12)} a month)`,
   ]),
-  (d, c) => atLeast(c.min_avg_deposits_cents, d.avg_monthly_deposits_cents, "average monthly deposits", (l, h) => [`${usd(h)} average monthly deposits (needs ${usd(l)})`, `needs ${usd(l)} average monthly deposits; this file has ${usd(h)}`]),
-  (d, c) => atLeast(c.min_avg_daily_balance_cents, d.avg_daily_balance_cents, "average daily balance", (l, h) => [`${usd(h)} average daily balance (needs ${usd(l)})`, `needs an average daily balance of ${usd(l)}; this file has ${usd(h)}`]),
-  (d, c) => atMost(c.max_nsfs_90d, d.nsfs_90d, "NSFs in 90 days", (l, h) => [`${count(h, "NSF")} in 90 days (allows ${l})`, `allows at most ${count(l, "NSF")} in 90 days; this file has ${h}`]),
-  (d, c) => atMost(c.max_negative_days_90d, d.negative_days_90d, "negative days in 90 days", (l, h) => [`${count(h, "negative day")} in 90 days (allows ${l})`, `allows at most ${count(l, "negative day")} in 90 days; this file has ${h}`]),
-  (d, c) => atMost(c.max_positions, d.positions, "positions", (l, h) => [`${count(h, "position")} (allows ${l})`, `allows at most ${count(l, "position")}; this file has ${h}`]),
-  (d, c) => {
+  deposits: (d, c) => atLeast(c.min_avg_deposits_cents, d.avg_monthly_deposits_cents, "average monthly deposits", (l, h) => [`${usd(h)} average monthly deposits (needs ${usd(l)})`, `needs ${usd(l)} average monthly deposits; this file has ${usd(h)}`]),
+  daily_balance: (d, c) => atLeast(c.min_avg_daily_balance_cents, d.avg_daily_balance_cents, "average daily balance", (l, h) => [`${usd(h)} average daily balance (needs ${usd(l)})`, `needs an average daily balance of ${usd(l)}; this file has ${usd(h)}`]),
+  nsfs: (d, c) => atMost(c.max_nsfs_90d, d.nsfs_90d, "NSFs in 90 days", (l, h) => [`${count(h, "NSF")} in 90 days (allows ${l})`, `allows at most ${count(l, "NSF")} in 90 days; this file has ${h}`]),
+  negative_days: (d, c) => atMost(c.max_negative_days_90d, d.negative_days_90d, "negative days in 90 days", (l, h) => [`${count(h, "negative day")} in 90 days (allows ${l})`, `allows at most ${count(l, "negative day")} in 90 days; this file has ${h}`]),
+  positions: (d, c) => atMost(c.max_positions, d.positions, "positions", (l, h) => [`${count(h, "position")} (allows ${l})`, `allows at most ${count(l, "position")}; this file has ${h}`]),
+  entity_type: (d, c) => {
     const allowed = stated(c.entity_types);
     if (!allowed.length) return null;
     if (blank(d.entity_type)) return { missing: "entity type" };
     const type = d.entity_type.trim();
     return allowed.some((a) => norm(a) === norm(type)) ? { met: `${type} is an entity type it funds` } : { fail: `funds only ${allowed.join(", ")}; this file is ${type}` };
   },
-  (d, c) => notOn(c.excluded_states, d.state, "state", (e) => `does not fund in ${e}`, (s) => `${s} is not on its excluded states`),
-  (d, c) => notOn(c.excluded_industries, d.industry, "industry", (e) => `does not fund the ${e} industry`, (i) => `${i} is not on its excluded industries`),
-  (d, c) => {
+  state: (d, c) => notOn(c.excluded_states, d.state, "state", (e) => `does not fund in ${e}`, (s) => `${s} is not on its excluded states`),
+  industry: (d, c) => notOn(c.excluded_industries, d.industry, "industry", (e) => `does not fund the ${e} industry`, (i) => `${i} is not on its excluded industries`),
+  bankruptcy: (d, c) => {
     if (c.bankruptcy_rule !== "no_open") return null; // "allowed" puts no limit on the file
     if (d.open_bankruptcy === null) return { missing: "open bankruptcy" };
     return d.open_bankruptcy ? { fail: "does not fund with an open bankruptcy" } : { met: "no open bankruptcy" };
   },
-  (d, c) => {
+  amount: (d, c) => {
     const { min_amount_cents: low, max_amount_cents: high } = c;
     if (low === null && high === null) return null;
     if (d.amount_cents === null) return { missing: "amount requested" };
-    const funds = low !== null && high !== null ? `${usd(low)} to ${usd(high)}` : low !== null ? `${usd(low)} or more` : `up to ${usd(high as number)}`;
+    const funds = amountRange(low, high);
     return (low === null || d.amount_cents >= low) && (high === null || d.amount_cents <= high)
       ? { met: `asks for ${usd(d.amount_cents)}; funds ${funds}` }
       : { fail: `funds ${funds}; this file asks for ${usd(d.amount_cents)}` };
   },
-  (d, c) => {
+  score: (d, c) => {
     const min = c.min_score;
     if (min === null) return null;
     const range = d.credit_range === null ? undefined : SCORE_RANGES.get(d.credit_range);
@@ -120,7 +125,9 @@ const CHECKS: Check[] = [
     if (low >= min) return { met: `the client states ${d.credit_range}; it needs a ${min} score` };
     return { missing: `exact credit score (needs ${min}; the client states ${d.credit_range})` };
   },
-];
+} satisfies Record<string, Check>;
+export type RuleKey = keyof typeof RULES;
+const CHECKS: Check[] = Object.values(RULES);
 
 // FR44: stated criteria the file's facts have no field for. Listed, never skipped in silence. How a pull works (score_model, pull_type,
 // hard_pull_when) is information, not a rule, so it is not here.

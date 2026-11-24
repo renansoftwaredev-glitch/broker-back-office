@@ -1,4 +1,5 @@
 // The audit screens' words for a check's state and why (Audit Task 8). Staff read them (Trifecta's own account), never a prospect. Pure.
+import { jobOffCode } from "@/lib/ai/activity-words";
 
 export type CheckStatus = "queued" | "running" | "done" | "skipped" | "failed" | "person";
 export type StatusTone = "neutral" | "info" | "success" | "warning" | "danger";
@@ -21,6 +22,8 @@ const REASONS: Record<string, string> = {
   NO_QUESTIONS: "The general checks have no questions to ask; choose an industry",
   NO_CITY: "No city was given for the questions",
   AI_CAP_REACHED: "This month's AI spending limit for the account is reached",
+  AI_OFF: "AI is off for the account", // AIO-1 B3
+  [jobOffCode("audit")]: 'The AI job "Business audit" is off for the account; an owner or admin can turn it back on in Settings, AI', // AIO-1 item 12
   AI_NO_TIME: "Too little time was left in this run; the next run asks again",
   OPTED_OUT: "The site is on the opt-out list",
   ROBOTS_DISALLOWED: "The site asks automated readers not to read this page",

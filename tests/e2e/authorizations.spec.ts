@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { axe, type Credentials, hydrated, loginWithMfa } from "./helpers";
+import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
 import { createClientAsAdmin, createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
 
 // Authorization texts (Funding Task 10). This spec's own owner (with a TOTP factor of its own) joins the suite's single agency and
@@ -72,6 +72,25 @@ test.describe.serial("authorization texts", () => {
     await expect(sharing.getByRole("article", { name: "Version 1: Sharing your application" })).toContainText(V1);
     await expect(sharing.getByRole("article", { name: "Version 1: Sharing your application" })).toContainText("Counsel reviewed on Oct 1, 2026");
     await expect(sharing.getByRole("textbox")).toHaveCount(0);
+    await axe(page);
+  });
+
+  // F2-B fix round 1 (EN901, M13): the fee agreement is Trifecta's own text, shown as fixed under Fee terms with no way to edit it; a text
+  // published under Fee terms is for "Another fee", and the next version of Fee terms never starts from the agreement's words
+  test("Fee terms: the fee agreement is shown as fixed; a text published there is another fee's", async ({ page }) => {
+    localQuery(`select private.fee_agreement_text_id(${clientId}) as id`); // made on first use, as an applicant's link makes it
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${clientId}/settings/authorizations`);
+    await hydrated(page);
+    const fee = page.getByRole("region", { name: "Fee terms" });
+    await expect(fee).toContainText("A text published here is for Another fee. The fee agreement has its own text, below.");
+    const agreement = fee.getByRole("article", { name: "Fee agreement 2026" });
+    await expect(agreement).toContainText("Trifecta's agreement, word for word. It cannot be edited here.");
+    await expect(agreement.getByRole("textbox")).toHaveCount(0);
+    await expect(fee).toContainText("Not published yet"); // no other fee text: the agreement is not one of its versions
+    const form = page.getByRole("form", { name: "Publish a new version" });
+    await form.getByLabel("Authorization").selectOption({ label: "Fee terms" });
+    await expect(form.getByLabel("Text", { exact: true })).toHaveValue("");
     await axe(page);
   });
 

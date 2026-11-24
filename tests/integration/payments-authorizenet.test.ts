@@ -311,6 +311,67 @@ test("a made-up pay token is never counted", async () => {
   for (let i = 0; i < 6; i += 1) expect((await pageOf(junk, "POST")).status, `post ${i + 1}`).toBe(404);
 });
 
+// Task SEC-2 (C592): a /pay/ link was the HMAC of the client and our reference, and the reference is guessable (`invoice:<client>:<id>`,
+// a booking's round), so a leaked LINK_TOKEN_SECRET opened any hosted pay page. Now it is the HMAC of them and the reference's own random
+// key, which only the database holds (as invoice links, SEC-1). A link sent before keeps working until its invoice closed 30 days ago.
+const secretOnly = (clientId: number, ref: string) => {
+  const body = Buffer.from(`${clientId}.${ref}`).toString("base64url");
+  return `${body}.${createHmac("sha256", process.env.LINK_TOKEN_SECRET!).update(`pay.${body}`).digest("base64url")}`;
+};
+const paidAgo = (id: number, days: number) =>
+  superuserExec(`update public.invoices set status = 'paid', amount_paid_cents = total_cents, paid_at = now() - interval '${days} days' where id = ${id}`);
+
+test("SEC-2: a pay link is its reference's own key's; one signed with the secret alone opens nothing and is never counted", async () => {
+  const s = await shop("Anet keyed link");
+  const link = await payable(s, 7_500);
+  const forged = secretOnly(s.c, link.providerInvoiceId);
+  expect(link.token).not.toBe(forged);
+  expect((await pageOf(link.token)).status).toBe(200);
+  const before = anet.requests.length;
+  for (let i = 0; i < 6; i += 1) {
+    const page = await pageOf(forged, "POST");
+    expect(page.status, `post ${i + 1}`).toBe(404);
+    expect(page.html).toContain("This payment link is no longer active.");
+  }
+  expect((await pageOf(forged)).status).toBe(404);
+  expect(anet.requests.length).toBe(before);
+  // closed 30 days after it was paid, as the invoice's own link
+  paidAgo(link.id, 29);
+  expect((await pageOf(link.token)).html).toContain("This is paid. Thank you.");
+  paidAgo(link.id, 31);
+  expect((await pageOf(link.token)).html).toContain("This payment link is no longer active.");
+});
+
+test("SEC-2: a pay link sent before SEC-2 keeps working, and is made again the same, until its invoice closed 30 days ago", async () => {
+  const s = await shop("Anet old link");
+  const key = `invoice:${s.c}:${randomUUID()}`;
+  const ref = anetRef(s.c, key);
+  const old = secretOnly(s.c, ref);
+  // the old code's invoice: its reference and the link signed with the secret alone, and no key
+  const id = ok(
+    await admin
+      .from("invoices")
+      .insert({ client_id: s.c, provider: "authorize_net", provider_invoice_id: ref, kind: "invoice", status: "open", total_cents: 4_000, subtotal_cents: 4_000, description: "Furnace repair", hosted_url: `${APP}/pay/${old}`, sent_at: new Date().toISOString() })
+      .select("id")
+      .single(),
+    "keep the old invoice",
+  ).id;
+  const shown = await pageOf(old);
+  expect(shown.status).toBe(200);
+  expect(shown.html).toContain("Amount due: <strong>$40.00</strong>");
+  expect((await pageOf(old, "POST")).status).toBe(200);
+  // made again (a retry of the same key), it is the link already sent, never a new one the customer does not have
+  const again = await authorizeNetProvider.createLink(s.ctx, { amountCents: 4_000, description: "Furnace repair", contact: { email: null, name: null } }, key);
+  expect(again).toEqual({ providerInvoiceId: ref, url: `${APP}/pay/${old}` });
+  paidAgo(id, 29);
+  expect((await pageOf(old)).html).toContain("This is paid. Thank you.");
+  paidAgo(id, 31);
+  const closed = await pageOf(old);
+  expect(closed.status).toBe(404);
+  expect(closed.html).toContain("This payment link is no longer active.");
+  expect((await pageOf(old, "POST")).status).toBe(404);
+});
+
 test("a signed payment is re-fetched, recorded once on our own reference, and pays the invoice and wins the deal", async () => {
   const s = await shop("Anet paid");
   const ana = await contact(s.c);

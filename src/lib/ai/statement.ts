@@ -10,11 +10,11 @@
 // first, Sonnet 5.5 when the totals do not add up" (spec §16.3); until then a cascade is a second model to tune and measure.
 import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
-import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { MAX_VALUE_CENTS } from "@/lib/money";
 import { aiCostMicrocents } from "./prices";
-import { AI_MODELS, type AiFacts, type AiUsage, AiError, aiConfigured, anthropic, apiFailure, usageOf } from "./step";
+// AIO-1 fix round 2 (security L1): the SDK's format helper through step.ts, which with answers.ts is all that loads the SDK's code
+import { AI_MODELS, type AiFacts, type AiRun, type AiUsage, AiError, aiConfigured, anthropic, apiFailure, betaZodOutputFormat, metered, usageOf } from "./step";
 
 export type StatementModel = typeof AI_MODELS.draft | typeof AI_MODELS.classify;
 export const STATEMENT_MODEL: StatementModel = AI_MODELS.draft;
@@ -108,7 +108,8 @@ export type StatementAnswer = { is_bank_statement: boolean; unreadable_pages: nu
 export function statementReaderBlocked(facts: { lenderHub: boolean; pages: number } & Pick<AiFacts, "used_microcents" | "cap_cents">, client?: Anthropic): "PL001" | "FN005" | "AI_NOT_CONFIGURED" | null {
   if (!facts.lenderHub) return "PL001";
   // fix round 1 M8: this file's most (its billed estimate) must fit under the limit too, so the limit holds to the cent
-  if (facts.used_microcents + timeoutUsage(facts.pages).costMicrocents > facts.cap_cents * 1_000_000) return "FN005";
+  // Ruling EN970 (F2-P): null is no monthly limit (a client of our own agency)
+  if (facts.cap_cents !== null && facts.used_microcents + timeoutUsage(facts.pages).costMicrocents > facts.cap_cents * 1_000_000) return "FN005";
   if (!aiConfigured(client)) return "AI_NOT_CONFIGURED";
   return null;
 }
@@ -246,63 +247,71 @@ export const PROMPT_TOKENS = Math.ceil((STATEMENT_SYSTEM.length + TASK.length + 
  * `timeoutMs` (fix round 1 I1): the worker passes the smaller of 240 s and its time left minus a margin; at most 240 s; with none left
  * nothing is called (AI_NO_ANSWER with no usage).
  */
-export async function readStatement(p: { pdf: Uint8Array; pageCount: number; client?: Anthropic; model?: StatementModel; timeoutMs?: number }): Promise<{ answer: StatementAnswer; usage: AiUsage }> {
+// AIO-1 (B3, B4): `run`, the client's ledger and AI switch, asked before the call (AI off: AiError AI_OFF, nothing read)
+type ReadInput = { pdf: Uint8Array; pageCount: number; run: AiRun; client?: Anthropic; model?: StatementModel; timeoutMs?: number };
+export async function readStatement(p: ReadInput): Promise<{ answer: StatementAnswer; usage: AiUsage }> {
   const model = p.model ?? STATEMENT_MODEL;
   const client = anthropic(p.client);
   const limit = Math.min(p.timeoutMs ?? STATEMENT_TIMEOUT_MS, STATEMENT_TIMEOUT_MS);
   if (!(limit > 0)) throw new AiError("AI_NO_ANSWER");
-  let message: Anthropic.Beta.BetaMessage;
-  try {
-    const stream = client.beta.messages.stream(
-      {
-        model,
-        max_tokens: STATEMENT_MAX_TOKENS,
-        system: STATEMENT_SYSTEM,
-        messages: [
-          {
-            role: "user",
-            content: [
-              { type: "document", source: { type: "base64", media_type: "application/pdf", data: Buffer.from(p.pdf).toString("base64") } },
-              { type: "text", text: TASK },
-            ],
-          },
-        ],
-        thinking: { type: "adaptive" },
-        // the schema only: the SDK would parse (and throw) itself, and a failed parse must keep the call's cost
-        output_config: { effort: "low", format: { type: formatType, schema: formatSchema } },
-        ...(model !== AI_MODELS.classify && { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
-      },
-      // the SDK's timeout stops at the response's headers; the signal bounds the whole streamed call
-      { timeout: limit, maxRetries: 0, signal: AbortSignal.timeout(limit) },
-    );
-    message = await stream.finalMessage();
-  } catch (error) {
-    const failed = apiFailure(error);
-    // F1-6b C456: only a call that may have reached the provider (a timeout, an abort, a reset or a dropped stream) can be billed
-    if (failed.code === "AI_NO_ANSWER") throw new AiError("AI_NO_ANSWER", null, null, neverOpened(error) ? null : timeoutUsage(p.pageCount, model));
-    throw Object.assign(failed, { cause: error }); // C487: the API's own error, for the worker's log line (statement-server.ts callFailure)
-  }
-  const served = typeof message.model === "string" && message.model ? message.model : model;
-  const usage = usageOf(served, message.usage as Parameters<typeof usageOf>[1]);
-  const bad = () => new AiError("AI_BAD_OUTPUT", null, null, usage);
-  if (message.stop_reason === "refusal") throw new AiError("AI_REFUSED", null, null, usage);
-  if (message.stop_reason === "max_tokens") throw bad();
-  // a fallback after part of the answer streamed keeps the partial and continues it after a "fallback" block (the skill's refusal
-  // section): the answer is every text block in order (one, with no fallback)
-  const text = message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    throw bad();
-  }
-  // fix round 1 C1: whatever the check meets, the billed call's cost stays on the error
-  let answer: StatementAnswer | null;
-  try {
-    answer = checkAnswer(raw, p.pageCount);
-  } catch {
-    throw bad();
-  }
-  if (!answer) throw bad();
-  return { answer, usage };
+  // fix round 1 (security M2): the run is asked here, beside the call (AI or its job off: nothing is read), and gets the result after
+  return metered(p.run, model, async () => {
+    const signal = AbortSignal.timeout(limit);
+    let message: Anthropic.Beta.BetaMessage;
+    try {
+      const stream = client.beta.messages.stream(
+        {
+          model,
+          max_tokens: STATEMENT_MAX_TOKENS,
+          system: STATEMENT_SYSTEM,
+          messages: [
+            {
+              role: "user",
+              content: [
+                { type: "document", source: { type: "base64", media_type: "application/pdf", data: Buffer.from(p.pdf).toString("base64") } },
+                { type: "text", text: TASK },
+              ],
+            },
+          ],
+          thinking: { type: "adaptive" },
+          // the schema only: the SDK would parse (and throw) itself, and a failed parse must keep the call's cost
+          output_config: { effort: "low", format: { type: formatType, schema: formatSchema } },
+          ...(model !== AI_MODELS.classify && { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
+        },
+        // the SDK's timeout stops at the response's headers; the signal bounds the whole streamed call
+        { timeout: limit, maxRetries: 0, signal },
+      );
+      message = await stream.finalMessage();
+    } catch (error) {
+      const failed = apiFailure(error);
+      // F1-6b C456: only a call that may have reached the provider (a timeout, an abort, a reset or a dropped stream) can be billed
+      if (failed.code === "AI_NO_ANSWER") {
+        throw Object.assign(new AiError("AI_NO_ANSWER", null, null, neverOpened(error) ? null : timeoutUsage(p.pageCount, model)), { timedOut: failed.timedOut || signal.aborted });
+      }
+      throw Object.assign(failed, { cause: error }); // C487: the API's own error, for the worker's log line (statement-server.ts callFailure)
+    }
+    const served = typeof message.model === "string" && message.model ? message.model : model;
+    const usage = usageOf(served, message.usage as Parameters<typeof usageOf>[1]);
+    const bad = () => new AiError("AI_BAD_OUTPUT", null, null, usage);
+    if (message.stop_reason === "refusal") throw new AiError("AI_REFUSED", null, null, usage);
+    if (message.stop_reason === "max_tokens") throw bad();
+    // a fallback after part of the answer streamed keeps the partial and continues it after a "fallback" block (the skill's refusal
+    // section): the answer is every text block in order (one, with no fallback)
+    const text = message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      throw bad();
+    }
+    // fix round 1 C1: whatever the check meets, the billed call's cost stays on the error
+    let answer: StatementAnswer | null;
+    try {
+      answer = checkAnswer(raw, p.pageCount);
+    } catch {
+      throw bad();
+    }
+    if (!answer) throw bad();
+    return { answer, usage };
+  }, (out) => out.usage);
 }

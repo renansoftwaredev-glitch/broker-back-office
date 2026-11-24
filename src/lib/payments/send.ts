@@ -3,6 +3,7 @@
 // both use it, and none of it is callable from the browser.
 import "server-only";
 import { createHash } from "node:crypto";
+import { ownFunding } from "@/lib/automation/content";
 import { classify, DbError, IDEMPOTENCY_SAFE_MS, ProviderError } from "@/lib/automation/errors";
 import { type OneOffResult, type Recipient, sendOneOff } from "@/lib/automation/one-off";
 import type { EmailSender } from "@/lib/connectors/email";
@@ -252,14 +253,15 @@ export type IssuedSend = { outcome: "sent" | "failed" | "held" | "dropped" | "bu
  * Trifecta's own send of a repeating invoice's next one (Task 35; the engine tick claims it from private.invoice_send_queue): by email,
  * the link to its page, made first at the client's default provider when that provider hosts invoices, as a member's Send does. A held
  * email (a closed day) waits until it may go; a refusal (no email, no consent, no provider) is given to the owners and admins; a send that
- * may have gone is never sent again. A status-only client's stored copy leaves out the amount (EN10); every stored copy masks the link.
+ * may have gone is never sent again. A status-only client's stored copy leaves out the amount (EN10), but our own agency's funding client's
+ * (`own`, Ruling EN970); every stored copy masks the link.
  * Task C134 (Ruling EN250): a draft is claimed first, and the provider's invoice and the email are the row the claim took; a refused Manual
  * send lets the claim go.
  */
 export async function sendIssuedInvoice(
   db: ScopedDb,
   invoiceId: number,
-  client: Pick<Recipient["client"], "name" | "timezone" | "booking_url" | "review_url" | "pack_key" | "demo"> & { location: Recipient["location"]; settings: Recipient["settings"]; statusOnly: boolean },
+  client: Pick<Recipient["client"], "name" | "timezone" | "booking_url" | "review_url" | "pack_key" | "demo"> & { location: Recipient["location"]; settings: Recipient["settings"]; statusOnly: boolean; own?: boolean },
   deps: { payments?: PaymentRegistry; email?: EmailSender } = {},
 ): Promise<IssuedSend> {
   const { data, error } = await db.select("invoices", SEND_COLUMNS).eq("id", invoiceId).maybeSingle();
@@ -337,7 +339,7 @@ export async function sendIssuedInvoice(
         system: "invoice", // Task R6f-3 fix round (EN503): a system email, which reaches a prospect too (C249)
         sendAnyway: false, // the engine's send waits for a closed day to end
         values: messageValues(invoice, link),
-        masked: { link: "[invoice link]", ...(client.statusOnly && { amount: "[amount]" }) },
+        masked: { link: "[invoice link]", ...(client.statusOnly && !ownFunding(client.pack_key, client.own === true) && { amount: "[amount]" }) },
       },
       { email: deps.email },
     );

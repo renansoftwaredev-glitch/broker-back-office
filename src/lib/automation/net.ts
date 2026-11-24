@@ -54,7 +54,7 @@ export function isBlockedAddress(ip: string): boolean {
 }
 
 // Node's codes for a certificate the TLS handshake refused (expired, self-signed, another host's, an unknown issuer).
-const CERTIFICATE = /CERT|UNABLE_TO_VERIFY_LEAF_SIGNATURE/;
+export const CERTIFICATE = /CERT|UNABLE_TO_VERIFY_LEAF_SIGNATURE/;
 
 // Permanent, and nothing was sent.
 const refused = (code: "WEBHOOK_URL_REFUSED" | "WEBHOOK_ADDRESS_REFUSED" | "WEBHOOK_REQUEST_INVALID") => new ProviderError(code, 400, false, null);

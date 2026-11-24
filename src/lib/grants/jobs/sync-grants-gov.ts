@@ -28,27 +28,60 @@ const dbError = (what: string, error: { code?: string }) => new Error(`Could not
 /**
  * Upserts one record (as its connector returned it, plus its origin; `detail` after a full record) and queues its re-check when a field
  * changed (recheck:<id>; Task 20's handler re-checks the open applications on it). A record the database refuses (22xxx, 23xxx) is skipped and
- * logged, so one odd record never sticks a sync; false then.
+ * logged, so one odd record never sticks a sync; null then. Else the record's id (Task 45: its program details are written under it).
  */
-export async function saveRecord(admin: Admin, record: Record<string, unknown> & Origin, detail = false): Promise<boolean> {
+export async function saveRecord(admin: Admin, record: Record<string, unknown> & Origin, detail = false): Promise<number | null> {
   const { data, error } = await admin.rpc("grant_opportunity_upsert", { p: (detail ? { ...record, detail: true } : record) as Json });
   if (error && /^2[23]/.test(error.code ?? "")) {
     console.error("grants sync: a record was refused", { sourceKey: record.source_key, sourceId: record.source_id, code: error.code });
-    return false;
+    return null;
   }
   if (error) throw dbError("save a grant record", error);
   const row = data?.[0];
-  if (row && row.changed.length > 0) {
+  if (!row) throw dbError("save a grant record", { code: "no_row" }); // the upsert always returns its row
+  if (row.changed.length > 0) {
     await enqueueGrantJob(admin, { kind: "recheck", payload: { opportunity_id: row.id }, dedupeKey: `recheck:${row.id}` });
   }
-  return true;
+  return row.id;
 }
 
 /** Saves a page's records with their origin; false when there were some and the database refused every one (a shape change in our mapping). */
 export async function savePage(admin: Admin, records: Record<string, unknown>[], origin: Origin, detail = false): Promise<boolean> {
   let saved = 0;
-  for (const record of records) if (await saveRecord(admin, { ...record, ...origin }, detail)) saved++;
+  for (const record of records) if ((await saveRecord(admin, { ...record, ...origin }, detail)) !== null) saved++;
   return records.length === 0 || saved > 0;
+}
+
+/**
+ * Task 4 (spec §4.1): seeds a funder for each agency code a page holds that the source has no funder for yet. A code `A-B` takes the funder of
+ * code `A` as its parent (a sub-agency, else a top-level federal agency), with the sync's origin. A code that cannot be a funder key is left.
+ */
+export async function seedFunders(admin: Admin, records: Record<string, unknown>[], origin: Origin, sourceKey = "grants_gov"): Promise<void> {
+  const names = new Map<string, string>();
+  for (const r of records) {
+    const code = typeof r.funder_code === "string" ? r.funder_code.trim() : "";
+    if (code && !names.has(code)) names.set(code, typeof r.funder_name === "string" && r.funder_name.trim() ? r.funder_name.trim().slice(0, 300) : code);
+  }
+  if (names.size === 0) return;
+  const prefixOf = (code: string) => (code.includes("-") ? code.split("-")[0] : null);
+  const lookup = [...new Set([...names.keys(), ...[...names.keys()].map(prefixOf).filter((c): c is string => c !== null)])];
+  const { data, error } = await admin.from("grant_funder_codes").select("code, funder_id").eq("source_key", sourceKey).in("code", lookup);
+  if (error) throw dbError("read the funder codes", error);
+  const known = new Map(data.map((c) => [c.code, c.funder_id]));
+  // a code without a hyphen first, so a parent made on this page is known when its sub-agency is made (a page's order never decides)
+  for (const [code, name] of [...names].sort(([a], [b]) => Number(a.includes("-")) - Number(b.includes("-")))) {
+    if (known.has(code)) continue;
+    const slug = code.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    if (slug.length < 2 || slug.length > 60) continue;
+    const parent = prefixOf(code) === null ? undefined : known.get(prefixOf(code) as string);
+    const { data: id, error: upsertError } = await admin.rpc("grant_funder_upsert", {
+      p: { funder_key: `us:${slug}`, name, kind: parent === undefined ? "federal_agency" : "federal_subagency", ...(parent === undefined ? {} : { parent_funder_id: parent }), ...origin },
+    });
+    if (upsertError) throw dbError("save a funder", upsertError);
+    const { error: setError } = await admin.rpc("grant_funder_code_set", { p_source_key: sourceKey, p_code: code, p_funder_id: id });
+    if (setError) throw dbError("save a funder code", setError);
+    known.set(code, id);
+  }
 }
 
 export const syncGrantsGov: GrantJobHandler = async (job, { admin, deadline }) => {
@@ -58,7 +91,7 @@ export const syncGrantsGov: GrantJobHandler = async (job, { admin, deadline }) =
   // detail fetches on the last page (a record upserted just after `since` by a slower clock), bounded by DETAIL_FETCHES_PER_RUN
   const since = typeof job.payload.since === "string" && !Number.isNaN(Date.parse(job.payload.since)) ? job.payload.since : new Date().toISOString();
 
-  const backend = grantsGovBackend(process.env, { closeDefault: await sourceCloseDefault(admin, "grants_gov") });
+  const backend = grantsGovBackend(undefined, { closeDefault: await sourceCloseDefault(admin, "grants_gov") });
   let result: Awaited<ReturnType<typeof backend.search>>;
   try {
     result = await backend.search(page, deadline);
@@ -68,6 +101,12 @@ export const syncGrantsGov: GrantJobHandler = async (job, { admin, deadline }) =
   const origin = originFor(backend.name === "simpler" ? "SIMPLER_GRANTS_BASE_URL" : "GRANTS_GOV_BASE_URL");
   if (result.skipped > 0) console.error("grants sync: records skipped", { source: "grants_gov", page, skipped: result.skipped });
   if (!(await savePage(admin, result.records, origin))) throw await sourceFailed(admin, "grants_gov", new JobError("shape", true));
+  try {
+    await seedFunders(admin, result.records, origin);
+  } catch {
+    // a funder problem never stalls the sync: the page is saved, the next page is queued, and the codes are tried again on the next run
+    console.error("grants sync: funders not seeded", { source: "grants_gov", page, code: "funder_seed_failed" });
+  }
 
   if (result.hasMore) {
     await enqueueGrantJob(admin, { kind: "sync_grants_gov", payload: { page: page + 1, since }, dedupeKey: `sync_grants_gov:${since.slice(0, 10)}:${page + 1}` });

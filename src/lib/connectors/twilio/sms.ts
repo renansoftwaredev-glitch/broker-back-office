@@ -21,12 +21,21 @@ export function twilioSender(db: ScopedDb): SmsSender {
       } catch {
         throw new ProviderError("APP_URL_MISSING", null, false, null); // nothing sent: the ladder, never unknown
       }
-      const { auth, serviceSid } = await twilioCredentials(db);
+      const { auth, serviceSid, shared } = await twilioCredentials(db);
       if (!serviceSid) throw new ProviderError("TWILIO_NOT_CONNECTED", 401, false, null);
+      // F2-O (EN964; fix round 1, review I1): a shared service's pool holds the other app's numbers (GoHighLevel's) too, so a text there goes
+      // only from one of the client's own numbers (ownSender); with none, nothing is sent (21704 is Twilio's "no phone numbers" on the service).
+      // The number it goes from is recorded on the message when it is not the one asked for, so the thread and the composer say it truly
+      const sender = shared ? await ownSender(db, messageId, from) : from;
+      if (shared && !sender) throw new ProviderError("TWILIO_21704", 400, false, null);
+      if (shared && sender !== from) {
+        const noted = await db.update("messages", { client_number: sender }).eq("id", messageId);
+        if (noted.error) console.error("twilio: the text's number was not recorded", { code: noted.error.code, messageId });
+      }
       const answer = await twilioCall<{ sid?: unknown }>(auth, "api", `/2010-04-01/Accounts/${auth.accountSid}/Messages.json`, {
         method: "POST",
         // a From from the service's own sender pool picks that number (Task R4a-2); without one Twilio picks
-        form: { MessagingServiceSid: serviceSid, ...(from && { From: from }), To: to, Body: body, StatusCallback: callback },
+        form: { MessagingServiceSid: serviceSid, ...(sender && { From: sender }), To: to, Body: body, StatusCallback: callback },
       }).catch((error: unknown) => {
         throw asHold(error);
       });
@@ -34,6 +43,39 @@ export function twilioSender(db: ScopedDb): SmsSender {
       return { providerId: answer.sid };
     },
   };
+}
+
+// The number a text on a shared service goes from (fix round 1, I1): the one asked for while it is still the client's (a scheduled text's
+// number may have moved back to GoHighLevel since), else the number of the person who sent it, else the one the contact last texted with
+// (an answer comes from where they texted), else the client's default (its oldest when none is); undefined when the client has none.
+async function ownSender(db: ScopedDb, messageId: number, asked: string | undefined): Promise<string | undefined> {
+  const failed = (code: string | undefined) => new ProviderError(`DB_${code ?? "unknown"}`.slice(0, 64), null, false, null);
+  const [numbers, message] = await Promise.all([
+    db.select("phone_numbers", "e164, member_user_id").eq("provider", "twilio").order("is_default", { ascending: false }).order("created_at").order("id"),
+    db.select("messages", "contact_id, sent_by").eq("id", messageId).maybeSingle(),
+  ]);
+  if (numbers.error) throw failed(numbers.error.code);
+  if (message.error) throw failed(message.error.code);
+  const mine = (numbers.data ?? []) as { e164: string; member_user_id: string | null }[];
+  const has = (e164: string | null | undefined): e164 is string => !!e164 && mine.some((n) => n.e164 === e164);
+  if (has(asked)) return asked;
+  const m = message.data as { contact_id: number | null; sent_by: string | null } | null;
+  const own = m?.sent_by ? mine.find((n) => n.member_user_id === m.sent_by)?.e164 : undefined;
+  if (own) return own;
+  if (m?.contact_id) {
+    const last = await db
+      .select("messages", "client_number")
+      .eq("contact_id", m.contact_id)
+      .eq("channel", "sms")
+      .not("client_number", "is", null)
+      .neq("id", messageId)
+      .order("created_at", { ascending: false })
+      .limit(10);
+    if (last.error) throw failed(last.error.code);
+    const hit = ((last.data ?? []) as { client_number: string | null }[]).map((r) => r.client_number).find(has);
+    if (hit) return hit;
+  }
+  return mine[0]?.e164;
 }
 
 // A text's status only moves forward (EN115: callbacks arrive out of order): sending → sent → delivered or failed, never back.

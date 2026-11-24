@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(168);
+select plan(169);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -313,10 +313,10 @@ delete from clients where id = (select b from fb);
 select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
 
 select throws_ok($$select deal_mark_funded((select offer_deal from fx), (select l1 from fx), '2026-10-09', 5000000, 5000000)$$, '22023',
-  'Record the lender''s acceptance first: the client chose the offer, and the submission is marked accepted.',
-  'a submission at Offer is not enough: the client''s choice and the acceptance come first');
+  'Record the client''s choice first: Mark funded opens once the client has chosen this lender''s offer.',
+  'a submission at Offer with no choice is not enough: the client''s choice comes first (F2-H: the choice alone opens it)');
 select throws_ok($$select deal_mark_funded((select deal from fx), (select l2 from fx), '2026-10-09', 5000000, 5000000)$$, '22023',
-  'Record the lender''s acceptance first: the client chose the offer, and the submission is marked accepted.',
+  'Record the client''s choice first: Mark funded opens once the client has chosen this lender''s offer.',
   'a submitted deal is funded only by the lender that accepted it');
 select throws_ok($$select deal_mark_funded((select deal from fx), (select l1 from fx), '2026-10-09', 5000000, 4850000)$$, 'CR025', null,
   'Mark funded needs the funding confirmation in the vault');
@@ -573,9 +573,15 @@ select throws_ok($$update deal_fees set rate_bp = 900 where opportunity_id = (se
 select throws_ok($$update deal_fees set status = 'to_invoice' where opportunity_id = (select deal from fx)$$, '22023', null,
   'even the service role cannot move a fee status back');
 reset role;
+-- F2-A fix round 1 (EN894, I3): a fee is voided only by Void this fee, by an owner or admin with a reason
 select pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2');
-select lives_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), null, 'void', 'INV-1001', '2026-10-12', '2026-10-20', 500000)$$,
-  'a fee can be voided');
+select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), null, 'void', 'INV-1001', '2026-10-12', '2026-10-20', 500000)$$,
+  '22023', 'Void a fee with Void this fee, by an owner or admin.', 'fee_update never voids a fee');
+reset role;
+select pg_temp.as('55555555-5555-5555-5555-555555555555', 'aal2');
+select lives_ok($$select fee_void((select id from deal_fees where opportunity_id = (select deal from fx)), 'Funded elsewhere')$$, 'an admin voids the fee');
+reset role;
+select pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2');
 select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), null, 'paid', 'INV-1001', '2026-10-12', '2026-10-20', 500000)$$, '22023', null,
   'void is final');
 reset role;
@@ -663,8 +669,8 @@ select is(
 select is(
   (select array_agg(array[action, after::text] order by id) from audit_log where action = 'money.deal_fees.update'), -- Task 36: fee lines made are audited too
   array[array['money.deal_fees.update', '{"invoice_ref": "changed"}'], array['money.deal_fees.update', '{"status": "invoiced", "invoice_ref": "changed"}'],
-        array['money.deal_fees.update', '{"status": "paid", "paid_cents": 500000}'], array['money.deal_fees.update', '{"status": "void"}']],
-  'every fee status change and the paid amount are audited');
+        array['money.deal_fees.update', '{"status": "paid", "paid_cents": 500000, "late_stops_on": "2026-10-20"}'], array['money.deal_fees.update', '{"status": "void"}']],
+  'every fee status change and the paid amount are audited (F2-A: and the day the late count stops)');
 select is((select count(*) from audit_log where action like 'money.%' and (concat(before, after) like '%Within%' or concat(before, after) like '%INV-1001%')),
   0::bigint, 'free text (a payout timing, an invoice reference) is audited as "changed", never its words (m8)');
 -- m7: the fee's base and the commission's rate and amount are audited (written here as the superuser)

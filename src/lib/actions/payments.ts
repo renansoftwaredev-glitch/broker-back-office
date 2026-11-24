@@ -5,8 +5,9 @@
 // through scopedDb (ruling 53, EF13): members write no invoice row themselves. Payments go through the database's own functions
 // (payment_record_manual, payment_void_manual) in the member's name; a fee line through fee_invoice (the money power).
 import { z } from "zod";
-import { isStatusOnly } from "@/lib/automation/content";
-import { DbError, ProviderError } from "@/lib/automation/errors";
+import { isStatusOnly, ownFunding } from "@/lib/automation/content";
+import { DbError, logCode, ProviderError } from "@/lib/automation/errors";
+import { getOwnAgencyClient } from "@/lib/clients/own-agency";
 import { oneOffAction, oneOffProblem, recipientOf } from "@/lib/automation/one-off";
 import type { Json, TablesUpdate } from "@/lib/database.types";
 import { MAX_VALUE_CENTS, formatMoney, toCents } from "@/lib/money";
@@ -22,7 +23,7 @@ import { cancelAtProvider, SUBSCRIPTION_COLUMNS } from "@/lib/payments/subscript
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
-import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, isDay, optionalDay, optionalText, recordId, requireClientAdmin, requiredText, type Supabase } from "./common";
+import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, isDay, optionalDay, optionalText, recordId, refuseDemo, requireClientAdmin, requiredText, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
 const CREDIT_REPAIR_HOLD = "Credit repair billing is not available yet."; // EN7
@@ -58,6 +59,9 @@ async function clientRow(supabase: Supabase, clientId: number): Promise<{ pack_k
   return data;
 }
 const clientPack = async (supabase: Supabase, clientId: number) => (await clientRow(supabase, clientId)).pack_key;
+// EN10: a status-only client's stored copy says [amount] (staff without the money power read its messages). Ruling EN970 (F2-P): our own
+// agency's funding client's keeps the real amount.
+const amountHidden = async (clientId: number, pack: string | null) => isStatusOnly(pack) && !ownFunding(pack, pack === "funding" && (await getOwnAgencyClient(clientId)));
 
 // A funding client's invoices need the money power (EN10); credit repair is on hold (EN7).
 async function requireMoney(supabase: Supabase, clientId: number, pack: string | null) {
@@ -829,6 +833,7 @@ export async function sendInvoice(input: { invoice_id: number; channel: "sms" | 
   return attempt(async () => {
     const { data, supabase, userId } = await begin(sendSchema, input);
     const read = await readInvoice(supabase, data.invoice_id);
+    await refuseDemo(supabase, read.client_id);
     const client = await clientRow(supabase, read.client_id);
     await requireMoney(supabase, read.client_id, client.pack_key);
     if (read.kind !== "invoice") throw fail("Only an invoice can be sent from here.");
@@ -895,13 +900,13 @@ export async function sendInvoice(input: { invoice_id: number; channel: "sms" | 
       try {
         link = await issueInvoiceLink(db, invoice.client_id, invoice.id);
       } catch (error) {
-        console.error("invoice: no link", { code: (error as { code?: string }).code ?? (error instanceof Error ? error.message : "UNEXPECTED"), clientId: invoice.client_id });
-        throw fail("The invoice link could not be made. Please try again.");
+        console.error("invoice: no link", { code: logCode(error), clientId: invoice.client_id });
+        throw fail(linkWords(error, "invoice"));
       }
       const sent = await oneOffAction(db, to, {
         ...message,
         values: messageValues(invoice, link, plan),
-        masked: { link: "[invoice link]", ...(statusOnly && { amount: "[amount]" }) },
+        masked: { link: "[invoice link]", ...((await amountHidden(read.client_id, client.pack_key)) && { amount: "[amount]" }) },
       });
       // a message that went (or may have gone: oneOffWords' SEND_UNKNOWN words) opens the invoice and records the first send; a refused one
       // leaves it as it was
@@ -1074,8 +1079,8 @@ export async function markInvoiceSent(input: { invoice_id: number }): Promise<Ac
       try {
         await issueInvoiceLink(db, invoice.client_id, invoice.id);
       } catch (error) {
-        console.error("invoice: no link", { code: (error as { code?: string }).code ?? (error instanceof Error ? error.message : "UNEXPECTED"), clientId: invoice.client_id });
-        throw fail("The invoice link could not be made. Please try again.");
+        console.error("invoice: no link", { code: logCode(error), clientId: invoice.client_id });
+        throw fail(linkWords(error, "invoice"));
       }
       const now = new Date().toISOString();
       if (invoice.split_plan) await openInstallments(db, invoice.id, now);
@@ -1108,11 +1113,17 @@ export async function invoiceLink(input: { invoice_id: number }): Promise<Action
     try {
       return { ok: true, data: { link: await issueInvoiceLink(scopedDb(createAdminSupabase(), invoice.client_id), invoice.client_id, invoice.id) } };
     } catch (error) {
-      console.error("invoice: no link", { code: (error as { code?: string }).code ?? "UNEXPECTED", clientId: invoice.client_id });
-      throw fail("The invoice link could not be made. Please try again.");
+      console.error("invoice: no link", { code: logCode(error), clientId: invoice.client_id });
+      throw fail(linkWords(error, "invoice"));
     }
   });
 }
+
+// SEC-1 fix round 1 (I1): a link closed more than 30 days ago is never issued again (Copy link and Send included); only an owner's or an
+// admin's "Make a new link" opens it
+const LINK_EXPIRED_WORDS = "This link has expired. An owner or admin can make a new link.";
+const linkWords = (error: unknown, what: "invoice" | "estimate") =>
+  error instanceof Error && error.message === "LINK_EXPIRED" ? LINK_EXPIRED_WORDS : `The ${what} link could not be made. Please try again.`;
 
 // ---------------------------------------------------------------- estimates (Task 36)
 
@@ -1132,6 +1143,7 @@ export async function sendEstimate(input: { invoice_id: number; channel: "sms" |
   return attempt(async () => {
     const { data, supabase, userId } = await begin(sendSchema, input);
     const read = await readInvoice(supabase, data.invoice_id);
+    await refuseDemo(supabase, read.client_id);
     const client = await clientRow(supabase, read.client_id);
     await requireMoney(supabase, read.client_id, client.pack_key);
     if (read.kind !== "estimate") throw fail("Only an estimate can be sent from here.");
@@ -1159,10 +1171,11 @@ export async function sendEstimate(input: { invoice_id: number; channel: "sms" |
       try {
         link = await issueEstimateLink(db, estimate.client_id, estimate.id);
       } catch (error) {
-        console.error("estimate: no link", { code: (error as { code?: string }).code ?? (error instanceof Error ? error.message : "UNEXPECTED"), clientId: estimate.client_id });
-        throw fail("The estimate link could not be made. Please try again.");
+        console.error("estimate: no link", { code: logCode(error), clientId: estimate.client_id });
+        throw fail(linkWords(error, "estimate"));
       }
-      const sent = await oneOffAction(db, to, { ...message, values: estimateValues(estimate, link), masked: { link: "[estimate link]", ...(statusOnly && { amount: "[amount]" }) } });
+      const masked = { link: "[estimate link]", ...((await amountHidden(estimate.client_id, client.pack_key)) && { amount: "[amount]" }) };
+      const sent = await oneOffAction(db, to, { ...message, values: estimateValues(estimate, link), masked });
       if (sent.ok || /not known whether/.test(sent.error)) {
         letGo = false;
         await claim?.keep(); // the point of no return
@@ -1183,7 +1196,8 @@ export async function sendEstimate(input: { invoice_id: number; channel: "sms" |
 
 /** "Extend" (Task 92-5, C97, Task 36 review): an open estimate stays valid for the client's default days more, counted from its valid-until
  *  day, or from today once that passed (before the hourly sweep marked it expired). Its link stays the same; the customer's page shows the
- *  new day. An answered, expired or withdrawn one is copied instead. Members who reach the client's invoices (the money rule EN10). */
+ *  new day. An answered, expired or withdrawn one is copied instead, as is one whose day passed more than 30 days ago (its link closed,
+ *  SEC-2). Members who reach the client's invoices (the money rule EN10). */
 export async function extendEstimate(input: { invoice_id: number }): Promise<ActionResult<{ expires_on: string }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(z.object({ invoice_id: recordId() }), input);
@@ -1192,6 +1206,9 @@ export async function extendEstimate(input: { invoice_id: number }): Promise<Act
     await requireMoney(supabase, estimate.client_id, client.pack_key);
     if (estimate.kind !== "estimate" || estimate.status !== "open") throw fail("Only an open estimate can be extended. Make a copy of it instead.");
     const today = localDate(new Date(), client.timezone);
+    // SEC-2 (C595 m3): its link closed 30 days after its last valid day (SEC-1); Extend never opens it again (the sweep may have missed it)
+    if (estimate.expires_on && estimate.expires_on < addDays(today, -30))
+      throw fail("This estimate's last valid day was more than 30 days ago, so its link is closed. Make a copy of it instead.");
     const from = estimate.expires_on && estimate.expires_on > today ? estimate.expires_on : today;
     const expires = addDays(from, (await invoiceDefaults(supabase, estimate.client_id)).estimateDays);
     // answered or swept meanwhile (both lock the row): nothing changes
@@ -1212,8 +1229,34 @@ export async function estimateLink(input: { invoice_id: number }): Promise<Actio
     try {
       return { ok: true, data: { link: await issueEstimateLink(scopedDb(createAdminSupabase(), estimate.client_id), estimate.client_id, estimate.id) } };
     } catch (error) {
-      console.error("estimate: no link", { code: (error as { code?: string }).code ?? "UNEXPECTED", clientId: estimate.client_id });
-      throw fail("The estimate link could not be made. Please try again.");
+      console.error("estimate: no link", { code: logCode(error), clientId: estimate.client_id });
+      throw fail(linkWords(error, "estimate"));
+    }
+  });
+}
+
+/**
+ * "Make a new link" (Task SEC-1): an owner or admin turns off a sent invoice's or estimate's customer link (one that went to the wrong
+ * person, or was passed on) and gets its new link to copy. invoice_link_renew gives the record a new key and clears the old link's hash at
+ * once; the new link is issued as Send and Copy link issue it, and every later Send carries it.
+ */
+export async function renewLink(input: { invoice_id: number }): Promise<ActionResult<{ link: string }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(z.object({ invoice_id: recordId() }), input);
+    const record = await readInvoice(supabase, data.invoice_id);
+    await requireMoney(supabase, record.client_id, await clientPack(supabase, record.client_id));
+    await requireClientAdmin(supabase, userId, record.client_id);
+    const estimate = record.kind === "estimate";
+    if (record.kind !== "invoice" && !estimate) throw fail(NOT_FOUND);
+    if (record.status === "draft" || record.status === "void") throw fail(`Send the ${estimate ? "estimate" : "invoice"} first; its link is made then.`);
+    const db = scopedDb(createAdminSupabase(), record.client_id);
+    const { error } = await db.rpc("invoice_link_renew", { p_invoice_id: record.id });
+    if (error) throw dbFailure(error, "turn off the old link");
+    try {
+      return { ok: true, data: { link: await (estimate ? issueEstimateLink : issueInvoiceLink)(db, record.client_id, record.id) } };
+    } catch (failure) {
+      console.error("payments: the new link was not issued", { code: logCode(failure), clientId: record.client_id });
+      throw fail("The old link is off, but the new one could not be made. Press Copy link to make it.");
     }
   });
 }
@@ -1285,6 +1328,7 @@ export async function requestPayment(input: {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(requestSchema, input);
     const to = await recipientOf(supabase, data.contact_id);
+    await refuseDemo(supabase, to.clientId);
     const pack = to.client.pack_key;
     await requireMoney(supabase, to.clientId, pack); // credit repair first (EN7), then the money power (EN10)
     const statusOnly = isStatusOnly(pack);
@@ -1313,8 +1357,9 @@ Pay here: {{invoice.pay_link}}
       body: text,
       requestId: data.request_id,
       userId,
-      // EN10: staff without the money power read a funding client's messages, so the stored copy has neither the link nor the amount
-      masked: statusOnly ? { amount: "[amount]", pay_link: "[payment link]" } : undefined,
+      // EN10: staff without the money power read a funding client's messages, so the stored copy has neither the link nor the amount.
+      // Ruling EN970 (F2-P): our own agency's funding client's keeps the amount; the link stays masked
+      masked: statusOnly ? { ...((await amountHidden(to.clientId, pack)) && { amount: "[amount]" }), pay_link: "[payment link]" } : undefined,
     };
     // review M1: the copy rules, placeholders, content gate, length and sender first, with a stand-in link as long as a real one, so a
     // message refused for its words makes no live link

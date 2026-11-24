@@ -84,7 +84,10 @@ grant execute on all functions in schema pg_temp to authenticated, service_role;
 
 -- ---------------------------------------------------------------- the sources, as seeded
 
-select is((select array_agg(key order by key) from grant_sources), array['grants_gov', 'sam_listings', 'staff'], 'three sources are seeded');
+-- Phase 3 Task 3 (20261124000029_grants_sources.sql) seeds seven more beside the three
+select is((select array_agg(key order by key) from grant_sources),
+  array['ca_grants_portal', 'fac', 'grants_gov', 'licensed_database', 'nih_reporter', 'nsf_awards', 'official_documents', 'sam_listings', 'staff', 'usaspending'],
+  'three sources are seeded, and Phase 3''s seven');
 select is((select jsonb_build_object('needs_key', needs_key, 'backend', backend, 'coverage', coverage, 'retrieval', retrieval, 'terms_url', terms_url)
            from grant_sources where key = 'grants_gov'),
   '{"needs_key": false, "backend": "legacy", "coverage": "federal", "retrieval": "official_api", "terms_url": "https://www.grants.gov/api"}'::jsonb,
@@ -241,10 +244,10 @@ select is((select count(*) from grant_requirements where opportunity_id = pg_tem
 select is((select count(*) from grant_opportunity_changes), 4::bigint, 'and its change history');
 select is((select count(*) from grant_sources), 0::bigint, 'staff do not read the sources');
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
-select is((select count(*) from grant_sources), 3::bigint, 'admins read the sources');
+select is((select count(*) from grant_sources), 10::bigint, 'admins read the sources');
 select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
 select is((select count(*) from grant_opportunities), 8::bigint, 'another agency''s owner reads the same public records');
-select is((select count(*) from grant_sources), 3::bigint, 'and the sources');
+select is((select count(*) from grant_sources), 10::bigint, 'and the sources');
 select pg_temp.as_user('77777777-7777-7777-7777-777777777777');
 select is((select count(*) from grant_opportunities) + (select count(*) from grant_requirements) + (select count(*) from grant_opportunity_changes),
   0::bigint, 'a person in no agency reads nothing');
@@ -289,12 +292,23 @@ select is((select count(*) from grant_opportunities where source_key = 'staff'),
 select throws_ok($$select grant_opportunity_review(pg_temp.id('staff1'), 'approved', ' ')$$, '22023', null, 'a review needs its note');
 select throws_ok($$select grant_opportunity_review(pg_temp.id('staff1'), 'pending', 'x')$$, '22023', null, 'a review approves or rejects');
 select throws_ok($$select grant_opportunity_review(pg_temp.id('g'), 'approved', 'x')$$, '42501', null, 'a public record is not reviewed');
+-- Task 43b (ruling T43b-c): an Open staff grant is approved only with staff's check of its official page: its verification row, a fixture
+reset role;
+insert into grant_program_verifications (owner_agency_id, opportunity_id, status_set, evidence, for_profit_quote, verified_by)
+  select owner_agency_id, id, 'open', jsonb_build_array(jsonb_build_object('url', official_url, 'quote', 'Applications are open until December 15, 2026.',
+    'seen_at', now() - interval '1 hour')), 'Small businesses based in Texas may apply.', '44444444-4444-4444-4444-444444444444'
+  from grant_opportunities where id = pg_temp.id('staff1');
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select lives_ok($$select grant_opportunity_review(pg_temp.id('staff1'), 'approved', 'Checked against the funder''s page.')$$, 'the admin approves it');
-select is((select row(review_state, reviewed_by, review_note, recheck_due between now() + interval '29 days' and now() + interval '31 days',
-                      last_verified_at is not null)::text
+reset role;
+select is((select row(review_state, reviewed_by, review_note,
+                      recheck_due = private.grant_program_recheck_due('open', now() - interval '1 hour', close_date, open_date), last_verified_at is not null)::text
            from grant_opportunities where id = pg_temp.id('staff1')),
   '(approved,55555555-5555-5555-5555-555555555555,"Checked against the funder''s page.",t,t)',
-  'approved by the admin, verified now, re-check due in 30 days');
+  'approved by the admin, verified now, re-check due by its check''s window (Task 43b: 7 days after the page was seen, 1 day near the close date)');
+set local role authenticated;
+select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select lives_ok($$select grant_opportunity_review(pg_temp.id('staff1'), 'rejected', 'The funder closed this program.')$$, 'the admin rejects it later');
 select is((select row(review_state, recheck_due, last_verified_at)::text from grant_opportunities where id = pg_temp.id('staff1')),
   '(rejected,,)', 'a rejected grant is no longer verified and has no re-check due');
@@ -395,7 +409,7 @@ select lives_ok($$select grant_requirement_review_save(pg_temp.review(pg_temp.id
   'staff complete the review, with the funder''s stated deadline and its quote');
 select pg_temp.as_user('55555555-5555-5555-5555-555555555555');
 select throws_ok($$select grant_requirement_review_approve(pg_temp.id('rv'))$$, 'GR012',
-  'Approve or reject each staff rule on this grant before approving the review.', 'a pending staff rule of the agency blocks approval (GR012)');
+  'Approve or reject each staff or drafted rule on this grant before approving the review.', 'a pending staff rule of the agency blocks approval (GR012)');
 select lives_ok($$select grant_requirement_decide(pg_temp.id('rule1'), true, null)$$, 'the admin approves the other rule');
 select lives_ok($$select grant_requirement_review_approve(pg_temp.id('rv'))$$, 'the admin approves the complete review');
 select is((select row(r.approved_by, r.approved_at is not null, q.review_state, q.reviewed_by)::text

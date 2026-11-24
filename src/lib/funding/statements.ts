@@ -10,6 +10,7 @@
 // - readFailureWords: the plain words for a 413 or a PDF too dense to read.
 import type { ReadPeriod, StatementAnswer } from "@/lib/ai/statement";
 import { CODE_MESSAGES } from "@/lib/actions/common"; // server code (it reaches next/headers): keep this file out of client components
+import { wordsInOrder } from "@/lib/ai/quotes";
 import { dayWords } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
 import { DAY_MS } from "@/lib/time";
@@ -94,13 +95,7 @@ export function instructionLike(text: string): boolean {
  */
 export function scanPage(page: number, items: TextItem[], notes: string[] = []): PageScan {
   const placed = items.map((item) => ({ ...item, text: plain(item.str) })).filter((item) => item.text.trim() !== "").sort((a, b) => b.y - a.y || a.x - b.x);
-  const rows: { y: number; parts: { x: number; text: string }[] }[] = [];
-  for (const item of placed) {
-    const row = rows.at(-1);
-    if (row && Math.abs(row.y - item.y) <= 2) row.parts.push(item);
-    else rows.push({ y: item.y, parts: [item] });
-  }
-  const lines = rows.map((row) => row.parts.sort((a, b) => a.x - b.x).map((part) => part.text).join(" "));
+  const lines = pageLines(items);
   const matched = lines.map(lineMatches);
   return {
     page,
@@ -111,6 +106,64 @@ export function scanPage(page: number, items: TextItem[], notes: string[] = []):
     instructions: instructionLike(lines.join(" ")) || notes.some(instructionLike),
   };
 }
+
+/** A page's text layer as lines: its items joined by position (top to bottom, left to right; items within 2 points of height are one
+ *  line). AIO-1 B16: also the text a payee is checked against (statement-scan.ts keeps it in memory only, never stored or logged). */
+export function pageLines(items: TextItem[]): string[] {
+  const placed = items.map((item) => ({ ...item, text: plain(item.str) })).filter((item) => item.text.trim() !== "").sort((a, b) => b.y - a.y || a.x - b.x);
+  const rows: { y: number; parts: { x: number; text: string }[] }[] = [];
+  for (const item of placed) {
+    const row = rows.at(-1);
+    if (row && Math.abs(row.y - item.y) <= 2) row.parts.push(item);
+    else rows.push({ y: item.y, parts: [item] });
+  }
+  return rows.map((row) => row.parts.sort((a, b) => a.x - b.x).map((part) => part.text).join(" "));
+}
+
+/** AIO-1 B16: each lender payment's payee is a quote of the statement, so it is kept only when a line of its page's text layer (or a line
+ *  joined with the next) holds its words in order (wordsInOrder: the reader leaves out reference and ID numbers, never rewords); otherwise
+ *  it is dropped (a hidden key, never shown: payeeWords) and the read gets one flag naming the pages. A page with no text layer (a scan)
+ *  cannot show it, so its payees are dropped too, and the flag says their names cannot be checked. `texts`: each page's text, the first
+ *  page first. Fix round 1 (correctness I1): a dropped name keeps a key of its own (unnamedKey), so two lenders stay two positions. */
+export function verifyPayees(answer: StatementAnswer, texts: readonly string[]): { answer: StatementAnswer; flag: Flag | null } {
+  const unfound = new Set<number>();
+  const scanned = new Set<number>();
+  const periods = answer.periods.map((p) => ({
+    ...p,
+    lender_payments: p.lender_payments.map((l) => {
+      const text = texts[l.page - 1] ?? "";
+      if (l.payee === "" || wordsInOrder(l.payee, text)) return l;
+      (text.trim() === "" ? scanned : unfound).add(l.page);
+      return { ...l, payee: unnamedKey(l.payee) };
+    }),
+  }));
+  const sorted = (pages: Set<number>) => [...pages].sort((a, b) => a - b);
+  const [notFound, noText] = [sorted(unfound), sorted(scanned)];
+  const detail = [
+    ...(notFound.length ? [`${FLAG_WORDS.payee_unconfirmed} (${pagesWords(notFound)}), so they are not shown. Check the statement.`] : []),
+    ...(noText.length
+      ? [`Lender names on ${pagesWords(noText)} cannot be checked: ${noText.length === 1 ? "the page has" : "those pages have"} no text layer (a scan), so the names are not shown. Read them off the statement.`]
+      : []),
+  ].join(" ");
+  return {
+    answer: { ...answer, periods },
+    flag: detail ? { kind: "payee_unconfirmed", page: Math.min(...notFound, ...noText), detail } : null,
+  };
+}
+
+// fix round 1 (correctness I1): a dropped payee is "#" and 8 letters, from a hash of its name's joining key (as positionsOf joins names)
+const UNNAMED = /^#[a-z]{8}$/;
+function unnamedKey(payee: string): string {
+  let hash = 0x811c9dc5; // FNV-1a, 32 bits: a few lenders a deal, so a clash is far off; never shown, never stored as a name
+  for (const ch of payeeKey(maskPayee(payee))) hash = Math.imul(hash ^ ch.codePointAt(0)!, 0x01000193) >>> 0;
+  let key = "#";
+  for (let i = 0; i < 8; i++, hash = Math.floor(hash / 26)) key += String.fromCharCode(97 + (hash % 26));
+  return key;
+}
+/** Whether a payee is one its page did not show (verifyPayees): never offered to add, never shown by name. */
+export const payeeUnnamed = (payee: string) => payee === "" || UNNAMED.test(payee);
+/** A payee as staff read it: a dropped name (verifyPayees) says so. */
+export const payeeWords = (payee: string) => (payeeUnnamed(payee) ? "a lender not named on its page" : payee);
 
 // ---------------------------------------------------------------- what is kept of one read
 
@@ -186,7 +239,8 @@ export type FlagKind =
   | "not_statement"
   | "non_sales_exceed"
   | "account_missing"
-  | "same_day_payments";
+  | "same_day_payments"
+  | "payee_unconfirmed"; // AIO-1 B16: a lender payment's name not found word for word on its page, so not shown
 /** Each flag's fixed name (§16.5); a flag's detail starts with it and adds the numbers. Staff-only words. */
 export const FLAG_WORDS: Record<FlagKind, string> = {
   totals_mismatch: "Totals do not add up",
@@ -205,6 +259,7 @@ export const FLAG_WORDS: Record<FlagKind, string> = {
   non_sales_exceed: "Non-sales deposits are more than the deposits printed",
   account_missing: "Account number not printed",
   same_day_payments: "Two payments to one payee on one day",
+  payee_unconfirmed: "Lender names not found on their page",
 };
 export type Flag = { kind: FlagKind; page: number | null; detail: string };
 
@@ -584,7 +639,7 @@ export function proposeFigures(all: SavedPeriod[], opts: { statedMonthlyCents?: 
   // fix round 2 M-3: two payments on one day under one name may be two positions (two contracts, or two funders through one processor)
   for (const j of open.filter((o) => o.position.min_gap_days === 0)) {
     const pages = uniqSorted(j.parts.flatMap((part) => part.pos.pages));
-    flags.push({ kind: "same_day_payments", page: pages[0] ?? null, detail: `${FLAG_WORDS.same_day_payments}: ${j.position.payee} may be two positions (${pagesWords(pages)}).` });
+    flags.push({ kind: "same_day_payments", page: pages[0] ?? null, detail: `${FLAG_WORDS.same_day_payments}: ${payeeWords(j.position.payee)} may be two positions (${pagesWords(pages)}).` });
   }
   const positionSources = new Map<string, FigureSource>();
   for (const part of open.flatMap((j) => j.parts)) {

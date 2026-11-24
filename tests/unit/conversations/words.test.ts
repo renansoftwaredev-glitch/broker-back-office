@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { claimProblems } from "@/lib/funding/claims";
 import { deliveryWords } from "@/lib/conversations/status";
-import { callPreview, dayWords, EMPTY_WORDS, inboxHref, INTRO, readFilters, TABS, whenWords } from "@/lib/conversations/words";
+import { callPreview, dayWords, EMPTY_WORDS, inboxHref, INTRO, readFilters, replySubject, TABS, whenWords } from "@/lib/conversations/words";
 
 const call = (c: Partial<Parameters<typeof callPreview>[0]>) =>
   callPreview({ direction: "in", answered: null, duration_seconds: null, voicemail_seconds: null, voicemail: false, ...c });
@@ -88,5 +88,19 @@ describe("the copy", () => {
   it("passes the copy rules", () => {
     const all = [INTRO, ...TABS.map((t) => t.words), ...Object.values(EMPTY_WORDS).flatMap((e) => [e.title, e.text])];
     for (const text of all) expect(claimProblems(text), text).toEqual([]);
+  });
+});
+
+// C600 fix round 1 (M1, ruling EN999): the composer's subject answers the newest email's; one a member reads with "[amount]" is never sent
+// back to the customer, so there is no prefill
+describe("replySubject", () => {
+  it("answers the newest email's subject once, cut to 200", () => {
+    expect(replySubject("Your quote")).toBe("Re: Your quote");
+    expect(replySubject("RE: Your quote")).toBe("RE: Your quote");
+    expect(replySubject("")).toBe("");
+    expect(replySubject("x".repeat(250))).toHaveLength(200);
+  });
+  it("leaves it empty when the subject the member reads is masked", () => {
+    expect(replySubject("Invoice INV-7 for [amount]")).toBe("");
   });
 });

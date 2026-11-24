@@ -10,8 +10,10 @@ import { sessionCookie, weekLong } from "@/lib/supabase/cookie-options";
 // providers' callbacks (`/c/`, Task 69); the partner portal (`/partners/`, Task 94a: its own session cookie, checked in SQL); the public
 // booking pages (`/b/`, Task R5b-2); the online application (`/apply/`, Task F1-2a); the unsubscribe and review links (`/u/`, `/r/`). Fix
 // round 1 (Minor 1): and what the matcher used to skip, so their 404 page gets a policy but no session check: the customer's pay page
-// (`/pay/`, Task 41: its signed token is the only check) and any address ending in an image file's extension.
-export const NO_SESSION = /^\/(?:login|mfa|auth\/confirm|p|d|s|i|e|c|partners|b|apply|pay)(?:\/|$)|^\/(?:u|r)\/|\.(?:svg|png|jpg|jpeg|gif|webp)$/;
+// (`/pay/`, Task 41: its signed token is the only check) and an image file at the root of public/ (Task SEC-1: only there; brand/ skips the
+// proxy, and an app address that happens to end in an image name, /clients/1/contacts/5.png, gets the session check like any page). Task
+// ES-2a: and the Verify page (`/verify`), where anyone holding a signed file checks it.
+export const NO_SESSION = /^\/(?:login|mfa|auth\/confirm|p|d|s|i|e|c|partners|b|apply|pay|verify)(?:\/|$)|^\/(?:u|r)\/|^\/[\w-]+\.(?:svg|png|jpg|jpeg|gif|webp)$/;
 
 // Next 16 renamed middleware to proxy. This is an optimistic gate and session refresher only;
 // the real access control is RLS, which also requires aal2.

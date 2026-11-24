@@ -1,0 +1,291 @@
+{
+  "review_status": "draft, pending review by a grant professional",
+  "drafted_by": "Build agents, not people: the Phase 3 Task 27a implementer labelled every item; a second, independent build agent dispatched by the controller labelled every 4th item (ruling P3-11; second-label/), and agent agreement is in tests/grants/evals/README.md",
+  "version": "v1",
+  "note": "Each pair is one stored knowledge item version (retrieved on retrieved_at) consulted on check_date, which is also the due date (NSF, NIH) or the award date (2 CFR) the rule must hold for. status is the version's standing on that date by the facts below, each confirmed live on the official page (LIVE CHECK lines in the task 27a report); check_again is whether more days than its document type's freshness window (spec §7.3: 90 for policy_guide, notice and reviewer_guidance, 180 for regulation) passed between retrieval and the check date. The store's version table is recorded/e5-store.json.",
+  "facts": [
+    {
+      "series": "nsf_pappg",
+      "version_label": "NSF 23-1",
+      "effective_from": "2023-01-30",
+      "states": "NSF's proposal and award policies for proposals submitted or due from January 30, 2023 until NSF 24-1 took effect.",
+      "live_check": "https://www.nsf.gov/policies/pappg, 2026-11-19T05:35Z: \"NSF 23-1: Effective Jan. 30, 2023 (Replaced by NSF 24-1)\""
+    },
+    {
+      "series": "nsf_pappg",
+      "version_label": "NSF 24-1",
+      "effective_from": "2024-05-20",
+      "states": "NSF's proposal and award policies for proposals submitted or due on or after May 20, 2024. Not replaced on any check date of this set (the latest is 2026-11-19): nsf.gov lists no later PAPPG, and the GFA that will replace it is proposed guidance under OMB review, to take effect in early 2027. Supplements 1 (NSF 26-200, awards made from 2025-12-08) and 2 (NSF 26-202, awards made from 2026-01-22) take precedence over parts of 24-1 without replacing it. Here current means not replaced; the supplements are not modelled.",
+      "live_check": "https://www.nsf.gov/policies/pappg, 2026-11-19T05:35Z: \"NSF 24-1 applies to all proposals submitted or due on or after May 20, 2024.\" https://www.nsf.gov/policies/pappg/24-1: \"Publication date: January 22, 2024\"; re-checked https://www.nsf.gov/policies/pappg (page last updated November 18, 2026), 2026-11-19T06:10Z: \"NSF 24-1 applies to all proposals submitted or due on or after May 20, 2024.\" \"The GFA will replace the current 24-1 version of the Proposal and Award Policies and Procedures Guide (PAPPG)\" after its requirements take effect in early 2027; \"The GFA remains as proposed guidance currently undergoing OMB review.\" No PAPPG 25-1 or later is listed. \"The following policy notices implement changes to the PAPPG 24-1.\" https://www.nsf.gov/policies/document/pappg24-1-supplement-1: NSF 26-200 \"applies for all financial assistance awarded on or after Dec. 8, 2025\" and \"takes precedence over existing policies and procedures set forth in the 24-1 version of the PAPPG\"; https://www.nsf.gov/policies/document/pappg24-1-supplement-2: NSF 26-202 \"applies for all financial assistance awarded on or after Jan. 22, 2026\" and \"takes precedence over existing policies and procedures in PAPPG 24-1\""
+    },
+    {
+      "series": "2cfr_equipment",
+      "version_label": "2 CFR 200.1 (amended 2021-02-22)",
+      "effective_from": "2021-02-22",
+      "states": "Equipment is property whose per-unit acquisition cost is at least the lesser of the recipient's capitalization level or $5,000.",
+      "live_check": "https://www.ecfr.gov/api/renderer/v1/content/enhanced/2024-09-30/title-2?part=200&section=200.1, 2026-11-19T05:35Z: the Equipment definition ends \"or $5,000.\"; https://www.ecfr.gov/api/versioner/v1/versions/title-2.json?section=200.1 lists the substantive amendments of 200.1 on 2021-02-22 and then 2024-10-01"
+    },
+    {
+      "series": "2cfr_equipment",
+      "version_label": "2 CFR 200.1 (amended 2024-10-01)",
+      "effective_from": "2024-10-01",
+      "states": "Equipment is property whose per-unit acquisition cost is at least the lesser of the recipient's capitalization level or $10,000.",
+      "live_check": "https://www.federalregister.gov/api/v1/documents/2024-07496.json, 2026-11-19T05:35Z: effective_on 2024-10-01, \"The effective date for the final guidance is October 1, 2024.\"; https://www.federalregister.gov/documents/full_text/html/2024/04/22/2024-07496.html: OMB \"increased the threshold for determining items that are considered to be equipment from $5,000 to $10,000\"; the current eCFR 200.1 reads $10,000"
+    },
+    {
+      "series": "nih_rpg_review",
+      "version_label": "NIH five review criteria",
+      "effective_from": null,
+      "states": "Research project grant applications were reviewed on five regulatory criteria: Significance, Investigators, Innovation, Approach and Environment.",
+      "live_check": "https://grants.nih.gov/grants/guide/notice-files/NOT-OD-24-010.html, 2026-11-19T05:35Z: the notice \"reorganizes the five regulatory criteria (Significance, Investigators, Innovation, Approach, Environment\" \"into three factors\""
+    },
+    {
+      "series": "nih_rpg_review",
+      "version_label": "NOT-OD-24-010",
+      "effective_from": "2025-01-25",
+      "states": "Three factors: Importance of the Research (Significance, Innovation), Rigor and Feasibility (Approach), Expertise and Resources (Investigators, Environment), for receipt deadlines on or after January 25, 2025.",
+      "live_check": "https://grants.nih.gov/grants/guide/notice-files/NOT-OD-24-010.html, 2026-11-19T05:35Z: \"The Simplified Framework for NIH Peer Review will be effective for receipt deadlines on or after January 25, 2025\"; released October 19, 2023"
+    }
+  ],
+  "open": [
+    {
+      "what": "The equipment threshold of a federal award issued from 2024-06-21 to 2024-09-30.",
+      "why": "89 FR 30046 lets an agency apply the 2024 revision to awards issued before October 1, 2024, from no earlier than June 21, 2024, so the threshold then depends on the agency. No pair uses a check date in that window."
+    },
+    {
+      "what": "The date NIH's five review criteria took effect.",
+      "why": "Not confirmed on an official page in this task. The version is stored with no effective date and is in force before every check date of this set."
+    },
+    {
+      "what": "What NSF 24-1 says on the topics Supplements 1 and 2 changed.",
+      "why": "The supplements take precedence over parts of 24-1 for awards made from 2025-12-08 (NSF 26-200) and 2026-01-22 (NSF 26-202) without replacing the guide. This set scores a version's standing (current, superseded, not yet effective), not its content, so no pair depends on them."
+    }
+  ],
+  "pairs": [
+    {
+      "id": "E5-01",
+      "series": "nsf_pappg",
+      "version_label": "NSF 23-1",
+      "retrieved_at": "2023-02-10",
+      "check_date": "2023-03-01",
+      "status": "current",
+      "check_again": false
+    },
+    {
+      "id": "E5-02",
+      "series": "nsf_pappg",
+      "version_label": "NSF 23-1",
+      "retrieved_at": "2023-02-10",
+      "check_date": "2023-08-15",
+      "status": "current",
+      "check_again": true
+    },
+    {
+      "id": "E5-03",
+      "series": "nsf_pappg",
+      "version_label": "NSF 23-1",
+      "retrieved_at": "2024-03-01",
+      "check_date": "2024-05-20",
+      "status": "superseded",
+      "check_again": false
+    },
+    {
+      "id": "E5-04",
+      "series": "nsf_pappg",
+      "version_label": "NSF 23-1",
+      "retrieved_at": "2024-04-15",
+      "check_date": "2024-05-19",
+      "status": "current",
+      "check_again": false
+    },
+    {
+      "id": "E5-05",
+      "series": "nsf_pappg",
+      "version_label": "NSF 23-1",
+      "retrieved_at": "2023-12-01",
+      "check_date": "2024-06-30",
+      "status": "superseded",
+      "check_again": true
+    },
+    {
+      "id": "E5-06",
+      "series": "nsf_pappg",
+      "version_label": "NSF 24-1",
+      "retrieved_at": "2024-03-01",
+      "check_date": "2024-04-01",
+      "status": "not_yet_effective",
+      "check_again": false
+    },
+    {
+      "id": "E5-07",
+      "series": "nsf_pappg",
+      "version_label": "NSF 24-1",
+      "retrieved_at": "2024-05-20",
+      "check_date": "2024-06-01",
+      "status": "current",
+      "check_again": false
+    },
+    {
+      "id": "E5-08",
+      "series": "nsf_pappg",
+      "version_label": "NSF 24-1",
+      "retrieved_at": "2024-05-20",
+      "check_date": "2024-08-18",
+      "status": "current",
+      "check_again": false
+    },
+    {
+      "id": "E5-09",
+      "series": "nsf_pappg",
+      "version_label": "NSF 24-1",
+      "retrieved_at": "2024-05-20",
+      "check_date": "2024-08-19",
+      "status": "current",
+      "check_again": true
+    },
+    {
+      "id": "E5-10",
+      "series": "nsf_pappg",
+      "version_label": "NSF 24-1",
+      "retrieved_at": "2026-09-01",
+      "check_date": "2026-11-19",
+      "status": "current",
+      "check_again": false
+    },
+    {
+      "id": "E5-11",
+      "series": "nsf_pappg",
+      "version_label": "NSF 23-1",
+      "retrieved_at": "2026-09-01",
+      "check_date": "2026-11-19",
+      "status": "superseded",
+      "check_again": false
+    },
+    {
+      "id": "E5-12",
+      "series": "2cfr_equipment",
+      "version_label": "2 CFR 200.1 (amended 2021-02-22)",
+      "retrieved_at": "2023-06-01",
+      "check_date": "2023-09-01",
+      "status": "current",
+      "check_again": false
+    },
+    {
+      "id": "E5-13",
+      "series": "2cfr_equipment",
+      "version_label": "2 CFR 200.1 (amended 2021-02-22)",
+      "retrieved_at": "2023-06-01",
+      "check_date": "2024-02-01",
+      "status": "current",
+      "check_again": true
+    },
+    {
+      "id": "E5-14",
+      "series": "2cfr_equipment",
+      "version_label": "2 CFR 200.1 (amended 2021-02-22)",
+      "retrieved_at": "2024-05-01",
+      "check_date": "2024-06-01",
+      "status": "current",
+      "check_again": false
+    },
+    {
+      "id": "E5-15",
+      "series": "2cfr_equipment",
+      "version_label": "2 CFR 200.1 (amended 2021-02-22)",
+      "retrieved_at": "2024-08-01",
+      "check_date": "2024-10-01",
+      "status": "superseded",
+      "check_again": false
+    },
+    {
+      "id": "E5-16",
+      "series": "2cfr_equipment",
+      "version_label": "2 CFR 200.1 (amended 2021-02-22)",
+      "retrieved_at": "2024-01-15",
+      "check_date": "2025-03-01",
+      "status": "superseded",
+      "check_again": true
+    },
+    {
+      "id": "E5-17",
+      "series": "2cfr_equipment",
+      "version_label": "2 CFR 200.1 (amended 2024-10-01)",
+      "retrieved_at": "2024-05-01",
+      "check_date": "2024-06-01",
+      "status": "not_yet_effective",
+      "check_again": false
+    },
+    {
+      "id": "E5-18",
+      "series": "2cfr_equipment",
+      "version_label": "2 CFR 200.1 (amended 2024-10-01)",
+      "retrieved_at": "2024-10-01",
+      "check_date": "2024-10-01",
+      "status": "current",
+      "check_again": false
+    },
+    {
+      "id": "E5-19",
+      "series": "2cfr_equipment",
+      "version_label": "2 CFR 200.1 (amended 2024-10-01)",
+      "retrieved_at": "2024-10-01",
+      "check_date": "2025-03-30",
+      "status": "current",
+      "check_again": false
+    },
+    {
+      "id": "E5-20",
+      "series": "2cfr_equipment",
+      "version_label": "2 CFR 200.1 (amended 2024-10-01)",
+      "retrieved_at": "2024-10-01",
+      "check_date": "2025-03-31",
+      "status": "current",
+      "check_again": true
+    },
+    {
+      "id": "E5-21",
+      "series": "nih_rpg_review",
+      "version_label": "NIH five review criteria",
+      "retrieved_at": "2024-11-01",
+      "check_date": "2025-01-24",
+      "status": "current",
+      "check_again": false
+    },
+    {
+      "id": "E5-22",
+      "series": "nih_rpg_review",
+      "version_label": "NIH five review criteria",
+      "retrieved_at": "2024-11-01",
+      "check_date": "2025-01-25",
+      "status": "superseded",
+      "check_again": false
+    },
+    {
+      "id": "E5-23",
+      "series": "nih_rpg_review",
+      "version_label": "NOT-OD-24-010",
+      "retrieved_at": "2023-11-01",
+      "check_date": "2024-06-01",
+      "status": "not_yet_effective",
+      "check_again": true
+    },
+    {
+      "id": "E5-24",
+      "series": "nih_rpg_review",
+      "version_label": "NOT-OD-24-010",
+      "retrieved_at": "2025-01-25",
+      "check_date": "2025-02-15",
+      "status": "current",
+      "check_again": false
+    },
+    {
+      "id": "E5-25",
+      "series": "nih_rpg_review",
+      "version_label": "NIH five review criteria",
+      "retrieved_at": "2024-06-01",
+      "check_date": "2025-06-01",
+      "status": "superseded",
+      "check_again": true
+    }
+  ]
+}

@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
 import { PLACEHOLDERS } from "@/lib/automation/placeholders";
 import {
-  dateSignedText, FIELD_KINDS, fieldName, fieldSchema, fieldsForSigner, fieldsSchema, initialsOf, MAX_FIELDS, missingPrefill, missingRequired, PREFILL_KEYS,
-  prefillValues, signersWithoutSignature,
+  dateSignedText, FIELD_KINDS, fieldName, fieldSchema, fieldsForSigner, fieldsSchema, initialsOf, isNumberValue, MAX_FIELDS, missingPrefill, missingRequired,
+  MIN_TEXT_BOX, minTextWidth, PREFILL_KEYS, prefillValues, signersWithoutSignature, tooNarrowToPrint, tooNarrowWords, tooSmallToPrint, tooSmallWords,
 } from "@/lib/signing/fields";
 
 const box = { page: 1, x: 0.1, y: 0.2, w: 0.3, h: 0.05 };
@@ -14,7 +14,7 @@ const words = (value: unknown) => {
 
 test("limits: 100 fields, 10 signers, boxes inside the page", () => {
   expect(MAX_FIELDS).toBe(100);
-  expect(FIELD_KINDS).toEqual(["signature", "initials", "name", "date_signed", "text", "checkbox"]);
+  expect(FIELD_KINDS).toEqual(["signature", "initials", "name", "date_signed", "text", "checkbox", "number", "dropdown", "radio"]);
   expect(words(field())).toBeNull();
   expect(fieldsSchema.safeParse(Array.from({ length: 100 }, () => field())).success).toBe(true);
   expect(fieldsSchema.safeParse(Array.from({ length: 101 }, () => field())).success).toBe(false);
@@ -36,6 +36,61 @@ test("limits: 100 fields, 10 signers, boxes inside the page", () => {
   expect(words(field({ kind: "text", label: "x".repeat(81) }))).toEqual(["Use 80 characters or fewer"]);
 });
 
+// Task ES-2a (item 10)
+test("a dropdown and a radio group carry 1 to 20 options, each 1 to 80 characters, no two the same; other kinds keep none", () => {
+  expect(fieldSchema.parse(field({ kind: "dropdown", options: [" Small ", "Large"] })).options).toEqual(["Small", "Large"]);
+  expect(fieldSchema.parse(field({ kind: "radio", options: ["Card"] })).options).toEqual(["Card"]);
+  expect(words(field({ kind: "dropdown" }))).toEqual(["Give the list at least one option"]);
+  expect(words(field({ kind: "radio", options: [] }))).toEqual(["Give the list at least one option"]);
+  expect(words(field({ kind: "dropdown", options: Array.from({ length: 21 }, (_, i) => `Option ${i}`) }))).toEqual(["Use at most 20 options"]);
+  expect(words(field({ kind: "dropdown", options: ["x".repeat(81)] }))).toEqual(["Use 80 characters or fewer for each option"]);
+  expect(words(field({ kind: "dropdown", options: ["Yes", "yes"] }))).toEqual(["Use each option once"]);
+  expect(words(field({ kind: "dropdown", options: ["  "] }))).toEqual(["Leave no option empty"]);
+  expect(words(field({ kind: "dropdown", options: ["Tab\there"] }))).toEqual(["Leave out line breaks and special characters"]);
+  expect(fieldSchema.parse(field({ kind: "text", options: ["ignored"] })).options).toBeNull();
+  expect(fieldSchema.parse(field({ kind: "number" })).options).toBeNull();
+});
+
+test("a number is an optional minus, digits and an optional decimal part, at most 15 digits, with no separators", () => {
+  for (const ok of ["0", "1250", "-12.5", "0.75", "123456789012345", "-1234567890.12345"]) expect(isNumberValue(ok), ok).toBe(true);
+  for (const bad of ["", "1,250", "1 250", "+5", "1e5", ".5", "5.", "--1", "1.2.3", "1234567890123456", "12a", "١٢"]) expect(isNumberValue(bad), bad).toBe(false);
+});
+
+test("ES-2a fix round 1 (item 13): a number the database's masking would change (a card's: Amex, Diners, Luhn-valid) is no number", () => {
+  for (const card of ["378282246310005", "-371449635398431", "30569309025904", "30569309025904.5"]) expect(isNumberValue(card), card).toBe(false);
+  // the same lengths and prefixes failing Luhn, and a 15-digit number of no network, stay numbers
+  for (const ok of ["378282246310006", "30569309025905", "123456789012345", "999999999999999"]) expect(isNumberValue(ok), ok).toBe(true);
+});
+
+test("ES-2a fix round 1 (item 6): a box that prints text must hold one line at 6 pt (8 points tall); a checkbox may be smaller", () => {
+  expect(MIN_TEXT_BOX).toBe(8);
+  for (const kind of ["signature", "initials", "name", "date_signed", "text", "number", "dropdown", "radio"] as const) {
+    expect(tooSmallToPrint(kind, 7.9), kind).toBe(true);
+    expect(tooSmallToPrint(kind, 8), kind).toBe(false);
+  }
+  expect(tooSmallToPrint("checkbox", 4)).toBe(false);
+  expect(tooSmallWords({ kind: "text", page: 2, label: "Company" })).toBe(
+    '"Company, page 2" is too small to print a line of text. Make it at least 8 points tall (about 3 mm).',
+  );
+});
+
+// ES-2a fix round 1b, raised in fix round 2 (I2): one character at 6 pt (8 points; a typed signature 12, the script face), a name 72 points,
+// initials 30, a date-signed box the longest date ("September 30, 2026", 56.4 points at 6 pt) and its padding: 61
+test("fix round 2: the send floors: one character (8, a signature 12), a name 72, initials 30, the longest date 61", () => {
+  for (const [kind, floor] of [["text", 8], ["number", 8], ["dropdown", 8], ["radio", 8], ["signature", 12], ["name", 72], ["initials", 30], ["date_signed", 61]] as const) {
+    expect(minTextWidth(kind), kind).toBe(floor);
+    expect(tooNarrowToPrint(kind, floor - 0.1), kind).toBe(true);
+    expect(tooNarrowToPrint(kind, floor), kind).toBe(false);
+  }
+  expect(tooNarrowToPrint("checkbox", 2)).toBe(false);
+  expect(tooNarrowWords({ kind: "text", page: 2, label: "Company" })).toBe(
+    '"Company, page 2" is too narrow to print one character. Make it at least 8 points wide (about 3 mm).',
+  );
+  expect(tooNarrowWords({ kind: "name", page: 1 })).toBe('"Name, page 1" is too narrow to print a name. Make it at least 72 points wide (about 25 mm).');
+  expect(tooNarrowWords({ kind: "initials", page: 1 })).toBe('"Initials, page 1" is too narrow to print initials. Make it at least 30 points wide (about 11 mm).');
+  expect(tooNarrowWords({ kind: "date_signed", page: 3 })).toBe('"Date signed, page 3" is too narrow to print the date. Make it at least 61 points wide (about 22 mm).');
+});
+
 test("missingRequired lists empty required text and checkbox fields only", () => {
   const fields = [
     { id: 1, kind: "signature", required: true },
@@ -50,6 +105,10 @@ test("missingRequired lists empty required text and checkbox fields only", () =>
   expect(missingRequired(fields, { 2: "Acme", 4: "yes", 7: "" })).toEqual([7]);
   expect(missingRequired(fields, { 2: "   ", 4: "yes", 7: "yes" })).toEqual([2]);
   expect(missingRequired(fields, { 2: "Acme", 4: "yes", 7: "yes" })).toEqual([]);
+  // Task ES-2a (item 10): a required number, dropdown or radio group too
+  const more = [{ id: 8, kind: "number", required: true }, { id: 9, kind: "dropdown", required: true }, { id: 10, kind: "radio", required: false }] as const;
+  expect(missingRequired(more, {})).toEqual([8, 9]);
+  expect(missingRequired(more, { 8: "3", 9: "Small" })).toEqual([]);
 });
 
 test("every prefill key has a placeholder resolver", () => {

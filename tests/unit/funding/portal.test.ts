@@ -351,6 +351,7 @@ describe("offerRows: an offer card's figures, number over text (C445, C462)", ()
     apr_bp: 4599 as number | null,
     apr_basis: "estimate" as string | null,
     holdback_bp: 1200 as number | null,
+    payment_every: null,
   };
   type Raw = Omit<typeof RAW, "fees_text" | "holdback_text" | "rate_text" | "term_months"> & { fees_text: string | null; holdback_text: string | null; rate_text: string | null; term_months: number | null };
   const rows = (over: Partial<Raw> = {}) => offerRows(offerView({ ...RAW, ...over }));
@@ -391,7 +392,10 @@ describe("offerRows: an offer card's figures, number over text (C445, C462)", ()
     expect(byLabel(list, LINK_COPY.figureAmount)?.value).toBe("$60,000");
     expect(byLabel(list, LINK_COPY.figureTotalRepayment)?.value).toBe("$79,200");
     expect(byLabel(list, LINK_COPY.figurePayment)?.value).toBe("$314.29");
-    expect(byLabel(list, LINK_COPY.figureTotalCost)?.value).toBe("$20,400");
+    // F2-1, EN868: $58,800 is $60,000 less the $1,200 fees only, before the $8,400 payoff, so the link shows no total cost (fix round 1:
+    // and tells the client we are checking the figures)
+    expect(byLabel(list, LINK_COPY.figureTotalCost)?.value).toBe(LINK_COPY.figuresChecking);
+    expect(byLabel(rows({ payoff_cents: null }), LINK_COPY.figureTotalCost)?.value).toBe("$20,400");
     expect(byLabel(list, LINK_COPY.figureRate)?.value).toBe("Paid back at 1.00");
     // what reaches the bank not stated: no large number, so its row says so
     expect(byLabel(rows({ net_disbursed_cents: null as unknown as number }), LINK_COPY.figureNetDisbursed)?.value).toBe(LINK_COPY.notStated);

@@ -90,7 +90,13 @@ test("a failed alert is logged by code and never stops the email", async () => {
 
 test("FN001 and FN002 in the spec's words (§18.4), and the run log's words for the gate's refusal and FN001", () => {
   expect(CODE_MESSAGES.FN001).toBe("Add the business address in Broker profile first: funding marketing emails must show it.");
-  expect(CODE_MESSAGES.FN002).toBe("Funding texts are status updates and appointment reminders only, to people who agreed to texts. Use email or a call.");
-  expect(reasonText("FUNDING_TEXT_NOT_ALLOWED")).toBe("funding texts are status updates and appointment reminders only, to people who agreed to texts");
+  // Ruling EN968 (F2-N fix round 1): a person's own text goes to anyone who agreed to texts, with no offer or amount; workflows text only
+  // status updates and appointment reminders
+  expect(CODE_MESSAGES.FN002).toBe(
+    "On funding, your own texts go to people who agreed to texts, with no offers or amounts, and workflows text only status updates and appointment reminders. Use email for the rest.",
+  );
+  // fix round 2 (re-review M1): a person meets it too (a single invoice by text), so the words name no workflow
+  expect(reasonText("FUNDING_TEXT_NOT_ALLOWED")).toBe("on funding, only your team's own texts, status updates and appointment reminders go by text");
+  expect(reasonText("FUNDING_TEXT_OFFER")).toBe("offers and amounts go to funding customers by email, not text");
   expect(reasonText("FN001")).toBe("the business address is missing from Broker profile, and funding marketing emails must show it");
 });

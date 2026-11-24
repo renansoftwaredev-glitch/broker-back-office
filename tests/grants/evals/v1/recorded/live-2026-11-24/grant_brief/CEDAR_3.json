@@ -1,0 +1,380 @@
+{
+  "recorded": "live 2026-11-24",
+  "kind": "grant_brief",
+  "key": "CEDAR/3",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 7614,
+    "output": 3915
+  },
+  "costMicrocents": 10875600,
+  "input": "Sections to write: budget, risks, recommendation\nYour first claim is number 49.\n<document>\nEligibility decision: Eligible\nEligibility findings:\n[finding 251] met: Small businesses may apply; the customer is a limited liability company\n[finding 252] met: In Kansas, Nebraska or Oklahoma; the customer is located in Nebraska\n[finding 253] met: Requests from $25,000 to $150,000; the customer asks for $120,000\nRules approved for this grant:\n[requirement 6111] hard: Small businesses may apply\n[requirement 6112] hard: In Kansas, Nebraska or Oklahoma\n[requirement 6113] hard: Requests from $25,000 to $150,000\nFunder research statements:\n[item 611] mission, Official requirement: The program helps rural food businesses expand production and add local jobs. (quote: \"The program helps rural food businesses expand production and add local jobs.\")\n[item 612] eligibility, Official requirement: Small businesses located in rural areas of Kansas, Nebraska and Oklahoma may apply. (quote: \"Small businesses located in rural areas of Kansas, Nebraska and Oklahoma may apply.\")\n[item 613] submission_rule, Official requirement: Applications are due by 5:00 p.m. Central Time on March 16, 2027. (quote: \"Applications are due by 5:00 p.m. Central Time on March 16, 2027.\")\n[item 614] budget_rule, Official requirement: Awards range from $25,000 to $150,000 per applicant. (quote: \"Awards range from $25,000 to $150,000 per applicant.\")\n[item 615] criterion, Official requirement: The project narrative is worth up to 40 points. (quote: \"The project narrative is worth up to 40 points.\")\n[item 616] criterion, Official requirement: Community benefit is worth up to 30 points. (quote: \"Community benefit is worth up to 30 points.\")\n[item 617] budget_rule, Official requirement: Applicants must provide matching funds of at least 25 percent of the grant amount. (quote: \"Applicants must provide matching funds of at least 25 percent of the grant amount.\")\nCustomer facts (confirmed):\n[fact 201] Legal name: Cedar Bend Creamery LLC\n[fact 202] Type of organization: Organized as llc\n[fact 203] State: Located in NE\n[fact 204] Founded on: Founded on June 15, 2009\n[fact 205] Employees: 21 employees on the payroll\n[fact 206] Amount wanted: Asks for $120,000\n[fact 207] What the organization does: Makes cheese and yogurt from milk bought from family farms in Nebraska\n[fact 208] Expected outcomes: Plans to buy a second pasteurizer and take on 6 more farms as suppliers\n[fact 209] Annual revenue: Revenue of $1,450,000 in 2025\nCustomer facts not yet confirmed (missing_evidence only, by fact key):\n(none)\nEvidence in hand (never ask for it in missing_evidence): fact keys \"legal_name\", \"entity_type\", \"state\", \"founded_on\", \"employees\", \"desired_amount\", \"activities\", \"expected_outcomes\", \"annual_revenue\"\nComparable award records:\n[award 6102] Award record: Sunflower Mill Bakery (KS), $118,000 obligated, awarded 2025-06-02. (same program, amount near the request)\n[award 6104] Award record: Wichita Fresh Produce Hub (KS), $148,000 obligated, awarded 2026-01-12. (same program, amount near the request)\nClaims so far:\n[claim 1] eligibility, Verified fact: Rule met: Small businesses may apply; the customer is a limited liability company\n[claim 2] eligibility, Verified fact: Rule met: In Kansas, Nebraska or Oklahoma; the customer is located in Nebraska\n[claim 3] eligibility, Verified fact: Rule met: Requests from $25,000 to $150,000; the customer asks for $120,000\n[claim 4] criteria, Official requirement: The project narrative is worth up to 40 points.\n[claim 5] criteria, Official requirement: Community benefit is worth up to 30 points.\n[claim 6] comparable_awards, Historical pattern: In the 6 award records retrieved (Assistance Listing 99.201, fiscal years 2024 to 2026), 6 had an amount obligated. The 10th percentile was $36,500, the median was $72,000 and the 90th percentile was $133,000.\n[claim 7] comparable_awards, Historical pattern: In the 6 award records retrieved (Assistance Listing 99.201, fiscal years 2024 to 2026), 5 had a recipient recorded as a small business.\n[claim 8] comparable_awards, Verified fact: Award record: Sunflower Mill Bakery (KS), $118,000 obligated, awarded 2025-06-02. Listed as comparable: same program, amount near the request.\n[claim 9] comparable_awards, Verified fact: Award record: Wichita Fresh Produce Hub (KS), $148,000 obligated, awarded 2026-01-12. Listed as comparable: same program, amount near the request.\n[claim 10] budget, Verified fact: The customer's request is $120,000.\n[claim 11] budget, Historical pattern: In the 6 award records retrieved (Assistance Listing 99.201, fiscal years 2024 to 2026), 6 had an amount obligated. The 10th percentile was $36,500, the median was $72,000 and the 90th percentile was $133,000.\n[claim 12] risks, Official requirement: The earliest deadline in the funder's statement is March 16, 2027.\n[claim 13] mission_fit, Official requirement: The funder states that the program helps rural food businesses expand production and add local jobs.\n[claim 14] mission_fit, Verified fact: Cedar Bend Creamery LLC makes cheese and yogurt from milk bought from family farms in Nebraska.\n[claim 15] mission_fit, Verified fact: The customer plans to buy a second pasteurizer and take on 6 more farms as suppliers.\n[claim 16] mission_fit, Analysis, not a published rule: As a cheese and yogurt maker planning added pasteurizing equipment, the customer appears to fit the program's stated aim of helping food businesses expand production.\n[claim 17] mission_fit, Analysis, not a published rule: The confirmed expected outcomes do not mention adding local jobs, so the job side of the program's stated mission is not yet addressed.\n[claim 18] mission_fit, Missing evidence: The funder limits applicants to small businesses in rural areas, but only the state is confirmed, so the customer's city or rural location needs to be confirmed.\n[claim 19] mission_fit, Missing evidence: The application needs an estimate of local jobs the project would add, since the program's stated mission includes adding local jobs.\n[claim 20] criteria, Analysis, not a published rule: The plan to take on 6 more farms as suppliers gives concrete material for the community benefit criterion.\n[claim 21] criteria, Analysis, not a published rule: The planned pasteurizer purchase offers a specific, tangible project to build the scored project narrative around.\n[claim 22] criteria, Missing evidence: A confirmed project summary is needed to write the project narrative, which is worth up to 40 points.\n[claim 23] criteria, Missing evidence: Confirmed information on the project's community impact is needed for the community benefit criterion, which is worth up to 30 points.\n[claim 24] strengths, Verified fact: The customer was founded on June 15, 2009, has 21 employees on the payroll and reported revenue of $1,450,000 in 2025.\n[claim 25] strengths, Verified fact: The customer's request of $120,000 falls within the program's $25,000 to $150,000 range.\n[claim 26] strengths, Analysis, not a published rule: Buying milk from Nebraska family farms and planning to add supplier farms ties the business directly to the local agricultural economy, which supports a community benefit case.\n[claim 27] comparable_awards, Analysis, not a published rule: The customer's $120,000 request falls between the $118,000 and $148,000 amounts obligated in the comparable award records listed, so the request size is in line with those records.\n[claim 28] comparable_awards, Analysis, not a published rule: The customer's request sits above the middle of the retrieved award amounts but below the upper end, so the budget should clearly justify the request size.\n[claim 29] weaknesses, Analysis, not a published rule: The confirmed expected outcomes cover a new pasteurizer and added supplier farms but say nothing about local jobs, which the program's stated mission names.\n[claim 30] weaknesses, Analysis, not a published rule: Only the customer's state is confirmed, so it is not yet shown that the business is in a rural area, which the funder's eligibility statement requires.\n[claim 31] weaknesses, Analysis, not a published rule: There is no confirmed project summary, budget or timeline yet, leaving the scored project narrative without its core material.\n[claim 32] missing_evidence, Missing evidence: Confirmation of the customer's matching funds is needed, since applicants must provide a match of at least 25 percent of the grant amount.\n[claim 33] missing_evidence, Missing evidence: The customer's city needs to be confirmed to show the business is in a rural area, as the funder's eligibility statement requires.\n[claim 34] missing_evidence, Missing evidence: A project budget is needed to show how the request and the required match will be spent within the program's award range.\n[claim 35] missing_evidence, Missing evidence: A confirmed project summary is needed to build the project narrative, which is worth up to 40 points.\n[claim 36] missing_evidence, Missing evidence: Confirmed information on the project's community impact is needed for the community benefit criterion, which is worth up to 30 points.\n[claim 37] missing_evidence, Missing evidence: An estimate of local jobs the project would add is needed, because the program's stated mission includes adding local jobs.\n[claim 38] missing_evidence, Missing evidence: A financial statement would help show the customer can supply the required match of at least 25 percent of the grant amount.\n[claim 39] objectives, Analysis, not a published rule: A realistic objective, for the customer to confirm, is to buy and put into service a second pasteurizer during the project period, which ties directly to the program's stated aim of expanding production.\n[claim 40] objectives, Analysis, not a published rule: A second objective, for the customer to confirm, is to take on 6 more family farms as milk suppliers, a countable target that also supports the community benefit criterion.\n[claim 41] objectives, Analysis, not a published rule: With 21 employees on the payroll as a starting point, a jobs objective could be stated as growth from that figure once the customer confirms a target, since the program's stated mission includes adding local jobs.\n[claim 42] objectives, Missing evidence: A confirmed target for the number of local jobs the project would add is needed before a jobs objective can be written, because the program's stated mission includes adding local jobs.\n[claim 43] objectives, Missing evidence: A current production volume baseline and an expected increase from the second pasteurizer are needed to state a measurable production objective tied to the program's stated aim of expanding production.\n[claim 44] positioning, Analysis, not a published rule: The application can be framed around a Nebraska cheese and yogurt maker expanding production with a second pasteurizer, which matches the program's stated aim of helping rural food businesses expand production.\n[claim 45] positioning, Analysis, not a published rule: The community benefit section, worth up to 30 points, can lead with the customer's purchases from Nebraska family farms and its plan to take on 6 more farms as suppliers.\n[claim 46] positioning, Analysis, not a published rule: The project narrative, worth up to 40 points, can be built around the second pasteurizer purchase as a specific, tangible project with clear links to added supplier farms.\n[claim 47] positioning, Analysis, not a published rule: The $120,000 request sits within the stated $25,000 to $150,000 award range and can be presented together with the required match of at least 25 percent of the grant amount to show shared investment.\n[claim 48] positioning, Missing evidence: The customer's city needs to be confirmed before the application is positioned as a rural business, since the funder's eligibility statement limits applicants to rural areas.\n</document>",
+  "output": {
+    "claims": [
+      {
+        "section": "budget",
+        "claim_type": "official_requirement",
+        "text": "The funder states that awards range from $25,000 to $150,000 per applicant.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 614,
+            "quote": null
+          },
+          {
+            "kind": "requirement",
+            "id": 6113,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "budget",
+        "claim_type": "official_requirement",
+        "text": "Applicants must provide matching funds of at least 25 percent of the grant amount.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 617,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "budget",
+        "claim_type": "reasonable_analysis",
+        "text": "Because the customer asks for $120,000, the budget must show matching funds of at least 25 percent of that request on top of the grant.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 206,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 617,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "budget",
+        "claim_type": "missing_evidence",
+        "text": "The customer's available matching funds need to be confirmed, since the funder requires a match of at least 25 percent of the grant amount.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 617,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": "matching_funds",
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "budget",
+        "claim_type": "missing_evidence",
+        "text": "A project budget is needed that itemizes the second pasteurizer and other costs and shows how the request and the required match fit within the stated award range.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 614,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 617,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 208,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": "project_budget",
+        "needed_other": null
+      },
+      {
+        "section": "budget",
+        "claim_type": "reasonable_analysis",
+        "text": "The request sits above the middle of the retrieved award amounts, so the budget should justify each cost line clearly rather than rely on the request being within the allowed range.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "claim",
+            "id": 11,
+            "quote": null
+          },
+          {
+            "kind": "claim",
+            "id": 10,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "budget",
+        "claim_type": "reasonable_analysis",
+        "text": "Reported revenue of $1,450,000 in 2025 suggests the business has some financial scale, but it does not by itself show that the required match is set aside for this project.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 209,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 617,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "official_requirement",
+        "text": "Applications are due by 5:00 p.m. Central Time on March 16, 2027.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 613,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "missing_evidence",
+        "text": "The customer's city needs to be confirmed, because the funder limits applicants to small businesses in rural areas and only the state is confirmed so far.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 612,
+            "quote": null
+          },
+          {
+            "kind": "finding",
+            "id": 252,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": "city",
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "reasonable_analysis",
+        "text": "The approved state rule is met, but the funder's statement also requires a rural location, so eligibility could fail if the business turns out not to be in a rural area.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "finding",
+            "id": 252,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 612,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "reasonable_analysis",
+        "text": "Until the customer confirms it can provide a match of at least 25 percent of the grant amount, the application risks not meeting a stated budget requirement.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 617,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "missing_evidence",
+        "text": "A financial statement would help show the customer can cover the required match of at least 25 percent of the grant amount.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 617,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": "financial_statement",
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "reasonable_analysis",
+        "text": "The confirmed outcomes name a second pasteurizer and more supplier farms but no local jobs, leaving part of the program's stated mission unaddressed and weakening the application if not fixed.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 611,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 208,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "reasonable_analysis",
+        "text": "Without a confirmed project summary, the project narrative, worth up to 40 points, cannot yet be drafted, which adds schedule pressure ahead of the deadline.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 615,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 613,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "risks",
+        "claim_type": "missing_evidence",
+        "text": "A confirmed project summary is needed to draft the project narrative, which is worth up to 40 points.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 615,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": "project_summary",
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "recommendation",
+        "claim_type": "reasonable_analysis",
+        "text": "Investigate further: the customer meets the approved rules on organization type, state and request size and fits the program's production aim, but rural location, the required match and a jobs estimate must be confirmed before the work is worth committing to.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "finding",
+            "id": 251,
+            "quote": null
+          },
+          {
+            "kind": "finding",
+            "id": 252,
+            "quote": null
+          },
+          {
+            "kind": "finding",
+            "id": 253,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 612,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 617,
+            "quote": null
+          },
+          {
+            "kind": "claim",
+            "id": 16,
+            "quote": null
+          },
+          {
+            "kind": "claim",
+            "id": 17,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "recommendation",
+        "claim_type": "reasonable_analysis",
+        "text": "If the customer confirms a rural city and matching funds of at least 25 percent of the grant amount, the remaining gaps are drafting tasks rather than eligibility barriers, which would support moving ahead.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 612,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 617,
+            "quote": null
+          },
+          {
+            "kind": "claim",
+            "id": 31,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      }
+    ],
+    "recommendation": "investigate",
+    "recommendation_refs": []
+  }
+}

@@ -9,7 +9,7 @@ export const SETTLE_SECONDS = 60; // [A] a burst of texts gets one answer
 export const AUTO_PER_DAY = 3; // [A] auto replies per conversation in 24 hours
 export const STAFF_PAUSE_MS = 24 * 3_600_000; // [A] a team member's reply pauses it in that conversation
 
-export type HandoverReason = "person" | "unsure" | "checks" | "limit" | "topic" | "used_up" | "late" | "claim" | "blocked" | "failed" | "crossed" | "cap" | "unknown" | "unsent" | "outreach";
+export type HandoverReason = "person" | "unsure" | "checks" | "limit" | "topic" | "used_up" | "late" | "claim" | "blocked" | "failed" | "crossed" | "cap" | "unknown" | "unsent" | "outreach" | "doubt";
 export type AiPause = "paused" | HandoverReason;
 
 /** Why it handed over, after "Auto-pilot handed this to a person: the contact ..." (staff only). */
@@ -32,6 +32,8 @@ export const HANDOVER_WORDS: Record<HandoverReason, string> = {
   unsent: "the text service did not take its reply, so nothing was sent",
   // Task R6d-1 (spec R6d: Auto-pilot never answers outreach contacts; they always hand over)
   outreach: "the contact is a prospect from outreach, and a person answers every prospect",
+  // AIO-1 Part B (B5): the second check held the reply back
+  doubt: "a second check held its reply back, so nothing was sent; the reply waits above the message box for you to send or change",
 };
 
 // Task RXa-2 (spec rx §8.5, M12): the receptionist's voice test is this list without "agent" and "call me"

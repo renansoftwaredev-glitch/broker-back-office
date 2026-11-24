@@ -1,8 +1,10 @@
 // Shared plumbing for the CRM server actions. Not a "use server" file: a server-action file may only export
 // async functions, and none of this is callable from the browser.
 import { z } from "zod";
+import { AI_OFF_WORDS, JOB_OFF_WORDS } from "@/lib/ai/activity-words";
 import { stripBidi } from "@/lib/bidi";
 import { normalizePhone } from "@/lib/contacts/phone";
+import { DEMO_WORDS } from "@/lib/demo/words";
 import type { Database, Json } from "@/lib/database.types";
 import { mergeCustom, validateCustom } from "@/lib/fields/validate";
 import { MAX_VALUE_CENTS, toCents } from "@/lib/money";
@@ -72,16 +74,24 @@ export const CODE_MESSAGES: Record<string, string> = {
   CR039: "This is not the fee the client agreed to. Their fee consent names the fee; ask for a new one on their link to change it.",
   // Task QF-2 (QA-1 F4): an agreement's signed file is tied to another lender (private.lender_agreement_retain)
   CR040: "This file is another lender's agreement. Choose one of this lender's files.",
+  // C576 (EN899, EN900): a custom value past 5000 characters that skipped validateCustom (private.reject_long_custom)
+  CF001: "A custom field value is too long. Keep each one to 5000 characters or fewer.",
   // Task F1-1 (funding spec §18.4): a funding marketing email with no business address on the broker profile (src/lib/funding/footer.ts;
   // transactional mail still goes), and the send gate's FUNDING_TEXT_NOT_ALLOWED (a funding text that is no status update or reminder)
   FN001: "Add the business address in Broker profile first: funding marketing emails must show it.",
-  FN002: "Funding texts are status updates and appointment reminders only, to people who agreed to texts. Use email or a call.",
+  // Ruling EN968 (F2-N fix round 1): a person's own text goes to anyone who agreed to texts unless it reads as an offer (FUNDING_TEXT_OFFER)
+  FN002:
+    "On funding, your own texts go to people who agreed to texts, with no offers or amounts, and workflows text only status updates and appointment reminders. Use email for the rest.",
   // Task F1-2b (funding spec §15.2, §18.4): a message whose template needs the link goes only after a person approves it in the Send dialog
   // (queueClientMessage says it as NEEDS_APPROVAL; client_messages' {link} check refuses the row)
   FN003: "This message needs a person's approval before it goes.",
   // Task F1-3b (funding spec §16, §18.4): the bank-statement reader. FN004 to FN008 from its definers (statement_read_request, the confirm);
   // FN005 and FN006 are also the codes a failed read keeps (the worker's own checks; FN006's words are READ_WORDS.pages)
   FN004: "Choose bank statements saved on this deal.",
+  // Task F2-N fix round 2 (re-review M6): Send later's refusal of a funding text that reads as an offer (scheduleMessage adds the match)
+  FN012: "Send offers and amounts by email, not text.",
+  FN013: "A funding or credit-repair contact's date of birth is kept in the vault: save it under Numbers on the contact's page.", // SEC-1
+  FN011: "No other fee text is published. Ask an owner to publish one in Settings › Authorizations.", // F2-B: "Another fee" never takes the agreement's
   FN005: "The monthly AI limit for this client is reached. Raise it in Sending settings, or type the numbers by hand.",
   FN006: "This file is over 60 pages. Upload each statement on its own.",
   FN007: "This file was read 12 times in 30 days. Type the numbers by hand, or try again later.",
@@ -111,6 +121,13 @@ export const CODE_MESSAGES: Record<string, string> = {
   AP002: "Only the person this step names can decide it.",
   AP003: "Only the drafts this step reviews can be edited.",
   AP004: "Each message needs some words, at most 1,600 characters, with no special characters.",
+  // AIO-1 Part B (B1): Needs changes and Escalate (enrollment_send_back, enrollment_escalate), and a draft that is missing (enrollment_approve)
+  AP005: "Write a note of at most 500 characters, with no special characters.",
+  AP006: "This step has no draft to write again. Approve or reject it.",
+  AP007: "This message is already with an owner.",
+  AP008: "A draft this step reviews is missing or blank, so it cannot be approved. Choose Needs changes for a new draft, or reject it.",
+  // fix round 1 (security L2): a send-back or escalation note on our own funding client (its run's wait is read by every member)
+  AR005: "On this client a note cannot hold an amount of money. Take the amount out.",
   // connecting an outside account for a client of the demo agency (engine Task 20, oauth_state_create)
   EN004: "A demo client never connects to an outside account.",
   // a member recording email marketing consent after the contact unsubscribed by link (Task 21, carry 4)
@@ -176,6 +193,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   CV007: "Notes can be changed for 15 minutes after they are written. This one can no longer change.",
   CV008: "Choose 100 conversations or fewer at a time.",
   CV009: "This note is too long once private numbers are hidden. Shorten it.", // fix round 1, M-2: masking lengthens the stored words
+  // AIO-1 C610: a Send later message whose words hold an amount the member cannot see (scheduled_message_edit)
+  CV010: "This message holds an amount you cannot see, so only its time can change here. Someone with the money permission can change its words.",
   // Task R4b-1: calls out (call_start: a contact the member does not reach reads as not found) and their outcomes (call_outcome_set)
   CL001: "This contact was not found. Open the contact again.",
   CL002: "To call, add your cell in Settings, My calls.",
@@ -195,6 +214,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   // Task R4b-4: Settings > Phone numbers (phone_number_label_set, phone_number_default_set): a number that is missing, another client's or
   // not reachable now reads the same (no oracle)
   PN001: "This number was not found. Refresh the page.",
+  PN005: "Choose someone on this business's team.", // F2-O (EN963): phone_number_member_set
   // Task RXd-4: Bring your own number (number_port_start, number_port_step_set); PN001 also reads a checklist that is not there
   PN002: "Bringing a number isn't available for this kind of business.",
   PN003: "Mark that test calls pass first: the old service is cancelled only once calls work on the new line.",
@@ -411,7 +431,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   // grants Task 13: grant_requirement_review_approve (GR007, GR012, GR013) and the test-data guard on grant_opportunities (GR008)
   GR007: "This review cannot be approved while official documents are missing.",
   GR008: "Test data can only be written by the seed scripts.",
-  GR012: "Approve or reject each staff rule on this grant before approving the review.",
+  GR012: "Approve or reject each staff or drafted rule on this grant before approving the review.", // Phase 3 Task 25: drafted rules too
   GR013: "This grant changed after the review was saved. Save the review again before approving it.",
   // grants Task 20: grant_application_start on a record that is certainly closed (Task 14's deadline rule)
   GR006: "This grant is closed.",
@@ -425,6 +445,25 @@ export const CODE_MESSAGES: Record<string, string> = {
   GR027: "This grant application was not found. Open Retention again.",
   // fix wave C (L5): staff's fourth Try again on one document in a UTC day (grant_document_retry); owners and admins are not capped
   GR028: "Try again was used 3 times on this document today. An owner or admin can try again now, or you can try again tomorrow.",
+  // grant intelligence Phase 3 (ruling P3-12)
+  GR029: "This source has not been approved for use yet. The platform owner approves it on the Sources page.",
+  GR030: "Only the platform owner can do this.",
+  GR031: "These words were not found in the official document. Copy the sentence exactly as it is written.",
+  GR032: "This item has no recorded license, so its text cannot be stored or used.",
+  GR033: "This research changed after the review was saved. Open it again before approving.",
+  GR034: "This customer is not eligible for this grant, so strategy work cannot start.",
+  GR035: "This brief is out of date. Build it again before approving it.",
+  GR036: "This brief cannot be approved as Proceed yet. The page lists what is still open.",
+  GR037: "Tell the client that this grant may pay for our services, and record it, before this step.",
+  GR038: "A second person must review this before it goes to the client.",
+  GR039: "A program can be marked open only with its official page, the sentence that says it is open, and the date you saw it.",
+  GR040: "Record who confirmed this, and how, before going on.",
+  GR041: "Reviewer comments are kept but not read. Reading them needs the client's signed permission and is not switched on yet.",
+  GR042: "This page may not be checked automatically (its robots file or terms say so). Check it by hand.",
+  GR043: "This funder does not accept applications written by AI. Strategy, outlines and review are available; drafting sections is not.",
+  GR044: "Remove the promise or the odds. We never promise an award or give odds of one.",
+  GR045: "This item was reported by another site. Check it on the official page before it is used.",
+  GR046: "This funder's rule on AI-written text has not been recorded. Find it in the funder's documents and record it before drafting sections.",
   // residual E1: grant_check_save (service role only) refuses an Eligible check the engine could not have reached
   GR047: "This check cannot be saved as Eligible without an approved, complete review of the grant as it is now. Check eligibility again.",
   // Phase 5 (agency operations, spec §5.10): every code GR501 to GR518, words exactly as the spec
@@ -447,6 +486,45 @@ export const CODE_MESSAGES: Record<string, string> = {
   GR517: "A closeout needs the award recorded first.",
   GR518: "Approve this version inside the agency first.",
   GR519: "The follow-up date is before the client submitted the application. Choose a date after the submission.", // stage 2 (T9 M3)
+  // Phase 3 Task 15 fix round 1 (ruling T15-h): an allowed or disclosure rule cited from a link_only document, whose text is never stored
+  GR048: "This document's text is not stored, so the quote cannot be checked. Only a rule that limits AI can be recorded from it.",
+  // Phase 3 Task 28c fix round 1 (ruling T28c-a): grant_profile_review_approve, for a review saved without the licence tick (spec §8.3 step 3)
+  GR049: "Tick that each source is the funder's own document, then save the review before approving.",
+  // Phase 3 Task 29 fix round 1 (ruling T29-a (b) and M-3): grant_brief_request, when the agency has not approved the grant's current research,
+  // and when a live grant's approved research is test data
+  GR050: "Approve this grant's funder research before building a strategy brief.",
+  GR051: "This grant's funder research is test data. Build briefs from live research only.",
+  // Phase 3 Task 39 (ruling T39-a): grant_consent_record, for every input it refuses
+  GR052: "This permission cannot be recorded. Choose the client's signed permission form from this customer's documents, and confirm the client received this as the applicant.",
+  // Phase 3 Task 42a (Gate 3C I-6): grant_profile_item_add, for a statement naming one of the agency's customers that its checked quote does not
+  GR053: "Write only what the funder's document says. This statement names one of your customers.",
+  // Phase 3 Task 43a fix round 1 (M-4): grant_program_verify, for a program's quote over 30 words (Open's own evidence keeps GR039)
+  GR054: "A quote from a program's page can be up to 30 words. Paste the part that says this.", // FR-3 (L51): the fields' hint says the same
+  // Phase 3 Task 43a fix round 1 (M-8): the program writers, for a staff note naming one of the agency's customers
+  GR055: "A note on a program is read by everyone in your agency. Leave out the customer's name.",
+  // Phase 3 Task 43b fix round 1 (I-2): grant_opportunity_review, for an Upcoming staff grant without its evidence (Open keeps GR039)
+  GR056: "A program can be marked upcoming only with its official page, the sentence that gives its dates, and the date you saw it.",
+  // Phase 3 Task 48a fix round 1 (m-3): grant_watched_page_add, for a grant that is not a staff program (its own source's sync checks it)
+  GR057: "A public grant is checked by its own source's sync. Watch a program staff verified, or a list of programs.",
+  // Phase 3 final review I-1 (b): grant_brief_request, while a re-check of the application is queued or running (it saves a new check)
+  GR058: "Being recalculated. Try again in a minute.",
+  // Phase 3 FR-2 (security review L-4): a removal note, an AI rule's replace note or a knowledge item's summary note naming one of the agency's
+  // customers (every owner, admin and staff member of the agency reads them)
+  GR059: "This note is read by everyone in your agency. Leave out the customer's name.",
+  // C609: a demo prospect saved outside our own agency before C608 never goes live and starts no chat
+  DM005: "The demo line is not available for this agency.",
+  // C609: the page and Start, before anything is made, for an owner of any agency but our own (demo_line_open)
+  DM006: "The demo line is only for Trifecta's own agency, so it is not available for your agency.",
+  // AIO-1 B3: every model door refuses while an owner or admin has turned AI off for the client
+  AI001: AI_OFF_WORDS,
+  // AIO-1 fix round 1, item 12: one AI job off (ai_run_begin, message_begin, ai_suggestion_store, receptionist_live); a door's own refusal
+  // names its job (JOB_OFF_WORDS)
+  AI002: "An AI job this needs is off for this client. An owner or admin can turn it back on in Settings, AI.",
+  // AIO-1 Part B (B2): the standing rules (ai_rule_add, ai_rule_change)
+  AI003: "A client keeps at most 30 rules, and 30 waiting to be confirmed. Delete one first.",
+  AI004: "This rule was not found. It may have been deleted.",
+  AI005: "A rule is one line of 1 to 200 characters.",
+  ...JOB_OFF_WORDS,
 };
 
 // Plain messages only: the database error text is never passed on to the user.
@@ -455,8 +533,8 @@ export function dbFailure(error: DbError, what: string): ActionError {
   if (error.code === "42501") return fail("You do not have access to this client. Sign in again with MFA and retry.");
   if (error.code === "23503") return fail("A linked record does not exist for this client.");
   if (error.code === "23505") return fail("That already exists.");
-  // Code and message only: Postgres puts row values in `details`, never in `message`, and the details stay out of logs.
-  console.error(`could not ${what}`, { code: error.code, message: error.message });
+  // The code only (SEC-1): a database's message can quote a value too (a check or a raise names it), so no text goes to the logs.
+  console.error(`could not ${what}`, { code: error.code });
   return fail(`Could not ${what}. Please try again.`);
 }
 
@@ -482,7 +560,17 @@ export function changes<T extends Record<string, unknown>>(row: T): Partial<T> {
 
 // ---------------------------------------------------------------- input and session
 
-// Validates the input, then resolves the signed-in user. Failures end the action through `attempt`.
+// Task SEC-1: the signed-in user of a full MFA session (aal2), from the session's verified claims. Row-level security asks for aal2 too, but
+// an action may go on with the service role once its member checks pass, so every entry point that resolves a user asks here first.
+export const MFA_WORDS = "Sign in again with the code from your authenticator app, then try again.";
+export async function sessionUserId(supabase: Supabase): Promise<string> {
+  const { data } = await supabase.auth.getClaims();
+  if (!data?.claims.sub) throw fail("Sign in to continue.");
+  if (data.claims.aal !== "aal2") throw fail(MFA_WORDS);
+  return data.claims.sub;
+}
+
+// Validates the input, then resolves the signed-in user (aal2). Failures end the action through `attempt`.
 export async function begin<S extends z.ZodType>(schema: S, input: unknown) {
   const parsed = schema.safeParse(input);
   if (!parsed.success) {
@@ -491,9 +579,7 @@ export async function begin<S extends z.ZodType>(schema: S, input: unknown) {
     throw invalid(fieldErrors);
   }
   const supabase = await createServerSupabase();
-  const { data: auth } = await supabase.auth.getUser();
-  if (!auth.user) throw fail("Sign in to continue.");
-  return { data: parsed.data as z.output<S>, supabase, userId: auth.user.id };
+  return { data: parsed.data as z.output<S>, supabase, userId: await sessionUserId(supabase) };
 }
 
 // ---------------------------------------------------------------- input fields
@@ -628,6 +714,14 @@ export async function checkTeam(supabase: Supabase, userId: string, clientId: nu
 
 const isAdminRole = (role: string | undefined) => role === "owner" || role === "admin";
 
+// Task DS-9 (C541): a typed demo client (a demo prospect's) calls and messages no one. Every call and send action asks first, as the member
+// (client_is_demo: any role that reaches the client), so nothing is made or sent before the refusal; the send gate blocks it too (DEMO_CLIENT).
+export async function refuseDemo(supabase: Supabase, clientId: number): Promise<void> {
+  const { data, error } = await supabase.rpc("client_is_demo", { p_client_id: clientId });
+  if (error) throw dbFailure(error, "read the client");
+  if (data) throw fail(DEMO_WORDS.refused);
+}
+
 // Ends the action with ADMIN_ONLY unless the caller owns or administers the client's agency. Both reads go through row-level security,
 // so a client the caller cannot see (or a session without MFA) is refused the same way. The database enforces the same rule; this
 // check stops an action before it calls anything else (GHL, the service role).
@@ -694,7 +788,7 @@ export async function checkReferences(
     }
     const { data: defs, error } = await supabase
       .from("field_definitions")
-      .select("key, type, options, required")
+      .select("key, label, type, options, required")
       .eq("client_id", clientId)
       .eq("object", object);
     if (error) throw dbFailure(error, "check the custom fields");

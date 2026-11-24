@@ -6,6 +6,7 @@
 // written) or `edited` only for words this member was really given for this contact and channel; the words themselves are never stored.
 import "server-only";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { fundingSafe } from "@/lib/ai/funding-input";
 import { EMAIL, PHONE } from "@/lib/ai/link-like";
 import { type AiFacts, aiBlocked } from "@/lib/ai/step";
 import type { REPLY_INPUT_KEYS } from "@/lib/automation/catalog";
@@ -25,14 +26,17 @@ type ReplyInput = Partial<Record<(typeof REPLY_INPUT_KEYS)[number], string>>;
 
 type ThreadMessage = { id?: number; direction: "in" | "out"; body: string | null };
 
-// The lines the AI reads, newest first: the newest messages with words that fit, and their ids.
-function kept(messages: ThreadMessage[]): { lines: string[]; ids: number[] } {
+// The lines the AI reads, newest first: the newest messages with words that fit, and their ids. F2-P fix round 2 (re-review R1): a funding
+// client's message is stripped (fundingSafe) before the mask every client gets, so a statement pasted into it is caught whole, before the
+// mask's digit runs can join an amount to the next row's date
+function kept(messages: ThreadMessage[], funding = false): { lines: string[]; ids: number[] } {
   const lines: string[] = [];
   const ids: number[] = [];
   let size = 0;
   for (const m of messages) {
     if (lines.length === THREAD_MESSAGES) break;
-    const words = hide(m.body?.replace(/\s+/g, " ").trim() ?? "").slice(0, LINE_MAX).trim();
+    const collapsed = m.body?.replace(/\s+/g, " ").trim() ?? "";
+    const words = hide(funding ? fundingSafe(collapsed) : collapsed).slice(0, LINE_MAX).trim();
     if (!words) continue;
     const line = `${m.direction === "in" ? "Contact" : "Team"}: ${words}`;
     if (size + line.length + (lines.length ? 1 : 0) > THREAD_MAX) break;
@@ -44,11 +48,12 @@ function kept(messages: ThreadMessage[]): { lines: string[]; ids: number[] } {
 }
 
 /** Task R4c-2 review m1: the ids of the messages replyInput keeps (newest first), so "What it used" names only what the AI read. */
-export const threadIds = (messages: ThreadMessage[]): number[] => kept(messages).ids;
+export const threadIds = (messages: ThreadMessage[], funding = false): number[] => kept(messages, funding).ids;
 
-/** The AI's input for a suggestion. `messages` newest first (as read); the thread comes out oldest first, the newest lines that fit. */
-export function replyInput(p: { messages: ThreadMessage[]; firstName: string | null; stage: string | null; business: string; hours?: string }): ReplyInput {
-  const { lines } = kept(p.messages);
+/** The AI's input for a suggestion. `messages` newest first (as read); the thread comes out oldest first, the newest lines that fit.
+ *  `funding`: the client is on funding (each message stripped first, F2-P fix round 2). */
+export function replyInput(p: { messages: ThreadMessage[]; firstName: string | null; stage: string | null; business: string; hours?: string; funding?: boolean }): ReplyInput {
+  const { lines } = kept(p.messages, p.funding === true);
   const name = (value: string | null) => value?.trim().slice(0, NAME_MAX) || undefined;
   const input: ReplyInput = { "thread.messages": lines.reverse().join("\n"), "contact.first_name": name(p.firstName), "stage.name": name(p.stage), "business.name": name(p.business), "business.hours": p.hours };
   return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) as ReplyInput;
@@ -57,7 +62,7 @@ export function replyInput(p: { messages: ThreadMessage[]; firstName: string | n
 /** Whether Suggest reply may run for this client: null yes; "used_up" past the month's AI (the button shows and says so); "off" never (a
  *  funding or credit client, a healthcare pack, no AI). The plan's count of written replies is taken when one is asked for (usage_take). */
 export function replyBlocked(statusOnly: boolean, facts: AiFacts | null): "off" | "used_up" | null {
-  const blocked = aiBlocked(statusOnly, facts);
+  const blocked = aiBlocked(statusOnly, facts, "suggest");
   return blocked === null ? null : blocked === "AI_CAP_REACHED" ? "used_up" : "off";
 }
 

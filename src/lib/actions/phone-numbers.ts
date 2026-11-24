@@ -38,6 +38,20 @@ export async function setCallsAbroad(input: z.input<typeof abroadSchema>): Promi
   });
 }
 
+const memberSchema = z.object({ phoneNumberId: recordId(), userId: z.uuid("Choose someone on this business's team.").nullable() });
+
+/** F2-O (EN963): gives the number to one team member (their calls and texts go out from it, calls and texts to it reach them), or makes it
+ *  shared (null). phone_number_member_set checks owner or admin and that the member reaches the client (PN005), and audits it. */
+export async function setNumberMember(input: z.input<typeof memberSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(memberSchema, input);
+    const { error } = await supabase.rpc("phone_number_member_set", { p_phone_number_id: data.phoneNumberId, p_user_id: data.userId as string }); // null: shared
+    if (error) throw dbFailure(error, "give the number to a team member");
+    refresh();
+    return { ok: true, data: { id: data.phoneNumberId } };
+  });
+}
+
 const defaultSchema = z.object({ phoneNumberId: recordId() });
 
 /** Makes the number the client's default: calls and new conversations go from it when nothing else picks a number. */

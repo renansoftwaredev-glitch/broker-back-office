@@ -310,24 +310,20 @@ test("I1: when the lender whose condition owns a shared request declines, the ot
   expect(statuses[1]).toBe("received"); // South's
 });
 
-// Task F1-2i (EN753, C476; F1-2h review M2): a photo ID for each owner on the client's link. Noa and her 50% co-owner Ravi: staff accept
-// Noa's ID; the link asks for Ravi's ("Photo ID, owner 2 of 2"), the portal shows it, the deal page reads the item asked (not accepted),
-// and the email counts 1 of 2. Once Ravi's is accepted the vault holds the item and the next reminder skips itself.
-test("F1-2i: one owner's photo ID accepted: the link asks the next owner's; the portal, the deal page and the email agree on 1 of 2", async () => {
+// Task F2-J (ruling EN941, 7; F1-2i before it): each owner's photo ID is asked on that owner's own link. Noa and her 50% co-owner Ravi:
+// staff accept Noa's ID, and her link asks for no one else's (no "Photo ID, owner 2 of 2"), so the portal shows hers alone. Her link's
+// requests leave the item not asked (Ravi's own link asks his: owner_link_ask, funding_f2_j.test.sql) until the vault holds one ID per owner
+// (C466).
+test("F2-J: one owner's photo ID accepted asks no other owner's on her link; the deal page waits for the co-owner's own", async () => {
   const stage = ok(await admin.from("opportunities").select("pipeline_id, stage_id").eq("id", dealId).single(), "read the stage");
   const company = ok(await admin.from("companies").insert({ client_id: clientId, name: "Noa Supply" }).select("id").single(), "a company").id;
   const contact = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Noa", email: "noa.file@example.test", company_id: company }).select("id").single(), "a client").id;
-  ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ravi", company_id: company, custom: { ownership_percent: 50 } }).select("id"), "her co-owner");
+  const ravi = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ravi", company_id: company, custom: { ownership_percent: 50 } }).select("id").single(), "her co-owner").id;
   const deal = ok(await admin.from("opportunities").insert({ client_id: clientId, ...stage, contact_id: contact, name: "Noa's file", owner_user_id: owner.id }).select("id").single(), "a deal").id;
   const link = ok(await admin.from("document_links").insert({ client_id: clientId, contact_id: contact, opportunity_id: deal, token_hash: `\\x${sha(randomUUID())}`,
     expires_at: new Date(Date.now() + 14 * 86_400_000).toISOString(), issued_at: new Date().toISOString() }).select("id").single(), "her link").id;
   const first = ok(await admin.from("document_requests").insert({ client_id: clientId, link_id: link, kind: "document", position: 1, title: "A photo ID for each owner", class: "identity", item_key: "owner_id" })
     .select("id").single(), "the link asks for a photo ID").id;
-  const upload = async (request: number) => {
-    const file = ok(await admin.from("vault_documents").insert({ client_id: clientId, contact_id: contact, opportunity_id: deal, class: "identity", file_name: `id-${request}.pdf`, mime: "application/pdf",
-      size_bytes: 100, status: "stored", source: "link", storage_path: `${clientId}/${randomUUID()}` }).select("id").single(), "a photo ID").id;
-    ok(await admin.from("document_requests").update({ status: "received", vault_document_id: file, received_at: new Date().toISOString() }).eq("id", request).select("id"), "the upload arrives");
-  };
   const requests = async () => ok(await admin.from("document_requests").select("id, title, status, item_key, stip_id").eq("link_id", link).order("position"), "read the link's requests");
   const portal = () => linkView(scopedDb(admin, clientId), { linkId: link, business: `Approve-${stamp}`, contactId: contact, opportunityId: deal, timeZone: "America/Chicago" });
   const dealPage = async () => {
@@ -337,27 +333,16 @@ test("F1-2i: one owner's photo ID accepted: the link asks the next owner's; the 
     return items.find((i) => i.key === "owner_id");
   };
 
-  await upload(first);
+  const file = ok(await admin.from("vault_documents").insert({ client_id: clientId, contact_id: contact, opportunity_id: deal, class: "identity", file_name: "id-1.pdf", mime: "application/pdf",
+    size_bytes: 100, status: "stored", source: "link", storage_path: `${clientId}/${randomUUID()}` }).select("id").single(), "Noa's photo ID").id;
+  ok(await admin.from("document_requests").update({ status: "received", vault_document_id: file, received_at: new Date().toISOString() }).eq("id", first).select("id"), "the upload arrives");
   expect(await reviewDocumentRequest({ id: first, status: "accepted", reason: "" })).toEqual({ ok: true, data: { id: first } });
-  expect((await requests()).map((r) => [r.title, r.status])).toEqual([["A photo ID for each owner", "accepted"], ["Photo ID, owner 2 of 2", "needed"]]);
-  expect((await portal()).documents.map((d) => [d.title, d.status])).toEqual([["A photo ID for each owner", "accepted"], ["Photo ID, owner 2 of 2", "needed"]]);
-  expect(await dealPage()).toMatchObject({ state: "asked" });
+  expect((await requests()).map((r) => [r.title, r.status])).toEqual([["A photo ID for each owner", "accepted"]]); // nobody else's on her link
+  expect((await portal()).documents.map((d) => [d.title, d.status])).toEqual([["A photo ID for each owner", "accepted"]]);
+  expect(await dealPage()).toMatchObject({ state: "not_asked" }); // one ID of two owners, and her link asks no more: Ravi's own link asks his
 
-  const before = await messages();
-  expect(await approveClientMessage({ opportunity_id: deal, template: "documents_missing", item_keys: ["owner_id"], reminders: true })).toMatchObject({ ok: true });
-  const chain = (await messages()).filter((m) => !before.some((b) => b.id === m.id));
-  let email = fakeEmail();
-  await tick({ providers: { email: email.sender } });
-  expect(email.sent.map((m) => [m.to, m.subject])).toEqual([["noa.file@example.test", "Documents still missing: 1 of 2"]]);
-
-  const second = (await requests())[1]!.id;
-  await upload(second);
-  expect(await reviewDocumentRequest({ id: second, status: "accepted", reason: "" })).toMatchObject({ ok: true });
-  expect((await requests()).map((r) => r.status)).toEqual(["accepted", "accepted"]); // nothing more asked
+  // Ravi's own ID in the vault (his link's upload, accepted there): one per owner, so the deal holds the item
+  ok(await admin.from("vault_documents").insert({ client_id: clientId, contact_id: ravi, opportunity_id: deal, class: "identity", file_name: "id-2.pdf", mime: "application/pdf",
+    size_bytes: 100, status: "stored", source: "staff", storage_path: `${clientId}/${randomUUID()}` }).select("id"), "Ravi's photo ID");
   expect(await dealPage()).toMatchObject({ state: "accepted" });
-  await dueNow(chain[1]!.id);
-  email = fakeEmail();
-  await tick({ providers: { email: email.sender } });
-  expect(email.sent).toEqual([]);
-  expect((await messages()).find((m) => m.id === chain[1]!.id)).toMatchObject({ status: "skipped", reason_code: "RECEIVED" });
 });

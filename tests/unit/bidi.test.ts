@@ -5,6 +5,7 @@ import { stripBidi } from "@/lib/bidi";
 import { bookSchema, leadSchema } from "@/lib/booking/server";
 import { prepareImportRows } from "@/lib/contacts/prepare-import";
 import { step1Schema, step2Schema } from "@/lib/funding/intake";
+import MORE from "../fixtures/funding/step2-more.json";
 
 // QF-3 SI2 (QA-2 findings-input.md): the hidden characters that flip the direction text is drawn in (U+202A to U+202E, U+2066 to
 // U+2069, U+200E, U+200F and U+061C) are taken out where untrusted text comes in, so "qa2" + RLO + "fdp.exe" can never be shown as
@@ -53,7 +54,10 @@ test("the online application: step 1 and the business's names in step 2", () => 
   expect(step1Schema.safeParse({ first_name: RLO, last_name: "Lee", email: "a@x.test", phone: "(212) 555-0142", ownership_percent: "60" }).success).toBe(false);
   const two = step2Schema(new Date("2026-11-11T12:00:00Z")).safeParse({
     legal_name: `Acme${RLO} LLC`, entity_type: "LLC", industry: `Retail${RLO}`, state: "IL", started: "2020-01", monthly_sales_cents: "100",
-    existing_advances: "0", credit_range: "650-699", owners: [{ name: `Bo${RLO}b`, email: "b@x.test", ownership_percent: "40" }],
+    credit_range: "650-699", owners: [{ name: `Bo${RLO}b`, email: "b@x.test", ownership_percent: "40" }], ...MORE,
+    business_street: `1 Main${RLO} St`, landlord_name: `Bay${RLO} Realty`, has_advances: true, advances: [{ lender: `Ced${RLO}ar`, balance_cents: 1 }],
   });
   expect(two.success && two.data).toMatchObject({ legal_name: "Acme LLC", industry: "Retail", owners: [{ name: "Bob" }] });
+  // Task F2-C1: the new text answers too
+  expect(two.success && two.data).toMatchObject({ business_street: "1 Main St", landlord_name: "Bay Realty", advances: [{ lender: "Cedar" }] });
 });

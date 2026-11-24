@@ -116,6 +116,10 @@ insert into submissions (client_id, opportunity_id, lender_id, product, authoriz
   select o.client_id, o.id, l.id, 'Term loan', '{}' from opportunities o join lenders l on l.client_id = o.client_id;
 insert into submission_stips (client_id, submission_id, title) select client_id, id, 'Voided check' from submissions;
 insert into offers (client_id, submission_id, opportunity_id) select client_id, id, opportunity_id from submissions;
+-- F2-D: a current advance per deal, read by every member of the client
+insert into funding_advances (client_id, opportunity_id, lender_name, balance_cents, source, as_of) select client_id, id, 'Fixture Lender', 100, 'client', '2026-10-01' from opportunities;
+-- F2-E: a 120-day watch per deal (written by the watch's trigger and definers only), read by every member of the client
+insert into funding_watches (client_id, opportunity_id, starts_on, ends_on) select client_id, id, '2026-10-01', date '2026-10-01' + 120 from opportunities;
 -- money (written by deal_mark_funded and the money functions only, FR49; read under the money rule): a fee line and a commission per deal
 insert into deal_fees (client_id, opportunity_id, base_cents, rate_bp) select client_id, id, 5000000, 1000 from opportunities;
 insert into commissions (client_id, opportunity_id, lender_id) select o.client_id, o.id, l.id from opportunities o join lenders l on l.client_id = o.client_id;
@@ -203,6 +207,13 @@ insert into contact_scores (client_id, contact_id, score) select client_id, id, 
 insert into score_events (client_id, contact_id, rule_id, event_kind, points, automation_event_id)
   select k.client_id, k.id, r.id, 'payment.received', 20, k.id from contacts k join scoring_rules r on r.client_id = k.client_id;
 insert into ai_usage (client_id, month, cost_microcents, calls) select id, date_trunc('month', now() at time zone 'utc')::date, 100, 1 from clients;
+-- AIO-1: the AI switch (every member who reaches the client reads it) and a run of the ledger (owners and admins), written by their definers only
+insert into client_ai_off (client_id) select id from clients;
+insert into ai_runs (client_id, door, model, month) select id, 'workflow', 'claude-haiku-5-5', date_trunc('month', now())::date from clients;
+-- AIO-1 fix round 1, item 12: a job switched off (owners and admins read it), written by ai_job_set only
+insert into client_ai_jobs_off (client_id, job) select id, 'call_summary' from clients;
+-- AIO-1 B2: a confirmed standing rule (owners and admins read it), written by ai_rule_add and ai_rule_change only
+insert into ai_rules (client_id, body, status, confirmed_at) select id, 'Call it a visit.', 'confirmed', now() from clients;
 -- client messages (Task 72; queued by client_message_queue, written by the engine): one per contact
 insert into client_messages (client_id, contact_id, template, content_class, fallback_title, due_at)
   select client_id, id, 'status_update', 'status', 'Send the client: An update on your file', now() from contacts;
@@ -259,6 +270,8 @@ insert into signing_fields (client_id, request_id, signer_position, kind, page, 
 -- Task 87: a bulk send per client from its template, with an item per contact (written by the bulk functions only)
 insert into signing_bulk_sends (client_id, template_id, title, selection_label, total) select client_id, id, 'Agreement', 'Picked', 1 from signing_templates;
 insert into signing_bulk_items (client_id, bulk_id, contact_id) select b.client_id, b.id, k.id from signing_bulk_sends b join contacts k on k.client_id = b.client_id;
+-- Task ES-2a (item 10): a copy-only recipient per request
+insert into signing_copies (client_id, request_id, position, email) select client_id, id, 1, 'copy@example.com' from signing_requests;
 -- appointments (Task 22): one per contact, members write them like tasks
 insert into appointments (client_id, contact_id, title, starts_at, ends_at) select client_id, id, 'Visit', now() + interval '1 day', now() + interval '25 hours' from contacts;
 -- Task R5d-1: a paid booking's deposit per appointment (written by its definers and the service role only; members read, the Calendar shows it)
@@ -335,6 +348,8 @@ insert into grant_documents (client_id, company_id, workspace_id, vault_document
 insert into grant_facts (client_id, workspace_id, field_key, claim, value, source) select client_id, id, 'state', 'Based in Texas', '"TX"', 'staff_entry' from grant_workspaces;
 -- grants Task 7: a run on each linked document (written by grant_ai_run_add only)
 insert into grant_ai_runs (client_id, workspace_id, document_id, outcome) select client_id, workspace_id, vault_document_id, 'ok' from grant_documents;
+-- grants Phase 3 Task 21: a public research run on each client (written by grant_research_run_add only)
+insert into grant_research_runs (client_id, workflow, step, prompt_version, outcome) select id, 'source_extract', 'extract', 'extract-2', 'ok' from clients;
 -- grants Task 4: each workspace takes its agency's example policy (the first workspace seeds it; written by the grant_retention_* functions only)
 insert into grant_retention_assignments (client_id, workspace_id, policy_id)
   select w.client_id, w.id, p.id from grant_workspaces w join clients c on c.id = w.client_id join grant_retention_policies p on p.owner_agency_id = c.agency_id;
@@ -388,6 +403,36 @@ insert into grant_outcomes (client_id, workspace_id, application_id, submission_
   select client_id, workspace_id, application_id, id, 'withdrawn', current_date, false from grant_submissions;
 insert into grant_closeouts (client_id, workspace_id, application_id, closed_out_on, test_data)
   select distinct client_id, workspace_id, application_id, current_date, false from grant_outcomes;
+-- grants Phase 3 Task 29: a strategy brief on each application, its claim and the claim's reference to the workspace's fact (written by the
+-- grant_brief_* functions only)
+insert into grant_strategy_briefs (client_id, workspace_id, application_id, opportunity_id, version)
+  select client_id, workspace_id, id, opportunity_id, 1 from grant_applications;
+insert into grant_brief_claims (client_id, workspace_id, brief_id, section, position, claim_type, text, origin)
+  select client_id, workspace_id, id, 'eligibility', 0, 'verified_fact', 'Based in Texas.', 'code' from grant_strategy_briefs;
+insert into grant_brief_claim_refs (client_id, workspace_id, brief_id, claim_id, kind, fact_id)
+  select c.client_id, c.workspace_id, c.brief_id, c.id, 'fact', f.id from grant_brief_claims c join grant_facts f on f.workspace_id = c.workspace_id;
+-- grants Phase 3 Task 31: an assessment of each application's check (written by grant_assessment_save only)
+insert into grant_assessments (client_id, workspace_id, application_id, eligibility_check_id, match_points, match_possible, package_in_hand, package_total,
+                               research_confidence, components, inputs_hash, engine_version, computed_at)
+  select client_id, workspace_id, application_id, id, 0, 0, 0, 0, 'low', '{}', repeat('a', 64), 'grants-assess-1', now() from grant_eligibility_checks;
+-- grants Phase 3 Task 33: a client's confirmation on each application (written by grant_signoff_add only)
+insert into grant_step_signoffs (client_id, workspace_id, application_id, step_key, kind, person_name, person_role, note)
+  select client_id, workspace_id, id, 'objectives', 'client_confirmed', 'Ines Rivera', 'Owner', 'Confirmed on a call.' from grant_applications;
+-- grants Phase 3 Task 39: reviewer comments beside each linked document, with the client's permission, that document its signed form
+-- (written by grant_consent_record and grant_consent_revoke only)
+insert into vault_documents (client_id, company_id, class, file_name, mime, size_bytes, status, source, storage_path)
+  select client_id, company_id, 'grant_evidence', 'grant-evidence-1.pdf', 'application/pdf', 1, 'stored', 'staff', client_id || '/' || gen_random_uuid() from grant_documents;
+insert into grant_documents (client_id, company_id, workspace_id, vault_document_id, kind)
+  select g.client_id, g.company_id, g.workspace_id, d.id, 'reviewer_feedback' from grant_documents g
+  join vault_documents d on d.client_id = g.client_id and d.company_id = g.company_id and d.class = 'grant_evidence';
+insert into grant_document_consents (client_id, workspace_id, document_id, purpose, scope, signer_name, signer_role, signed_on, applicant_not_reviewer,
+                                     evidence_document_id)
+  select r.client_id, r.workspace_id, r.id, 'reviewer_feedback_use', 'future_applications', 'Ines Rivera', 'Owner', current_date, true, e.id
+  from grant_documents r join grant_documents e on e.workspace_id = r.workspace_id and e.kind = 'other' where r.kind = 'reviewer_feedback';
+-- grants Phase 3 Task 47: on each application's grant, the client told it may pay for our services (written by grant_disclosure_record and
+-- grant_disclosure_review only)
+insert into grant_service_disclosures (client_id, workspace_id, opportunity_id, disclosure_version, client_person_name, told_how, told_at)
+  select client_id, workspace_id, opportunity_id, 1, 'Ines Rivera', 'phone', now() from grant_applications;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',
@@ -458,7 +503,11 @@ create function pg_temp.admin_only() returns text[] language sql as $$
   from unnest(array['a2p_registrations', 'audit_log', 'client_billing', 'client_fee_defaults', 'client_grants', 'client_plans', 'commission_events', 'commission_lines', 'commission_rules', 'commissions', 'connect_invites', 'contact_merges', 'deal_fees', 'lender_commission_rules', 'payouts', 'proposal_versions',
                     'proposals', 'signing_template_contents', 'usage_counters', 'vault_access_log', 'vault_value_reviews',
                     'statement_figures', 'statement_flags', 'statement_periods', 'statement_reads', -- F1-3b: the vault grant's (G1)
-                    'grant_ai_runs']) t -- grants fix wave C (L1): AI cost and tokens are the owners' and admins'
+                    'grant_ai_runs', -- grants fix wave C (L1): AI cost and tokens are the owners' and admins'
+                    'grant_research_runs', -- grants Phase 3 Task 21: research cost by workflow, the same
+                    'ai_runs', -- AIO-1: the AI activity ledger is owners' and admins' (staff see only that AI is off, client_ai_off)
+                    'client_ai_jobs_off', -- AIO-1 fix round 1, item 12: the job switches are Settings, AI's (owners and admins)
+                    'ai_rules']) t -- AIO-1 B2: the standing rules are Settings, AI's (owners and admins); members propose through ai_rule_add
   where to_regclass('public.' || t) is not null
 $$;
 

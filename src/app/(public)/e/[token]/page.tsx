@@ -7,10 +7,12 @@ import { formatPhone } from "@/lib/contacts/phone";
 import { dayWords } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
 import { percentWords, rateWords } from "@/lib/payments/invoice-math";
+import { linkKey } from "@/lib/link-key";
 import { invoiceToken } from "@/lib/payments/invoice-link";
 import { splitInstallments } from "@/lib/payments/schedule";
 import { isLinkToken } from "@/lib/proposals/token";
 import { createAdminSupabase } from "@/lib/supabase/admin";
+import { scopedDb } from "@/lib/sync/scoped-db";
 
 export const metadata: Metadata = { title: { absolute: "Estimate" }, robots: { index: false, follow: false }, referrer: "no-referrer" };
 
@@ -62,7 +64,8 @@ export default async function EstimatePage({ params }: PageProps<"/e/[token]">) 
   const phone = v.business.phone ? (/^\+[1-9]\d{1,14}$/.test(v.business.phone) ? formatPhone(v.business.phone) : v.business.phone) : null;
   const call = phone ? ` Call ${phone}.` : "";
   const plan = v.split_plan ? splitInstallments(v.total_cents, { ...(v.split_plan.deposit_bp && { deposit: { percent_bp: v.split_plan.deposit_bp } }), count: v.split_plan.count, firstDue: "2000-01-01", everyDays: v.split_plan.every_days }) : [];
-  const invoiceLink = v.invoice?.open ? `/i/${invoiceToken(v.client_id, v.invoice.id)}` : null;
+  // SEC-1: the invoice's own link (its key, made when the invoice was opened; at most the key is made here, never the link's hash)
+  const invoiceLink = v.invoice?.open ? `/i/${invoiceToken(v.client_id, v.invoice.id, await linkKey(scopedDb(createAdminSupabase(), v.client_id), "invoice", v.invoice.id))}` : null;
   const m = v.money;
 
   const outcome =

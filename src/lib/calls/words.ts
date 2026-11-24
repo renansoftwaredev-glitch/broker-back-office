@@ -1,7 +1,10 @@
 // Calls out by ring-my-phone (Task R4b-1): the rules and words the Call button, the thread, Settings > My calls and the actions share. Pure,
 // with no server imports. call_outcome_set (supabase/migrations/20261017212339_calls_outbound.sql) holds the same outcome rules.
+import { jobOffCode } from "@/lib/ai/activity-words";
+import { callFieldLines } from "@/lib/calls/after-call";
 import type { CallReady } from "@/lib/calls/ready";
 import { normalizePhone } from "@/lib/contacts/phone";
+import { DEMO_WORDS } from "@/lib/demo/words";
 
 /** The outcome buttons, in order [A]; a person picks only these six (call_outcome_set). The call's check (calls_outcome_choice) also takes
  *  the receptionist's own (RECEPTIONIST_OUTCOMES, Task RXa-1). Task R6a-6: Do not call writes a phone block (the number is never called
@@ -131,7 +134,7 @@ export const spokenNumber = (e164: string) => e164.replace(/^\+1(\d{3})(\d{3})(\
 /** Task R4b-4 (EN344): what stops this person calling on this client, in the same words on every Call button and in the dialer, with
  *  where to fix it (a Settings page's slug); null when nothing is missing. Staff get no link for the number: an owner connects it. */
 export function missingWords(ready: CallReady, admin: boolean): { words: string; link: { slug: string; text: string } | null } | null {
-  if (ready.missing === "pack") return { words: MY_CALLS_WORDS.notSetUp, link: null }; // funding, credit repair (fix round 1, m4)
+  if (ready.missing === "pack") return { words: MY_CALLS_WORDS.notSetUp, link: null }; // credit repair (fix round 1, m4; EN962)
   if (ready.missing === "cell") return { words: MY_CALLS_WORDS.needCell, link: { slug: "my-calls", text: "Add your cell in Settings, My calls" } };
   if (ready.missing !== "number") return null;
   return admin
@@ -139,9 +142,10 @@ export function missingWords(ready: CallReady, admin: boolean): { words: string;
     : { words: MY_CALLS_WORDS.needNumberStaff, link: null };
 }
 
-/** Task R4b-4 (EN345): the number a call goes from: the one the contact last texted with, else the client's default, else the first. */
-export function pickNumber<T extends { e164: string; is_default: boolean }>(numbers: T[], last: string | null | undefined): T | null {
-  return numbers.find((n) => n.e164 === last) ?? numbers.find((n) => n.is_default) ?? numbers[0] ?? null;
+/** Task R4b-4 (EN345): the number a call goes from: the one given to the person calling (F2-O, EN963), else the one the contact last
+ *  texted with, else the client's default, else the first. */
+export function pickNumber<T extends { e164: string; is_default: boolean; member_user_id?: string | null }>(numbers: T[], last: string | null | undefined, me?: string): T | null {
+  return (me ? numbers.find((n) => n.member_user_id === me) : undefined) ?? numbers.find((n) => n.e164 === last) ?? numbers.find((n) => n.is_default) ?? numbers[0] ?? null;
 }
 
 /** Task DS-3 (demo spec §8): a typed demo chat's call reads as one, never as a customer's. Provider demo and in: a demo agency's outgoing
@@ -196,7 +200,7 @@ export const MY_CALLS_WORDS = {
   needCell: "To call by your phone, we ring your cell first.",
   needNumber: "Calls need a phone number on this business.",
   needNumberStaff: "Calls need a phone number on this business. Ask an owner to connect a phone number.",
-  notSetUp: "Calls are not set up for this business.", // a funding or credit-repair client: its texts go through GoHighLevel only
+  notSetUp: "Calls are not set up for this business.", // a credit-repair client: its texts go through GoHighLevel only (EN962)
   ringing: "Calling your phone. Answer it and press 1, and we connect you.",
   demo: "Demo: not called.",
   notConnected: "Texting and calling is not connected for this business. An owner or admin can connect it in Settings, Connections.",
@@ -238,6 +242,7 @@ export function callRefusal(reason: string, until: string | undefined, timeZone:
   if (reason === "DND") return "Do not disturb is on for calls to this contact.";
   if (reason === "OPTED_OUT") return "This contact asked not to be called.";
   if (reason === "COUNSEL_HOLD") return "Messages and calls for this business are paused by the owner.";
+  if (reason === "DEMO_CLIENT") return DEMO_WORDS.refused; // Task DS-9 (C541)
   if (reason === "CLOSED_DAY" && until) return `Today is a closed day for this business. Calls can start again ${when(instant(until), timeZone)}.`;
   return "This call cannot start right now. Try again in a few minutes.";
 }
@@ -264,6 +269,9 @@ const SKIP_WORDS: Record<string, string> = {
   AI_PACK_EXCLUDED: "No AI summary: AI is off for funding and credit clients.",
   AI_HEALTHCARE_EXCLUDED: "No AI summary: AI is off for healthcare clients.",
   AI_ADDON_NEEDED: "No AI summary: this client's plan has no AI.",
+  AI_OFF: "No AI summary: AI is off for this client.", // AIO-1 B3
+  // AIO-1 fix round 1, item 12
+  [jobOffCode("call_summary")]: 'No AI summary: the AI job "Call summaries" is off for this client. An owner or admin can turn it back on in Settings, AI.',
   AI_CAP_REACHED: "No AI summary: this month's AI spending cap is reached.",
   AI_REPLIES_USED_UP: "No AI summary: this month's written replies are used up.",
   AI_NOT_CONFIGURED: "No AI summary: AI is not set up yet.",
@@ -271,10 +279,11 @@ const SKIP_WORDS: Record<string, string> = {
 };
 const NOT_WRITTEN = "No AI summary: it could not be written for this call.";
 
-export type TranscriptRow = { status: string; body: string | null; summary: string | null; summary_skip: string | null; failure: string | null; created_at: string; updated_at: string };
+// AIO-1 B11: the after-call fields (intent, urgency, follow_up), when the row has them
+export type TranscriptRow = { status: string; body: string | null; summary: string | null; summary_skip: string | null; failure: string | null; created_at: string; updated_at: string } & Partial<Record<"intent" | "urgency" | "follow_up", unknown>>;
 export type TranscriptView =
   | { kind: "pending" | "failed"; words: string; late?: boolean }
-  | { kind: "done"; body: string; summary: string[] | null; why: string | null; writing: boolean; late?: boolean };
+  | { kind: "done"; body: string; summary: string[] | null; fields?: { label: string; value: string }[]; why: string | null; writing: boolean; late?: boolean };
 
 /** What the thread and the timeline show under a call with a recording or voicemail: "Writing out …" until Twilio's callback, a failure in
  *  words, or the text with its summary (or why there is none, or that it is being written). */
@@ -294,7 +303,8 @@ export function transcriptView(row: TranscriptRow, now: Date, noun: "call" | "vo
   const summary = summaryLines(row.summary);
   const writing = !summary && !row.summary_skip && minutes(row.updated_at) <= SUMMARY_SWEEP_MINUTES;
   const why = summary || writing ? null : (SKIP_WORDS[row.summary_skip ?? ""] ?? NOT_WRITTEN);
-  return { kind: "done", body: row.body, summary, why, writing, ...(writing && { late: minutes(row.updated_at) > SUMMARY_SOON_MINUTES }) };
+  const fields = summary ? callFieldLines(row) : []; // AIO-1 B11: Reason, Urgency, Follow-up, beside the summary
+  return { kind: "done", body: row.body, summary, fields, why, writing, ...(writing && { late: minutes(row.updated_at) > SUMMARY_SOON_MINUTES }) };
 }
 
 /** Whether nothing more can arrive for these notes (review I-3): no refresh is needed. */

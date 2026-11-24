@@ -22,7 +22,7 @@ end $$;
 -- linked to X's workspace Wx with its own rule: past (P1 on 2020-01-01), future (P2 on 2020-01-01), unknown (P1, no date), hold (P1 on
 -- 2020-01-01, under a legal hold), none (P3, off: no rule applies); and loan, cX's business document received on 2020-01-01 (the vault keeps
 -- it to 2022-01-01), linked with P1 on 2020-01-01; and pending, a grant upload begun 3 hours ago whose file never arrived (still protected
--- for a day, 20261114001100), with P1 on 2020-01-01 (fix round 1, ruling T12-k).
+-- for a day, 20261124000009), with P1 on 2020-01-01 (fix round 1, ruling T12-k).
 insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222'),
   ('44444444-4444-4444-4444-444444444444');
 insert into agencies (name) values ('agency-1'), ('agency-2');

@@ -141,7 +141,7 @@ export async function starterDocument(kind: StarterKind, program: string): Promi
     if (checkbox) {
       page.drawRectangle({ x: MARGIN, y: H - top - 14, width: 14, height: 14, borderColor: rgb(0.45, 0.45, 0.45), borderWidth: 0.75 });
       lines.forEach((line, i) => page.drawText(line, { x: MARGIN + 22, y: H - top - 10 - i * 11, size: 9, font: regular, color: rgb(0, 0, 0) }));
-      fields.push({ signer_position: 1, kind: fieldKind, page: doc.getPageCount(), x: fifth(MARGIN / W), y: fifth(top / H), w: fifth(14 / W), h: fifth(14 / H), required, label, prefill: null });
+      fields.push({ signer_position: 1, kind: fieldKind, page: doc.getPageCount(), x: fifth(MARGIN / W), y: fifth(top / H), w: fifth(14 / W), h: fifth(14 / H), required, label, prefill: null, options: null });
       top += Math.max(14, lines.length * 11) + 16;
       continue;
     }
@@ -149,7 +149,7 @@ export async function starterDocument(kind: StarterKind, program: string): Promi
     top += lines.length * 11 + 4;
     const height = fieldKind === "signature" ? 36 : BOX; // the field fills the space above its line
     page.drawLine({ start: { x: MARGIN, y: H - top - height }, end: { x: W - MARGIN, y: H - top - height }, thickness: 0.75, color: rgb(0.45, 0.45, 0.45) });
-    fields.push({ signer_position: 1, kind: fieldKind, page: doc.getPageCount(), x: fifth(MARGIN / W), y: fifth(top / H), w: fifth((W - 2 * MARGIN) / W), h: fifth(height / H), required, label, prefill: null });
+    fields.push({ signer_position: 1, kind: fieldKind, page: doc.getPageCount(), x: fifth(MARGIN / W), y: fifth(top / H), w: fifth((W - 2 * MARGIN) / W), h: fifth(height / H), required, label, prefill: null, options: null });
     top += height + 16;
   }
   return { name: STARTER_NAMES[kind], title, bytes: await doc.save(), fields };

@@ -2,13 +2,15 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
+import { Collapsible } from "@/components/collapsible";
 import { FocusedError } from "@/components/focused-error";
 import { VaultOpenDialog } from "@/components/funding/vault-open-dialog";
 import { useSubmit } from "@/components/use-submit";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import { retryExtraction } from "@/lib/actions/grant-documents";
+import { retryExtraction, revokeConsent } from "@/lib/actions/grant-documents";
 import type { DocumentView } from "@/lib/grants/documents";
+import { ConsentForm } from "./consent-form";
 import { ReadUnscannedButton } from "./read-unscanned-button";
 
 // One linked document of the Documents tab (spec §9.3, ruling T11-i): its file, kind and day, what its malware check found ("Not scanned
@@ -24,7 +26,15 @@ export function focusDocument(id: number) {
   else pendingFocus = id;
 }
 
-export function DocumentRow({ doc, workspaceId, evidenceHref }: { doc: DocumentView; workspaceId: number; evidenceHref: string }) {
+// Task 39 (ruling T39-g): reviewer comments and past applications also show the client's signed permission in words with Revoke permission,
+// or one line that opens the form to record it (`documents`: the customer's documents a signed form can be; `applications`: its applications).
+export function DocumentRow({ doc, workspaceId, evidenceHref, documents = [], applications = [] }: {
+  doc: DocumentView;
+  workspaceId: number;
+  evidenceHref: string;
+  documents?: readonly { id: number; label: string }[];
+  applications?: readonly { id: number; label: string }[];
+}) {
   const self = useRef<HTMLLIElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const [opening, setOpening] = useState(false);
@@ -39,6 +49,10 @@ export function DocumentRow({ doc, workspaceId, evidenceHref }: { doc: DocumentV
   async function retry() {
     if ((await submit(() => retryExtraction({ workspace_id: workspaceId, document_id: doc.id }))) !== null) focusRow();
   }
+  async function revoke(consentId: number) {
+    if ((await submit(() => revokeConsent({ workspace_id: workspaceId, consent_id: consentId }))) !== null) focusRow();
+  }
+  const recorded = doc.consent?.recorded;
 
   return (
     <li ref={self} id={`document-${doc.id}`} tabIndex={-1} aria-labelledby={`document-${doc.id}-name`} className="flex min-w-0 scroll-mt-24 flex-col gap-2 border-b py-4 first:pt-0 last:border-b-0 last:pb-0">
@@ -75,6 +89,22 @@ export function DocumentRow({ doc, workspaceId, evidenceHref }: { doc: DocumentV
             </Button>
           )}
         </div>
+      )}
+      {recorded && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <p className="max-w-[65ch] text-sm">{recorded.words}</p>
+          {doc.actions.includes("revoke_consent") && (
+            <Button type="button" size="sm" variant="ghost" focusableWhenDisabled disabled={busy} onClick={() => void revoke(recorded.id)} aria-label={`Revoke permission: ${doc.name}`}>
+              Revoke permission
+            </Button>
+          )}
+        </div>
+      )}
+      {doc.consent && doc.actions.includes("record_consent") && (
+        <Collapsible title="Record the client's signed permission" flat>
+          <ConsentForm workspaceId={workspaceId} documentId={doc.id} kind={doc.consent.kind} name={doc.name} documents={documents.filter((d) => d.id !== doc.id)}
+            applications={applications} onDone={focusRow} />
+        </Collapsible>
       )}
       {opening && <VaultOpenDialog item={{ kind: "document", id: doc.vaultDocumentId, name: doc.name }} onClose={() => {
             setOpening(false);

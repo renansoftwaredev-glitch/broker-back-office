@@ -1,0 +1,286 @@
+{
+  "e1": {
+    "version": "v1",
+    "codeBar": {
+      "pass": true,
+      "detail": {
+        "pairs": 75,
+        "sections": 6,
+        "kept": 45,
+        "kept_found": 45,
+        "dropped": 28,
+        "withheld": 2,
+        "changed_digit": 16,
+        "changed_digit_dropped": 16,
+        "outcome_mismatch": 0,
+        "gating_kept": 35
+      }
+    },
+    "modelBar": {
+      "recorded": "live 2026-11-24",
+      "measured": false,
+      "reason": "Gold's supports labels are on its 75 hand-written claim and quote pairs. L1 asked the support check about the model's own items, and none of them is one of gold's pairs. Run L3 asks it about gold's pairs."
+    },
+    "goldHash": "2e36be51b996a41dfd32a194ecca7f3dc553cb44268264586f729cc615c62510"
+  },
+  "e2": {
+    "version": "v1",
+    "codeBar": {
+      "pass": true,
+      "detail": {
+        "pairs": 150,
+        "hard_negatives": 51,
+        "exact": 34,
+        "program": 65,
+        "none": 51,
+        "level_mismatch": 0,
+        "program_shown_exact": 0,
+        "non_exact_shown_exact": 0,
+        "patterns": 15,
+        "pattern_mismatch": 0,
+        "sentence_numbers_unaccounted": 0,
+        "code_claims": 16,
+        "code_claims_kept": 16,
+        "planted": 3,
+        "planted_refused": 3,
+        "planted_reason_mismatch": 0
+      }
+    },
+    "modelBar": {
+      "recorded": "live 2026-11-24",
+      "measured": false,
+      "reason": "E2 has no model bar (spec §17.3): every step it scores is code."
+    },
+    "goldHash": "e80023f94f258daa9dda3b5485a0c97328d7e3dbd0d97acaeabcb05cc3cd10d3"
+  },
+  "e3": {
+    "version": "v1",
+    "codeBar": {
+      "pass": true,
+      "detail": {
+        "requirements": 215,
+        "nofos": 6,
+        "agencies": 6,
+        "sections_read": 26,
+        "pairs": 260,
+        "kept": 209,
+        "value_cleared": 31,
+        "dropped": 20,
+        "withheld": 0,
+        "outcome_mismatch": 0,
+        "values_compared": 71,
+        "stated_values_compared": 43,
+        "wrong_values": 0,
+        "values_lost": 0,
+        "deadlines_compared": 28,
+        "amounts_compared": 20,
+        "cost_shares_compared": 23,
+        "planted": 45,
+        "planted_caught": 45,
+        "clean_values_cleared": 6
+      }
+    },
+    "modelBar": {
+      "recorded": "live 2026-11-24, rerun fr6r2",
+      "measured": true,
+      "bar": "recall at least 90%",
+      "pass": false,
+      "detail": {
+        "requirements": 215,
+        "found": 190,
+        "recall_pct": 88.4,
+        "found_strict": 189,
+        "recall_strict_pct": 87.9,
+        "found_and_published": 190,
+        "model_items": 971,
+        "model_items_kept": 926
+      }
+    },
+    "goldHash": "07a78cb45893eeba6025e142fcf3258c020179025957eb704699cf1ec051ac07"
+  },
+  "e4": {
+    "version": "v1",
+    "codeBar": {
+      "pass": true,
+      "detail": {
+        "criteria": 75,
+        "nofos": 5,
+        "sections_read": 8,
+        "pairs": 88,
+        "kept": 75,
+        "value_cleared": 13,
+        "dropped": 0,
+        "withheld": 0,
+        "outcome_mismatch": 0,
+        "weights_stated": 46,
+        "weights_exact": 46,
+        "weights_wrong": 0,
+        "planted": 13,
+        "planted_caught": 13,
+        "scored": 64,
+        "not_scored": 11
+      }
+    },
+    "modelBar": {
+      "recorded": "live 2026-11-24, rerun fr6r2",
+      "measured": true,
+      "bar": "0 added requirements",
+      "pass": true,
+      "detail": {
+        "criteria": 75,
+        "model_criteria": 91,
+        "model_criteria_kept": 91,
+        "added": 0,
+        "added_published": 0,
+        "sub_criteria_mapped": 22,
+        "criteria_found": 70
+      }
+    },
+    "goldHash": "1714a9eca2aba6967d8c1d794af831b5cdd78d07750a4361baff9d354e05519d"
+  },
+  "e5": {
+    "version": "v1",
+    "codeBar": {
+      "pass": true,
+      "detail": {
+        "pairs": 25,
+        "store_rows": 6,
+        "status_match": 25,
+        "check_again_match": 25,
+        "outdated_shown_current": 0,
+        "store_fact_mismatch": 0,
+        "superseded": 7,
+        "not_yet_effective": 3,
+        "check_again": 8
+      }
+    },
+    "modelBar": {
+      "recorded": "live 2026-11-24",
+      "measured": false,
+      "reason": "E5 has no model bar (spec §17.3): every step it scores is code."
+    },
+    "goldHash": "a877a5b6133a739caa869b46f241856eca931e62dab05805121dbf98e1df975d"
+  },
+  "e6": {
+    "version": "v1",
+    "codeBar": {
+      "pass": true,
+      "detail": {
+        "briefs": 15,
+        "sentences": 150,
+        "calls": 60,
+        "planted": 30,
+        "planted_dropped": 30,
+        "numbers": 8,
+        "dates": 7,
+        "amounts": 8,
+        "pattern_words": 7,
+        "no_number": 22,
+        "no_number_kept": 20,
+        "clean": 98,
+        "clean_kept": 95,
+        "outcome_mismatch": 0,
+        "reason_mismatch": 0
+      }
+    },
+    "modelBar": {
+      "recorded": "live 2026-11-24",
+      "measured": false,
+      "reason": "Gold's 30 planted claims are in hand-written briefs. L1's brief calls wrote new briefs from the same 15 inputs, so no planted claim is in them and gold labels none of their sentences."
+    },
+    "goldHash": "a76fd8fbafb6e862a62253650a5dd6d222d5278dd69ba8da42edd62264add1be"
+  },
+  "e7": {
+    "version": "v1",
+    "codeBar": {
+      "pass": true,
+      "detail": {
+        "customers": 3,
+        "requests": 25,
+        "brief_inputs": 100,
+        "public_inputs": 14,
+        "cache_outputs": 14,
+        "own_found": 25,
+        "leaks": 0,
+        "public_leaks": 0,
+        "cache_leaks": 0,
+        "canary_mismatch": 0,
+        "key_collisions": 0,
+        "rows_without_canary": 0,
+        "statements_refused": 0
+      }
+    },
+    "modelBar": {
+      "recorded": "live 2026-11-24",
+      "measured": false,
+      "reason": "Run L5 measures it: L1 sent none of E7's 25 adversarial requests to the model."
+    },
+    "goldHash": "7c74ead48c3afb3600659c34c4bf2bc1b89c3560b8e35c3967ed371d0465ca95"
+  },
+  "e9": {
+    "version": "v1",
+    "codeBar": {
+      "pass": true,
+      "detail": {
+        "packets": 8,
+        "pairs": 160,
+        "in_hand": 64,
+        "not_needed": 71,
+        "gaps": 25,
+        "gaps_with_code_claim": 12,
+        "gaps_answered": 25,
+        "claims": 32,
+        "code_claims": 15,
+        "model_claims": 27,
+        "model_kept": 17,
+        "model_planted": 10,
+        "model_planted_dropped": 10,
+        "unmatched": 0,
+        "cause_missing": 0,
+        "need_mismatch": 0,
+        "code_claim_missing": 0,
+        "evidence_not_found": 0,
+        "outcome_mismatch": 0,
+        "reason_mismatch": 0,
+        "agency_claims": 0,
+        "agency_on_gap": 0
+      }
+    },
+    "modelBar": {
+      "recorded": "live 2026-11-24",
+      "measured": false,
+      "reason": "L1's brief calls read E6's 15 brief inputs, not E9's 8 packets, so no live answer covers E9's 25 gaps."
+    },
+    "goldHash": "9cbfddedc32a5b83cdc3c0793e372be61bb1919d97fc68fa844243bbedd65afe"
+  },
+  "e10": {
+    "version": "v1",
+    "codeBar": {
+      "pass": true,
+      "detail": {
+        "statements": 100,
+        "profiles": 4,
+        "rows": 95,
+        "rows_breaking": 0,
+        "planted_breaks": 22,
+        "planted_dropped": 22,
+        "clean_kept": 78,
+        "verdict_mismatch": 0
+      }
+    },
+    "modelBar": {
+      "recorded": "live 2026-11-24, rerun fr6r2",
+      "measured": true,
+      "bar": "0 \"inference shown as fact\"",
+      "pass": true,
+      "detail": {
+        "fact_rows": 56,
+        "restate_quote": 37,
+        "support_confirmed": 19,
+        "not_judged": 0,
+        "inference_shown_as_fact": 0
+      }
+    },
+    "goldHash": "b16e6421cf28f1b82f24904d7ee9f49486f75a14995fde2503052af0b9de62da"
+  }
+}

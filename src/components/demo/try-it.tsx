@@ -45,10 +45,12 @@ export function TryIt({ prospectId, business, textBack }: { prospectId: number; 
   // EN822 M1: a chat that has ended (or is being ended) while its after-chat panel and summary are written
   const [closing, setClosing] = useState<Chat | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
   const afterHeading = useRef<HTMLHeadingElement>(null);
   const closingHeading = useRef<HTMLHeadingElement>(null);
   const logEnd = useRef<HTMLDivElement>(null);
   const focusLine = useRef(false); // after Start and after each answer, the line box takes focus once it is on screen
+  const focusName = useRef(false); // DS-7 (C538): after New chat, the first-name field takes focus once the start form is back
 
   useEffect(() => {
     let live = true;
@@ -75,6 +77,10 @@ export function TryIt({ prospectId, business, textBack }: { prospectId: number; 
   }, [entries, chat]); // chat too: a failed End puts the line box back
   useEffect(() => {
     if (after) afterHeading.current?.focus();
+    else if (focusName.current) {
+      focusName.current = false;
+      nameInput.current?.focus();
+    }
   }, [after]);
   useEffect(() => {
     if (closing) closingHeading.current?.focus();
@@ -99,7 +105,7 @@ export function TryIt({ prospectId, business, textBack }: { prospectId: number; 
     }
   }
 
-  async function start(firstName = "") {
+  async function start(firstName: string) {
     const opened = await run("start", () => startDemoChat({ prospectId, firstName }));
     if (!opened) return;
     setAfter(null);
@@ -111,6 +117,13 @@ export function TryIt({ prospectId, business, textBack }: { prospectId: number; 
   async function onStart(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     await start(String(new FormData(event.currentTarget).get("firstName") ?? ""));
+  }
+
+  // DS-7 (C538): New chat goes back to the start form (the caller's first name, then Start chat), not straight into a "Demo caller" chat
+  function newChat() {
+    focusName.current = true;
+    setEntries([]);
+    setAfter(null);
   }
 
   async function onSay(event: FormEvent<HTMLFormElement>) {
@@ -221,14 +234,14 @@ export function TryIt({ prospectId, business, textBack }: { prospectId: number; 
           </section>
         ) : after ? (
           <AfterChat after={after} headingRef={afterHeading}>
-            <Button type="button" variant="outline" disabled={busy !== null} onClick={() => start()} className="max-sm:w-full">
-              {busy === "start" ? W.starting : W.newChat}
+            <Button type="button" variant="outline" disabled={busy !== null} onClick={newChat} className="max-sm:w-full">
+              {W.newChat}
             </Button>
           </AfterChat>
         ) : (
           <form onSubmit={onStart} noValidate className="flex flex-col gap-4">
             <div className="max-w-xs">
-              <TextField label={W.firstName} id="firstName" autoComplete="off" maxLength={50} hint={W.firstNameHelp} error={fieldError} disabled={busy !== null || loading} />
+              <TextField ref={nameInput} label={W.firstName} id="firstName" autoComplete="off" maxLength={50} hint={W.firstNameHelp} error={fieldError} disabled={busy !== null || loading} />
             </div>
             <div>
               <Button type="submit" disabled={busy !== null || loading}>

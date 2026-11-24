@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { claimProblems } from "@/lib/funding/claims";
 import { axe, type Credentials, hydrated, localQuery, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
-import { deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
+import { deleteClientsNamed, deleteUserByEmail, makeSingleAgencyOwn, restoreOwnAgency, signedUp } from "./users";
 
 // Task DS-5 (demo-sprint-spec.md §5 Flow C, §6, §8): the full office, as the owner uses it on a discovery call, by real input only (clicks
 // and the keys). One form entry (Demo line → New, Start, Save), then Full office: nine tiles named by the owner's problem, each with the
@@ -34,6 +34,7 @@ const PARTS = [
 let owner: Credentials;
 let staff: Credentials;
 let id = 0;
+let ownBefore: number | null | undefined;
 
 const main = (page: Page) => page.locator("main");
 const tiles = (page: Page) => main(page).getByRole("list", { name: "Parts of the office" }).getByRole("listitem");
@@ -87,8 +88,10 @@ test.describe.serial("the full office", () => {
     await deleteClientsNamed(`${NAME} (Demo)`); // left by an interrupted run
     owner = await signedUp(ownerEmail, { role: "owner" });
     staff = await signedUp(staffEmail, { role: "staff" });
+    ownBefore = await makeSingleAgencyOwn(); // C608: the demo line is our own agency's only
   });
   test.afterAll(async () => {
+    if (ownBefore !== undefined) restoreOwnAgency(ownBefore);
     await deleteClientsNamed(`${NAME} (Demo)`);
     for (const email of [ownerEmail, staffEmail]) await deleteUserByEmail(email);
   });

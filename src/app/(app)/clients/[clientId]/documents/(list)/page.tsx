@@ -5,7 +5,8 @@ import { PageHeader } from "@/components/page-header";
 import { SigningTable } from "@/components/signing-events";
 import { SelectField } from "@/components/text-field";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { getClient, param, parseId, rows, signingRows } from "@/lib/data/load";
+import { getClient, getDemoClient, param, parseId, rows, signingRows } from "@/lib/data/load";
+import { DEMO_WORDS } from "@/lib/demo/words";
 import { formatCount, formatDateTime } from "@/lib/format";
 import { filterStatuses, SIGNING_FILTERS } from "@/lib/signing/state";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -23,11 +24,12 @@ export default async function DocumentsPage({ params, searchParams }: PageProps<
   const statuses = filterStatuses(asked);
   const filter = statuses ? asked : "";
   const supabase = await createServerSupabase();
-  const [client, list, bulkRows] = await Promise.all([
+  const [client, list, bulkRows, demo] = await Promise.all([
     getClient(clientId),
     signingRows(supabase, clientId, {}, statuses, LIMIT),
     // Task 87: the latest sends to many
     supabase.from("signing_bulk_sends").select("id, title, selection_label, total, created_at, paused_at").eq("client_id", clientId).order("created_at", { ascending: false }).limit(5),
+    getDemoClient(clientId), // DS-10 (C551): a typed demo client sends nothing: no Send to many, and the reason in its place
   ]);
   const bulks = rows(bulkRows, "load the sends to many");
   const base = `/clients/${clientId}/documents`;
@@ -41,9 +43,13 @@ export default async function DocumentsPage({ params, searchParams }: PageProps<
         actions={
           <>
             <AppLink href={`${base}/templates`} className="text-sm">Templates</AppLink>
-            <AppLink href={`${base}/bulk/new`} className={buttonVariants({ variant: "outline" }) + " no-underline"}>
-              Send to many
-            </AppLink>
+            {demo ? (
+              <span className="meta">{DEMO_WORDS.noLive}</span>
+            ) : (
+              <AppLink href={`${base}/bulk/new`} className={buttonVariants({ variant: "outline" }) + " no-underline"}>
+                Send to many
+              </AppLink>
+            )}
           </>
         }
       />

@@ -15,7 +15,7 @@ import { ConnectionsPanel } from "@/components/connections-panel";
 import { CONNECTOR_CARDS } from "@/lib/automation/catalog";
 import { CAPABILITIES, providerActions } from "@/lib/payments/capabilities";
 import { paymentProvider, paymentProvidersFor } from "@/lib/payments/provider";
-import { type AnetTransaction, anetRef, anetSignatureOk, hostedPageRequest, notificationEffect, payToken, readPayToken, reconcileEffect } from "@/lib/payments/providers/authorizenet";
+import { type AnetTransaction, anetRef, anetSignatureOk, hostedPageRequest, notificationEffect, payToken, payTokenIds, payTokenOk, reconcileEffect } from "@/lib/payments/providers/authorizenet";
 
 const SECRET = "x".repeat(32);
 const KEY = "4F0C12A1B6C3D9E8F7A6B5C4D3E2F1A0B9C8D7E6F5A4B3C2D1E0F9A8B7C6D5E4F3A2B1C0D9E8F7A6B5C4D3E2F1A0B9C8D7E6F5A4B3C2D1E0F9A8B7C6D5E4F3A2";
@@ -44,19 +44,32 @@ describe("our reference and the pay link", () => {
     expect(anetRef(8, "run:1:n_link:1")).not.toBe(ref);
   });
 
-  test("a pay token reads back to its client and reference; a changed or foreign one reads as nothing", () => {
+  // Task SEC-2 (C592): the tag is the HMAC of the client, our reference and the reference's own key (64 hex characters, held only in the
+  // database); a link made before SEC-2 has none (null) and is the HMAC of the ids alone, as before
+  test("a pay token names its client and reference, and checks only with its reference's key", () => {
     vi.stubEnv("LINK_TOKEN_SECRET", SECRET);
     const ref = anetRef(7, "k");
-    const token = payToken(7, ref);
+    const key = "ab".repeat(32);
+    const token = payToken(7, ref, key);
     expect(token).toMatch(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/);
     expect(token).not.toContain(ref); // the reference is encoded, never the link's only check
-    expect(readPayToken(token)).toEqual({ clientId: 7, ref });
-    expect(readPayToken(`${token.slice(0, -1)}${token.endsWith("A") ? "B" : "A"}`)).toBeNull();
-    expect(readPayToken(payToken(7, ref, "y".repeat(32)))).toBeNull();
-    expect(readPayToken("nope")).toBeNull();
+    expect(payTokenIds(token)).toEqual({ clientId: 7, ref });
+    expect(payTokenOk(token, key)).toBe(true);
+    expect(payTokenOk(token, "cd".repeat(32))).toBe(false); // another key: a new key turns the link off
+    expect(payTokenOk(token, null)).toBe(false); // a keyed reference never takes a link signed with the secret alone
+    const old = payToken(7, ref, null);
+    expect(old).not.toBe(token);
+    expect(old.split(".")[1]).toBe(createHmac("sha256", SECRET).update(`pay.${old.split(".")[0]}`).digest("base64url")); // as before SEC-2
+    expect(payTokenOk(old, null)).toBe(true);
+    expect(payTokenOk(old, key)).toBe(false);
+    expect(payTokenOk(`${token.slice(0, -1)}${token.endsWith("A") ? "B" : "A"}`, key)).toBe(false);
+    expect(payTokenOk(payToken(7, ref, key, "y".repeat(32)), key)).toBe(false);
+    expect(payTokenIds("nope")).toBeNull();
+    expect(payTokenIds(`${Buffer.from(`7.${ref}.x`).toString("base64url")}.${"A".repeat(43)}`)).toBeNull();
+    expect(payTokenIds(`${Buffer.from(`0.${ref}`).toString("base64url")}.${"A".repeat(43)}`)).toBeNull();
     vi.stubEnv("LINK_TOKEN_SECRET", "short");
-    expect(readPayToken(token)).toBeNull();
-    expect(() => payToken(7, ref)).toThrow("LINK_SECRET_MISSING");
+    expect(payTokenOk(token, key)).toBe(false);
+    expect(() => payToken(7, ref, key)).toThrow("LINK_SECRET_MISSING");
   });
 });
 

@@ -133,21 +133,30 @@ test.describe.serial("clients and contacts", () => {
 
   test("search, tag filter and segment picker narrow the contact list", async ({ page }) => {
     const row = page.getByRole("link", { name: contactName });
-    // Task 98-2a: the search runs as you type (and at once on Enter); there is no Search button
-    const search = async (term: string) => {
+    // Task 98-2a: the search runs as you type (and at once on Enter); there is no Search button. C543: each term is typed until its answer
+    // is said. Under next dev, React's Strict Mode runs a new page's effects twice, and the second run's cleanup clears a search typed just
+    // before it (WebKit types there most often; a built app runs them once), so that search is typed again. Fix round 1 (review M5): at
+    // most 3 times (fix round 2, re-review m3: one open can lose one search), so a search that keeps losing what was typed still fails
+    const search = async (term: string, answer: string) => {
       await open(page, contactsUrl);
-      await page.getByLabel("Search", { exact: true }).fill(term);
+      const box = page.getByLabel("Search", { exact: true });
+      for (let tries = 1; ; tries++) {
+        await box.fill("");
+        await box.fill(term);
+        if (await page.getByText(answer, { exact: true }).waitFor({ timeout: 10_000 }).then(() => true, () => false)) return;
+        if (tries === 3) throw new Error(`the search for "${term}" did not answer "${answer}" in ${tries} tries`);
+      }
     };
     await open(page, contactsUrl);
     await expect(page.getByRole("button", { name: "Search", exact: true })).toHaveCount(0);
 
     for (const term of ["rivera", "pat riv", "PAT.RIVERA@EXAMPLE", "212456"]) {
-      await search(term);
+      await search(term, "1 contact on page 1.");
       await expect(row, `search "${term}"`).toBeVisible();
       // the text stays out of the address bar (and so out of request logs and history)
       expect(page.url()).toBe(new URL(contactsUrl, page.url()).href);
     }
-    await search("zzz, (nobody)");
+    await search("zzz, (nobody)", "No contacts match your search.");
     await expect(row).toBeHidden();
     await expect(page.getByText("No contacts match your search.")).toBeVisible();
     await page.getByLabel("Search", { exact: true }).fill("");

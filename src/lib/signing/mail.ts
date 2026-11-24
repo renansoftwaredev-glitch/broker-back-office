@@ -5,14 +5,18 @@ import { connectionProviders } from "@/lib/automation/needs";
 import { type EmailSender, emailSenderFor } from "@/lib/connectors/email";
 import { footedPlain, tellFooterMissing } from "@/lib/funding/footer";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
-import { newLinkToken } from "@/lib/proposals/token";
+import { newLinkToken, tokenHash } from "@/lib/proposals/token";
+import { randomBytes } from "node:crypto";
+import { codeHash, emailCode } from "./identity";
 import { issueSigningHash, signingLinkPath } from "./link";
+import { bytea } from "./store";
 
 // The signing emails (Task 84a; Task 85a adds the next signer's turn and the cancelled email), plain text, through the client's own email
 // sender: each goes through signing_message_begin (the send gate; the stored copy has the link masked) and signing_message_finish. Every
 // one with a link says how to ask for paper. Nothing here logs an address, a name or the link.
 
-export type SigningMail = { sent: boolean; code?: string };
+// shown: a typed demo client's code, which goes to no one and is shown on the page instead (fix round 2, I1)
+export type SigningMail = { sent: boolean; code?: string; shown?: string };
 type Kind = "signing_request" | "signing_reminder" | "signing_done" | "signing_turn" | "signing_cancelled";
 
 const failure = (what: string, code: string | undefined) => Object.assign(new Error(`Could not ${what}`), { code });
@@ -34,8 +38,9 @@ export async function businessEmail(db: ScopedDb): Promise<{ sender: EmailSender
 // Task F1-1 (funding spec §9): a funding client's signing email ends with its footer, in the stored copy and the email alike (footedPlain,
 // shared with the partner emails); with no address on its broker profile it still goes (signing email is transactional), and the owners
 // and admins are told once it went (fix round 1, EN652 m1). Any other client's is as it was, and its broker profile is never read.
-async function footed(db: ScopedDb, signerId: number, body: string): Promise<{ body: string; warn: boolean }> {
-  const { data, error } = await db.select("signing_signers", "clients!inner(name, pack_key)").eq("id", signerId).maybeSingle();
+// Task ES-2a (item 10): a copy-only recipient's email too (`from`: the copy's row)
+async function footed(db: ScopedDb, id: number, body: string, from: "signing_signers" | "signing_copies" | "document_links" = "signing_signers"): Promise<{ body: string; warn: boolean }> {
+  const { data, error } = await db.select(from, "clients!inner(name, pack_key)").eq("id", id).maybeSingle();
   if (error) throw failure("read the signer's business", error.code);
   return footedPlain(db, (data as { clients: { name: string; pack_key: string | null } } | null)?.clients, body);
 }
@@ -154,13 +159,177 @@ export function sendSigningDone(db: ScopedDb, m: Common & { signedSha256: string
     `Download your signed copy here for the next 90 days: ${appUrl(signingLinkPath(m.token))}`,
     ...(m.replaces ? [REPLACES] : []),
     "",
-    `The signed file's SHA-256 fingerprint is ${m.signedSha256}. Any change to the file would change it.`,
+    `The signed file's SHA-256 fingerprint is ${m.signedSha256}. Any change to the file would change it. To check a copy, drop it on ${appUrl("/verify")}.`, // Task ES-2a
     "",
     `To ask for paper instead, reply to this email and ${m.business} will send you a paper copy of the signed document free of charge.`,
     "",
     m.business,
   ].join("\n");
   return send(db, m.clientId, m.signerId, "signing_done", `Signed: ${m.title}`, body, sender, m.issue);
+}
+
+/**
+ * Task ES-2a (item 10): once everyone has signed, a copy-only recipient's email: a link to the sealed copy for 90 days [A] (their own token,
+ * made the working one by signing_copy_message_begin only when the send gate lets the email go; a demo client sends nothing) and the file's
+ * SHA-256. Each copy goes at most once; a hold or block is recorded on the request (copy_not_sent) and not tried again.
+ */
+// ES-2a fix round 1 (item 7): a copy that did not go (held, refused, failed, or no email sender: recorded as copy_not_sent too) goes again
+// with staff's "Send the copy again" (sendCopiesAgain); nothing resends it on its own
+export async function sendSigningCopy(db: ScopedDb, m: { clientId: number; copyId: number; title: string; business: string; name: string | null; signedSha256: string }, sender?: EmailSender): Promise<SigningMail> {
+  const from = sender ? { sender, replyTo: "" } : await businessEmail(db);
+  if (!from.sender) {
+    const { error } = await db.rpc("signing_copy_unsent", { p_copy_id: m.copyId, p_code: "NO_EMAIL_SENDER" });
+    if (error) throw failure("record a copy email", error.code);
+    return { sent: false, code: "NO_EMAIL_SENDER" };
+  }
+  const { token, hash } = newLinkToken();
+  const subject = `Signed copy: ${m.title}`;
+  const footer = await footed(
+    db,
+    m.copyId,
+    [
+      hello(m.name),
+      "",
+      `${m.business} asked us to send you a copy of "${m.title}". Everyone who needed to sign it has signed. You do not need to sign anything.`,
+      "",
+      `Download the signed copy here for the next 90 days: ${appUrl(signingLinkPath(token))}`,
+      "",
+      `The signed file's SHA-256 fingerprint is ${m.signedSha256}. Any change to the file would change it. To check a copy, drop it on ${appUrl("/verify")}.`,
+      "",
+      m.business,
+    ].join("\n"),
+    "signing_copies",
+  );
+  const { data: begun, error: beginError } = await db.rpc("signing_copy_message_begin", { p_copy_id: m.copyId, p_token_hash: hash, p_subject: subject, p_body: footer.body });
+  if (beginError) throw failure("start a copy email", beginError.code);
+  const gate = begun as { go: boolean; reason?: string; to?: string };
+  if (!gate.go || !gate.to) return { sent: false, code: gate.reason ?? "BLOCKED" };
+  let providerId: string | null = null;
+  let code: string | null = null;
+  let permanent = false;
+  try {
+    providerId = (await from.sender.send({ clientId: m.clientId, to: gate.to, subject, body: footer.body, ...(from.replyTo && { replyTo: from.replyTo }) })).providerId;
+  } catch (caught) {
+    const kind = classify(caught, "at_most_once"); // as a signer's: unknown is never sent again
+    code = kind === "unknown" ? "OUTCOME_UNKNOWN" : String((caught as { code?: unknown })?.code ?? "SEND_FAILED").slice(0, 64);
+    permanent = kind === "permanent";
+  }
+  if (providerId !== null && !code && footer.warn) await tellFooterMissing(db, m.clientId, Date.now());
+  const { error: finishError } = await db.rpc("signing_copy_message_finish", { p_copy_id: m.copyId, p_provider_id: providerId as string, p_error_code: code as string, p_permanent: permanent });
+  if (finishError) throw failure("record a copy email", finishError.code);
+  return code ? { sent: false, code } : { sent: true };
+}
+
+/** Every copy-only recipient of a signed request gets their copy email (Task ES-2a, item 10); one that fails is logged by code. How many went. */
+export async function tellCopies(db: ScopedDb, requestId: number, m: { clientId: number; title: string; business: string; signedSha256: string }): Promise<number> {
+  const { data, error } = await db.select("signing_copies", "id, name").eq("request_id", requestId).is("sent_at", null).order("position");
+  if (error) throw failure("read the copy recipients", error.code);
+  const copies = (data ?? []) as { id: number; name: string | null }[];
+  if (copies.length === 0) return 0;
+  const from = await businessEmail(db);
+  let sent = 0;
+  for (const c of copies) {
+    try {
+      const mail = await sendSigningCopy(db, { ...m, copyId: c.id, name: c.name }, from.sender ?? undefined);
+      if (mail.sent) sent += 1;
+      else console.error("signing: a copy email did not go", { code: mail.code });
+    } catch (caught) {
+      console.error("signing: a copy email failed", { code: (caught as { code?: unknown })?.code ?? "UNEXPECTED" });
+    }
+  }
+  return sent;
+}
+
+/**
+ * Task ES-2a (item 8): the signer's one-time code, when they ask for it on the signer page (never by the page itself): 6 digits for 10
+ * minutes, made and hashed here, sent through the send gate as every signing email (signing_code_message_begin; a typed demo client sends
+ * nothing). The stored copy says "[code]" where the email has the digits, so no copy keeps the code. TOO_SOON, TOO_MANY and LOCKED come back
+ * as the code when no email may go.
+ */
+const CODE_MARK = "[code]";
+export async function sendSigningCode(db: ScopedDb, m: { clientId: number; signerId: number; linkHash: string; title: string; business: string; name: string | null }): Promise<SigningMail> {
+  return sendCode(db, m.clientId, {
+    subject: `Your code for "${m.title}"`,
+    lines: [hello(m.name), "", `Your code to open "${m.title}" from ${m.business} is ${CODE_MARK}`, "", "Type it on the signing page. It works for 10 minutes, once."],
+    business: m.business,
+    from: ["signing_signers", m.signerId],
+    begin: (salt, hash, subject, body) =>
+      db.rpc("signing_code_message_begin", { p_signer_id: m.signerId, p_token_hash: m.linkHash, p_code_salt: salt, p_code_hash: hash, p_subject: subject, p_body: body }),
+    finish: (finished) => db.rpc("signing_code_message_finish", { p_signer_id: m.signerId, ...finished }),
+  });
+}
+
+/**
+ * ES-2a fix round 1 (item 1): the portal's one-time code, when the client asks for it before signing their application or fee agreement
+ * (never by the page itself), to the link's contact, as a signer's code (link_code_message_begin: the send gate, one a minute, 5 a token).
+ */
+export async function sendLinkCode(db: ScopedDb, m: { clientId: number; linkId: number; token: string; business: string }): Promise<SigningMail> {
+  return sendCode(db, m.clientId, {
+    subject: `Your code to sign with ${m.business}`,
+    lines: [hello(null), "", `Your code to sign your documents with ${m.business} is ${CODE_MARK}`, "", "Type it on your secure page, above the Sign button. It works for 10 minutes, once."],
+    business: m.business,
+    from: ["document_links", m.linkId],
+    begin: (salt, hash, subject, body) =>
+      db.rpc("link_code_message_begin", { p_token_hash: tokenHash(m.token), p_code_salt: salt, p_code_hash: hash, p_subject: subject, p_body: body }),
+    finish: (finished) => db.rpc("link_code_message_finish", finished),
+  });
+}
+
+type Finished = { p_message_id: number; p_provider_id: string; p_error_code: string; p_permanent: boolean };
+type Rpc = PromiseLike<{ data: unknown; error: { code?: string } | null }>;
+
+// A code email, a signer's or the portal's: the code made and hashed here, the stored copy saying "[code]" where the email has the digits,
+// `begin` (the send gate; TOO_SOON, TOO_MANY and LOCKED come back as the code when no email may go), the send, then `finish`.
+async function sendCode(
+  db: ScopedDb,
+  clientId: number,
+  m: { subject: string; lines: string[]; business: string; from: ["signing_signers" | "document_links", number]; begin: (salt: string, hash: string, subject: string, body: string) => Rpc; finish: (f: Finished) => Rpc },
+): Promise<SigningMail> {
+  const from = await businessEmail(db);
+  // fix round 2 (I1), fix 4b: a demo client needs no sender, as its code is shown, not emailed (the database decides again in begin)
+  if (!from.sender && !(await codeShown(db))) return { sent: false, code: "NO_EMAIL_SENDER" };
+  const code = emailCode();
+  const salt = randomBytes(16);
+  const footer = await footed(
+    db,
+    m.from[1],
+    [...m.lines, "", "If you did not ask for a code, you can ignore this email. Nobody can sign or open the document without it.", "", m.business].join("\n"),
+    m.from[0],
+  );
+  const { data, error } = await m.begin(bytea(salt), bytea(await codeHash(code, salt)), m.subject, footer.body);
+  if (error) throw failure("start a code email", error.code);
+  const begun = data as { go: boolean; demo?: boolean; reason?: string; message_id?: number; to?: string };
+  if (begun.demo) return { sent: false, code: "DEMO_CLIENT", shown: code };
+  if (!begun.go || !begun.message_id || !begun.to) return { sent: false, code: begun.reason ?? "BLOCKED" };
+  if (!from.sender) {
+    // the client stopped being a demo between the two reads: the email cannot go, so the code is taken back
+    const { error: finishError } = await m.finish({ p_message_id: begun.message_id, p_provider_id: null as unknown as string, p_error_code: "NO_EMAIL_SENDER", p_permanent: false });
+    if (finishError) throw failure("record a code email", finishError.code);
+    return { sent: false, code: "NO_EMAIL_SENDER" };
+  }
+  let providerId: string | null = null;
+  let failed: string | null = null;
+  let permanent = false;
+  try {
+    const body = footer.body.replace(CODE_MARK, () => code);
+    providerId = (await from.sender.send({ clientId, to: begun.to, subject: m.subject, body, ...(from.replyTo && { replyTo: from.replyTo }) })).providerId;
+  } catch (caught) {
+    const kind = classify(caught, "at_most_once"); // as a signer's: unknown is never sent again
+    failed = kind === "unknown" ? "OUTCOME_UNKNOWN" : String((caught as { code?: unknown })?.code ?? "SEND_FAILED").slice(0, 64);
+    permanent = kind === "permanent";
+  }
+  if (providerId !== null && !failed && footer.warn) await tellFooterMissing(db, clientId, Date.now());
+  const { error: finishError } = await m.finish({ p_message_id: begun.message_id, p_provider_id: providerId as string, p_error_code: failed as string, p_permanent: permanent });
+  if (finishError) throw failure("record a code email", finishError.code);
+  return failed ? { sent: false, code: failed } : { sent: true };
+}
+
+// Whether the client's code is shown on the page, not emailed: a typed demo client or the demo agency's (fix 4b, EN1003; the code-begin
+// definers' own test, public.client_code_shown), read with the service role.
+async function codeShown(db: ScopedDb): Promise<boolean> {
+  const { data, error } = await db.rpc("client_code_shown", {});
+  if (error) throw failure("read the client", error.code);
+  return data === true;
 }
 
 export type Stopped = "voided" | "declined" | "paper_requested";

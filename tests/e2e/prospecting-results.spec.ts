@@ -20,7 +20,7 @@ let clientId = 0;
 let otherId = 0;
 let runId = 0;
 let domainId = 0;
-let before: number | null = null;
+let before: number | null | undefined; // C506: undefined until makePlatformOwner has run; then the owner it replaced (null: none)
 
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/r6e-1"; // the ledger's design record: never staged
 const shot = (page: Page, name: string) =>
@@ -128,7 +128,7 @@ test.describe.serial("Prospecting results", () => {
     seedResults();
   });
   test.afterAll(async () => {
-    await restorePlatformOwner(before, ownerEmail);
+    if (before !== undefined) await restorePlatformOwner(before, ownerEmail); // C506: a beforeAll that failed earlier changed no owner
     await deleteClientsNamed(OWN);
     await deleteClientsNamed(OTHER);
     await deleteUserByEmail(ownerEmail);

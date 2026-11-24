@@ -422,7 +422,7 @@ select pg_temp.answer('dora', (select fresh from fx));
 update outreach_checks set approved_by = '11111111-1111-1111-1111-111111111111', approved_at = now(), sent_by = '11111111-1111-1111-1111-111111111111' where id = pg_temp.id('dora.answer1');
 insert into messages (client_id, contact_id, channel, direction, status, provider, provider_id, subject, body, mailbox_id, reply_label, label_by, created_at, waits_until)
 select a, pg_temp.id('dora.contact'), 'email', 'in', 'received', 'gmail', 'r_dora_away', 'Automatic reply', 'Away until next month.', dana, 'out_of_office', 'model',
-       t - interval '30 minutes', '2026-11-30' from fx;
+       t - interval '30 minutes', (now() + interval '30 days')::date from fx;
 select is(pg_temp.gate('dora', pg_temp.id('dora.answer1')), 'send', 'an answer is never held for the wait a later reply asked for');
 -- and a follow-up's body never carries a booking paragraph outside its check: only an answer's is read apart
 select throws_ok(format('select public.message_begin(%s, %s, %L)', (select a from fx), pg_temp.id('olga.contact'),
@@ -482,13 +482,14 @@ select is(pg_temp.gate('ivy1', pg_temp.id('ivy1.answer1'), '{"thread_id": "th_iv
 
 -- ---------------------------------------------------------------- Task R6f-1: a later reply voids a wait (C252)
 
--- zoe's newest reply (an hour before T) asked us to wait until Nov 20: her follow-up is held for it; olga's OB054 hold is another contact's
+-- zoe's newest reply (an hour before T) asked us to wait 29 days from today: her follow-up is held for it; olga's OB054 hold is another
+-- contact's. EN961: the waits and holds count from now(), because "woken" means next_run_at <= now() and a fixed date passes.
 select pg_temp.lead('zoe', 'out_of_office');
-update messages set waits_until = '2026-11-20' where id = pg_temp.id('zoe.reply');
+update messages set waits_until = (now() + interval '29 days')::date where id = pg_temp.id('zoe.reply');
 insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, status, node_id, error_code, next_run_at)
-  select w.client_id, w.id, w.current_version_id, pg_temp.id('zoe.contact'), 'contact', pg_temp.id('zoe.contact'), 'active', 'n_send2', v.code, '2026-11-21 05:00+00'
+  select w.client_id, w.id, w.current_version_id, pg_temp.id('zoe.contact'), 'contact', pg_temp.id('zoe.contact'), 'active', 'n_send2', v.code, now() + interval '30 days'
   from workflows w, (values ('Prospecting', 'OB054'), ('Prospecting 2', 'OUTREACH_WINDOW')) v (n, code) where w.name = v.n;
-update enrollments set next_run_at = '2027-02-02 05:00+00' where contact_id = pg_temp.id('olga.contact');
+update enrollments set next_run_at = now() + interval '90 days' where contact_id = pg_temp.id('olga.contact');
 create function pg_temp.zoe_woken(p_workflow text) returns boolean language sql as $$
   select e.next_run_at <= now() from enrollments e join workflows w on w.id = e.workflow_id where e.contact_id = pg_temp.id('zoe.contact') and w.name = p_workflow
 $$;
@@ -502,7 +503,7 @@ select public.outreach_reply_settle((select a from fx), pg_temp.id('zoe.r1'), 'a
 select is(pg_temp.zoe_woken('Prospecting'), true, 'C252: labelled an automatic reply, the newest voids the wait the gate read, so the follow-up held for it wakes');
 select is(pg_temp.zoe_woken('Prospecting 2') or pg_temp.woken('olga'), false, 'and nothing else: a hold of another kind, another contact''s wait');
 select is(private.outreach_wait_of((select a from fx), pg_temp.id('zoe.contact')), null, 'the gate now reads no wait');
-update enrollments set next_run_at = '2026-11-21 05:00+00' where contact_id = pg_temp.id('zoe.contact');
+update enrollments set next_run_at = now() + interval '30 days' where contact_id = pg_temp.id('zoe.contact');
 insert into ids select 'zoe.r2', pg_temp.record('r_zoe_2', 'th_zoe', 'zoe@harborair.example', (select t from fx) - interval '1 minute');
 select public.outreach_reply_settle((select a from fx), pg_temp.id('zoe.r2'), 'interested', 'model');
 select is(pg_temp.zoe_woken('Prospecting'), false, 'I1: a newer reply labelled interested wakes nothing: message.replied ends the sequence');
@@ -766,6 +767,8 @@ select throws_ok(format($$select public.message_begin(%s, %s, jsonb_build_object
                    'body', 'B', 'request_id', gen_random_uuid(), 'user_id', '11111111-1111-1111-1111-111111111111', 'system', 'invoice'))$$,
                  (select a from fx), pg_temp.id('maria.contact')), 'OB053', 'This prospect is answered from Prospecting, Replies.',
                  'EN503: a person''s own email is refused in OB053''s words, the invoice''s words added too');
+-- AIO-1 fix round 1: Auto-pilot on for the account, as it is for every Auto-pilot answer (message_begin refuses AI002 otherwise)
+insert into client_ai_replies (client_id, auto_pilot, auto_suggest) values ((select a from fx), true, false) on conflict (client_id) do update set auto_pilot = true;
 select is(array[pg_temp.system_email(pg_temp.id('maria.contact'), '{"ai_assist": "auto", "ai_sources": {}, "reply_to": "999999999999"}'),
                 pg_temp.system_email(pg_temp.id('maria.contact'), '{"ai_assist": "auto", "ai_sources": {}, "reply_to": "999999999999", "system": "invoice"}'),
                 pg_temp.system_email(pg_temp.id('maria.contact'), '{"system": "signing"}')],

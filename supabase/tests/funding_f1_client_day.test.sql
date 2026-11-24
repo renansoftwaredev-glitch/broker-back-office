@@ -37,7 +37,9 @@ $$;
 create function pg_temp.step2(p_name text, p_started text) returns void language sql as $$
   select public.link_application_answers(pg_temp.c(p_name), sha256(convert_to('own-' || p_name, 'UTF8')), 2,
     jsonb_build_object('legal_name', p_name || ' Bakery LLC', 'entity_type', 'LLC', 'industry', 'Bakery', 'state', 'IL', 'started', p_started,
-                       'monthly_sales_cents', 4200000, 'existing_advances', 0, 'credit_range', '700-749', 'owners', '[]'::jsonb))
+                       'monthly_sales_cents', 4200000, 'has_advances', false, 'credit_range', '700-749', 'owners', '[]'::jsonb,
+                       'business_street', '1 Main St', 'business_city', 'Chicago', 'business_zip', '60601', 'incorporation_state', 'IL', 'annual_sales_cents', 50400000,
+                       'property_type', 'Neither', 'seasonal', false)) -- F2-C1: the questions step 2 now requires
 $$;
 
 select ok(pg_temp.today('East') > current_date or pg_temp.today('West') < current_date,

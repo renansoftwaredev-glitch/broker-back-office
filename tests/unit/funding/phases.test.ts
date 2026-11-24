@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import {
-  CLIENT_STOPS, clientPhase, clientStop, clientStopWords, dealPhase, type FileRecords, fileStagePhase, type Phase, PHASE_STAGES, phaseNeeds, PHASES,
-  routeStops, stagePhase,
+  CLIENT_STOPS, clientPhase, clientStop, clientStopWords, dealPhase, type FileRecords, fileStagePhase, type Phase, phaseGroups, PHASE_STAGES, phaseNeeds, PHASES,
+  routeStops, stagePhase, stageWords, whereWords,
 } from "@/lib/funding/phases";
 
 // F1-6a (spec §17.0, §13.3): the route's six phases over both funding pipelines, the client's phase from the records first, the client's
@@ -110,6 +110,61 @@ describe("fileStagePhase: the phase of a stage the map does not name", () => {
     expect(fileStagePhase("business_funding", "paid_out", "won", withStage("funded", "paid_out", "won"))).toBe("funded");
     expect(fileStagePhase("business_funding", "won_early", "won", [{ key: "won_early", kind: "won" }, ...order])).toBe("funded"); // wherever it sits
     expect(fileStagePhase("business_funding", "ghosted", "lost", withStage("funded", "ghosted", "lost"))).toBeNull();
+  });
+});
+
+// UI-1 (EN858): one vocabulary for a funding file, the six phases leading and the stages as their detail
+describe("phaseGroups: the board's columns under their phase", () => {
+  const order = pipeline("business_funding");
+  const names = (key: string, stages: readonly { key: string; kind: string }[]) => phaseGroups(key, stages)?.map((g) => [g.name, g.stages.map((s) => s.key)]);
+  test("business funding: each phase over its stages, in order; the lost stages last, under Lost", () => {
+    expect(names("business_funding", order)).toEqual([
+      ["Apply", ["new_application", "pre_qualified"]],
+      ["Documents", ["docs_needed", "docs_complete"]],
+      ["Review", ["in_review"]],
+      ["Lenders", ["matching", "submitted"]],
+      ["Offers", ["decisions_in", "offer_accepted"]],
+      ["Funded", ["closing", "funded"]],
+      ["Lost", ["declined_by_all", "changed_mind", "not_qualified", "did_not_finish"]],
+    ]);
+  });
+  test("personal funding, and a stage the client added takes the phase of the stage before it", () => {
+    expect(names("personal_funding", pipeline("personal_funding"))?.map(([name]) => name)).toEqual(["Apply", "Documents", "Review", "Lenders", "Offers", "Funded", "Lost"]);
+    const added = [...order.slice(0, 7), { key: "waiting_on_bank", name: "Waiting on bank", kind: "open" as const }, ...order.slice(7)];
+    expect(names("business_funding", added)?.[3]).toEqual(["Lenders", ["matching", "submitted", "waiting_on_bank"]]);
+  });
+  test("each group keeps the stages it was given (the board's own rows)", () => {
+    const stages = order.map((s, i) => ({ ...s, id: i + 1 }));
+    expect(phaseGroups("business_funding", stages)?.[0]?.stages).toEqual([stages[0], stages[1]]);
+    expect(phaseGroups("business_funding", [])).toEqual([]);
+  });
+  test("any other pipeline has no phases", () => {
+    expect(phaseGroups("sales", order)).toBeNull();
+    expect(phaseGroups("business_credit", pipeline("business_credit"))).toBeNull();
+  });
+});
+
+// fix round 1 (EN860, I1, M3): the header leads with the route's current phase (from the records); the stage is its detail, said as
+// "stage still …" when the records moved the file past the stage's phase; a stage named as its phase is not said twice
+describe("whereWords: the deal header's phase and stage", () => {
+  test("the route's phase first; the stage as detail, or still behind it", () => {
+    expect(whereWords("apply", "apply", "New Application", false)).toEqual({ phase: "Apply", detail: "New Application" });
+    expect(whereWords("documents", "apply", "New Application", false)).toEqual({ phase: "Documents", detail: "stage still New Application" });
+    expect(whereWords("funded", "funded", "Funded", true)).toEqual({ phase: "Funded", detail: null });
+    expect(whereWords("review", "review", "In Review", false)).toEqual({ phase: "Review", detail: "In Review" });
+    expect(whereWords(null, null, "Changed Mind", false)).toEqual({ phase: null, detail: "Changed Mind" });
+  });
+  test("stageWords drops a stage named as its phase", () => {
+    expect(stageWords("funded", "Funded", true)).toBe("Funded");
+    expect(stageWords("funded", "Closing", false)).toBe("Closing"); // F2-L (C587): the phase reads Closing until Mark funded
+  });
+});
+
+describe("stageWords: the phase first, the stage as detail", () => {
+  test("a stage in a phase, and a lost stage by its own name", () => {
+    expect(stageWords("apply", "New Application", false)).toBe("Apply · New Application");
+    expect(stageWords("documents", "Docs Needed", false)).toBe("Documents · Docs Needed");
+    expect(stageWords(null, "Changed Mind", false)).toBe("Changed Mind");
   });
 });
 

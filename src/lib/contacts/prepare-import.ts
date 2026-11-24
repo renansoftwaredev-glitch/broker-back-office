@@ -2,7 +2,7 @@ import { z } from "zod";
 import { stripBidi } from "@/lib/bidi";
 import { normalizePhone } from "@/lib/contacts/phone";
 import type { Json } from "@/lib/database.types";
-import { type FieldDefinition, validateCustom } from "@/lib/fields/validate";
+import { type FieldDefinition, isZipField, MAX_LENGTH, overBound, validateCustom, ZIP } from "@/lib/fields/validate";
 import { findSensitive, stripSensitive } from "@/lib/funding/sensitive";
 
 // One CSV row after column mapping. Values are text as read from the file; `custom` values are checked below.
@@ -60,11 +60,46 @@ function fromCsv(type: string | undefined, value: unknown): unknown {
   return value;
 }
 
+/**
+ * C576 fix round 1 (EN900, ruling 49): custom values made to fit, so an import keeps its row where validateCustom would refuse it. Text past
+ * its field's bound is cut to it (in code points); a ZIP a spreadsheet shortened is mended (3 or 4 digits get their leading zeros back, 9
+ * digits become ZIP+4); a ZIP still not one, and a url or email past its bound, is left out. Each change is a warning that names the field
+ * only, a mended ZIP too, so a person checks it (EN902). The CSV import, webhook leads and the GoHighLevel import use it.
+ */
+export function fitCustom(defs: FieldDefinition[], input: Record<string, unknown>): { input: Record<string, unknown>; warnings: string[] } {
+  const byKey = new Map(defs.map((def) => [def.key, def]));
+  const warnings: string[] = [];
+  const fitted: [string, unknown][] = [];
+  for (const [key, raw] of Object.entries(input)) {
+    const def = byKey.get(key);
+    const text = typeof raw === "string" ? raw.trim() : null;
+    const max = def ? MAX_LENGTH[def.type] : undefined;
+    if (!def || text === null || text === "") fitted.push([key, raw]);
+    else if (isZipField(def)) {
+      const padded = /^\d{3,4}$/.test(text);
+      const nine = /^\d{9}$/.test(text);
+      const zip = padded ? text.padStart(5, "0") : nine ? `${text.slice(0, 5)}-${text.slice(5)}` : text;
+      if (!ZIP.test(zip)) warnings.push(`custom.${key}: not a 5-digit ZIP code, left out`);
+      else {
+        fitted.push([key, zip]);
+        if (padded) warnings.push(`custom.${key}: leading zeros added`);
+        if (nine) warnings.push(`custom.${key}: written as ZIP+4`);
+      }
+    } else if (max === undefined || !overBound(text, max)) fitted.push([key, raw]);
+    else if (def.type === "text") {
+      fitted.push([key, Array.from(text).slice(0, max).join("")]);
+      warnings.push(`custom.${key}: cut to ${max} characters`);
+    } else warnings.push(`custom.${key}: over ${max} characters, left out`); // a cut url or email would be a wrong one
+  }
+  return { input: Object.fromEntries(fitted), warnings };
+}
+
 // Cleans CSV rows (and contacts imported from GHL) for import_contacts and reports what it changed or dropped:
 // - text is trimmed (blank -> null); email case is kept, the database compares it in lower case
 // - an invalid phone or email becomes null and the row is kept
 // - a value over a limit is cut or dropped and the row is kept (ruling 49): names and source are cut to 100 characters,
-//   tags over 50 characters are left out, and only the first 50 tags are kept; each with a warning that names the field only
+//   tags over 50 characters are left out, and only the first 50 tags are kept; each with a warning that names the field only; custom
+//   values past their field's bound, and ZIPs, are made to fit by fitCustom
 // - a Social Security or card number in a custom value is taken out, with a warning that names the field only (Funding Task 2):
 //   a text field keeps the rest of its text, any other value is left out
 // - a row with an invalid custom value (spec section 5), or with nothing left, is skipped
@@ -115,9 +150,10 @@ export function prepareImportRows(
       if (!phone) warn("Phone not valid, left empty");
     }
 
-    const input = Object.fromEntries(Object.entries(raw.custom ?? {}).map(([key, v]) => [key, fromCsv(types.get(key), v)]));
-    const custom = validateCustom(optional, input);
+    const fitted = fitCustom(defs, Object.fromEntries(Object.entries(raw.custom ?? {}).map(([key, v]) => [key, fromCsv(types.get(key), v)])));
+    const custom = validateCustom(optional, fitted.input);
     if (!custom.ok) return warn(`Row skipped. ${Object.entries(custom.errors).map(([field, message]) => `${field}: ${message}`).join("; ")}`);
+    fitted.warnings.forEach((message) => warn(message));
 
     const value = custom.value as Record<string, Json>; // validation only produces JSON values
     // The database refuses a Social Security or card number in any custom string (CR020), which would stop the whole batch. A text

@@ -118,7 +118,9 @@ select throws_ok($$delete from companies where id = (select x from fx)$$, 'GR003
 select throws_ok($$delete from clients where id = (select f from fx)$$, 'GR003', null, 'deleting client F (the cascade path) is refused');
 select is((select array[(select count(*) from vault_documents where id in (dx, de, dg)), (select count(*) from grant_documents)] from fx),
   array[3, 2]::bigint[], '... and every document row and link is still there');
--- guard 1 on its own inside the cascade: with guards 2 and 3 off, the vault row's trigger still refuses
+-- guard 1 on its own inside the cascade: with guards 2 and 3 off, the vault row's trigger still refuses. Task 28c: the links' key to their
+-- document is checked at commit now; ALTER TABLE refuses to run while its checks of the links made above wait, so they run here first
+set constraints public.grant_documents_client_id_company_id_vault_document_id_fkey immediate;
 alter table clients disable trigger clients_grant_kept;
 alter table companies disable trigger companies_grant_kept;
 alter table grant_workspaces disable trigger grant_workspaces_kept;
@@ -129,6 +131,7 @@ alter table clients enable trigger clients_grant_kept;
 alter table companies enable trigger companies_grant_kept;
 alter table grant_workspaces enable trigger grant_workspaces_kept;
 alter table grant_documents enable trigger grant_documents_kept;
+set constraints public.grant_documents_client_id_company_id_vault_document_id_fkey deferred;
 select throws_ok($$delete from agencies where id = (select agency from fx)$$, 'GR003', null, 'an agency delete cascading to F is refused too');
 select throws_ok($$delete from grant_workspaces where id = pg_temp.id('Wx')$$, 'GR003', null, 'deleting workspace Wx is refused');
 select throws_ok($$delete from vault_documents where id = (select dx from fx)$$, 'GR003', null, 'a direct delete of linked Dx, as superuser, is refused');

@@ -7,6 +7,8 @@ import "server-only";
 //    it (grant_recheck_fanout), so each runs and fails on its own, for its own client.
 // Anything else is a bad payload and fails at once. A failure retries with the backoff; the final one tells the owners and admins
 // (grant_job_failed), and private.grant_rechecks_retry queues it again at the next daily sync.
+// Phase 3 Task 31 (spec §4.7): each saved check is assessed again (runAssessment); until then the application reads "Being recalculated".
+import { runAssessment } from "../assess/run";
 import { CHECK_TRIGGERS, type CheckTrigger, runCheck } from "../check-service";
 import { type GrantJobHandler, JobError } from "./queue";
 
@@ -20,5 +22,6 @@ export const recheck: GrantJobHandler = async (job, { admin }) => {
     return;
   }
   if (!isId(applicationId) || !CHECK_TRIGGERS.includes(trigger as CheckTrigger)) throw new JobError("bad_payload", false);
-  await runCheck(admin, applicationId, trigger as CheckTrigger, null);
+  const { checkId } = await runCheck(admin, applicationId, trigger as CheckTrigger, null);
+  if (checkId !== null) await runAssessment(admin, applicationId); // a closed grant saved no check: its assessment stands
 };

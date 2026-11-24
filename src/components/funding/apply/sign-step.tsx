@@ -2,10 +2,11 @@
 
 import { PenLine } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, type Ref, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import type { LinkAuthorization } from "@/lib/vault/link";
+import { AgreementPoints, firstBadInitials } from "../fee-agreement-sign";
 import { post } from "../link-post";
 import { StepDots } from "./apply-frame";
 
@@ -20,6 +21,7 @@ const REFUSED: Record<string, string> = {
   CLOSED: LINK_COPY.signClosed,
   SIGNED: LINK_COPY.signSigned,
   CHANGED: LINK_COPY.signChanged, // C472
+  INITIALS: LINK_COPY.signInitials, // F2-B
 };
 const CONTROL = /\p{Cc}/u;
 
@@ -30,7 +32,7 @@ const CONTROL = /\p{Cc}/u;
 export function signRefusal(code: string | undefined, message: string): { words: string; field: string | null; reload: boolean } {
   return {
     words: (code && REFUSED[code]) || message,
-    field: code === "E_RECORDS" ? "sign-erecords" : code === "NAME" ? "sign-name" : null,
+    field: code === "E_RECORDS" ? "sign-erecords" : code === "NAME" ? "sign-name" : code === "INITIALS" ? "sign-initials-1" : null,
     reload: code === "CHANGED" || code === "BOXES",
   };
 }
@@ -60,8 +62,11 @@ export function SignStep({
   today,
   shown,
   waiting = false,
+  step = 5,
+  total = 5,
   onBack,
   onChanged,
+  identity,
 }: {
   titleRef: Ref<HTMLHeadingElement>;
   heading: string; // "Brightline Plumbing LLC · $60,000"
@@ -72,8 +77,11 @@ export function SignStep({
   today: string;
   shown: string; // shownHash(document, disclosure), made on the server (C472)
   waiting?: boolean; // the page is loading the application's words again
+  step?: number; // F2-C2: on an owner's link, step 3 of 3
+  total?: number;
   onBack: () => void;
   onChanged: () => void; // the route said the page's lines or boxes changed: load them again
+  identity?: ReactNode; // ES-2a fix round 1 (item 1): the emailed code step (drawn on the server), shown before the form
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -89,7 +97,7 @@ export function SignStep({
     if (!shownBefore || waiting) return;
     // the added box, else (none could be added: a box the page cannot agree to) the first box still to tick, never the page's body
     const form = formRef.current;
-    (form?.querySelector<HTMLElement>(first ? `#${first}` : 'input[name="requestIds"]:not(:checked)') ?? form?.querySelector<HTMLElement>('button[type="submit"]'))?.focus();
+    (form?.querySelector<HTMLElement>(first ? `#${first}` : 'input[type="checkbox"][name="requestIds"]:not(:checked)') ?? form?.querySelector<HTMLElement>('button[type="submit"]'))?.focus();
   }, [shownBefore, waiting, first]);
 
   function stop(text: string, field: string | null) {
@@ -106,13 +114,18 @@ export function SignStep({
     const name = String(data.get("name") ?? "").trim();
     const missing = open.find((box) => !ticked.includes(box.requestId));
     if (missing) return stop(LINK_COPY.signBoxes, `sign-box-${missing.requestId}`);
+    // F2-B: the fee agreement's initials, one next to each of its 7 points
+    const agreement = open.some((box) => box.agreement);
+    const initials = data.getAll("initials").map((v) => String(v).trim());
+    const bad = agreement ? firstBadInitials(initials) : null;
+    if (bad) return stop(LINK_COPY.signInitials, bad);
     if (!data.has("eRecords")) return stop(LINK_COPY.signERecords, "sign-erecords");
     if (!name || name.length > 200 || CONTROL.test(name)) return stop(LINK_COPY.signName, "sign-name");
     setBusy(true);
     setMarked(new Set());
     setShownBefore(null);
     setResult(null);
-    const answer = await post("/sign", { requestIds: ticked, eRecords: true, name, shown: String(data.get("shown")) }, LINK_COPY.signFailed);
+    const answer = await post("/sign", { requestIds: ticked, eRecords: true, name, shown: String(data.get("shown")), ...(agreement && { initials }) }, LINK_COPY.signFailed);
     if (!answer.ok) {
       setBusy(false);
       const refused = signRefusal(answer.code, answer.message);
@@ -126,7 +139,7 @@ export function SignStep({
   }
 
   const is = (field: string) => (marked.has(field) || added.includes(field) ? true : undefined);
-  return (
+  const form = (
     <form
       ref={formRef}
       method="post"
@@ -135,7 +148,7 @@ export function SignStep({
       aria-labelledby="apply-step-title"
       className="flex min-w-0 flex-col gap-5 rounded-sm bg-white p-8 text-[oklch(0.205_0.032_262)] shadow-[0_2px_4px_oklch(0.205_0.032_262/0.06),0_18px_36px_-14px_oklch(0.205_0.032_262/0.22)] max-md:p-5"
     >
-      <StepDots current={5} />
+      <StepDots current={step} total={total} />
       <input type="hidden" name="shown" value={shown} />
       <div className="flex flex-col gap-2 border-b border-current pb-3">
         <h2 id="apply-step-title" ref={titleRef} tabIndex={-1} className="font-heading text-[1.625rem] leading-8 font-medium">
@@ -158,6 +171,29 @@ export function SignStep({
       <ul className="flex flex-col">
         {boxes.map((box) => {
           const id = `sign-box-${box.requestId}`;
+          // F2-B (§5.2 (c), §5.4): the fee agreement is initialled point by point, not ticked; it is signed with the same name
+          if (box.agreement && !box.done) {
+            return (
+              <li key={box.requestId} className="flex flex-col gap-1 border-b py-3 text-sm leading-[1.375rem]">
+                <input type="hidden" name="requestIds" value={box.requestId} />
+                <h3 id={`${id}-title`} className="font-semibold">
+                  {box.title}
+                </h3>
+                <p className="text-[oklch(0.45_0.02_262)]">{LINK_COPY.agreementLead}</p>
+                <AgreementPoints marked={marked} />
+                {box.scope && box.scope.details.length > 0 && (
+                  <dl className="mt-2 grid gap-x-3 text-[0.8125rem] sm:grid-cols-[auto_1fr]">
+                    {box.scope.details.map((line) => (
+                      <div key={line.label} className="contents">
+                        <dt className="text-[oklch(0.45_0.02_262)]">{line.label}</dt>
+                        <dd className="font-medium">{line.value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+              </li>
+            );
+          }
           return (
             <li key={box.requestId} className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-3 border-b py-3 text-sm leading-[1.375rem]">
               {!box.done && box.scope ? (
@@ -250,5 +286,14 @@ export function SignStep({
         </Button>
       </div>
     </form>
+  );
+  // one grid item, so the step frame's layout is unchanged
+  return identity ? (
+    <div className="flex min-w-0 flex-col gap-5">
+      {identity}
+      {form}
+    </div>
+  ) : (
+    form
   );
 }

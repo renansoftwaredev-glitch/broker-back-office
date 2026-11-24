@@ -52,6 +52,11 @@ export function a2pStatus(r: { brand_type: string; brand_status: string | null; 
   return brand ? "submitted" : "not_started";
 }
 
+/** F2-O (EN964): a shared registered service's status from its campaign alone (its brand was filed with the other app, GoHighLevel, and a
+ *  campaign is only VERIFIED on an approved brand). */
+export const campaignStatus = (campaign: string | null): A2pStatus =>
+  campaign === "VERIFIED" ? "approved" : campaign === "FAILED" ? "rejected" : campaign === "SUSPENDED" ? "suspended" : campaign ? "submitted" : "not_started";
+
 // ---------------------------------------------------------------- the fees (EN125: Twilio Help Center, updated 2026-09-26)
 
 export const A2P_FEES = {

@@ -115,7 +115,9 @@ select is((select count(*) from private.automation_events where kind = 'team.rep
 set local role service_role;
 
 -- Task R4c-2: Auto-pilot's mark and what it used are written with the message as it begins, before any provider call, and stay on a
--- failed send (an email here: the gate holds no email for quiet hours, so the test does not depend on the time of day)
+-- failed send (an email here: the gate holds no email for quiet hours, so the test does not depend on the time of day). AIO-1 fix round 1:
+-- Auto-pilot's own send needs Auto-pilot on (message_begin refuses AI002 otherwise), as it is for every Auto-pilot answer
+insert into client_ai_replies (client_id, auto_pilot, auto_suggest) values ((select a from fx), true, false) on conflict (client_id) do update set auto_pilot = true;
 create temp table marked as
 select message_begin((select a from fx), (select k from fx),
                      pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000009',

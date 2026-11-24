@@ -72,6 +72,7 @@ export function context(over: Partial<Context> = {}): Context {
     fields: ["contact.first_name", "contact.service_address"],
     workflows: [7],
     fee: null, // DS-1: only the demo driver sets the fee (demo spec §2 D-h)
+    funding: false, // C600 fix 2b: an hvac test client
     ...over,
   };
 }

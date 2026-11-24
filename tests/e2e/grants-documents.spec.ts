@@ -235,4 +235,59 @@ test.describe.serial("grant documents", () => {
     expect(links!.n).toBe(0);
     await axe(page);
   });
+
+  // Phase 3 Task 39 (spec §4.8, §15.9; ruling T39-g): reviewer comments are kept and never read, and they and past applications ask for the
+  // client's signed permission; one recorded shows in plain words with Revoke permission. The upload stays the page's one primary action.
+  test("reviewer comments are kept, not read, and ask for the client's signed permission; a past application with one shows it", async ({ page }) => {
+    test.setTimeout(90_000); // two documents, a form, screenshots at two widths
+    await loginWithMfa(page, s1);
+    await open(page, `${base}/documents`);
+    const list = page.getByRole("region", { name: /^Documents/ });
+    const upload = page.getByRole("region", { name: "Upload a document" });
+    await upload.getByLabel("Kind of document").selectOption({ label: "Reviewer comments" });
+    await upload.getByLabel("File", { exact: true }).setInputFiles({ name: "Reviewer comments 2025 (synthetic).pdf", mimeType: "application/pdf", buffer: await pdf() });
+    await upload.getByRole("button", { name: "Upload" }).click();
+    await expect(upload.getByRole("status")).toHaveText("Saved to the vault. It is listed above.");
+    const comments = list.getByRole("listitem", { name: "grant-evidence-2.pdf" });
+    await expect(comments).toContainText("Reviewer comments");
+    await expect(comments).toContainText("Kept, not read");
+    await expect(comments).not.toContainText("Reading");
+    await expect(comments.getByRole("button", { name: /^(Read it anyway|Try again)/ })).toHaveCount(0);
+    await expect(comments.getByText("Record the client's signed permission", { exact: true })).toBeVisible();
+    const [queued] = localQuery<{ n: number }>(`select count(*)::int as n from grant_jobs j join grant_documents g on j.dedupe_key = 'extract_document:' || g.id
+      join vault_documents d on d.id = g.vault_document_id join clients c on c.id = g.client_id where c.name = '${CLIENT}' and d.file_name = 'grant-evidence-2.pdf'`);
+    expect(queued!.n).toBe(0);
+    await axe(page);
+
+    // X's loan document as a past application, then the client's permission, with the business plan standing in for the signed form
+    const existing = page.getByRole("region", { name: "Use an existing document" });
+    await existing.getByLabel("Vault document").selectOption({ label: "business-document-1.pdf · Business document · Ola Synthetic" });
+    await existing.getByLabel("Kind of document").selectOption({ label: "Past application" });
+    await existing.getByRole("button", { name: "Use as grant evidence" }).click();
+    const past = list.getByRole("listitem", { name: "business-document-1.pdf" });
+    await expect(past).toContainText("Past application");
+    await past.getByText("Record the client's signed permission", { exact: true }).click();
+    const form = past.getByRole("form", { name: "The client's signed permission: business-document-1.pdf" });
+    await expect(form.getByRole("radio", { name: "This application only" })).toHaveCount(0); // no application yet
+    await form.getByRole("button", { name: "Record permission" }).click();
+    await expect(form.getByText("Tick this to record the permission.")).toBeVisible();
+    await notBody(page);
+    await form.getByLabel("Who signed it").fill("Ola Synthetic");
+    await form.getByLabel("Their role").fill("Owner");
+    await form.getByLabel("Signed on").fill("2026-11-02");
+    await form.getByLabel("The client's signed permission form").selectOption({ label: "grant-evidence-1.pdf (Business plan)" });
+    await form.getByRole("checkbox", { name: "The client was the applicant on this application." }).check();
+    await axe(page);
+    await form.getByRole("button", { name: "Record permission" }).click();
+    await expect(past).toContainText("Permission recorded for future applications. Signed by Ola Synthetic (Owner) on Nov 2, 2026.");
+    await expect(page.locator(":focus")).toHaveAttribute("id", /^document-\d+$/); // the row, never the page
+    await expect(past.getByText("Record the client's signed permission", { exact: true })).toHaveCount(0);
+    await axe(page);
+    await shots(page, "documents-consent");
+
+    await past.getByRole("button", { name: "Revoke permission: business-document-1.pdf" }).click();
+    await expect(past.getByText("Record the client's signed permission", { exact: true })).toBeVisible();
+    await expect(past).not.toContainText("Permission recorded");
+    await notBody(page);
+  });
 });

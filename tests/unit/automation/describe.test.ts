@@ -153,12 +153,19 @@ const NOT_REASONS: Record<string, string> = {
   PN002: "a porting checklist for a funding or credit-repair client",
   PN003: "the cancel step marked done before test calls pass",
   PN004: "test calls undone while the cancel step is done",
+  // Task F2-O (EN963): phone_number_member_set's refusal of someone off the client's team (a CODE_MESSAGES code); no run meets it
+  PN005: "a number given to someone who does not reach the client",
   // Task R4c-2: the AI replies settings (ai_replies_set, business_hours_set), said by CODE_MESSAGES; never a run's reason
   AR001: "AI replies switched on for a client they are never for",
   AR002: "Auto-pilot switched on before 20 suggested replies were sent (EN339)",
   AR003: "business hours that overlap or close before they open",
   // the sweep's plan take (ai_reply_take) after its claim's lease was lost: the sweep logs it by code and stops; never a run's reason
   AR004: "an AI reply's claim lost before its written reply was counted",
+  // AIO-1 fix round 1 (20261123080644): ai_suggestion_store, re-created, keeps C600's AR005 (the auto-suggestion with an amount; the sweep
+  // skips it), and the run ledger's sweep closes a run with NO_RESULT (AI activity's words, AI_RUN_CODE_WORDS); never a run's reason
+  // AIO-1 Part B fix round 1 (20261123140327): enrollment_send_back and enrollment_escalate refuse a note with an amount there too
+  AR005: "an auto-suggestion, or an approval note, on our own funding client that holds an amount",
+  NO_RESULT: "an AI call with no result 30 minutes after it began, on AI activity",
   // message_begin's refusal of an Auto-pilot send after a team member replied (review I3): the sweep skips it; never a run's reason
   STAFF_REPLIED: "an Auto-pilot reply stopped because a team member answered while it was being written",
   // message_begin's refusal of an Auto-pilot text that would use the contact's last text of the day (Ruling EN363): the sweep hands over
@@ -199,6 +206,12 @@ const NOT_REASONS: Record<string, string> = {
   // Task RXc-1 fix round 1 (I2): a knowledge page's read not made (its turn came after the run's end); the Knowledge screen says it
   // (readFailureWords), never a run
   READER_DEFERRED: "a knowledge page's read not made, backed off an hour",
+  // Task SEC-1: a member's save of a funding or credit-repair contact's date of birth (a CODE_MESSAGES code); no engine step writes it
+  FN013: "a date of birth refused on a funding or credit-repair contact",
+  // SEC-1 fix round 1 (I1): the database's refusal to issue a closed link again; a run's step reads it as LINK_EXPIRED, which has words
+  PY004: "a closed link the database will not issue again",
+  // Task ES-2a (item 8): signing_code_message_begin's answer to a code asked for on a locked signer link (the signer page's words); never a run's
+  LOCKED: "a code not emailed because the signer link is locked",
 };
 // WF and BK (Task R5a-1, calendars and booking: a member's or the booking page's refusal) codes are CODE_MESSAGES; no run meets them.
 // RC (Task RXa-1, the receptionist: a session's hand-off and an owner's refusal) codes are CODE_MESSAGES too; no run meets them
@@ -211,8 +224,12 @@ function engineSources(): { file: string; text: string; sql: boolean }[] {
   const ts = (dir: string): string[] =>
     readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? ts(`${dir}/${entry.name}`) : entry.name.endsWith(".ts") ? [`${dir}/${entry.name}`] : []));
   const migrations = readdirSync("supabase/migrations")
+    // ES-2a fix round 1 (R1): _es_2a_fix_1_request_lock re-creates 24 signing bodies with one lock added, partner_document_send's PD codes
+    // (CODE_MESSAGES, never a run's) among them; every other code in it is an earlier migration's, checked there
     // engine Task 3 on (re-stamped after main's 20261011050730, EN13), less any other build's migration merged from main in that range
-    .filter((file) => file >= "20261011050731" && file.endsWith(".sql") && !/funding|plans_|usage_counters|lender_hub_gate|hq_mrr|partner_|business_audit|outbound_(core|imports)|outreach_calls|outreach_checks|sender_mailboxes|review_screens|_qf3_|grants_documents/.test(file)) // partner_*: Tasks 94a and 94b's PT codes are CODE_MESSAGES; business_audit_*: the audit's BA codes are CODE_MESSAGES and its checks' reasons show on the audit page, never a run's; outbound_core (R6a-1): the lead engine's OB codes are CODE_MESSAGES, never a run's; outbound_imports (R6a-2): an import chunk's error codes, never a run's; outreach_calls (R6a-6): call_start's OB codes are CODE_MESSAGES, never a run's; outreach_checks (R6b-1): private.ob_words() lists "ROI", a word outreach never uses, not a code; sender_mailboxes (R6c-2): the sending setup's OB codes are CODE_MESSAGES, never a run's; review_screens (R6b-4): OB032 (a LinkedIn note) and the re-created run save's OB005 are CODE_MESSAGES, never a run's; _qf3_ (QF-3): a member's refusals (vault_open's NO_ACCESS, REASON, STEP_UP and DISPOSED, CR012, CR035, CR041), never a run's; grants_documents (grants Task 2): vault_open re-created, the same refusals
+    .filter((file) => file >= "20261011050731" && file.endsWith(".sql") && !/funding|plans_|usage_counters|lender_hub_gate|hq_mrr|partner_|business_audit|outbound_(core|imports)|outreach_calls|outreach_checks|sender_mailboxes|review_screens|_qf3_|grants_documents|grants_funders|_es_2a_fix_1_request_lock|^20261123010000_c600_fix_1\.sql$/.test(file)) // partner_*: Tasks 94a and 94b's PT codes are CODE_MESSAGES; business_audit_*: the audit's BA codes are CODE_MESSAGES and its checks' reasons show on the audit page, never a run's; outbound_core (R6a-1): the lead engine's OB codes are CODE_MESSAGES, never a run's; outbound_imports (R6a-2): an import chunk's error codes, never a run's; outreach_calls (R6a-6): call_start's OB codes are CODE_MESSAGES, never a run's; outreach_checks (R6b-1): private.ob_words() lists "ROI", a word outreach never uses, not a code; sender_mailboxes (R6c-2): the sending setup's OB codes are CODE_MESSAGES, never a run's; review_screens (R6b-4): OB032 (a LinkedIn note) and the re-created run save's OB005 are CODE_MESSAGES, never a run's; _qf3_ (QF-3): a member's refusals (vault_open's NO_ACCESS, REASON, STEP_UP and DISPOSED, CR012, CR035, CR041), never a run's; grants_documents (grants Task 2): vault_open re-created, the same refusals
+    // 20261123010000_c600_fix_1.sql, that file only (C600 fix round 1; anchored in fix round 2, L3): the mask's shape placeholders (RANGE, NUM, SYM, CODE, WORD, STREET) and AR005, the auto-suggestion
+    // store's refusal (Auto-pilot stores nothing then), are never a run's reason
     .map((file) => `supabase/migrations/${file}`)
     // R5d-2: a repeating visit's plan codes (PAST, TAKEN, BUSY: the screens' PROBLEM_WORDS) and BKDRY (it rolls a plan back) are never a run's
     // reason; the engine function that file re-creates (engine_appointment_events) writes no code of its own

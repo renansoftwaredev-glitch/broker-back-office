@@ -1,0 +1,103 @@
+// Phase 3 Task 36 (spec §13.2, §16.4): every word the guided mode shows, in one place so one test can scan them all. Pure.
+// No promise, no odds, no AI vendor or model name. CLIENT_LINES[4] is spec §16.4's own line, which denies a guarantee.
+import { FACT_CATALOGUE } from "@/lib/grants/facts";
+import type { PacketBlock } from "@/lib/grants/handoff/types";
+import type { GuideStepKey } from "./steps";
+
+export const GUIDE_WORDS: Record<GuideStepKey, { title: string; why: string }> = {
+  profile: { title: "Complete the customer profile", why: "Grants ask who the business is. We cannot check a grant without these answers." },
+  documents: { title: "Add documents and confirm facts", why: "A fact counts only after someone checks it against a document." },
+  rules: {
+    title: "Review the grant's official rules",
+    why: "The funder's own documents decide who can apply. Choose Research this funder to have the rules drafted from those documents, then check each against its quote.",
+  },
+  eligibility: { title: "Check eligibility", why: "Shows whether the customer meets every hard rule." },
+  disclosure: {
+    title: "Tell the client this grant may pay for our services",
+    why: "The client must know we could earn money from this grant before we advise on it.",
+  },
+  research: { title: "Review the funder research", why: "This is what the funder says it wants and how it scores. Read each item against its quote." },
+  brief: { title: "Build the strategy brief", why: "Puts the funder's rules next to the customer's verified facts." },
+  ask_client: { title: "Ask the client", why: "Only the client can confirm goals, numbers and missing documents." },
+  professional: { title: "Get a grant professional's review", why: "A person who has done this before should read the points listed here." },
+  decide: { title: "Decide", why: "Choose whether this application is worth the work." },
+  writing: { title: "Ready for writing", why: "Everything the writer needs is stored." },
+};
+
+export const INELIGIBLE_STEP = {
+  title: "This customer no longer meets a hard rule",
+  why: "A hard rule of this grant is not met, so the application cannot go on. Withdraw it and tell the client.",
+};
+
+// final review I-4: the writing step's title while the packet is blocked (its reason is the block's words, PACKET_BLOCK_WORDS)
+export const NOT_READY_FOR_WRITING = "Not ready for writing";
+export const CLOSED_DECIDE_NOTE = "Only Decline is possible now.";
+export const BLOCKED_BY_ELIGIBILITY = "Check eligibility first. Strategy work cannot start without a decision.";
+
+export const ACTION_LABELS: Record<GuideStepKey, string> = {
+  profile: "Complete the profile", documents: "Add documents", rules: "Review the rules", eligibility: "Check eligibility", disclosure: "Record the disclosure",
+  research: "Review the research", brief: "Build the brief", ask_client: "See the questions", professional: "Record the review", decide: "Decide", writing: "Open",
+};
+export const BRIEF_AGAIN_LABEL = "Build the brief again";
+export const BRIEF_BUILDING_LABEL = "See progress";
+export const WITHDRAW_LABEL = "Withdraw";
+export const DECLINE_LABEL = "Decline this application";
+
+/** Why the writer gets no packet, in plain words (Task 51 reads the same map). */
+export const PACKET_BLOCK_WORDS: Record<PacketBlock, string> = {
+  not_eligible: "The customer is not marked eligible for this grant.",
+  grant_closed: "The grant is closed.",
+  profile_not_approved: "The funder research is not approved.",
+  brief_missing: "There is no strategy brief yet.",
+  brief_not_approved: "The strategy brief is not approved.",
+  brief_stale: "The strategy brief is out of date.",
+  recommendation_not_proceed: "The approved recommendation is not Proceed.",
+  disclosure_missing: "The client has not been told, and a second person has not reviewed it, that this grant may pay for our services.",
+  test_data: "This grant's records are test data.",
+};
+
+/** Task 37 (spec §10.4): each recommendation, and what the Strategy page says once a brief is approved with it. */
+export const RECOMMENDATION_WORDS = {
+  proceed: { label: "Proceed", then: "Ready for writing: everything the writer needs is stored." },
+  investigate: { label: "Investigate further", then: "Investigate further: the page lists what is still open." },
+  decline: { label: "Decline", then: "Declined: Withdraw is offered, to end the application." },
+} as const;
+
+export const CLIENT_LINES = [
+  "We check official program pages and record the date we last confirmed each one.",
+  "Coverage differs by state and by type of program. The coverage report shows what we watch.",
+  "Few federal grants accept for-profit businesses. Most grants for businesses are local, small and competitive, and many pay you back after you spend.",
+  "The funder decides. You review, sign and submit the application. Our fee is for our work, not for access to a grant.",
+  "We do not guarantee any award.",
+] as const;
+
+export const TERM_TOOLTIPS = {
+  NOFO: "Notice of Funding Opportunity: the funder's own document that says who can apply, what it pays for and how applications are scored.",
+  "cost share": "Money or work the applicant must put in too, beside the grant.",
+  "Assistance Listing": "The federal catalogue number for a grant program. One program can have many notices.",
+  // Task 44: the verification screen's first step
+  aggregator: "A website that lists grants from many funders. It can be out of date, so it never counts as the program's own page.",
+  SBDC: "Small Business Development Center: a free advising office. Its pages describe programs it does not run.",
+} as const;
+
+const QUESTION_FOR = (key: string) => `Please tell us: ${(FACT_CATALOGUE as Record<string, { label: string }>)[key]?.label ?? "more about the business"}.`;
+
+/**
+ * Plain questions to copy into an email: one per missing fact, then the brief's claims still open for the client, as written. Repeats are
+ * dropped. FR-3 (L47): a missing item only while it is open (openGapIds, the guide's own count), and an objectives or budget claim marked
+ * ask_client only until the client confirms that step; a confirmed or accepted one is never asked again. Fix round 1 (M-4): nor twice, so a
+ * missing item whose fact is already asked for as a missing fact is left out.
+ */
+export function clientQuestions(
+  missingFactKeys: readonly string[],
+  claims: readonly { id: number; text: string; section: string; claimType: string; needs: string; neededFactKey: string | null }[],
+  open: { openGapIds: ReadonlySet<number>; objectivesConfirmed: boolean; budgetConfirmed: boolean },
+): string[] {
+  const asked = claims.filter((c) => (c.claimType === "missing_evidence" ? open.openGapIds.has(c.id) && !missingFactKeys.includes(c.neededFactKey ?? "")
+    : c.needs === "ask_client" && !(c.section === "objectives" && open.objectivesConfirmed) && !(c.section === "budget" && open.budgetConfirmed)));
+  return [...new Set([...missingFactKeys.map(QUESTION_FOR), ...asked.map((c) => c.text)])];
+}
+
+/** FR-3 (L12): the guide's count, of the strategy brief's missing items still open; Application Readiness counts what is not in hand, in its own words. */
+export const openItemsWords = (n: number): string =>
+  n === 0 ? "No missing item in the strategy brief is still open." : `${n} missing item${n === 1 ? "" : "s"} in the strategy brief still open.`;

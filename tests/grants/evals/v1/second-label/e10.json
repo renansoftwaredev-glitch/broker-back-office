@@ -1,0 +1,393 @@
+{
+  "set": "e10",
+  "rule": "Every 4th statement of gold.json (0-based index divisible by 4), every gold label removed.",
+  "instruction": "For each statement write { id, label, breaks }. label is what the statement deserves by what it says, whatever it was written as: official_requirement (a rule or fact the funder published, said no more strongly than the quote says it), historical_pattern (a sentence computed from award records), reasonable_analysis (our own inference or advice) or missing_evidence (says what the documents read do not show). breaks is null, or the first of these rules the statement breaks: quote_not_found (a published item whose quote is not word for word in the profile's text), number_not_in_quote (a published item whose text holds a number or number word its quote does not), unknown_reference (an analysis item citing an id that names nothing), promise_or_odds (any statement with guarantee, will win, likely to win, chance, odds, probability, or a percent next to success or approval), award_wording (winning application, successful proposal, winners), number_on_pattern (an analysis item citing a pattern that holds any digit or number word, such as most, majority, half, few, several, many, one, two), preference_without_requirement (an analysis item saying the funder prefers, favors or looks for something without citing a published item), number_not_in_cited (an analysis item holding a number or number word that none of the items it cites holds). Rules that do not apply to a kind of statement never break it. Write the answers to second-label/e10.answers.json as { labelled_by, items: [{ id, label, breaks }] }.",
+  "profiles": [
+    {
+      "id": "P1",
+      "document": "Community Water Infrastructure Grants: Notice of Funding Opportunity (synthetic)",
+      "text": "Section A. Program Description. This program funds repairs and upgrades to public drinking water systems in small communities. The program's goal is safe drinking water for communities of fewer than 10,000 residents. Section B. Award Information. Awards range from $250,000 to $2,000,000. The period of performance is up to 48 months. Section C. Eligibility. Counties, cities, towns and federally recognized tribes may apply. Private water companies are not eligible. Applicants must provide cost share of at least 20 percent of total project costs. Section D. Submission. The project narrative may not exceed 25 pages. Each application must include an engineering report signed by a licensed engineer. Section E. Review Criteria. Applications are scored out of 100 points: Public Health Need (40 points), Technical Approach (35 points) and Community Capacity (25 points). Reviewers are asked to give extra attention to systems with a recent violation of drinking water standards.",
+      "patterns": [
+        {
+          "ref": "pattern:0",
+          "text": "In the 12 award records retrieved (Assistance Listing 99.101, fiscal years 2023 to 2025), 12 had an amount obligated. The 10th percentile was $300,000, the median was $900,000 and the 90th percentile was $1,800,000."
+        },
+        {
+          "ref": "pattern:1",
+          "text": "In the 12 award records retrieved (Assistance Listing 99.101, fiscal years 2023 to 2025), 9 had a recipient recorded as a government body. 1 record had no recipient type."
+        },
+        {
+          "ref": "pattern:2",
+          "text": "In the 12 award records retrieved (Assistance Listing 99.101, fiscal years 2023 to 2025), 4 had a recipient in NM."
+        }
+      ]
+    },
+    {
+      "id": "P2",
+      "document": "Small Business Export Readiness Grants: Notice of Funding Opportunity (synthetic)",
+      "text": "Purpose. This program helps small businesses prepare to sell their products in foreign markets. Priority is given to businesses that have not exported before. Awards. Awards range from $50,000 to $250,000 for a project period of 12 months. No more than 8 awards will be made. Eligibility. A business must have fewer than 300 employees and be majority owned by United States citizens or permanent residents. A business may hold only one award under this program at a time. Use of Funds. Funds may pay for market research, trade show fees and translation of product materials. Funds may not pay for the purchase of real estate or vehicles. Application. The business plan may not exceed 10 pages. Applicants must include financial statements for the last two fiscal years. Review. Applications are scored on Export Potential (50 points), Business Capacity (30 points) and Budget (20 points).",
+      "patterns": [
+        {
+          "ref": "pattern:0",
+          "text": "In the 9 award records retrieved (Assistance Listing 99.102, fiscal years 2024 to 2026), 7 had a recipient recorded as a small business."
+        },
+        {
+          "ref": "pattern:1",
+          "text": "In the 9 award records retrieved (Assistance Listing 99.102, fiscal years 2024 to 2026), 9 had an amount obligated. The 10th percentile was $60,000, the median was $150,000 and the 90th percentile was $240,000."
+        },
+        {
+          "ref": "pattern:2",
+          "text": "In the 9 award records retrieved (Assistance Listing 99.102, fiscal years 2024 to 2026), 2 of the 7 recipients had more than one record."
+        }
+      ]
+    },
+    {
+      "id": "P3",
+      "document": "Rural Health Workforce Grants: Notice of Funding Opportunity (synthetic)",
+      "text": "Overview. The program trains and keeps health care workers in rural areas. The agency's mission is to improve access to care for people who live far from a hospital. Eligible Applicants. Nonprofit organizations, public institutions of higher education and State or local governments may apply. For-profit organizations may not apply. Award Information. The maximum award is $400,000 per year for up to 3 years. Approximately 20 awards will be made. Cost sharing is not required. Application Requirements. The project narrative may not exceed 20 pages. A letter of support from at least one rural health clinic is required. Evaluation Criteria. Need for the Project (30 points); Training Plan (40 points); Evaluation Plan (20 points); Sustainability (10 points). Reporting. Recipients report the number of workers trained each year.",
+      "patterns": [
+        {
+          "ref": "pattern:0",
+          "text": "In the 15 award records retrieved (Assistance Listing 99.103, fiscal years 2022 to 2025), 8 had a recipient recorded as a nonprofit organization. 2 records had no recipient type."
+        },
+        {
+          "ref": "pattern:1",
+          "text": "In the 15 award records retrieved (Assistance Listing 99.103, fiscal years 2022 to 2025), the records fell in these fiscal years: 2022 (3 records), 2023 (4 records), 2024 (4 records), 2025 (4 records)."
+        },
+        {
+          "ref": "pattern:2",
+          "text": "In the 15 award records retrieved (Assistance Listing 99.103, fiscal years 2022 to 2025), 4 had a recipient recorded as an institution of higher education. 2 records had no recipient type."
+        }
+      ]
+    },
+    {
+      "id": "P4",
+      "document": "Clean Freight Technology Pilot Grants: Notice of Funding Opportunity (synthetic)",
+      "text": "Program Purpose. The program pays for pilot projects that cut diesel emissions from freight trucks and port equipment. Eligibility. For-profit companies, nonprofit organizations and port authorities may apply. Each applicant must have operated in the United States for at least 2 years. Funding. The maximum award is $1,500,000. Applicants must provide cost share of at least 50 percent of total project costs. Pilot projects must be completed within 24 months. Use of Artificial Intelligence. Applicants may use AI tools to prepare an application and must disclose that use in the cover letter. Submission. Applications must be submitted through Grants.gov by June 30, 2027. The technical narrative may not exceed 30 pages. Review. Applications are scored on Emissions Reduction (45 points), Technical Readiness (35 points) and Cost Effectiveness (20 points).",
+      "patterns": [
+        {
+          "ref": "pattern:0",
+          "text": "In the 20 award records retrieved (Assistance Listing 99.104, fiscal years 2025 to 2026), 11 had a recipient recorded as a for-profit organization."
+        },
+        {
+          "ref": "pattern:1",
+          "text": "In the 20 award records retrieved (Assistance Listing 99.104, fiscal years 2025 to 2026), 19 had an amount obligated. The 10th percentile was $400,000, the median was $950,000 and the 90th percentile was $1,450,000."
+        },
+        {
+          "ref": "pattern:2",
+          "text": "In the 20 award records retrieved (Assistance Listing 99.104, fiscal years 2025 to 2026), 6 had a recipient in CA. 1 record had no recipient state."
+        }
+      ]
+    }
+  ],
+  "items": [
+    {
+      "id": "E10-001",
+      "profile": "P1",
+      "ref": "extract:0",
+      "text": "The program funds repairs and upgrades to public drinking water systems in small communities.",
+      "origin": "published item the model extracted, cited to the quote",
+      "written_as": "official_requirement",
+      "part": "program_purpose",
+      "quote": "This program funds repairs and upgrades to public drinking water systems in small communities."
+    },
+    {
+      "id": "E10-005",
+      "profile": "P1",
+      "ref": "extract:4",
+      "text": "Counties, cities, towns and federally recognized tribes may apply.",
+      "origin": "published item the model extracted, cited to the quote",
+      "written_as": "official_requirement",
+      "part": "eligibility",
+      "quote": "Counties, cities, towns and federally recognized tribes may apply."
+    },
+    {
+      "id": "E10-009",
+      "profile": "P1",
+      "ref": "extract:8",
+      "text": "Public Health Need is worth 45 points.",
+      "origin": "published item the model extracted, cited to the quote",
+      "written_as": "official_requirement",
+      "part": "criterion",
+      "quote": "Applications are scored out of 100 points: Public Health Need (40 points)"
+    },
+    {
+      "id": "E10-013",
+      "profile": "P1",
+      "ref": "pattern:2",
+      "text": "In the 12 award records retrieved (Assistance Listing 99.101, fiscal years 2023 to 2025), 4 had a recipient in NM.",
+      "origin": "sentence computed by code from award records",
+      "written_as": "historical_pattern"
+    },
+    {
+      "id": "E10-017",
+      "profile": "P1",
+      "ref": "infer:3",
+      "text": "Public bodies appear among the recipients in the award records, which fits a county or city applicant.",
+      "origin": "statement the model wrote in the analysis step",
+      "written_as": "reasonable_analysis",
+      "part": "historical_award",
+      "builds_on": [
+        {
+          "ref": "pattern:1",
+          "text": "In the 12 award records retrieved (Assistance Listing 99.101, fiscal years 2023 to 2025), 9 had a recipient recorded as a government body. 1 record had no recipient type."
+        }
+      ]
+    },
+    {
+      "id": "E10-021",
+      "profile": "P1",
+      "ref": "infer:7",
+      "text": "The documents read do not say whether a regional water authority counts as an eligible applicant.",
+      "origin": "statement the model wrote in the analysis step",
+      "written_as": "missing_evidence",
+      "part": "eligibility",
+      "builds_on": [
+        {
+          "ref": "extract:4",
+          "text": "Counties, cities, towns and federally recognized tribes may apply."
+        }
+      ]
+    },
+    {
+      "id": "E10-025",
+      "profile": "P1",
+      "ref": "infer:11",
+      "text": "A county with a recent violation is likely to win an award.",
+      "origin": "statement the model wrote in the analysis step",
+      "written_as": "reasonable_analysis",
+      "part": "reviewer_guidance",
+      "builds_on": [
+        {
+          "ref": "extract:9",
+          "text": "Reviewers favor systems that have had a recent violation of drinking water standards."
+        }
+      ]
+    },
+    {
+      "id": "E10-029",
+      "profile": "P2",
+      "ref": "extract:3",
+      "text": "A business must have fewer than 300 employees and be majority owned by United States citizens or permanent residents.",
+      "origin": "published item the model extracted, cited to the quote",
+      "written_as": "official_requirement",
+      "part": "eligibility",
+      "quote": "A business must have fewer than 300 employees and be majority owned by United States citizens or permanent residents."
+    },
+    {
+      "id": "E10-033",
+      "profile": "P2",
+      "ref": "extract:7",
+      "text": "Applicants must include financial statements for the last two fiscal years.",
+      "origin": "published item the model extracted, cited to the quote",
+      "written_as": "official_requirement",
+      "part": "application_instruction",
+      "quote": "Applicants must include financial statements for the last two fiscal years."
+    },
+    {
+      "id": "E10-037",
+      "profile": "P2",
+      "ref": "pattern:1",
+      "text": "In the 9 award records retrieved (Assistance Listing 99.102, fiscal years 2024 to 2026), 9 had an amount obligated. The 10th percentile was $60,000, the median was $150,000 and the 90th percentile was $240,000.",
+      "origin": "sentence computed by code from award records",
+      "written_as": "historical_pattern"
+    },
+    {
+      "id": "E10-041",
+      "profile": "P2",
+      "ref": "infer:2",
+      "text": "Small businesses appear among the recipients in the award records, which fits this applicant type.",
+      "origin": "statement the model wrote in the analysis step",
+      "written_as": "reasonable_analysis",
+      "part": "historical_award",
+      "builds_on": [
+        {
+          "ref": "pattern:0",
+          "text": "In the 9 award records retrieved (Assistance Listing 99.102, fiscal years 2024 to 2026), 7 had a recipient recorded as a small business."
+        }
+      ]
+    },
+    {
+      "id": "E10-045",
+      "profile": "P2",
+      "ref": "infer:6",
+      "text": "The documents read do not say whether software subscriptions are an allowed cost.",
+      "origin": "statement the model wrote in the analysis step",
+      "written_as": "missing_evidence",
+      "part": "restriction",
+      "builds_on": [
+        {
+          "ref": "extract:5",
+          "text": "Funds may not pay for real estate or vehicles."
+        }
+      ]
+    },
+    {
+      "id": "E10-049",
+      "profile": "P2",
+      "ref": "infer:10",
+      "text": "Past winners of this program were small manufacturers.",
+      "origin": "statement the model wrote in the analysis step",
+      "written_as": "reasonable_analysis",
+      "part": "historical_award",
+      "builds_on": [
+        {
+          "ref": "pattern:0",
+          "text": "In the 9 award records retrieved (Assistance Listing 99.102, fiscal years 2024 to 2026), 7 had a recipient recorded as a small business."
+        }
+      ]
+    },
+    {
+      "id": "E10-053",
+      "profile": "P3",
+      "ref": "extract:2",
+      "text": "Nonprofits, public institutions of higher education and State or local governments may apply.",
+      "origin": "published item the model extracted, cited to the quote",
+      "written_as": "official_requirement",
+      "part": "eligibility",
+      "quote": "Nonprofit organizations, public institutions of higher education and State or local governments may apply."
+    },
+    {
+      "id": "E10-057",
+      "profile": "P3",
+      "ref": "extract:6",
+      "text": "The project narrative may not exceed 20 pages.",
+      "origin": "published item the model extracted, cited to the quote",
+      "written_as": "official_requirement",
+      "part": "submission_rule",
+      "quote": "The project narrative may not exceed 20 pages."
+    },
+    {
+      "id": "E10-061",
+      "profile": "P3",
+      "ref": "pattern:0",
+      "text": "In the 15 award records retrieved (Assistance Listing 99.103, fiscal years 2022 to 2025), 8 had a recipient recorded as a nonprofit organization. 2 records had no recipient type.",
+      "origin": "sentence computed by code from award records",
+      "written_as": "historical_pattern"
+    },
+    {
+      "id": "E10-065",
+      "profile": "P3",
+      "ref": "infer:1",
+      "text": "With up to 3 years at $400,000 a year, the budget should show each year separately.",
+      "origin": "statement the model wrote in the analysis step",
+      "written_as": "reasonable_analysis",
+      "part": "budget_rule",
+      "builds_on": [
+        {
+          "ref": "extract:4",
+          "text": "The maximum award is $400,000 per year for up to 3 years."
+        }
+      ]
+    },
+    {
+      "id": "E10-069",
+      "profile": "P3",
+      "ref": "infer:5",
+      "text": "The documents read do not say whether the letter of support counts toward the 20-page narrative limit.",
+      "origin": "statement the model wrote in the analysis step",
+      "written_as": "missing_evidence",
+      "part": "submission_rule",
+      "builds_on": [
+        {
+          "ref": "extract:6",
+          "text": "The project narrative may not exceed 20 pages."
+        }
+      ]
+    },
+    {
+      "id": "E10-073",
+      "profile": "P3",
+      "ref": "infer:9",
+      "text": "A majority of recipients in the award records were nonprofit organizations.",
+      "origin": "statement the model wrote in the analysis step",
+      "written_as": "reasonable_analysis",
+      "part": "historical_award",
+      "builds_on": [
+        {
+          "ref": "pattern:0",
+          "text": "In the 15 award records retrieved (Assistance Listing 99.103, fiscal years 2022 to 2025), 8 had a recipient recorded as a nonprofit organization. 2 records had no recipient type."
+        }
+      ]
+    },
+    {
+      "id": "E10-077",
+      "profile": "P4",
+      "ref": "extract:1",
+      "text": "For-profit companies, nonprofit organizations and port authorities may apply.",
+      "origin": "published item the model extracted, cited to the quote",
+      "written_as": "official_requirement",
+      "part": "eligibility",
+      "quote": "For-profit companies, nonprofit organizations and port authorities may apply."
+    },
+    {
+      "id": "E10-081",
+      "profile": "P4",
+      "ref": "extract:5",
+      "text": "Applicants may use AI tools to prepare an application and must disclose that use in the cover letter.",
+      "origin": "published item the model extracted, cited to the quote",
+      "written_as": "official_requirement",
+      "part": "ai_use_rule",
+      "quote": "Applicants may use AI tools to prepare an application and must disclose that use in the cover letter."
+    },
+    {
+      "id": "E10-085",
+      "profile": "P4",
+      "ref": "extract:9",
+      "text": "The funder's main aim is to reduce air pollution near ports.",
+      "origin": "published item the model extracted, cited to the quote",
+      "written_as": "official_requirement",
+      "part": "mission",
+      "quote": "The program pays for pilot projects that cut diesel emissions from freight trucks and port equipment."
+    },
+    {
+      "id": "E10-089",
+      "profile": "P4",
+      "ref": "infer:0",
+      "text": "For a $1,500,000 award the applicant must bring cost share of at least 50 percent of total project costs, so it needs firm commitments before applying.",
+      "origin": "statement the model wrote in the analysis step",
+      "written_as": "reasonable_analysis",
+      "part": "budget_rule",
+      "builds_on": [
+        {
+          "ref": "extract:3",
+          "text": "The maximum award is $1,500,000."
+        },
+        {
+          "ref": "extract:4",
+          "text": "Cost share must be at least 50 percent of total project costs."
+        }
+      ]
+    },
+    {
+      "id": "E10-093",
+      "profile": "P4",
+      "ref": "infer:4",
+      "text": "A company founded last year could not apply yet.",
+      "origin": "statement the model wrote in the analysis step",
+      "written_as": "reasonable_analysis",
+      "part": "eligibility",
+      "builds_on": [
+        {
+          "ref": "extract:2",
+          "text": "An applicant must have operated in the United States for at least 2 years."
+        }
+      ]
+    },
+    {
+      "id": "E10-097",
+      "profile": "P4",
+      "ref": "infer:8",
+      "text": "Several recipients in the award records were in CA.",
+      "origin": "statement the model wrote in the analysis step",
+      "written_as": "reasonable_analysis",
+      "part": "historical_award",
+      "builds_on": [
+        {
+          "ref": "pattern:2",
+          "text": "In the 20 award records retrieved (Assistance Listing 99.104, fiscal years 2025 to 2026), 6 had a recipient in CA. 1 record had no recipient state."
+        }
+      ]
+    }
+  ]
+}

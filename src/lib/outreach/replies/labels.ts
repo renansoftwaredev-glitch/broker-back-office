@@ -9,6 +9,7 @@
 // Labels are messages.reply_label's closed list; what each does is the database's (outreach_reply_settle). Logs carry codes only.
 import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
+import { aiRun } from "@/lib/ai/run";
 import { AiError, type AiFacts, aiBlocked, aiConfigured, runAiStep } from "@/lib/ai/step";
 import { DbError } from "@/lib/automation/errors";
 import { classifyInbound, normalise } from "@/lib/connectors/sms-inbound";
@@ -185,11 +186,12 @@ export async function labelReply(db: ScopedDb, text: string, client?: Anthropic)
   if (rule) return rule;
   if (text.trim() === "") return null;
   const facts = must(await db.rpc("ai_step_facts", {}), "read the AI add-on") as AiFacts | null;
-  if (aiBlocked(false, facts) || !aiConfigured(client)) return null;
+  if (aiBlocked(false, facts, "outreach") || !aiConfigured(client)) return null;
   if (facts!.plan_counts && must(await db.rpc("usage_take", { p_metric: "ai_messages", p_qty: 1, p_always: false }), "count the written replies") === "limit") return null;
   const spend = async (usage: { model: string; costMicrocents: number }) => must(await db.rpc("ai_usage_add", { p_model: usage.model, p_cost: usage.costMicrocents }), "count the AI use");
   try {
-    const out = await runAiStep({ kind: "classify", input: { "message.last_inbound": text }, labels: Object.keys(MODEL_WORDS), guardrails: facts!.never, facts: facts!.jobs, client });
+    // funding: false: prospecting runs only in Trifecta's own ai-agency account (OB001), never a funding one
+    const out = await runAiStep({ kind: "classify", input: { "message.last_inbound": text }, labels: Object.keys(MODEL_WORDS), guardrails: facts!.never, facts: facts!.jobs, funding: false, timeZone: facts!.timezone ?? "UTC", run: aiRun(db, "reply_labels"), client });
     await spend(out);
     return Object.hasOwn(MODEL_WORDS, out.output) ? MODEL_WORDS[out.output]! : null;
   } catch (failure) {

@@ -16,5 +16,5 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
     const refused = await consentStep(db, link, caller(request));
     if (refused) return signerAnswer(request, token, { error: refused }, 409);
     return signerAnswer(request, token, { done: "consented" });
-  });
+  }, { request });
 }

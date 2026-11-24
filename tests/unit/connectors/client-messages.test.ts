@@ -259,7 +259,7 @@ function approvedDb(facts: Facts | null, token: { code: string } | null = null) 
   };
   return { db: db as never, rpcs };
 }
-const approved = (template: "documents_missing" | "stip_requested" | "offer_ready" | "application_ready", change: Partial<Tables<"client_messages">> = {}) =>
+const approved = (template: "documents_missing" | "stip_requested" | "offer_ready" | "application_ready" | "fee_agreement_ready" | "owner_sign_ready", change: Partial<Tables<"client_messages">> = {}) =>
   row({ template, content_class: "document", link_id: 5, approved_by: "user-1", approved_at: LOCK, item_keys: ["voided_check"], ...change });
 
 test("the skip test at send: received or accepted counts as given (I15); a link turned off, a closed deal, a newer approval or nothing asked", () => {
@@ -277,6 +277,83 @@ test("the skip test at send: received or accepted counts as given (I15); a link 
   expect(approvedState("offer_ready", { ...FACTS, link_off: true })).toEqual({ skip: "LINK_OFF" });
   expect(approvedState("stip_requested", { ...FACTS, deal_open: false, items: [item("voided_check", "needed")] })).toEqual({ skip: "DEAL_CLOSED" });
   expect(approvedState("stip_requested", { ...FACTS, replaced: true, items: [item("voided_check", "needed")] })).toEqual({ skip: "REPLACED" });
+});
+
+// the request client_message_items answers for the fee agreement or an owner's signature (no item key)
+const OWN_REQUEST = { item_key: null, title: "Review and sign your application", status: "needed" };
+
+// Task F2-A0 (funding spec §5.2 h): the renewal and growth emails go on a won or lost deal, so the closed-deal skip is not theirs; every
+// other template keeps it
+test("approvedState does not skip DEAL_CLOSED for the two offer emails", () => {
+  for (const template of ["renewal_ready", "growth_steps"] as const) {
+    expect(approvedState(template, { ...FACTS, deal_open: false }), template).toEqual({ values: {} });
+    expect(approvedState(template, FACTS), template).toEqual({ values: {} });
+  }
+  for (const template of ["fee_agreement_ready", "owner_sign_ready", "offer_ready", "application_ready"] as const) {
+    expect(approvedState(template, { ...FACTS, deal_open: false, items: [OWN_REQUEST] }), template).toEqual({ skip: "DEAL_CLOSED" });
+  }
+});
+
+// Fix round 1 (EN882, C1): the fee agreement and an owner's signature, as client_message_items answers for them (the link's own fee_terms
+// or application request, no item key; funding_f2_messages.test.sql pins it): open, they go; signed (done), they skip; never NOTHING_ASKED
+test("approvedState sends the fee agreement and an owner's signature while their request is open, and skips them once it is done", () => {
+  for (const template of ["fee_agreement_ready", "owner_sign_ready"] as const) {
+    expect(approvedState(template, { ...FACTS, items: [OWN_REQUEST] }), template).toEqual({ values: {} });
+    expect(approvedState(template, { ...FACTS, items: [{ ...OWN_REQUEST, status: "done" }] }), template).toEqual({ skip: "RECEIVED" });
+  }
+});
+
+test("an approved fee agreement goes by email with the link's own token, to the row's contact", async () => {
+  vi.stubEnv("APP_URL", "https://app.example.test");
+  for (const template of ["fee_agreement_ready", "owner_sign_ready"] as const) {
+    sent.calls = [];
+    const { db, rpcs } = approvedDb({ ...FACTS, items: [OWN_REQUEST] });
+    sent.answers.push({ ok: true, status: "sent", messageId: 63 });
+    expect(await sendClientMessage({ db, providers: {}, client }, approved(template, { item_keys: [] })), template).toBe("sent");
+    expect(rpcs.map((r) => r.name), template).toEqual(["client_message_items", "link_token_add", "client_message_done"]);
+    expect(sent.calls.map((m) => [m.channel, m.queuedTemplate]), template).toEqual([["email", template]]);
+    expect(String(sent.calls[0]!.body), template).toMatch(/^Hi Dana, .* here: https:\/\/app\.example\.test\/d\/[A-Za-z0-9_-]{43}$/);
+  }
+  vi.unstubAllEnvs();
+});
+
+// Task F2-A0 (funding spec G5): an offer email is marketing by email only: never texted to a contact with a phone and a plain name, and
+// sent as marketing (the gate's marketing consent, the footer's FN001, the unsubscribe line)
+test("an approved renewal or growth email goes by email only, as marketing, with its template key", async () => {
+  for (const [template, values] of [["renewal_ready", {}], ["growth_steps", { steps: "Reaches 12 months in business on Mar 1, 2027", when: "Mar 1, 2027" }]] as const) {
+    sent.calls = [];
+    const { db, done } = fakeDb();
+    sent.answers.push({ ok: true, status: "sent", messageId: 51 });
+    expect(await sendClientMessage({ db, providers: {}, client }, row({ template, content_class: "offer", values, approved_by: "user-1", approved_at: LOCK })), template).toBe("sent");
+    expect(sent.calls.map((m) => [m.channel, m.purpose, m.queuedTemplate, m.contentClass])).toEqual([["email", "marketing", template, "offer"]]);
+    expect(String(sent.calls[0]!.body)).toMatch(/^Hi Ana, /);
+    expect(done).toEqual([expect.objectContaining({ p_status: "sent", p_message_id: 51 })]);
+  }
+});
+
+// Task F2-G fix round 1 (EN887, I4): funding is never offered by text, so an offer email to a contact with no address sends nothing and is
+// skipped with its reason; it never becomes the staff task to reach them another way
+test("an offer email to a contact with no email address is skipped (NO_EMAIL), never a task", async () => {
+  for (const [template, values] of [["renewal_ready", {}], ["growth_steps", { steps: "Reaches 12 months in business on Mar 1, 2027", when: "Mar 1, 2027" }]] as const) {
+    for (const email of [null, "  "]) {
+      const done: Record<string, unknown>[] = [];
+      const db = {
+        select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { first_name: "Ana", last_name: null, email, phone: "+12125550100" }, error: null }) }) }),
+        rpc: async (_name: string, args: Record<string, unknown>) => (done.push(args), { data: true, error: null }),
+      };
+      const outcome = await sendClientMessage({ db: db as never, providers: {}, client }, row({ template, content_class: "offer", values, approved_by: "user-1", approved_at: LOCK }));
+      expect(outcome, `${template} ${email}`).toBe("skipped");
+      expect(done, `${template} ${email}`).toEqual([expect.objectContaining({ p_status: "skipped", p_reason: "NO_EMAIL", p_message_id: null })]);
+    }
+  }
+  expect(sent.calls).toEqual([]);
+});
+
+test("every other client message stays transactional", async () => {
+  const { db } = fakeDb();
+  sent.answers.push({ ok: true, status: "sent", messageId: 52 });
+  await sendClientMessage({ db, providers: {}, client }, row());
+  expect(sent.calls[0]).not.toHaveProperty("purpose");
 });
 
 test("an approved lender's item: the stip read now, the link's own token (reason email), the masked copy, and email only", async () => {

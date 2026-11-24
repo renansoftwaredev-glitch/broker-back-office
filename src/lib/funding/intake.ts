@@ -1,5 +1,6 @@
 // The online application's answers (Task F1-2a, funding spec §11): one zod schema per step, used by the public page and its send route
-// (step 1), the portal's answers route (steps 2 and 3) and the staff form; the definers check the same bounds again. Every text passes the
+// (step 1), the portal's answers route (steps 2 to 4; F2-C1 added step 4's home address) and the staff form; the definers check the same
+// bounds again. Every text passes the
 // sensitive-number guard (CR020) and a length cap; nothing here goes in a URL. Also the live guideline warnings (§11.3), worked out in the
 // browser from the summary funding_intake_view gives, and the consent words whose SHA-256 is each consent row's evidence (§11.4). Pure, and
 // safe for the browser: the lists are copies of the funding pack's options (packs/overlays/funding.json; tests/unit/funding/intake.test.ts
@@ -52,7 +53,8 @@ const clean = (max: number) =>
 const name = (what: string) => clean(100).pipe(z.string().min(1, `Enter ${what}`));
 const email = z.string().trim().toLowerCase().max(254).pipe(z.email("Enter an email address"));
 const ticked = z.preprocess((v) => v === true || v === "on" || v === "true", z.boolean());
-const cents = (min: number) => z.coerce.number().int("Enter whole dollars and cents").min(min, "Enter an amount").max(MAX_CENTS, "That amount is too large");
+const cents = (min: number) =>
+  z.coerce.number({ error: "Enter an amount" }).int("Enter whole dollars and cents").min(min, "Enter an amount").max(MAX_CENTS, "That amount is too large");
 const share = z.coerce.number().int("Enter a whole percent").min(1, "Enter 1 to 100").max(100, "Enter 1 to 100");
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -73,27 +75,147 @@ export const step1Schema = z.object({
 });
 export type Step1 = z.output<typeof step1Schema>;
 
+// Task F2-C1 (funding F-2 spec §6.2): the pack's place-of-business options, the most loans or advances step 2 lists, and how often a
+// payment is made (the offer form's four, offers.ts PAYMENT_EVERY; tests/unit/funding/intake.test.ts holds them equal)
+export const PROPERTY_TYPES = ["Rent", "Mortgage", "Neither"] as const;
+export const MAX_ADVANCES = 4;
+export const ADVANCE_EVERY = ["daily", "weekly", "every_2_weeks", "monthly"] as const;
+
+const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+/**
+ * A website as `companies.domain` keeps it: the host only, lower case, without "www." ("https://www.Brightline.com/about" is
+ * "brightline.com"); null for anything that is not a host with a dot and a top-level name starting with a letter, or that holds an identity
+ * or card number. The SQL definer checks the same rule again.
+ */
+export function websiteHost(text: string): string | null {
+  const host = text.trim().toLowerCase().replace(/^https?:\/\//, "").split(/[/?#]/)[0]!.replace(/:\d+$/, "").replace(/^www\./, "");
+  const labels = host.split(".");
+  const ok = host.length <= 253 && labels.length >= 2 && labels.every((l) => LABEL.test(l)) && /^[a-z]/.test(labels.at(-1)!) && labels.at(-1)!.length >= 2;
+  return ok && findSensitive(fold(host)) === null ? host : null; // EN897 M1: never an identity number shaped as a host (CR020)
+}
+
+const PHONE = "Enter a phone number we can reach";
+const blank = (v: unknown) => v === undefined || v === null || (typeof v === "string" && v.trim() === "");
+// an optional phone, normalized as step 1's; null when left blank
+const optionalPhone = z.preprocess(
+  (v) => (blank(v) ? null : v),
+  z
+    .string()
+    .trim()
+    .max(40)
+    .transform((v, ctx) => normalizePhone(v) ?? (ctx.addIssue({ code: "custom", message: PHONE }), z.NEVER))
+    .nullable(),
+);
+// a required answer not sent reads as left empty, so its refusal is the question's own words
+const given = <T extends z.ZodType>(schema: T) => z.preprocess((v) => v ?? "", schema);
+const zip = given(z.string().trim().regex(/^\d{5}(-\d{4})?$/, "Enter a 5-digit ZIP code"));
+const street = given(clean(200).pipe(z.string().min(1, "Enter the street address")));
+const city = given(clean(100).pipe(z.string().min(1, "Enter the city")));
+const optionalCents = z.preprocess((v) => (blank(v) ? null : v), cents(0).nullable());
+// a Yes or No answered on the page ("yes" / "no") or posted again as the boolean it was parsed to
+const yesNo = z.preprocess((v) => (v === "yes" ? true : v === "no" ? false : v), z.boolean({ error: "Choose yes or no" }));
+
+/** One loan or advance the business has now (§7.2): only the lender and the balance are required. */
+const advanceSchema = z.object({
+  lender: clean(120).pipe(z.string().min(1, "Enter the lender's name")),
+  balance_cents: cents(0),
+  payment_cents: optionalCents.default(null),
+  payment_every: z.preprocess((v) => (blank(v) ? null : v), z.enum(ADVANCE_EVERY, { error: "Choose how often" }).nullable()).default(null),
+});
+
+/** The month a business started (YYYY-MM), not after the client's own month. */
+const startedSchema = (today: Date) =>
+  z
+    .string()
+    .regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Choose the month and year it started")
+    .refine((m) => m >= "1900-01" && m <= today.toISOString().slice(0, 7), "Choose a month that has started");
+
+/** Step 2's questions from before F2-C1 (the staff form asks them too, with its own count of open advances). */
+export const businessBase = (today = new Date()) => ({
+  legal_name: clean(200).pipe(z.string().min(1, "Enter the business's legal name")),
+  dba: clean(200).default(""),
+  entity_type: z.enum(ENTITY_TYPES, { error: "Choose the kind of business" }),
+  industry: clean(100).pipe(z.string().min(1, "Enter the industry")),
+  state: z.enum(STATES, { error: "Choose the state" }),
+  started: startedSchema(today),
+  monthly_sales_cents: cents(0),
+  credit_range: z.enum(CREDIT_RANGES, { error: "Choose a credit range" }),
+});
+
+/**
+ * F2-C1's new step 2 questions (§6.2), as the applicant must answer them: the business address (its state is `state`), the optional business
+ * phone and website, the state it was formed in, the sales in the last 12 months, the optional card sales, the place of business (and for
+ * rent or a mortgage, whether the payments are up to date, the optional payment and landlord), and seasonal. The staff form takes them all
+ * as optional (staff.ts).
+ */
+export const businessMore = {
+  business_street: street,
+  business_city: city,
+  business_zip: zip,
+  location_phone: optionalPhone.default(null),
+  website: z.preprocess(
+    (v) => (blank(v) ? null : v),
+    z
+      .string()
+      .max(2000)
+      .transform((v, ctx) => websiteHost(v) ?? (ctx.addIssue({ code: "custom", message: "Enter a website like brightline.com" }), z.NEVER))
+      .nullable(),
+  ).default(null),
+  incorporation_state: z.enum(STATES, { error: "Choose the state where the business was formed" }),
+  annual_sales_cents: cents(0),
+  card_sales_cents: optionalCents.default(null),
+  property_type: z.enum(PROPERTY_TYPES, { error: "Choose one" }),
+  property_current: z.preprocess((v) => (v === "yes" ? true : v === "no" ? false : v === "" ? null : v), z.boolean().nullable()).default(null),
+  property_payment_cents: optionalCents.default(null),
+  landlord_name: clean(120).default(""),
+  landlord_contact: clean(100).default(""),
+  landlord_phone: optionalPhone.default(null),
+  seasonal: yesNo,
+};
+
 /** Step 2, in the portal: the business. `started` is the month it started, YYYY-MM, not in the future. */
 export const step2Schema = (today = new Date()) =>
-  z.object({
-    legal_name: clean(200).pipe(z.string().min(1, "Enter the business's legal name")),
-    dba: clean(200).default(""),
-    entity_type: z.enum(ENTITY_TYPES, { error: "Choose the kind of business" }),
-    industry: clean(100).pipe(z.string().min(1, "Enter the industry")),
-    state: z.enum(STATES, { error: "Choose the state" }),
-    started: z
-      .string()
-      .regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Choose the month and year it started")
-      .refine((m) => m >= "1900-01" && m <= today.toISOString().slice(0, 7), "Choose a month that has started"),
-    monthly_sales_cents: cents(0),
-    existing_advances: z.coerce.number().int().min(0).max(2, "Choose 0, 1 or 2 or more"),
-    credit_range: z.enum(CREDIT_RANGES, { error: "Choose a credit range" }),
-    owners: z
-      .array(z.object({ name: name("the owner's name"), email, ownership_percent: share }))
-      .max(MAX_OWNERS, `List up to ${MAX_OWNERS} other owners`)
-      .default([]),
-  });
+  z
+    .object({
+      ...businessBase(today),
+      ...businessMore,
+      // F2-C1 (§7.2): "Do you have loans or advances now?", then up to 4 rows; their count is the open advances matching reads
+      has_advances: yesNo,
+      advances: z.array(advanceSchema).max(MAX_ADVANCES, `List up to ${MAX_ADVANCES}`).default([]),
+      owners: z
+        .array(z.object({ name: name("the owner's name"), email, ownership_percent: share }))
+        .max(MAX_OWNERS, `List up to ${MAX_OWNERS} other owners`)
+        .default([]),
+    })
+    .superRefine((v, ctx) => {
+      if (v.property_type !== "Neither" && v.property_current === null) ctx.addIssue({ code: "custom", path: ["property_current"], message: "Choose yes or no" });
+      if (v.has_advances && v.advances.length === 0) ctx.addIssue({ code: "custom", path: ["advances"], message: "Add the lender and balance, or choose No" });
+    })
+    .transform((v) => {
+      const renting = v.property_type !== "Neither";
+      const advances = v.has_advances ? v.advances : [];
+      return {
+        ...v,
+        property_current: renting ? v.property_current : null,
+        property_payment_cents: renting ? v.property_payment_cents : null,
+        landlord_name: renting ? v.landlord_name : "",
+        landlord_contact: renting ? v.landlord_contact : "",
+        landlord_phone: renting ? v.landlord_phone : null,
+        advances,
+        existing_advances: Math.min(advances.length, 2), // 0, 1, or 2 or more
+      };
+    });
 export type Step2 = z.output<ReturnType<typeof step2Schema>>;
+
+/** Step 4, in the portal (F2-C1, §6.2): the applicant's home address, required, and the optional home phone. */
+export const homeSchema = z.object({
+  home_street: street,
+  home_city: city,
+  home_state: z.enum(STATES, { error: "Choose the state" }),
+  home_zip: zip,
+  home_phone: optionalPhone.default(null),
+});
+export type Home = z.output<typeof homeSchema>;
 
 /** Step 3, in the portal: what the business needs. */
 export const step3Schema = (today = new Date()) =>

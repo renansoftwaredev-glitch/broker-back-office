@@ -43,9 +43,59 @@ export const SETUP_STEPS: readonly SetupStep[] = [
     items: [],
     note: "In Vercel, the worker runs for up to 300 seconds (`maxDuration` in its route), so the project's function duration limit must allow 300 seconds.",
   },
+  // Phase 3 Task 3: spec §20's other items, in its order (its items 2 and 3 are the SAM.gov and Simpler.Grants.gov steps above)
+  {
+    id: "monitor",
+    title: "Monitor identity (only for watched pages).",
+    lead: "Set `GRANT_MONITOR_AGENT_NAME` (one word of letters, \"-\" and \"_\", for example \"TrifectaGrantMonitor\": no spaces and no version number) and `GRANT_MONITOR_CONTACT_URL` (a public page on the agency's own site that says what the monitor is and how to reach you) in Vercel. Until both are set, pages are checked by hand.",
+    items: [],
+  },
+  {
+    id: "fac",
+    title: "Federal Audit Clearinghouse key (not used yet).",
+    lead: "The connector is not built, so this source shows \"Unavailable: key not set\".",
+    items: [
+      "If you want it, request a key at `https://api.fac.gov` (the signup steps are not confirmed yet).",
+      "Tell the build team: the variable will be `FAC_API_KEY`.",
+    ],
+  },
+  {
+    id: "licensed",
+    title: "Optional: a licensed grant database (costs money).",
+    lead: "Nothing is bought without your yes. Until a license is bought, this source shows \"Unavailable: no license\".",
+    items: [
+      "If you buy one, record the agreement on its row on the Sources page: its terms page and what the license allows.",
+      "Add its key (`CANDID_API_KEY` or `OPENGRANTS_API_KEY`) in Vercel.",
+      "Tell the build team: the connector itself is then a build task.",
+    ],
+  },
+  {
+    id: "services",
+    title: "Services we sell, and states to cover.",
+    lead: "On the Sources page, tick the expense types your agency sells and the states you want covered. \"May cover our services\" and the coverage targets stay empty until you do.",
+    items: [],
+  },
+  {
+    id: "terms",
+    title: "Approve each source's terms.",
+    lead: "On the Sources page, for each new source, open its terms page, then choose \"Terms allow this use\". Only the platform owner sees this button. Until then nothing from that source is fetched, shown or used.",
+    items: [],
+  },
+  {
+    id: "reskin",
+    title: "For a reskinned copy.",
+    lead: "Set that database's platform operator (`platform_owner_set`), its worker URL secret (`grants_worker_url`), the monitor identity and the services list. No grant data needs changing.",
+    items: [],
+  },
+  {
+    id: "ai_rules",
+    title: "Record the NIH and NSF AI rules (platform owner, once).",
+    lead: "On the Sources page, open each funder's reviewed notice, paste the sentence that states the rule, choose the rule and approve it. Until a funder's rule is recorded, the writer gives strategy, outlines and review only for its grants.",
+    items: [],
+  },
 ];
 
-// Ruling T24-d: what every agency but the platform's own sees instead of the steps (and its source notices say, 20261114002410)
+// Ruling T24-d: what every agency but the platform's own sees instead of the steps (and its source notices say, 20261124000023)
 export const PLATFORM_TEAM_LINE = "Sources and their keys are set up by the platform team. If a source stays unavailable, contact support.";
 
 export const SETUP_RULE = "No key is ever pasted into chat, committed or printed. The Sources page shows whether each key is present (yes or no), never its value.";
@@ -61,12 +111,18 @@ const stepOf = (id: string) => {
   return { step: SETUP_STEPS[at]!, number: at + 1 };
 };
 
+/** The sources with a row and setup text but no connector (spec §5.4, Phase 3 Task 3). */
+export type SetupOnlyKey = "fac" | "licensed_database";
+
 /**
- * The setup step a source's state points to, as the source notices do (20261114001810_grants_sync_notices.sql): a SAM.gov key not set; a
- * refused key (http_401, http_403); SAM.gov's daily limit (quota_exceeded); more pages than the sync reads (too_many_pages). Null otherwise.
+ * The setup step a source's state points to, as the source notices do (20261124000014_grants_sync_notices.sql): a SAM.gov key not set; a
+ * refused key (http_401, http_403); SAM.gov's daily limit (quota_exceeded); more pages than the sync reads (too_many_pages). The Federal
+ * Audit Clearinghouse and the licensed database always point to their own step (Phase 3 Task 3: neither has a connector). Null otherwise.
  */
-export function nextStep(source: SourceKey | "staff", s: { keyPresent: boolean; errorCode: string | null }): { step: SetupStep; number: number; words: string } | null {
+export function nextStep(source: SourceKey | SetupOnlyKey | "staff", s: { keyPresent: boolean; errorCode: string | null }): { step: SetupStep; number: number; words: string } | null {
   if (source === "staff") return null;
+  if (source === "fac") return { ...stepOf("fac"), words: "Nothing to do for now: no connector is built yet. For later:" }; // FR-3 (L39)
+  if (source === "licensed_database") return { ...stepOf("licensed"), words: "No license has been bought." };
   if (source === "sam_listings" && !s.keyPresent) return { ...stepOf("sam"), words: "Set the SAM.gov key." };
   if (s.errorCode === "http_401" || s.errorCode === "http_403") {
     if (source === "sam_listings") return { ...stepOf("sam"), words: "Check the SAM.gov key." };

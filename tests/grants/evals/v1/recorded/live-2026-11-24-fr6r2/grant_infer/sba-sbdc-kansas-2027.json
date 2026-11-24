@@ -1,0 +1,351 @@
+{
+  "recorded": "live 2026-11-24, rerun fr6r2",
+  "kind": "grant_infer",
+  "key": "sba-sbdc-kansas-2027",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 11539,
+    "output": 9680
+  },
+  "costMicrocents": 23975600,
+  "input": "<document>\nPublished items:\n[item 1] eligibility: Only applications submitted by eligible entities will be considered for funding.\n[item 2] eligibility: For-profit businesses are not eligible for this award.\n[item 3] eligibility: The Recipient Organization receiving the Cooperative Agreement is required to match funding received on a 1:1 ratio unless otherwise authorized.\n[item 4] submission_rule: The opening date is October 20, 2026 and the closing date for proposals is November 19, 2026.\n[item 5] submission_rule: Proposals responding to this Notice of Funding Opportunity must be posted to www.grants.gov by 11:59 PM Eastern Time October 20, 2026.\n[item 6] submission_rule: No other methods of submission than posting to www.grants.gov will be permitted.\n[item 7] submission_rule: Proposals submitted after the stipulated deadline will be rejected without being evaluated.\n[item 8] submission_rule: The closing date for submissions is November 19, 2026, 11:59 pm Eastern Time.\n[item 9] application_instruction: SBDCs will include metrics for each of the national performance goal measures in response to this Notice of Funding Opportunity and in collaboration with their respective District Office.\n[item 10] budget_rule: Section 21 of the Small Business Act sets a formula, resting mostly on a per capita basis and subject to the appropriation, by which funds are distributed among the States.\n[item 11] budget_rule: The SBDC Program for fiscal year 2027 will be funded at the level appropriated by Congress.\n[item 12] budget_rule: Awards will be made for a twelve (12) month period of performance.\n[item 13] mission: Since its inception in 1953, SBA has served to aid, counsel, assist, and protect the interests of small businesses.\n[item 14] program_purpose: Eligible organizations, as defined in Section 3.2, may apply to SBA for an award of financial assistance under this Funding Opportunity to fund an SBDC Program.\n[item 15] program_purpose: SBDC Programs deliver professional, high quality, individualized business advising and technical assistance to existing small businesses and pre-venture entrepreneurs.\n[item 16] program_purpose: SBDCs shall provide problem solving assistance to help small businesses access capital, develop and exchange new technologies, and improve business planning, strategy, operations, financial management, personnel administration, marketing, export assistance, sales and other areas required for growth, management improvement, productivity, and innovation.\n[item 17] program_purpose: The SBDC Program links the resources of Federal, state, and local governments with the resources of the educational community and the private sector to provide assistance to the small business community.\n[item 18] priority: Applicants selected for awards are required to maximize their efforts to leverage SBA funding by working with SBA District Offices, other government small business programs, SBA resource partners, institutions of higher education, and private organizations.\n[item 19] eligibility: The organization receiving the Cooperative Agreement is required, unless otherwise authorized by statute, to match Federal funds on a 1:1 ratio.\n[item 20] budget_rule: Applicants should submit budget proposals in line with a $140 million program funding level.\n[item 21] budget_rule: SBA anticipates making no more than one award under this Notice of Funding Opportunity.\n[item 22] budget_rule: The period of performance for this award is twelve (12) months.\n[item 23] eligibility: An SBDC may not receive continued funding if there has been a clear showing of poor performance, as measured by SBA.\n[item 24] restriction: SBDC Program funds must be used solely for the purposes stipulated in this Funding Opportunity and the Notice of Award and may not be commingled with any other monies.\n[item 25] budget_rule: All costs proposed in an Applicant's budget must meet the tests of allowability, allocability, and reasonableness set forth in 2 CFR Part 200, Subpart E.\n[item 26] budget_rule: Non-Federal matching funds may take the form of cash or cash equivalent, in-kind donations provided by a third party, or unreimbursed indirect costs (waived indirect).\n[item 27] budget_rule: Cash match in an amount not less than 50 percent of the Federal funding is required.\n[item 28] budget_rule: The remainder of the match may be additional cash or in-kind contributions, and/or waived indirect costs.\n[item 29] budget_rule: No portion of the match may be from federal sources, except applicable Community Development Block Grant (CDBG) funds.\n[item 30] budget_rule: Program income, such as fees collected from clients or attendees for training, may not be used as a source of matching funds.\n[item 31] budget_rule: Insular Area Territory SBDCs must provide a 1:1 match including at least 50 percent in cash, with the remainder a combination of cash, in-kind and non-reimbursed Facilities and Administrative costs, on all core SBDC grant funds of $200,000 and above.\n[item 32] budget_rule: An Insular Area Territory Match Waiver for any amount exceeding $200,000 requires a budget justification and must be requested in writing before submission of the renewal application package to the SBDCO Program Manager and the AA/SBDCO for review and approval.\n[item 33] budget_rule: The requested waiver amount cannot exceed the Network's allocation for the program year and must be approved by the AA/SBDCO.\n[item 34] eligibility: To be eligible, an applicant must be proposing to serve entrepreneurs located in the state of Kansas.\n[item 35] eligibility: An eligible applicant may be an institution of higher education, including, but not limited to, any land-grant college or university, any college or school of business, engineering, commerce, or agriculture, community college or junior college.\n[item 36] eligibility: An eligible applicant may be a currently operating Women's Business Center under §29 of the Small Business Act.\n[item 37] restriction: An organization may not submit more than one proposal per geographic community in response to this Funding Opportunity.\n[item 38] eligibility: Any organization currently having an outstanding, unresolved financial obligation to any Federal Agency is automatically ineligible and its application will be rejected without being evaluated.\n[item 39] eligibility: Any organization that is currently suspended, debarred or otherwise prohibited from receiving awards of contracts or grants from the Federal Government is automatically ineligible.\n[item 40] eligibility: Any organization with an outstanding and unresolved material deficiency reported under the Single Audit Act or OMB Circular A-133 within the past three years is automatically ineligible.\n[item 41] eligibility: Any organization having at least one non-compliant condition within SBA program guidelines occurring while administering or implementing any SBA program, including denial of Accreditation, is automatically ineligible.\n[item 42] eligibility: Any organization that has had a grant or cooperative agreement involuntarily terminated or non-renewed by SBA for cause is automatically ineligible.\n[item 43] eligibility: Any organization that has filed for bankruptcy within the past five years is automatically ineligible.\n[item 44] eligibility: Any organization that proposes to serve as a pass-through and permit another organization to manage the day-to-day operations of the project is automatically ineligible.\n[item 45] application_instruction: Applications must consist of a technical proposal, budget information, certifications, forms and assurances, and attachments and exhibits.\n[item 46] submission_rule: The technical proposal must be provided in a paginated attachment not to exceed 35 pages.\n[item 47] criterion: History of Service (10 points): the applicant's history of managing successful entrepreneurial development programs, experience providing management, technical and economic development assistance, compliance with staffing and access requirements, organizational structure, and alignment with the Host's strategic plan/mission.\n[item 48] criterion: Statement of Work (15 points): the strategic plan and implementation approach, ability to provide statutorily required SBDC services and services meeting SBA priorities, ability to modify services to local small business needs, project objectives and milestones with a tactic for attainment, core services and activities offered quarterly, and additional special services and/or initiatives.\n[item 49] criterion: Service Delivery Model (30 points): a design for statewide service delivery, planned partnerships, ability to reach special target markets, ability to oversee and manage the SBDC Network, staff experience and qualifications, attainment of program goals, a plan for delivering consulting, advising, counseling and training to nascent and existing businesses in Kansas, Lead and service center locations, and key personnel qualifications and organizational chart.\n[item 50] criterion: Collaboration (15 points): plans for collaboration with SBA Resource Partners, federal agencies, state and local small business and economic development entities and other organizations to deliver core services, use of academic and other resources to leverage federal funding, plans to establish an SBDC Advisory Board, and cooperation with SBA and ASBDC reviews.\n[item 51] criterion: Financial and Administrative Capacity (30 points): the Host's planned match contribution and ability to obtain required match, letters of commitment of match, long-term strategy for future match, ability to administer the SBDC per the Notice and federal policies, control of program resources, ability to interface with complex reporting systems, experience administering other federal grants, and a sound financial management system.\n[item 52] eligibility: Proposed service centers must predominantly be institutions of higher education or a Women's Business Center currently funded by SBA and operating under § 29 of the Small Business Act.\n[item 53] eligibility: The applicant must be capable of meeting the non-federal match requirements if applicable.\n[item 54] submission_rule: The applicant must provide letters of commitment from non-federal sources and eligible federal sources (qualified Community Development Block Grants) specified for the SBDC to certify the ability to match federal funds for the budget period, if applicable.\n[item 55] application_instruction: The applicant must provide a detailed development plan demonstrating how the cash and in-kind match will be raised over the term of the project, if applicable.\n[item 56] application_instruction: A detailed development plan is also required for continuation of match for no fewer than three future budget periods, if applicable.\n[item 57] submission_rule: The applicant must include letters of support from potential sources for continuation of matching funds and in-kind contributions specified for the SBDC for future budget periods, if applicable.\n[item 58] application_instruction: The applicant must discuss its ability to administer the proposed Network per program requirements, conduct administrative oversight of the SBDC Network, and provide control over program resources as outlined in the Notice and relevant OMB circulars.\n[item 59] application_instruction: This discussion must also detail the applicant's experience in administering federal grants, its financial management system, and strategic planning.\n[item 60] application_instruction: Applicants subject to the federal Single Audit Act (OMB Circular A-133) should, upon request, provide a complete copy of their most recent Single Audit Act report.\n[item 61] application_instruction: Provide an organizational chart for the total SBDC Network indicating the position of the Lead Center within the Applicant organization.\n[item 62] application_instruction: Include the department/division and the individual (name, title, phone number, email address) to whom the SBDC Lead Center Director reports.\n[item 63] application_instruction: Also provide the total number of FTEs in the network, including consultants (1FTE = 40 hrs. work/week).\n[item 64] application_instruction: Under History of Service, include applicant experience, qualifications, internal organization structure, and demonstrated ability to manage disciplined results-oriented programs.\n[item 65] application_instruction: The applicant should provide a description of program objectives, proposed outputs and outcomes, and programs and any exemplary projects and/or special activities planned.\n[item 66] application_instruction: The proposal must include a list of the types of assistance, including training, to be offered during the budget period.\n[item 67] application_instruction: Events to be offered should be categorized on a quarterly basis by topic, using the reporting titles listed in Section VI, Part 6.3.3 to the extent possible.\n[item 68] application_instruction: The applicant must state its approach to overseeing the SBDC Network, discuss management and coordination of service delivery points throughout Kansas, provide information on key personnel qualifications and experience, and describe how it plans to provide total statewide coverage during the project period.\n[item 69] application_instruction: The applicant must show how it intends to deliver counseling, training, and other services needed by nascent and existing small businesses.\n[item 70] application_instruction: The plan must indicate where service delivery locations will be established and how the organization will be set up for delivery of the services.\n[item 71] application_instruction: Under 13 CFR §130, the applicant needs to include in its proposal a list of proposed members of the board.\n[item 72] application_instruction: The method of delivering services should include a description of how and to what extent academic, private, and public resources will be used.\n[item 73] application_instruction: Program Management must briefly describe the SBDC Program Area of Service, which must be statewide or region-wide.\n[item 74] application_instruction: Applicants must include a brief summary of program objectives and ongoing programs, highlighting new programs, unique skill sets or competencies, special projects or activities, with reference to planned activities addressing SBA's Required Services listed in Section 5.\n[item 75] application_instruction: List the most recent 12-month program year total counseling hours and counseling clients for the Network for core-award-funded activities and discuss any anticipated changes for the upcoming project period.\n[item 76] application_instruction: List prior year total training sessions and clients for the Network for core-award activities and discuss any anticipated changes for the upcoming project period.\n[item 77] application_instruction: List SBDC goals for Clients Advised, New Business Starts, Capital Infusion Transactions, Capital Infusion Dollars, and Jobs Created.\n[item 78] application_instruction: SBDCs should submit their goals with their 2027 Program Year funding proposals.\n[item 79] application_instruction: Along with the numerical targets for each goal, SBDCs should include a business rationale for setting the goal.\n[item 80] application_instruction: If the proposed goal target is less than the previous year's achievement, the SBDC should include an explanation or rationale for a lower goal target.\n[item 81] application_instruction: Describe the Network's plan to collect client feedback on SBDC services and the rate achieved in the most recent client satisfaction survey.\n[item 82] priority: SBA views the use of web-based technology as a means to increase outreach within existing budgets, to access hard-to-reach populations or areas, and to offer services 24/7 when appropriate.\n[item 83] application_instruction: Provide a list of scheduled holidays and planned closures for the Lead Center and each Service Center.\n[item 84] application_instruction: Identify the SBDC contact designated to maintain information in SBA's Partner Location Information, by name, title, phone number, and email address.\n[item 85] application_instruction: Provide a list of the members of the SBDC's statewide/region-wide Advisory Board in accordance with 15 U.S.C §648(j), including their titles.\n[item 86] application_instruction: Include a description of the Board's responsibilities and provide the date of the Board's last meeting.\n[item 87] submission_rule: Proposals must be posted to www.grants.gov by 11:59 PM Eastern Time (ET) on November 19, 2026.\n[item 88] submission_rule: No methods of submission other than posting to www.grants.gov will be permitted.\n[item 89] submission_rule: Proposals submitted after the stipulated deadline will be rejected without being evaluated.\n[item 90] application_instruction: All proposals, including narratives and forms, must be submitted electronically via www.Grants.gov.\n[item 91] application_instruction: Applicants should save and print written proof of an electronic submission made at Grants.gov.\n[item 92] application_instruction: If problems occur while using Grants.gov, the applicant is advised to print any error message received and contact Grants.gov for immediate assistance.\n[item 93] eligibility: The Cost Sharing Proposal (Attachment #6) must reflect a minimum of 50 percent cash match.\n[item 94] budget_rule: The required match must be a cash match of a minimum of 50 percent, and the SBA Form 1224 must be attached.\n[item 95] application_instruction: Financial Certifications must be signed by an authorized official.\n[item 96] submission_rule: Each applicant must complete and submit the Cost Sharing Proposal (SBA Form 1224).\n[item 97] application_instruction: Attachments must be uploaded in GrantSolutions in the appropriate section with \"Attachment #\" included in the document name.\n[item 98] submission_rule: Attachment #1 is a list of attachments submitted through Grants.gov.\n[item 99] submission_rule: Attachment #2 is the Technical Proposal, including program narrative, organization chart, Network listing, resumes and other required information.\n[item 100] submission_rule: Attachment #3 is the Planned Milestones worksheet, which must also include the Network's selected Focus Area.\n[item 101] submission_rule: Attachment #4 is the Cost Proposal, including SBDC budget narrative, detailed line-item budget justification, personnel listing and other required cost detail for each Network Service Center, and the Cost Price Analysis Worksheet.\n[item 102] submission_rule: Attachment #5 is the Indirect Cost Rate Agreement for Network Lead and Service Centers, if any.\n[item 103] submission_rule: Attachment #7 is a Letter of Support from the SBA District Director, if provided.\n[item 104] submission_rule: Attachment #8 is additional information or other documentation the Grantor and the Applicant deem necessary to support the Proposal.\n[item 105] budget_rule: All travel performed under the Agreement must accord with SBDC Program objectives and comply with the Recipient's travel policy.\n[item 106] budget_rule: Out-of-state travel is permitted to areas impacted by federally designated disasters, but prior approval from the local District Office and SBDCO is required when the cost exceeds $10,000.\n[item 107] budget_rule: Travel outside the United States and its territories that is charged to the Cooperative Agreement or performed on duty for the Recipient must be submitted to the District Office for approval or denial by the AA/SBDCO or designee no less than 30 days before departure.\n[item 108] budget_rule: Failure to obtain 30-day prior approval may result in disallowance of the travel costs and may also include suspension or termination of funding.\n[item 109] budget_rule: The proposed budget must show estimated amounts for memberships, subscriptions and dues for business, technical and professional associations, including the America's SBDC (ASBDC).\n[item 110] budget_rule: Costs proposed for membership in any civic or community organization must be justified in terms of the benefit to the SBDC.\n[item 111] budget_rule: All memberships purchased with project funds must be in the name of the SBDC Program rather than an individual.\n[item 112] restriction: Federal appropriated funds may not be used to lobby Congress or agencies concerning certain specified federal actions (31 U.S.C. §1352, the Byrd Amendment).\n[item 113] budget_rule: All proposed costs require justification and narrative explanation for the Lead Center and each Network Service Center.\n[item 114] budget_rule: All proposed costs must be included in the specific line items and fully justified.\n[item 115] submission_rule: All forms in the financial application package must be completed accurately and in full.\n[item 116] budget_rule: Generally, promotional items are not an allowable expense using SBDC Program funds, including program income.\n[item 117] budget_rule: Costs for printing the SBDC logo on SBDC training supplies such as pens, notepads or flash drives containing course material are allowable.\n[item 118] budget_rule: Costs for awards that are part of an employee recognition program are not considered promotional items and are allowable.\n[item 119] budget_rule: Certain promotional items may be charged to Program funds on a case-by-case basis and should be listed in detail in the Proposal.\n[item 120] budget_rule: No miscellaneous or contingency costs may be included in the budget.\n[item 121] budget_rule: Contributions to a contingency reserve or any similar provision for unforeseen events are unallowable.\n[item 122] budget_rule: All subcontracting awarded under the Agreement will be in accordance with 2 CFR §200.317-332.\n[item 123] budget_rule: The request does not commit the Federal Government to pay any costs incurred in submitting a proposal.\n[item 124] budget_rule: With the exception of travel costs, compensation for State/Regional SBDC Advisory Board members is not allowed.\n[item 125] budget_rule: The ban on Advisory Board compensation includes compensation reimbursed from Federal funds or donated by the member and used as non-cash (in-kind) match.\n[item 126] budget_rule: If minor construction or physical improvement to SBDC facilities is proposed, the applicant must provide justification for use of program funds, estimated costs and the facilities or lease agreement or other documentation from the property owner.\n[item 127] eligibility: SBA will not evaluate applicants that do not document in their application that they meet the requirements for participation in the SBDC Program.\n[item 128] eligibility: Only eligible applicants proposing to serve entrepreneurs located in the state of Kansas, which meet the requirements for participation in the SBDC program and submit a complete application in response to this Funding Opportunity, will be considered.\n[item 129] application_instruction: Submissions will only be accepted via www.Grants.gov.\n[item 130] submission_rule: Proposals will be rejected without being evaluated if they are submitted by ineligible organizations or are illegible or materially incomplete due to failure to include all required forms and/or provide the required level of detail.\n[item 131] application_instruction: An applicant must disclose in its application if it currently holds any other financial assistance awards from SBA or has any other applications for SBA financial assistance awards still pending.\n[item 132] application_instruction: If it holds other SBA awards or has pending SBA applications, the applicant must identify how it will avoid duplication of efforts, commingling of funds, and overlapping or double claiming of costs among those projects.\n[item 133] application_instruction: Applicants must treat each SBA project as separate and discrete with individual outcomes and deliverables and provide distinct reporting, accounting, and audit trails for each application and award.\n[item 134] submission_rule: Failure to sufficiently distinguish between multiple applications from the same organization, or between an application and current SBA awards, may result in rejection of an application as duplicative of proposed or existing efforts.\n[item 135] reviewer_guidance: The TEP will recommend to the AA/SBDCO acceptance or rejection of proposals based on the TEP's cumulative score, which must be 80 or above.\n[item 136] priority: SBA will evaluate the efficiency and effectiveness of the proposed use of grant funds and will show preference for proposals that maximize funds leading to greater outcomes.\n[item 137] priority: Preference will be given to applications from institutions with lower indirect cost rates, all else being equal, during the final selection process.\n[item 138] program_purpose: The purpose of the Cooperative Agreement is to ensure the delivery of high-quality business and economic development assistance to small businesses and prospective small businesses.\n[item 139] program_purpose: SBDCs are required to provide counseling and training to small businesses, including working with the SBA to develop and provide informational tools to support business start-ups and existing business expansion.\n[item 140] priority: SBDCs must ensure that their economic development and technical assistance services are available to all small business populations, including Special Emphasis Groups.\n[item 141] restriction: Providing any preferential treatment to clients of any specific lender is prohibited.\n[item 142] restriction: The SBDC's acceptance of payment for the provision of counseling services is prohibited.\n[item 143] application_instruction: SBDCs not meeting the export assistance counselor certification requirement shall include a plan for attaining compliance in their proposal narrative, including an implementation timeframe.\n[item 144] application_instruction: SBDCs not meeting the cyber counselor certification requirement shall include a plan for attaining compliance with the law in their proposal narrative, including an implementation timeframe.\n[item 145] budget_rule: Costs related to cyber training may be considered an eligible program expense of core SBDC grant funding.\n[item 146] budget_rule: Requests for reimbursement of cyber training costs from the core award Federal funds may not exceed $5,500 per Lead Center annually.\n[item 147] eligibility: As a condition of any SBA grant award made, SBDC Applicants are required to provide at least an equal amount of matching funds from sources other than the Federal Government.\n[item 148] budget_rule: Matching funds must come from sources other than the Federal Government.\n[item 149] criterion: Collaboration and Leveraging of Resources: applicants are reviewed on the breadth of their plans for coordinating proposed activities and expanding the scope and reach of their project in collaboration with entities such as SBA District Offices, other government agencies, other SBA resource partners, Community Development Corporations, Small Business Investment Companies, trade associations, schools, institutions of higher education and/or private organizations.\n[item 150] application_instruction: Applicants should note the availability of any non-award funds and/or in-kind resources that will be pledged to the performance of their projects.\n[item 151] criterion: Risk Assessment: SBDCO considers financial stability; financial management systems' quality and ability to meet 2 CFR § 200.302 standards; history of performance managing other Federal awards, including reporting timeliness, compliance, meeting matching requirements, expending prior funds, audit findings and Federal delinquent debt; and ability to implement statutory, regulatory, or other requirements.\n[item 152] application_instruction: SBDCs not meeting the cybersecurity certification requirement shall include a plan for attaining compliance with the law in their proposal narrative, including an implementation timeframe.\n[item 153] application_instruction: SBDC Lead Center Directors should integrate the SBA strategic plan into the Proposal.\n[item 154] application_instruction: The SBDC will develop a plan as part of the proposal specifying the extent to which SBDC statutory and program duties will be delivered to address the needs of the small business community in the area to be served.\n[item 155] budget_rule: Costs related to cyber training may be considered an eligible program expense of core SBDC grant funding.\n[item 156] budget_rule: Requests for reimbursement of cyber training costs from the core award Federal funds may not exceed $5,500 per Lead Center annually.\n[item 157] budget_rule: Federal funds are not authorized for travel outside the United States or its territories.\n[item 158] budget_rule: Prior approval from the local District Office and SBDCO is required for out of state travel not included in the original proposal and exceeding $10,000 to areas impacted by federally designated disasters.\n[item 159] budget_rule: If minor construction/physical improvement to SBDC facilities is proposed, the Applicant must provide justification with a budget revision, including estimated costs and facilities or lease agreement or other property owner documentation, prior to implementation.\n[item 160] priority: Assisting small businesses to onshore services and production facilities is part of the SBA strategic plan to integrate into the Proposal.\n[item 161] priority: Assisting small businesses with the use of large language learning models and Super Intelligence tools is part of the SBA strategic plan.\n[item 162] priority: Assisting manufacturing workers interested in starting their own business and working with NIST's Manufacturing Extension Partnership Program to assist small manufacturers.\n[item 163] priority: Partnering with Federal, state and local apprenticeship and job training resources to assist small businesses with labor shortages, particularly in onshoring and manufacturing, construction trade and child care.\n[item 164] program_purpose: Each SBDC Lead Center Network is responsible for offering a formal cybersecurity training program.\n[item 165] program_purpose: Each SBDC Lead Network is responsible for offering a formal Intellectual Property (IP) training program for its state and regional network.\n[item 166] program_purpose: The core purpose of the SBDC program is direct assistance to small businesses, and SBDCs may also, under certain circumstances, provide technical assistance to non-profit organizations.\n[item 167] program_purpose: The SBDC Network must provide services as geographically close as possible to small businesses using satellite locations, traveling counselors, and virtual counseling and training, as appropriate.\n[item 168] eligibility: The Lead Center must have its own full-time staff, a separate budget and identity and, if part of a larger unit, must be a clearly distinguishable sub-unit.\n[item 169] restriction: \"Small Business Development Center\" or \"Small Business and Technology Development Center\" shall be part of the name of every SBDC organization, and no other name designations or variations will be accepted.\nAward patterns:\n(none)\n</document>",
+  "output": {
+    "items": [
+      {
+        "claim_type": "missing_evidence",
+        "part": "submission_rule",
+        "text": "The grants.gov posting deadline in the submission instructions matches the opening date rather than the closing date stated elsewhere, so an applicant will need SBA to confirm which deadline governs, and late proposals are rejected without evaluation.",
+        "builds_on": [
+          4,
+          5,
+          7,
+          8,
+          87,
+          89
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "submission_rule",
+        "text": "Submission is restricted to Grants.gov, yet the attachment instructions refer to uploading in GrantSolutions, so an applicant will need clarification of which system receives the attachments.",
+        "builds_on": [
+          6,
+          88,
+          90,
+          97,
+          129
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "eligibility",
+        "text": "Taken together, the Kansas-only eligibility, the requirement for statewide coverage and the expectation of no more than a single award mean this is in effect a competition to host the statewide Kansas SBDC network, so an applicant must show it can manage delivery across the whole state rather than a local area.",
+        "builds_on": [
+          21,
+          34,
+          68,
+          73,
+          128
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "budget_rule",
+        "text": "The documents give a national program funding level and a per capita allocation formula but do not state the Kansas allocation, so an applicant will need SBA's figure for the state to size its budget and the matching commitment it must document.",
+        "builds_on": [
+          10,
+          11,
+          20,
+          21
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "budget_rule",
+        "text": "The match must be planned as a dollar-for-dollar non-federal commitment with a cash floor set relative to the federal award, and because program income and federal sources other than qualifying CDBG funds cannot count, an applicant needs cash commitments from outside the award itself secured before applying.",
+        "builds_on": [
+          3,
+          19,
+          27,
+          28,
+          29,
+          30,
+          147,
+          148
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "criterion",
+        "text": "Because the Financial and Administrative Capacity criterion carries among the largest point values and asks for match commitment letters and a long-term match strategy, the commitment letters and the development plan for current and future budget periods bear directly on the score, not just on completeness.",
+        "builds_on": [
+          51,
+          53,
+          54,
+          55,
+          56,
+          57
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "criterion",
+        "text": "The points across the published criteria make up the full scale and the recommendation threshold sits high on it, so an applicant cannot rely on strength in the Service Delivery Model and Financial criteria while giving weaker answers on History of Service, Statement of Work or Collaboration.",
+        "builds_on": [
+          47,
+          48,
+          49,
+          50,
+          51,
+          135
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "criterion",
+        "text": "Collaboration and Leveraging of Resources and Risk Assessment appear as review considerations without point values, so it is unclear whether they are scored within the published criteria, applied separately before award, or both.",
+        "builds_on": [
+          149,
+          151,
+          135,
+          50,
+          51
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "priority",
+        "text": "Since SBA states a preference for lower indirect cost rates and for proposals that maximize outcomes from grant funds, and waived indirect costs can count toward the non-cash portion of the match, an applicant may weigh charging less indirect cost against using the waived amount as match.",
+        "builds_on": [
+          136,
+          137,
+          26,
+          28
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "eligibility",
+        "text": "The automatic ineligibility conditions cover federal debts, debarment, audit deficiencies, SBA compliance history, past terminations, bankruptcy and pass-through arrangements, so an applicant should verify its standing on each before investing in a proposal.",
+        "builds_on": [
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          130
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "eligibility",
+        "text": "The bar for any non-compliant condition within SBA program guidelines is broad, and the documents do not define which conditions count or how far back they reach, so an applicant with prior SBA program history will need that clarified.",
+        "builds_on": [
+          41
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "eligibility",
+        "text": "Eligible organizations are defined by reference to a section of the notice that is not among the documents read, and the listed applicant types are introduced as examples, so an applicant outside higher education or Women's Business Centers will need that section to confirm eligibility.",
+        "builds_on": [
+          14,
+          35,
+          36,
+          52
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "eligibility",
+        "text": "The ban on pass-through arrangements and the requirement for a Lead Center with its own full-time staff, budget and identity mean the applicant must run the Lead Center directly, with service centers drawn predominantly from higher education institutions or SBA-funded Women's Business Centers.",
+        "builds_on": [
+          44,
+          168,
+          52
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "application_instruction",
+        "text": "The proposal must include compliance plans for export assistance counselor, cyber counselor and cybersecurity certification requirements, but the documents do not define those requirements, so an applicant will need the underlying standards to judge whether it already complies.",
+        "builds_on": [
+          143,
+          144,
+          152
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "application_instruction",
+        "text": "The instructions point to reporting titles and a list of SBA Required Services in sections of the notice not among the documents read, which an applicant will need to categorize planned events and frame planned activities.",
+        "builds_on": [
+          67,
+          74
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "application_instruction",
+        "text": "Instructions ask for prior-year counseling and training figures, comparisons with previous achievement and details of an existing Advisory Board, while other items speak of plans to establish a board, and the documents do not say how an applicant that does not currently host the Kansas SBDC should respond.",
+        "builds_on": [
+          75,
+          76,
+          80,
+          85,
+          86,
+          50,
+          71
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "submission_rule",
+        "text": "The technical proposal has a page limit, yet the technical proposal attachment is described as including the organization chart, network listing and resumes, and the documents do not say whether those count toward the limit.",
+        "builds_on": [
+          46,
+          99
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "submission_rule",
+        "text": "The Planned Milestones worksheet must include the selected Focus Area, but the documents do not define the available Focus Areas or how to choose among them.",
+        "builds_on": [
+          100
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "priority",
+        "text": "Since the Statement of Work criterion asks about services meeting SBA priorities and Lead Center Directors are asked to integrate the SBA strategic plan, concrete activities on onshoring, large language model tools, manufacturing and apprenticeship partnerships are a direct way to address that criterion.",
+        "builds_on": [
+          48,
+          153,
+          160,
+          161,
+          162,
+          163
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "criterion",
+        "text": "Collaboration with SBA District Offices, resource partners, higher education and private organizations recurs across priorities, criteria and instructions, so partnership plans backed by named partners can support the Collaboration and Service Delivery Model criteria together.",
+        "builds_on": [
+          17,
+          18,
+          49,
+          50,
+          72,
+          149
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "application_instruction",
+        "text": "Goal targets need to be developed in collaboration with the SBA District Office and paired with a business rationale, so early contact with the District Office is part of preparing the proposal rather than a step after submission.",
+        "builds_on": [
+          9,
+          77,
+          78,
+          79,
+          80
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "budget_rule",
+        "text": "Because every cost must be justified by line item for the Lead Center and each service center and no contingency or miscellaneous cost may be included, the budget needs service-center-level detail gathered well ahead of the deadline.",
+        "builds_on": [
+          101,
+          113,
+          114,
+          120,
+          121
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "application_instruction",
+        "text": "An applicant holding or seeking other SBA awards needs to show separate accounting and distinct deliverables for each project, since failure to distinguish them can lead to rejection as duplicative.",
+        "builds_on": [
+          131,
+          132,
+          133,
+          134
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "budget_rule",
+        "text": "Although the period of performance is short, the match plan must cover future budget periods and continued funding depends on performance measured by SBA, so the proposal should read as the start of a longer commitment.",
+        "builds_on": [
+          12,
+          22,
+          23,
+          56,
+          57
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "program_purpose",
+        "text": "SBA's stated view of web-based technology and the requirement to serve businesses as geographically close as possible through satellite locations, traveling counselors and virtual services suggest the statewide delivery design should combine physical and virtual reach.",
+        "builds_on": [
+          82,
+          167,
+          49
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "budget_rule",
+        "text": "The Insular Area Territory match and waiver provisions appear not to apply to a Kansas applicant, which would need to meet the standard match requirement.",
+        "builds_on": [
+          31,
+          32,
+          33,
+          34
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "submission_rule",
+        "text": "A Letter of Support from the SBA District Director is listed as an attachment only if provided, and the documents do not say whether its presence or absence affects review.",
+        "builds_on": [
+          103
+        ],
+        "confidence": "medium"
+      }
+    ]
+  }
+}

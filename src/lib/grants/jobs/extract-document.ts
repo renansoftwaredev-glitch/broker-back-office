@@ -16,6 +16,7 @@ import "server-only";
 // grant_extraction_status (migration grants_ai_runs) sets each end and tells the people. Logs and codes carry no document text.
 import { aiCostMicrocents } from "@/lib/ai/prices";
 import { neverOpened } from "@/lib/ai/statement";
+import { aiRun } from "@/lib/ai/run";
 import { AI_MODELS, AiError, type AiUsage, GRANT_FACTS_MAX_TOKENS, runAiStructured } from "@/lib/ai/step";
 import type { Json } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -26,18 +27,20 @@ import { checkPath, openDataKey } from "@/lib/vault/server";
 import { FACTS_SYSTEM, factsAnswerSchema, factsInput } from "../extract/facts-prompt";
 import { checkQuotes } from "../extract/quote-check";
 import { documentPages } from "../extract/text";
-import { scanFile } from "../scan";
+import { capAllows, capCentsOf } from "../research/reserve";
+import { scanFile, scanVerdict } from "../scan";
 import { JOB_MAX_ATTEMPTS } from "./backoff";
 import { type GrantJobHandler, JobError } from "./queue";
 import { GRANT_WORKER_BUDGET_MS } from "./worker";
 
 export const EXTRACT_TIMEOUT_MS = 240_000; // [A] ruling T7-a: one call, never retried, inside the route's 300 s
 // After the run's deadline the route has 300 - 35 = 265 s; a call is started only when it can end 10 s before that, for the saves.
-const CALL_ROOM_MS = 300_000 - GRANT_WORKER_BUDGET_MS - 10_000;
+// (Phase 3's model-calling jobs share this guard: extract-section.ts.)
+export const CALL_ROOM_MS = 300_000 - GRANT_WORKER_BUDGET_MS - 10_000;
 const BLIND_MAX = 2; // T7-j: billed calls with no answer per document; the second ends it
 
 type Outcome = "ok" | "refused" | "bad_output" | "http_error" | "cap_reached";
-const outcomeOf = (code: string): Outcome => (code === "AI_REFUSED" ? "refused" : code === "AI_BAD_OUTPUT" ? "bad_output" : "http_error");
+export const outcomeOf = (code: string): Outcome => (code === "AI_REFUSED" ? "refused" : code === "AI_BAD_OUTPUT" ? "bad_output" : "http_error");
 const dbError = (what: string, error: { code?: string }) => new Error(`Could not ${what} (database error ${error.code ?? "unknown"})`);
 
 /**
@@ -107,10 +110,10 @@ export function extractDocumentWith(deps: { scan?: typeof scanFile } = {}): Gran
 
       // the malware check, then the agency's rule for a file no scanner has checked (F3)
       const scanned = await scan(bytes).catch(() => "scan_failed" as const);
-      if (scanned === "infected" || scanned === "scan_failed") return void (await end(scanned, "blocked", { code: scanned }));
-      if (scanned === "unscanned" && file.policy === "block") return void (await end(scanned, "blocked", { code: "GR010" }));
+      const verdict = scanVerdict(scanned, file.policy, file.acked);
+      if (verdict === "blocked") return void (await end(scanned, "blocked", { code: scanned === "unscanned" ? "GR010" : scanned }));
       // a click that lands while this job runs finds it running and queues no other: the status says so ("pending"), and the job reads on
-      if (scanned === "unscanned" && file.policy === "ask" && !file.acked && (await end(scanned, "awaiting_ack")) !== "pending") return;
+      if (verdict === "ask" && (await end(scanned, "awaiting_ack")) !== "pending") return;
 
       const read = await documentPages(bytes, file.mime);
       if (read.status !== "read") return void (await end(scanned, read.status, { code: read.code }));
@@ -122,8 +125,8 @@ export function extractDocumentWith(deps: { scan?: typeof scanFile } = {}): Gran
       const most: AiUsage = { model: AI_MODELS.grant_facts, tokens, costMicrocents: aiCostMicrocents(AI_MODELS.grant_facts, tokens) };
       const { data: facts, error: factsError } = await db.rpc("ai_step_facts", {});
       if (factsError) throw dbError("read the AI limit", factsError);
-      const limit = facts as { used_microcents?: number; cap_cents?: number } | null;
-      if ((limit?.used_microcents ?? 0) + most.costMicrocents > (limit?.cap_cents ?? 0) * 1_000_000) {
+      const limit = facts as { used_microcents?: number; cap_cents?: number | null } | null;
+      if (!capAllows(limit?.used_microcents ?? 0, capCentsOf(limit), most.costMicrocents)) {
         await record(null, "cap_reached", "cap_reached");
         await end(scanned, "failed", { code: "cap_reached" });
         throw new JobError("cap_reached", false);
@@ -133,7 +136,8 @@ export function extractDocumentWith(deps: { scan?: typeof scanFile } = {}): Gran
 
       let answered;
       try {
-        answered = await runAiStructured({ kind: "grant_facts", system: FACTS_SYSTEM, input, schema: factsAnswerSchema, effort: "high", timeoutMs: EXTRACT_TIMEOUT_MS });
+        // a customer's own document: a funding client's input, so what EN970 never sends is taken out first (funding)
+        answered = await runAiStructured({ kind: "grant_facts", system: FACTS_SYSTEM, input, schema: factsAnswerSchema, effort: "high", timeoutMs: EXTRACT_TIMEOUT_MS, funding: true, run: aiRun(db, "grant_documents") });
       } catch (caught) {
         if (!(caught instanceof AiError)) throw caught;
         // T7-j: a call with no answer (a timeout, a dropped connection) is billed but reports no usage, so it counts its most, as the

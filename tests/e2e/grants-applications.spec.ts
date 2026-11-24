@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { dateWords } from "@/lib/grants/time";
 import { addDays, localDate } from "@/lib/time";
-import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
+import { axe, type Credentials, hydrated, localQuery, loginWithMfa, openMenu } from "./helpers";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, superuser } from "./users";
 
 // The application page, a customer's Applications and Find grants (grant intelligence Task 23a, spec §7.1, §9.4, §9.5, §10; R1, R2, R3, F4;
@@ -92,7 +92,7 @@ test.describe.serial("grant applications", () => {
     superuser(`insert into grant_workspace_staff (client_id, workspace_id, user_id) select ${clientId}, ${workspaceId}, id from auth.users where email = '${staffEmail}'`);
     superuser(`insert into grant_facts (client_id, workspace_id, field_key, claim, value, source, state, confirmed_by, confirmed_at, confirm_note)
       select ${clientId}, ${workspaceId}, f.k, f.claim, f.v::jsonb, 'staff_entry', 'confirmed', u.id, now(), 'Checked against the state filing (synthetic)'
-      from auth.users u, (values ('entity_type', 'An LLC', '"llc"'), ('state', 'Based in Texas', '"TX"')) f (k, claim, v)
+      from auth.users u, (values ('entity_type', 'Type of organization: LLC', '"llc"'), ('state', 'Based in Texas', '"TX"')) f (k, claim, v)
       where u.email = '${ownerEmail}'`);
     seed({ source_status: "posted", title: FIXTURE, funder_name: "Department of Synthetic Tools", official_url: "https://grants.gov/search-results-detail/e2e-apps-fixture",
       instruments: ["grant"], applicant_codes: ["22", "23"], close_date: closes });
@@ -109,6 +109,11 @@ test.describe.serial("grant applications", () => {
         perform private.grant_opportunity_insert(v);
       end $$`);
     }
+    // Task 43b (ruling T43b-c): an approved Open staff grant has staff's check of its official page behind it
+    superuser(`insert into public.grant_program_verifications (owner_agency_id, opportunity_id, status_set, evidence, for_profit_quote, verified_by)
+      select o.owner_agency_id, o.id, 'open', jsonb_build_array(jsonb_build_object('url', o.official_url, 'quote', 'Applications are open until the close date (synthetic).',
+        'seen_at', now())), 'For-profit businesses may apply (synthetic).', u.id
+      from public.grant_opportunities o, auth.users u where o.source_id in ('e2e-apps-staff', 'e2e-apps-ca', 'e2e-apps-rural') and u.email = '${ownerEmail}'`);
     // the California grant's rule, approved for its current version: Juniper (Texas, confirmed) fails it, so the grant is Ineligible
     superuser(`insert into grant_requirements (opportunity_id, owner_agency_id, kind, rule, requirement_text, citation_url, citation_section, severity, origin,
         review_state, approved_hash, reviewed_at)
@@ -151,10 +156,10 @@ test.describe.serial("grant applications", () => {
     const main = page.getByRole("main");
     await expect(main.getByRole("status").filter({ hasText: /eligible, \d+ to verify, \d+ ineligible/ })).toBeVisible();
 
-    const unreviewed = main.getByRole("region", { name: /^No known disqualifier; rules not reviewed yet \(\d+\)$/ });
+    const unreviewed = main.getByRole("region", { name: /^To verify: no known disqualifier; rules not reviewed yet \(\d+\)$/ }); // FR-3 (L17)
     const staffRow = unreviewed.getByRole("row").filter({ has: page.getByRole("link", { name: STAFF, exact: true }) });
     await expect(staffRow.locator("[data-slot=grant-status]")).toHaveText("Open");
-    const stale = main.getByRole("region", { name: /^Source out of date \(\d+\)$/ });
+    const stale = main.getByRole("region", { name: /^To verify: the grant's record needs a check \(\d+\)$/ });
     const fixtureRow = stale.getByRole("row").filter({ has: page.getByRole("link", { name: FIXTURE, exact: true }) });
     // F4: test data is test data in the groups too, never Open or verified
     await expect(fixtureRow.locator("[data-slot=grant-status]")).toHaveText(TEST_DATA);
@@ -205,7 +210,7 @@ test.describe.serial("grant applications", () => {
     await expect(results.getByRole("definition").nth(1)).toContainText(/Checked [A-Z][a-z]{2} \d{1,2}, \d{4}/); // F-A4: when it was checked
     await expect(results.getByRole("list", { name: "Why it needs verification" })).toHaveText("No known disqualifier; rules not reviewed yet");
     await expect(results.getByRole("definition").nth(2)).toContainText("On track");
-    await expect(results.getByRole("definition").nth(2)).toContainText(/\d+ days left; this application usually needs 21/);
+    await expect(results.getByRole("definition").nth(2)).toContainText(/\d+ days left to the close date on the grant's record; this application usually needs 21 days/); // FR-3 (L13)
     await expect(results).toContainText("A task to get the missing information is open on June Synthetic.");
     const findings = page.getByRole("table", { name: "Findings" });
     const review = findings.getByRole("row").filter({ hasText: "The full eligibility rules of this grant have not been reviewed yet" });
@@ -221,6 +226,7 @@ test.describe.serial("grant applications", () => {
     await loginWithMfa(page, staff);
     await open(page, `/clients/${clientId}/grants/applications/${staffAppId}`);
     // fix wave B (carry): a staff member's menu in a funding client draws Customers with its items, never an empty heading
+    await openMenu(page); // UI-1: the menu's other groups are folded
     await expect(page.getByRole("navigation", { name: "Main" }).getByRole("list", { name: "Customers" }).getByRole("link", { name: "Contacts" })).toHaveCount(1);
     const results = page.getByRole("region", { name: "Status, decision and preparation time" });
     await results.getByRole("button", { name: "Withdraw", exact: true }).click();
@@ -277,7 +283,7 @@ test.describe.serial("grant applications", () => {
   test("T23-e: S judges the rural rule from the application: it waits for an owner or admin, and staff cannot confirm it", async ({ page }) => {
     await loginWithMfa(page, staff);
     await open(page, `${wsBase}/find?check=1`);
-    const unresolved = page.getByRole("main").getByRole("region", { name: /^Eligibility text not yet turned into rules \(\d+\)$/ });
+    const unresolved = page.getByRole("main").getByRole("region", { name: /^To verify: eligibility text not yet turned into rules \(\d+\)$/ }); // FR-3 (L17)
     const ruralRow = unresolved.getByRole("row").filter({ has: page.getByRole("link", { name: RURAL, exact: true }) });
     await ruralRow.getByRole("button", { name: `Save ${RURAL}` }).click();
     await ruralRow.getByRole("link", { name: `Open the application: ${RURAL}` }).click();

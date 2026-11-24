@@ -8,13 +8,14 @@ import { PipelineBoard } from "@/components/pipeline-board";
 import { RowLink } from "@/components/row-link";
 import { StatusBadge } from "@/components/status-badge";
 import { DataList } from "@/components/ui/data-list";
-import { getUserId, one, param, parseId, rows } from "@/lib/data/load";
+import { getClient, getUserId, one, param, parseId, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { contactName } from "@/lib/contacts/phone";
 import { toFieldDefs } from "@/lib/fields/form";
 import { formatMoney } from "@/lib/format";
-import { fileStagePhase, isRoutePipeline, type Phase, PHASE_NAMES, PHASES } from "@/lib/funding/phases";
+import { fileStagePhase, isRoutePipeline, type Phase, phaseGroups, PHASE_NAMES, PHASES } from "@/lib/funding/phases";
 import { positiveInt } from "@/lib/ids";
+import { defaultPipeline } from "@/lib/pipelines/board";
 import { toBoardCard } from "@/lib/pipelines/cards";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { INTROS } from "@/lib/page-intros";
@@ -84,12 +85,14 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
     supabase.from("field_definitions").select("key, label, type, options, required").match({ client_id: clientId, object: "opportunity" }).order("position"),
   ]);
   sideReads.catch(() => {}); // awaited below; a client with no pipeline returns first
-  const [pipelineRows, early] = await Promise.all([
+  const [pipelineRows, early, client] = await Promise.all([
     supabase.from("pipelines").select("id, key, name").eq("client_id", clientId).order("position").order("id"),
     wanted === null ? null : board(wanted),
+    getClient(clientId),
   ]);
   const pipelines = rows(pipelineRows, "load the pipelines");
-  const pipeline = pipelines.find((p) => p.id === wanted) ?? pipelines[0];
+  // UI-1 (EN858): with none asked for, a funding client opens on Business funding (defaultPipeline), as Home's card does
+  const pipeline = pipelines.find((p) => p.id === wanted) ?? defaultPipeline(pipelines, client.pack_key);
   if (!pipeline) {
     return (
       <div className="flex flex-col gap-4">
@@ -124,6 +127,13 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
   const shown = positiveInt(param(query.page)) ?? 1;
   const listPageNo = before && !newer ? 1 : after || before ? shown : 1;
   const stageName = new Map(stages.map((s) => [s.id, s.name]));
+  // UI-1 (EN858): a funding board's columns under the route's phases, each stage keeping its name; read over the whole pipeline, so a stage
+  // the client added keeps its phase when ?phase= shows only some
+  const phases = list
+    ? undefined
+    : phaseGroups(pipeline.key, all)
+        ?.map((g) => ({ name: g.name, stages: g.stages.filter((s) => shownStages.has(s.id)).map((s) => s.id) }))
+        .filter((g) => g.stages.length > 0);
   const link = (id: number, asList: boolean) => `${base}?pipeline=${id}${asList ? "&view=list" : ""}${phase ? `&phase=${phase}` : ""}`;
   const listLink = (cursor: string, to: number) => `${link(pipeline.id, true)}${mine ? "&mine=1" : ""}${cursor}${to > 1 ? `&page=${to}` : ""}`;
   const previousPage = !newer || deals.length === 0 ? null : listPageNo > 2 ? listLink(`&before=${deals[0]!.id}`, listPageNo - 1) : listLink("", 1);
@@ -232,7 +242,7 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
           )}
         </div>
       ) : (
-        <PipelineBoard key={pipeline.id} clientId={clientId} pipelineId={pipeline.id} stages={stages} cards={cards} totals={totals} />
+        <PipelineBoard key={pipeline.id} clientId={clientId} pipelineId={pipeline.id} stages={stages} cards={cards} totals={totals} phases={phases} />
       )}
     </div>
   );

@@ -8,7 +8,9 @@ import type { SidebarClient } from "@/lib/shell";
 export const PALETTE_GROUPS = ["Contacts", "Deals", "Workflows", "Clients", "Pages and settings", "Do something"] as const;
 export type PaletteGroup = (typeof PALETTE_GROUPS)[number];
 export type PaletteIcon = "contact" | "deal" | "workflow" | "client" | "page" | "settings" | "plus" | "upload" | "message";
-export type PaletteEntry = { id: string; group: PaletteGroup; label: string; detail?: string; href: string; icon: PaletteIcon; keywords?: string };
+// `keywords`: other words for it (a page's synonyms, a thing to do's verbs); `sentence`: a settings page's one line, read only by whole words
+// and only when nothing else matches (fix round 2, EN862 N2: "add" is not "address", "new" is not "new numbers")
+export type PaletteEntry = { id: string; group: PaletteGroup; label: string; detail?: string; href: string; icon: PaletteIcon; keywords?: string; sentence?: string };
 
 const MAX_QUERY = 100; // palette_search looks at the first 100 characters too
 
@@ -33,7 +35,7 @@ const OTHER_WORDS: Record<string, string> = {
 };
 
 // `own`: Trifecta's own account (Prospecting, and the own account's settings pages; Task R6a-7)
-type PageContext = { clientId: number | null; funding: boolean; admin: boolean; packKey: string | null; offer: boolean; owner: boolean; access?: ModuleAccess; own?: boolean };
+type PageContext = { clientId: number | null; funding: boolean; admin: boolean; packKey: string | null; offer: boolean; owner: boolean; demoLine?: boolean; access?: ModuleAccess; own?: boolean };
 
 const fromItem = (item: NavItem, detail: string): PaletteEntry => ({
   id: `page:${item.href}`,
@@ -47,7 +49,7 @@ const fromItem = (item: NavItem, detail: string): PaletteEntry => ({
 
 /** Every page and setting the member can open from here, and the things to do. `access`: the client's plan (gated items need it). */
 export function pageEntries(ctx: PageContext): PaletteEntry[] {
-  const agency = agencyMenu({ offer: ctx.offer, owner: ctx.owner }).flatMap((g) => g.items.map((item) => fromItem(item, "Agency")));
+  const agency = agencyMenu({ offer: ctx.offer, owner: ctx.owner, demoLine: ctx.demoLine }).flatMap((g) => g.items.map((item) => fromItem(item, "Agency")));
   if (ctx.clientId === null) {
     return [...agency, ...(ctx.offer ? [{ id: "do:new-client", group: "Do something" as const, label: "New client", href: "/clients/new", icon: "plus" as const }] : [])];
   }
@@ -62,14 +64,16 @@ export function pageEntries(ctx: PageContext): PaletteEntry[] {
         detail: `Settings · ${group.label}`,
         href: `${base}/settings/${page.slug}`,
         icon: "settings",
-        keywords: [page.does, OTHER_WORDS[page.label]].filter(Boolean).join(" "),
+        keywords: OTHER_WORDS[page.label],
+        sentence: page.does,
       }),
     ),
   );
   const actions: PaletteEntry[] = [
-    { id: "do:new-workflow", group: "Do something", label: "New workflow", detail: "Start from a ready-made workflow or build your own", href: `${base}/workflows/new`, icon: "plus" },
-    { id: "do:add-contact", group: "Do something", label: "Add a contact", href: `${base}/contacts/new`, icon: "plus" },
-    { id: "do:import", group: "Do something", label: "Import contacts", detail: "From a spreadsheet (CSV)", href: `${base}/contacts/import`, icon: "upload" },
+    // fix round 1 (EN860, I2): the words people type for each ("add contact", "create", "upload")
+    { id: "do:new-workflow", group: "Do something", label: "New workflow", detail: "Start from a ready-made workflow or build your own", href: `${base}/workflows/new`, icon: "plus", keywords: "add new create workflow automation follow-up" },
+    { id: "do:add-contact", group: "Do something", label: "Add a contact", href: `${base}/contacts/new`, icon: "plus", keywords: "add new create contact person lead customer" },
+    { id: "do:import", group: "Do something", label: "Import contacts", detail: "From a spreadsheet (CSV)", href: `${base}/contacts/import`, icon: "upload", keywords: "upload import spreadsheet csv excel contacts" },
     { id: "do:texting", group: "Do something", label: "Set up texting", detail: "Settings · Connections", href: `${base}/settings/connections`, icon: "message", keywords: "twilio sms connect" },
   ];
   const settingsHome = fromItem(clientFooter(ctx.clientId)[0]!, "Settings");
@@ -82,30 +86,39 @@ export const workflowEntries = (clientId: number, workflows: { id: number; name:
 export const clientEntries = (clients: SidebarClient[]): PaletteEntry[] =>
   clients.map((c) => ({ id: `client:${c.id}`, group: "Clients", label: c.name, detail: [c.city, c.pack].filter(Boolean).join(" · "), href: `/clients/${c.id}`, icon: "client" }));
 
-// 0: the name starts with the text; 1: a word of the name does; 2: the name holds it; 3: the detail or another word for it does.
+// 0: the name starts with the text; 1: a word of the name does; 2: the name holds it; 3: the detail or another word for it does; 4 (fix
+// round 1, EN860 I2): every word typed starts a word of the name, the detail or the other words ("add contact", "connect google"); 5 (fix
+// round 2, EN862 N2): every word typed is a whole word of the page's sentence ("holidays").
+const LAST_RESORT = 5;
+const lower = (text: string | undefined) => (text ?? "").toLocaleLowerCase("en-US");
 function rank(entry: PaletteEntry, q: string): number | null {
-  const label = entry.label.toLocaleLowerCase("en-US");
+  const label = lower(entry.label);
   if (label.startsWith(q)) return 0;
   if (label.split(/[\s/·-]+/).some((word) => word.startsWith(q))) return 1;
   if (label.includes(q)) return 2;
-  if (`${entry.detail ?? ""} ${entry.keywords ?? ""}`.toLocaleLowerCase("en-US").includes(q)) return 3;
+  const more = `${lower(entry.detail)} ${lower(entry.keywords)}`;
+  if (more.includes(q)) return 3;
+  const typed = q.split(/\s+/);
+  const own = `${label} ${more}`.split(/[\s/·,()-]+/);
+  if (typed.length > 1 && typed.every((word) => own.some((w) => w.startsWith(word)))) return 4;
+  const sentence = lower(entry.sentence).split(/[^\p{L}\p{N}'-]+/u);
+  if (entry.sentence && typed.every((word) => sentence.includes(word))) return LAST_RESORT;
   return null;
 }
 
-/** The entries that match the text, best first. The things to do are always offered (those that match first), so "New workflow" is one
- *  key away whatever was typed; with no text they are all there is. */
+/** The entries that match the text, best first. With no text the things to do are all there is; with text they are filtered like the rest
+ *  (UI-1, EN858: "lender" offers no unrelated action). A page found only by its sentence is offered only when nothing else is (EN862). */
 export function filterEntries(entries: PaletteEntry[], text: string): PaletteEntry[] {
   const q = text.trim().toLocaleLowerCase("en-US");
-  const actions = entries.filter((e) => e.group === "Do something");
-  if (!q) return actions;
-  const matched = entries
+  if (!q) return entries.filter((e) => e.group === "Do something");
+  const ranked = entries
     .flatMap((entry) => {
       const r = rank(entry, q);
       return r === null ? [] : [{ entry, r }];
     })
-    .sort((a, b) => a.r - b.r)
-    .map(({ entry }) => entry);
-  return [...matched, ...actions.filter((a) => !matched.includes(a))];
+    .sort((a, b) => a.r - b.r);
+  const named = ranked.filter(({ r }) => r < LAST_RESORT);
+  return (named.length > 0 ? named : ranked).map(({ entry }) => entry);
 }
 
 /** The entries in the palette's group order, each group at most `max` long. */

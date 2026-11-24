@@ -140,8 +140,9 @@ reset role;
 select is(pg_temp.gate((select f from fx), (select kf from fx), 'FB') ->> 'reason', 'SMS_CONTENT_CLASS',
   'a funding client''s text after call.missed is still blocked by gate 2a');
 update messaging_settings set sms_provider = 'twilio', a2p_provider = 'twilio' where client_id = (select f from fx);
-select is(pg_temp.gate((select f from fx), (select kf from fx), 'FB') ->> 'reason', 'SMS_PROVIDER_NOT_ALLOWED',
-  'and by its texting provider rule (SMS_PROVIDER_NOT_ALLOWED)');
+-- Ruling EN962 (F2-N): a funding client may text through Twilio, and gate 2a's content rule still refuses the reply there
+select is(pg_temp.gate((select f from fx), (select kf from fx), 'FB') ->> 'reason', 'SMS_CONTENT_CLASS',
+  'and through Twilio too, by the same content rule (EN962)');
 
 -- the definer stays service-role only
 select ok(not has_function_privilege('authenticated', 'public.call_record(bigint, jsonb)', 'execute')

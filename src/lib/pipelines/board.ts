@@ -1,4 +1,6 @@
 // What the pipeline board knows about a deal. Kept free of server-only imports: the board is a client component.
+import { isFundingPack } from "@/lib/funding/authorizations";
+
 export type BoardStage = { id: number; name: string; kind: string };
 export type BoardCard = {
   id: number;
@@ -16,6 +18,10 @@ export type BoardCard = {
   /** Whole days since it entered its stage (Task 98-2d); a move on the board starts it again at 0. */
   days: number;
 };
+
+// The pipeline Deals and Home open on (UI-1, EN858): a funding client's Business funding, else the first.
+export const defaultPipeline = <P extends { key: string }>(pipelines: P[], packKey: string | null): P | undefined =>
+  (isFundingPack(packKey) ? pipelines.find((p) => p.key === "business_funding") : undefined) ?? pipelines[0];
 
 // Up to two initials from the words of an email's name ("jane.doe@…" is JD), by code points; "?" when there is none.
 export const ownerInitials = (email: string): string =>

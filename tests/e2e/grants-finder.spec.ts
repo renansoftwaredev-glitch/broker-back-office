@@ -1,8 +1,9 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { TERM_TOOLTIPS } from "@/lib/grants/guide/words";
 import { deadlineWords } from "@/lib/grants/status";
 import { dateWords } from "@/lib/grants/time";
 import { addDays, localDate } from "@/lib/time";
-import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
+import { axe, type Credentials, hydrated, localQuery, loginWithMfa, openMenu } from "./helpers";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, superuser } from "./users";
 
 // The Grant Finder and a grant's page (grant intelligence Task 21, spec §6, §9.4, §10; F2, F4, R1, R3; rulings T13-j, T15 Minor 7, T20-d). Four
@@ -24,7 +25,12 @@ const GRANT = "Rural Bakery Equipment Grant (synthetic e2e)";
 const LOAN = "Small Business Microloan Program (synthetic e2e)";
 const CLOSED = "Harbor Restoration Grant (synthetic e2e)";
 const SIMULATED = "Coastal Workforce Grant (synthetic e2e)";
+const CA_LOI = "California Small Farm Water Grant (synthetic e2e)";
+const CA_PLAIN = "California Library Literacy Grant (synthetic e2e)";
 const TEST_DATA = "Test data: not a real funding opportunity";
+const FINDER_PURPOSE = "Find grants for your customers by keyword, funder, Assistance Listing or cost share, then open one to check a customer against its rules.";
+const GRANT_PURPOSE =
+  "Check a customer against this grant using what its record states (who may apply, the award, cost share and its Assistance Listing); Funder research reads its NOFO.";
 const SHOTS = ".superpowers/sdd/2026-11-13-grant-intelligence/screens";
 const today = localDate(new Date(), "America/New_York");
 const firstClose = addDays(today, 60);
@@ -119,10 +125,15 @@ test.describe.serial("grant finder", () => {
   test("a search finds the grant, test data says so in the list, and other funding types show only on request", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}`);
+    await openMenu(page); // UI-1: the menu's other groups are folded
     await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Grant Finder", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${base}$`));
     await hydrated(page);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Grant Finder");
+    // Phase 3 Task 3 fix round 1 (I1): a source the Finder does not list (the Federal Audit Clearinghouse, the licensed database: unavailable
+    // by design, no records) never puts a line on it
+    await expect(page.getByText(/Another source is (unavailable|failing)/)).toHaveCount(0);
+    await expect(page.getByText(/No license/)).toHaveCount(0);
     await axe(page);
 
     await search(page, "rural bakery");
@@ -265,5 +276,78 @@ test.describe.serial("grant finder", () => {
     await page.getByRole("main").getByRole("link", { name: "Leave them out" }).click();
     await expect(page).not.toHaveURL(/unread=1/);
     await expect(row(page, SIMULATED)).toHaveCount(0);
+  });
+
+  // Task 38 (spec §13.1, §16.1; carry 4): each screen opens with one sentence on what it is for, and the first use of "NOFO", "cost share" and
+  // "Assistance Listing" on it carries its TERM_TOOLTIPS meaning; the Finder shows no assessment on a grant, only applications do
+  test("Task 38: the Finder, the grant page, the application page and Find each say what they are for, and the terms of art carry their tooltips", async ({ page }) => {
+    const purpose = (p: Page) => p.locator("[data-slot=page-header] p").first();
+    const tip = async (term: keyof typeof TERM_TOOLTIPS, name = term) =>
+      expect(page.getByRole("main").getByRole("button", { name, exact: true }).first()).toHaveAccessibleDescription(TERM_TOOLTIPS[term]);
+    await loginWithMfa(page, owner);
+
+    await open(page, `${base}?q=${encodeURIComponent("synthetic e2e")}`);
+    await expect(purpose(page)).toHaveText(FINDER_PURPOSE, { useInnerText: true });
+    await tip("Assistance Listing");
+    await tip("cost share");
+    await expect(row(page, CLOSED)).toBeVisible(); // a grant with no application
+    await expect(page.getByRole("main")).not.toContainText("Grant Match");
+    await expect(page.getByRole("main")).not.toContainText("points assessed");
+    await axe(page);
+
+    await open(page, `${base}/${ids["e2e-finder-grant"]}`);
+    await expect(purpose(page)).toHaveText(GRANT_PURPOSE, { useInnerText: true });
+    await tip("NOFO");
+    await tip("cost share");
+    await tip("Assistance Listing");
+    await axe(page);
+
+    // Alder's application, started by S1's check above
+    const [app] = localQuery<{ id: number; workspace_id: number }>(`select id, workspace_id from grant_applications where opportunity_id = ${ids["e2e-finder-grant"]} and client_id = ${clientId}`);
+    await open(page, `${base}/applications/${app!.id}`);
+    await expect(purpose(page)).toHaveText(`Tracks whether ${ALDER} may apply for this grant and what to do next to get its application ready.`, { useInnerText: true });
+    await page.locator("summary[aria-label='How this is calculated: Grant Match']").click();
+    await tip("cost share");
+    await axe(page);
+
+    await open(page, `${base}/customers/${app!.workspace_id}/find`);
+    await expect(page.getByRole("main").getByText(`Checks every open and upcoming grant against ${ALDER}'s facts at once, so you can save the ones worth pursuing.`, { exact: true })).toBeVisible();
+    await axe(page);
+  });
+
+  // Phase 3 Task 45 (ruling T45-b): the California Grants Portal does not say which deadline its date is when a letter of intent is required.
+  // A simulated record, as the sync writes one from a mock, with its program details as the sync sets them.
+  test("a California grant whose date may be the letter-of-intent deadline says so beside the close date", async ({ page }) => {
+    const ca = (sourceId: string, title: string, kind: "loi" | "not_stated") => `do $$ declare v bigint; begin
+      select id into v from public.grant_opportunity_upsert('${JSON.stringify({
+        source_key: "ca_grants_portal", source_id: sourceId, data_origin: "simulated", retrieved_from: "http://127.0.0.1:9", title,
+        funder_name: "Synthetic California Agency", official_url: `https://www.example.ca.gov/${sourceId}`, instruments: ["grant"], source_status: "active",
+        close_date: movedClose, close_date_text: `${movedClose} 16:00:00`, locations: ["CA"],
+      }).replaceAll("'", "''")}'::jsonb);
+      perform public.grant_program_details_set(v, '{"deadline_kind": "${kind}", "coverage": "state"}');
+    end $$`;
+    superuser(ca("e2e-finder-ca-loi", CA_LOI, "loi"));
+    superuser(ca("e2e-finder-ca-plain", CA_PLAIN, "not_stated"));
+    const made = Object.fromEntries(localQuery<{ id: number; source_id: string }>(`select id, source_id from grant_opportunities where source_key = 'ca_grants_portal' and source_id like 'e2e-finder-ca-%'`)
+      .map((r) => [r.source_id, r.id]));
+    await loginWithMfa(page, owner);
+    await open(page, `${base}/${made["e2e-finder-ca-loi"]}`);
+    const main = page.getByRole("main");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(CA_LOI);
+    await expect(main.getByRole("note").filter({ hasText: TEST_DATA })).toBeVisible();
+    const status = main.getByRole("region", { name: "Status and deadline" });
+    await expect(status).toContainText(deadlineWords({ close_date: movedClose, close_at: null, close_time_basis: "unknown" }, null));
+    await expect(status.getByText("This date may be the letter-of-intent deadline. Check the official page.", { exact: true })).toBeVisible();
+    await neverLive(main);
+    await axe(page);
+    await shots(page, "grant-detail-ca-loi");
+
+    // fix round 1 (M-5): a California grant whose details say not_stated shows no such line, nor does a grant with no details row
+    await open(page, `${base}/${made["e2e-finder-ca-plain"]}`);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(CA_PLAIN);
+    await expect(page.getByRole("main").getByRole("region", { name: "Status and deadline" })).toContainText("time not stated");
+    await expect(page.getByRole("main")).not.toContainText("letter-of-intent");
+    await open(page, `${base}/${ids["e2e-finder-grant"]}`);
+    await expect(page.getByRole("main")).not.toContainText("letter-of-intent");
   });
 });

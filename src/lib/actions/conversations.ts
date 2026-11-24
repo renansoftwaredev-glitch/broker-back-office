@@ -7,14 +7,18 @@
 // counts follow; the sidebar's badge refreshes itself on the inbox's "conversations:changed" event.
 import { refresh } from "next/cache";
 import { z } from "zod";
+import { jobOffCode, jobOffWords } from "@/lib/ai/activity-words";
+import { aiRun } from "@/lib/ai/run";
+import { loadRules } from "@/lib/ai/rules";
 import { AiError, type AiFacts, aiConfigured, runAiStep } from "@/lib/ai/step";
-import { isStatusOnly } from "@/lib/automation/content";
+import { aiOff } from "@/lib/automation/content";
+import { getOwnAgencyClient } from "@/lib/clients/own-agency";
 import { hoursInput } from "@/lib/conversations/hours";
 import { readInbox, type InboxRow } from "@/lib/conversations/inbox";
 import { mentionsIn } from "@/lib/conversations/notes";
 import { replyBlocked, replyInput, SUGGEST_WORDS, suggestionProof, THREAD_MESSAGES } from "@/lib/conversations/suggest";
 import { BULK_MAX, CHANNELS } from "@/lib/conversations/words";
-import { getClient } from "@/lib/data/load";
+import { getClient, withTexts } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -199,7 +203,9 @@ const suggestSchema = z.object({ conversationId: recordId(), channel: z.enum(["s
  *  answers as one that does not exist (CV001). Then, as R4b-3's summary: never for a funding or credit client or a demo agency (before
  *  anything else is read), the member's 10 a minute [A], having AI, healthcare and the dollar cap (ai_step_facts), a key, the inputs (the member's own reads),
  *  the plan's written replies (usage_take, before the call), the call on Claude Haiku 5.5 and its cost added to the month (a refused or
- *  unusable answer too). Nothing is sent and nothing is stored; the proof lets Send record that the message came from it. */
+ *  unusable answer too). Nothing is sent and nothing is stored; the proof lets Send record that the message came from it. Ruling EN970
+ *  (F2-P): a funding client of Trifecta's own agency gets one, from the thread with what funding never sends to the model taken out; sent,
+ *  it is the person's own text (sendContactMessage's typed mark, EN968). */
 export async function suggestReply(input: { conversationId: number; channel: "sms" | "email" }): Promise<ActionResult<{ text: string; proof: string | null }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(suggestSchema, input);
@@ -209,7 +215,9 @@ export async function suggestReply(input: { conversationId: number; channel: "sm
     const { client_id: clientId, contact_id: contactId } = conversation;
     const client = conversation.clients as { pack_key: string | null; name: string; timezone: string; agencies: { is_demo: boolean } | null };
     // fix round 1 (review m2): a demo agency never spends on Trifecta's key, as a demo client's workflow AI steps never do
-    if (isStatusOnly(client.pack_key) || client.agencies?.is_demo === true) throw fail(SUGGEST_WORDS.off);
+    if (client.agencies?.is_demo === true) throw fail(SUGGEST_WORDS.off);
+    const funding = client.pack_key === "funding";
+    if (aiOff(client.pack_key, funding && (await getOwnAgencyClient(clientId)))) throw fail(SUGGEST_WORDS.off);
     const { data: allowed, error: takeError } = await supabase.rpc("reply_suggest_take", { p_client_id: clientId });
     if (takeError) throw dbFailure(takeError, "count the suggestions");
     if (!allowed) throw fail(SUGGEST_WORDS.busy);
@@ -218,6 +226,8 @@ export async function suggestReply(input: { conversationId: number; channel: "sm
     const facts = await db.rpc("ai_step_facts", {});
     if (facts.error) throw dbFailure(facts.error, "read the AI add-on");
     const ai = facts.data as AiFacts | null;
+    if (ai?.ai_off === true) throw fail(CODE_MESSAGES.AI001!); // AIO-1 B3: an owner or admin turned AI off for the client
+    if (ai?.jobs_off?.includes("suggest")) throw fail(jobOffWords("suggest")); // item 12: or Suggested replies
     const blocked = replyBlocked(false, ai);
     if (blocked === "used_up") throw fail(SUGGEST_WORDS.usedUp);
     if (blocked || !aiConfigured()) throw fail(SUGGEST_WORDS.off);
@@ -228,7 +238,7 @@ export async function suggestReply(input: { conversationId: number; channel: "sm
     const [messages, contact, deal, hours, closed] = await Promise.all([
       supabase
         .from("messages")
-        .select("direction, body")
+        .select("id, direction")
         .match(mine)
         .not("status", "in", "(failed,blocked,undelivered)")
         .order("created_at", { ascending: false })
@@ -242,11 +252,13 @@ export async function suggestReply(input: { conversationId: number; channel: "sm
     for (const read of [messages, contact, deal, hours, closed]) if (read.error) throw dbFailure(read.error, "read the conversation");
     const stage = (deal.data?.[0]?.pipeline_stages as { name: string } | null | undefined)?.name ?? null;
     const replyIn = replyInput({
-      messages: (messages.data ?? []).map((m) => ({ direction: m.direction === "in" ? "in" : "out", body: m.body })),
+      // C600: the words through message_texts, as the member reads them ("[amount]" without the money grant on our own funding client)
+      messages: (await withTexts(supabase, clientId, messages.data ?? [])).map((m) => ({ direction: m.direction === "in" ? "in" : "out", body: m.body })),
       firstName: contact.data?.first_name ?? null,
       stage,
       business: client.name,
       hours: hoursInput({ hours: hours.data ?? [], closed: closed.data ?? [], timeZone: client.timezone, now: new Date() }),
+      funding, // F2-P fix round 2 (re-review R1): each message stripped before the mask
     });
 
     if (ai!.plan_counts) {
@@ -259,12 +271,15 @@ export async function suggestReply(input: { conversationId: number; channel: "sm
       if (added.error) throw dbFailure(added.error, "count the AI use");
     };
     try {
-      const out = await runAiStep({ kind: "reply", channel: data.channel, input: replyIn, guardrails: ai!.never, facts: ai!.jobs });
+      const rules = await loadRules(db, client.name); // AIO-1 B2: the client's confirmed standing rules, read first
+      const out = await runAiStep({ kind: "reply", channel: data.channel, input: replyIn, guardrails: ai!.never, facts: ai!.jobs, rules, funding, timeZone: client.timezone, run: aiRun(db, "suggest") });
       await spent(out);
       return { ok: true, data: { text: out.output, proof: suggestionProof({ userId, contactId, channel: data.channel, text: out.output }) } };
     } catch (failure) {
       if (!(failure instanceof AiError)) throw failure;
       if (failure.usage) await spent(failure.usage);
+      if (failure.code === "AI_OFF") throw fail(CODE_MESSAGES.AI001!); // turned off since the facts were read
+      if (failure.code === jobOffCode("suggest")) throw fail(jobOffWords("suggest"));
       console.error("suggest reply: not written", { code: failure.code, clientId });
       throw fail(SUGGEST_WORDS.failed);
     }

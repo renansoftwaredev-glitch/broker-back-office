@@ -16,14 +16,17 @@
 import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import { after } from "next/server";
+import { aiRun } from "@/lib/ai/run";
 import { AiError, type AiFacts, aiBlocked, aiConfigured, runAiStep } from "@/lib/ai/step";
 import { appUrl } from "@/lib/app-url";
 import { isStatusOnly } from "@/lib/automation/content";
 import { DbError, ProviderError } from "@/lib/automation/errors";
+import { isOwnAgencyClient } from "@/lib/clients/own-agency";
 import { type TwilioAuth, twilioCall, twilioCredentials } from "@/lib/connectors/twilio/client";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
 import { withoutFee } from "@/lib/receptionist/lines";
+import type { CallFields } from "./after-call";
 import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 import { SUMMARY_SWEEP_MINUTES, TRANSCRIPT_SWEEP_HOURS } from "./words";
 import { type Sentence, transcriptText } from "./transcript-text";
@@ -168,11 +171,13 @@ export async function receiveTranscript(db: ScopedDb, auth: TwilioAuth, row: { c
  *  (usage_take 'ai_messages', 1, before the call); the call on Claude Haiku 5.5 with the pack's guardrails; its cost added to the month (a
  *  refused or unusable answer too). The summary or the code for none is stored once. Never throws; nothing is logged but codes.
  *  Task DS-3 (EN822 M5; rx spec 8.2: no amount in the model's input): the receptionist's own transcript is read through withoutFee, DS-1's
- *  one rule for code's fee line, here and in the sweep alike; a recorded call's text is read as stored. The stored text never changes. */
-export async function summarizeCall(db: ScopedDb, callId: number, opts: { statusOnly: boolean; ai?: Anthropic }): Promise<void> {
+ *  one rule for code's fee line, here and in the sweep alike; a recorded call's text is read as stored. The stored text never changes.
+ *  Ruling EN970 (F2-P): `funding` (the client is on funding): a funding client of Trifecta's own agency (read here, private.is_own_agency_client)
+ *  is summarized, from the transcript with what funding never sends to the model taken out (runAiStep's fundingSafe). */
+export async function summarizeCall(db: ScopedDb, callId: number, opts: { statusOnly: boolean; funding: boolean; ai?: Anthropic }): Promise<void> {
   const skip = (reason: string) => db.update("call_transcripts", { summary_skip: safeCode(reason) }).eq("call_id", callId).eq("status", "done").is("summary", null).is("summary_skip", null);
   try {
-    if (opts.statusOnly) return void (await skip("AI_PACK_EXCLUDED"));
+    if (opts.statusOnly && !(opts.funding && (await isOwnAgencyClient(db)))) return void (await skip("AI_PACK_EXCLUDED"));
     // only a stored transcript with no summary yet and no reason for none: a second run (a repeated callback) calls nothing
     const read = await db.select("call_transcripts", "body, origin").eq("call_id", callId).eq("status", "done").is("summary", null).is("summary_skip", null).maybeSingle();
     if (read.error) throw new DbError("read the transcript", read.error.code);
@@ -182,7 +187,7 @@ export async function summarizeCall(db: ScopedDb, callId: number, opts: { status
     const facts = await db.rpc("ai_step_facts", {});
     if (facts.error) throw new DbError("read the AI add-on", facts.error.code);
     const ai = facts.data as AiFacts | null;
-    const blocked = aiBlocked(false, ai);
+    const blocked = aiBlocked(false, ai, "call_summary");
     if (blocked) return void (await skip(blocked));
     if (!aiConfigured(opts.ai)) return void (await skip("AI_NOT_CONFIGURED"));
     if (ai!.plan_counts) {
@@ -195,17 +200,19 @@ export async function summarizeCall(db: ScopedDb, callId: number, opts: { status
       if (added.error) throw new DbError("count the AI use", added.error.code);
     };
     let summary: string;
+    let fields: CallFields = { intent: null, urgency: null, follow_up: null };
     try {
-      const out = await runAiStep({ kind: "call", input: { "call.transcript": body }, guardrails: ai!.never, facts: ai!.jobs, client: opts.ai });
+      const out = await runAiStep({ kind: "call", input: { "call.transcript": body }, guardrails: ai!.never, facts: ai!.jobs, funding: opts.funding, timeZone: ai!.timezone ?? "UTC", run: aiRun(db, "call_summary"), client: opts.ai });
       await spent(out);
       summary = out.output;
+      if (out.call) fields = out.call; // AIO-1 B11: each checked against its list (callFields)
     } catch (failure) {
       if (!(failure instanceof AiError)) throw failure;
       if (failure.usage) await spent(failure.usage);
       console.error("call summary: not written", { code: failure.code, callId });
       return void (await skip(failure.code));
     }
-    const saved = await db.update("call_transcripts", { summary }).eq("call_id", callId).eq("status", "done").is("summary", null).is("summary_skip", null);
+    const saved = await db.update("call_transcripts", { summary, ...fields }).eq("call_id", callId).eq("status", "done").is("summary", null).is("summary_skip", null);
     if (saved.error) throw new DbError("store the summary", saved.error.code);
   } catch (failure) {
     console.error("call summary: failed", { code: code(failure), callId });
@@ -270,7 +277,7 @@ export async function sweepTranscripts(opts: { admin: SupabaseClient<Database>; 
     const touched = await db.update("call_transcripts", { status: "requested" }).eq("call_id", row.call_id).eq("status", "requested");
     if (touched.error) console.error("call transcript sweep: not moved back", { code: `DB_${touched.error.code}`, callId: row.call_id });
     if (stored && summaries < SWEEP_SUMMARIES && Date.now() + NEEDS_MS.summary <= opts.deadline) {
-      await summarizeCall(db, row.call_id, { statusOnly: isStatusOnly(row.calls.clients.pack_key), ai: opts.ai });
+      await summarizeCall(db, row.call_id, { statusOnly: isStatusOnly(row.calls.clients.pack_key), funding: row.calls.clients.pack_key === "funding", ai: opts.ai });
       summaries++;
     }
   }
@@ -304,7 +311,7 @@ export async function sweepTranscripts(opts: { admin: SupabaseClient<Database>; 
       continue;
     }
     if ((claimed.data?.length ?? 0) !== 1) continue; // another sweep has it
-    await summarizeCall(db, row.call_id, { statusOnly: isStatusOnly(row.calls.clients.pack_key), ai: opts.ai });
+    await summarizeCall(db, row.call_id, { statusOnly: isStatusOnly(row.calls.clients.pack_key), funding: row.calls.clients.pack_key === "funding", ai: opts.ai });
     summaries++;
   }
   return { transcripts, summaries };

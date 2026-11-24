@@ -253,8 +253,14 @@ test.describe.serial("lender screens", () => {
     await hydrated(page);
     // Task 98-3 review m2: one group at a time in tabs with counts (the Lenders pattern); the first group with a program opens
     const views = page.getByRole("navigation", { name: "Program views" });
-    await expect(views.getByRole("link")).toHaveText([/^Open now 0$/, /^Gates not published \d+$/, /^Not yet \d+$/]);
-    await expect(views.getByRole("link", { name: /^Gates not published/ })).toHaveAttribute("aria-current", "page");
+    // UI-1 (EN858): "Requirements", the same word in the tabs and the cells
+    await expect(views.getByRole("link")).toHaveText([/^Open now 0$/, /^Requirements not published \d+$/, /^Not yet \d+$/]);
+    await expect(views.getByRole("link", { name: /^Requirements not published/ })).toHaveAttribute("aria-current", "page");
+    // UI-1: the computed figures are one compact row, each a label and its value
+    const figures = page.getByRole("region", { name: "Your figures" });
+    await expect(figures.getByRole("term")).toHaveText(["Months in business", "Funded, last 30 days", "Funded, last 90 days", "Submissions, last 30 days", "Lender relationships"]);
+    await expect(figures.getByRole("definition").nth(1)).toHaveText("$120,000");
+    await expect(page.locator("main")).not.toContainText(/\bgates?\b/i);
     // each program is one row; its name opens its details in place
     const greenbox = page.locator("#program-greenbox_capital_iso");
     await expect(greenbox.getByText("Reply time: 1 business day")).toBeHidden();
@@ -262,10 +268,10 @@ test.describe.serial("lender screens", () => {
     await expect(greenbox.getByRole("button", { name: "Greenbox Capital ISO", exact: true })).toHaveAttribute("aria-expanded", "true");
     await expect(greenbox.getByText("Reply time: 1 business day")).toBeVisible();
     await views.getByRole("link", { name: /^Open now/ }).click();
-    await expect(page.getByText("No program has every gate met yet.")).toBeVisible();
+    await expect(page.getByText("No program has every requirement met yet.")).toBeVisible();
     await views.getByRole("link", { name: /^Not yet/ }).click();
     const kapitus = page.locator("#program-kapitus_sales_partner");
-    await expect(kapitus).toContainText(/\d+ of \d+ gates met/);
+    await expect(kapitus).toContainText(/\d+ of \d+ requirements met/);
     await hydrated(page);
     // Task 22 review M7 (restored in 98-3 fix round 2): the row's "see how to join" opens its details and goes to its How to apply line
     await kapitus.getByRole("link", { name: "see how to join" }).click();
@@ -287,13 +293,15 @@ test.describe.serial("lender screens", () => {
     // the search (program, lender or product) applies as you type; the tabs count its matches
     await page.getByLabel("Search programs by name, lender or product").fill("kapitus");
     await expect(page.getByRole("heading", { level: 3 })).toHaveText(["Kapitus Sales Partner"]);
-    await expect(views.getByRole("link")).toHaveText(["Open now 0", "Gates not published 1", "Not yet 1"]);
+    await expect(views.getByRole("link")).toHaveText(["Open now 0", "Requirements not published 1", "Not yet 1"]);
 
     // the broker profile: entered once; the figures beside it are computed, never typed
     await nav.getByRole("link", { name: "Broker profile", exact: true }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Broker profile");
     await hydrated(page);
-    await expect(page.getByText(/Funded in the last 30 days \$120,000 · in 90 days \$120,000/)).toBeVisible();
+    const computed = page.getByRole("region", { name: "Computed figures" });
+    await expect(computed.getByRole("definition").nth(1)).toHaveText("$120,000"); // UI-1: the same compact row as Programs
+    await expect(computed.getByRole("definition").nth(2)).toHaveText("$120,000");
     const form = page.getByRole("region", { name: "Details" });
     await form.getByLabel("Legal name").fill("E2E Funding LLC");
     await form.getByLabel("Formed on").fill("2020-01-15");
@@ -305,7 +313,7 @@ test.describe.serial("lender screens", () => {
     await form.getByLabel("References").fill("Sample Capital, Pat Lee, pat@example.com\nDemo Funding, Robin Park, robin@example.com");
     await form.getByRole("button", { name: "Save profile" }).click();
     await expect(form.getByRole("status").filter({ hasText: "Saved the broker profile." })).toBeVisible();
-    await expect(page.getByText(/Months in business \d+ · Funded in the last 30 days \$120,000/)).toBeVisible();
+    await expect(computed.getByRole("definition").first()).toHaveText(/^\d+$/); // months in business, now the formation date is on file
     await axe(page);
 
     await open(page, `/clients/${clientId}/funding/programs?program=kapitus_sales_partner`); // its tab, its details open

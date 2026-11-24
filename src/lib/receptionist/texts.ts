@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 import { firstSmsText } from "@/lib/automation/first-sms";
 import { type Recipient, sendOneOff } from "@/lib/automation/one-off";
 import { appUrl } from "@/lib/app-url";
-import { changeLinks, payLink } from "@/lib/booking/links";
+import { changeLinks, issuePayLink } from "@/lib/booking/links";
 import type { Tables } from "@/lib/database.types";
 import { LINES } from "./lines";
 import type { ToolRequest, ToolResult, ToolSession } from "./tools";
@@ -42,7 +42,7 @@ const codeOf = (error: { code?: string } | null | undefined) => (/^RC\d{3}$/.tes
 async function linkOf(begun: Begun, kind: TextKind, session: ToolSession): Promise<string | null> {
   if (kind === "booking") return begun.path ? appUrl(begun.path) : null;
   if (begun.appointment_id === null) return null;
-  return kind === "reschedule" ? (await changeLinks(session.db, session.clientId, begun.appointment_id)).reschedule : payLink(session.clientId, begun.appointment_id);
+  return kind === "reschedule" ? (await changeLinks(session.db, session.clientId, begun.appointment_id)).reschedule : issuePayLink(session.db, session.clientId, begun.appointment_id);
 }
 
 /** text_link, live: sent, or held with the team's task (sent false); the call ended, or no task could be made: the database's code. */
