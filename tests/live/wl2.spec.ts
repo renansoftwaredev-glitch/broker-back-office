@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
 import { capAllows } from "../../src/lib/grants/research/reserve";
@@ -397,15 +398,20 @@ test.describe.serial("WL2 part A, the free steps", () => {
 type Usage = { calls: number; cost_microcents: number };
 const usageOf = (clientId: number): Usage =>
   query<Usage>(`select calls, cost_microcents from public.ai_usage where client_id = ${clientId} and month = private.usage_month(${clientId})`)[0] ?? { calls: 0, cost_microcents: 0 };
-// wl2-run-brief.md, Money: the brief's budget and the writer's own, in cents. A budget's limit is fixed once, at its first paid step, as the
-// month's use then (whole cents, rounded down) plus the budget, and never set higher; between paid steps the limit is back at zero headroom
-const BUDGETS = { brief: 4_500, writer: 1_200 } as const;
+// wl2-run-brief.md, Money, as the controller amended it (ledger 48b841df): the brief's limit is 5,000 cents in total, the 37.8 cents spent
+// before Phase 3's fix included (Renan raised it from use + 4,500); the writer's is the month's use at its first paid step, in whole cents
+// rounded down, plus 1,200, fixed then. Neither is ever set higher; between paid steps the limit is back at zero headroom
+const BUDGETS = { brief: { total: 5_000 }, writer: { more: 1_200 } } as const;
 type Budget = keyof typeof BUDGETS;
 function capFor(s: State, which: Budget): number {
   s.budgets ??= {};
-  if (!s.budgets[which]) {
+  if (which === "brief" && s.budgets.brief?.cap_cents !== BUDGETS.brief.total) {
+    s.budgets.brief = { cap_cents: BUDGETS.brief.total, fixed_at: new Date().toISOString(), use: usageOf(s.clientId!) };
+    save(s);
+  }
+  if (which === "writer" && !s.budgets.writer) {
     const use = usageOf(s.clientId!);
-    s.budgets[which] = { cap_cents: Math.floor(use.cost_microcents / 1_000_000) + BUDGETS[which], fixed_at: new Date().toISOString(), use };
+    s.budgets.writer = { cap_cents: Math.floor(use.cost_microcents / 1_000_000) + BUDGETS.writer.more, fixed_at: new Date().toISOString(), use };
     save(s);
   }
   return s.budgets[which]!.cap_cents;
@@ -459,17 +465,20 @@ test.describe.serial("WL2 part B, the brief", () => {
     const research = ["fetch_official_document", "extract_section", "infer_profile", "sync_awards"];
     await paid(s, "brief", "B7 research", async () => {
       const since = new Date().toISOString();
-      if (!s.times["B7 started"]) {
+      // one press, and one more after Phase 3's output-limit fix (e0d22a3f, af078088): section 674's cut-off answer was never cached, so the
+      // second press calls it fresh and reuses the answers kept; never a third
+      const press = !s.times["B7 started"] ? "B7 started" : !s.times["B7 restarted after the fix"] ? "B7 restarted after the fix" : null;
+      if (press) {
         // the held award sync is due again; the research starts again as the app says once the limit is raised
         show("award sync released", query(`update public.grant_jobs set run_after = now() where id = any(array[${(s.heldAwardJobs ?? []).join(",") || "0"}]::bigint[])
           and status = 'queued' returning id`));
         await open(page, `/clients/${clientId}/grants/${s.grantId}/research`);
         await page.getByRole("button", { name: "Research this funder" }).click();
         const dialog = page.getByRole("dialog", { name: "Research this funder?" });
-        s.evidence.b7_dialog = await dialog.innerText();
+        s.evidence[`b7_dialog ${press}`] = await dialog.innerText();
         await dialog.getByRole("button", { name: "Start research" }).click();
         await expect(page.getByRole("status").filter({ hasText: "Research started" })).toBeVisible({ timeout: 60_000 });
-        stamp(s, "B7 started"); // never pressed again on a rerun: the rerun only lets the worker go on
+        stamp(s, press); // never pressed again on a rerun: the rerun only lets the worker go on
       }
       const runs = await drain(request, (j) => freePlatformJob(j) || (j.client_id === clientId && research.includes(j.kind)), "the research",
         { waitFor: clientId, after: watch(clientId, since) });
@@ -481,5 +490,359 @@ test.describe.serial("WL2 part B, the brief", () => {
     show("research runs", s.evidence.b7_runs);
     show("profiles", s.evidence.b7_profile);
     stamp(s, "B7 done");
+  });
+
+  // The test owner's reading of research version 216 (ruling WL2-d): all 344 statements read against their quotes, and where a statement says
+  // more than its quote, against the stored text around it. These three say the documents leave out what the notice states; every other
+  // statement stands (wl2-prep-report.md, Part B, step 8).
+  const REMOVE = [
+    { id: 1938, why: "The notice says what the letter must contain (Section 4.B.10): an acknowledgment that the applicant plans to conduct assessment activities and plans to apply for FY27 Brownfields Grant funds." },
+    { id: 1939, why: "The notice sets out all four threshold criteria in Section 2.B (applicant eligibility, community involvement, expenditure of existing grant funds, contractors and named subrecipients), and the statements above cover each one." },
+    { id: 1942, why: "The notice lists the Regional Contacts with names, email addresses and phone numbers in Section 1.E; only the NOFO Clauses are outside the documents read." },
+  ];
+
+  test("B8 (step 8): the research review, each statement read against its quote, then its approval", async ({ page, request }) => {
+    test.setTimeout(30 * 60_000);
+    const s = load();
+    if (s.times["B8 done"]) return;
+    const clientId = s.clientId!;
+    await loginWithMfa(page, s.owner!);
+    const research = `/clients/${clientId}/grants/${s.grantId}/research`;
+    await open(page, research);
+    const main = page.getByRole("main");
+    for (const r of REMOVE) {
+      const text = one<{ text: string }>(`select text from public.grant_profile_items where id = ${r.id}`).text;
+      const item = main.getByRole("listitem", { name: text.slice(0, 120), exact: true });
+      if ((await item.count()) === 0) continue; // removed on an earlier run
+      await item.locator("summary", { hasText: "Remove" }).click();
+      const form = item.getByRole("form", { name: `Remove: ${text.slice(0, 80)}` });
+      await form.getByRole("textbox", { name: "Why it is wrong (required)" }).fill(r.why);
+      await form.getByRole("button", { name: "Remove the statement" }).click();
+      await expect(item).toHaveCount(0, { timeout: 60_000 });
+      stamp(s, `B8 removed ${r.id}`);
+    }
+    const review = page.getByRole("region", { name: "Review and approval" });
+    await review.getByRole("checkbox", { name: /^Each source listed is the funder's own official document/ }).check();
+    await review.getByRole("button", { name: "Save review" }).click();
+    await expect(review.getByRole("status")).toHaveText("Review saved.", { timeout: 60_000 });
+    stamp(s, "B8 review saved");
+    await page.getByRole("button", { name: "Approve research" }).click();
+    await expect(page.getByRole("region", { name: "Research status" })).toContainText("Research reviewed on", { timeout: 60_000 });
+    stamp(s, "B8 research approved");
+    // approval drafts the rules and queues the application's re-check: free work, run now
+    show("worker runs (re-check)", await drain(request, freePlatformJob, "the re-check after the research approval"));
+    s.evidence.b8_review = one(`select id, removed_item_ids, removed_notes, licence_checked, reviewed_at, approved_at from public.grant_profile_reviews where profile_id = 216`);
+    s.evidence.b8_drafted = query(`select id, kind, review_state, requirement_text from public.grant_requirements where opportunity_id = ${s.grantId} order by id`);
+    show("research review", s.evidence.b8_review);
+    show("drafted rules", s.evidence.b8_drafted);
+    stamp(s, "B8 done");
+  });
+
+  // The test owner's reading of the 25 drafted rules against their sentences (ruling WL2-d). The eligibility engine (decide.ts) requires each
+  // approved hard rule on its own, so a single entry of Section 2.A's list of eligible entities, or a definition, approved as a rule would
+  // refuse every applicant of another type: their source admits a type, it does not limit applicants to it. Every other rule is approved.
+  const LIST_ENTRY = "One entry in Section 2.A's list of eligible entities: it admits this type of applicant, it does not limit applicants to it. Who may apply is the approved rule built from the whole list.";
+  const REJECT_RULES: Record<number, string> = {
+    1061: "This sentence defines a local government; it does not limit who may apply. Section 2.A also admits 501(c)(3) nonprofit organizations and other entity types.",
+    1062: LIST_ENTRY, 1063: LIST_ENTRY, 1064: LIST_ENTRY, 1065: LIST_ENTRY, 1066: LIST_ENTRY, 1067: LIST_ENTRY, 1069: LIST_ENTRY, 1070: LIST_ENTRY, 1071: LIST_ENTRY,
+  };
+  const APPROVE_RULES = [1058, 1059, 1060, 1068, 1072, 1073, 1074, 1075, 1076, 1077, 1078, 1079, 1080, 1081, 1082];
+  const ruleState = (id: number) => one<{ review_state: string }>(`select review_state from public.grant_requirements where id = ${id}`).review_state;
+
+  test("B9 (step 9): the requirement review, each drafted rule read against its sentence", async ({ page, request }) => {
+    test.setTimeout(30 * 60_000);
+    const s = load();
+    if (s.times["B9 done"]) return;
+    await loginWithMfa(page, s.owner!);
+    const path = `/clients/${s.clientId}/grants/${s.grantId}/requirements`;
+    await open(page, path);
+    const main = page.getByRole("main");
+    if (!s.times["B9 review saved"]) {
+      // both official sources read in full; the record's one eligibility sentence points to the notice and sets no rule itself
+      for (const radio of await main.getByRole("region", { name: "Sources to read" }).getByRole("radio", { name: "Read in full" }).all()) await radio.check();
+      const sentences = main.getByRole("group", { name: /^Sentence \d+:/ });
+      await expect(sentences).toHaveCount(1);
+      await expect(sentences.first()).toContainText("See Section 2 of the full announcement for eligibility.");
+      await sentences.first().getByRole("radio", { name: "No requirement" }).check();
+      await main.getByRole("button", { name: "Save the review" }).click();
+      await expect(main.getByRole("status").filter({ hasText: "Saved." })).toBeVisible({ timeout: 60_000 });
+      await expect(main.getByRole("region", { name: "This version's review" })).toContainText("Complete: every source read and every sentence resolved.");
+      stamp(s, "B9 review saved");
+    }
+    const decisions = main.getByRole("region", { name: "Your decisions" });
+    for (const id of [...APPROVE_RULES, ...Object.keys(REJECT_RULES).map(Number)]) {
+      if (ruleState(id) !== "pending") continue;
+      const text = one<{ requirement_text: string }>(`select requirement_text from public.grant_requirements where id = ${id}`).requirement_text;
+      const item = decisions.getByRole("listitem").filter({ hasText: text.slice(0, 70) });
+      if (APPROVE_RULES.includes(id)) {
+        await item.getByRole("button", { name: "Approve", exact: true }).click();
+      } else {
+        await item.locator("summary", { hasText: "Reject" }).click();
+        const reject = item.getByRole("form", { name: /^Reject: / });
+        await reject.getByLabel("Why it is rejected (required)").fill(REJECT_RULES[id]!);
+        await reject.getByRole("button", { name: "Reject the rule" }).click();
+      }
+      await expect.poll(() => ruleState(id), { timeout: 60_000 }).toBe(APPROVE_RULES.includes(id) ? "approved" : "rejected");
+      await open(page, path); // the refreshed list, for the next rule
+    }
+    stamp(s, "B9 rules decided");
+    await drain(request, freePlatformJob, "the re-checks before the review's approval");
+    await open(page, path);
+    await main.getByRole("region", { name: "Your decisions" }).getByRole("button", { name: "Approve the review" }).click();
+    await expect(main.getByRole("region", { name: "This version's review" })).toContainText("Approved", { timeout: 60_000 });
+    stamp(s, "B9 review approved");
+    show("worker runs (re-check)", await drain(request, freePlatformJob, "the re-check after the review's approval"));
+    s.evidence.b9_rules = query(`select id, origin, kind, review_state, review_note from public.grant_requirements where opportunity_id = ${s.grantId} order by id`);
+    s.evidence.b9_review = one(`select id, sources_read, missing_sources, no_requirement, eligibility_text_resolved, outcome, approved_at from public.grant_requirement_reviews
+      where opportunity_id = ${s.grantId}`);
+    show("rules", s.evidence.b9_rules);
+    show("requirement review", s.evidence.b9_review);
+    stamp(s, "B9 done");
+  });
+
+  // Step 10: each approved rule with no comparator of its own (`other`) is judged by hand on the application page and confirmed, as a fact
+  // the test owner checked for this local test application; then the check runs again until it reads Eligible.
+  const MEETS_2A = "Met: the customer is a 501(c)(3) nonprofit organization (its confirmed type of organization), an eligible entity under Section 2.A, and its application answers each Section 2.B threshold item.";
+  const NOT_C4 = "Met: the customer is a 501(c)(3) nonprofit organization, not a 501(c)(4) organization (its confirmed type of organization).";
+  const JUDGE: Record<number, string> = {
+    1058: MEETS_2A, 1059: MEETS_2A, 1073: MEETS_2A, 1074: MEETS_2A, 1082: MEETS_2A, 1075: NOT_C4, 1076: NOT_C4,
+    1077: "Met: the customer has no open or pending Community-wide Assessment Grant for States and Tribes; it has had no EPA Brownfields grant.",
+    1078: "Met: the customer is not excluded from participation in Federal Assistance programs (checked by hand by the test owner).",
+    1079: "Met: the customer is not an Intertribal consortium, so this does not apply to it.",
+    1080: "Met: the customer has no open EPA Brownfields Assessment or Multipurpose Grant, so the drawdown test does not apply to it.",
+    1081: "Met: the customer's UEI is registered to its own SAM.gov account (checked by hand by the test owner).",
+  };
+  const CONFIRM = "Checked by the test owner against the customer's confirmed facts and the notice, for a local test application.";
+
+  test("B10 (step 10): the rules judged by hand, then the check again until it reads Eligible", async ({ page, request }) => {
+    test.setTimeout(30 * 60_000);
+    const s = load();
+    if (s.times["B10 done"]) return;
+    await loginWithMfa(page, s.owner!);
+    const path = `/clients/${s.clientId}/grants/applications/${s.appId}`;
+    const judgement = (id: number) => query<{ state: string }>(`select f.state from public.grant_facts f where f.workspace_id = ${s.workspaceId}
+      and f.requirement_id = ${id} and f.state in ('unconfirmed', 'confirmed') order by f.id desc limit 1`)[0]?.state ?? null;
+    for (const [key, note] of Object.entries(JUDGE)) {
+      const id = Number(key);
+      if (judgement(id) === "confirmed") continue;
+      const text = one<{ requirement_text: string }>(`select requirement_text from public.grant_requirements where id = ${id}`).requirement_text;
+      await open(page, path);
+      const item = page.getByRole("region", { name: "Judged by hand" }).getByRole("listitem").filter({ hasText: text.slice(0, 70) }).first();
+      if (judgement(id) === null) {
+        await item.getByLabel("Does the customer meet it? (required)").selectOption({ label: "Yes, it is met" });
+        await item.getByLabel("What it rests on (required)").fill(note);
+        await item.getByRole("button", { name: "Record judgement" }).click();
+        await expect(item.getByRole("status")).toHaveText("Recorded. An owner or admin confirms it, and then the check runs again.", { timeout: 60_000 });
+      }
+      await item.getByLabel("Your note (required)").fill(CONFIRM);
+      await item.getByRole("button", { name: "Confirm judgement" }).click();
+      await expect(item.getByRole("status")).toHaveText("Confirmed. The check runs again shortly.", { timeout: 60_000 });
+      stamp(s, `B10 judged ${id}`);
+    }
+    show("worker runs (re-checks)", await drain(request, freePlatformJob, "the re-checks after the judgements"));
+    const latest = () => one<{ decision: string; reasons: string[]; trigger: string }>(`select k.decision, k.reasons, k.trigger from public.grant_applications a
+      join public.grant_eligibility_checks k on k.id = a.latest_check_id where a.id = ${s.appId}`);
+    s.evidence.b10_check = latest();
+    s.evidence.b10_findings = query(`select f.kind, f.outcome, f.severity, f.cause, left(f.requirement_text, 90) as rule, f.missing from public.grant_applications a
+      join public.grant_eligibility_findings f on f.check_id = a.latest_check_id where a.id = ${s.appId} and f.outcome <> 'met' order by f.id`);
+    save(s);
+    show("check", s.evidence.b10_check);
+    show("findings not met", s.evidence.b10_findings);
+    if (latest().decision !== "eligible") {
+      // the procedure's "Check eligibility again", once, as the page offers it
+      await open(page, path);
+      await page.getByRole("button", { name: "Check eligibility again" }).click();
+      await drain(request, freePlatformJob, "the check again");
+      s.evidence.b10_check_again = latest();
+      save(s);
+      show("check again", s.evidence.b10_check_again);
+    }
+    expect(latest().decision, "the application reads Eligible").toBe("eligible");
+    stamp(s, "B10 done");
+  });
+
+  const briefOf = (appId: number) => query<Record<string, unknown> & { id: number; status: string }>(`select id, version, status, test_data, fail_code, stale_reason,
+    recommendation_proposed, recommendation_cap, dropped, built_at from public.grant_strategy_briefs where application_id = ${appId} order by id desc limit 1`)[0] ?? null;
+
+  test("B12 (steps 11 and 12): strategy research, then the brief built by the model", async ({ page, request }) => {
+    test.setTimeout(60 * 60_000);
+    const s = load();
+    if (s.times["B12 done"]) return;
+    const clientId = s.clientId!;
+    await loginWithMfa(page, s.owner!);
+    const strategy = `/clients/${clientId}/grants/applications/${s.appId}/strategy`;
+    await drain(request, freePlatformJob, "the re-checks before the brief"); // GR058 refuses the build while a re-check waits
+    if (!s.times["B11 strategy started"]) {
+      await open(page, strategy);
+      const start = page.getByRole("button", { name: "Start strategy research" });
+      if (await start.isVisible()) {
+        await start.click();
+        await page.getByRole("dialog", { name: "Start strategy research?" }).getByRole("button", { name: "Start" }).click();
+      }
+      stamp(s, "B11 strategy started");
+      await drain(request, freePlatformJob, "the re-checks after strategy research started");
+    }
+    await paid(s, "brief", "B12 brief", async () => {
+      const since = new Date().toISOString();
+      if (!s.times["B12 build pressed"]) {
+        await open(page, strategy);
+        await page.getByRole("button", { name: "Build the strategy brief" }).click();
+        const dialog = page.getByRole("dialog", { name: "Build the strategy brief?" });
+        s.evidence.b12_dialog = await dialog.innerText();
+        await dialog.getByRole("button", { name: "Build the brief" }).click();
+        await expect(dialog).toBeHidden({ timeout: 60_000 }); // a refusal stays in the dialog with its words, and the test stops here
+        stamp(s, "B12 build pressed"); // never pressed again on a rerun
+      }
+      show("worker runs (brief)", await drain(request, (j) => freePlatformJob(j) || (j.client_id === clientId && j.kind === "build_brief"), "the brief",
+        { waitFor: clientId, after: watch(clientId, since) }));
+    });
+    const brief = briefOf(s.appId!);
+    s.evidence.b12_brief = brief;
+    s.evidence.b12_runs = query(`select workflow, step, outcome, error_code, model, input_tokens, output_tokens, cost_microcents, created_at from public.grant_research_runs
+      where client_id = ${clientId} and brief_id = ${brief?.id ?? 0} order by id`);
+    save(s);
+    show("brief", brief);
+    show("brief runs", s.evidence.b12_runs);
+    expect(brief?.status, "the brief is built").toBe("ready");
+    stamp(s, "B12 done");
+  });
+
+  // Steps 13 to 15 as the test owner of this local test application (ruling WL2-d): the client's two confirmations and each missing item
+  // accepted with a note (a fact added now would change the brief's inputs and send it back to be built and paid for again), the grant
+  // professional's review waived point by point, then submitted and approved as Proceed, or stopped with the page's words if it is not offered.
+  const WHO = "The test owner";
+  const ROLE = "Test owner of this local test application";
+  test("B13 to B15 (steps 13 to 15): confirmations, missing items, the waiver, submission and approval as Proceed", async ({ page, request }) => {
+    test.setTimeout(30 * 60_000);
+    const s = load();
+    if (s.times["B15 done"]) return;
+    await loginWithMfa(page, s.owner!);
+    const strategy = `/clients/${s.clientId}/grants/applications/${s.appId}/strategy`;
+    const record = async (form: ReturnType<Page["getByRole"]>, note: string) => {
+      await form.getByLabel("Who confirmed it").fill(WHO);
+      await form.getByLabel("Their role").fill(ROLE);
+      await form.getByLabel("How it was confirmed (required)").fill(note);
+      await form.getByRole("button", { name: "Record it" }).click();
+    };
+    const review = page.getByRole("region", { name: "Client confirmations and review" });
+    if (!s.times["B13 confirmations"]) {
+      await open(page, strategy);
+      for (const [name, done] of [["Client confirmation of the objectives", "Objectives confirmed by"], ["Client confirmation of the budget", "Budget confirmed by"]] as const) {
+        if ((await review.textContent())?.includes(done)) continue;
+        const form = page.getByRole("form", { name });
+        if (!(await form.isVisible())) await page.locator("summary", { hasText: name }).click();
+        await record(form, "Confirmed by the test owner, by hand, for a test application.");
+        await expect(review).toContainText(`${done} ${WHO}`, { timeout: 60_000 });
+      }
+      stamp(s, "B13 confirmations");
+    }
+    // each missing item, accepted with a note
+    for (let i = 0; i < 60; i++) {
+      await open(page, strategy);
+      const open_ = page.getByRole("list", { name: "Missing items" }).getByRole("listitem").filter({ has: page.locator("summary") });
+      if ((await open_.count()) === 0) break;
+      const item = open_.first();
+      const words = (await item.innerText()).split("\n")[0]!.trim();
+      const accepted = () => one<{ n: number }>(`select count(*)::int as n from public.grant_step_signoffs where application_id = ${s.appId} and step_key like 'evidence:%'`).n;
+      const before = accepted();
+      await item.locator("summary").first().click();
+      await record(item.getByRole("form").first(), "Accepted by the test owner, by hand, for a test application: the writer goes on without this item.");
+      await expect.poll(accepted, { timeout: 60_000 }).toBe(before + 1);
+      s.evidence[`b13_accepted ${i}`] = words;
+      stamp(s, `B13 accepted ${i}`);
+    }
+    if (!s.times["B13 waiver"]) {
+      await open(page, strategy);
+      await page.locator("summary", { hasText: "Grant professional's review" }).click();
+      const form = page.getByRole("form", { name: "Grant professional's review" });
+      await form.getByRole("radio", { name: /Waive/ }).check();
+      for (const box of await form.getByRole("checkbox").all()) await box.check();
+      await record(form, "Waived point by point by the test owner: this is a local test brief, and no grant professional reviews it.");
+      await expect(page.getByRole("main")).toContainText("Not reviewed by a grant professional", { timeout: 60_000 });
+      stamp(s, "B13 waiver");
+    }
+    await drain(request, freePlatformJob, "the re-checks the confirmations queued");
+    if (!s.times["B14 submitted"]) {
+      await open(page, strategy);
+      await page.getByRole("button", { name: "Submit for approval" }).click();
+      await expect(page.getByRole("status").filter({ hasText: "Submitted for approval" })).toBeVisible({ timeout: 60_000 });
+      stamp(s, "B14 submitted");
+    }
+    await drain(request, freePlatformJob, "the re-checks the submission queued");
+    await open(page, strategy);
+    const approve = page.getByRole("form", { name: "Approve the brief" });
+    s.evidence.b15_form = await approve.innerText();
+    save(s);
+    if ((await approve.getByRole("radio", { name: "Proceed" }).count()) === 0) throw new Error(`Proceed is not offered: ${s.evidence.b15_form}`);
+    await approve.getByRole("radio", { name: "Proceed" }).check();
+    await approve.getByLabel("Note").fill("Approved for writing by the test owner of this local test application. The research, the requirement review and the customer's facts were checked by hand.");
+    await approve.getByRole("button", { name: "Approve" }).click();
+    await expect(page.getByRole("region", { name: "Status and approval" })).toContainText("Proceed", { timeout: 60_000 });
+    stamp(s, "B15 approved");
+    await drain(request, freePlatformJob, "the re-checks the approval queued");
+    s.evidence.b15_brief = one(`select id, status, recommendation, recommendation_note, recommendation_cap, professional_review, approved_at, test_data from public.grant_strategy_briefs where id = ${briefOf(s.appId!)!.id}`);
+    s.evidence.b15_app = one(`select stage, eligibility_decision from public.grant_applications where id = ${s.appId}`);
+    show("approved brief", s.evidence.b15_brief);
+    show("application", s.evidence.b15_app);
+    stamp(s, "B15 done");
+  });
+
+  test("B16 (step 16): getWriterPacket returns a packet, not a block", async () => {
+    const s = load();
+    // the app's own function under the owner's session (it reads through row-level security), run by tsx with the server-only preload as the
+    // repository's scripts run; the sign-in travels in the child's environment only, never printed
+    const code = `(async () => {
+      const { createClient } = require("@supabase/supabase-js");
+      const { Secret, TOTP } = require("otpauth");
+      const { getWriterPacket } = require("./src/lib/grants/handoff/packet.ts");
+      const o = JSON.parse(process.env.WL2_OWNER);
+      const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+      const signIn = await db.auth.signInWithPassword({ email: o.email, password: o.password });
+      if (signIn.error) throw signIn.error;
+      const factors = await db.auth.mfa.listFactors();
+      const mfa = await db.auth.mfa.challengeAndVerify({ factorId: factors.data.totp[0].id, code: new TOTP({ secret: Secret.fromBase32(o.totpSecret) }).generate() });
+      if (mfa.error) throw mfa.error;
+      const p = await getWriterPacket(db, Number(process.env.WL2_APP));
+      console.log(JSON.stringify("blocked" in p ? { blocked: p.blocked, step: p.step } : {
+        packet: true, application: p.application, decision: p.eligibility.decision, aiRule: p.aiUse.rule, scope: p.aiUse.scope,
+        rubric: p.rubric.published ? p.rubric.criteria.length : "not published", versions: p.versions,
+      }));
+    })().catch((e) => { console.error(e && e.code ? e.code : String(e)); process.exit(1); });`;
+    const out = execFileSync(process.execPath, ["node_modules/tsx/dist/cli.mjs", "--require", "./scripts/server-only-preload.cjs", "-e", code],
+      { encoding: "utf8", env: { ...process.env, WL2_OWNER: JSON.stringify(s.owner), WL2_APP: String(s.appId) } });
+    const result = JSON.parse(out.trim().split("\n").at(-1)!) as { packet?: true; blocked?: unknown };
+    s.evidence.b16_packet = result;
+    save(s);
+    show("writer packet", result);
+    expect(result.packet, `a packet, not a block: ${JSON.stringify(result.blocked ?? null)}`).toBe(true);
+    stamp(s, "B16 done");
+  });
+});
+
+// ================================================================ part C, the writer (ruling WL2-f: the funder's documents state no AI rule, so the
+// app keeps the model to the plan notes and the review; each section is written by hand as staff, and a staff budget is confirmed by hand)
+
+test.describe.serial("WL2 part C, the writer", () => {
+  test.skip(PART !== "C", "WL2_PART is not C");
+
+  test("C1: Start writing (the live take), free", async ({ page }) => {
+    const s = load();
+    if (!s.times["C1 started"]) {
+      await loginWithMfa(page, s.owner!);
+      await open(page, `/clients/${s.clientId}/grants/applications/${s.appId}/writing`);
+      await page.getByRole("button", { name: "Start writing" }).click();
+      await expect(page).toHaveURL(new RegExp(`/applications/${s.appId}/writing/plan$`), { timeout: 120_000 });
+      stamp(s, "C1 started");
+    }
+    const proposal = one<{ id: number; data_origin: string; plan_unplaced: unknown; plan_hand_checks: unknown }>(`select id, data_origin, plan_unplaced, plan_hand_checks
+      from public.grant_proposals where application_id = ${s.appId}`);
+    s.evidence.c1_proposal = proposal;
+    s.evidence.c1_sections = query(`select id, position, title, required, limit_kind, limit_value, word_budget, jsonb_array_length(to_jsonb(criterion_ref_keys)) as criteria
+      from public.grant_proposal_sections where proposal_id = ${proposal.id} order by position`);
+    s.evidence.c1_stage = one(`select stage from public.grant_applications where id = ${s.appId}`);
+    save(s);
+    show("proposal", proposal);
+    show("plan sections", s.evidence.c1_sections);
+    show("stage", s.evidence.c1_stage);
   });
 });
