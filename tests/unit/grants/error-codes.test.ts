@@ -88,3 +88,32 @@ test("Phase 3's codes say exactly what the Phase 3 global constraints say", () =
   expect(raised).toContain("GR057"); // Task 48a fix round 1 (m-3): grant_watched_page_add, for a grant that is not a staff program
   expect(raised).toContain("GR058"); // final review I-1 (b): grant_brief_request, while a re-check of the application is queued or running
 });
+
+// Phase 4 (writer spec §16.6): GR100 to GR120, each with its exact words
+test("Phase 4's codes say exactly what the Phase 4 global constraints say", () => {
+  const words: Record<string, string> = {
+    GR100: "The research for this application is not ready for writing. Open the Strategy page to see what is missing.",
+    GR101: "The research changed since this text was written. Take the new research before going on.",
+    GR102: "Test data cannot be released to the client or exported as a client package.",
+    GR103: "Confirm the application plan before writing sections.",
+    GR104: "A section is over the funder's limit. Shorten it before going on.",
+    GR105: "Some sentences are not linked to a verified source, or a required section has no text. Fix them before going on.",
+    GR106: "Some text still says information is needed. Fill it in or remove it before going on.",
+    GR107: "Every budget line needs an amount and where the amount comes from.",
+    GR108: "The budget total is outside the award range the funder states.",
+    GR109: "Run the internal review on the current text before this step.",
+    GR110: "Resolve every critical review finding before this step.",
+    GR111: "Build the client package from the current text, and let it pass every check, before releasing it to the client.",
+    GR112: "A grant professional's review, or an owner's or admin's waiver of each listed point, is needed before approval.",
+    GR113: "Only an owner or admin can do this.",
+    GR114: "This funder's rule does not allow AI-written text. Rewrite the marked sections by hand.",
+    GR115: "This export can no longer be rebuilt exactly. Create a new export.",
+    GR116: "The PDF cannot show some characters in this text. Replace them, or export DOCX only.",
+    GR117: "This source is not part of the research this text was written from.",
+    GR118: "The funder's documents we read list no application questions or criteria. Add them on the Funder research page before planning.",
+    GR119: "Tick each item that must be checked by hand before approval.",
+    GR120: "Writing cannot start yet: the research handoff is not switched on in this build.",
+  };
+  expect(Object.keys(words)).toHaveLength(21);
+  for (const [code, text] of Object.entries(words)) expect(CODE_MESSAGES[code], code).toBe(text);
+});

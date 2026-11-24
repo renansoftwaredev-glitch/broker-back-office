@@ -819,10 +819,11 @@ export function setDemoClient(clientId: number, demo: boolean): void {
 
 // ES-2a fix round 1 (items 9, 15): puts one box for the link's signer on page 1 of its request (as fractions of the page), as the editor's send
 // would; the superuser writes it, the request being out already.
-export function addSigningField(token: string, kind: "signature" | "text", box: { x: number; y: number; w: number; h: number }): void {
+export function addSigningField(token: string, kind: "signature" | "initials" | "text", box: { x: number; y: number; w: number; h: number }): void {
   const [x, y, w, h] = [box.x, box.y, box.w, box.h].map(Number);
+  const known = ({ signature: "signature", initials: "initials", text: "text" } as const)[kind]; // never a word from outside into the SQL
   superuser(
-    `insert into public.signing_fields (client_id, request_id, signer_position, kind, page, x, y, w, h, required) select client_id, request_id, position, '${kind === "text" ? "text" : "signature"}', 1, ${x}, ${y}, ${w}, ${h}, ${kind === "signature"} from public.signing_signers where token_hash = decode('${tokenHash(token).slice(2)}', 'hex') returning id`,
+    `insert into public.signing_fields (client_id, request_id, signer_position, kind, page, x, y, w, h, required) select client_id, request_id, position, '${known}', 1, ${x}, ${y}, ${w}, ${h}, ${known !== "text"} from public.signing_signers where token_hash = decode('${tokenHash(token).slice(2)}', 'hex') returning id`,
   );
 }
 

@@ -13,7 +13,7 @@ do $$ begin
   delete from public.agencies;
 end $$;
 
--- Phase 3 Task 44 fix round 1 (ruling T44-c; task-44-review.md I-1, M-7, M-8): 20261124000147.
+-- Phase 3 Task 44 fix round 1 (ruling T44-c; task-44-review.md I-1, M-7, M-8): 20261124100147.
 --  * I-1: a grant entered by hand and then checked tells owners and admins once: grant_program_verify, on a grant that exists, deletes that grant's
 --    unread "A grant is waiting for review" notices, as it already did for a grant it creates (ruling T43a-c). A notice someone read stays.
 --  * M-7: grant_program_candidate_add files a lead under the agency of the client p.client_id names (the caller must reach that client as staff

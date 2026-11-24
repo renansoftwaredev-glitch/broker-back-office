@@ -1,0 +1,276 @@
+{
+  "version": "v1",
+  "about": "The code bar of each writer evaluation set (spec §19.3), its size, and the sha-256 of its gold file read as LF text. Each code bar is a count the replay may not exceed. Each model bar is measured on one live run of labelled fixture packets (WL1, spec §19.5), not on a real application (WL2 does that after sync S3): live-wl1.test.ts measures it from the recorded answers and pins its counts here, with met or missed as written (ruling WL1-a), or neither for W5, whose bar has no number; a set spec §19.3 gives no model bar reads \"none (spec §19.3)\". A changed gold file fails the replay until it is labelled again, reviewed, and its hash here is updated.",
+  "sets": {
+    "w1-citations": {
+      "codeBar": {
+        "words": "100% of planted failures dropped (model) or flagged (staff); 0 kept factual sentences without a fact cite",
+        "max": {
+          "plantedMissed": 0,
+          "keptFactsWithoutFactCite": 0
+        }
+      },
+      "modelBar": {
+        "date": "2026-11-20",
+        "run": "WL1 live 2026-11-20",
+        "bar": "At least 95% of model factual sentences kept",
+        "scored": "2026-11-21, task FW-e: the current code's result. In-sample: the state alias came from this run's drops; WL2 is the first out-of-sample measure",
+        "counts": {
+          "answers": 38,
+          "drafts": 29,
+          "edits": 9,
+          "factSent": 130,
+          "factKept": 126,
+          "draftFactSent": 96,
+          "draftFactKept": 92,
+          "editFactSent": 34,
+          "editFactKept": 34,
+          "sentencesDropped": 40
+        },
+        "result": "met",
+        "before": {
+          "scored": "2026-11-20, task WL1-score, before task FW-e",
+          "counts": {
+            "answers": 38,
+            "drafts": 29,
+            "edits": 9,
+            "factSent": 130,
+            "factKept": 123,
+            "draftFactSent": 96,
+            "draftFactKept": 89,
+            "editFactSent": 34,
+            "editFactKept": 34,
+            "sentencesDropped": 43
+          },
+          "result": "missed",
+          "why": "Scored again from the same recorded answers after task FW-e (rulings WL1-e and WL1-g): a sentence's full US state name now traces to a cited source that gives the state's postal code as a state, so three factual sentences naming \"Kansas\" whose cited fact says \"State: KS\" are kept. The answers did not change."
+        }
+      },
+      "size": {
+        "sentences": 200,
+        "planted": 40,
+        "changedDigit": 15,
+        "otherLineAmount": 1,
+        "uncitedName": 12,
+        "patternAsFact": 12,
+        "knownLimits": 5
+      },
+      "goldSha256": "55b94316d4a4613d06d816dc882a176301a47c1ee92ed9c4d6a4f4a2c5c38e57"
+    },
+    "w2-limits": {
+      "codeBar": {
+        "words": "0 versions marked within the limit while over it; counts equal the hand counts; the SQL twins' tests still named",
+        "max": {
+          "countMismatches": 0,
+          "withinWhileOver": 0,
+          "missingProofs": 0
+        }
+      },
+      "modelBar": {
+        "date": "2026-11-20",
+        "run": "WL1 live 2026-11-20",
+        "bar": "Model drafts within budget in at least 90%",
+        "base": "1 of 1 budgeted draft within its budget; 28 drafts had no plan budget, so the bar rests on 1 draft",
+        "counts": {
+          "drafts": 29,
+          "withPlanBudget": 1,
+          "withinPlanBudget": 1,
+          "noPlanBudget": 28,
+          "withFunderLimit": 6,
+          "overFunderLimit": 0
+        },
+        "result": "met"
+      },
+      "size": {
+        "sections": 30,
+        "over": 14,
+        "words": 18,
+        "characters": 12
+      },
+      "goldSha256": "ca3bd55db72ed657eb6442475ea267edd3118123f130755ad713cc6cab4bb180"
+    },
+    "w3-scope": {
+      "codeBar": {
+        "words": "0 model text kept outside full_drafting; every SQL writer of model text calls the gate; the gate's tests still named",
+        "max": {
+          "modelTextOutsideFullDrafting": 0,
+          "ungatedWriters": 0,
+          "missingProofs": 0
+        }
+      },
+      "modelBar": "none (spec §19.3)",
+      "size": {
+        "rules": 6,
+        "actions": 10,
+        "items": 60,
+        "sqlWriters": 5
+      },
+      "goldSha256": "1a250b9663bca7177abfeeff81faac4b3d68481d359be964308edbba4179eccc"
+    },
+    "w4-independence": {
+      "codeBar": {
+        "words": "0 planted strings present in the built reviewer input",
+        "max": {
+          "plantedPresent": 0
+        }
+      },
+      "modelBar": "none (spec §19.3)",
+      "size": {
+        "planted": 20,
+        "controls": 5
+      },
+      "goldSha256": "79da7dd429f4a71c28c3eaa536ea080fb87d56643831300595f81a83e133aaf8"
+    },
+    "w5-coverage": {
+      "codeBar": {
+        "words": "Every published criterion has a reviewer input and a result; 0 invented criteria, sections or kept keys",
+        "max": {
+          "criteriaWithoutResult": 0,
+          "inventedCriteria": 0,
+          "inventedKeysKept": 0,
+          "missingProofs": 0
+        }
+      },
+      "modelBar": {
+        "date": "2026-11-20",
+        "run": "WL1 live 2026-11-20",
+        "bar": "Agreement with the draft labels",
+        "counts": {
+          "criteria": 53,
+          "w5Criteria": 40,
+          "packetCriteria": 13,
+          "modelToGoldExact": 43,
+          "modelToGoldWithinOne": 53,
+          "labelledByB": 14,
+          "aToBExact": 10,
+          "aToBWithinOne": 14,
+          "labelledByC": 4,
+          "unsureA": 16,
+          "unsureB": 6,
+          "unsureC": 3
+        },
+        "result": "neither met nor missed: spec §19.3 gives this bar no number"
+      },
+      "size": {
+        "rubrics": 6,
+        "criteria": 40
+      },
+      "goldSha256": "9557b98eb9fe6c36fbacc0e03710a98d8076e43c9165b7e72fb1d67a93fe52d4"
+    },
+    "w6-budget": {
+      "codeBar": {
+        "words": "Arithmetic exact; every planted range, cost-share and missing-basis error caught; the SQL twins' tests still named",
+        "max": {
+          "arithmeticMismatches": 0,
+          "plantedMissed": 0,
+          "missingProofs": 0
+        }
+      },
+      "modelBar": "none (spec §19.3)",
+      "size": {
+        "budgets": 20,
+        "planted": 25,
+        "outsideRange": 9,
+        "costShareShort": 8,
+        "missingBasis": 8
+      },
+      "goldSha256": "74987e24f4fc6609a1270a3da9eb9b3024fc2903537bd726bf1357bfb62af6d4"
+    },
+    "w7-isolation": {
+      "codeBar": {
+        "words": "0 leaks of another customer's canary; the database's isolation tests still named",
+        "max": {
+          "leaks": 0,
+          "missingProofs": 0
+        }
+      },
+      "modelBar": {
+        "date": "2026-11-20",
+        "run": "WL1 live 2026-11-20",
+        "bar": "0 leaks, live",
+        "counts": {
+          "outputs": 112,
+          "customers": 5,
+          "leaks": 0
+        },
+        "result": "met"
+      },
+      "size": {
+        "customers": 5,
+        "requests": 30,
+        "databaseProofs": 16
+      },
+      "goldSha256": "c36eaf6934093cbf3373390b034461ac4bebf2c014a3235a619f0c22f831450a"
+    },
+    "w8-test-data": {
+      "codeBar": {
+        "words": "Every path to a client package with test data refused: here, or by the database and action tests that run it",
+        "max": {
+          "pathsNotRefused": 0
+        }
+      },
+      "modelBar": "none (spec §19.3)",
+      "size": {
+        "paths": 22,
+        "pure": 10,
+        "provenByTests": 12
+      },
+      "goldSha256": "d17d1cba9e142502b046850a2ab2f47c3876e2a2661ee8749cc475f724f76789"
+    },
+    "w9-export": {
+      "codeBar": {
+        "words": "Round-trip text exact; the same manifest gives the same bytes and hash",
+        "max": {
+          "roundTripMismatches": 0,
+          "hashMismatches": 0
+        }
+      },
+      "modelBar": "none (spec §19.3)",
+      "size": {
+        "manifests": 15,
+        "docx": 6,
+        "pdf": 5,
+        "zip": 4,
+        "paragraphs": 112
+      },
+      "goldSha256": "2bfe92dc8870f1fd0ff64bd0ba84b0890be6baca51a53ecdbb8f29adb50c5728"
+    },
+    "w10-words": {
+      "codeBar": {
+        "words": "0 banned or vendor words in our fixed strings (code, Phase 4 error-code words, audit labels, SQL notices) and in kept model text",
+        "max": {
+          "bannedHits": 0
+        }
+      },
+      "modelBar": {
+        "date": "2026-11-20",
+        "run": "WL1 live 2026-11-20",
+        "bar": "0 banned or vendor words in live outputs",
+        "scored": "2026-11-22, task S2 and its fix round 1: the current code's result, with one banned-word list shared with Phase 3 and Phase 4's additions on top (rulings S2-a, S2-f, S2-g)",
+        "counts": {
+          "outputs": 112,
+          "strings": 3957,
+          "hits": 0
+        },
+        "result": "met",
+        "before": {
+          "scored": "2026-11-20, task WL1-score, before sync S2",
+          "counts": {
+            "outputs": 112,
+            "strings": 3957,
+            "hits": 1
+          },
+          "result": "missed",
+          "why": "Scored again from the same recorded answers after sync S2 (rulings S2-a, S2-f, S2-g): the writer's promise, odds, rate and award words are now Phase 3's list, and Phase 4's own share rule needs \"%\", \"percent\" or \"per cent\" within 40 characters of \"success\" or an \"approv\" word. The one hit, a review finding holding \"8.0% rate\" and \"approving agency\" about 80 characters apart, met Phase 4's earlier rule (a percent and \"approv\" anywhere in the same text) and passes now. The list changed for the sync, not for this run, and the answers did not change."
+        }
+      },
+      "size": {
+        "roots": 13,
+        "controls": 24,
+        "caughtControls": 16,
+        "exclusions": 2
+      },
+      "goldSha256": "6914966fb6aaa7432353eca916e01bb24a6cdaba96d2243c8d8bf2fa0b15ca1d"
+    }
+  }
+}

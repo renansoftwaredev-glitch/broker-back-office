@@ -1,0 +1,94 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "nih-review-only.review.c-2410",
+  "kind": "grant_review",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 2717,
+    "output": 1459
+  },
+  "costMicrocents": 4004800,
+  "answer": {
+    "level": "does_not_meet",
+    "reason": "None of the three sections says anything about the team's expertise or the environment and resources for the work. Each has only a generic framing sentence and a sentence that points to the project summary without describing it. The only cited source describes the test strip, not the people, facilities or equipment. The length limits are not at risk.",
+    "findings": [
+      {
+        "severity": "critical",
+        "kind": "unmet_requirement",
+        "sectionId": 2,
+        "sentenceIds": [
+          1,
+          2
+        ],
+        "evidenceRefKeys": [],
+        "text": "The Research Strategy does not address the criterion. It names no investigators, no relevant expertise or track record, and no facilities, equipment, clinic access or institutional support for building and testing a sodium test strip at rural clinics.",
+        "advice": "Add content on who will do the work and why they are qualified (assay chemistry, device development, clinical testing). Describe the labs, equipment and rural clinic partners available. Support each point with sources from the client.",
+        "suggestedText": null
+      },
+      {
+        "severity": "critical",
+        "kind": "unmet_requirement",
+        "sectionId": 1,
+        "sentenceIds": [
+          1,
+          2
+        ],
+        "evidenceRefKeys": [],
+        "text": "The Specific Aims give no sign that the team or setting can carry out the aims. A brief statement of team strengths and key resources is missing.",
+        "advice": "Add one or two sentences naming the team's relevant expertise and the main resources, such as lab capacity and clinic partners. Base them on facts the client supplies, within the 500-word limit.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 3,
+        "sentenceIds": [
+          1,
+          2
+        ],
+        "evidenceRefKeys": [],
+        "text": "The Project Narrative gives no information on the team or resources. The packet also has no source on personnel, facilities or partners, so no claim on this criterion could be supported yet.",
+        "advice": "Collect from the client the biosketch details, facilities and equipment descriptions, and letters or facts on clinic partnerships. Cite them in the text and keep the narrative under 1,000 characters.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "unsupported_claim",
+        "sectionId": 2,
+        "sentenceIds": [
+          2
+        ],
+        "evidenceRefKeys": [
+          "fact:-2104"
+        ],
+        "text": "Sentence 2 says the project is described in the client's own words, but it describes nothing. The cited source does not say it is in the client's words. The same sentence appears in sections 1 and 3.",
+        "advice": "Replace sentence 2 in each section with an actual statement of the project drawn from the cited summary: a paper test strip that reads blood sodium at rural clinics.",
+        "suggestedText": null
+      },
+      {
+        "severity": "minor",
+        "kind": "clarity",
+        "sectionId": 1,
+        "sentenceIds": [
+          1
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 1 in each section is generic filler that tells reviewers nothing. The same sentence repeats in sections 2 and 3.",
+        "advice": "Remove the filler sentence or replace it with a specific opening statement suited to each section.",
+        "suggestedText": null
+      },
+      {
+        "severity": "human_judgement",
+        "kind": "missing_evidence",
+        "sectionId": 2,
+        "sentenceIds": [],
+        "evidenceRefKeys": [],
+        "text": "Only the client knows who is on the team, what facilities and partners they have, and which strengths to stress for this criterion.",
+        "advice": "Ask the client to confirm the key personnel, their roles, the institutional resources and the rural clinic sites, and which of these to feature.",
+        "suggestedText": null
+      }
+    ]
+  }
+}

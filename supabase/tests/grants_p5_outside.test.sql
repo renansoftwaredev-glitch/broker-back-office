@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(27);
+select plan(29);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -184,6 +184,11 @@ set local role authenticated;
 select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
 select throws_ok($$select grant_application_outside_move(pg_temp.id('app'), 'drafting', 'The customer prepares the file by hand.')$$, '22023', null,
   'it starts once');
+-- the Phase 4 merge (contract C-1): Phase 4 reads to_jsonb(a) ->> 'prep_track', so its writers refuse the application this function made
+select throws_ok($$select grant_writing_start(pg_temp.id('app'))$$, '22023', 'This application is prepared outside the platform.',
+  'Phase 4 starts no writing on the outside track');
+select throws_ok($$select grant_writing_stage_move(pg_temp.id('app'), 'internal_review', 'Ready for our own review.')$$, '22023',
+  'This application is prepared outside the platform.', 'and moves none of its stages');
 select lives_ok($$select grant_application_outside_move(pg_temp.id('app_fx'), 'drafting', 'The customer prepares the file by hand.')$$,
   'a test-data application at NEEDS VERIFICATION starts');
 select lives_ok($$select grant_application_outside_move(pg_temp.id('app_ul'), 'drafting', 'The customer prepares the file by hand.')$$,

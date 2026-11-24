@@ -1,0 +1,87 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "w5-r3.review.c-6222",
+  "kind": "grant_review",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 3628,
+    "output": 1412
+  },
+  "costMicrocents": 4275200,
+  "answer": {
+    "level": "does_not_meet",
+    "reason": "The section names no risks and gives no way of handling them. The only risk content is sentence 14, a placeholder for information still to be supplied. Related details that would support risk handling are also missing: the power design (sentence 8), the field test plan (sentence 11) and the schedule (sentences 16–18). The cited facts that are present match their sources.",
+    "findings": [
+      {
+        "severity": "critical",
+        "kind": "unmet_requirement",
+        "sectionId": 1,
+        "sentenceIds": [
+          14
+        ],
+        "evidenceRefKeys": [],
+        "text": "The criterion asks that risks be named and handled. Sentence 14 is only a placeholder. No technical, field or schedule risk is named, and no mitigation or fallback is given. A reviewer would find nothing to score against this criterion.",
+        "advice": "Replace sentence 14 with the main risks the team actually expects. For each risk, state its likelihood or impact, a specific mitigation step and a fallback. Cover sensor accuracy, battery or power life, field durability and the timing of the field tests. Use only facts the client can confirm.",
+        "suggestedText": null
+      },
+      {
+        "severity": "human_judgement",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          14
+        ],
+        "evidenceRefKeys": [],
+        "text": "Only the client knows which risks the team expects and what fallbacks it can afford. None of the sources describe risks, past field failures or contingency resources.",
+        "advice": "Ask the client for the expected risks and their planned responses. Ask also for any pilot or prior field data showing where sensors have failed before, and add that data as a source the risk text can cite.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          8,
+          11
+        ],
+        "evidenceRefKeys": [
+          "fact:-1104",
+          "fact:-1107"
+        ],
+        "text": "The project's core promises are low power use and twenty field-tested units. These are its main exposure points, but the power approach (sentence 8) and the field test plan (sentence 11) are undefined. Without them, any risk mitigation cannot be tied to a concrete method or test measure.",
+        "advice": "Fill in sentences 8 and 11 with the power source, expected battery life, test sites, test duration and performance measures. Then link each named risk to the measure that will detect it.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          16,
+          17,
+          18
+        ],
+        "evidenceRefKeys": [
+          "fact:-1107"
+        ],
+        "text": "No start date, end date or milestone schedule is given. Without them, schedule risk cannot be named or managed, for example a delay in reaching twenty field-tested units by the end of the project.",
+        "advice": "Add the dated milestones. State what happens if a milestone slips, such as a reduced deployment, an extended test window or a backup supplier.",
+        "suggestedText": null
+      },
+      {
+        "severity": "minor",
+        "kind": "consistency",
+        "sectionId": 1,
+        "sentenceIds": [
+          1
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 1 tells the reader the section covers the risks the company expects. The section does not yet deliver this.",
+        "advice": "Keep sentence 1 only once real risk content replaces the placeholder in sentence 14. Otherwise, revise sentence 1 so it matches what the section contains.",
+        "suggestedText": null
+      }
+    ]
+  }
+}

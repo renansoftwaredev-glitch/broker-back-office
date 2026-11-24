@@ -176,6 +176,25 @@ const ALLOWED = [
   // this client's runs on the grant (paused at the limit), and, for owners and admins, the whole run's calls not in the cache; it writes
   // nothing. Each use pinned in GRANT_WORKER_DIRECT_CALLS (fix round 1, I-1)
   "src/lib/grants/progress.ts",
+  // Phase 4 Task 22 (spec §15.6, ruling T19-b): a client package's download. The export row is read with the member's own session (row-level
+  // security, aal2; not visible: 404, no audit row), then vault_open, also with their session, checks the reach, a fresh MFA and the reason
+  // and logs the open first (as the signed copy, EN149); only then is the sealed file fetched from Storage with the service role
+  // (openSealed). An internal draft is rebuilt with the member's session alone. storeClientPackage, handed the client by its caller, is
+  // pinned in GRANT_WORKER_DIRECT_CALLS
+  "src/app/api/grants/exports/*/route.ts", // [exportId] reads as a glob class, so *
+  // Phase 4 Task 23 (spec §16.1, contract §12 C-2): Release to the client. The member's own session checks the role first (requireClientAdmin:
+  // row-level security, aal2), reads every row the package is made from, runs the checks and records the export (grant_export_create,
+  // which checks the role and every release check again); only then is the service role handed to storeClientPackage for that one export
+  // (pinned in GRANT_WORKER_DIRECT_CALLS), and the move runs with the member's own session again
+  "src/lib/actions/grant-release.ts", // fix round 1 (M5): the release's own file only
+  // Phase 4 Task 26c (ruling T26a-c): Start writing and Take the new research. The member's own session reads the application first
+  // (reachable or proposalOf: row-level security, aal2, the grant desk) and Phase 3's packet (phase3Source.take); only then is the client
+  // reached through scopedDb, for grant_writer_input_take (service role only), which checks the member's reach again and the packet
+  "src/lib/actions/grant-writing.ts",
+  // Phase 4 final merge fix round 1 (ruling M-g): the AI switches before a request for model work. The member's own session reads the record
+  // first (row-level security, aal2, the grant desk); only then is ai_step_facts (service role only) read through scopedDb for that
+  // client; pinned below
+  "src/lib/actions/grant-ai-on.ts",
   // Task R6b-2 (H17, EN428 C17): Start win-back. The member's own session checks the role first (requireClientAdmin: row-level security,
   // aal2); only then is that client reached through scopedDb (startWinback, which calls winback_start, service role only); pinned below
   "src/lib/actions/winback.ts",
@@ -625,6 +644,12 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/build-brief.ts: rpc grant_brief_fail",
   "src/lib/grants/jobs/build-brief.ts: rpc grant_brief_reuse",
   "src/lib/grants/jobs/build-brief.ts: rpc grant_brief_save",
+  // Phase 4 Task 15: the budget proposal's gate question, run and save, by the budget's own ids (the scope function reads the application's
+  // own agency's rules; the run and the save are service role only, and the save refuses a run of another workspace or proposal). Every
+  // other call of the handler goes through scopedDb.
+  "src/lib/grants/jobs/build-budget.ts: rpc grant_ai_drafting_scope",
+  "src/lib/grants/jobs/build-budget.ts: rpc grant_budget_proposal_save",
+  "src/lib/grants/jobs/build-budget.ts: rpc grant_writing_run_add",
   // Task 7: the extraction's save, by its run (the definer takes the workspace and document from the run, service role only); and the
   // link's file from the vault bucket, after checkPath. Every other call of the handler goes through its job's client's scopedDb.
   "src/lib/grants/jobs/extract-document.ts: rpc grant_facts_save_extracted",
@@ -750,6 +775,10 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/recheck.ts: handed to runAssessment", // Phase 3 Task 31: then the same application's assessment
   "src/lib/grants/jobs/recheck.ts: handed to runCheck",
   "src/lib/grants/jobs/recheck.ts: rpc grant_recheck_fanout",
+  // Phase 4 Task 17: the review result's run and save, by the round's own ids (both service role only; grant_review_save takes the
+  // workspace from the round and checks the run is that round's and that result's). Every other call of the handler goes through scopedDb.
+  "src/lib/grants/jobs/review-proposal.ts: rpc grant_review_save",
+  "src/lib/grants/jobs/review-proposal.ts: rpc grant_writing_run_add",
   // Phase 3 Task 13: public award records only (no client's data). Awards, their funders and listings are written through the service role's
   // definers (grant_award_upsert, grant_award_enrich, grant_award_listing_done, grant_funder_upsert, grant_funder_code_set); the reads are
   // the listing's awards still to read in full, the funder codes and names a page's agencies need, and the job's own start (its claim, on the
@@ -826,6 +855,16 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/jobs/worker.ts: handed to runOne", // the one claimed job, below
   "src/lib/grants/jobs/worker.ts: rpc grant_job_finish", // the claimed job's end only (a job not running is left as it is)
   "src/lib/grants/jobs/worker.ts: rpc grant_jobs_claim", // due jobs across clients (skip locked, a 6-minute lock; never a client in Deleted)
+  // Phase 4 Task 6: the plan notes' run and save, by the section's own ids (both service role only; grant_plan_notes_save takes the
+  // workspace from the section and checks the run is that section's). Every other call of the handler goes through scopedDb.
+  "src/lib/grants/jobs/write-outline.ts: rpc grant_plan_notes_save",
+  "src/lib/grants/jobs/write-outline.ts: rpc grant_writing_run_add",
+  // Phase 4 Task 10: the section draft's gate question, run and save, by the section's own ids (the scope function reads the application's
+  // own agency's rules; the run and the save are service role only, and the save takes the workspace from the section and checks the run
+  // is that section's). Every other call of the handler goes through scopedDb.
+  "src/lib/grants/jobs/write-section.ts: rpc grant_ai_drafting_scope",
+  "src/lib/grants/jobs/write-section.ts: rpc grant_section_version_save_model",
+  "src/lib/grants/jobs/write-section.ts: rpc grant_writing_run_add",
   // FR-2 L-1: the fetcher's host turns, shared by every worker (grant_host_turn: a host name and a gap in, a wait out; no client data)
   "src/lib/grants/knowledge/fetch.ts: handed to hostTurn", // fetchOfficial: each hop's turn, unless the caller took the first
   "src/lib/grants/knowledge/fetch.ts: handed to hostTurn", // robotsOf: the robots read's turn
@@ -872,6 +911,12 @@ const GRANT_WORKER_DIRECT_CALLS = [
   "src/lib/grants/sources.ts: from grant_sources", // its state (setSourceState)
   "src/lib/grants/sources.ts: from grant_sources", // its cited default closing time (sourceCloseDefault)
   "src/lib/grants/sources.ts: handed to setSourceState", // sourceFailed
+  // Phase 4 Task 22 (contract §12 C-2): the client package stored once, by its export's own id: the sealed file into the vault bucket at the
+  // path the begin gave (putSealed, after checkPath), and the two definers (service role only), which take the client, workspace and company
+  // from the export row, refuse test data (GR102) and bytes of another hash, and store a package once
+  "src/lib/grants/writer/export/store.ts: handed to putSealed",
+  "src/lib/grants/writer/export/store.ts: rpc grant_export_store",
+  "src/lib/grants/writer/export/store.ts: rpc grant_export_store_begin",
 ];
 
 test("the grant job worker calls the service-role client directly only for the queue's definers and hands it only to the job's handler", () => {
@@ -879,6 +924,42 @@ test("the grant job worker calls the service-role client directly only for the q
   const files = ["src/app/api/grants/worker/route.ts", ...globSync("src/lib/grants/**/*.ts").map((f) => f.replaceAll("\\", "/"))];
   expect(files.flatMap((f) => serviceRoleUses(f, readFileSync(f, "utf8"))).sort()).toEqual(GRANT_WORKER_DIRECT_CALLS);
 });
+
+// Phase 4 Task 26c (ruling T26a-c): the take reaches the service role in one place, takeResearch, through scopedDb, after the member's
+// session read the packet; and both actions that call it read the application with the member's own session first
+test("grant writing (Task 26c): the take runs through scopedDb after the member's own reads, in startWriting and takeNewResearch", () => {
+  const text = readFileSync("src/lib/actions/grant-writing.ts", "utf8");
+  const body = (name: string) => {
+    const start = text.indexOf(`function ${name}(`);
+    return text.slice(start, start + text.slice(start).search(/\r?\n\}\r?\n/));
+  };
+  expect(text.match(/createAdminSupabase\(\)/g)).toHaveLength(1);
+  const take = body("takeResearch");
+  expect(take).toMatch(/scopedDb\(createAdminSupabase\(\), clientId\)\.rpc\("grant_writer_input_take"/);
+  expect(take.indexOf("phase3Source.take(supabase, applicationId)")).toBeGreaterThan(-1);
+  expect(take.indexOf("phase3Source.take(supabase, applicationId)")).toBeLessThan(take.indexOf("createAdminSupabase()"));
+  expect(text.match(/\btakeResearch\(/g)).toHaveLength(3); // its definition and the two actions' calls
+  for (const [name, first] of [["startWriting", "await reachable(supabase,"], ["takeNewResearch", "await proposalOf(supabase,"]] as const) {
+    const b = body(name);
+    expect(b.indexOf(first), name).toBeGreaterThan(-1);
+    expect(b.indexOf(first), name).toBeLessThan(b.indexOf("takeResearch("));
+  }
+});
+
+// Phase 4 final merge fix round 1 (ruling M-g): the four actions that queue model work ask the AI switches once each, after the member's own
+// session reached the record and before anything is queued
+test("the grant writer's request actions ask the AI switches after the member's own reads and before they queue", () => {
+  expect(readFileSync("src/lib/actions/grant-ai-on.ts", "utf8")).toContain('scopedDb(createAdminSupabase(), clientId).rpc("ai_step_facts", {})');
+  const bodies = globSync("src/**/*.{ts,tsx}").map((f) => f.replaceAll("\\", "/")).filter((f) => f !== "src/lib/actions/grant-ai-on.ts")
+    .flatMap((f) => readFileSync(f, "utf8").split(/(?=^export async function )/m).filter((b) => b.includes("requireAiOn(")));
+  expect(bodies.map((b) => /^export async function (\w+)/.exec(b)?.[1]).sort()).toEqual(["requestBudgetProposal", "requestPlanNotes", "requestReview", "requestSectionWrite"]);
+  for (const b of bodies) {
+    const asked = b.indexOf("await requireAiOn(data.client_id)");
+    expect(b.search(/await (?:proposalOf|budgetOf)\(supabase, data\.client_id/)).toBeLessThan(asked);
+    expect(b.search(/await (?:proposalOf|budgetOf)\(supabase, data\.client_id/)).toBeGreaterThan(-1);
+    expect(asked).toBeLessThan(b.indexOf("await supabase.rpc("));
+  }
+}, 30_000);
 
 // Task RXc-2: the knowledge gaps' one writer, receptionist_gap_add (service role only, revoked from members), is named in one place, gaps.ts's
 // noteGap, through the scopedDb its caller hands in (Auto-pilot's own client's; a call's session's, RXa-3b's driver); the definer checks the

@@ -47,7 +47,8 @@ const moneyIn = (quote: string): number[] =>
   });
 // the years a quote writes plus every year in a written range (2022-2024, en dash, 2022 to 2024, 2022 through 2024); both ends are
 // four-digit years 1900-2100, the end is not before the start, and the span is at most 10 years
-function yearsIn(quote: string): Set<number> {
+// Phase 4: exported for writer/draft/check.ts
+export function yearsIn(quote: string): Set<number> {
   const out = new Set(numbersIn(quote));
   for (const m of quote.matchAll(/(?<!\d)(\d{4})(?:\s*[-\u2013]\s*|\s+(?:to|through)\s+)(\d{4})(?!\d)/gi)) {
     const [from, to] = [Number(m[1]), Number(m[2])];

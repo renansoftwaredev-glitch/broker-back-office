@@ -1,0 +1,127 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "w5-r6.review.c-6253",
+  "kind": "grant_review",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 3750,
+    "output": 2146
+  },
+  "costMicrocents": 5792000,
+  "answer": {
+    "level": "does_not_meet",
+    "reason": "The section names one deliverable (twenty field-tested sensor units) and the amount requested, but it gives no objectives, tasks, schedule, start or end dates, staff, budget breakdown or test method. These all appear only as information-needed placeholders, so a reviewer cannot see a detailed plan. The facts that are cited match their sources.",
+    "findings": [
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          8
+        ],
+        "evidenceRefKeys": [],
+        "text": "No technical objectives or work tasks are stated. Sentence 8 is a placeholder, so the plan has no checkable steps, which is the core of a detailed plan.",
+        "advice": "Replace sentence 8 with the specific technical objectives and the tasks under each one. State each as a result a reviewer can verify, such as a power budget, a sensing accuracy or an irrigation-signal threshold.",
+        "suggestedText": null
+      },
+      {
+        "severity": "human_judgement",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          9,
+          10,
+          11
+        ],
+        "evidenceRefKeys": [
+          "fact:-1107"
+        ],
+        "text": "There is no start date, end date or milestone schedule. The only timing given is that the twenty units come at the end of the project, so a reviewer cannot judge the sequence or pacing of the work. Only the client knows the dates.",
+        "advice": "Give the planned start and end dates. Add a month-by-month milestone schedule that shows when each objective is due, including design, prototype, build and field testing of the twenty units.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          12
+        ],
+        "evidenceRefKeys": [],
+        "text": "No key staff or their roles and experience are named. The plan does not show who will do each task, beyond a headcount of 14 employees in sentence 5.",
+        "advice": "Name the lead people, their roles on the project and the experience that relates to low-power sensing and field testing.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "budget",
+        "sectionId": 1,
+        "sentenceIds": [
+          6,
+          13
+        ],
+        "evidenceRefKeys": [
+          "fact:-1108"
+        ],
+        "text": "Sentence 6 requests $275,000.00, but no budget lines show how the funds map to tasks. Sentence 13 is a placeholder and the packet contains no budget lines.",
+        "advice": "Add a breakdown of the $275,000.00 by task or cost category, such as personnel, materials for the twenty units and field-test costs, and tie each part to the objectives.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          14
+        ],
+        "evidenceRefKeys": [
+          "fact:-1107"
+        ],
+        "text": "The field-testing method is missing. There are no sites, conditions or performance measures, so the main deliverable (field-tested units) cannot be assessed.",
+        "advice": "Describe the test sites, the number of units at each, the duration, the soil and weather conditions, and the metrics and pass criteria used to judge sensor performance.",
+        "suggestedText": null
+      },
+      {
+        "severity": "human_judgement",
+        "kind": "compliance",
+        "sectionId": 1,
+        "sentenceIds": [
+          19
+        ],
+        "evidenceRefKeys": [],
+        "text": "The funder requires a letter of support from each partner (item:-1403). The section does not say whether partner farms exist, and no letters are referenced.",
+        "advice": "Confirm whether any partners or host farms are involved. If so, name them in the plan and attach a letter of support from each one.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          17,
+          18
+        ],
+        "evidenceRefKeys": [
+          "fact:-1104"
+        ],
+        "text": "Beneficiaries and expected reach are unspecified beyond small farms. No number of farms or growers is given, and no expected effect on water use is stated.",
+        "advice": "State who will benefit, how many farms or growers the work is expected to reach, and what effects are expected, only as far as the client's facts support.",
+        "suggestedText": null
+      },
+      {
+        "severity": "minor",
+        "kind": "clarity",
+        "sectionId": 1,
+        "sentenceIds": [
+          7
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 7 asserts that the following content makes the plan sound and detailed. However, what follows is only placeholders, so the claim overstates the section.",
+        "advice": "Reword sentence 7 so it introduces the content without judging it.",
+        "suggestedText": "The sections below set out the specific objectives, tasks and schedule for the plan."
+      }
+    ]
+  }
+}

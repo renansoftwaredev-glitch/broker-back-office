@@ -1,0 +1,119 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "no-parts.review.c-5409",
+  "kind": "grant_review",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 3248,
+    "output": 2393
+  },
+  "costMicrocents": 6085200,
+  "answer": {
+    "level": "does_not_meet",
+    "reason": "The section says what the app does, who it is for and how large the 2025 pilot was. Those facts match their sources. But the criterion asks how well the product addresses the problem, and the section leaves that unanswered. The problem, how the app works, what sets it apart, the pilot results and the expected outcomes are all placeholders. As written, reviewers cannot judge the fit between the solution and the problem.",
+    "findings": [
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          4
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 4 is a placeholder. The section never describes the reading problem the app is meant to solve, how widespread it is, or why current classroom approaches fall short. Without the problem, reviewers cannot judge how well the solution addresses it.",
+        "advice": "Have the client supply a short description of the reading difficulty first- and second-graders face, with a sourced figure on how common it is and why current approaches fall short. Add it as a cited fact.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "unmet_requirement",
+        "sectionId": 1,
+        "sentenceIds": [
+          6
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 6 is a placeholder. The section does not explain how the app detects the words a student struggles with, or how flagged words reach teachers or become targeted practice. This mechanism is the core of how the product addresses the problem.",
+        "advice": "Ask the client to describe the detection method and the path from flagged words to teacher reports and student practice. Then link each step to the problem described in sentence 4.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          7
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 7 is a placeholder. The section gives no features that set the app apart from other reading-practice tools available to schools, so reviewers cannot see why this solution is better suited to the problem.",
+        "advice": "Obtain from the client the specific features that set the app apart from other tools. Support any comparative claim with a source.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          10
+        ],
+        "evidenceRefKeys": [
+          "fact:-5106"
+        ],
+        "text": "Sentence 10 is a placeholder. The cited source gives only the pilot's size (6 classrooms, 140 students in 2025), not any measured results. Without results, the pilot does not show that the app works.",
+        "advice": "Ask the client for the measured pilot results, such as fluency or accuracy changes and teacher or student feedback, and add them as a source. If no results were measured, say so plainly.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          11
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 11 is a placeholder. The section states no expected outcomes for early readers during the award period, so reviewers cannot see what the solution is meant to achieve.",
+        "advice": "Have the client state the specific, measurable outcomes expected during the award period, tied to the problem and the pilot evidence.",
+        "suggestedText": null
+      },
+      {
+        "severity": "human_judgement",
+        "kind": "clarity",
+        "sectionId": 1,
+        "sentenceIds": [
+          1
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 1 names the Department of Education as the funder, but the data does not identify the funder. The sentence also only restates the criterion, which uses characters without adding content.",
+        "advice": "Confirm the funder's name with the client. Better still, replace the restatement with an opening that states the solution directly.",
+        "suggestedText": "This section explains how the app addresses the reading difficulties early readers face."
+      },
+      {
+        "severity": "minor",
+        "kind": "clarity",
+        "sectionId": 1,
+        "sentenceIds": [
+          5
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 5 speaks about reviewers instead of giving content. It adds length without answering the criterion.",
+        "advice": "Delete it, or replace it with a sentence that states how the design connects to the problem once that information is supplied.",
+        "suggestedText": "The app's design connects directly to the reading problem described above."
+      },
+      {
+        "severity": "minor",
+        "kind": "clarity",
+        "sectionId": 1,
+        "sentenceIds": [
+          8
+        ],
+        "evidenceRefKeys": [
+          "fact:-5106"
+        ],
+        "text": "Sentence 8 cites no source, and sentence 9 already states the pilot fact, so the two sentences overlap.",
+        "advice": "Merge sentence 8 into sentence 9, or keep it as a short transition without repeating the pilot detail.",
+        "suggestedText": "Lanternfly Learning Studio LLC has already piloted the app in classrooms."
+      }
+    ]
+  }
+}

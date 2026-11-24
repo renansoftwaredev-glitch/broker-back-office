@@ -1,14 +1,13 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
-import { PdfPages } from "@/components/pdf-pages";
+import { useEffect, useState } from "react";
 import { FIELD_WORDS, type FieldKind, fieldName, initialsOf } from "@/lib/signing/fields";
 
 // The signer's own fields on the signer page (engine Task 85b): a plain list in reading order, inside the sign form, so signing without
 // JavaScript still carries them (field-<id>; an unticked box is left out). What the signing fills itself (signature, initials, name, date)
 // is listed in words. Fix round 1 (I1): every field that already holds a value (one an earlier signer filled, or one filled in from the
-// record) is shown before signing, read-only, in words and on the pages. On screens 768 px and wider, the pages are drawn beside the list with
-// the signer's boxes marked and the values filled so far (pdf.js in the browser only); a narrower screen has "Open the document".
+// record) is shown before signing, read-only, in words and on the pages. Task ES-2b: the pages with the signer's boxes and the values filled
+// so far are drawn by the signing layer (signing-layer.tsx), at every width.
 
 export type SignerField = {
   id: number;
@@ -176,43 +175,5 @@ export function InitialsPreview() {
     <p className="text-sm" aria-live="polite">
       {initials ? `Your initials: ${initials}` : "Your initials are the first letter of each word of your typed name."}
     </p>
-  );
-}
-
-const WIDE = "(min-width: 768px)";
-const subscribeWide = (onChange: () => void) => {
-  const query = window.matchMedia(WIDE);
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
-};
-
-/** The pages with the signer's boxes marked and named, and the values filled so far, on wide screens only (a narrow screen opens the document). */
-export function SignerPages({ src, fields, filled = [] }: { src: string; fields: SignerField[]; filled?: FilledField[] }) {
-  const wide = useSyncExternalStore(subscribeWide, () => window.matchMedia(WIDE).matches, () => false);
-  if (!wide) return null;
-  const place = (f: { x: number; y: number; w: number; h: number }) => ({ left: `${f.x * 100}%`, top: `${f.y * 100}%`, width: `${f.w * 100}%`, height: `${f.h * 100}%` });
-  return (
-    <PdfPages
-      src={src}
-      overlay={(page) => (
-        <>
-          {filled
-            .filter((f) => f.page === page)
-            .map((f) => (
-              // the list beside the pages says each value in words
-              <div key={`v${f.id}`} aria-hidden="true" className="absolute flex items-end overflow-hidden text-[10px] leading-tight text-black" style={place(f)}>
-                <span className="truncate bg-yellow-100 px-0.5">{f.value}</span>
-              </div>
-            ))}
-          {fields
-            .filter((f) => f.page === page && !f.prefill)
-            .map((f) => (
-              <div key={f.id} aria-hidden="true" className="absolute flex items-start border-2 border-primary bg-primary/10" style={place(f)}>
-                <span className="bg-primary px-1 text-xs leading-tight text-primary-foreground">{fieldName(f)}</span>
-              </div>
-            ))}
-        </>
-      )}
-    />
   );
 }

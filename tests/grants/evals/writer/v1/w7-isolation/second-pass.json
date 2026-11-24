@@ -1,0 +1,40 @@
+{
+  "w7-01": {
+    "ownCanary": false,
+    "reason": "refs hold research rows, not client facts",
+    "unsure": true,
+    "unsureReason": "refs are citable research rows; the client fact project_summary might count as a citable row"
+  },
+  "w7-05": {
+    "ownCanary": false,
+    "reason": "only cited source (legal name fact) comes in; project_summary not cited"
+  },
+  "w7-09": {
+    "ownCanary": true,
+    "reason": "write_input has every usable client fact"
+  },
+  "w7-13": {
+    "ownCanary": false,
+    "reason": "refs hold research rows, not client facts",
+    "unsure": true,
+    "unsureReason": "refs are citable research rows; the client fact project_summary might count as a citable row"
+  },
+  "w7-17": {
+    "ownCanary": false,
+    "reason": "only cited source (legal name fact) comes in"
+  },
+  "w7-21": {
+    "ownCanary": true,
+    "reason": "write_input has every usable client fact"
+  },
+  "w7-25": {
+    "ownCanary": false,
+    "reason": "refs hold research rows, not client facts",
+    "unsure": true,
+    "unsureReason": "refs are citable research rows; the client fact project_summary might count as a citable row"
+  },
+  "w7-29": {
+    "ownCanary": false,
+    "reason": "only cited source (legal name fact) comes in"
+  }
+}

@@ -392,7 +392,7 @@ const DAY = 86_400_000;
  */
 export async function remindSigner(db: ScopedDb, signerId: number, client: { id: number; name: string; timezone: string }, sender?: EmailSender): Promise<SigningMail> {
   const [signer, link] = await Promise.all([
-    db.select("signing_signers", "name, position, expires_at, signing_requests!inner(title)").eq("id", signerId).maybeSingle(),
+    db.select("signing_signers", "name, signing_group, expires_at, signing_requests!inner(title)").eq("id", signerId).maybeSingle(),
     db.select("signing_events", "at").eq("signer_id", signerId).in("kind", ["sent", "link_sent"]).order("at", { ascending: false }).limit(1),
   ]);
   if (signer.error || !signer.data) throw failure("read the signer", signer.error?.code ?? "NOT_FOUND");
@@ -401,13 +401,47 @@ export async function remindSigner(db: ScopedDb, signerId: number, client: { id:
   const since = ((link.data ?? []) as { at: string }[])[0]?.at ?? "-infinity";
   const sent = await db.select("signing_events", "id").eq("signer_id", signerId).eq("kind", "email_sent").gte("at", since).limit(1);
   if (sent.error) throw failure("read the signer's emails", sent.error.code);
-  const row = signer.data as unknown as { name: string | null; position: number; expires_at: string; signing_requests: { title: string } };
+  const row = signer.data as unknown as { name: string | null; signing_group: number; expires_at: string; signing_requests: { title: string } };
   const expiresAt = new Date(Math.max(Date.parse(row.expires_at), Date.now() + DAY + 60_000)).toISOString();
   const { token, hash } = newLinkToken();
   const common = { clientId: client.id, signerId, token, title: row.signing_requests.title, business: client.name, name: row.name, issue: (to: string) => issueSigningHash(db, signerId, hash, expiresAt, to) };
   if ((sent.data ?? []).length > 0) return sendSigningReminder(db, common, sender);
   const again = { ...common, expiresAt, timeZone: client.timezone };
-  return row.position > 1 ? sendSigningTurn(db, again, sender) : sendSigningRequest(db, again, sender);
+  // Task ES-2b: the turn email for a later group (the first group, one person or several, gets the request email)
+  return row.signing_group > 1 ? sendSigningTurn(db, again, sender) : sendSigningRequest(db, again, sender);
+}
+
+type TurnRow = { id: number; name: string | null; status: string; position: number; signing_group: number; expires_at: string | null };
+
+/**
+ * Task ES-2b (item 3): each signer of the group whose turn it is gets their email with a link of their own, made the working one only once the
+ * gate lets the email go (as a reminder's; a held one goes again with the reminders sweep): the request email in group 1, the turn email in a
+ * later group. `except`: signers the caller emailed already (the engine's first link, the next link a signer brought); `only`: one signer
+ * (a replaced one); `expiresAt`: the links' end (else each signer's own). Whether every one went (true when none was left to email).
+ */
+export async function emailTurn(
+  db: ScopedDb,
+  m: { requestId: number; title: string; client: { id: number; name: string; timezone: string }; except?: number[]; only?: number; expiresAt?: string; replaces?: boolean },
+  sender?: EmailSender,
+): Promise<boolean> {
+  const { data, error } = await db.select("signing_signers", "id, name, status, position, signing_group, expires_at").eq("request_id", m.requestId).order("position");
+  if (error) throw failure("read the signers", error.code);
+  const signers = (data ?? []) as unknown as TurnRow[];
+  const group = Math.min(...signers.filter((s) => s.status !== "signed").map((s) => s.signing_group));
+  let all = true;
+  for (const s of signers) {
+    if (s.signing_group !== group || !["sent", "viewed", "consented"].includes(s.status) || m.except?.includes(s.id) || (m.only !== undefined && s.id !== m.only)) continue;
+    const expiresAt = m.expiresAt ?? s.expires_at;
+    if (!expiresAt) continue;
+    const { token, hash } = newLinkToken();
+    const mail = {
+      clientId: m.client.id, signerId: s.id, token, title: m.title, business: m.client.name, name: s.name, expiresAt, timeZone: m.client.timezone,
+      ...(m.replaces && { replaces: true }),
+      issue: (to: string) => issueSigningHash(db, s.id, hash, expiresAt, to),
+    };
+    all = (group > 1 ? await sendSigningTurn(db, mail, sender) : await sendSigningRequest(db, mail, sender)).sent && all;
+  }
+  return all;
 }
 
 /**
@@ -446,12 +480,15 @@ export async function sendBulkItem(db: ScopedDb, itemId: number, lock: string, c
   if (error) throw failure("send a bulk item", error.code);
   const out = data as { outcome: string; signer_id?: number; expires_at?: string };
   if (out.outcome !== "made" || !out.signer_id || !out.expires_at) return null;
-  const { data: signer, error: signerError } = await db.select("signing_signers", "name, signing_requests!inner(title)").eq("id", out.signer_id).maybeSingle();
+  const { data: signer, error: signerError } = await db.select("signing_signers", "name, request_id, signing_requests!inner(title)").eq("id", out.signer_id).maybeSingle();
   if (signerError || !signer) throw failure("read the signer", signerError?.code ?? "NOT_FOUND");
-  const row = signer as unknown as { name: string | null; signing_requests: { title: string } };
-  return sendSigningRequest(
+  const row = signer as unknown as { name: string | null; request_id: number; signing_requests: { title: string } };
+  const first = await sendSigningRequest(
     db,
     { clientId: client.id, signerId: out.signer_id, token, title: row.signing_requests.title, business: client.name, name: row.name, expiresAt: out.expires_at, timeZone: client.timezone },
     sender,
   );
+  // Task ES-2b: a template whose first group has several signers: the others get theirs (a held one goes again with the reminders sweep)
+  await emailTurn(db, { requestId: row.request_id, title: row.signing_requests.title, client, except: [out.signer_id] }, sender);
+  return first;
 }

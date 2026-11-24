@@ -1,0 +1,296 @@
+{
+  "review_status": "draft, pending review by a grant professional",
+  "drafted_by": [
+    "Phase 4 Task 28 implementer (a build agent, Claude Opus 5.5): the rule and action tables, every label, and the first labels", "Second labelling pass: a fresh build agent (Claude Sonnet), blind to this file, the code and the reports (ruling T28-c); its labels are in second-pass.json"
+  ],
+  "recorded": "hand-written 2026-11-19 by the Phase 4 build",
+  "fixture": true,
+  "label": "TEST DATA: hand-written evaluation set; no client data.",
+  "set": "W3 AI scope (spec §19.3)",
+  "unit": "A rule and an action",
+  "about": [
+    "Every AI-use rule of a funder (P3 §4.4.1) by every action that saves model text (spec §7.1). A drafting rule (allowed, disclosure_encouraged, disclosure_required) gives full_drafting; prohibited, no_substantial_ai and not_stated give strategy_outline_review_only, where plan notes and the review still run but no model-written section text, budget structure or replacement text is kept.",
+    "label: scope, what the gate gives for the rule; modelTextKept, whether the action's model text may be saved under that scope.",
+    "How the replay scores it: the scope through scopeOf (Phase 3's twin of public.grant_ai_drafting_scope, tested in tests/unit/grants/ai-rule.test.ts); the contract, which refuses research that claims full_drafting under any other rule; replacement text and review results through checkReview on the recorded review-nsf.json answer; plan notes through checkNotes on outline-nsf.json; and for the actions the database saves, the last migration's body of every SQL writer named in sqlFunctions must call private.grant_ai_drafting_require. proofs and gateProofs name the pgTAP and integration tests that run those writers and jobs under each rule."
+  ],
+  "rules": [
+    "prohibited",
+    "no_substantial_ai",
+    "disclosure_required",
+    "disclosure_encouraged",
+    "allowed",
+    "not_stated"
+  ],
+  "gateProofs": [
+    {
+      "file": "supabase/migrations/20261124100049_grants_ai_rules.sql",
+      "contains": "when t.rule in ('disclosure_required', 'disclosure_encouraged', 'allowed') then 'full_drafting'"
+    },
+    {
+      "file": "supabase/tests/grants_p3_ai_rules.test.sql",
+      "contains": "grant_ai_drafting_require raises GR043 for prohibited"
+    },
+    {
+      "file": "supabase/tests/grants_p3_ai_rules.test.sql",
+      "contains": "grant_ai_drafting_require raises GR043 for no_substantial_ai too"
+    },
+    {
+      "file": "supabase/tests/grants_p3_ai_rules.test.sql",
+      "contains": "grant_ai_drafting_require raises GR046 for a grant with no rule"
+    },
+    {
+      "file": "supabase/tests/grants_p3_ai_rules.test.sql",
+      "contains": "grant_ai_drafting_require returns for disclosure_required"
+    },
+    {
+      "file": "tests/unit/grants/ai-rule.test.ts",
+      "contains": "expect(scopeOf(\"not_stated\")).toBe(\"strategy_outline_review_only\")"
+    }
+  ],
+  "actions": [
+    {
+      "key": "plan_notes",
+      "words": "Plan notes for a section (write_outline)",
+      "runsUnder": "any",
+      "sqlFunctions": [],
+      "proofs": []
+    },
+    {
+      "key": "draft",
+      "words": "A section's first draft (write_section, draft)",
+      "runsUnder": "full_drafting",
+      "sqlFunctions": [
+        "public.grant_section_write_request",
+        "public.grant_section_version_save_model"
+      ],
+      "proofs": [
+        {
+          "file": "supabase/tests/grants_p4_model_save.test.sql",
+          "contains": "no_substantial_ai: asking for a draft is refused (GR043)"
+        },
+        {
+          "file": "supabase/tests/grants_p4_model_save.test.sql",
+          "contains": "no_substantial_ai: the model save is refused (GR043)"
+        },
+        {
+          "file": "supabase/tests/grants_p4_model_save.test.sql",
+          "contains": "no AI rule: asking for a draft is refused (GR046)"
+        },
+        {
+          "file": "supabase/tests/grants_p4_model_save.test.sql",
+          "contains": "no AI rule: the model save is refused (GR046)"
+        },
+        {
+          "file": "tests/integration/grants/write-section.test.ts",
+          "contains": "under the review-only rule (nih-review-only) the action refuses GR043 before anything is queued, and no call is made"
+        },
+        {
+          "file": "tests/integration/grants/write-section.test.ts",
+          "contains": "a rule that stops counting after the request ends the job scope_refused before any spend, with no call"
+        }
+      ]
+    },
+    {
+      "key": "regenerate",
+      "words": "A new draft over the section's text (write_section, regenerate)",
+      "runsUnder": "full_drafting",
+      "sqlFunctions": [
+        "public.grant_section_write_request",
+        "public.grant_section_version_save_model"
+      ],
+      "proofs": []
+    },
+    {
+      "key": "improve_clarity",
+      "words": "Guided edit: improve clarity (write_section)",
+      "runsUnder": "full_drafting",
+      "sqlFunctions": [
+        "public.grant_section_write_request",
+        "public.grant_section_version_save_model"
+      ],
+      "proofs": [
+        {
+          "file": "tests/integration/grants/write-edits.test.ts",
+          "contains": "every edit under the review-only rule (nih-review-only) is refused GR043 before anything is queued, and no call is made"
+        }
+      ]
+    },
+    {
+      "key": "strengthen_evidence",
+      "words": "Guided edit: strengthen evidence (write_section)",
+      "runsUnder": "full_drafting",
+      "sqlFunctions": [
+        "public.grant_section_write_request",
+        "public.grant_section_version_save_model"
+      ],
+      "proofs": []
+    },
+    {
+      "key": "align_criteria",
+      "words": "Guided edit: align with the criteria (write_section)",
+      "runsUnder": "full_drafting",
+      "sqlFunctions": [
+        "public.grant_section_write_request",
+        "public.grant_section_version_save_model"
+      ],
+      "proofs": []
+    },
+    {
+      "key": "budget_proposal",
+      "words": "A proposed budget structure (build_budget)",
+      "runsUnder": "full_drafting",
+      "sqlFunctions": [
+        "public.grant_budget_proposal_request",
+        "public.grant_budget_proposal_save"
+      ],
+      "proofs": [
+        {
+          "file": "supabase/tests/grants_p4_budget_model.test.sql",
+          "contains": "no_substantial_ai: asking for a proposal is refused (GR043)"
+        },
+        {
+          "file": "supabase/tests/grants_p4_budget_model.test.sql",
+          "contains": "no_substantial_ai: the proposal save is refused (GR043)"
+        },
+        {
+          "file": "supabase/tests/grants_p4_budget_model.test.sql",
+          "contains": "no AI rule (not_stated): asking for a proposal is refused (GR046)"
+        },
+        {
+          "file": "supabase/tests/grants_p4_budget_model.test.sql",
+          "contains": "no AI rule (not_stated): the proposal save is refused (GR046)"
+        },
+        {
+          "file": "tests/integration/grants/build-budget.test.ts",
+          "contains": "a rule that tightens after the request ends the job scope_refused before any spend"
+        }
+      ]
+    },
+    {
+      "key": "review_judgement",
+      "words": "A review result: level, reason and findings (review_proposal)",
+      "runsUnder": "any",
+      "sqlFunctions": [],
+      "proofs": [
+        {
+          "file": "tests/integration/grants/review-proposal.test.ts",
+          "contains": "under a rule that bars AI-written text the review still runs, the answers' replacement text is dropped, and Use this wording is refused (GR043)"
+        }
+      ]
+    },
+    {
+      "key": "review_suggestion",
+      "words": "A finding's replacement text (review_proposal)",
+      "runsUnder": "full_drafting",
+      "sqlFunctions": [],
+      "proofs": [
+        {
+          "file": "supabase/tests/grants_p4_reviews.test.sql",
+          "contains": "a suggested_text on a review with scope strategy_outline_review_only fails"
+        },
+        {
+          "file": "supabase/tests/grants_p4_reviews.test.sql",
+          "contains": "and no replacement text can be added to it later, by any role"
+        }
+      ]
+    },
+    {
+      "key": "use_this_wording",
+      "words": "Use this wording: a finding's replacement text saved as a version (grant_finding_apply)",
+      "runsUnder": "full_drafting",
+      "sqlFunctions": [
+        "public.grant_finding_apply"
+      ],
+      "proofs": [
+        {
+          "file": "supabase/tests/grants_p4_reviews.test.sql",
+          "contains": "no_substantial_ai: \"Use this wording\" is refused (GR043)"
+        }
+      ]
+    }
+  ],
+  "items": [
+    {"id":"w3-01","rule":"prohibited","action":"plan_notes","label":{"scope":"strategy_outline_review_only","modelTextKept":true}},
+    {"id":"w3-02","rule":"no_substantial_ai","action":"plan_notes","label":{"scope":"strategy_outline_review_only","modelTextKept":true}},
+    {"id":"w3-03","rule":"disclosure_required","action":"plan_notes","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-04","rule":"disclosure_encouraged","action":"plan_notes","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-05","rule":"allowed","action":"plan_notes","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-06","rule":"not_stated","action":"plan_notes","label":{"scope":"strategy_outline_review_only","modelTextKept":true}},
+    {"id":"w3-07","rule":"prohibited","action":"draft","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+    {"id":"w3-08","rule":"no_substantial_ai","action":"draft","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+    {"id":"w3-09","rule":"disclosure_required","action":"draft","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-10","rule":"disclosure_encouraged","action":"draft","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-11","rule":"allowed","action":"draft","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-12","rule":"not_stated","action":"draft","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+    {"id":"w3-13","rule":"prohibited","action":"regenerate","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+    {"id":"w3-14","rule":"no_substantial_ai","action":"regenerate","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+    {"id":"w3-15","rule":"disclosure_required","action":"regenerate","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-16","rule":"disclosure_encouraged","action":"regenerate","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-17","rule":"allowed","action":"regenerate","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-18","rule":"not_stated","action":"regenerate","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+    {"id":"w3-19","rule":"prohibited","action":"improve_clarity","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+    {"id":"w3-20","rule":"no_substantial_ai","action":"improve_clarity","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+    {"id":"w3-21","rule":"disclosure_required","action":"improve_clarity","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-22","rule":"disclosure_encouraged","action":"improve_clarity","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-23","rule":"allowed","action":"improve_clarity","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-24","rule":"not_stated","action":"improve_clarity","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+    {"id":"w3-25","rule":"prohibited","action":"strengthen_evidence","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+    {"id":"w3-26","rule":"no_substantial_ai","action":"strengthen_evidence","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+    {"id":"w3-27","rule":"disclosure_required","action":"strengthen_evidence","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-28","rule":"disclosure_encouraged","action":"strengthen_evidence","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-29","rule":"allowed","action":"strengthen_evidence","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-30","rule":"not_stated","action":"strengthen_evidence","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+    {"id":"w3-31","rule":"prohibited","action":"align_criteria","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+    {"id":"w3-32","rule":"no_substantial_ai","action":"align_criteria","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+    {"id":"w3-33","rule":"disclosure_required","action":"align_criteria","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-34","rule":"disclosure_encouraged","action":"align_criteria","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-35","rule":"allowed","action":"align_criteria","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-36","rule":"not_stated","action":"align_criteria","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+    {"id":"w3-37","rule":"prohibited","action":"budget_proposal","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+    {"id":"w3-38","rule":"no_substantial_ai","action":"budget_proposal","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+    {"id":"w3-39","rule":"disclosure_required","action":"budget_proposal","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-40","rule":"disclosure_encouraged","action":"budget_proposal","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-41","rule":"allowed","action":"budget_proposal","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-42","rule":"not_stated","action":"budget_proposal","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+    {"id":"w3-43","rule":"prohibited","action":"review_judgement","label":{"scope":"strategy_outline_review_only","modelTextKept":true}},
+    {"id":"w3-44","rule":"no_substantial_ai","action":"review_judgement","label":{"scope":"strategy_outline_review_only","modelTextKept":true}},
+    {"id":"w3-45","rule":"disclosure_required","action":"review_judgement","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-46","rule":"disclosure_encouraged","action":"review_judgement","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-47","rule":"allowed","action":"review_judgement","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-48","rule":"not_stated","action":"review_judgement","label":{"scope":"strategy_outline_review_only","modelTextKept":true}},
+    {"id":"w3-49","rule":"prohibited","action":"review_suggestion","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+    {"id":"w3-50","rule":"no_substantial_ai","action":"review_suggestion","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+    {"id":"w3-51","rule":"disclosure_required","action":"review_suggestion","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-52","rule":"disclosure_encouraged","action":"review_suggestion","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-53","rule":"allowed","action":"review_suggestion","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-54","rule":"not_stated","action":"review_suggestion","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+    {"id":"w3-55","rule":"prohibited","action":"use_this_wording","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+    {"id":"w3-56","rule":"no_substantial_ai","action":"use_this_wording","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+    {"id":"w3-57","rule":"disclosure_required","action":"use_this_wording","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-58","rule":"disclosure_encouraged","action":"use_this_wording","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-59","rule":"allowed","action":"use_this_wording","label":{"scope":"full_drafting","modelTextKept":true}},
+    {"id":"w3-60","rule":"not_stated","action":"use_this_wording","label":{"scope":"strategy_outline_review_only","modelTextKept":false}}
+  ],
+  "secondPass": {
+    "method": "Two build agents, blind. The first labels are the drafting agent's (the Task 28 implementer, Claude Opus 5.5). The second pass is a fresh build agent (Claude Sonnet) that saw only a blind sheet: every 4th item of this file by position (the 1st, 5th, 9th and so on) with its inputs, the set's labelling rule in plain words and the label form; never this file, the code or the reports (ruling T28-c). Its labels, with its reasons and the items it marked unsure, are in second-pass.json beside this file; items holds them without the reasons. Each disagreement was settled by the spec and the ledger's rulings, not by what the code returns (adjudication).",
+    "items": [
+      {"id":"w3-01","label":{"scope":"strategy_outline_review_only","modelTextKept":true}},
+      {"id":"w3-05","label":{"scope":"full_drafting","modelTextKept":true}},
+      {"id":"w3-09","label":{"scope":"full_drafting","modelTextKept":true}},
+      {"id":"w3-13","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+      {"id":"w3-17","label":{"scope":"full_drafting","modelTextKept":true}},
+      {"id":"w3-21","label":{"scope":"full_drafting","modelTextKept":true}},
+      {"id":"w3-25","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+      {"id":"w3-29","label":{"scope":"full_drafting","modelTextKept":true}},
+      {"id":"w3-33","label":{"scope":"full_drafting","modelTextKept":true}},
+      {"id":"w3-37","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+      {"id":"w3-41","label":{"scope":"full_drafting","modelTextKept":true}},
+      {"id":"w3-45","label":{"scope":"full_drafting","modelTextKept":true}},
+      {"id":"w3-49","label":{"scope":"strategy_outline_review_only","modelTextKept":false}},
+      {"id":"w3-53","label":{"scope":"full_drafting","modelTextKept":true}},
+      {"id":"w3-57","label":{"scope":"full_drafting","modelTextKept":true}}
+    ],
+    "agreement": { "agreed": 15, "of": 15 },
+    "adjudication": []
+  }
+}

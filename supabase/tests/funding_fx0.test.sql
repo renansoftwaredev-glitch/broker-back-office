@@ -273,12 +273,12 @@ select is(private.invoice_late_fees(), 1, 'the hourly pass makes one late fee ..
 select is((select array_agg(coalesce(p.description, 'a fee invoice or part') order by p.id) from invoices f join invoices p on p.id = f.parent_invoice_id),
   array['Ordinary job'], '... on the ordinary invoice only');
 -- fix round 2 (EN646, I1): nor does the client's page of a fee invoice or of a part of one say that a late fee is charged
-select invoice_issue_token(a, (select id from invoices where deal_fee_id = (select id from fee_of where name = 'Fixed deal')),
-                           sha256(convert_to(repeat('f', 43), 'UTF8'))) from fx;
-select invoice_issue_token(a, (select id from invoices where installment_seq = 1
+select invoice_issue_link(a, (select id from invoices where deal_fee_id = (select id from fee_of where name = 'Fixed deal')),
+                           sha256(convert_to(repeat('f', 43), 'UTF8')), null) from fx;
+select invoice_issue_link(a, (select id from invoices where installment_seq = 1
                                  and installment_of = (select id from invoices where deal_fee_id = (select id from fee_of where name = 'Net deal'))),
-                           sha256(convert_to(repeat('p', 43), 'UTF8'))) from fx;
-select invoice_issue_token(a, (select id from invoices where description = 'Ordinary job'), sha256(convert_to(repeat('o', 43), 'UTF8'))) from fx;
+                           sha256(convert_to(repeat('p', 43), 'UTF8')), null) from fx;
+select invoice_issue_link(a, (select id from invoices where description = 'Ordinary job'), sha256(convert_to(repeat('o', 43), 'UTF8')), null) from fx;
 select is(invoice_view(repeat('f', 43), false) -> 'late_fee', 'null'::jsonb, 'a fee invoice''s page names no late fee ...');
 select is(invoice_view(repeat('p', 43), false) -> 'late_fee', 'null'::jsonb, '... nor does a part of a split one''s');
 select is(invoice_view(repeat('o', 43), false) -> 'late_fee', '{"kind": "flat", "cents": 2500, "grace_days": 0}'::jsonb,

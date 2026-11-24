@@ -443,6 +443,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
                   title: copyNames.get(d.id) ?? null, // F2-J: a signing's copy by its title and signer
                 }))}
                 values={rows(vaultValues, "load the stored numbers").map((v) => ({ ...v, kind: v.kind as ValueKind, disposed: v.disposed_at !== null }))}
+                phoneOnFile={contact.phone ? { last4: contact.phone.slice(-4), changedAt: contact.phone_changed_at } : null} // C603: the number to call back
               />
             </Section>
           )}

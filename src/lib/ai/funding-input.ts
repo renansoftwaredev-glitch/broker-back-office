@@ -12,7 +12,8 @@ import { foldNumbers, mask, maskKeeping } from "@/lib/calls/transcript-text";
 
 const REMOVED = "[removed]";
 // fix round 2 (re-review R2, m1): funding only: so the digit runs below see a number whole however it was spaced
-const fundingFold = (text: string) =>
+// (exported for the grant writer, ruling M-f: an edit's sentence is compared with the stored one through this fold only, never the strip)
+export const fundingFold = (text: string): string =>
   foldNumbers(text)
     .replace(/(\d)[ \t]*-[ \t]*(?=\d)/g, "$1-")
     .replace(/(\d)[ \t]+\.[ \t]+(?=\d)/g, "$1.")
@@ -50,6 +51,29 @@ const TRANSACTION_LINE = new RegExp(
   `^(?:.*(?:\\b(?:debit card|total (?:deposits|withdrawals)|ending balance)\\b|\\bcheck ?#)|(?=.*${AMOUNT}).*\\b(?:pos|ach|wires?|nsf|overdrafts?|deposits?|withdrawals?)\\b).*$`,
   "gim",
 );
+// Grant writer Phase 4 final merge fix round 1 (ruling M-e), round 2 (R-I1): grant work only: "NSF" on a line with an amount is the National
+// Science Foundation, so it counts only as the bank's: a fee's words beside it ("NSF paid item fee", "Returned item NSF", "insufficient funds
+// NSF"), or an amount under $1,000 beside it with no word or clause's end between ("NSF 35.00", "02/14 NSF $35", "35.00 NSF"), never a
+// percentage, thousands or millions ("NSF $2.5 million"). Every other word of the rule above stays.
+// shortcut: those shapes only; $1,000 or more with no fee's word beside NSF ("NSF 1,204.11") is kept. Widen it if a statement writes one so.
+const GAP = "[ \\t/:()&*-]+";
+const FEE = "(?:fees?|charges?|chgs?|checks?|cks?|items?)";
+const STATE = "(?:paid|unpaid|return(?:ed)?|rtn|od|service|svc)";
+const SHORT = "(?:insufficient|no[nt][ -]?sufficient|uncollected)";
+const BESIDE = "(?![.,;]\\s)[^a-z$\\r\\n]{1,24}?";
+const UNDER_1000 = "(?<!\\d|\\d\\.|\\d,(?=\\d{3}))\\d{1,3}\\.\\d{2}"; // with cents; never the end of a longer amount ("305,000.00")
+const NOT_MORE = "(?!\\d| ?%|[\\d.]*(?:k|mm?|bn?|[ \\t-]?(?:thousand|million|billion))\\b)";
+const BANK_NSF = [
+  `nsf${GAP}(?:${STATE}${GAP})*(?:${FEE}|return(?:ed)?|${SHORT})`,
+  `(?:returned|od|(?:return|rtn)(?=${GAP}${FEE})|(?:check|ck)[ \\t]+\\d+)${GAP}(?:(?:${FEE}|unpaid)${GAP})*nsf`,
+  `${SHORT}[ \\t]+funds${GAP}nsf`,
+  `nsf\\b(?:${GAP}${STATE})*${BESIDE}(?:\\$[ \\t(-]*\\d{1,3}(?!,\\d{3})|${UNDER_1000})${NOT_MORE}`,
+  `${UNDER_1000}${NOT_MORE}${BESIDE}\\bnsf`,
+].join("|");
+// R-I2: an amount the mask took with the number after it ("Deposit $500 123456789") is an amount of its line still
+const HIDDEN = "\\$\\s?\\[removed\\]";
+const GRANT_TRANSACTION_LINE = new RegExp(TRANSACTION_LINE.source.replace(AMOUNT, () => `(?:${AMOUNT}|${HIDDEN})`).replace("|nsf|", () => `|${BANK_NSF}|`), "gim");
+const GRANT_DATED_LINE = new RegExp(DATED_LINE.source.replace(CENTS.source, () => `(?:${CENTS.source}|${HIDDEN})`), "gim");
 
 // re-review R1: how many "short date, then a cents amount before the next date" rows a line holds (a statement pasted into a message is
 // one thread line). One pass over the dates and the amounts, so a long line costs no backtracking.
@@ -71,22 +95,27 @@ const birthYear = (date: string, age = 15, now = new Date().getUTCFullYear()) =>
 
 // Ruling FR-aw (merge review I-1), FR-5 fix round 1 (fr5-review.md F-1, F-4; ruling FR-az): the long digit runs the grant strip leaves as
 // written: years alone (a range, a fiscal year, a year column), a full date with dashes or dots (ISO, or month first) and a range or column
-// of them, an amount with cents or after "$", and an award number (a year, a dash and more digits) right after capitals and a dash
+// of them, an amount with cents or a whole one after "$", and an award number (a year, a dash and more digits) right after capitals and a dash
 // ("CPO-2012-2003041") or after an award label ("Grant No. 2012-2003041"). None is kept within 24 characters after an ID, tax, account,
 // loan or card word ("SSN-123-45-6789", "ACCT-2012-1234567"). Every other run (an unlabelled SSN, EIN or account number) is removed.
+// Phase 4 final merge fix round 2 (R-I2): an amount and the number after it ("$500 123456789") are one run, so the run after "$" is kept only
+// when it is one amount and no more: 8 to 11 digits, no 0 first (a routing number, a card). An amount and a year in one run go whole too.
 // shortcut: shapes only; an award number of another shape ("FAIN 12345678", "5R01CA123456-03"), a day-first date and an amount with neither
 // cents nor "$" are removed too (staff type them). Widen the shapes if one is needed.
 const YEAR = "(?:19|20)\\d\\d";
 const MD = "(?:0?[1-9]|1[0-2])[.-](?:0?[1-9]|[12]\\d|3[01])";
 const DAY = `(?:${YEAR}[.-]${MD}|${MD}[.-]${YEAR})`;
 const KEPT_RUN = new RegExp(`^(?:${YEAR}(?:[ .-]${YEAR})+|${DAY}(?:[ -]${DAY})*|\\d+\\.\\d\\d)$`);
+const AMOUNT_RUN = /^[1-9]\d{7,10}$/;
+// R-I2: a run that goes may hold a date's first number ("$500000 07/04/1969", "$27500000 14 July 1969"): the rest of the date goes with it
+const RUN_TAIL = new RegExp(`(?<=\\$[ \\t]?\\[removed\\])(?:(?:/\\d+)+|(?:st|nd|rd|th)?[ \\t-]+(?:of[ \\t]+)?${MONTH}[ \\t,-]+\\d{2,4}\\b)`, "gi");
 const AWARD_RUN = new RegExp(`^${YEAR}-\\d{3,}(?:-\\d+)*$`);
 const AWARD_LABEL = /\b(?:award|grant|fain|agreement)(?:\s*(?:no\.?|number|#))?\s*:?\s*$/i;
 const SENSITIVE = /\b(?:ssn|ss#|itin|tin|ein|tax ?id|acct|account|a\/c|aba|routing|iban|checking|savings|loan|card)(?![a-z])/i;
 function keptRun(run: string, at: number, text: string): boolean {
   const before = text.slice(Math.max(0, at - 24), at);
   if (SENSITIVE.test(before)) return false;
-  return KEPT_RUN.test(run) || /\$\s?$/.test(before) || (AWARD_RUN.test(run) && (/[A-Z]{2,}-$/.test(before) || AWARD_LABEL.test(before)));
+  return KEPT_RUN.test(run) || (AMOUNT_RUN.test(run) && /\$[ \t]?$/.test(before)) || (AWARD_RUN.test(run) && (/[A-Z]{2,}-$/.test(before) || AWARD_LABEL.test(before)));
 }
 // FR-5 fix round 1 (F-2): with no full-date backstop in grant work, a birth label's date is found across a dotted leader (80 characters a
 // line) and past an age in brackets ("Birth (age 55): 07/04/1969"), as a form's text reads; fix round 2 (ruling FR-bb): across up to two
@@ -112,15 +141,15 @@ function strip(text: string, grant: boolean): string {
     .split("\n")
     .map((line) => (datedAmounts(line) >= 2 ? REMOVED : line))
     .join("\n");
-  const labelled = (grant ? maskKeeping(rows, keptRun) : mask(rows))
+  const labelled = (grant ? maskKeeping(rows, keptRun).replace(RUN_TAIL, "") : mask(rows))
     .replace(LABELLED_NUMBER, `$1${REMOVED}`)
     .replace(grant ? GRANT_LABELLED_DATE : LABELLED_DATE, `$1${REMOVED}`);
   // FR-aw: an unlabelled full date stays in grant work (a founding date, an expiry) unless it follows a person's role (F-3); a labelled
   // birth date went just above
   return (grant ? personDates(labelled) : labelled.replace(ANY_DATE, (date) => (birthYear(date) ? REMOVED : date)))
     .replace(STATEMENT_LINE, REMOVED)
-    .replace(DATED_LINE, REMOVED)
-    .replace(TRANSACTION_LINE, REMOVED);
+    .replace(grant ? GRANT_DATED_LINE : DATED_LINE, REMOVED)
+    .replace(grant ? GRANT_TRANSACTION_LINE : TRANSACTION_LINE, REMOVED);
 }
 
 export const fundingSafe = (text: string): string => strip(text, false);

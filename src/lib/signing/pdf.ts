@@ -1,6 +1,7 @@
 import { type Color, degrees, PDFArray, PDFDict, PDFDocument, type PDFFont, type PDFImage, PDFName, type PDFObject, type PDFPage, PDFStream, rgb, type Rotation, StandardFonts } from "@pdfme/pdf-lib";
 import { PLACEHOLDERS } from "@/lib/automation/placeholders";
 import { type Run, type TextBlockType, type WRITE_FIELD_KINDS, type WrittenDocument, winAnsi } from "./document";
+import type { CjkFontReader } from "./cjk-font";
 import { drawable, embedFaces, type Face, type Faces } from "./fonts";
 
 export { winAnsi }; // in document.ts since Task 88 fix round 1 (the writer warns about characters the PDF cannot print)
@@ -595,8 +596,9 @@ function signedFrom(events: CertificateEvent[]): string[] {
   return signed ? [`From IP ${signed.ip ?? "not recorded"}, ${(signed.userAgent ?? "no browser recorded").slice(0, 120)}`] : [];
 }
 
-/** The signed copy: a new document with the original's pages (form flattened; scripts, forms, links and attachments left behind, I8). */
-export async function stampSigned(input: StampInput): Promise<Uint8Array> {
+/** The signed copy: a new document with the original's pages (form flattened; scripts, forms, links and attachments left behind, I8).
+ *  `readCjk` reads the CJK font when a character needs it (C606: readCjkFont, from ./cjk-font, which only the stamping modules import). */
+export async function stampSigned(input: StampInput, readCjk: CjkFontReader): Promise<Uint8Array> {
   const source = await PDFDocument.load(input.original, LOAD);
   source.getForm().flatten(); // the filled-in values become page content before the pages are copied
   // Nothing the pages point at past their content is copied (review I2): copyPages takes every object a page reaches, so links, page
@@ -609,7 +611,7 @@ export async function stampSigned(input: StampInput): Promise<Uint8Array> {
   const footer = `Signed electronically · Ref ${input.requestRef}`;
   const certificate = certificateLines({ ...input, pages: source.getPageCount() });
   // Task ES-2a (item 3): every character the copy draws, each font embedded as a subset of them
-  const faces = await embedFaces(doc, [footer, certificate, input, signatureWords(input)]);
+  const faces = await embedFaces(doc, [footer, certificate, input, signatureWords(input)], readCjk);
   const regular = facePen(faces.regular);
   const bold = facePen(faces.bold);
 

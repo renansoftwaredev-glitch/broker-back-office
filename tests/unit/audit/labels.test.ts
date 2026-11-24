@@ -85,6 +85,30 @@ const CODES = [
   "grant_brief.request", "grant_brief_claim.add", "grant_brief_claim.remove", // grants Phase 3 Task 29: strategy briefs
   "grant_application.stage_move", "grant_brief.submit", "grant_brief.approve", "grant_signoff.add", // grants Phase 3 Task 33: stage moves and sign-offs
   "grant_consent.record", "grant_consent.revoke", // grants Phase 3 Task 39: document consents
+  // Phase 4 Task 3: grant_writer_input_take
+  "grant_writing.input_take",
+  // Phase 4 Task 4: grant_writing_start, grant_writing_stage_move
+  "grant_writing.start", "grant_writing.stage_move",
+  // Phase 4 Task 6: grant_plan_build, grant_plan_save, grant_plan_confirm, grant_plan_notes_request
+  "grant_plan.build", "grant_plan.save", "grant_plan.confirm", "grant_plan.notes_request",
+  // Phase 4 Task 9: grant_section_version_save, grant_writer_request_add, grant_writer_request_set
+  "grant_section.save", "grant_section.revert", "grant_writer_request.add", "grant_writer_request.set",
+  // Phase 4 Task 10: grant_section_write_request
+  "grant_section.write_request",
+  // Phase 4 Task 12: grant_writing_input_move, grant_section_rebase
+  "grant_writing.input_move", "grant_section.rebase",
+  // Phase 4 Task 14: grant_budget_new, grant_budget_line_save, grant_budget_line_remove, grant_budget_link_set, grant_budget_confirm
+  "grant_budget.new", "grant_budget.line_save", "grant_budget.line_remove", "grant_budget.link_set", "grant_budget.confirm",
+  // Phase 4 Task 15: grant_budget_proposal_request
+  "grant_budget.proposal_request",
+  // Phase 4 Task 17: grant_review_request, grant_finding_set, grant_finding_apply
+  "grant_review.request", "grant_finding.set", "grant_finding.apply",
+  // Phase 4 Task 22: grant_export_create, grant_export_downloaded; fix round 1 (M2): grant_export_tamper_detected
+  "grant_export.create", "grant_export.download", "grant_export.tamper_detected",
+  // Phase 4 Task 23: grant_writer_signoff_add, grant_writing_stage_move (the release to the client)
+  "grant_writer_signoff.add", "grant_writing.release",
+  // Phase 4 fix wave FW-d2: private.grant_section_version_write (a save that renumbers a section's sentences)
+  "grant_budget.links_clear",
   "grant_settings.services_save", "grant_program.candidate_add", "grant_program.candidate_set", "grant_program.verify", // grants Phase 3 Task 43a
   "grant_program.retire",
   "grant_disclosure.record", "grant_disclosure.review", // grants Phase 3 Task 47: the client told this grant may pay for our services

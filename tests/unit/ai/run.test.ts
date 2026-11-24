@@ -197,6 +197,11 @@ const PROMPTS: Record<string, { today: boolean; why: string }> = {
   grant_support: { today: false, why: "checks that a quote supports its statement; it reads no day" },
   grant_infer: { today: false, why: "a funder profile's reasoned statements; the prompt allows no number or date at all" },
   grant_brief: { today: false, why: "a strategy brief from its cited inputs; the grant strip keeps their dates, so every date is written as what it cites holds it" },
+  // Phase 4 (final merge): the writer's kinds read the frozen writer input through the grant strip; a deadline's state is code's (review/compliance.ts)
+  grant_outline: { today: false, why: "a section's plan from the writer input's sources; its purpose holds no number and it writes no date" },
+  grant_write: { today: false, why: "a section's sentences: every date traces to a source it cites as written (draft/check.ts rule 3), never to today" },
+  grant_budget: { today: false, why: "a budget's lines by category and period; people enter every amount, and no date is written" },
+  grant_review: { today: false, why: "judges the text against its cited sources and the funder's criteria; whether the deadline has passed is code's compliance check" },
 };
 
 describe("B12: today's date in every date-aware prompt", () => {

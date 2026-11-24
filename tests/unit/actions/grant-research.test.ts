@@ -71,6 +71,13 @@ test("startFunderResearch: USAspending not approved queues the documents only an
   expect(queued().map(([kind]) => kind)).toEqual(["fetch_official_document"]);
 });
 
+test("startFunderResearch: a client with no AI limit (cap_cents null, EN970) is not told it is reached; one at its limit is", async () => {
+  admin.ok("rpc.ai_step_facts", { used_microcents: 5_000_000, cap_cents: null });
+  expect(await startFunderResearch({ clientId: 7, opportunityId: 11 })).toMatchObject({ ok: true, data: { limitReached: false } });
+  admin.ok("rpc.ai_step_facts", { used_microcents: 2_000_000_000, cap_cents: 2000 });
+  expect(await startFunderResearch({ clientId: 7, opportunityId: 11 })).toMatchObject({ ok: true, data: { limitReached: true } });
+});
+
 test("startFunderResearch: a failure after a job was queued reports what was queued; a failure before any is could not be started", async () => {
   queue.mockResolvedValueOnce(41).mockRejectedValueOnce(new Error("Could not queue a grant job (database error 57014)"));
   expect(await startFunderResearch({ clientId: 7, opportunityId: 11 })).toEqual({ ok: true, data: { documents: true, listings: 0, awardsBlocked: false, incomplete: true, limitReached: false } });

@@ -1,0 +1,126 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "w5-r4.review.c-6232",
+  "kind": "grant_review",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 3488,
+    "output": 2204
+  },
+  "costMicrocents": 5803200,
+  "answer": {
+    "level": "partly",
+    "reason": "The section says in one sentence what the project is: a low-power soil sensor array that tells small farms when to irrigate, with twenty field-tested units as the deliverable. Most of what a reviewer needs to judge the solution is still a placeholder: how the array works, what is new about it, checkable objectives, dates, host farms and use of funds. One sentence also adds a phase label that its source does not state.",
+    "findings": [
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          4
+        ],
+        "evidenceRefKeys": [
+          "fact:-1104"
+        ],
+        "text": "Sentence 4 is a placeholder, so there is no technical description of how the array works. That covers what it measures, how units communicate and how the signal reaches the farmer. This is the core of a criterion about what the project does.",
+        "advice": "Get the technical description from the client and replace sentence 4 with sourced sentences. Cover the soil conditions measured, the communication method between units and how the irrigation alert is delivered to the farmer.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          5
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 5 is a placeholder. Nothing explains what is new about the low-power design compared with existing soil sensing and irrigation tools, so reviewers cannot see why this solution is needed.",
+        "advice": "Ask the client what distinguishes the design from existing tools, such as power use or cost. Add it with a source.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          7
+        ],
+        "evidenceRefKeys": [
+          "fact:-1107"
+        ],
+        "text": "Sentence 7 is a placeholder. Apart from the twenty units in sentence 6, there are no technical objectives with checkable results or due months.",
+        "advice": "Add a short list of technical objectives from the client, each with a measurable result and a due month. Include the twenty field-tested units as one of them.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          8,
+          9
+        ],
+        "evidenceRefKeys": [],
+        "text": "The project start and end dates are missing, so the deliverable in sentence 6 has no timeframe.",
+        "advice": "Get the planned start and end dates from the client and state them.",
+        "suggestedText": null
+      },
+      {
+        "severity": "human_judgement",
+        "kind": "compliance",
+        "sectionId": 1,
+        "sentenceIds": [
+          10
+        ],
+        "evidenceRefKeys": [
+          "item:-1403"
+        ],
+        "text": "The host farms and beneficiaries are not named. If the host farms are formal partners, the funder requires a letter of support from each one.",
+        "advice": "Ask the client which farms will host field tests and whether they are partners. Name them, and confirm a letter of support is attached for each partner.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "unsupported_claim",
+        "sectionId": 1,
+        "sentenceIds": [
+          12
+        ],
+        "evidenceRefKeys": [
+          "fact:-1108"
+        ],
+        "text": "Sentence 12 calls the project Phase I. The cited source states only the amount requested and does not mention a phase.",
+        "advice": "Remove the phase label, or add a source confirming that this is a Phase I application.",
+        "suggestedText": "The company requests $275,000.00 for this project."
+      },
+      {
+        "severity": "major",
+        "kind": "budget",
+        "sectionId": 1,
+        "sentenceIds": [
+          13
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 13 is a placeholder. The section does not show how the requested funds support the design, build and field-testing work, and no budget lines are provided.",
+        "advice": "Add a brief, sourced breakdown of how funds map to design, build and field testing, consistent with the budget.",
+        "suggestedText": null
+      },
+      {
+        "severity": "minor",
+        "kind": "alignment",
+        "sectionId": 1,
+        "sentenceIds": [
+          11
+        ],
+        "evidenceRefKeys": [
+          "fact:-1105"
+        ],
+        "text": "Sentence 11, on employee count, describes company capacity rather than what the project does, which dilutes this section.",
+        "advice": "Move the staffing fact to a capacity or team section, and use the space for the technical description.",
+        "suggestedText": null
+      }
+    ]
+  }
+}

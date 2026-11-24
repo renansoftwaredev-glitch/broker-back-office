@@ -87,6 +87,8 @@ export function SignaturePad() {
   const save = () => {
     if (signature.current && canvas.current) signature.current.value = strokes.current.length > 0 ? canvas.current.toDataURL("image/png") : "";
     setDrawn(strokes.current.length > 0);
+    // Task ES-2b: a script's change fires no input event, so say it (the signing layer places this drawing in each signature box)
+    signature.current?.dispatchEvent(new Event("input", { bubbles: true }));
   };
   const end = () => {
     if (!active.current) return;

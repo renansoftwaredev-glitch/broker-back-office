@@ -1,0 +1,126 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "w5-r2.draft.s1",
+  "kind": "grant_write",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 3039,
+    "output": 1552
+  },
+  "costMicrocents": 4319600,
+  "answer": {
+    "paragraphs": [
+      {
+        "sentences": [
+          {
+            "text": "This section describes the need that Quillfeather Robotics LLC aims to address and the people who would benefit from the work proposed to the National Science Foundation.",
+            "kind": "framing",
+            "cites": [],
+            "gap": null
+          },
+          {
+            "text": "Quillfeather Robotics LLC is an LLC based in KS that designs and builds field sensors for agriculture.",
+            "kind": "fact",
+            "cites": [
+              "fact:-1101",
+              "fact:-1102",
+              "fact:-1103",
+              "fact:-1106"
+            ],
+            "gap": null
+          },
+          {
+            "text": "The proposed project is a low-power array of soil sensors that lets small farms know when to irrigate.",
+            "kind": "fact",
+            "cites": [
+              "fact:-1104"
+            ],
+            "gap": null
+          },
+          {
+            "text": "Information needed: the geographic service area the project will serve, such as the counties or region where the sensors will be field-tested and used.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": "service_area",
+              "docKind": null,
+              "other": null
+            }
+          },
+          {
+            "text": "Information needed: evidence of the irrigation-timing problem small farms face in that area, such as data on water use, drought, crop losses or irrigation costs, with its source.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": null,
+              "other": "Data with sources showing the irrigation-timing problem for small farms in the service area (water use, drought, crop loss, costs)."
+            }
+          },
+          {
+            "text": "Information needed: why current soil-moisture or irrigation tools do not meet the needs of small farms, for example cost, power demands or ease of use.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": null,
+              "other": "Why existing soil-moisture or irrigation tools fall short for small farms (cost, power use, ease of use)."
+            }
+          }
+        ]
+      },
+      {
+        "sentences": [
+          {
+            "text": "The people most directly affected are the operators of small farms who decide when and how much to irrigate.",
+            "kind": "fact",
+            "cites": [
+              "fact:-1104"
+            ],
+            "gap": null
+          },
+          {
+            "text": "By the end of the project, Quillfeather Robotics LLC will produce twenty field-tested sensor units.",
+            "kind": "plan",
+            "cites": [
+              "fact:-1107"
+            ],
+            "gap": null
+          },
+          {
+            "text": "Information needed: who the beneficiaries are in more detail, such as the number and type of small farms in the service area and any partner farms that will host field tests.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": "beneficiaries",
+              "docKind": null,
+              "other": null
+            }
+          },
+          {
+            "text": "Information needed: letters from small farms or agricultural groups confirming the need and their interest in testing the sensors.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": null,
+              "docKind": "support_letter",
+              "other": null
+            }
+          },
+          {
+            "text": "Information needed: the broader impact expected for farms and the community, such as water savings or yield effects the project intends to measure.",
+            "kind": "gap",
+            "cites": [],
+            "gap": {
+              "factKey": "impact",
+              "docKind": null,
+              "other": null
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

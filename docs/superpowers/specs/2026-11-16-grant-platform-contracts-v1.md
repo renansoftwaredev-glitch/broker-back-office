@@ -155,7 +155,7 @@ v1.1 (2026-11-24, bridge B1): each item gains `ref`, the `grant_profile_items` i
 
 | Item | Phase 3 | Phase 4 | Phase 5 |
 |---|---|---|---|
-| Migration timestamps | `20261115NNNNNN` | `20261120NNNNNN` (reserved by Phase 4) | `20261125NNNNNN` (task × 100, fix round + 10) |
+| Migration timestamps (re-stamped at the merges, 2026-11-24) | `20261124100001` to `20261124100212` (with Phases 1 and 2) | `20261124100300` to `20261124100550` | `20261125NNNNNN` (task × 100, fix round + 10) |
 | Error codes | GR029 to GR099 (at GR048) | GR100 to GR149 (reserved by Phase 4) | GR500 to GR599 |
 | pgTAP files | `grants_p3_*` | `grants_p4_*` (proposed) | `grants_p5_*` |
 | Supabase ports | 583xx | 593xx | 603xx |
@@ -189,7 +189,7 @@ Merge order: Phase 3, then Phase 4, then Phase 5. Phase 5's migrations sort last
 | C-4 | pending | n/a |
 | C-5 | n/a | acknowledged 2026-11-17 |
 | C-6 | pending | acknowledged 2026-11-17 |
-| C-7 | acknowledged 2026-11-16 (no collision with Phase 3) | acknowledged 2026-11-17 (migrations 20261120, GR100–GR149, ports 593xx and 3590) |
+| C-7 | acknowledged 2026-11-16 (no collision with Phase 3) | acknowledged 2026-11-17 (migrations, GR100–GR149, ports 593xx and 3590) |
 | C-8 | pending | acknowledged 2026-11-17 |
 
 ## Change log

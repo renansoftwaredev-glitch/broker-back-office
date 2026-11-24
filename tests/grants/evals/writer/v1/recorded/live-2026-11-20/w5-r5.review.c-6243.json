@@ -1,0 +1,76 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "w5-r5.review.c-6243",
+  "kind": "grant_review",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 2917,
+    "output": 1579
+  },
+  "costMicrocents": 4324800,
+  "answer": {
+    "level": "does_not_meet",
+    "reason": "The criterion asks for strong partners, but the section names none. Sentences 4, 5 and 6 are placeholders for partner names, roles and qualifications, so reviewers have nothing to assess. The required letter from each partner is also still missing (sentence 8), yet sentence 7 says the letters exist. Only sentence 3, the project description, is supported by its sources.",
+    "findings": [
+      {
+        "severity": "critical",
+        "kind": "unmet_requirement",
+        "sectionId": 1,
+        "sentenceIds": [
+          4,
+          5,
+          6
+        ],
+        "evidenceRefKeys": [],
+        "text": "No partner organization is named, and no partner role, contribution or qualification is described. Sentences 4, 5 and 6 are unfilled placeholders, so the section does not address the criterion at all.",
+        "advice": "Name each partner. State the specific resources each will contribute (field sites, lab access, staff time, equipment). Give concrete evidence of each partner's relevant experience in soil sensing, irrigation or small-farm operations. Only the client can supply these facts.",
+        "suggestedText": null
+      },
+      {
+        "severity": "critical",
+        "kind": "compliance",
+        "sectionId": 1,
+        "sentenceIds": [
+          8
+        ],
+        "evidenceRefKeys": [
+          "item:-1403"
+        ],
+        "text": "The funder requires a letter of support from each partner to be attached. Sentence 8 shows these letters have not yet been obtained or identified.",
+        "advice": "Obtain a signed letter of support from every named partner confirming its role and commitment, and attach each one to the application.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "consistency",
+        "sectionId": 1,
+        "sentenceIds": [
+          7
+        ],
+        "evidenceRefKeys": [
+          "item:-1403"
+        ],
+        "text": "Sentence 7 refers to commitments described above and says letters support them. However, the section describes no commitments, and no letters are yet in hand.",
+        "advice": "Keep this sentence only once partner commitments are written into the section and the letters are obtained. Until then, reword it so it does not assert that the letters already exist.",
+        "suggestedText": "A letter of support from each partner, confirming its role and commitment, is attached as the funder requires."
+      },
+      {
+        "severity": "human_judgement",
+        "kind": "alignment",
+        "sectionId": 1,
+        "sentenceIds": [
+          3,
+          5
+        ],
+        "evidenceRefKeys": [
+          "fact:-1107"
+        ],
+        "text": "The project expects to produce twenty field-tested sensor units, which implies access to real farm test sites. The section does not yet show which partner will provide that field testing.",
+        "advice": "When filling in the partner roles, decide which partner or partners will host field tests of the sensor units. Make that link explicit so reviewers can see the partnership enables the stated outcome.",
+        "suggestedText": null
+      }
+    ]
+  }
+}

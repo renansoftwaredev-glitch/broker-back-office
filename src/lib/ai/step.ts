@@ -26,6 +26,12 @@ import { AI_RUN } from "./run-brand";
 // AIO-1 fix round 2 (security L1): only this file and the audit's answers.ts load the SDK's code; the statement reader takes its format
 // helper from here (tests/unit/ai/funding-input.test.ts)
 export { betaZodOutputFormat };
+// Phase 4 (final merge): the SDK's error classes the writer's run detail names a failure by (error-detail.ts), from here, so no other file
+// loads the SDK (AIO-1 fix round 2, security L1)
+export {
+  APIConnectionError, APIConnectionTimeoutError, APIError, APIUserAbortError, AuthenticationError, BadRequestError, ConflictError,
+  InternalServerError, NotFoundError, PermissionDeniedError, RateLimitError, UnprocessableEntityError,
+} from "@anthropic-ai/sdk";
 
 // Task R4b-3: "call" is a call's three-line summary (what they wanted, what was agreed, the next step) on Claude Haiku 5.5 (the brief;
 // verified current 2026-10-18 at https://platform.claude.com/docs/en/about-claude/models/overview), read from the masked transcript only.
@@ -60,6 +66,11 @@ export const AI_MODELS = {
   grant_support: "claude-opus-5-5",
   grant_infer: "claude-opus-5-5",
   grant_brief: "claude-opus-5-5",
+  // Phase 4: the writer's kinds (writer spec §7.2)
+  grant_outline: "claude-opus-5-5",
+  grant_write: "claude-opus-5-5",
+  grant_budget: "claude-opus-5-5",
+  grant_review: "claude-opus-5-5",
   // AIO-1 Part B (B5): the second check before Auto-pilot sends (src/lib/conversations/judge.ts), the cheapest model, through
   // runAiStructured only (not an AiKind)
   judge: "claude-haiku-5-5",
@@ -312,7 +323,9 @@ function safeJson(input: string, safe: (text: string) => string): string {
 }
 /** Ruling FR-aw (merge review I-1): the kinds whose funding strip keeps dates, years and award numbers (grantSafe): a customer's grant
  *  documents and the strategy brief, business records whose dates decide eligibility. Every other kind gets fundingSafe. */
-export const GRANT_STRIP_KINDS: ReadonlySet<string> = new Set(["grant_facts", "grant_brief"]);
+export const GRANT_STRIP_KINDS: ReadonlySet<string> = new Set(["grant_facts", "grant_brief",
+  // Phase 4: the writer's four kinds read the same customer facts, brief claims and requirements (the frozen writer input)
+  "grant_outline", "grant_write", "grant_budget", "grant_review"]);
 
 /** Whether a call can be made at all: a client handed in (tests), else Trifecta's key (Task 92 C84: checked before a written reply is taken). */
 export const aiConfigured = (client?: Anthropic) => !!client || !!process.env.ANTHROPIC_API_KEY?.trim();
@@ -390,9 +403,30 @@ export const GRANT_FACTS_MAX_TOKENS = 20_000;
 // the 240 s timeout needs 67 tokens a second; the measured speed was about 140 a second, but the slowest speed is unmeasured. 240 s still fits
 // CALL_ROOM_MS (255 s) and the worker route's 300 s.
 // FR-ax (L1): infer `doe-de-foa-0003647-aspect` (258 items, 42,391 characters) failed with AI_BAD_OUTPUT at 12,000; the same call retried answered with
-// 7,738 output tokens, so answer length varies widely. Extract's largest real call wrote 11,464 tokens. Infer and brief get 16,000 too (same 240 s)
-export const GRANT_RESEARCH_MAX_TOKENS = { grant_extract: 16_000, grant_support: 1_500, grant_infer: 16_000, grant_brief: 16_000 } as const;
+// 7,738 output tokens, so answer length varies widely. Extract's largest real call wrote 11,464 tokens. Infer gets 16,000 too (same 240 s).
+// FR-7 (WL2, 2026-11-24): brief call 1 on EPA-OLEM-OBLR-26-02 wrote 15,663 output tokens, 337 under 16,000, so the brief's cap is 20,000, still
+// under the 21,333 guard. At the measured 140 tokens a second a full answer takes about 143 s, inside the 240 s timeout.
+export const GRANT_RESEARCH_MAX_TOKENS = { grant_extract: 16_000, grant_support: 1_500, grant_infer: 16_000, grant_brief: 20_000 } as const;
 export const GRANT_RESEARCH_TIMEOUT_MS = { grant_extract: 240_000, grant_support: 60_000, grant_infer: 240_000, grant_brief: 240_000 } as const;
+// Phase 4 (writer spec §7.2): one call per job, each kind's own limits; every writer job passes GRANT_WRITER_TIMEOUT_MS[kind] as timeoutMs
+export const GRANT_WRITER_MAX_TOKENS = { grant_outline: 8_000, grant_write: 12_000, grant_budget: 8_000, grant_review: 6_000 } as const;
+export const GRANT_WRITER_TIMEOUT_MS = { grant_outline: 150_000, grant_write: 240_000, grant_budget: 150_000, grant_review: 150_000 } as const;
+type GrantWriterKind = keyof typeof GRANT_WRITER_MAX_TOKENS;
+// Task FW-f (fix round 1, ruling FW-f-e): the most characters a writer job's input (its builder's data) may hold, sized to the model; the job
+// refuses a larger one with input_too_large before any reservation or call, so the API never refuses it for its size. Claude Opus 5.5, which
+// every writer kind uses, takes 1,000,000 tokens in one call, input and output together (the claude-api skill's model table, checked
+// 2026-11-24). Counted conservatively, every character is a token [A] (the cap check counts the same; English JSON runs about 3 to 4
+// characters a token). Then: data + fixed prompt (each under 10,000 characters, input-size.test.ts) + the kind's max_tokens must fit 90%
+// of the window, a tenth kept as margin: 0.9 x (1,000,000 - max_tokens) - 10,000 = 882,800 (plan notes, budget), 879,200 (sections) and
+// 884,600 (review). Brief 246's real inputs (about 198,000 for plan notes, 142,000 for a review at its scale) pass. Frozen: never changed at
+// runtime (tests mock the module).
+export const MODEL_CONTEXT_TOKENS = 1_000_000;
+const PROMPT_ROOM = 10_000; // characters kept for the fixed prompt and the input tags
+const fits = (maxTokens: number) => Math.floor(0.9 * (MODEL_CONTEXT_TOKENS - maxTokens)) - PROMPT_ROOM;
+export const GRANT_WRITER_INPUT_MAX: Readonly<Record<GrantWriterKind, number>> = Object.freeze({
+  grant_outline: fits(GRANT_WRITER_MAX_TOKENS.grant_outline), grant_write: fits(GRANT_WRITER_MAX_TOKENS.grant_write),
+  grant_budget: fits(GRANT_WRITER_MAX_TOKENS.grant_budget), grant_review: fits(GRANT_WRITER_MAX_TOKENS.grant_review),
+});
 type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 /**
@@ -403,7 +437,7 @@ type Effort = "low" | "medium" | "high" | "xhigh" | "max";
  * reason is logged here (failure, C535).
  */
 export async function runAiStructured<T>(step: {
-  kind: "outreach_draft" | "fact_check" | "site_facts" | "judge" | "grant_facts" | "grant_extract" | "grant_support" | "grant_infer" | "grant_brief";
+  kind: "outreach_draft" | "fact_check" | "site_facts" | "judge" | "grant_facts" | "grant_extract" | "grant_support" | "grant_infer" | "grant_brief" | GrantWriterKind;
   system: string;
   input: string;
   schema: z.ZodType<T>;
@@ -420,7 +454,8 @@ export async function runAiStructured<T>(step: {
   costMicrocents: number;
 }> {
   const data = step.funding ? safeJson(step.input, GRANT_STRIP_KINDS.has(step.kind) ? grantSafe : fundingSafe) : step.input;
-  const maxTokens = step.kind === "grant_facts" ? GRANT_FACTS_MAX_TOKENS : step.kind in GRANT_RESEARCH_MAX_TOKENS ? GRANT_RESEARCH_MAX_TOKENS[step.kind as keyof typeof GRANT_RESEARCH_MAX_TOKENS] : STRUCTURED_MAX_TOKENS;
+  const maxTokens = step.kind === "grant_facts" ? GRANT_FACTS_MAX_TOKENS : step.kind in GRANT_RESEARCH_MAX_TOKENS ? GRANT_RESEARCH_MAX_TOKENS[step.kind as keyof typeof GRANT_RESEARCH_MAX_TOKENS]
+    : step.kind in GRANT_WRITER_MAX_TOKENS ? GRANT_WRITER_MAX_TOKENS[step.kind as GrantWriterKind] : STRUCTURED_MAX_TOKENS; // Phase 4
   return ask({ client: step.client, model: AI_MODELS[step.kind], system: step.system, data, schema: step.schema, maxTokens, timeoutMs: step.timeoutMs, effort: step.effort, run: step.run }, (answered) => {
     const parsed = step.schema.safeParse(answered.raw);
     if (!parsed.success) throw new AiError("AI_BAD_OUTPUT", null, null, answered.usage);

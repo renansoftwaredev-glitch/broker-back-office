@@ -166,7 +166,7 @@ The five inputs most likely to bite a person using this, each with its test in t
 
 **Interfaces:**
 - Consumes: Tasks 2, 3, 4.
-- Produces (SQL): `public.grant_ops_daily(p_now timestamptz) returns jsonb` (service role; returns counts per notice kind); `cron.schedule('grants-ops-daily', '0 12 * * *', $$select public.grant_ops_daily(now())$$)` through the house cron call pattern of `20261114001800_grants_sync_cron.sql`.
+- Produces (SQL): `public.grant_ops_daily(p_now timestamptz) returns jsonb` (service role; returns counts per notice kind); `cron.schedule('grants-ops-daily', '0 12 * * *', $$select public.grant_ops_daily(now())$$)` through the house cron call pattern of `20261124100013_grants_sync_cron.sql`.
 - Produces (TS): `deadlineThreshold(closeAt: string, now: Date): 14 | 7 | 3 | 1 | 0 | null` (the largest threshold reached today in UTC days, for display and the unit twin).
 
 - [ ] **Step 1: Write the failing unit test** for `deadlineThreshold`: 15 days out null; 14 days out 14; 2 days out 3; same day 0; past null.

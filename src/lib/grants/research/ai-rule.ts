@@ -1,7 +1,7 @@
 // Phase 3 Task 15 (spec §4.4.1, §8.4): a funder's rule on AI-written applications, for display only. The database decides what AI may do
 // (public.grant_ai_drafting_scope, and private.grant_ai_drafting_require in every writer of drafted text); nothing here opens drafting.
 
-/** Strictest first, the order of the gate in 20261124000049_grants_ai_rules.sql (its unit test compares the two). */
+/** Strictest first, the order of the gate in 20261124100049_grants_ai_rules.sql (its unit test compares the two). */
 export const AI_RULES = ["prohibited", "no_substantial_ai", "disclosure_required", "disclosure_encouraged", "allowed"] as const;
 export type AiUseRule = (typeof AI_RULES)[number];
 export type DraftingScope = "full_drafting" | "strategy_outline_review_only";
@@ -30,7 +30,7 @@ export const SCOPE_WORDS: Readonly<Record<DraftingScope, string>> = {
 export const LINK_ONLY_RULES: readonly AiUseRule[] = ["prohibited", "no_substantial_ai"];
 
 /**
- * Task 37 (carry 3): whether a recorded rule needs checking, as public.grant_ai_drafting_scope (20261124000124) reads a rule's freshness. A
+ * Task 37 (carry 3): whether a recorded rule needs checking, as public.grant_ai_drafting_scope (20261124100124) reads a rule's freshness. A
  * strict rule only limits, so it never does. One that opens drafting does once its source stopped holding it (`sourceChangedAt` set), its
  * cited item's licence term ended before `today` ("YYYY-MM-DD"), or the item cannot be read (null: it fails closed, as the gate).
  */
@@ -42,7 +42,7 @@ export function ruleNeedsChecking(rule: AiUseRule, sourceChangedAt: string | nul
 /** Task 42d (ruling T42c-c): whether a rule's cited item's licence term ended before `today` (an item the caller cannot read: not known). */
 export const licenceEnded = (item: { licence_expires_on: string | null } | null, today: string) =>
   item !== null && item.licence_expires_on !== null && item.licence_expires_on < today;
-/** What a rule that needs checking says: its licence ended, in the words of the owners' notice (grant_research_daily, 20261124000138), or its
+/** What a rule that needs checking says: its licence ended, in the words of the owners' notice (grant_research_daily, 20261124100138), or its
  *  source document changed. */
 export const CHECKING_WORDS = {
   source_changed: "Needs checking: its source document changed",

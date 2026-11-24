@@ -1,0 +1,108 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "w5-r2.review.c-6211",
+  "kind": "grant_review",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 3420,
+    "output": 1756
+  },
+  "costMicrocents": 4880000,
+  "answer": {
+    "level": "does_not_meet",
+    "reason": "The section shows no evidence of need in a service area. The only supported sentences describe the company, the sensor project and its planned output. The service area, data on the irrigation problem, gaps in current tools, beneficiary counts and letters confirming need are all placeholders. The cited facts are accurate, but none of them shows need.",
+    "findings": [
+      {
+        "severity": "critical",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          5
+        ],
+        "evidenceRefKeys": [],
+        "text": "The criterion asks for evidence of need, but there is none. Sentence 5 is a placeholder, and no source gives any data on water use, drought, crop losses or irrigation costs for small farms.",
+        "advice": "Add sourced data showing the irrigation-timing problem for small farms in the service area, such as drought conditions, water use, crop losses or irrigation costs. Cite each source.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          4
+        ],
+        "evidenceRefKeys": [],
+        "text": "No service area is defined, so need cannot be shown in one. Sentence 4 is a placeholder. The only location in the sources is the company's state, which is not the same thing as a project service area.",
+        "advice": "Have the client name the counties or region where the sensors will be tested and used, and frame all need data around that area.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          6
+        ],
+        "evidenceRefKeys": [],
+        "text": "The section does not explain why current soil-moisture or irrigation tools fail small farms. Without this, the case that a low-power sensor array is needed is unsupported.",
+        "advice": "Describe the limits of existing tools for small farms, such as cost, power demands or ease of use, and support each point with a source.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          9
+        ],
+        "evidenceRefKeys": [],
+        "text": "The beneficiaries are named only as small farms. The section gives no count, type or partner farms in the service area.",
+        "advice": "Give the number and type of small farms in the service area, with a source, and name any partner farms that will host field tests.",
+        "suggestedText": null
+      },
+      {
+        "severity": "major",
+        "kind": "compliance",
+        "sectionId": 1,
+        "sentenceIds": [
+          10
+        ],
+        "evidenceRefKeys": [
+          "item:-1403"
+        ],
+        "text": "No letters confirming need are in hand. If partner farms or agricultural groups host field tests, the funder requires a letter of support from each partner.",
+        "advice": "Collect letters from each partner farm or group that confirm the need and their participation, and attach them as the funder requires.",
+        "suggestedText": null
+      },
+      {
+        "severity": "minor",
+        "kind": "alignment",
+        "sectionId": 1,
+        "sentenceIds": [
+          8,
+          11
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 8, which states a project output, and sentence 11, a placeholder for broader impacts, describe outcomes rather than need. They take space from the evidence this criterion asks for.",
+        "advice": "Move outcome and impact content to the section on outcomes or broader impacts, and keep this section focused on evidence of need.",
+        "suggestedText": null
+      },
+      {
+        "severity": "human_judgement",
+        "kind": "alignment",
+        "sectionId": 1,
+        "sentenceIds": [
+          4,
+          5,
+          9
+        ],
+        "evidenceRefKeys": [],
+        "text": "Only the client knows which region the project targets and what local data or partners exist. Those choices determine how the need case can be built.",
+        "advice": "Ask the client to confirm the target region, the partner farms and the available local data before this section is drafted.",
+        "suggestedText": null
+      }
+    ]
+  }
+}

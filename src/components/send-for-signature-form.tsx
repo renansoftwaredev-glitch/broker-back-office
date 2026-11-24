@@ -1,9 +1,14 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useId, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { ScanChip, useScanStatuses } from "@/components/funding/scan-chip";
+import { StepUp } from "@/components/funding/step-up";
+import type { PageSize } from "@/components/pdf-pages";
+import { type Box, boxFields, FieldPlacer } from "@/components/signing-field-placer";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
-import { MAX_COPIES, MAX_SIGNERS } from "@/lib/signing/signers";
+import { guardLeaving } from "@/components/use-auto-save";
+import { groupsOf, MAX_COPIES, MAX_SIGNERS } from "@/lib/signing/signers";
 import { Button } from "@/components/ui/button";
 import { sendForSignature, sendFromTemplate } from "@/lib/actions/signing";
 import { uploadContract } from "@/lib/signing/upload";
@@ -18,21 +23,25 @@ import { uploadContract } from "@/lib/signing/upload";
 // people who never sign and get the signed copy by email once everyone has signed, for a one-off send and a template alike. Task ES-2a
 // (item 8): each signer's identity check before the document opens: none, a code emailed to them, or an access code the sender gives them
 // (ES-2a fix round 1, item 17: a template's signers too, each their own); `identityDefault` is the emailed code for a funding client.
+// Task ES-2b: a signer can sign at the same time as the one before them (item 3), and a one-off send of a PDF can carry fields placed on its
+// pages as a template's are (item 2): an uploaded PDF is drawn from this browser's copy, a saved contract through the template editor's
+// own route (owners and admins, with a fresh code); the server checks each box again as a template save does.
 
 const UNREACHABLE = "Could not reach the server. Check your connection and try again.";
 type Source = "saved" | "upload" | "text";
 // who: "contact", "user:<id>" (a team member) or "other" (a name and an email)
 type Check = "none" | "email_code" | "access_code";
-type Signer = { key: number; role: string; who: string; name: string; email: string; check: Check; code: string };
+type Signer = { key: number; role: string; who: string; name: string; email: string; check: Check; code: string; together: boolean };
 type Copy = { key: number; email: string; name: string };
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 // The first signer: the contact when they have an email; else a team member or someone else (fix round 1, M10)
 const firstSigner = (contactEmail: string | null, team: { userId: string }[], check: Check): Signer =>
   contactEmail
-    ? { key: 0, role: "Client", who: "contact", name: "", email: "", check, code: "" }
-    : { key: 0, role: "Signer", who: team[0] ? `user:${team[0].userId}` : "other", name: "", email: "", check, code: "" };
+    ? { key: 0, role: "Client", who: "contact", name: "", email: "", check, code: "", together: false }
+    : { key: 0, role: "Signer", who: team[0] ? `user:${team[0].userId}` : "other", name: "", email: "", check, code: "", together: false };
 // as the server checks it (src/lib/signing/identity.ts): 4 to 20 letters or numbers, spaces and dashes left out
 const ACCESS_CODE = /^[A-Z0-9]{4,20}$/;
+const PLACED_QUESTION = "Leave this page? The fields you placed on the pages are not sent yet, and they would be lost.";
 const CHECKS: [Check, string][] = [
   ["none", "None: the emailed link alone"],
   ["email_code", "A code emailed to them"],
@@ -70,6 +79,22 @@ export function SendForSignatureForm({
   const templateSigners = templates.find((t) => String(t.id) === templateId)?.signers ?? [{ position: 1, role: "Signer 1" }];
   const checkOf = (position: number) => templateChecks[position] ?? { check: identityDefault, code: "" };
   const nextCopy = useRef(0);
+  // ES-2b (item 2): fields on the pages of a one-off send
+  const [placing, setPlacing] = useState(false);
+  const [savedDoc, setSavedDoc] = useState("");
+  const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
+  const [boxes, setBoxes] = useState<Box[]>([]);
+  const [selectedBox, setSelectedBox] = useState<number | null>(null);
+  const [pages, setPages] = useState<PageSize[]>([]);
+  const [retry, setRetry] = useState(0);
+  const [asking, setAsking] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const pdfSrc = !placing ? null : source === "upload" ? pdfBytes : source === "saved" && savedDoc ? `/clients/${clientId}/documents/templates/new/pdf?document=${savedDoc}` : null;
+  const savedShown = placing && source === "saved" && savedDoc ? Number(savedDoc) : null;
+  const scans = useScanStatuses(savedShown ? [savedShown] : []); // as the template editor: a contract a grant workspace links shows its malware check
+  // ES-2b fix round 1 (correctness 9): fields placed on the pages live only in this form until Send, so leaving asks first while there are any
+  const placedAny = placing && source !== "text" && boxes.length > 0;
+  useEffect(() => (placedAny ? guardLeaving(() => true, PLACED_QUESTION) : undefined), [placedAny]);
 
 
   function stop(message: string | null, fields: Record<string, string> = {}) {
@@ -106,7 +131,7 @@ export function SendForSignatureForm({
   }
   function add() {
     const key = nextKey.current++;
-    setSigners((list) => [...list, { key, role: "", who: team[0] ? `user:${team[0].userId}` : "other", name: "", email: "", check: identityDefault, code: "" }]);
+    setSigners((list) => [...list, { key, role: "", who: team[0] ? `user:${team[0].userId}` : "other", name: "", email: "", check: identityDefault, code: "", together: false }]);
     requestAnimationFrame(() => document.getElementById(`signer-role-${key}`)?.focus());
   }
 
@@ -160,6 +185,12 @@ export function SendForSignatureForm({
     if (signers.filter((s) => s.who === "contact").length > 1) fields[`signer-who-${signers.findLast((s) => s.who === "contact")!.key}`] = "Only one signer can be the contact";
     const copyEntries = copyList(fields);
     if (Object.keys(fields).length > 0) return stop(null, fields);
+    // ES-2b: placed fields go with the send; then each signer needs a place to sign (the server checks every box again)
+    const placed = placing && source !== "text" && boxes.length > 0 ? boxFields(boxes, signers) : null;
+    const unsigned = placed ? signers.flatMap((s, i) => (boxes.some((b) => b.signer === s.key && b.kind === "signature") ? [] : [`signer ${i + 1} (${s.role.trim()})`])) : [];
+    if (unsigned.length > 0) return stop(`Add a signature field for ${unsigned.join(" and ")}, or untick Place fields on the pages.`);
+    const groups = groupsOf(signers.map((s) => s.together));
+    const grouped = new Set(groups).size < groups.length;
 
     let documentId: number | undefined = source === "saved" ? Number(data.get("document_id")) : undefined;
     if (source === "upload") {
@@ -183,7 +214,9 @@ export function SendForSignatureForm({
         position: i + 1,
         role: s.role.trim(),
         signer: s.who === "contact" ? ("contact" as const) : s.who.startsWith("user:") ? { user_id: s.who.slice(5) } : { name: s.name.trim(), email: s.email.trim() },
+        ...(grouped && { group: groups[i] }),
       })),
+      ...(placed && { fields: placed }),
       ...(copyEntries.length > 0 && { copies: copyEntries }),
       identity: signers.map((s, i) => ({ position: i + 1, check: s.check, ...(s.check === "access_code" && { code: s.code }) })),
     });
@@ -193,6 +226,10 @@ export function SendForSignatureForm({
     form.reset();
     setSigners([firstSigner(contact.email, team, identityDefault)]);
     setCopies([]);
+    setPlacing(false);
+    setBoxes([]);
+    setPdfBytes(null);
+    setSavedDoc("");
     setSource(contracts.length > 0 ? "saved" : "upload");
     setError(null);
     setFieldErrors({});
@@ -295,7 +332,7 @@ export function SendForSignatureForm({
           </fieldset>
           {source === "saved" &&
             (contracts.length > 0 ? (
-              <SelectField label="Saved contract" id="document_id" defaultValue="" error={fieldErrors.document_id}>
+              <SelectField label="Saved contract" id="document_id" value={savedDoc} onChange={(event) => setSavedDoc(event.target.value)} error={fieldErrors.document_id}>
                 <option value="" disabled>Choose a contract</option>
                 {contracts.map((c) => (
                   <option key={c.id} value={c.id}>{c.file_name}</option>
@@ -305,7 +342,20 @@ export function SendForSignatureForm({
               <p className="meta">No contract is saved for this client yet. Upload a PDF or write the text.</p>
             ))}
           {source === "upload" && (
-            <TextField label="PDF file" id="file" type="file" accept=".pdf,application/pdf" hint="Up to 10 MB and 100 pages. The file is encrypted before it leaves this browser." error={fieldErrors.file} />
+            <TextField
+              label="PDF file"
+              id="file"
+              type="file"
+              accept=".pdf,application/pdf"
+              hint="Up to 10 MB and 100 pages. The file is encrypted before it leaves this browser."
+              error={fieldErrors.file}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                setPdfBytes(null);
+                // ES-2b: this browser's own copy draws the pages for placing fields; nothing is sent until Send
+                if (file && file.size <= 10 * 1024 * 1024) void file.arrayBuffer().then((buffer) => setPdfBytes(new Uint8Array(buffer)));
+              }}
+            />
           )}
           {source === "text" && <TextAreaField label="Text" id="body" maxLength={50_000} rows={8} error={fieldErrors.body} hint="We turn it into a PDF with the title on top." />}
           <fieldset className="flex min-w-0 flex-col gap-3">
@@ -337,6 +387,13 @@ export function SendForSignatureForm({
                     </div>
                   )}
                   {s.who.startsWith("user:") && <p className="meta">A team member signs from their own email link, after the signers before them.</p>}
+                  {/* ES-2b (item 3): signs at the same time as the signer before, for example two owners */}
+                  {i > 0 && (
+                    <label className="flex min-h-6 items-start gap-2 text-sm">
+                      <input type="checkbox" className="mt-0.5 size-5 shrink-0" checked={s.together} onChange={(event) => change(s.key, { together: event.target.checked })} />
+                      <span>{`Signs at the same time as signer ${i}`}</span>
+                    </label>
+                  )}
                   <SelectField
                     label={`Identity check, signer ${i + 1}`}
                     id={`signer-check-${s.key}`}
@@ -369,7 +426,15 @@ export function SendForSignatureForm({
                       <Button type="button" variant="outline" size="sm" id={`signer-down-${s.key}`} disabled={i === signers.length - 1} onClick={() => move(i, 1)}>
                         Move down<span className="sr-only">{` signer ${i + 1}`}</span>
                       </Button>
-                      <Button type="button" variant="outline" size="sm" onClick={() => setSigners((list) => list.filter((x) => x.key !== s.key))}>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setSigners((list) => list.filter((x) => x.key !== s.key));
+                          setBoxes((list) => list.filter((b) => b.signer !== s.key));
+                        }}
+                      >
                         Remove<span className="sr-only">{` signer ${i + 1}`}</span>
                       </Button>
                     </div>
@@ -384,6 +449,51 @@ export function SendForSignatureForm({
             </div>
             {signers.length >= MAX_SIGNERS && <p className="meta">{`A document can have at most ${MAX_SIGNERS} signers.`}</p>}
           </fieldset>
+          {source !== "text" && (
+            // Enter in a box of the placer moves nothing and sends nothing
+            <fieldset className="flex min-w-0 flex-col gap-3" onKeyDown={(event) => event.key === "Enter" && event.target instanceof HTMLInputElement && event.preventDefault()}>
+              <legend className="mb-1 text-sm font-medium">Fields on the pages (optional)</legend>
+              <label className="flex min-h-6 items-start gap-2 text-sm">
+                <input type="checkbox" className="mt-0.5 size-5 shrink-0" checked={placing} onChange={(event) => setPlacing(event.target.checked)} />
+                <span>Place fields on the pages: where each signer signs, and what they fill in. Without fields, each signer signs on a page added at the end.</span>
+              </label>
+              {placing && (
+                <>
+                  {savedShown && <ScanChip scan={scans[savedShown]} />}
+                  {refused && <FormError id="send-pages-error" message={refused} />}
+                  {asking && (
+                    <StepUp
+                      onVerified={() => {
+                        setAsking(false);
+                        setRefused(null);
+                        setRetry((n) => n + 1);
+                      }}
+                      onCancel={() => setAsking(false)}
+                    />
+                  )}
+                  <FieldPlacer
+                    src={pdfSrc}
+                    emptyWords={source === "upload" ? "Choose the PDF file above to see its pages." : "Choose a saved contract above to see its pages."}
+                    retry={retry}
+                    onRefused={(code, text) => {
+                      if (code === 401) setAsking(true);
+                      setRefused(code === 403 ? "Only owners and admins can open a saved contract here. Upload the PDF instead to place fields on it." : text || "The document could not be opened. Try again.");
+                    }}
+                    signers={signers.map((s) => ({ key: s.key, role: s.role }))}
+                    boxes={boxes}
+                    setBoxes={setBoxes}
+                    selected={selectedBox}
+                    setSelected={setSelectedBox}
+                    pages={pages}
+                    setPages={(sizes) => {
+                      setPages(sizes);
+                      setRefused(null);
+                    }}
+                  />
+                </>
+              )}
+            </fieldset>
+          )}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <TextField label="Link works for (days)" hint="Each next signer's link works this long from their turn." id="expires_in_days" type="number" inputMode="numeric" min={1} max={60} defaultValue={30} error={fieldErrors.expires_in_days} />
             <TextField

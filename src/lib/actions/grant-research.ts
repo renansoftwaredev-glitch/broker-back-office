@@ -6,6 +6,7 @@ import { ASSISTANCE_LISTING, AWARD_REFRESH_DAYS } from "@/lib/grants/awards/norm
 import { enqueueGrantJob } from "@/lib/grants/jobs/queue";
 import { AI_RULES } from "@/lib/grants/research/ai-rule";
 import { PROFILE_PARTS, type ProfilePart } from "@/lib/grants/research/claims";
+import { capAllows, capCentsOf } from "@/lib/grants/research/reserve";
 import { pastedQuote, quoteSection } from "@/lib/grants/research/rule-quote";
 import { requireModule } from "@/lib/plans/entitlements";
 import { createAdminSupabase } from "@/lib/supabase/admin";
@@ -92,9 +93,9 @@ export async function startFunderResearch(input: z.input<typeof startSchema>): P
       // read before anything is queued, so a failure here never reports a start that did happen as one that did not
       const { data: facts, error: factsError } = await admin.rpc("ai_step_facts", { p_client_id: data.clientId });
       if (factsError) throw new Error(`Could not read the AI limit (database error ${factsError.code ?? "unknown"})`);
-      const limit = facts as { used_microcents?: number; cap_cents?: number } | null;
+      const limit = facts as { used_microcents?: number; cap_cents?: number | null } | null;
       started.awardsBlocked = !awards && listings.length > 0;
-      started.limitReached = (limit?.used_microcents ?? 0) >= (limit?.cap_cents ?? 0) * 1_000_000;
+      started.limitReached = !capAllows(limit?.used_microcents ?? 0, capCentsOf(limit), 1); // no room for one more microcent
       if (docs) {
         await enqueueGrantJob(admin, { kind: "fetch_official_document", payload: { opportunity_id: grant.id, requested_by: userId }, clientId: data.clientId, dedupeKey: `fetch_docs:${grant.id}` });
         started.documents = true;

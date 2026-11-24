@@ -353,6 +353,80 @@ describe("criteria linked to their parents (carry 2)", () => {
     expect(criteriaPoints(apart)).toBeNull();
   });
 
+  // FR-7 (WL2, EPA-OLEM-OBLR-26-02): the notice's windows 677 to 679 are sections of one document; its rubric came out flat
+  describe("across the windows of one document (WL2)", () => {
+    const at = (quote: string, points: number, start: number, section_id: number) => criterion(quote, points, start, start + quote.length, section_id);
+    const two = at("2. COMMUNITY NEED AND COMMUNITY ENGAGEMENT 35 Points", 35, 89_391, 677);
+    const twoD = at("2.d. Disaster Preparedness (5 points)", 5, 93_244, 677);
+    const twoDLong = at("2.d. Disaster Preparedness (5 points) Applicants should: The extent to which the proposed project will improve local resilience.", 5, 93_244, 678);
+    const twoE = at("2.e. Project Involvement (5 points) Applicants should: Identify the local organizations.", 5, 95_315, 678);
+    const four = at("4. PROGRAMMATIC CAPABILITY AND PAST PERFORMANCE 35 Points", 35, 109_231, 678);
+    const fourE = at("4.e. Currently Has or Previously Received an EPA Brownfields Grant That Closed in 2016 or Later (15 points)", 15, 114_075, 679);
+    const compliance = at("(2) Compliance with Grant Requirements (10 points)", 10, 115_819, 679);
+    const fourF = at("4.f. Has Not Received an EPA Brownfields Grant but has Received Other Federal or Non-Federal Financial Assistance (15 points)", 15, 118_470, 679);
+    const sectionDocs = new Map([[677, 505], [678, 505], [679, 505], [31, 506]]);
+    const nested = (extracted: ExtractedItem[]) => assembleProfile({ extracted, unclear: [], patterns: [], analysis: [], documents: ["NOFO"], sectionDocs }).items;
+    const parentOf = (drafts: ReturnType<typeof nested>, quote: string) => {
+      const p = (drafts.find((d) => d.quote === quote)!.value as { parent_item_id: number | null }).parent_item_id;
+      return p === null ? null : drafts[p]!.quote;
+    };
+
+    it("nests each sub-criterion under the parent its number names, read in another window", () => {
+      const drafts = nested([two, twoDLong, twoE, four, fourE, compliance, fourF]);
+      expect([twoDLong, twoE, fourE, fourF].map((c) => parentOf(drafts, c.quote))).toEqual([two.quote, two.quote, four.quote, four.quote]);
+      expect([parentOf(drafts, two.quote), parentOf(drafts, four.quote)]).toEqual([null, null]);
+      expect(criteriaPoints(drafts)).toBe(70);
+    });
+
+    it("nests a sub-item numbered (2) under the criterion it is listed under", () => {
+      expect(parentOf(nested([four, fourE, compliance]), compliance.quote)).toBe(fourE.quote);
+    });
+
+    it("folds the same criterion read in two windows, one quote cut shorter, into the longer", () => {
+      const drafts = nested([two, twoD, twoDLong, twoE]);
+      expect(drafts.filter((d) => d.part === "criterion").map((d) => d.quote)).toEqual([two.quote, twoDLong.quote, twoE.quote]);
+      expect(parentOf(drafts, twoDLong.quote)).toBe(two.quote);
+      // another criterion that starts elsewhere, or a statement of another part, is not folded
+      expect(mergeDuplicates([twoD, { ...twoDLong, char_start: 93_245 }])).toHaveLength(2);
+      expect(mergeDuplicates([twoD, { ...twoDLong, part: "reviewer_guidance" }])).toHaveLength(2);
+    });
+
+    it("never nests across documents, and without the documents a window stands alone as before", () => {
+      expect(parentOf(nested([two, at(twoE.quote, 5, 95_315, 31)]), twoE.quote)).toBeNull();
+      const alone = assembleProfile({ extracted: [two, twoE], unclear: [], patterns: [], analysis: [], documents: ["NOFO"] }).items;
+      expect((alone[1]!.value as { parent_item_id: number | null }).parent_item_id).toBeNull();
+    });
+
+    // FR-7 fix round 1 (fr7-review.md F7): "(1)" after "3." in another window is a criterion of its own, and a child never outscores its parent
+    it("nests a (n) sub-item only in its own window, and only under a parent with more points", () => {
+      const three = at("3. Budget and cost reasonableness (10 points)", 10, 114_000, 678);
+      const geo = at("(1) Geographic diversity of the applicants (5 points)", 5, 115_000, 679);
+      expect(parentOf(nested([three, geo]), geo.quote)).toBeNull();
+      const big = at("(2) Compliance with Grant Requirements (20 points)", 20, 115_819, 679);
+      expect(parentOf(nested([fourE, big]), big.quote)).toBeNull();
+      expect(parentOf(nested([fourE, compliance]), compliance.quote)).toBe(fourE.quote);
+    });
+
+    // F10: the fold needs the two windows to be one document, and the analysis numbering folds the same way
+    it("folds a shorter criterion only into one of the same document, and the analysis points at the same statements", () => {
+      expect(nested([twoD, { ...twoDLong, section_id: 31 }]).filter((d) => d.part === "criterion")).toHaveLength(2);
+      expect(mergeDuplicates([twoD, twoDLong])).toHaveLength(2);
+      expect(mergeDuplicates([twoD, twoDLong], sectionDocs)).toEqual([twoDLong]);
+      const extracted = [two, twoD, twoDLong, twoE];
+      const refs = analysisRefs(extracted, [], sectionDocs);
+      const idOf = (quote: string) => refs.items.find((r) => r.text === quote)!.id;
+      const built = assembleProfile({ extracted, unclear: [], patterns: [], analysis: [analysis({ part: "criterion", text: "Engagement weighs on need.", builds_on: [idOf(twoE.quote)] })],
+        documents: ["NOFO"], sectionDocs }).items;
+      expect(built.find((d) => d.origin === "infer")!.builds_on_positions).toEqual([built.findIndex((d) => d.quote === twoE.quote)]);
+    });
+
+    it("takes the nearest parent before it when a number repeats", () => {
+      const twoAgain = at("2. A SECOND TRACK'S COMMUNITY NEED 20 Points", 20, 100_000, 678);
+      const twoA = at("2.a. Need in the second track (10 points)", 10, 100_100, 678);
+      expect(parentOf(nested([two, twoAgain, twoA]), twoA.quote)).toBe(twoAgain.quote);
+    });
+  });
+
   it("links reviewer guidance to the criterion its numbering names", () => {
     const guidance = item({ part: "reviewer_guidance", text: "Reviewers read the plan.", quote: "2. Reviewers will read the design plan closely.", section_id: 30, char_start: 3000, char_end: 3047, value: { criterion_item_id: null }, support: "code" });
     const drafts = linked([parent, guidance]);

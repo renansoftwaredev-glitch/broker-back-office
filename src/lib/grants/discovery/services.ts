@@ -5,7 +5,7 @@
 // (GR037, GR038). The brief of such an application gets code's own risk claim (servicesRiskClaim). Pure; no I/O.
 import type { BriefInputs, CodeClaim, Ref } from "../research/brief";
 
-/** The expense types a program may pay for and an agency may sell (grant_program_details' and grant_settings' checks, 20261124000142). */
+/** The expense types a program may pay for and an agency may sell (grant_program_details' and grant_settings' checks, 20261124100142). */
 export const EXPENSE_TYPES = ["software", "crm", "website", "ecommerce", "marketing", "advertising", "training", "equipment", "consulting", "other"] as const;
 export type ExpenseType = (typeof EXPENSE_TYPES)[number];
 

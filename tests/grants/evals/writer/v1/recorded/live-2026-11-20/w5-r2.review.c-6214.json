@@ -1,0 +1,57 @@
+{
+  "recorded": "live 2026-11-20",
+  "label": "TEST DATA: a live model answer on a hand-written fixture packet, not research",
+  "run": "WL1",
+  "call": "w5-r2.review.c-6214",
+  "kind": "grant_review",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 3604,
+    "output": 1383
+  },
+  "costMicrocents": 4207600,
+  "answer": {
+    "level": "does_not_meet",
+    "reason": "The section names no partners and states no partner roles or commitments. Sentences 14 and 15 are placeholders asking for partner names, roles and letters, so reviewers would find nothing to assess. The funder also requires a letter of support from each partner, and none is evidenced.",
+    "findings": [
+      {
+        "severity": "major",
+        "kind": "missing_evidence",
+        "sectionId": 1,
+        "sentenceIds": [
+          14
+        ],
+        "evidenceRefKeys": [],
+        "text": "Sentence 14 is a placeholder. No partner is named and no role is described, so the criterion on committed partners with clear roles is unanswered. Sentence 6 says the company will field-test the sensor array, but the section never says where the tests happen or who hosts them.",
+        "advice": "Replace the placeholder with each partner's name, what it will do (for example hosting field tests on its land), what it contributes, and when in the project it takes part. Tie each role to the field-testing work in sentence 6.",
+        "suggestedText": "Information needed: the name of each partner, such as small farms hosting field tests, the specific role and contribution each will make, and when in the project each will take part."
+      },
+      {
+        "severity": "critical",
+        "kind": "unmet_requirement",
+        "sectionId": 1,
+        "sentenceIds": [
+          15
+        ],
+        "evidenceRefKeys": [
+          "item:-1403"
+        ],
+        "text": "The funder requires a letter of support from each partner. Sentence 15 is still a placeholder, and no letters are evidenced. It also asks for letters of commitment, which does not match the funder's term, letter of support.",
+        "advice": "Obtain and attach a letter of support from every partner named. Have each letter confirm the partner's role. Then refer to the letters in the text using the funder's term.",
+        "suggestedText": "Information needed: a letter of support from each partner, confirming the role it will play, to attach to the application."
+      },
+      {
+        "severity": "human_judgement",
+        "kind": "alignment",
+        "sectionId": 1,
+        "sentenceIds": [
+          14
+        ],
+        "evidenceRefKeys": [],
+        "text": "The sources do not say whether the project has any partners. Only the client knows whether small farms or other organizations have agreed to take part. That decides how this criterion, worth 15 percent, can be answered.",
+        "advice": "Confirm with the client which partners have committed and in what roles. If there are none, decide whether to recruit field-test hosts before submission. The criterion carries significant weight.",
+        "suggestedText": null
+      }
+    ]
+  }
+}

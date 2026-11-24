@@ -114,14 +114,15 @@ export async function tryCode(db: ScopedDb, link: SigningLink, code: string, who
 // link a new token; a pass is this browser's for 12 hours. The database keeps the tries, the lock and the codes count per link and the live
 // code and the pass per token (link_identity_*; fix round 2, N1), and its sign definers refuse without a pass.
 
-export type LinkIdentityState = Omit<IdentityState, "check"> & { email: string | null };
+// passedDemo: this browser passed with a demo code shown on the page (C607)
+export type LinkIdentityState = Omit<IdentityState, "check"> & { email: string | null; passedDemo?: boolean };
 
 /** Where the portal's check stands for this link token and this browser's cookie value (`session`). Reads only. */
 export async function linkIdentityState(db: ScopedDb, token: string, session: string | null): Promise<LinkIdentityState> {
   const { data, error } = await db.rpc("link_identity_state", { p_token_hash: tokenHash(token), p_session_hash: (session ? tokenHash(session) : null) as string });
   if (error) throw failure("read the portal's identity check", error.code);
-  const d = (data ?? {}) as { passed?: boolean; locked?: boolean; code_live?: boolean; demo?: boolean; salt?: string | null; tries_left?: number; email?: string | null };
-  return { passed: !!d.passed, locked: !!d.locked, codeLive: !!d.code_live, demo: !!d.demo, salt: d.salt ?? null, triesLeft: d.tries_left ?? 5, email: d.email ?? null };
+  const d = (data ?? {}) as { passed?: boolean; locked?: boolean; code_live?: boolean; demo?: boolean; passed_demo?: boolean; salt?: string | null; tries_left?: number; email?: string | null };
+  return { passed: !!d.passed, locked: !!d.locked, codeLive: !!d.code_live, demo: !!d.demo, passedDemo: !!d.passed_demo, salt: d.salt ?? null, triesLeft: d.tries_left ?? 5, email: d.email ?? null };
 }
 
 /** A code typed on the portal, tried by the database as tryCode does; on a pass, the new cookie's value for this browser. */

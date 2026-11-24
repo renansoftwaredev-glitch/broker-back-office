@@ -144,7 +144,7 @@ export const ADDRESS_FIELD = "contact.service_address";
 const CONTACT_COLUMNS = {
   id: true, client_id: true, location_id: true, company_id: true, first_name: true, last_name: true, email: true, email_key: true, phone: true,
   source: true, owner_user_id: true, tags: true, custom: true, created_at: true, updated_at: true, imported_at: true, timezone: true,
-  address_street: true, address_city: true, address_state: true, address_zip: true, date_of_birth: true, website: true,
+  address_street: true, address_city: true, address_state: true, address_zip: true, date_of_birth: true, website: true, phone_changed_at: true,
 } satisfies Record<keyof Tables<"contacts">, true>;
 // EN541 m6: dnc, the do-not words run together, unsub, subscribed, stop, permission, and no_ before a channel too
 const NEVER_KEY =

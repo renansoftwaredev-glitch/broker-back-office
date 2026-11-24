@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
-import { axe, type Credentials, expand, hydrated, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
+import { axe, type Credentials, expand, hydrated, loginWithMfa, PAGE_LOAD_MS, signAndAgree } from "./helpers";
 import { createMember, createPackClient, dealContact, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDeal, seedSigningSender } from "./users";
 
 // Write your own document, and photos of the pages (engine Task 88, EN176): an owner writes a document in the template page (a heading, bold
@@ -232,7 +232,7 @@ test.describe.serial("write your own document", () => {
     await expect(sign.getByText("Filled in from the record: Contact first name, page 1: Casey")).toBeVisible();
     await sign.getByLabel(/I agree to use electronic records/).check();
     await sign.getByLabel("Type your name").fill("Casey Write");
-    await sign.getByRole("button", { name: "Sign and agree" }).click();
+    await signAndAgree(sign);
     await expect(sign.getByRole("status").first()).toHaveText("Thank you. You signed this document.");
     await context.close();
   });

@@ -71,6 +71,7 @@ export type SigningLink = {
   // copy: everyone signed, and the link serves the signed copy for 90 days [A] (I4)
   mode: "open" | "between" | "copy";
   position: number;
+  group: number; // Task ES-2b: the signer's signing group (1 is the first; a later one gets the turn email)
   signerCount: number;
   signedCount: number;
   // signed in person on the host's device (Task 85a): the member hosting it; null on the signer's own emailed link
@@ -98,6 +99,7 @@ type Row = {
   role: string | null;
   status: string;
   position: number;
+  signing_group: number;
   method: string | null;
   signed_name: string | null;
   signed_at: string | null;
@@ -121,7 +123,7 @@ type Row = {
 };
 
 const SELECT =
-  "id, name, email, role, status, position, method, signed_name, signed_at, in_person_host, in_person_expires_at, signing_requests!inner(id, client_id, contact_id, title, status, original_document_id, original_sha256, signed_document_id, signed_sha256, signed_at, page_count, clients!inner(name, timezone), signing_signers(status))";
+  "id, name, email, role, status, position, signing_group, method, signed_name, signed_at, in_person_host, in_person_expires_at, signing_requests!inner(id, client_id, contact_id, title, status, original_document_id, original_sha256, signed_document_id, signed_sha256, signed_at, page_count, clients!inner(name, timezone), signing_signers(status))";
 
 // The live signer with this token: unknown, expired, stopped (voided, declined, paper) and a Deleted client's all read the same (null). The
 // token is the signer's emailed link or, while an in-person session lasts, its one-use in-person link (Task 85a); meanwhile the emailed link
@@ -159,6 +161,7 @@ export async function resolveSigningLink(admin: SupabaseClient<Database>, token:
     status: row.status,
     mode: row.status !== "signed" ? "open" : r.status === "signed" ? "copy" : "between",
     position: row.position,
+    group: row.signing_group,
     signerCount: r.signing_signers.length,
     signedCount: r.signing_signers.filter((s) => s.status === "signed").length,
     inPerson: inPerson && row.in_person_host ? { host: row.in_person_host } : null,
@@ -260,6 +263,7 @@ export const SIGNER_ERRORS: Record<string, string> = {
   SG015: "That person is already on this document. Choose someone else.",
   SG016: "This document was handed on too many times. Ask the sender for help.",
   SG020: "This is your own funding application, so you sign it yourself. It cannot be handed to someone else.", // Task F1-2d fix round 1 (I1)
+  SG021: "Someone else signed at the same moment. Press Sign and agree again.", // Task ES-2b: the page signs again on its own first
   HAND: "Type their full name, their email address and why you are handing it on (500 characters or fewer).",
   NAME: "Type your full name, 200 characters or fewer.",
   REASON: "Use 500 characters or fewer for the reason, with no special characters.",

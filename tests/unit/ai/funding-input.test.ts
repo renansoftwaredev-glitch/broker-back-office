@@ -7,7 +7,8 @@
 // Fix round 2 (task-f2-p-rereview.md R1, R2, m1 to m8): a statement pasted into a collapsed thread line, numbers changed for nobody but
 // funding (mask joins only SSN and EIN shapes), the wider fold, more birth and last-four forms, transaction words only with an amount, the
 // receptionist's knowledge, JSON numbers, the doors' imports.
-import type Anthropic from "@anthropic-ai/sdk";
+import Anthropic, { BaseAnthropic } from "@anthropic-ai/sdk";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { posix } from "node:path";
 import ts from "typescript";
@@ -16,9 +17,14 @@ import { z } from "zod";
 import { AI_DOOR_JOBS, AI_DOORS, AI_JOBS } from "@/lib/ai/activity-words";
 import { fundingSafe, fundingSafeJson, grantSafe } from "@/lib/ai/funding-input";
 import { aiBlocked, type AiFacts, GRANT_STRIP_KINDS, receptionistSystem, runAiStep, runAiStructured, streamReceptionist } from "@/lib/ai/step";
+import * as stepModule from "@/lib/ai/step";
 import { statementReaderBlocked } from "@/lib/ai/statement";
 import { mask } from "@/lib/calls/transcript-text";
 import { replyInput } from "@/lib/conversations/suggest";
+import { BUDGET_SYSTEM } from "@/lib/grants/writer/budget/prompt";
+import { WRITE_SYSTEM } from "@/lib/grants/writer/draft/prompts/write";
+import { PLAN_SYSTEM } from "@/lib/grants/writer/plan/prompt";
+import { REVIEW_SYSTEM } from "@/lib/grants/writer/review/prompt";
 import { fakeClaude } from "../receptionist/fixtures";
 import { TEST_RUN } from "./run-fixture";
 
@@ -234,12 +240,58 @@ describe("grantSafe, the grant strip", () => {
   it("removes the date after a person's role, and keeps a business event's", () => {
     expect(grantSafe("Owner: Jane Doe, 07/04/1969; incorporated 03/15/2004")).toBe("Owner: Jane Doe, [removed]; incorporated 03/15/2004");
   });
+  // final merge fix round 1 (ruling M-e): in grant work NSF is the National Science Foundation, so only a bank's NSF fee makes a statement line;
+  // POS, ACH, a wire, a deposit or a withdrawal beside an amount still does. Every other kind keeps main's rule byte for byte.
+  it("only the grant strip reads NSF as a funder; fundingSafe's transaction-line rule is main's, byte for byte", () => {
+    const src = readFileSync("src/lib/ai/funding-input.ts", "utf8").replace(/\r/g, "");
+    const from = src.indexOf("const TRANSACTION_LINE = ");
+    const rule = src.slice(from, src.indexOf(");", src.indexOf('"gim"', from)) + 3); // the constant, to its last line's end
+    expect(createHash("sha256").update(rule).digest("hex")).toBe("967bd47e730de6f7864891e9030a37ae2aedf8b603eedc6a993520a51149b31f"); // origin/main 880d6335c's
+    for (const line of ["The total request to NSF may not exceed $305,000.", "NSF 24-512 gives $275,000", "NSF fee $35.00", "nsf 35.00"]) expect(fundingSafe(line), line).toBe("[removed]");
+    for (const line of ["We will buy a POS system for $3,200.", "ACH credit $1,200", "Deposit of $2,000 cleared today"]) expect(grantSafe(line), line).toBe("[removed]");
+  });
+  // final merge fix round 2 (R-I2): the mask joins an amount and the number after it into one run, so only a run that is one plain amount stays
+  it("keeps a plain amount after $, and never a number after an amount", () => {
+    const amounts = ["$500", "$500.00", "$1,250,000", "$ 305,000.00", "$27500000", "$2.5 million"];
+    for (const amount of [...amounts, "$ 27500000", "$12500000.00", "US$27500000", "($27500000)"]) expect(grantSafe(amount)).toBe(amount);
+    const numbers = [
+      "123-45-6789", "123 45 6789", "123456789", "912-70-1234", "12-3456789", "12 3456789", "021000021", "0001234567", "1234 5678 90",
+      "4111111111111111", "4111 1111 1111 1111", "4111-1111-1111-1111", "3782 822463 10005", "4111111111111112",
+    ];
+    const digits = (text: string) => text.replace(/\D/g, "");
+    for (const amount of amounts)
+      for (const gap of [" ", "  ", "-", " - ", ".", " . ", "\t", ", ", "; ", " / ", "\n"])
+        for (const number of numbers) expect(digits(grantSafe(`Paid ${amount}${gap}${number}`)), `${amount}${gap}${number}`).not.toContain(digits(number));
+  });
+  it("a date whose first number went with an amount goes whole", () => {
+    for (const date of ["07/04/1969", "7/4/69", "14 July 1969", "14-Jul-1969", "4th of July, 1969", "1021 07/04/1969"]) expect(grantSafe(`Owner Jane Doe $27500000 ${date}, Austin`), date).toBe("Owner Jane Doe $[removed], Austin");
+    expect(grantSafe("Paid $50000 123/45/6789")).toBe("Paid $[removed]");
+    expect(grantSafe("Award $27500000, 07/01/2024")).toBe("Award $27500000, 07/01/2024");
+  });
+  it("a bank line still goes whole when the mask took its amount with the number after it", () => {
+    for (const line of ["Deposit $500 123456789 Acme", "02/14 ACME $500.00 123456789", "POS $35.00 4111 1111 1111 1111 SHELL", "Wire $500 123456789 to Acme"])
+      expect(grantSafe(`Rent\n${line}\nWages`), line).toBe("Rent\n[removed]\nWages");
+  });
+  // final merge fix round 2: the grant strip's own rules touch no other kind: 5,000 generated texts (bank and funder words, amounts, numbers,
+  // dates) read through fundingSafe as through main's. No year here becomes a birth year before 2041 (birthYear reads the clock).
+  it("fundingSafe is main's on a generated corpus, byte for byte", () => {
+    const parts = ["NSF", "nsf", "fee", "Returned item", "insufficient funds", "POS", "ACH credit", "wire", "overdraft", "deposit", "balance", "Check #1021", "debit card", "Ending balance",
+      "The total request to", "awarded", "Award", "Grant No.", "Owner Jane Doe", "President", "SSN", "EIN:", "account", "routing", "DOB", "born", "card", "FY", "in", "for", ".", ":",
+      "$35", "35.00", "$35.00", "$1,035.00", "1,204.11", "$305,000", "$ 305,000.00", "$27500000", "12500000.00", "$2.5 million", "02/14", "14 Feb", "Feb 14", "2026-02-14", "07/04/1969", "March 3, 1975",
+      "2026", "2003-2003041", "24-512", "123-45-6789", "123 45 6789", "12-3456789", "021000021", "000123456789", "4111 1111 1111 1111", "445566", "—", "½"];
+    const gaps = [" ", " ", " ", "  ", ", ", " - ", "-", "\t", "\n"];
+    let seed = 970;
+    const pick = (list: string[]) => list[(seed = (seed * 16807) % 2147483647) % list.length]!;
+    const texts = Array.from({ length: 5000 }, () => Array.from({ length: 3 + (seed % 7) }, () => pick(parts) + pick(gaps)).join(""));
+    expect(createHash("sha256").update(texts.map(fundingSafe).join("\n\n")).digest("hex")).toBe("458ce8e9057994cb6efd8eae2fe75af28ee3676408b12d570e7537aeca909f66"); // origin/main 880d6335c's
+    expect(texts.filter((text) => grantSafe(text) !== fundingSafe(text)).length).toBeGreaterThan(500); // it reaches what the two strips read differently
+  });
   it("fundingSafeJson takes it for a JSON input", () => {
     expect(fundingSafeJson({ founded: "Incorporated 2004-03-15", owner: ["SSN 123-45-6789"] }, grantSafe)).toEqual({ founded: "Incorporated 2004-03-15", owner: ["SSN [removed]"] });
   });
   it("runAiStructured uses it for grant_facts and grant_brief, and the full strip for every other kind", async () => {
     const input = "Incorporated 2004-03-15. Award NOAA-OAR-CPO-2012-2003041. SSN 123-45-6789";
-    for (const kind of ["grant_facts", "grant_brief"] as const) {
+    for (const kind of ["grant_facts", "grant_brief", "grant_outline", "grant_write", "grant_budget", "grant_review"] as const) { // Phase 4: the writer's kinds
       const { client, create } = fake(JSON.stringify({ ok: true }));
       await runAiStructured({ run: TEST_RUN, kind, system: "S", input, schema: z.object({ ok: z.boolean() }), funding: true, client });
       expect(sentData(create), kind).toContain("Incorporated 2004-03-15. Award NOAA-OAR-CPO-2012-2003041. SSN [removed]");
@@ -247,6 +299,35 @@ describe("grantSafe, the grant strip", () => {
     const other = fake(JSON.stringify({ ok: true }));
     await runAiStructured({ run: TEST_RUN, kind: "fact_check", system: "S", input, schema: z.object({ ok: z.boolean() }), funding: true, client: other.client });
     expect(sentData(other.create)).toContain("Incorporated [removed]. Award NOAA-OAR-CPO-[removed]. SSN [removed]");
+  });
+  // Phase 4 (final merge): the writer's inputs are JSON (its builders give no tags), so the strip reads each string alone: a statement line
+  // takes its own source's text only. In the old one-line <packet> input the line rules took every source at once.
+  it("runAiStructured strips a writer input string by string, its dates and award numbers kept", async () => {
+    const sources = (second: string, third: string) => [
+      { key: "fact:1", text: "Incorporated 2004-03-15. Award NOAA-OAR-CPO-2012-2003041." }, { key: "fact:2", text: second }, { key: "fact:3", text: third }];
+    // a budget line's amount goes in as dollars after "$" (review/input.ts), which the strip keeps; as cents (25000000) it would go
+    const input = JSON.stringify({ grant: { title: "Brownfields Cleanup Grants" }, sources: sources("Ending balance 4,210.55", "Owner SSN 123-45-6789"), budgetLines: [{ amount: "$250,000.00" }] });
+    for (const kind of ["grant_outline", "grant_write", "grant_budget", "grant_review"] as const) {
+      const { client, create } = fake(JSON.stringify({ ok: true }));
+      await runAiStructured({ run: TEST_RUN, kind, system: "S", input, schema: z.object({ ok: z.boolean() }), funding: true, client });
+      expect(JSON.parse(sentData(create).replace(/^<input>\n|\n<\/input>$/g, "").replace(/\\u003c/g, "<")), kind)
+        .toEqual({ grant: { title: "Brownfields Cleanup Grants" }, sources: sources("[removed]", "Owner SSN [removed]"), budgetLines: [{ amount: "$250,000.00" }] });
+    }
+    // fix round 1 (security M5): each number the strip takes out of a source, in the same JSON input
+    const numbers: [string, string][] = [
+      ["EIN 12-3456789", "EIN [removed]"], ["Employer number 123456789", "Employer number [removed]"], ["Routing number 021000021", "Routing number [removed]"],
+      ["Card 4111 1111 1111 1111", "Card [removed]"], ["Card 4111111111111111", "Card [removed]"], ["Checking account no. 445566", "Checking account no. [removed]"],
+      ["Date of birth: 07/04/1969", "Date of birth: [removed]"], ["Owner: Jane Doe, 07/04/1969", "Owner: Jane Doe, [removed]"],
+    ];
+    const { client, create } = fake(JSON.stringify({ ok: true }));
+    await runAiStructured({ run: TEST_RUN, kind: "grant_write", system: "S", input: JSON.stringify({ sources: numbers.map(([text]) => ({ text })) }), schema: z.object({ ok: z.boolean() }), funding: true, client });
+    expect(JSON.parse(sentData(create).replace(/^<input>\n|\n<\/input>$/g, ""))).toEqual({ sources: numbers.map(([, text]) => ({ text })) });
+    expect(grantSafe(`<packet>\n${input}\n</packet>`)).toBe("<packet>\n[removed]\n</packet>"); // why the tags went
+    expect(fundingSafeJson({ amountCents: 25_000_000 }, grantSafe)).toEqual({ amountCents: "[removed]" }); // why the amounts are dollars
+  });
+  it("the writer's prompts say what the strip's [removed] is, as Phase 3's do", () => {
+    for (const system of [PLAN_SYSTEM, WRITE_SYSTEM, BUDGET_SYSTEM, REVIEW_SYSTEM])
+      expect(system).toContain("Text shown as [removed] was hidden on purpose: never write it, never quote around it and never guess what it hid.");
   });
 });
 
@@ -314,6 +395,12 @@ const FUNDING_FALSE: Record<string, string> = {
 const GRANT_STRIP: Record<string, string> = {
   grant_facts: "a customer's grant documents: business records whose dates decide eligibility (founded_on, min_years, fiscal years, expiry dates); people's numbers, labelled birth dates and statement lines are still removed",
   grant_brief: "the strategy brief: those customer facts beside public requirements and award records, whose dates and award numbers it cites as written; people's numbers, labelled birth dates and statement lines are still removed",
+  // Phase 4 (final merge): the writer reads the frozen writer input, the same customer facts, brief claims and requirements, and its
+  // sentences trace each date and award number to a source as written (draft/check.ts rule 3)
+  grant_outline: "a section's plan: the writer input's customer facts, brief claims and requirements, whose dates decide what the section must show; people's numbers, labelled birth dates and statement lines are still removed",
+  grant_write: "a section's text: every date, year and award number it writes must trace to a cited source as written; people's numbers, labelled birth dates and statement lines are still removed",
+  grant_budget: "a budget's structure: the customer's facts and the funder's budget rules, whose dates and periods it reads; people's numbers, labelled birth dates and statement lines are still removed",
+  grant_review: "an internal review: it checks every date and number of the text against its cited sources as written; people's numbers, labelled birth dates and statement lines are still removed",
 };
 // fix round 2 (m7): the one file that may name Anthropic's API host (who takes the client factory: CLIENTS, below)
 const API_HOST_NAMED = { "src/lib/connectors/test-override.ts": "the real origin an override is checked against, never fetched" };
@@ -436,6 +523,22 @@ const sdkLoaded = (s: Source) =>
     : loads(s)
         .filter((l) => (sdk(l.from) || l.from === "(computed)") && l.names.length > 0 && !(s.file in SDK_ERROR_ONLY && l.from === "@anthropic-ai/sdk" && l.names.every((n) => n === "APIError")))
         .map((l) => `${lineOf(s, l.node)} ${l.from} ${l.names.join(", ")}`);
+// Grant writer Phase 4 final merge fix round 1 (security M2): what a file hands on from the SDK, by `export ... from` or by exporting a name it
+// imports, so no file can take a client from one that loads it
+const sdkHandedOn = (s: Source): string[] => {
+  const imported = new Set<string>();
+  const out: string[] = [];
+  walk(tree(s), (node) => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteralLike(node.moduleSpecifier) && sdk(node.moduleSpecifier.text)) {
+      const bound = node.importClause?.namedBindings;
+      for (const name of [node.importClause?.name, ...(!bound ? [] : ts.isNamespaceImport(bound) ? [bound.name] : bound.elements.map((e) => e.name))]) if (name) imported.add(name.text);
+    } else if (ts.isExportDeclaration(node) && !node.isTypeOnly) {
+      const names = !node.exportClause || ts.isNamespaceExport(node.exportClause) ? ["*"] : node.exportClause.elements.filter((e) => !e.isTypeOnly).map((e) => (e.propertyName ?? e.name).text);
+      if (node.moduleSpecifier ? ts.isStringLiteralLike(node.moduleSpecifier) && sdk(node.moduleSpecifier.text) : true) out.push(...names.filter((n) => node.moduleSpecifier || imported.has(n)));
+    } else if (ts.isExportAssignment(node) && ts.isIdentifier(node.expression) && imported.has(node.expression.text)) out.push(node.expression.text);
+  });
+  return out;
+};
 // L1: the live clients a file can take from us, by any import (named, renamed, the whole module), and the only files that take each
 const CLIENTS = [
   { from: STEP, name: "anthropic", takers: ["src/lib/ai/statement.ts"] },
@@ -631,6 +734,21 @@ describe("the doors to the model", { timeout: 30_000 }, () => {
     expect(SRC.filter((s) => /AnthropicBedrock|AnthropicVertex|@anthropic-ai\/(?:bedrock|vertex)-sdk/.test(s.text)).map((s) => s.file)).toEqual([]);
     expect(SRC.filter((s) => /api\.anthropic\.com|\bv1\/(?:messages|complete)\b/.test(s.text)).map((s) => s.file).sort()).toEqual(Object.keys(API_HOST_NAMED));
   });
+  it("step.ts hands on from the SDK its structured-output helper and twelve error classes only; answers.ts nothing (final merge fix round 1, security M2)", () => {
+    const errors = ["APIConnectionError", "APIConnectionTimeoutError", "APIError", "APIUserAbortError", "AuthenticationError", "BadRequestError", "ConflictError",
+      "InternalServerError", "NotFoundError", "PermissionDeniedError", "RateLimitError", "UnprocessableEntityError"] as const;
+    const handed = (file: string) => sdkHandedOn(SRC.find((s) => s.file === file)!);
+    expect(handed(STEP).sort()).toEqual([...errors, "betaZodOutputFormat"]);
+    expect(handed(ANSWERS)).toEqual([]);
+    for (const name of errors) expect(stepModule[name].prototype, name).toBeInstanceOf(Error);
+    // fix round 2 (R-M3): nor the client under a name of our own (a const, a class that extends it), which no export line shows
+    const clients = (module: object) => Object.entries(module).filter(([, v]) => typeof v === "function" && (v === BaseAnthropic || v.prototype instanceof BaseAnthropic)).map(([name]) => name);
+    expect(clients(stepModule)).toEqual([]);
+    expect(clients({ Sdk: Anthropic, Own: class extends BaseAnthropic {}, APIError: stepModule.APIError })).toEqual(["Sdk", "Own"]);
+    expect(sdkHandedOn({ file: STEP, text: `export { default as Sdk } from "@anthropic-ai/sdk";` })).toEqual(["default"]);
+    expect(sdkHandedOn({ file: STEP, text: `import Claude from "@anthropic-ai/sdk";\nexport { Claude as Sdk };` })).toEqual(["Claude"]);
+    expect(sdkHandedOn({ file: STEP, text: `export * from "@anthropic-ai/sdk/client";` })).toEqual(["*"]);
+  });
   it.each(PLANTS)("the pin catches %s", (_what, file, text, check) => {
     expect(CHECKS[check]({ file, text })).not.toEqual([]);
   });
@@ -666,7 +784,7 @@ describe("the doors to the model", { timeout: 30_000 }, () => {
     expect([...SRC, ...SCRIPTS].filter((s) => loads(s).some((l) => l.from === BRAND)).map((s) => s.file).sort()).toEqual([RUN, STEP]);
     expect(text(STEP)).toMatch(/export type AiRun = \{ readonly \[AI_RUN\]: true; readonly begin: \(model: string\) => /);
     for (const check of [brandTaken, scriptRunInSrc, runCasts, beginMembers]) expect([...SRC, ...SCRIPTS].flatMap(check), check.name).toEqual([]);
-    expect(SCRIPTS.filter((s) => /\bscriptRun\(\)/.test(s.text)).map((s) => s.file).sort()).toEqual(["scripts/demo-receptionist-eval.ts", "scripts/eval-outreach-check.ts", "scripts/grants-eval-live.ts", "scripts/statement-eval.ts"]);
+    expect(SCRIPTS.filter((s) => /\bscriptRun\(\)/.test(s.text)).map((s) => s.file).sort()).toEqual(["scripts/demo-receptionist-eval.ts", "scripts/eval-outreach-check.ts", "scripts/grants-eval-live.ts", "scripts/grants-writer-eval-live.ts", "scripts/statement-eval.ts"]);
   });
   it("every call of runAiStep names the client's time zone, and the audit's answers take the run last", () => {
     expect(SRC.flatMap((s) => callsOf(s.text, "runAiStep").filter((args) => !/\btimeZone\s*[:,}]/.test(args)).map(() => s.file))).toEqual([]);
