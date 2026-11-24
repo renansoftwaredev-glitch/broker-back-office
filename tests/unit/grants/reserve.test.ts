@@ -11,27 +11,27 @@ import { SECTION_MAX_CHARS, split, WINDOW_CHARS } from "@/lib/grants/research/sp
 
 const CENT = 1_000_000; // microcents
 const OPUS = "claude-opus-5-5"; // $4 in, $20 out per million tokens
-// FR-4 (L1, LIVE CHECK 15): a whole section is at most 20,000 characters, read at 8,000 max tokens and 240 s (fix round 1, I-1)
+// FR-4 (L1, LIVE CHECK 15): a whole section is at most 20,000 characters, read at 16,000 max tokens and 240 s (fix round 1, I-1)
 const section = { systemChars: 0, inputChars: SECTION_MAX_CHARS, maxTokens: GRANT_RESEARCH_MAX_TOKENS.grant_extract };
 
 describe("worstCaseMicrocents", () => {
   it("counts every character, the system prompt's included, as an input token and every max token as output", () => {
-    expect([SECTION_MAX_CHARS, GRANT_RESEARCH_MAX_TOKENS.grant_extract, GRANT_RESEARCH_TIMEOUT_MS.grant_extract]).toEqual([20_000, 8_000, 240_000]);
-    expect(worstCaseMicrocents(section, OPUS)).toBe(24 * CENT); // 20,000 × $4/M = 8¢, 8,000 × $20/M = 16¢
+    expect([SECTION_MAX_CHARS, GRANT_RESEARCH_MAX_TOKENS.grant_extract, GRANT_RESEARCH_TIMEOUT_MS.grant_extract]).toEqual([20_000, 16_000, 240_000]);
+    expect(worstCaseMicrocents(section, OPUS)).toBe(40 * CENT); // 20,000 × $4/M = 8¢, 16,000 × $20/M = 32¢
     expect(worstCaseMicrocents({ systemChars: 1_000, inputChars: 0, maxTokens: 0 }, OPUS)).toBe(400_000);
     expect(worstCaseMicrocents({ systemChars: 0, inputChars: 0, maxTokens: 1 }, OPUS)).toBe(2_000);
   });
 });
 
 describe("batchReserve", () => {
-  it("is exactly 144 cents for six 20,000-character sections at 8,000 max tokens", () => {
-    expect(batchReserve(Array.from({ length: 6 }, () => section), OPUS)).toBe(144 * CENT);
+  it("is exactly 240 cents for six 20,000-character sections at 16,000 max tokens", () => {
+    expect(batchReserve(Array.from({ length: 6 }, () => section), OPUS)).toBe(240 * CENT);
   });
   it("reserves 0 for a batch that is fully cached (no calls)", () => {
     expect(batchReserve([], OPUS)).toBe(0);
   });
   it("adds each call's system prompt", () => {
-    expect(batchReserve([section, { ...section, systemChars: 5_000 }], OPUS)).toBe(48 * CENT + 5_000 * 400);
+    expect(batchReserve([section, { ...section, systemChars: 5_000 }], OPUS)).toBe(80 * CENT + 5_000 * 400);
   });
 });
 
@@ -64,7 +64,7 @@ describe("runReserve", () => {
   const none = { extract: [], support: [], infer: [] };
   it("adds every batch's calls and the analysis call, each at its own worst case", () => {
     const calls = { extract: [section, section], support: [section], infer: [{ systemChars: 0, inputChars: 0, maxTokens: GRANT_RESEARCH_MAX_TOKENS.grant_infer }] };
-    expect(runReserve(calls, models)).toBe(3 * 24 * CENT + 24 * CENT); // three 20,000-character calls at 8,000 max tokens, and 12,000 output tokens
+    expect(runReserve(calls, models)).toBe(3 * 40 * CENT + 24 * CENT); // three 20,000-character calls at 16,000 max tokens, and 12,000 output tokens
   });
   it("is zero, and the words say it uses none, only when every call of the run is cached, the analysis included", () => {
     expect(runReserve(none, models)).toBe(0);

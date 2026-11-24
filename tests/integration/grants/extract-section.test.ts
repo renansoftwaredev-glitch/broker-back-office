@@ -552,8 +552,8 @@ it("a refusal or a schema miss ends that section with a code, saves nothing and 
   expect(all.filter((r) => r.source_hash === hashOf("C")).map((r) => [r.outcome, r.error_code])).toEqual([["refused", "AI_REFUSED"]]);
   expect(all.filter((r) => r.source_hash === hashOf("D")).map((r) => [r.outcome, r.error_code])).toEqual([["bad_output", "AI_BAD_OUTPUT"]]);
   const blind = all.filter((r) => r.source_hash === hashOf("B"));
-  expect(blind.map((r) => [r.outcome, r.error_code, r.output_tokens])).toEqual(Array(3).fill(["http_error", "AI_NO_ANSWER", 8_000]));
-  for (const r of blind) expect(r.cost_microcents).toBe(aiCostMicrocents(MODEL, { input: r.input_tokens, output: 8_000 }));
+  expect(blind.map((r) => [r.outcome, r.error_code, r.output_tokens])).toEqual(Array(3).fill(["http_error", "AI_NO_ANSWER", 16_000]));
+  for (const r of blind) expect(r.cost_microcents).toBe(aiCostMicrocents(MODEL, { input: r.input_tokens, output: 16_000 }));
   expect(blind[0]!.input_tokens).toBeGreaterThan(nofo(tag)[1]!.length);
 
   const read = await outputs(version);
