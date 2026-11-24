@@ -542,8 +542,7 @@ it("a list read from the notice arrives as one rule judged by hand: the list's w
   expect(p.requirements.rules.find((r) => r.id === id.list)).toMatchObject({ kind: "other", rule: {}, text: words, severity: "hard", citation: { quote: LIST[0] } });
   expect(p.eligibility.findings.find((f) => f.requirementId === id.list)).toMatchObject({ kind: "other", outcome: "met", factId: id.judgement });
   expect(p.client.facts.find((f) => f.id === id.judgement)).toMatchObject({ claim_type: "verified_fact", fieldKey: null, claim: "The customer is a small business of the region." });
-  expect(refsOf(input).find((r) => r.key === `requirement:${id.list}`)!.text).toBe(`${words}
-${LIST[0]}`);
+  expect(refsOf(input).find((r) => r.key === `requirement:${id.list}`)!.text).toBe([words, LIST[0]].join("\n"));
 });
 
 // Task 27 (found by the live journey): a live application has no stored research before Start writing (the take stores it then, Task 26c),
@@ -848,8 +847,9 @@ it("startWriting takes the research and starts the writing; a fact edit makes it
   });
   expect(save.error).toMatchObject({ code: "GR101", hint: "versions" });
 
-  // the re-check the edit queued runs (as the worker would), the list's rule judged again, the brief approved again (a person reads the edit), Take the new research: the
-  // stored research is not current (another check), so a new input is taken and the writing moved onto it (delta review M2)
+  // the re-check the edit queued runs (as the worker would), the list's rule is judged again, the brief approved again (a person reads the
+  // edit), Take the new research: the stored research is not current (another check), so a new input is taken and the writing moved onto it
+  // (delta review M2)
   expect(await runCheck(admin, id.app!, "fact_change", null)).toMatchObject({ decision: "needs_verification" }); // the list's judgement (sync S4)
   await judgeList();
   expect(await runCheck(admin, id.app!, "fact_change", null)).toMatchObject({ decision: "eligible" });
