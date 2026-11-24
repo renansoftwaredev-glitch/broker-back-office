@@ -397,6 +397,29 @@ describe("criteria linked to their parents (carry 2)", () => {
       expect((alone[1]!.value as { parent_item_id: number | null }).parent_item_id).toBeNull();
     });
 
+    // FR-7 fix round 1 (fr7-review.md F7): "(1)" after "3." in another window is a criterion of its own, and a child never outscores its parent
+    it("nests a (n) sub-item only in its own window, and only under a parent with more points", () => {
+      const three = at("3. Budget and cost reasonableness (10 points)", 10, 114_000, 678);
+      const geo = at("(1) Geographic diversity of the applicants (5 points)", 5, 115_000, 679);
+      expect(parentOf(nested([three, geo]), geo.quote)).toBeNull();
+      const big = at("(2) Compliance with Grant Requirements (20 points)", 20, 115_819, 679);
+      expect(parentOf(nested([fourE, big]), big.quote)).toBeNull();
+      expect(parentOf(nested([fourE, compliance]), compliance.quote)).toBe(fourE.quote);
+    });
+
+    // F10: the fold needs the two windows to be one document, and the analysis numbering folds the same way
+    it("folds a shorter criterion only into one of the same document, and the analysis points at the same statements", () => {
+      expect(nested([twoD, { ...twoDLong, section_id: 31 }]).filter((d) => d.part === "criterion")).toHaveLength(2);
+      expect(mergeDuplicates([twoD, twoDLong])).toHaveLength(2);
+      expect(mergeDuplicates([twoD, twoDLong], sectionDocs)).toEqual([twoDLong]);
+      const extracted = [two, twoD, twoDLong, twoE];
+      const refs = analysisRefs(extracted, [], sectionDocs);
+      const idOf = (quote: string) => refs.items.find((r) => r.text === quote)!.id;
+      const built = assembleProfile({ extracted, unclear: [], patterns: [], analysis: [analysis({ part: "criterion", text: "Engagement weighs on need.", builds_on: [idOf(twoE.quote)] })],
+        documents: ["NOFO"], sectionDocs }).items;
+      expect(built.find((d) => d.origin === "infer")!.builds_on_positions).toEqual([built.findIndex((d) => d.quote === twoE.quote)]);
+    });
+
     it("takes the nearest parent before it when a number repeats", () => {
       const twoAgain = at("2. A SECOND TRACK'S COMMUNITY NEED 20 Points", 20, 100_000, 678);
       const twoA = at("2.a. Need in the second track (10 points)", 10, 100_100, 678);

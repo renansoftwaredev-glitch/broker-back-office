@@ -251,11 +251,11 @@ async function keepRead(admin: Admin, current: Current, itemId: number, doc: { t
  * this build's numbering (analysisRefs over this build's items and patterns). An analysis that built on a statement this build no longer
  * has is not carried: what it rests on is gone.
  */
-function carriedAnalysis(rows: Current["rows"], extracted: readonly ExtractedItem[], patterns: readonly ComputedPattern[]): InferItem[] {
+function carriedAnalysis(rows: Current["rows"], extracted: readonly ExtractedItem[], patterns: readonly ComputedPattern[], sectionDocs: ReadonlyMap<number, number>): InferItem[] {
   const saysOf = (r: { claim_type: string; part: string; text: string; quote: string | null }) =>
     canonicalJson(r.claim_type === "historical_pattern" ? ["pattern", r.text] : [r.part, r.text, r.quote]);
-  const refs = analysisRefs(extracted, patterns);
-  const merged = mergeDuplicates(extracted);
+  const refs = analysisRefs(extracted, patterns, sectionDocs);
+  const merged = mergeDuplicates(extracted, sectionDocs);
   const idOf = new Map<string, number>(); // what a statement says, to its id in this build
   for (const r of refs.items) {
     const i = merged[r.index]!;
@@ -345,7 +345,7 @@ export const inferProfile: GrantJobHandler = async (job, { admin, deadline }) =>
   const patterns: ComputedPattern[] = keepPatterns
     ? pastPatterns.map(asPattern)
     : await computePatterns(admin, grant.id);
-  const carried = !p.refresh && current && typeof analysedBy === "string" ? { analysis: carriedAnalysis(current.rows, docs.extracted, patterns) } : null;
+  const carried = !p.refresh && current && typeof analysedBy === "string" ? { analysis: carriedAnalysis(current.rows, docs.extracted, patterns, docs.sectionDocs) } : null;
   let live = docs.versions.every((v) => v.live);
   if (live && patterns.length > 0) {
     const { data: test, error } = await admin.from("grant_awards").select("id").in("id", patterns[0]!.award_ids).neq("data_origin", "live").limit(1);
@@ -365,7 +365,7 @@ export const inferProfile: GrantJobHandler = async (job, { admin, deadline }) =>
   let failed: JobError | null = null; // thrown once the profile is saved
   let analysis: { kept: InferItem[]; dropped: number } = { kept: carried?.analysis ?? [], dropped: carried ? await analysisDropped(admin, grant.id, analysedBy as string) : 0 };
   let inferVersion: string | null = carried ? (analysedBy as string) : null;
-  const refs = analysisRefs(docs.extracted, patterns);
+  const refs = analysisRefs(docs.extracted, patterns, docs.sectionDocs); // the numbering assembleProfile gives (FR-7 F10)
   if (!carried && refs.items.length + refs.patterns.length > 0) {
     const key = inferKey(refs, INFER.PROMPT_VERSION, origin);
     const run = (usage: AiUsage | null, outcome: string, code: string | null, extra: Record<string, number> = {}) =>

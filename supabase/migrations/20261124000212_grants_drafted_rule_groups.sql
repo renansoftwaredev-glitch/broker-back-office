@@ -1,13 +1,14 @@
--- Grant intelligence Phase 3 FR-7 (ruling FR-bg; task-fr7-brief.md §1). Phase 4's WL2 on EPA-OLEM-OBLR-26-02 drafted each entry of the
--- notice's who-may-apply list as its own hard rule (10 of them), and the definition of a local government as a rule too. The engine requires
--- every approved hard rule on its own (eligibility/decide.ts), so approving one entry refused every other type of applicant. 20261124000211 is
--- unchanged; each function re-created here carries its full body from its newest migration with only the changes named, its security setting,
--- empty search_path, revokes and grants.
---  * private.grant_is_definition (new): a statement that says what a term means ("Local government means ...") drafts no rule.
+-- Grant intelligence Phase 3 FR-7 (ruling FR-bg; task-fr7-brief.md §1), with fix round 1 (ruling FR-bh; fr7-review.md F1 to F6, F9, F11).
+-- Phase 4's WL2 on EPA-OLEM-OBLR-26-02 drafted each entry of the notice's who-may-apply list as its own hard rule (10 of them), and the
+-- definition of a local government as a rule too. The engine requires every approved hard rule on its own (eligibility/decide.ts), so
+-- approving one entry refused every other type of applicant. 20261124000211 is unchanged; each function re-created here carries its full body
+-- from its newest migration with only the changes named, its security setting, empty search_path, revokes and grants.
+--  * private.grant_is_definition (new): a statement that says what a term means ("Local government means ...").
 --  * private.grant_profile_drafts (as 20261124000107, dropped and created again: it returns item_ids too): the applicant types of one list
 --    draft ONE applicant_type rule over every code they name, which the engine already reads as any of them (comparators.ts byCodes); a list
 --    with an entry no code names adds 25 ("Others: see the eligibility text"), so a type the codes miss is checked by hand, never refused. The
---    rule quotes the funder's words from the list's first entry to its last. The applicant types of one quoted sentence draft one rule too.
+--    rule quotes the funder's words from the list's first entry to its last. The applicant types of one quoted sentence draft one rule too. A
+--    definition of applicant types, or one with no figure, drafts no rule; one that narrows with a figure is an `other` rule judged by hand.
 --  * public.grant_profile_item_remove (as 20261124000207): the rule a removed statement drafted is found by the statements behind it
 --    (item_ids), so removing any entry of a list resets the list's rule, as removing a statement resets its own rule (ruling T28a-a I-A).
 
@@ -15,13 +16,15 @@
 
 -- Whether p_quote opens by saying what a term means: an optional "For purposes of ...," and "The term", then up to eight words with no
 -- comma or full stop and none of the words a rule's own sentence uses (must, may, which ...), then "means", "shall mean", "is defined as" or
--- "has the meaning". "Located in an area that means ..." or "as defined in section 45D" is not one. No API role calls it.
+-- "has the meaning". "Located in an area that means ..." or "as defined in section 45D" is not one, and neither is a quote that says must or
+-- shall anywhere ("Eligibility means the applicant must be ...", F9). No API role calls it.
 create function private.grant_is_definition(p_quote text) returns boolean
 language sql immutable set search_path = ''
 as $$
   select coalesce(p_quote ~* ('^\s*(for (the )?purposes? of [^,]{1,150},\s*)?(the terms?\s+)?'
     || '((?!(must|shall|may|will|would|should|can|cannot|could|not|only|what|which|that|who|whose)\M)[^\s.;:,]+\s+){1,8}'
-    || '(means|shall mean|is defined as|are defined as|has the meaning|have the meaning)\M'), false);
+    || '(means|shall mean|is defined as|are defined as|has the meaning|have the meaning)\M')
+    and p_quote !~* '\m(must|shall)\M', false);
 $$;
 revoke execute on function private.grant_is_definition(text) from public, anon, authenticated, service_role;
 
@@ -30,70 +33,108 @@ revoke execute on function private.grant_is_definition(text) from public, anon, 
 drop function private.grant_profile_drafts(bigint, bigint);
 
 -- The rules p_agency_id's approval of p_profile_id drafts: each eligibility statement the agency kept (its own included; a removed one, and
--- any whose builds_on chain reaches one, left out), an official requirement with its quote, but a definition. A kind spec §8.3 does not map,
--- or a value that does not fit its kind (private.grant_rule_fits), is `other` with no parameters. As 20261124000106's insert. FR-7:
---  * A list entry is an applicant_type statement, or an `other` one that sets no condition of its own (no must, shall, required, needs,
---    ineligible, only, unless, cannot or not); a bulleted one is one whose quote follows a bullet, a dash or "(a)", "1.", "iv)" in its section.
---  * The statements of a section in document order make runs of entries; any other statement, or a colon between two entries (a new
---    lead-in), ends a run. A run's list is from its first bulleted entry to its last, all between included (a note inside a bullet), when it
---    has two bulleted entries and an applicant type. Those draft one applicant_type rule over every code they name, plus 25 when one is
---    `other`, quoting the section's text from the first entry to the last (cut to 5,000 characters).
+-- any whose builds_on chain reaches one, left out), an official requirement with its quote. A kind spec §8.3 does not map, or a value that
+-- does not fit its kind (private.grant_rule_fits), is `other` with no parameters. As 20261124000106's insert. FR-7:
+--  * A definition drafts no rule when it is an applicant_type statement or states no figure; any other is an `other` rule, judged by hand,
+--    and never a list entry (F6: "Local government means a county or city of under 50,000 people" narrows the codes beside it).
+--  * A list entry is an applicant_type statement, or an `other` one that sets no condition of its own (none of must, shall, required, needs,
+--    ineligible, only, unless, cannot, not, no, at least, more, fewer or less than, minimum, maximum, limited to, except, excluded,
+--    prohibited; F1). A bulleted one follows, in its own window's text, a bullet, a dash, the Symbol-font bullet U+F0B7, "(a)", "1." or
+--    "iv)", or a line break (F3).
+--  * The statements of one document version (all its windows: offsets are the document's, F2) in order make runs of entries. Any other
+--    statement ends a run, and so does what lies between two entries: a colon (a new lead-in), more than 400 characters with no statement,
+--    text no one window holds, or a heading word (ineligible, not eligible, excluded, partners, subrecipients, subawards, contractors; F5).
+--  * A run's list is from its first bulleted entry to its last, all between included (a note inside a bullet), and the applicant_type
+--    entries before the first (a sentence of types just before the list, F4), when it has two bulleted entries and an applicant type. When
+--    the 300 characters before the run's first entry say all of it must be met (must, shall, all, each, both, every, required, following
+--    criteria or requirements, and not one, any or either of), only its applicant_type entries join; its `other` entries stay rules of
+--    their own (F1).
+--  * A list drafts one applicant_type rule over every code it names, plus 25 when one entry is `other`, quoting the document's text from the
+--    first entry to the last (across two windows when it must be; cut to 5,000 characters).
 --  * Outside a list, applicant_type statements of one quote (one sentence naming several types) draft one rule over their codes.
 --  * item_id is the first statement in document order; item_ids lists every statement behind the rule. No API role calls it.
 create function private.grant_profile_drafts(p_profile_id bigint, p_agency_id bigint)
 returns table (item_id bigint, kind text, rule jsonb, quote text, citation_url text, citation_section text, item_ids bigint[])
 language sql stable set search_path = ''
 as $$
-  with e as (
-    select i.id, i.section_id, i.char_start, i.char_end, i.quote, case when d.fits then i.value ->> 'kind' else 'other' end as kind,
+  with e0 as (
+    select i.id, s.version_id as doc, i.section_id, i.char_start, i.char_end, i.quote, case when d.fits then i.value ->> 'kind' else 'other' end as kind,
            case when d.fits then i.value -> 'rule' else '{}'::jsonb end as rule, coalesce(k.source_url, o.official_url) as url,
-           left(concat_ws(', ', coalesce(nullif(btrim(s.heading), ''), k.title), 'page ' || i.page), 300) as cite, s.text as s_text, s.char_start as s_start
+           left(concat_ws(', ', coalesce(nullif(btrim(s.heading), ''), k.title), 'page ' || i.page), 300) as cite, s.text as s_text,
+           s.char_start as s_start, s.char_end as s_end, private.grant_is_definition(i.quote) as def
     from public.grant_funder_profiles f
     join public.grant_opportunities o on o.id = f.opportunity_id
     cross join lateral public.grant_profile_visible_items(f.id, p_agency_id) i
     join public.grant_knowledge_sections s on s.id = i.section_id
     join public.grant_knowledge_items k on k.id = s.item_id
     cross join lateral (select private.grant_rule_fits(i.value ->> 'kind', i.value -> 'rule') as fits) d
-    where f.id = p_profile_id and i.part = 'eligibility' and i.claim_type = 'official_requirement' and not private.grant_is_definition(i.quote)
+    where f.id = p_profile_id and i.part = 'eligibility' and i.claim_type = 'official_requirement'
+  ), e as (
+    select e0.id, e0.doc, e0.section_id, e0.char_start, e0.char_end, e0.quote, case when e0.def then 'other' else e0.kind end as kind,
+           case when e0.def then '{}'::jsonb else e0.rule end as rule, e0.url, e0.cite, e0.s_text, e0.s_start, e0.s_end, e0.def
+    from e0 where not (e0.def and (e0.kind = 'applicant_type' or e0.quote !~ '[0-9]'))
   ), m as (
     select e.*,
-      e.char_start is not null and e.s_text is not null
-        and (e.kind = 'applicant_type' or (e.kind = 'other' and e.quote !~* '\m(must|shall|requires?|required|needs?|ineligible|only|unless|cannot|not)\M'))
-        as entry,
+      not e.def and e.char_start is not null and e.s_text is not null
+        and (e.kind = 'applicant_type' or (e.kind = 'other' and e.quote !~* ('\m(must|shall|requires?|required|needs?|ineligible|only|unless|cannot|not|no|least'
+             || '|more than|fewer than|less than|minimum|maximum|limited to|except|exclud\w*|prohibit\w*)\M'))) as entry,
       coalesce(right(left(e.s_text, e.char_start - e.s_start), 40)
-        ~ '(^|\s)([•●○◦▪▫■□‣⁃∙·➢►▶✓✔❖*–—-]||\(?([0-9]{1,2}|[a-zA-Z]|[ivxIVX]{1,4})[.)])\s*$', false) as bulleted
+        ~ '((^|\s)([•●○◦▪▫■□‣⁃∙·➢►▶✓✔❖*–—\uF0B7-]|\(?([0-9]{1,2}|[a-zA-Z]|[ivxIVX]{1,4})[.)])|[\r\n])\s*$', false) as bulleted
     from e
   ), p as (
-    select m.*, lag(m.entry) over w as prev_entry, lag(m.char_end) over w as prev_end
-    from m window w as (partition by m.section_id order by m.char_start, m.id)
-  ), r as (
-    select p.*, sum(case when not p.entry or not coalesce(p.prev_entry, false)
-                           or substr(p.s_text, p.prev_end - p.s_start + 1, greatest(p.char_start - p.prev_end, 0)) like '%:%' then 1 else 0 end)
-                over (partition by p.section_id order by p.char_start, p.id) as run
+    select m.*, lag(m.entry) over w as prev_entry, lag(m.char_end) over w as prev_end, lag(m.s_text) over w as prev_text,
+           lag(m.s_start) over w as prev_s_start, lag(m.s_end) over w as prev_s_end
+    from m window w as (partition by m.doc order by m.char_start, m.id)
+  ), q as (
+    -- the text between an entry and the statement before it, from a window that holds all of it (null when none does)
+    select p.*, case when p.prev_end is null then null
+                     when p.char_start <= p.prev_end then ''
+                     when p.s_start <= p.prev_end then substr(p.s_text, p.prev_end - p.s_start + 1, p.char_start - p.prev_end)
+                     when p.prev_s_end >= p.char_start then substr(p.prev_text, p.prev_end - p.prev_s_start + 1, p.char_start - p.prev_end) end as gap
     from p
+  ), r as (
+    select q.*, sum(case when not q.entry or not coalesce(q.prev_entry, false) or q.gap is null or char_length(q.gap) > 400
+                           or q.gap ~* '(:|\m(ineligible|not eligible|excluded|partners?|sub-?recipients?|sub-?awards?|contractors?)\M)' then 1 else 0 end)
+                over (partition by q.doc order by q.char_start, q.id) as run
+    from q
   ), l as (
     select r.*, count(*) filter (where r.bulleted and r.entry) over w as bullets,
-           min(r.char_start) filter (where r.bulleted and r.entry) over w as b0, max(r.char_start) filter (where r.bulleted and r.entry) over w as b1
-    from r window w as (partition by r.section_id, r.run)
+           min(r.char_start) filter (where r.bulleted and r.entry) over w as b0, max(r.char_start) filter (where r.bulleted and r.entry) over w as b1,
+           first_value(r.char_start) over wo as r0, first_value(r.s_text) over wo as r_text, first_value(r.s_start) over wo as r_s_start
+    from r window w as (partition by r.doc, r.run), wo as (partition by r.doc, r.run order by r.char_start, r.id)
   ), t as (
-    select l.*, l.entry and l.bullets >= 2 and l.char_start between l.b0 and l.b1 as listed from l
-  ), g as (
-    select t.*, case
-        when t.listed and bool_or(t.kind = 'applicant_type') filter (where t.listed) over (partition by t.section_id, t.run) then 'l' || t.section_id || ':' || t.run
-        when t.kind = 'applicant_type' and t.char_start is not null then 'q' || t.section_id || ':' || t.char_start || ':' || t.char_end
-        else 'i' || t.id end as key
+    -- the lead-in: up to 300 characters before the run's first entry, in its window
+    select l.*, substr(l.r_text, greatest(l.r0 - l.r_s_start - 300, 0) + 1, least(l.r0 - l.r_s_start, 300)) as lead from l
+  ), u as (
+    select t.*, coalesce(t.entry and t.bullets >= 2 and t.char_start <= t.b1 and (t.char_start >= t.b0 or t.kind = 'applicant_type')
+                         and (t.kind = 'applicant_type'
+                              or not (t.lead ~* '\m(must|shall|all|each|both|every|required|following criteria|following requirements)\M'
+                                      and t.lead !~* '\m(one|any|either) of\M')), false) as listed
     from t
+  ), g as (
+    select u.*, case
+        when u.listed and bool_or(u.kind = 'applicant_type') filter (where u.listed) over (partition by u.doc, u.run) then 'l' || u.doc || ':' || u.run
+        when u.kind = 'applicant_type' and u.char_start is not null then 'q' || u.section_id || ':' || u.char_start || ':' || u.char_end
+        else 'i' || u.id end as key
+    from u
   ), a as (
     select array_agg(g.id order by g.char_start, g.id) as ids, count(*) as n, bool_or(g.key like 'l%') as list,
            (array_agg(g.kind order by g.char_start, g.id))[1] as kind, (array_agg(g.rule order by g.char_start, g.id))[1] as rule,
            (array_agg(g.quote order by g.char_start, g.id))[1] as quote, (array_agg(g.url order by g.char_start, g.id))[1] as url,
-           (array_agg(g.cite order by g.char_start, g.id))[1] as cite, (array_agg(g.s_text))[1] as s_text, min(g.s_start) as s_start,
-           min(g.char_start) as c0, max(g.char_end) as c1, array_agg(g.quote order by g.char_start, g.id) as quotes,
+           (array_agg(g.cite order by g.char_start, g.id))[1] as cite, min(g.char_start) as c0, max(g.char_end) as c1,
+           (array_agg(g.s_text order by g.char_start, g.id))[1] as f_text, (array_agg(g.s_start order by g.char_start, g.id))[1] as f_start,
+           (array_agg(g.s_end order by g.char_start, g.id))[1] as f_end, (array_agg(g.s_text order by g.char_end desc, g.id))[1] as l_text,
+           (array_agg(g.s_start order by g.char_end desc, g.id))[1] as l_start, array_agg(g.quote order by g.char_start, g.id) as quotes,
            array_agg(g.rule) filter (where g.kind = 'applicant_type') as codes_of, bool_or(g.kind = 'other') as others
     from g group by g.key
   ), x as (
-    select a.*, case when a.list then coalesce(nullif(btrim(substr(a.s_text, a.c0 - a.s_start + 1, a.c1 - a.c0)), ''), array_to_string(a.quotes, ' '))
-                     else a.quote end as words
+    -- a list's words, from its first window, or its last, or the first up to its end and the last after that
+    select a.*, case when not a.list then a.quote
+                     else coalesce(nullif(btrim(case when a.c1 <= a.f_end then substr(a.f_text, a.c0 - a.f_start + 1, a.c1 - a.c0)
+                                                     when a.l_start <= a.c0 then substr(a.l_text, a.c0 - a.l_start + 1, a.c1 - a.c0)
+                                                     when a.l_start <= a.f_end then substr(a.f_text, a.c0 - a.f_start + 1, a.f_end - a.c0)
+                                                                                 || substr(a.l_text, a.f_end - a.l_start + 1, a.c1 - a.f_end) end), ''),
+                                   array_to_string(a.quotes, ' ')) end as words
     from a
   )
   select x.ids[1],

@@ -88,13 +88,18 @@ export function publishedMissing(extracted: readonly ExtractedItem[], documents:
     .map(([part, noun], position) => ({ ...blank(), position, origin: "code", part: part as ProfilePart, claim_type: "missing_evidence", text: sentence(part as ProfilePart, noun!) }));
 }
 
+// Whether sections a and b are one document: the same section, or two windows sectionDocs gives one document version
+const oneDocument = (sectionDocs: ReadonlyMap<number, number> | undefined, a: number, b: number) =>
+  a === b || (sectionDocs?.has(a) === true && sectionDocs.get(a) === sectionDocs.get(b));
+
 /**
  * A quote in the 1,500-character overlap of two windows of one section is read in both (Review Focus 1): an item with the same part, offsets
  * and quote as one kept from another window (another section row) is that one, and folds. Two items of one answer that quote the same
- * sentence are two rules, and both stay (fix round 1, I-3). FR-7 (WL2's "2.d" twice): a criterion another window read from the same first
- * character with a longer quote that opens with its own is that one too, and the longer stands.
+ * sentence are two rules, and both stay (fix round 1, I-3). FR-7 (WL2's "2.d" twice): a criterion another window of the same document
+ * (`sectionDocs`; none given, none folds) read from the same first character with a longer quote that opens with its own is that one too,
+ * and the longer stands. Every caller that numbers the merged list (analysisRefs, assembleProfile) passes the same `sectionDocs`.
  */
-export function mergeDuplicates(items: readonly ExtractedItem[]): ExtractedItem[] {
+export function mergeDuplicates(items: readonly ExtractedItem[], sectionDocs?: ReadonlyMap<number, number>): ExtractedItem[] {
   const keptIn = new Map<string, number>(); // each key's section, as first kept
   const kept = items.filter((i) => {
     const key = canonicalJson([i.part, i.char_start, i.char_end, fold(i.quote)]);
@@ -103,22 +108,23 @@ export function mergeDuplicates(items: readonly ExtractedItem[]): ExtractedItem[
     return first === undefined || first === i.section_id;
   });
   return kept.filter((i) => i.part !== "criterion" || !kept.some((o) => o.part === "criterion" && o.section_id !== i.section_id
-    && o.char_start === i.char_start && o.char_end > i.char_end && fold(o.quote).startsWith(fold(i.quote))));
+    && oneDocument(sectionDocs, o.section_id, i.section_id) && o.char_start === i.char_start && o.char_end > i.char_end && fold(o.quote).startsWith(fold(i.quote))));
 }
 
 // ---------------------------------------------------------------- criteria and their parents (carry 2; fix round 1, I-1 and I-4)
 
 // The numbering a quote opens with. "2", "2.a", "2a", "2(a)", "2.1", after an optional "Criterion" or "Factor", is a number, as its parts;
 // "a.", "(a)", "a)", "(i)", "iv." is a sub-item with no number of its own, and so is "(2)" (FR-7: WL2's "(2) Compliance with Grant
-// Requirements" under 4.e).
-type Label = { parts: string[] } | { lettered: true };
+// Requirements" under 4.e). The "(n)" form (`paren`) nests only in its own window, under a parent with more points (fix round 1, F7).
+type Label = { parts: string[] } | { lettered: true; paren: boolean };
 const NUMBERED = /^(?:(?:criterion|factor)\s+)?(\d+(?:\.\d+)*)(?:\.?([a-z])(?![a-z])|\(([a-z0-9]{1,3})\))?/;
-const LETTERED = /^(?:\(?(?:[a-z]|[ivx]{1,4})[.)]|\(\d{1,2}\))\s/;
+const LETTERED = /^\(?(?:[a-z]|[ivx]{1,4})[.)]\s/;
+const PAREN = /^\(\d{1,2}\)\s/;
 function labelOf(quote: string): Label | null {
   const q = fold(quote);
   const n = q.match(NUMBERED);
   if (n) return { parts: [...n[1]!.split("."), ...[n[2] ?? n[3]].filter((x): x is string => x !== undefined)] };
-  return LETTERED.test(q) ? { lettered: true } : null;
+  return LETTERED.test(q) || PAREN.test(q) ? { lettered: true, paren: PAREN.test(q) } : null;
 }
 const partsOf = (quote: string) => {
   const label = labelOf(quote);
@@ -138,7 +144,8 @@ const isSub = (quote: string) => {
  * when `sectionDocs` names both sections' document (offsets are the document's), so 2.d under a "2" read in the window before is nested.
  */
 function linkedValues(published: readonly ExtractedItem[], sectionDocs?: ReadonlyMap<number, number>): unknown[] {
-  const together = (a: number, b: number) => a === b || (sectionDocs?.has(a) === true && sectionDocs.get(a) === sectionDocs.get(b));
+  const together = (a: number, b: number) => oneDocument(sectionDocs, a, b);
+  const points = (x: ExtractedItem) => (x.value as { points?: unknown } | null)?.points;
   return published.map((item, self) => {
     if (item.part !== "criterion" && item.part !== "reviewer_guidance") return item.value;
     const candidates = published.flatMap((c, at) => (at !== self && c.part === "criterion" && together(c.section_id, item.section_id) ? [{ c, at }] : []));
@@ -155,7 +162,10 @@ function linkedValues(published: readonly ExtractedItem[], sectionDocs?: Readonl
       const all = wanted ? outside.filter(({ c }) => partsOf(c.quote) === wanted) : [];
       named = all.filter(({ c }) => c.char_start < item.char_start).sort((a, b) => b.c.char_start - a.c.char_start)[0] ?? all[0];
     } else if (label && item.part === "criterion") {
-      named = outside.filter(({ c }) => c.char_start < item.char_start && partsOf(c.quote) !== null).sort((a, b) => b.c.char_start - a.c.char_start)[0];
+      const mine = points(item);
+      const fits = (c: ExtractedItem) => !label.paren
+        || (c.section_id === item.section_id && (typeof mine !== "number" || typeof points(c) !== "number" || mine < (points(c) as number)));
+      named = outside.filter(({ c }) => c.char_start < item.char_start && partsOf(c.quote) !== null && fits(c)).sort((a, b) => b.c.char_start - a.c.char_start)[0];
     }
     const parent = (holding ?? named)?.at ?? null;
     const key = item.part === "criterion" ? "parent_item_id" : "criterion_item_id";
@@ -220,9 +230,9 @@ const spoken = (patterns: readonly ComputedPattern[]) => patterns.filter((p) => 
  * patterns N + 1 onwards, so an item id never equals a pattern id. Each list is numbered in the order of its hashes (what the model reads:
  * part and text, a pattern's sentence), so the inputs of one cache key always get the same ids. `index` is the place in the merged list.
  */
-export function analysisRefs(extracted: readonly ExtractedItem[], patterns: readonly ComputedPattern[]): { items: (Ref & { part: ProfilePart })[]; patterns: Ref[]; context: AnalysisContext } {
+export function analysisRefs(extracted: readonly ExtractedItem[], patterns: readonly ComputedPattern[], sectionDocs?: ReadonlyMap<number, number>): { items: (Ref & { part: ProfilePart })[]; patterns: Ref[]; context: AnalysisContext } {
   const byHash = <T extends { hash: string; index: number }>(list: T[]) => list.sort((a, b) => (a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : a.index - b.index));
-  const items = byHash(mergeDuplicates(extracted).map((i, index) => ({ index, part: i.part, text: i.text, hash: sha256Hex(canonicalJson([i.part, i.text])) })))
+  const items = byHash(mergeDuplicates(extracted, sectionDocs).map((i, index) => ({ index, part: i.part, text: i.text, hash: sha256Hex(canonicalJson([i.part, i.text])) })))
     .map((r, i) => ({ ...r, id: i + 1 }));
   const pats = byHash(spoken(patterns).map((p, index) => ({ index, text: p.text, hash: sha256Hex(p.text) }))).map((r, i) => ({ ...r, id: items.length + i + 1 }));
   const all = [...items, ...pats];
@@ -283,12 +293,12 @@ export function assembleProfile(input: {
   dropped?: Partial<Record<ProfilePart, number>>; // the items the checks dropped or withheld, by part (sectionResult's dropped_parts)
   sectionDocs?: ReadonlyMap<number, number>; // FR-7: each section's document version, so criteria nest across the windows of one document
 }): { items: ProfileItemDraft[]; published_count: number; inferred_count: number } {
-  const published = mergeDuplicates(input.extracted);
+  const published = mergeDuplicates(input.extracted, input.sectionDocs);
   const values = linkedValues(published, input.sectionDocs);
   const unclearParts = new Set(input.unclear.map((u) => u.part));
   const missing: Draft[] = publishedMissing(published, input.documents, input.sections, input.dropped).filter((d) => !unclearParts.has(d.part));
   const patterns = spoken(input.patterns);
-  const refs = analysisRefs(input.extracted, input.patterns);
+  const refs = analysisRefs(input.extracted, input.patterns, input.sectionDocs);
   const positionOf = new Map<number, number>([
     ...refs.items.map((r): [number, number] => [r.id, r.index]),
     ...refs.patterns.map((r): [number, number] => [r.id, published.length + missing.length + r.index]),
