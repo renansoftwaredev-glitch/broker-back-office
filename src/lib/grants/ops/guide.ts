@@ -1,26 +1,92 @@
 import type { GuideStep } from "@/lib/grants/guide/steps";
-import type { OpsStep } from "./contract";
+import { NOT_READY_FOR_WRITING } from "@/lib/grants/guide/words";
+import type { GuideStepView } from "@/lib/grants/writer/guide/steps";
+import { WRITER_WORDS } from "@/lib/grants/writer/guide/words";
+import type { OpsStep, OpsStepKey } from "./contract";
+import { type Stage, writesHere } from "./next-step";
 import { OPS_SECTION_WORDS } from "./words";
 
-// Grant platform Phase 5 bridge B2 (contract C-4): Phase 3's guide with Phase 5's next step as its last step. Pure.
+// Grant platform Phase 5 bridge B2 (contract C-4) and the Phase 4 merge: one application's guide, in one flow with one current step. Pure.
+// Phase 3's steps lead. On the platform track Phase 4's writing guide follows as three steps (the writing, our own review, the release), then
+// Phase 5's next step (the client's approval, the submission, the decision).
 // B2-b: on the outside track the strategy steps do not apply (the database refuses strategy stages there, GR512), so only these stay.
 const OUTSIDE_KEEPS = new Set<GuideStep["key"]>(["profile", "documents", "rules", "eligibility", "disclosure"]);
+// Phase 5's steps that prepare the application, so they come before the writing
+const PREPARES = new Set<OpsStepKey>(["choose_lead", "plan_dates", "build_checklist"]);
+// Phase 4's steps 12 to 19 in three; its step 20 stands for Phase 5's work until the release
+const WRITING: readonly { key: GuideStep["key"]; title: string; steps: readonly number[] }[] = [
+  { key: "write", title: "Write the application", steps: [12, 13, 14, 15] },
+  { key: "own_review", title: "Our own review", steps: [16, 17, 18] },
+  { key: "release", title: WRITER_WORDS.steps[19].title, steps: [19] },
+];
+const CLIENT: GuideStep = { key: "client", ...WRITER_WORDS.steps[20], state: "current", who: "ask_client", action: null, blockedBy: null };
 
-export function withOpsSteps(guide: readonly GuideStep[], track: "platform" | "outside" | null, ops: OpsStep | null, submitted = false): GuideStep[] {
-  // once submitted, writing is over: Phase 3's writing step stays blocked after submission (its brief is no longer in force), and it would keep
-  // Phase 5's decision and closeout steps waiting forever
-  const kept = track === "outside" ? guide.filter((s) => OUTSIDE_KEEPS.has(s.key)) : guide.filter((s) => !(submitted && s.key === "writing"));
-  // an ineligible application's guide is Phase 3's one Withdraw step (guideFor's ineligible branch): nothing of Phase 5 applies to it
+/** `writer`: Phase 4's writing guide (writerGuide), read by the application page on the platform track until the release; without it (the
+ *  customers' list) the guide ends with Phase 3's steps until then. `base`: the application page's address. */
+export type GuideOf = { track: "platform" | "outside" | null; stage: Stage; base?: string; writer?: readonly GuideStepView[] | null };
+
+export function withOpsSteps(guide: readonly GuideStep[], app: GuideOf, ops: OpsStep | null): GuideStep[] {
+  // an ineligible application's guide is Phase 3's one Withdraw step (guideFor's ineligible branch): nothing of Phases 4 and 5 applies to it
   const ineligible = guide.length === 1 && guide[0]!.key === "eligibility";
-  if (!ops || ineligible) return kept;
-  // B2-c: later while an earlier step is not done. Decision B2-g: on the outside track only eligibility gates Phase 5's work (GR513); the
-  // profile, documents and rules steps there run beside it, so they never hide the operator's next Phase 5 step.
-  // shortcut: a step says only its place, not whether it is met, so the outside track waits while eligibility is the current step (an
-  // ineligible decision, or no decision with every earlier step done); an outside start always has a decision (T6-a), so that covers it
-  const waits = track === "outside" ? kept.some((s) => s.key === "eligibility" && s.state === "current") : kept.some((s) => s.state !== "done");
-  const state: GuideStep["state"] = waits ? "upcoming" : ops.blockedBy ? "blocked" : "current";
-  return [...kept, {
-    key: "ops", title: ops.title, why: ops.why, state, who: ops.who, blockedBy: ops.blockedBy,
+  if (app.track === "outside") {
+    const kept = guide.filter((s) => OUTSIDE_KEEPS.has(s.key));
+    if (!ops || ineligible) return kept;
+    // Decision B2-g: on the outside track only eligibility gates Phase 5's work (GR513); the profile, documents and rules steps there run beside
+    // it, so they never hide the operator's next Phase 5 step.
+    // shortcut: a step says only its place, not whether it is met, so the outside track waits while eligibility is the current step (an
+    // ineligible decision, or no decision with every earlier step done); an outside start always has a decision (T6-a), so that covers it
+    return [...kept, kept.some((s) => s.key === "eligibility" && s.state === "current") ? { ...opsView(ops), state: "upcoming" } : opsView(ops)];
+  }
+  if (ineligible || app.stage === "withdrawn") return [...guide];
+  // released (contract C-1): everything before the client's approval is done, as Phase 4's own guide says. Phase 3's writing step goes: it stays
+  // blocked after the submission (its brief is no longer in force) and on a grant that closed while the client submitted.
+  if (!writesHere(app.track, app.stage)) {
+    const before = [...guide.filter((s) => s.key !== "writing"), ...WRITING.map(({ key, title }) => ({ ...CLIENT, key, title }))];
+    return [...before.map((s): GuideStep => ({ ...s, state: "done", action: null, blockedBy: null })),
+      ...(ops ? [opsView(ops)] : app.stage === "client_review" || app.stage === "ready_to_submit" ? [CLIENT] : [])];
+  }
+  const gate = guide.find((s) => s.key === "writing");
+  if (!app.writer || gate?.action) return [...guide]; // a strategy approved as Decline ends with Phase 3's Withdraw
+
+  const writer = app.writer;
+  const first = writer.find((s) => s.n === 12)!;
+  const started = first.state === "done";
+  const opened = started || (first.action?.href.endsWith("#start") ?? false);
+  // Phase 3's "Ready for writing" goes once Phase 4 offers Start writing, its steps say the rest; a block that holds live writing (a grant that
+  // closed, say) stays, and test data's own block does not stop its writing
+  const testData = writer.some((s) => s.n === 20 && s.state === "blocked");
+  const steps = guide.filter((s) => s.key !== "writing" || !opened || (s.title === NOT_READY_FOR_WRITING && !testData));
+  const [write, review, release] = WRITING.map((part) => partView(part, writer, app.base)) as [GuideStep, GuideStep, GuideStep];
+  const step = ops && opsView(ops);
+  const prepares = ops !== null && PREPARES.has(ops.key);
+  // an empty checklist leads until the writing starts, then waits beside it: a grant that asks for no document never holds the writing steps
+  const leads = prepares && !(started && ops.key === "build_checklist");
+  let waiting = steps.some((s) => s.state !== "done");
+  for (const s of [...(step && leads ? [step] : []), write, ...(step && prepares && !leads ? [step] : []), review, release,
+    // a file uploaded by hand before the release has its own next step; the release comes first
+    step && !prepares ? step : partView({ key: "client", title: CLIENT.title, steps: [20] }, writer, app.base)]) {
+    const current = !waiting && s.state !== "done" && (s.key === "ops" ? leads : s.key !== "client");
+    const never = s.state === "blocked" && s.key !== "ops"; // test data is never released (GR102): Phase 4 blocks it from the start
+    steps.push(current || never || s.state === "done" ? s : { ...s, state: "upcoming", action: null, blockedBy: null });
+    waiting ||= current;
+  }
+  return steps;
+}
+
+function opsView(ops: OpsStep): GuideStep {
+  return {
+    key: "ops", title: ops.title, why: ops.why, state: ops.blockedBy ? "blocked" : "current", who: ops.who, blockedBy: ops.blockedBy,
     action: { label: `Go to ${OPS_SECTION_WORDS[ops.href] ?? "the section"}`, href: ops.href },
-  }];
+  };
+}
+
+// a part of Phase 4's guide as one step: its current step's words, way and stop, under the part's own title
+function partView(part: (typeof WRITING)[number], writer: readonly GuideStepView[], base: string | undefined): GuideStep {
+  const mine = writer.filter((s) => part.steps.includes(s.n));
+  const at = mine.find((s) => s.state === "current") ?? mine.find((s) => s.state !== "done") ?? mine[0]!;
+  return {
+    key: part.key, title: part.title, why: at.title === part.title ? at.why : `${at.title}. ${at.why}`, state: at.state, blockedBy: at.blockedBy,
+    who: at.who === "client" ? "ask_client" : at.who,
+    action: at.action && at.action.href !== base ? at.action : null, // "Open the application" leads to this page itself
+  };
 }

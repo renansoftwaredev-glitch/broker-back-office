@@ -128,6 +128,26 @@ whole flow (where results land, who is told, what comes next); client-facing wor
 - e2e: update `grants-ops-journey.spec.ts` where it reads "What happens next" to read the guide's `ops` step instead, and assert an outside-track
   application's guide lists no research or brief step.
 
+## After the Phase 4 merge (2026-11-24)
+
+Phase 4 adds the writing between Phase 3's strategy and Phase 5's client approval, so B2's one appended step no longer read as one flow: it asked for
+"Upload the final file" while the application was being written here. `withOpsSteps(guide, { track, stage, base, writer }, ops)` now composes three
+guides; the outside track (B2-b, B2-g) is unchanged.
+
+- **M-1. On the platform track (no track yet counts as it) Phase 4's writing guide follows Phase 3's steps as three steps:** "Write the application"
+  (its steps 12 to 15), "Our own review" (16 to 18) and "Release to the client" (19). Each says Phase 4's own current step, its reason, its stop
+  and its link. Phase 4's step 20 is the last line until the release. Cost if wrong: one list in `ops/guide.ts`.
+- **M-2. Phase 3's "Ready for writing" goes once Phase 4 offers Start writing,** so it is not said twice. A block on live writing (the grant closed, say)
+  stays in Phase 3's words. Test data's own block does not stop its writing (its seeded research), and its release says GR102.
+- **M-3. The lead, the dates and the checklist come before the writing.** An empty checklist stops leading once the writing starts, so a grant that asks
+  for no document never holds the writing. Cost if wrong: the operator is asked for the checklist only before the writing.
+- **M-4. From the release on, every earlier step reads done** (as Phase 4's own guide says) and Phase 5's step is current. Replaces the "after submission"
+  fix of B2: a grant that closes while the client submits no longer hides "Record the submission".
+- **M-5. `opsNextStep` gives nothing on the platform track between the preparation and the release** (C-3, words only): the file is written, reviewed and
+  released here first. Its two "writing has not started" refusals go. So the outside start and the upload are never opened as the next step there
+  (the outside track cannot be undone); both stay where they were, closed. Cost if wrong: an operator opens them by hand.
+- **M-6. A strategy approved as Decline keeps Phase 3's guide alone,** which ends with Withdraw.
+
 ## Left out, with reasons
 
 - B3 (readiness counts the Phase 5 checklist): the dependency map gives it to Phase 3, Phase 3 is final, and C-4 calls it a proposal, not a

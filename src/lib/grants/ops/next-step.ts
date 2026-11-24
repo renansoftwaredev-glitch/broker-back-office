@@ -14,7 +14,9 @@ export type Stage = GrantStage;
 
 // the stages in which the application is still being prepared (before the client reviews it)
 const PREPARING = new Set<Stage>(["discovered", "eligibility_review", "client_information_needed", "strategy_in_progress", "strategy_approval", "drafting", "internal_review"]);
-const BEFORE_WRITING = new Set<Stage>(["discovered", "eligibility_review", "client_information_needed"]);
+
+/** The platform track (no track yet counts as it) until Phase 4's release: the file is written, reviewed and released here (contract C-1). */
+export const writesHere = (track: OpsSnapshot["prepTrack"], stage: Stage): boolean => track !== "outside" && PREPARING.has(stage);
 
 const STEPS: Record<OpsStepKey, { title: string; why: string; section: string }> = {
   choose_lead: { title: "Choose a lead", why: "One person is responsible for this application and gets its reminders.", section: "team" },
@@ -84,15 +86,7 @@ export function opsNextStep(snapshot: OpsSnapshot, stage: Stage, role: "owner" |
     const preparing = PREPARING.has(stage) && !version;
     if (preparing && snapshot.milestones.length === 0 && snapshot.deadline && planAhead(snapshot.deadline, now)) return step("plan_dates");
     if (preparing && snapshot.checklist.required === 0) return step("build_checklist");
-    if (!version && BEFORE_WRITING.has(stage)) {
-      return step("register_version", {
-        who: byAdmin,
-        blockedBy: "Writing has not started. An owner or admin starts it with Prepare it outside the platform, in Versions and client approval.",
-      });
-    }
-    if (!version && (stage === "strategy_in_progress" || stage === "strategy_approval")) {
-      return step("register_version", { blockedBy: "The strategy steps come first. The final file is uploaded once it is written." });
-    }
+    if (!version && writesHere(snapshot.prepTrack, stage)) return null; // Phase 4's writing steps come next: the guide shows them
     if (!version) return step("register_version");
     if (snapshot.approval.state === "changes_requested") {
       return step("register_version", {

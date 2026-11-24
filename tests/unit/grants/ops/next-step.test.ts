@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { OpsSnapshot } from "@/lib/grants/ops/contract";
-import { opsNextStep } from "@/lib/grants/ops/next-step";
+import { opsNextStep, writesHere } from "@/lib/grants/ops/next-step";
 import { SUBMISSION_LINE } from "@/lib/grants/ops/words";
 
 // Contract C-3 (spec §9, §10): "What happens next" on the application page, one case per OpsStepKey in order.
@@ -52,12 +52,17 @@ describe("opsNextStep", () => {
     });
   });
 
-  it("outside drafting with no version: register_version; before writing starts it waits for an owner or admin", () => {
+  it("no version yet: register_version on the outside track; on the platform track the writing comes first, so nothing until the release (Phase 4 merge)", () => {
     expect(opsNextStep(snap({}), "drafting", "staff")).toMatchObject({ key: "register_version", who: "you", blockedBy: null });
-    const before = opsNextStep(snap({ prepTrack: null }), "client_information_needed", "staff");
-    expect(before).toMatchObject({ key: "register_version", who: "owner_or_admin" });
-    expect(before?.blockedBy).toMatch(/Prepare it outside the platform/);
-    expect(opsNextStep(snap({ prepTrack: null }), "eligibility_review", "owner")?.who).toBe("you");
+    for (const prepTrack of [null, "platform"] as const) {
+      for (const stage of ["eligibility_review", "client_information_needed", "strategy_in_progress", "strategy_approval", "drafting", "internal_review"] as const) {
+        expect(writesHere(prepTrack, stage), stage).toBe(true);
+        expect(opsNextStep(snap({ prepTrack }), stage, "owner"), stage).toBeNull();
+        expect(opsNextStep(snap({ prepTrack, lead: null }), stage, "owner")?.key, stage).toBe("choose_lead"); // the preparation still leads
+      }
+      expect(writesHere(prepTrack, "client_review")).toBe(false);
+      expect(opsNextStep(snap({ prepTrack }), "client_review", "staff")).toMatchObject({ key: "register_version", blockedBy: null });
+    }
   });
 
   it("registered version and staff role: approve_inside by an owner or admin; a file still being checked says so", () => {

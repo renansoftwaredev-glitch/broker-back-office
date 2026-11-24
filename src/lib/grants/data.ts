@@ -31,7 +31,7 @@ import * as INFER from "./research/prompts/infer";
 import { worstCaseMicrocents } from "./research/reserve";
 import { citableAs } from "./research/rule-quote";
 import { citationHolds } from "./research/verify-quotes";
-import type { RetentionRow } from "./retention";
+import type { GrantStage, RetentionRow } from "./retention";
 import { httpsUrl, plainText, reviewedDeadlines, statusInput } from "./search";
 import { closedOn, ENDED_STAGES, grantStatus, type StatusInput } from "./status";
 import { BUILT, currentBriefs, openGapIds } from "./strategy-state";
@@ -1611,7 +1611,7 @@ export async function loadNextSteps(supabase: Supabase, clientId: number, worksp
       facts: (factsBy.get(app.workspace_id) ?? []) as GuideRows["facts"],
       documents: documentsBy.get(app.workspace_id) ?? [],
       services: servicesOf(app),
-    }, now)), app.prep_track as "platform" | "outside" | null, null);
+    }, now)), { track: app.prep_track as "platform" | "outside" | null, stage: app.stage as GrantStage }, null);
     // ruling T38-h: the current step (nextStep's), else the guide's last, Ready for writing, done
     const step = guide.find((s) => s.state === "current") ?? guide.at(-1)!;
     return [{ app, close: record.close_date, step: { ...step, applicationId: app.id, grantTitle: plainText(record.title) } }];

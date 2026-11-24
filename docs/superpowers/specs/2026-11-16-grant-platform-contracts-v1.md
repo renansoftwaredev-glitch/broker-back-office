@@ -97,7 +97,8 @@ export type OpsStep = {
 
 getOpsSnapshot(db: Supabase, applicationId: number): Promise<OpsSnapshot | null>  // RLS of the caller; null when unreachable. Needs a request
                                                                                     // context: the lead's team is read from the request's session
-opsNextStep(snapshot: OpsSnapshot, stage: Stage, role: "owner" | "admin" | "staff", now?: Date): OpsStep | null  // pure given now (default: the current time)
+opsNextStep(snapshot: OpsSnapshot, stage: Stage, role: "owner" | "admin" | "staff", now?: Date): OpsStep | null  // pure given now (default: the current time);
+                                                                                    // null too on the platform track between the preparation and Phase 4's release
 ```
 
 Request context: `getOpsSnapshot` reads the rows through `db`, but the lead's name and reach come from the client's team, read from the signed-in request's own session (`getClientTeam`). It works only inside a request (a page, a server action or a route handler). A consumer outside one, such as a cron job, a script or a service-role `db`, needs a different path, which this version does not offer.
@@ -198,3 +199,4 @@ Merge order: Phase 3, then Phase 4, then Phase 5. Phase 5's migrations sort last
 - Document 1.1, C-3 1.1, Task 15 note (2026-11-18): `opsNextStep` takes an optional `now`, so "Plan the dates" is not offered when every planned date is already past. A call with three arguments is unchanged and no field changed, so the version stays 1.1.
 - Document 1.1, C-3 1.1, stage 2 note (2026-11-19): C-3 says `getOpsSnapshot` needs a request context, and its `deadline` comment says what `at` and `tz` hold. Words only, no field changed, so the version stays 1.1.
 - Document 1.1, C-3 1.1, stage 2 rules (2026-11-19): `submission.onTime` is now true or false for a deadline with a day and no time, which counts to 23:59:59 that day in its zone (ruling D-1); null means the grant had no deadline date. Phase 5 error code GR519 (a funder update's follow-up date before the submission) is added under C-9. No field changed, so the version stays 1.1.
+- Document 1.1, C-3 1.1, Phase 4 merge note (2026-11-24): on the platform track `opsNextStep` gives no step between the preparation (lead, dates, checklist) and Phase 4's release; the writing steps are Phase 4's. No field changed, so the version stays 1.1. C-7's migration stamps name the re-stamped files.

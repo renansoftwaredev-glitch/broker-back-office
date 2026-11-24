@@ -9,8 +9,8 @@ export const GUIDE_STEP_KEYS = ["profile", "documents", "rules", "eligibility", 
 export type GuideStepKey = (typeof GUIDE_STEP_KEYS)[number];
 
 export type GuideStep = {
-  // "ops": Phase 5's next step, appended by withOpsSteps (bridge B2-a)
-  key: GuideStepKey | "ops"; title: string; why: string; state: "done" | "current" | "blocked" | "upcoming";
+  // withOpsSteps' own: Phase 4's writing, review, release and client steps, and "ops", Phase 5's next step (bridge B2-a, the Phase 4 merge)
+  key: GuideStepKey | "write" | "own_review" | "release" | "client" | "ops"; title: string; why: string; state: "done" | "current" | "blocked" | "upcoming";
   who: "you" | "ask_client" | "grant_professional" | "owner_or_admin" | null; action: { label: string; href: string } | null; blockedBy: string | null;
 };
 

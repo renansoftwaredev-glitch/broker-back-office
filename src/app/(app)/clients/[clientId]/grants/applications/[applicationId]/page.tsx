@@ -22,11 +22,13 @@ import { DOC_KIND_LABELS, type GrantDocKind } from "@/lib/grants/documents";
 import { NV_REASONS, type NvReason } from "@/lib/grants/eligibility";
 import { guideFor } from "@/lib/grants/guide/steps";
 import { withOpsSteps } from "@/lib/grants/ops/guide";
-import { opsNextStep, type Stage } from "@/lib/grants/ops/next-step";
+import { opsNextStep, type Stage, writesHere } from "@/lib/grants/ops/next-step";
 import { getOpsSnapshot } from "@/lib/grants/ops/snapshot";
 import { httpsUrl, originWords, plainText } from "@/lib/grants/search";
 import { checkedWords, closedOn, ENDED_STAGES, grantStatus, neverRechecked, readiness, type StatusInput, triggerWords, unsettledWords } from "@/lib/grants/status";
 import { dateWords } from "@/lib/grants/time";
+import { getWriting, loadWriterSnapshot } from "@/lib/grants/writer/data";
+import { writerGuide } from "@/lib/grants/writer/guide/steps";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { OpsSections } from "./ops-sections";
@@ -72,9 +74,14 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
     getClientTeam(client.id), getMemberRoles(), loadGuideSnapshot(supabase, client.id, app.id), loadAssessment(supabase, app),
     getOpsSnapshot(supabase, app.id), getAgencyRole(client.agency_id),
   ]);
-  // bridge B2: Phase 5's next step is the guide's last step, and the outside track keeps only Phase 3's steps that still apply
-  const opsStep = ops ? opsNextStep(ops, app.stage as Stage, agencyRole === "owner" || agencyRole === "admin" ? agencyRole : "staff") : null;
-  const steps = withOpsSteps(guideFor(snapshot), ops?.prepTrack ?? null, opsStep, ops?.submission != null);
+  // bridge B2 and the Phase 4 merge: one guide of Phase 3's steps, Phase 4's writing (read until the release) and Phase 5's next step
+  const base = `/clients/${client.id}/grants/applications/${app.id}`;
+  const stage = app.stage as Stage;
+  const track = ops?.prepTrack ?? null;
+  const opsStep = ops ? opsNextStep(ops, stage, agencyRole === "owner" || agencyRole === "admin" ? agencyRole : "staff") : null;
+  const writing = writesHere(track, stage) ? await getWriting(client.id, app.id) : null;
+  const writer = writing && writerGuide((await loadWriterSnapshot(supabase, writing, base, client.timezone)).snapshot);
+  const steps = withOpsSteps(guideFor(snapshot), { track, stage, base, writer }, opsStep);
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const disclosure = snapshot.mayCoverServices ? await loadDisclosure(supabase, workspace.id, r.id) : null;
   // the customer's stored documents a disclosure may point to as its evidence (never a vault listing)
@@ -145,7 +152,7 @@ export default async function ApplicationPage({ params }: PageProps<"/clients/[c
         }
       />
 
-      <GuideSteps steps={steps} here={`${grants}/applications/${app.id}`} anchors={{ disclosure: "#disclosure", "*": "#application-actions" }} primary
+      <GuideSteps steps={steps} here={base} anchors={{ disclosure: "#disclosure", "*": "#application-actions" }} primary
         openEvidence={snapshot.brief.state === "none" ? null : snapshot.openEvidence} waived={snapshot.signoffs.professional === "waived"} />
 
       {snapshot.mayCoverServices && (

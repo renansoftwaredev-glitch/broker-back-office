@@ -87,6 +87,25 @@ const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOS
 const application = () => `/clients/${clientId}/grants/applications/${appId}`;
 const writing = () => `${application()}/writing`;
 const current = (page: Page) => page.getByRole("region", { name: "Writing guide" }).locator("li[aria-current='step']");
+// the Phase 5 merge: the application page's one guide ("What to do next"): its current step, named, with every step before it done and none of it doubled
+async function applicationGuide(page: Page, title: string, action: string) {
+  await open(page, application());
+  const steps = page.getByRole("region", { name: "What to do next" }).locator("ol[aria-label='Steps'] > li");
+  const now = page.getByRole("region", { name: "What to do next" }).locator("li[aria-current='step']");
+  await expect(now).toHaveCount(1);
+  await expect(now).toContainText(title);
+  await expect(now.getByRole("link")).toHaveText(action);
+  const titles = (await steps.allInnerTexts()).map((t) => t.split("\n")[0]!.replace(/^\d+\. /, "").trim());
+  const order = ["Review the grant's official rules", "Check eligibility", "Review the funder research", "Build the strategy brief", "Decide",
+    "Write the application", "Our own review", "Release to the client"];
+  const at = order.map((o) => titles.findIndex((t) => t.startsWith(o)));
+  expect(at.every((n, i) => n >= 0 && (i === 0 || n > at[i - 1]!)), titles.join(" | ")).toBe(true);
+  expect(titles.filter((t) => t.includes("eady for writing")), titles.join(" | ")).toEqual([]);
+  const states = await steps.evaluateAll((lis) => lis.map((li) => (li.hasAttribute("aria-current") ? "now" : li.textContent!.includes("Done") ? "done" : "later")));
+  expect(states.slice(0, states.indexOf("now")).every((s) => s === "done"), titles.join(" | ")).toBe(true);
+  expect(states.slice(states.indexOf("now") + 1).includes("done"), titles.join(" | ")).toBe(false);
+  await axe(page);
+}
 const sentence = (page: Page, n: number) => page.getByRole("group", { name: `Sentence ${n}`, exact: true });
 // the brief approved again, as a person approves it once they read what changed (writer-contract.test.ts's restoreBrief)
 const restoreBrief = () => sql(`update public.grant_strategy_briefs set status = 'approved', stale_reason = null, recommendation = 'proceed',
@@ -327,6 +346,11 @@ begin
   insert into public.grant_brief_claim_refs (client_id, workspace_id, brief_id, claim_id, kind, award_id) values (a.client_id, a.workspace_id, v_brief, v_c3, 'award', v_award);
 end $$`);
     briefId = one<{ id: number }>(`select id from grant_strategy_briefs where application_id = ${appId}`).id;
+    // the sign-offs an approval as Proceed asks for (GR040), so Phase 3's guide is done as it is on a real one
+    sql(`insert into public.grant_step_signoffs (client_id, workspace_id, application_id, step_key, kind, person_name, person_role, note, points_acknowledged)
+      select a.client_id, a.workspace_id, a.id, s.k, s.kind, 'Ines Synthetic', s.r, 'Confirmed on a call (synthetic).', s.points::jsonb
+      from public.grant_applications a, (values ('objectives', 'client_confirmed', 'Owner', '[]'), ('budget', 'client_confirmed', 'Owner', '[]'),
+        ('professional', 'professional_reviewed', 'Grant professional', '["federal_award"]')) s (k, kind, r, points) where a.id = ${appId}`);
     expect(one<{ n: number }>(`select count(*)::int as n from grant_writer_inputs where application_id = ${appId}`).n).toBe(0); // nothing taken before Start writing
   });
   test.afterAll(async () => {
@@ -336,10 +360,22 @@ end $$`);
   });
 
   test("S starts writing from the application page, takes the new research after a fact edit, drafts, budgets and asks for a review", async ({ page }) => {
-    test.setTimeout(480_000); // one journey: the plan, the take twice, three worker runs, many saves, axe on every page
+    test.setTimeout(600_000); // one journey: the plan, the take twice, three worker runs, many saves, axe on every page
     await loginWithMfa(page, staff);
-    await open(page, application());
-    await axe(page);
+    // the Phase 5 merge: the strategy is done, so the guide asks for the lead, the dates and the funder's documents (B1), then the writing
+    await applicationGuide(page, "Choose a lead", "Go to Team and dates");
+    const team = page.getByRole("region", { name: "Team and dates", exact: true });
+    await team.getByLabel("Lead", { exact: true }).selectOption({ label: `Me (${staffEmail})` });
+    await team.getByRole("button", { name: "Choose lead" }).click();
+    await expect(team.getByRole("status")).toContainText("Saved.");
+    await applicationGuide(page, "Plan the dates", "Go to Team and dates");
+    await team.getByRole("button", { name: "Plan the dates" }).click();
+    await expect(team.getByRole("status")).toHaveText("Planned 4 dates.");
+    await applicationGuide(page, "Add what the funder asks for", "Go to Documents checklist");
+    const checklist = page.getByRole("region", { name: "Documents checklist", exact: true });
+    await checklist.getByRole("button", { name: "Add 1 to the checklist" }).click();
+    await expect(checklist.getByRole("status")).toContainText("Added 1 item");
+    await applicationGuide(page, "Write the application", "Start writing");
     await page.getByRole("main").getByRole("link", { name: "Writing", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${writing()}$`), { timeout: PAGE_LOAD_MS });
     await hydrated(page);
@@ -368,6 +404,7 @@ end $$`);
     await hydrated(page);
     await expect(now).toContainText("Step 14. Write each section");
     await expect(now).toContainText("Draft each section from the verified facts, then read it."); // full drafting: the allowed rule
+    await applicationGuide(page, "Write the application", `Open ${SECTION}`);
 
     // the stale case: a fact the research cites is edited as the database owner, as grant_fact_edit writes it (a new confirmed row superseding
     // it), which holds the brief stale and queues a re-check
@@ -442,6 +479,7 @@ end $$`);
     await expect(page.getByRole("main")).toContainText("Next step: The budget is confirmed.", { timeout: PAGE_LOAD_MS });
 
     // the review (the spend question first); the worker reviews the criterion from the stand-in's answer
+    await applicationGuide(page, "Our own review", "Open the review");
     await open(page, writing());
     await expect(now).toContainText("Step 16. Review the draft");
     await now.getByRole("link", { name: "Open the review" }).click();
@@ -461,7 +499,7 @@ end $$`);
   });
 
   test("O sends it to internal review, waives the review, ticks the hand checks, releases it and downloads the client package", async ({ page }) => {
-    test.setTimeout(400_000);
+    test.setTimeout(500_000);
     await loginWithMfa(page, owner);
     await open(page, writing());
     const now = current(page);
@@ -472,6 +510,8 @@ end $$`);
     await send.getByRole("button", { name: "Yes, send it" }).click();
     await expect(page.getByText("Stage: Internal review")).toBeVisible({ timeout: PAGE_LOAD_MS });
     await expect(now).toContainText("Step 17. Grant professional review");
+    await applicationGuide(page, "Our own review", "Record the review or waive it");
+    await open(page, writing());
 
     // the waiver of every professional point, on the Release page
     await now.getByRole("link", { name: "Record the review or waive it" }).click();
@@ -505,6 +545,8 @@ end $$`);
     await axe(page);
 
     // the release: the package built, checked and stored, the application moved to client review
+    await applicationGuide(page, "Release to the client", "Release to the client");
+    await open(page, `${writing()}/approve`);
     const release = page.getByRole("region", { name: "Release to the client" });
     await expect(release).toContainText("Every check passes on the current text.");
     const form = release.getByRole("form", { name: "Release to the client" });
@@ -549,5 +591,8 @@ end $$`);
     await expect(now).toContainText("Step 20. Client approval and submission");
     await expect(page.getByRole("region", { name: "Budget, review and sign-offs" })).toContainText("Released to the client on");
     await axe(page);
+
+    // and on the application page Phase 5's step leads: the file the client approves, under Versions and client approval
+    await applicationGuide(page, "Upload the final file", "Go to Versions and client approval");
   });
 });

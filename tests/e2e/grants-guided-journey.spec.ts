@@ -498,13 +498,17 @@ test.describe.serial("grant guided journey", () => {
     await loginWithMfa(page, s1);
     await open(page, app());
     const steps = guide(page).locator("ol[aria-label='Steps'] > li"); // the steps alone, not a list inside one
-    // every step before it is done; the last is the current one and waits on the test data block. Final review I-4: it says it is not ready
-    // and why, never "Everything the writer needs is stored"
-    // Phase 5 bridge B2: Phase 5's next step follows Phase 3's writing step, and waits while writing is not ready
-    const count = await steps.count();
-    for (let i = 0; i < count - 2; i++) await expect(steps.nth(i)).toContainText("Done");
-    await expect(steps.last()).not.toHaveAttribute("aria-current", "step");
-    const last = steps.nth(count - 2);
+    // every step before it is done; Phase 3's last is the current one and waits on the test data block. Final review I-4: it says it is not
+    // ready and why, never "Everything the writer needs is stored"
+    // Phase 5 bridge B2 and the Phase 4 merge: Phase 5's preparation, Phase 4's writing and release and the client's part follow it, none current
+    const at = (await steps.allInnerTexts()).findIndex((t) => t.includes("Not ready for writing"));
+    for (let i = 0; i < at; i++) await expect(steps.nth(i)).toContainText("Done");
+    for (const [i, title] of ["Choose a lead", "Write the application", "Our own review", "Release to the client", "Client approval and submission"].entries()) {
+      await expect(steps.nth(at + 1 + i)).toContainText(title);
+      await expect(steps.nth(at + 1 + i)).not.toHaveAttribute("aria-current", "step");
+    }
+    expect(await steps.count()).toBe(at + 6);
+    const last = steps.nth(at);
     await expect(last).toContainText("Not ready for writing");
     await expect(last).not.toContainText("Done");
     await expect(last).toHaveAttribute("aria-current", "step");

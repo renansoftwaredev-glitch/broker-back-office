@@ -144,14 +144,14 @@ export async function OpsSections({ clientId, agencyId, timeZone, applicationId,
               <TestDataTag /> Every record below belongs to a test grant, so none of it is live.
             </p>
           )}
-          {step ? (
-            // bridge B2-d: the next step is the last step of the guide at the top of the page, so it is said once
+          {s.closedOutOn || stage === "declined" || stage === "withdrawn" ? (
             <p className="text-sm">
-              The next step is the last one in <AppLink href="#guide-heading">What to do next</AppLink>, at the top of the page.
+              {s.closedOutOn ? "Nothing is left to do: the award is closed out." : stage === "declined" ? "The funder declined this application. Save the reviewer feedback with the decision if it is not saved yet." : "This application was withdrawn."}
             </p>
           ) : (
+            // bridge B2-d: the guide at the top of the page names the step to do now, so it is said once
             <p className="text-sm">
-              {s.closedOutOn ? "Nothing is left to do: the award is closed out." : stage === "declined" ? "The funder declined this application. Save the reviewer feedback with the decision if it is not saved yet." : stage === "withdrawn" ? "This application was withdrawn." : "Nothing is waiting on this application."}
+              The step to do now is in <AppLink href="#guide-heading">What to do next</AppLink>, at the top of the page.
             </p>
           )}
         </Section>

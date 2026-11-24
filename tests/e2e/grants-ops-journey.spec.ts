@@ -34,10 +34,13 @@ const at = (minutes: number) => isoToWallClock(new Date(Date.now() + minutes * 6
 const today = () => localDate(new Date(), NY);
 const stage = (id: number) => localQuery<{ stage: string }>(`select stage from grant_applications where id = ${id}`)[0]!.stage;
 const region = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
-// bridge B2: Phase 5's next step is the last step of the guide ("What to do next"); the "What happens next" panel keeps its intro, the
-// test-data line and the ended-state sentences
+// bridge B2: Phase 5's next step is in the guide ("What to do next"): its last step on the outside track and after the release, before the
+// writing steps until then; the "What happens next" panel keeps its intro, the test-data line and the ended-state sentences
 const guide = (page: Page) => region(page, "What to do next");
-const opsStep = (page: Page) => guide(page).locator("ol[aria-label='Steps'] > li").last();
+const steps = (page: Page) => guide(page).locator("ol[aria-label='Steps'] > li");
+const opsStep = (page: Page) => steps(page).last();
+const step = (page: Page, title: string) => steps(page).filter({ hasText: title });
+const WRITING = ["Write the application", "Our own review", "Release to the client"]; // Phase 4's part of the guide, on the platform track
 
 async function open(page: Page, path = `/clients/${clientId}/grants/applications/${appId}`) {
   await page.goto(path);
@@ -105,13 +108,16 @@ test.describe.serial("grant operations journey", () => {
     await open(page);
     const next = opsStep(page);
     const panel = region(page, "What happens next");
-    await expect(next).toContainText("Choose a lead");
+    await expect(step(page, "Choose a lead")).toContainText("Later"); // Phase 3's steps come first
     await expect(panel).toContainText("Every record below belongs to a test grant");
     await expect(panel.getByRole("link", { name: "What to do next" })).toHaveAttribute("href", "#guide-heading"); // B2-d: the panel points at the guide
     await expect(panel).not.toContainText("Choose a lead");
     // no track yet: every Phase 3 step is listed, the strategy steps too (B2-b drops them only on the outside track)
     await expect(guide(page)).toContainText(GUIDE_WORDS.research.title);
+    for (const title of WRITING) await expect(step(page, title)).toHaveCount(1);
+    await expect(guide(page).locator("li[aria-current='step']")).toHaveCount(1);
     await axe(page);
+    await shots(page, "ops-journey-start");
 
     const team = region(page, "Team and dates");
     await expect(team.getByRole("button", { name: "Lead", exact: true })).toHaveAccessibleDescription(TERMS.lead);
@@ -122,7 +128,7 @@ test.describe.serial("grant operations journey", () => {
     await team.getByRole("button", { name: "Choose lead" }).click();
     await expect(team.getByRole("status")).toHaveText("Saved. The new lead is told.");
     await expect(team.getByRole("definition").first()).toHaveText(adminEmail);
-    await expect(next).toContainText("Plan the dates");
+    await expect(step(page, "Plan the dates")).toHaveCount(1);
     await axe(page);
 
     await team.getByRole("button", { name: "Plan the dates" }).click();
@@ -131,7 +137,7 @@ test.describe.serial("grant operations journey", () => {
     await expect(dates.getByRole("listitem")).toHaveCount(4);
     await expect(dates.getByRole("listitem").first()).toContainText(/Client documents due.*Due [A-Z][a-z]{2} \d{1,2}, \d{4}, 9:00 AM ET/);
     await allTest(dates);
-    await expect(next).toContainText("Add what the funder asks for");
+    await expect(step(page, "Add what the funder asks for")).toHaveCount(1);
     await axe(page);
 
     const checklist = region(page, "Documents checklist");
@@ -155,17 +161,18 @@ test.describe.serial("grant operations journey", () => {
     await expect(checklist.getByRole("listitem", { name: ITEMS[0] })).toContainText("Asked for");
     await axe(page);
 
-    // the next file waits for the outside track, which an owner or admin starts
-    await expect(next).toContainText("Upload the final file");
-    await expect(next).toContainText("Writing has not started");
+    // Phase 4 merge: with no track chosen the writing comes next, so no upload is asked for; the outside track is an owner's or admin's own choice
+    await expect(step(page, "Upload the final file")).toHaveCount(0);
+    for (const title of WRITING) await expect(step(page, title)).toHaveCount(1);
     const versions = region(page, "Versions and client approval");
     await expect(versions).toContainText(SUBMISSION_LINE);
+    await versions.locator("summary", { hasText: "Prepare it outside the platform" }).click(); // closed: it is not the next step
     await versions.getByLabel("Why it is prepared outside the platform (required)").fill("The customer's accountant writes it outside the platform (synthetic).");
     await versions.getByRole("button", { name: "Start preparing it" }).click();
     await expect(versions.getByRole("status")).toHaveText("Started: the application is in drafting, prepared outside the platform. The lead is told.");
     expect(stage(appId)).toBe("drafting");
     await expect(next).toContainText("Upload the final file");
-    await expect(next).not.toContainText("Writing has not started");
+    for (const title of WRITING) await expect(step(page, title)).toHaveCount(0); // written elsewhere
     // B2-b, B2-g: on the outside track the guide lists no research or brief step, and Phase 5's step opens with its link
     await expect(guide(page)).not.toContainText(GUIDE_WORDS.research.title);
     await expect(guide(page)).not.toContainText(GUIDE_WORDS.brief.title);
@@ -350,6 +357,69 @@ test.describe.serial("grant operations journey", () => {
     const versions = region(page, "Versions and client approval");
     await expect(versions.locator("summary", { hasText: "Approve for the client" })).toHaveCount(0);
     await expect(versions.locator("summary", { hasText: "Record a written approval" })).toBeVisible(); // closed: not the next step yet
+    await axe(page);
+  });
+
+  test("the platform track after the release: one guide, its earlier steps done, leads from the client's approval to the submission and the decision", async ({ page }) => {
+    test.setTimeout(240_000);
+    await loginWithMfa(page, admin);
+    await open(page, `/clients/${clientId}/grants/customers/${workspaceId}/documents`);
+    const approval = await upload(page);
+    const notice = await upload(page);
+    await open(page, `/clients/${clientId}/grants/applications/${platformAppId}`);
+    // every step before Phase 5's is done, Phase 4's three among them, Phase 3's writing step gone; only the last one is open
+    const before = async (title: string) => {
+      await expect(opsStep(page)).toContainText(title);
+      await expect(opsStep(page)).toHaveAttribute("aria-current", "step");
+      const n = await steps(page).count();
+      for (let i = 0; i < n - 1; i++) await expect(steps(page).nth(i)).toContainText("Done");
+      for (const written of WRITING) await expect(step(page, written)).toHaveCount(1);
+      await expect(guide(page)).not.toContainText("eady for writing");
+      await expect(guide(page).getByRole("link")).toHaveCount(1);
+    };
+    await before("Choose a lead");
+    const team = region(page, "Team and dates");
+    await team.getByLabel("Lead", { exact: true }).selectOption({ label: adminEmail });
+    await team.getByRole("button", { name: "Choose lead" }).click();
+    await expect(team.getByRole("status")).toHaveText("Saved. The new lead is told.");
+    await before("Get the client's written approval");
+    await axe(page);
+    await shots(page, "ops-journey-platform-approval");
+
+    const versions = region(page, "Versions and client approval");
+    await versions.getByLabel("The client's decision", { exact: true }).selectOption({ label: "Approved this version" });
+    await versions.getByLabel("Who decided").selectOption({ label: "June Ops (synthetic)" });
+    await versions.getByLabel("Their name, as they gave it").fill("June Ops");
+    await versions.getByLabel("They confirmed they can approve for the company").check();
+    await versions.getByLabel("How they decided").selectOption({ label: "Signed form" });
+    await versions.getByLabel("The signed form or saved email").selectOption(String(approval));
+    await versions.getByLabel("When they decided").fill(at(0));
+    await versions.getByRole("button", { name: "Record the decision" }).click();
+    await expect(versions.getByRole("status")).toHaveText("Recorded. The lead is told.");
+    expect(stage(platformAppId)).toBe("ready_to_submit");
+    await before("Record the submission once the client has submitted it");
+    await axe(page);
+
+    const submission = region(page, "Submission");
+    await submission.getByLabel("When the funder accepted it, as the receipt shows").fill(at(0));
+    await submission.getByLabel("The client's representative who submitted it").fill("June Ops");
+    await submission.getByLabel("How it was submitted").selectOption({ label: "Grants.gov" });
+    await submission.getByLabel("Confirmation number").fill("GRANT12345678");
+    await submission.getByRole("button", { name: "Record the submission" }).click();
+    await expect(submission.getByRole("status")).toContainText("Recorded.");
+    expect(stage(platformAppId)).toBe("submitted");
+    await before("Record the funder's decision");
+    await axe(page);
+
+    const outcome = region(page, "Outcome and closeout");
+    await outcome.getByLabel("What the funder decided").selectOption({ label: "Declined" });
+    await outcome.getByLabel("Date on the notice").fill(today());
+    await outcome.getByLabel("The funder's notice (the award or decline letter or email)").selectOption(String(notice));
+    await outcome.getByRole("button", { name: "Record the decision" }).click();
+    await expect(outcome.getByRole("status")).toContainText("Recorded.");
+    expect(stage(platformAppId)).toBe("declined");
+    await expect(region(page, "What happens next")).toContainText("The funder declined this application.");
+    await expect(guide(page).getByRole("link")).toHaveCount(0); // nothing is left to do
     await axe(page);
   });
 
