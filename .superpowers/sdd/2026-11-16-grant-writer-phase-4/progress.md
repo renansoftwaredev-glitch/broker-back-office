@@ -635,3 +635,10 @@ What is actually built and tested (F6). The spec and plan describe targets; this
   - Phase 3 ends a licence on the UTC day, while ours reads the client's day, so for clients west of UTC we refuse up to a day early. This fails closed and is accepted.
 - Sync S3c: complete (merge 073f3b9d, fix d6e6635e). These suites serve as gate 4G's non-e2e run at d6e6635e.
 - Gate 4G e2e: took the lock "grant-writer gate-4G 2026-11-24T02:51:14Z". Full `npm run test:e2e -- --workers=2` dispatched (test-runner), with alone-reruns of failing files and the demo specs after `demo:seed`.
+- Gate 4G e2e at d6e6635e (test-runner):
+  - **Full run.** `npm run test:e2e -- --workers=2` stopped on B3 at try 1. Try 2: 540 passed, 52 failed, 1 skipped and 213 did not run, in 45.3 min. The failures were port clashes under 2 workers (EADDRINUSE 4692, 4696, 4697), "More than one agency exists", demo specs without the demo seed, and load timeouts. The lock was held 02:51Z to the end of the run, then freed.
+  - **Each failing file alone at 1 worker** (each first try hit B3; retried): 41 files pass. Fail alone:
+    - `design`, `loading` and `navigation` are baseline B3 (Gate 4F line 335: Next's outdated-version notice).
+    - `owner-interview` and `readiness-page` lacked the demo seed (rerunning after it).
+    - `grants/writer-live-journey` exceeded the 480 s test timeout at the budget step's axe scan (line 436). It passed 2/2 alone at Task 27, so it is rerun now.
+  - **After `demo:seed`:** demo-audit 3, demo-funding 10, demo-line 5 and demo-readiness 2 pass.
