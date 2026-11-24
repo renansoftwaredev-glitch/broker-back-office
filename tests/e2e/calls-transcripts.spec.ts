@@ -85,7 +85,6 @@ test.describe.serial("call transcripts", () => {
   });
 
   test("a recorded call is written out, summarized in three lines and shown in the thread and on the timeline, with Copy", async ({ page, context }) => {
-    test.setTimeout(90_000); // C467 (EN740): the setup, the sign-in, the page and axe, then up to one full 20 s look at the notes
     await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: APP_URL });
     const clientId = await createPackClient(owner, CLIENT, "hvac");
     const account = twilio.addAccount();

@@ -67,7 +67,7 @@ const answer = (body: Record<string, unknown>, stop_reason = "end_turn") => ({
 const as = (member: Member) => {
   session.client = member.client;
 };
-// a member signed in and verified just now (MFA fresh for 5 minutes: each press gets its own)
+// a member signed in and verified just now, so the session holds a code (C490: once per sign-in); each press gets its own
 const freshOwner = async () => {
   const owner = await fx.owner();
   as(owner);
@@ -374,7 +374,8 @@ test("a refused Read again keeps the earlier read: a stale code, the monthly lim
   expect(saved.periods).toBeGreaterThan(0);
   expect(saved.flags).toBeGreaterThan(0);
 
-  // a sign-in code older than 5 minutes: the database answers STEP_UP (supabase/tests/funding_statements_fix.test.sql); here a session
+  // a sign-in with no code entered in it (C490: the code is asked once per sign-in): the database answers STEP_UP
+  // (supabase/tests/funding_statements_fix.test.sql); here a session
   // that gets that answer, so only the action's order is tested
   const fresh = await freshOwner();
   session.client = new Proxy(fresh.client, {

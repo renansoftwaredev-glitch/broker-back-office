@@ -11,6 +11,8 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { after } from "next/server";
+import { jobOffCode } from "@/lib/ai/activity-words";
+import { aiRun } from "@/lib/ai/run";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import type { Database, Json } from "@/lib/database.types";
 import { dayIn } from "@/lib/format";
@@ -185,8 +187,11 @@ async function runAnswers(check: Claimed, services: AuditServices, notAfter: num
   if (!city) return skipped("NO_CITY");
   const facts = await db.rpc("ai_step_facts", {});
   if (facts.error) return failed(`DB_${facts.error.code ?? "UNKNOWN"}`);
-  const cap = facts.data as { used_microcents?: number; cap_cents?: number } | null;
-  if ((cap?.used_microcents ?? 0) >= (cap?.cap_cents ?? 0) * 1_000_000) return skipped("AI_CAP_REACHED");
+  const cap = facts.data as { used_microcents?: number; cap_cents?: number | null; ai_off?: boolean; jobs_off?: string[] } | null;
+  if (cap?.ai_off === true) return skipped("AI_OFF"); // AIO-1 B3: an owner or admin turned AI off for the account (the door refuses it too)
+  if (cap?.jobs_off?.includes("audit")) return skipped(jobOffCode("audit")); // item 12: or the Business audit job (the door refuses it too)
+  // Ruling EN970 (F2-P): a null cap is none (our own agency's account); a missing one is $0 (fail closed)
+  if (cap?.cap_cents !== null && (cap?.used_microcents ?? 0) >= (cap?.cap_cents ?? 0) * 1_000_000) return skipped("AI_CAP_REACHED");
 
   const spend = async (model: string, cost: number) => {
     if (cost <= 0) return;
@@ -198,7 +203,7 @@ async function runAnswers(check: Claimed, services: AuditServices, notAfter: num
   try {
     sample = await services.answers({
       name: row?.companies?.name ?? domain, domain, city, region: region || null, timezone: null, questions: block.questions.map((q) => q.replaceAll("{city}", city)),
-    }, notAfter);
+    }, notAfter, aiRun(db, "audit_answers"));
   } catch (error) {
     if (error instanceof AnswerError) {
       await spend(error.model, error.costMicrocents);

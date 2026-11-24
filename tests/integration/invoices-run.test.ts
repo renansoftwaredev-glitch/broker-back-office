@@ -3,7 +3,7 @@
 // keeps the draft and the next send finishes the same Stripe invoice; N1: a refusal Stripe will repeat says so and the draft is removed, and
 // Stripe's due date comes from the first try); void at Stripe and here; the page's data and the first view; the funding fee line invoiced,
 // sent and paid; copy; the prefix. Nothing leaves: a fake email sender and the Stripe mock.
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 
 const session = vi.hoisted(() => ({ client: null as unknown }));
@@ -11,7 +11,8 @@ const fakes = vi.hoisted(() => ({ email: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 vi.mock("@/lib/connectors/email", async (original) => ({ ...(await original<object>()), emailSenderFor: () => fakes.email }));
 
-import { copyInvoice, createInvoice, editInvoice, invoiceFee, markInvoiceSent, recordPayment, removeDraftInvoice, saveCoupon, saveInvoiceDraft, saveInvoiceSettings, sendInvoice, voidInvoice } from "@/lib/actions/payments";
+import { ADMIN_ONLY } from "@/lib/actions/common";
+import { copyInvoice, createInvoice, editInvoice, invoiceFee, invoiceLink, markInvoiceSent, recordPayment, removeDraftInvoice, renewLink, saveCoupon, saveInvoiceDraft, saveInvoiceSettings, sendInvoice, voidInvoice } from "@/lib/actions/payments";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { ProviderError } from "@/lib/automation/errors";
 import { stripeProvider } from "@/lib/payments/providers/stripe";
@@ -132,6 +133,52 @@ test("an owner makes a draft, changes it and sends it: Stripe makes its page, th
   expect(events(shop.c, "invoice.viewed")).toHaveLength(1);
   const lines = ok(await admin.from("activities").select("body").eq("contact_id", ana).eq("type", "system"), "read the timeline").map((a) => (a.body as { text: string }).text);
   expect(lines.filter((text) => text.startsWith("Invoice INV-") && text.endsWith(" opened"))).toHaveLength(1);
+});
+
+// Task SEC-1 (M1): the link is the server's HMAC of the invoice's ids and the invoice's own key, which only the database holds, so the
+// secret alone no longer makes it. Copy link gives the link that was sent; "Make a new link" (owners and admins) turns it off and gives a
+// new one, which every later Send carries.
+test("SEC-1: an invoice's link is its own key's; Copy link gives the sent link; a new link turns the old one off (owners and admins only)", async () => {
+  const c = await client("Keyed link");
+  const ana = await contact(c);
+  const id = await draft(c, ana);
+  const email = fakeEmail();
+  fakes.email = email.sender;
+  expect(await send(id)).toMatchObject({ ok: true });
+  const token = linkIn(email.sent[0]!.body)!;
+  expect(token).not.toBe(createHmac("sha256", process.env.LINK_TOKEN_SECRET!).update(`i.${c}.${id}`).digest("base64url"));
+  session.client = owner.client;
+  expect(await invoiceLink({ invoice_id: id })).toEqual({ ok: true, data: { link: `${APP}/i/${token}` } });
+
+  const staff = await fx.member("staff", [c]);
+  session.client = staff.client;
+  expect(await renewLink({ invoice_id: id })).toEqual({ ok: false, error: ADMIN_ONLY });
+  session.client = owner.client;
+  const renewed = await renewLink({ invoice_id: id });
+  if (!renewed.ok) throw new Error(renewed.error);
+  const fresh = /\/i\/([A-Za-z0-9_-]{43})$/.exec(renewed.data.link)?.[1];
+  expect(fresh).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(fresh).not.toBe(token);
+  expect(await admin.rpc("invoice_view", { p_token: token, p_record: false })).toMatchObject({ data: null, error: null });
+  expect(ok(await admin.rpc("invoice_view", { p_token: fresh!, p_record: false }), "read the new link")).toMatchObject({ status: "open" });
+  expect(await send(id)).toMatchObject({ ok: true });
+  expect(linkIn(email.sent[1]!.body)).toBe(fresh);
+
+  // fix round 1 (I1): paid more than 30 days ago (and its key older), the link is closed; Copy link, by staff or an owner, never opens it
+  // again; only an owner's new link does, for 30 days from then
+  expect(await recordPayment({ invoice_id: id, amount: "1,250", method: "check" })).toMatchObject({ ok: true });
+  superuserExec(`update public.invoices set paid_at = now() - interval '31 days' where id = ${id}`);
+  superuserExec(`update private.invoice_link_keys set created_at = now() - interval '40 days' where invoice_id = ${id}`);
+  expect(await admin.rpc("invoice_view", { p_token: fresh!, p_record: false })).toMatchObject({ data: null, error: null });
+  const expired = { ok: false, error: "This link has expired. An owner or admin can make a new link." };
+  session.client = staff.client;
+  expect(await invoiceLink({ invoice_id: id })).toEqual(expired);
+  session.client = owner.client;
+  expect(await invoiceLink({ invoice_id: id })).toEqual(expired);
+  expect(await admin.rpc("invoice_view", { p_token: fresh!, p_record: false })).toMatchObject({ data: null, error: null });
+  const reopened = await renewLink({ invoice_id: id });
+  if (!reopened.ok) throw new Error(reopened.error);
+  expect(ok(await admin.rpc("invoice_view", { p_token: reopened.data.link.split("/i/")[1]!, p_record: false }), "read the reopened link")).toMatchObject({ status: "paid" });
 });
 
 // Task 26 review M1, now at Send: an unclear answer keeps the draft (and stops changes to it, since Stripe may hold it); the next Send

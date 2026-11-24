@@ -95,6 +95,10 @@ select pg_temp.upload(pg_temp.req(d, 'A photo ID for each owner')) from unnest(a
 select pg_temp.as_s();
 select public.document_request_review(pg_temp.req(d, 'A photo ID for each owner'), 'accepted', null) from unnest(array['CoOwner', 'Asked', 'Solo']) d;
 reset role;
+-- Task F2-J (ruling EN941) dropped F1-2i's trigger, which added this catalogue request on the acceptance; the case here is a catalogue
+-- request of the key still open on the link, so it is put there as the trigger left it
+insert into document_requests (client_id, link_id, kind, position, title, class, item_key)
+  select pg_temp.a(), pg_temp.link(d), 'document', 2, 'Photo ID, owner 2 of 2', 'identity', 'owner_id' from unnest(array['CoOwner', 'Asked']) d;
 insert into submissions (client_id, opportunity_id, lender_id, product, status, submitted_at, authorization_ids)
   select o.client_id, o.id, l.id, 'Term loan', 'stips_requested', now() - interval '2 days', '{}' from opportunities o, lenders l;
 insert into submission_stips (client_id, submission_id, title, item_key, status)

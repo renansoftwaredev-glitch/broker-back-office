@@ -97,6 +97,7 @@ export const APP_ROUTES: readonly string[] = [
   "/clients/[clientId]/reviews",
   "/clients/[clientId]/settings",
   "/clients/[clientId]/settings/access",
+  "/clients/[clientId]/settings/ai",
   "/clients/[clientId]/settings/ai-replies",
   "/clients/[clientId]/settings/authorizations",
   "/clients/[clientId]/settings/billing",
@@ -151,6 +152,7 @@ export const APP_ROUTES: readonly string[] = [
   "/partners/[code]/sign-in",
   "/partners/[code]/sign-in/[token]",
   "/s/[token]",
+  "/verify",
   "/set-password",
   "/tasks",
   // Phase 4: the grant writer's pages

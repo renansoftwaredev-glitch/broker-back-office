@@ -1,32 +1,55 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState, useTransition } from "react";
 import { AppLink } from "@/components/app-link";
+import { openModal } from "@/components/calendars/shared";
 import { Collapsible } from "@/components/collapsible";
+import type { ConsentContext } from "@/components/funding/consent-ask";
 import { LenderStatusText } from "@/components/funding/lender-form";
-import { FormError, TextField } from "@/components/text-field";
+import { PackageLendersDialog } from "@/components/funding/package-lenders-dialog";
 import { Button } from "@/components/ui/button";
 import { Chip, type ChipTone } from "@/components/ui/chip";
-import { useSubmit } from "@/components/use-submit";
-import { checkPackage, packageSubmission } from "@/lib/actions/submissions";
-import { channelWords, JOINED_WORDS, MATCH_WORDS, type MatchRow, PACKAGE_CHANNEL_LABELS, PACKAGE_CHANNELS, type PackageChannel, statusWords } from "@/lib/funding/submissions";
+import { OFFER_WORDS } from "@/lib/funding/offers";
+import { channelWords, JOINED_WORDS, MATCH_WORDS, type MatchRow, SEND_WORDS, sendable, statusWords } from "@/lib/funding/submissions";
 
 const box = "size-4 shrink-0 accent-primary";
 const choice = "inline-flex min-h-8 items-center gap-2 text-sm";
 
+// Focus is nowhere the person put it: on the page itself, or still in the closed dialog (its opener had gone, so the browser left it there).
+const focusLost = (dialog: HTMLDialogElement | null) => {
+  const at = document.activeElement;
+  return !at || at === document.body || !!dialog?.contains(at);
+};
+// ...then it goes to the bar or, once that has gone too, to the heading of the phase the panel sits in
+function focusBack(dialog: HTMLDialogElement | null, bar: HTMLElement | null, root: HTMLElement | null) {
+  if (focusLost(dialog)) (bar ?? root?.closest("section")?.querySelector<HTMLElement>("h2[tabindex], h3[tabindex]"))?.focus();
+}
+
+// F2-2b: Open the package from the several-lenders dialog's result: the package's own disclosure (the submission's, in the lender's row)
+// and every one it sits in open, its summary focused. The row reads the new package in with the refresh, which the button waits for.
+function openPackage(submissionId: number) {
+  const target = document.getElementById(`package-${submissionId}`);
+  if (!(target instanceof HTMLDetailsElement)) return;
+  for (let d: HTMLDetailsElement | null = target; d; d = d.parentElement?.closest("details") ?? null) d.open = true;
+  const summary = target.querySelector("summary");
+  summary?.scrollIntoView({ block: "center" });
+  summary?.focus();
+}
+
 // The lenders this funding deal fits, by each lender's stated rules (Funding Task 24, spec §5.4; Task 20's matchLenders), in look C
 // (F1-6a, spec §17.1 phase 4): the lenders you have joined (active, with a signed agreement) ranked, the ones that fit first with the reasons
 // in words, the ones that do not as "Out: …", each with its newest submission's status as a chip and its channel; the rules this page cannot
-// check (FR44) under each. A joined lender this deal may fit gets "Package for …"; a stacking situation shows its sentence and needs
-// "I acknowledge". Each lender's submissions on this deal fold into its row under one disclosure (Send the package while packaged, else
-// Answer, conditions, withdraw: fix round 1, EN654 (f)); the submissions of a lender no longer in the list follow it as "Other
-// submissions". The lenders not joined yet wait folded under the list with their standing and how to join (FR37(b)). After a decline,
-// the next lenders that fit.
+// check (FR44) under each. F2-2b (F-2 spec §9.3): a joined lender this deal may fit gets a Send to box, and the bar under the list packages
+// every ticked lender in one press (PackageLendersDialog: the channels, one stacking tick, then the result). Each lender's submissions on
+// this deal fold into its row under one disclosure (Send the package while packaged, else Answer, conditions, withdraw: fix round 1, EN654
+// (f)); the submissions of a lender no longer in the list follow it as "Other submissions". The lenders not joined yet wait folded under
+// the list with their standing and how to join (FR37(b)). After a decline, the next lenders that fit.
 export type LenderAnswer = { status: string; channel: string; clock: string | null; decline: string | null; openStips: number };
-export type LenderSubmissions = { node: ReactNode; packaged: boolean };
+// offer (F2-J, ruling EN941, 3): Record an offer's form on its newest submission still taking answers, shown on the row itself; null: none
+export type LenderSubmissions = { node: ReactNode; packaged: boolean; offer?: ReactNode };
 
-export function LenderMatchPanel({ opportunityId, product, card, rows, next, answers = {}, programsHref = null, submissions = {}, otherSubmissions = null }: {
+export function LenderMatchPanel({ opportunityId, product, card, rows, next, answers = {}, programsHref = null, submissions = {}, otherSubmissions = null, unsigned = null, ask = null }: {
   opportunityId: number;
   product: string | null;
   card: boolean;
@@ -36,12 +59,57 @@ export function LenderMatchPanel({ opportunityId, product, card, rows, next, ans
   programsHref?: string | null; // the program hub, where the lenders not joined yet are joined
   submissions?: Record<number, LenderSubmissions>; // each joined lender's submissions on this deal (the deal page's)
   otherSubmissions?: ReactNode; // the submissions of lenders no longer in the list
+  unsigned?: string | null; // F2-C2 (§9.3): the 20%+ owners who have not signed, in words, for the several-lenders dialog
+  ask?: ConsentContext | null; // F2-H: who "Ask Dana to allow these lenders" asks, and how
 }) {
+  const router = useRouter();
   const joined = rows.filter((r) => r.canSubmit);
   const others = rows.filter((r) => !r.canSubmit);
+  const offered = product === null ? [] : joined.filter(sendable);
+  const [picked, setPicked] = useState<ReadonlySet<number>>(() => new Set());
+  const ticked = offered.filter((r) => picked.has(r.lenderId));
+  // the lenders of the press under way (keyed, so each press starts a fresh dialog), or null while none is
+  const [press, setPress] = useState<{ key: number; rows: MatchRow[] } | null>(null);
+  const [refreshing, startRefresh] = useTransition();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (press) openModal(dialog);
+  }, [press]);
+  const pick = (lenderId: number, on: boolean) =>
+    setPicked((set) => {
+      const next = new Set(set);
+      if (on) next.add(lenderId);
+      else next.delete(lenderId);
+      return next;
+    });
+  const packaged = (lenderIds: number[]) => {
+    setPicked((set) => new Set([...set].filter((id) => !lenderIds.includes(id))));
+    startRefresh(() => router.refresh());
+  };
+  const opened = (submissionId: number) => {
+    dialog.current?.close();
+    openPackage(submissionId);
+  };
+  // a closed dialog gives focus back to the bar's button; once that has gone (nothing ticked now), to the bar itself, after the page has
+  // read the new packages in; fix round 1 (EN890, M4): when every lender left was packaged, the bar goes too, so to the heading of the
+  // phase the panel sits in
+  const refocus = useRef(false);
+  const closed = () => {
+    setPress(null);
+    if (!focusLost(dialog.current)) return; // Open the package, or the bar's own button, has it
+    if (refreshing) refocus.current = true;
+    else focusBack(dialog.current, bar.current, root.current);
+  };
+  useEffect(() => {
+    if (refreshing || !refocus.current) return;
+    refocus.current = false;
+    focusBack(dialog.current, bar.current, root.current);
+  }, [refreshing]);
   let rank = 0;
   return (
-    <div className="flex flex-col gap-3">
+    <div ref={root} className="flex flex-col gap-3">
       <p className="meta">{MATCH_WORDS.lead}</p>
       {next && (
         <div className="flex flex-col gap-1 text-sm">
@@ -60,12 +128,41 @@ export function LenderMatchPanel({ opportunityId, product, card, rows, next, ans
               rank={row.result.kind === "fits" ? ++rank : null}
               answer={answers[row.lenderId] ?? null}
               submissions={submissions[row.lenderId] ?? null}
-              opportunityId={opportunityId}
-              product={product}
-              card={card}
+              pick={offered.includes(row) ? { on: picked.has(row.lenderId), set: (on) => pick(row.lenderId, on) } : null}
             />
           ))}
         </ol>
+      )}
+      {product === null && joined.some(sendable) && <p className="text-sm">{MATCH_WORDS.noProduct}</p>}
+      {offered.length > 0 && (
+        <div ref={bar} tabIndex={-1} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border bg-card px-4 py-3 text-sm shadow-xs">
+          {ticked.length === 0 ? (
+            <p className="meta">{SEND_WORDS.pick}</p>
+          ) : (
+            <>
+              <p className="min-w-0 break-words">{SEND_WORDS.goesTo(ticked.map((r) => r.name))}</p>
+              <Button type="button" onClick={() => setPress({ key: (press?.key ?? 0) + 1, rows: ticked })} className="max-md:h-11 max-md:w-full">
+                {SEND_WORDS.press(ticked.length)}
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+      {press && product !== null && (
+        <PackageLendersDialog
+          key={press.key}
+          dialog={dialog}
+          opportunityId={opportunityId}
+          product={product}
+          card={card}
+          rows={press.rows}
+          unsigned={unsigned}
+          ask={ask}
+          refreshing={refreshing}
+          onPackaged={packaged}
+          onOpen={opened}
+          onClose={closed}
+        />
       )}
       {otherSubmissions && (
         <section aria-labelledby="other-submissions" className="flex flex-col gap-2">
@@ -110,27 +207,15 @@ const ANSWER_TONE: Record<string, ChipTone> = {
   withdrawn: "neutral",
 };
 
-function MatchItem({ row, rank, answer, submissions, opportunityId, product, card }: {
+// `pick`: the row's Send to box (a lender a package can go to, on a deal with its product), or null
+function MatchItem({ row, rank, answer, submissions, pick }: {
   row: MatchRow;
   rank: number | null;
   answer: LenderAnswer | null;
   submissions: LenderSubmissions | null;
-  opportunityId: number;
-  product: string | null;
-  card: boolean;
+  pick: { on: boolean; set: (on: boolean) => void } | null;
 }) {
-  const router = useRouter();
   const { result } = row;
-  const [message, setMessage] = useState("");
-  const statusRef = useRef<HTMLParagraphElement>(null);
-  // the item stays while its form goes away with the refresh (the lender now has an open submission), so focus moves to this line
-  const packaged = () => {
-    setMessage(MATCH_WORDS.packaged);
-    statusRef.current?.focus();
-    router.refresh();
-  };
-  // a package is offered to a lender files can go to, that this deal may fit, with no open submission and no decline here
-  const offer = row.canSubmit && result.kind !== "excluded" && row.openStatus === null && !row.declined;
   const why =
     result.kind === "fits"
       ? result.met.join(" · ")
@@ -170,9 +255,15 @@ function MatchItem({ row, rank, answer, submissions, opportunityId, product, car
       </div>
       <div className="col-start-2 col-end-4 flex flex-col gap-1 empty:hidden max-md:col-end-3">
         {row.declined && answer?.status !== "declined" && <p>{MATCH_WORDS.declined}</p>}
-        {offer && (
-          <Collapsible flat title={`Package for ${row.name}`}>
-            {product === null ? <p>{MATCH_WORDS.noProduct}</p> : <PackageForm row={row} opportunityId={opportunityId} product={product} card={card} onPackaged={packaged} />}
+        {pick && (
+          <label className={choice}>
+            <input type="checkbox" checked={pick.on} onChange={(e) => pick.set(e.currentTarget.checked)} aria-label={`${SEND_WORDS.sendTo} ${row.name}`} className={box} />
+            {SEND_WORDS.sendTo}
+          </label>
+        )}
+        {submissions?.offer && (
+          <Collapsible flat title={OFFER_WORDS.addOffer} label={`${OFFER_WORDS.addOffer}: ${row.name}`}>
+            {submissions.offer}
           </Collapsible>
         )}
         {submissions && (
@@ -180,9 +271,6 @@ function MatchItem({ row, rank, answer, submissions, opportunityId, product, car
             {submissions.node}
           </Collapsible>
         )}
-        <p ref={statusRef} role="status" tabIndex={-1}>
-          {message}
-        </p>
       </div>
     </li>
   );
@@ -216,94 +304,5 @@ function OtherItem({ row }: { row: MatchRow }) {
 function Lines({ label, lines }: { label: string; lines: string[] }) {
   return (
     <p>{`${label}: ${lines.join("; ")}`}</p>
-  );
-}
-
-// The package form: how it goes (the lender's own channel first), the card issuer for a card, and the stacking acknowledgement when the
-// stacking line shows. It runs the check first and lists what is missing; only a passing check packages. The database checks both again:
-// a refusal shows its own message (CR022).
-function PackageForm({ row, opportunityId, product, card, onPackaged }: { row: MatchRow; opportunityId: number; product: string; card: boolean; onPackaged: () => void }) {
-  const id = useId();
-  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
-  const [problems, setProblems] = useState<string[]>([]);
-  const [ackError, setAckError] = useState<string | null>(null);
-  const problemsRef = useRef<HTMLDivElement>(null);
-  const ackRef = useRef<HTMLInputElement>(null);
-  // The list takes focus once React has put it on the page. A requestAnimationFrame from the submit handler could run before React
-  // commits the update (its scheduler posts the work as a task, and a frame may come first), and then there was nothing to focus yet: the
-  // e2e failure of Task 24 and the Task 25 gate, reproduced by delaying the scheduler.
-  useEffect(() => {
-    if (problems.length > 0) problemsRef.current?.focus();
-  }, [problems]);
-
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const ack = data.get(`${id}-ack`) === "on";
-    setProblems([]);
-    setAckError(null);
-    if (row.stacking && !ack) {
-      setAckError(MATCH_WORDS.ackNeeded);
-      ackRef.current?.focus();
-      return;
-    }
-    const target = { opportunity_id: opportunityId, lender_id: row.lenderId, product, issuer: card ? String(data.get(`${id}-issuer`) ?? "") : null, card };
-    const check = await submit(() => checkPackage(target));
-    if (!check) return;
-    if (!check.ok) {
-      setProblems(check.problems.map((p) => p.message));
-      return;
-    }
-    const channel = String(data.get(`${id}-channel`) ?? "portal") as PackageChannel;
-    if (await submit(() => packageSubmission({ ...target, channel, stacking_ack: ack }))) onPackaged();
-  }
-
-  return (
-    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
-      <p>{`Product: ${product}`}</p>
-      <fieldset className="flex flex-col gap-1">
-        <legend className="text-sm font-medium">{MATCH_WORDS.channel}</legend>
-        {PACKAGE_CHANNELS.map((channel) => (
-          <label key={channel} className={choice}>
-            <input type="radio" name={`${id}-channel`} value={channel} defaultChecked={channel === row.channel} className={box} />
-            {PACKAGE_CHANNEL_LABELS[channel]}
-          </label>
-        ))}
-      </fieldset>
-      {card && <TextField label={MATCH_WORDS.issuer} id={`${id}-issuer`} maxLength={120} hint={MATCH_WORDS.issuerHint} error={fieldErrors.issuer} />}
-      {row.stacking && (
-        <div className="flex flex-col gap-1">
-          <p>{`${MATCH_WORDS.stacking}: ${row.stacking}`}</p>
-          <label className={choice}>
-            <input
-              ref={ackRef}
-              type="checkbox"
-              name={`${id}-ack`}
-              aria-invalid={ackError ? true : undefined}
-              aria-describedby={ackError ? `${id}-ack-error` : undefined}
-              className={box}
-            />
-            {MATCH_WORDS.acknowledge}
-          </label>
-          <FormError id={`${id}-ack-error`} message={ackError} />
-        </div>
-      )}
-      {problems.length > 0 && (
-        <div ref={problemsRef} tabIndex={-1} role="alert" className="flex flex-col gap-1 text-destructive">
-          <p>{MATCH_WORDS.checkFailed}</p>
-          <ul className="list-disc pl-5">
-            {problems.map((p) => (
-              <li key={p}>{p}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-      <FormError id={`${id}-error`} message={error && !fieldErrors.issuer ? error : null} />
-      <div>
-        <Button type="submit" disabled={busy}>
-          {MATCH_WORDS.make}
-        </Button>
-      </div>
-    </form>
   );
 }

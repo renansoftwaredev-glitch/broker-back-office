@@ -184,7 +184,6 @@ test.describe.serial("staff alerts by email and text", () => {
   });
 
   test("EN494 M3: after Ana's cell texts STOP to the business, her settings say so", async ({ page }) => {
-    test.setTimeout(90_000);
     sql(`insert into private.sms_suppressions (client_id, phone_sha256, source) values (${clientId}, private.phone_hash('${ANA_CELL}'), 'stop') returning client_id`);
     await page.setViewportSize({ width: 375, height: 812 });
     await loginWithMfa(page, ana);

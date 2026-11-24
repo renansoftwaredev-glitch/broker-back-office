@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
-  type AppRequest, applicationSignedAt, askAllLabel, askStipsLabel, type BandRequest, bandRequests, leftLive, missingBand, stipsBatch, stipsEmail, waitingApprovals,
+  type AppRequest, applicationSignedAt, askAllLabel, signedLine, askStipsLabel, type BandRequest, bandRequests, leftLive, missingBand, type OwnerRow, ownerLine, ownerRows,
+  stipsBatch, stipsEmail, unsentApplicantLinks, waitingApprovals,
 } from "@/components/funding/deal/band";
 import { approvedState } from "@/lib/connectors/client-messages";
 import { claimProblems } from "@/lib/funding/claims";
@@ -47,8 +48,33 @@ describe("each card's line", () => {
     })!.cards[0]!;
     expect(other).toMatchObject({ id: "other:9", title: "Letter from the landlord", line: "Asked on Dana's link Nov 4, 2026 · for Bayview" });
   });
-  test("the identity numbers are never asked on a staff link: no Ask, and the line says where they are given", () =>
-    expect(band([item({ key: "details", title: "Your identity numbers (secure)" })])!.cards[0]).toMatchObject({ line: "Not asked yet · given on the online application", ask: null }));
+  test("the identity numbers are never asked on a staff link: no Ask, and on a business file the line points at the application's link in Apply", () => {
+    // F2-H fix round 1 (EN933, 6): the card's line links to the Apply phase (`apply`), where Send the application or Copy link is
+    expect(band([item({ key: "details", title: "Your identity numbers (secure)" })], { viaApply: [] })!.cards[0]).toMatchObject({ line: "Not asked yet", apply: true, ask: null });
+    // a personal funding file has no applicant's link to point at
+    const personal = band([item({ key: "details", title: "Your identity numbers (secure)" })])!.cards[0]!;
+    expect(personal).toMatchObject({ line: "Not asked yet", ask: null });
+    expect(personal.apply).toBeUndefined();
+  });
+  // F2-H fix round 1 (EN933, 1): an item only the applicant's link asks, while no token of it was handed out, is not asked yet: its card
+  // points at the application's link in Apply, with no Ask of its own (never a second link beside the application's)
+  test("an item the unsent applicant's link asks reads not asked, pointing at Apply, with no Ask and outside Ask for these items", () => {
+    const shown = band([item({}), item({ key: "articles", title: "Articles of organization" })], { viaApply: ["bank_statements", "details", "owner_id"] })!;
+    expect(shown.cards[0]).toMatchObject({ id: "bank_statements", line: "Not asked yet", apply: true, ask: null });
+    expect(shown.cards[1]!.apply).toBeUndefined();
+    expect(shown.askAll).toEqual({ documents: [{ key: "articles", title: "Articles of organization", class: "business_document" }], stips: [] });
+  });
+});
+
+describe("F2-H fix round 1 (EN933, 1): the applicant's link not handed out yet", () => {
+  const link = (over: Partial<{ id: number; contact_id: number; state: string; document_requests: { kind: string }[] }>) => ({
+    id: 1, contact_id: 5, state: "active", document_requests: [{ kind: "details" }, { kind: "document" }, { kind: "application" }], ...over,
+  });
+  test("the deal contact's open link that asks the application, with no token handed out, is the unsent one", () => {
+    const links = [link({}), link({ id: 2, document_requests: [{ kind: "document" }] }), link({ id: 3, contact_id: 6 }), link({ id: 4, state: "off" }), link({ id: 5 })];
+    expect(unsentApplicantLinks(links, 5, [5]).map((l) => l.id)).toEqual([1]); // a staff link, an owner's, one turned off, one handed out: none
+    expect(unsentApplicantLinks(links, null, [])).toEqual([]);
+  });
 });
 
 describe("what Ask and Remind send (§15.2)", () => {
@@ -77,6 +103,25 @@ describe("what Ask and Remind send (§15.2)", () => {
   test("nobody to ask (no contact, or no lender hub): no button", () => {
     expect(band([item({}), item({ state: "asked" })], { canAsk: false })!.cards.map((c) => c.ask)).toEqual([null, null]);
     expect(band([item({}), item({ key: "articles", title: "Articles" })], { canAsk: false })!.askAll).toBeNull();
+  });
+});
+
+// F2-B (funding F-2 spec §5.2 (b), §5.4): the fee agreement is one card with one button, Ask Dana, whether or not it was asked before (the
+// press asks it on the newest open link, or makes one, then the Send dialog sends fee_agreement_ready); never in the documents press
+describe("the fee agreement's card (F2-B)", () => {
+  const agreement = (over: Partial<WantedItem> = {}) => item({ key: "fee_agreement", title: "Fee agreement", ...over });
+  test("not signed yet, with Ask Dana; asked, it says when; it never joins the documents press", () => {
+    const fresh = band([agreement(), item({})])!;
+    expect(fresh.cards[0]).toEqual({ id: "fee_agreement", title: "Fee agreement", line: "Not signed yet", ask: { kind: "fee_agreement" }, note: null });
+    expect(fresh.askAll!.documents.map((d) => d.key)).toEqual(["bank_statements"]);
+    const asked = band([agreement({ state: "asked" })], { requests: [req({ itemKey: "fee_agreement", createdAt: "2026-11-05T15:00:00Z" })] })!;
+    expect(asked.cards[0]).toMatchObject({ line: "Not signed yet · asked on Dana's link Nov 5, 2026", ask: { kind: "fee_agreement" } });
+    expect(asked.askAll).toBeNull();
+    expect(band([agreement()], { canAsk: false })!.cards[0]!.ask).toBeNull();
+    // EN901 (M7): any member may ask it, with or without the lender hub: its own switch, the deal open with a contact
+    expect(band([agreement()], { canAsk: false, canAskAgreement: true })!.cards[0]!.ask).toEqual({ kind: "fee_agreement" });
+    expect(band([agreement(), item({})], { canAsk: false, canAskAgreement: true })!.cards[1]!.ask).toBeNull();
+    for (const c of [...fresh.cards, ...asked.cards]) expect(claimProblems(c.line)).toEqual([]);
   });
 });
 
@@ -556,5 +601,92 @@ describe("the lenders' press: across lenders, 20 at a time, and the email's own 
     const requests = [req({ itemKey: "other", stipId: 7, status: "needed" })];
     const stips = [{ id: 7, itemKey: null, status: "asked_of_client", title: "Letter from the landlord", ended: true }];
     expect(stipsEmail([{ ids: [9], key: "other", title: "Letter explaining the March dip" }], requests, stips)).toEqual(["Letter explaining the March dip"]);
+  });
+});
+
+// F2-B (§5.3): the Apply phase's line once signed names the fee agreement too: one day when both were signed on it
+describe("the Apply phase's signed line (F2-B)", () => {
+  test("the application alone; the application and the fee agreement on one day; on two days", () => {
+    expect(signedLine("Dana", "2026-10-30T15:00:00Z", null, "America/Chicago")).toBe("Dana signed the application on Oct 30, 2026.");
+    expect(signedLine("Dana", "2026-10-30T15:00:00Z", "2026-10-30T15:01:00Z", "America/Chicago")).toBe("Dana signed the application and the fee agreement on Oct 30, 2026.");
+    expect(signedLine("Dana", "2026-10-30T15:00:00Z", "2026-11-02T15:00:00Z", "America/Chicago")).toBe("Dana signed the application on Oct 30, 2026 and the fee agreement on Nov 2, 2026.");
+  });
+});
+
+// Task F2-C2 (funding F-2 spec §6.3, §6.4): each owner with 20% or more on the Apply phase, and the unsigned ones on the Missing band
+describe("F2-C2: the owners who sign", () => {
+  const person = (id: number, first: string, share: unknown, email: string | null = `${first.toLowerCase()}@example.test`) => ({
+    id, first_name: first, last_name: first === "Dana" ? "Whitfield" : "Ortiz", email, phone: null, custom: { ownership_percent: share },
+  });
+  const copy = (id: number, contact: number, over: Partial<AppRequest> = {}): AppRequest => ({
+    id, status: "signed", signed_at: "2026-10-30T15:00:00Z", sent_by: null, contact_id: contact, signing_signers: [{ contact_id: contact, status: "signed" }], ...over,
+  });
+  // a link the server issued (its token sent or copied) unless a test says otherwise (EN908 M2: a link nobody holds asks nobody)
+  const link = (contact: number, created: string, over: { state?: string; status?: string; issued?: string | null } = {}) => ({
+    contact_id: contact, created_at: created, issued_at: over.issued === undefined ? created : over.issued, state: over.state ?? "active",
+    document_requests: [{ kind: "application", status: over.status ?? "needed" }],
+  });
+
+  test("ownerRows: the applicant first, then each other contact with a whole share of 20% to 100%, with when each signed or was asked", () => {
+    const rows = ownerRows(
+      [person(8, "Luis", 40), person(7, "Dana", 60), person(9, "Ana", 15), person(10, "Kim", "30"), person(11, "Bo", 25, null)],
+      [copy(1, 7), copy(2, 8, { status: "sent", signed_at: null, signing_signers: [{ contact_id: 8, status: "sent" }] })],
+      [link(8, "2026-10-31T15:00:00Z"), link(8, "2026-10-20T15:00:00Z", { state: "expired" }), link(11, "2026-10-31T15:00:00Z", { status: "done" })],
+      7,
+    );
+    expect(rows).toEqual([
+      { id: 7, name: "Dana Whitfield", first: "Dana", share: 60, email: "dana@example.test", applicant: true, signedAt: "2026-10-30T15:00:00Z", askedAt: null },
+      { id: 8, name: "Luis Ortiz", first: "Luis", share: 40, email: "luis@example.test", applicant: false, signedAt: null, askedAt: "2026-10-31T15:00:00Z" },
+      { id: 11, name: "Bo Ortiz", first: "Bo", share: 25, email: null, applicant: false, signedAt: null, askedAt: null },
+    ]);
+  });
+
+  // EN908 (M2): asked only once the server issued the owner's link, or a person approved owner_sign_ready to them (when they approved it)
+  test("ownerRows: a link never issued asks nobody; an approved owner_sign_ready to the owner counts from its approval", () => {
+    const people = [person(7, "Dana", 60), person(8, "Luis", 40)];
+    const made = [link(8, "2026-10-31T15:00:00Z", { issued: null })];
+    expect(ownerRows(people, [], made, 7)[1]!.askedAt).toBeNull();
+    expect(ownerRows(people, [], made, 7, [{ contact_id: 8, approved_at: "2026-10-31T15:00:05Z" }])[1]!.askedAt).toBe("2026-10-31T15:00:05Z");
+    expect(ownerRows(people, [], made, 7, [{ contact_id: 9, approved_at: "2026-10-31T15:00:05Z" }])[1]!.askedAt).toBeNull(); // another contact's
+    expect(ownerRows(people, [], [link(8, "2026-10-31T15:00:00Z", { issued: "2026-11-01T15:00:00Z" })], 7)[1]!.askedAt).toBe("2026-11-01T15:00:00Z");
+  });
+
+  const row = (over: Partial<OwnerRow>): OwnerRow => ({ id: 8, name: "Luis Ortiz", first: "Luis", share: 40, email: "luis@example.test", applicant: false, signedAt: null, askedAt: null, ...over });
+  test("ownerLine: signed, asked, not asked yet, or the email to add first", () => {
+    const tz = "America/Chicago";
+    expect(ownerLine(row({ id: 7, name: "Dana Whitfield", share: 60, applicant: true, signedAt: "2026-10-30T15:00:00Z" }), tz)).toBe("Dana Whitfield · 60% · signed Oct 30, 2026");
+    expect(ownerLine(row({}), tz)).toBe("Luis Ortiz · 40% · not asked yet");
+    expect(ownerLine(row({ askedAt: "2026-10-30T15:00:00Z" }), tz)).toBe("Luis Ortiz · 40% · asked Oct 30, 2026");
+    expect(ownerLine(row({ email: null }), tz)).toBe("Luis Ortiz · 40% · Add Luis's email to ask them.");
+    expect(ownerLine(row({ applicant: true, name: "Dana Whitfield", share: 60 }), tz)).toBe("Dana Whitfield · 60% · not signed yet");
+  });
+
+  test("the Missing band names each owner who has not signed, one row each, under the item's own title", () => {
+    const owners = [row({}), row({ id: 9, name: "Ana Ruiz", first: "Ana", share: 25, askedAt: "2026-11-05T15:00:00Z" })];
+    const made = band([item({ key: "owner_sign", title: "Signature from each owner with 20% or more" })], { owners })!;
+    expect(made.cards[0]).toMatchObject({
+      id: "owner_sign",
+      title: "Signature from each owner with 20% or more",
+      line: "Luis Ortiz and Ana Ruiz have not signed the application",
+      ask: null,
+      owners: [
+        { id: 8, first: "Luis", name: "Luis Ortiz", line: "Luis Ortiz · not asked yet", canAsk: true },
+        { id: 9, first: "Ana", name: "Ana Ruiz", line: "Ana Ruiz · asked Nov 5, 2026", canAsk: true },
+      ],
+    });
+    expect(band([item({ key: "owner_sign", title: "Signature from each owner with 20% or more" })], { owners: [row({})] })!.cards[0]!.line).toBe("Luis Ortiz has not signed the application");
+    // no email: said, and nothing to press; nobody may ask on a closed file (canAskAgreement's rule)
+    const noEmail = band([item({ key: "owner_sign" })], { owners: [row({ email: null })] })!.cards[0]!.owners![0]!;
+    expect(noEmail).toMatchObject({ line: "Luis Ortiz · Add Luis's email to ask them.", canAsk: false });
+    expect(band([item({ key: "owner_sign" })], { owners: [row({})], canAsk: false, canAskAgreement: false })!.cards[0]!.owners![0]!.canAsk).toBe(false);
+    expect(band([item({ key: "owner_sign" })], { owners: [row({})], canAsk: false, canAskAgreement: true })!.cards[0]!.owners![0]!.canAsk).toBe(true);
+    // signed owners and the applicant are never on it
+    expect(band([item({ key: "owner_sign" })], { owners: [row({ applicant: true }), row({ id: 9, signedAt: "2026-11-05T15:00:00Z" }), row({ id: 10 })] })!.cards[0]!.owners!.map((o) => o.id)).toEqual([10]);
+  });
+
+  test("left live reads one contact's requests: an owner's newer signed copy leaves the applicant's emailed request alone", () => {
+    const emailed = copy(1, 7, { status: "sent", signed_at: null, sent_by: "user-1", signing_signers: [{ contact_id: 7, status: "sent" }] });
+    expect(leftLive([emailed, copy(2, 8)])).toEqual([]);
+    expect(leftLive([emailed, copy(3, 7)]).map((r) => r.id)).toEqual([1]);
   });
 });

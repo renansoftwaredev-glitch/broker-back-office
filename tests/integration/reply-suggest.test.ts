@@ -16,6 +16,7 @@ vi.mock("@/lib/ai/step", async (importOriginal) => {
 });
 
 import { CODE_MESSAGES } from "@/lib/actions/common";
+import { addAiRule } from "@/lib/actions/ai-rules";
 import { suggestReply } from "@/lib/actions/conversations";
 import { attachTwilioNumbers, connectTwilio } from "@/lib/actions/connections";
 import { editScheduledMessage, scheduleMessage, sendContactMessage } from "@/lib/actions/messages";
@@ -23,7 +24,7 @@ import { runAiStep } from "@/lib/ai/step";
 import { drainScheduled } from "@/lib/conversations/drain";
 import { SUGGEST_WORDS } from "@/lib/conversations/suggest";
 import { isoToWallClock } from "@/lib/time";
-import { Fixture, localAdmin, type Member, ok } from "./db";
+import { asOwnAgency, Fixture, localAdmin, type Member, ok } from "./db";
 import { type AnthropicMock, startAnthropicMock } from "./mocks/anthropic";
 import { startTwilioMock, type TwilioMock } from "./mocks/twilio";
 
@@ -269,6 +270,58 @@ test("no suggestion and no AI call for a funding client, a healthcare pack, a cl
   expect(runAiStep).not.toHaveBeenCalled();
 });
 
+// Task F2-P (Ruling EN970): our own agency's funding client gets a suggestion, written from a thread with the EIN taken out; sent, it is the
+// person's own text (EN968): one that reads as an offer is refused, the suggestion as written goes, marked suggested
+test("our own funding client gets a suggestion from a stripped thread, and sending it is the person's own text", async () => {
+  const restore = asOwnAgency(fx.agencyId);
+  try {
+    const t = await thread("Our funding");
+    ok(await admin.from("clients").update({ pack_key: "funding" }).eq("id", t.clientId).select("id"), "make it a funding client");
+    ok(await admin.from("messages").insert({ client_id: t.clientId, contact_id: t.contactId, channel: "sms", direction: "in", status: "received", provider: "twilio", body: "Our EIN is 12-3456789" }).select("id"), "the EIN in a text");
+    session.client = owner.client;
+    const asked = await suggestReply({ conversationId: t.conversationId, channel: "sms" });
+    expect(asked).toMatchObject({ ok: true, data: { text: REPLY } });
+    expect(vi.mocked(runAiStep).mock.calls.at(-1)![0]).toMatchObject({ kind: "reply", funding: true });
+    expect(claude.bodies.at(-1)).not.toContain("3456789");
+    const { proof } = (asked as { data: { text: string; proof: string } }).data;
+    const offer = await sendContactMessage({ contact_id: t.contactId, channel: "sms", subject: "", body: "Your offer is ready", request_id: randomUUID(), suggestion: { text: REPLY, proof } });
+    expect(offer).toMatchObject({ ok: false, error: expect.stringContaining("Send offers and amounts by email, not text.") });
+    expect(await sendContactMessage({ contact_id: t.contactId, channel: "sms", subject: "", body: REPLY, request_id: randomUUID(), suggestion: { text: REPLY, proof } })).toMatchObject({ ok: true });
+    expect(ok(await admin.from("messages").select("ai_assist").eq("contact_id", t.contactId).eq("direction", "out").like("body", `%${REPLY}%`), "read the sent text")).toEqual([{ ai_assist: "suggested" }]);
+  } finally {
+    restore();
+  }
+});
+
+// C600 (rulings EN994, EN998): the thread reaches the AI as the member reads it: [amount] for staff without the money grant on our own
+// funding client, the figure for staff with it
+test("our funding client's thread reaches the AI with [amount] for staff without the money grant, and the figure with it", async () => {
+  const restore = asOwnAgency(fx.agencyId);
+  try {
+    const t = await thread("Our funding amounts");
+    ok(await admin.from("clients").update({ pack_key: "funding" }).eq("id", t.clientId).select("id"), "make it a funding client");
+    ok(
+      await admin
+        .from("messages")
+        .insert({ client_id: t.clientId, contact_id: t.contactId, channel: "email", direction: "out", purpose: "transactional", status: "sent", provider: "resend", subject: "Invoice", body: "Your invoice for $1,200.00 is due." })
+        .select("id"),
+      "the invoice email, as our funding client's copy keeps it",
+    );
+    const plain = await fx.member("staff", [t.clientId]);
+    const granted = await fx.member("staff", [t.clientId]);
+    ok(await admin.from("client_grants").insert({ client_id: t.clientId, user_id: granted.id, kind: "money" }).select("client_id"), "give the money grant");
+    session.client = plain.client;
+    expect(await suggestReply({ conversationId: t.conversationId, channel: "sms" })).toMatchObject({ ok: true, data: { text: REPLY } });
+    expect(claude.bodies.at(-1)).toContain("Your invoice for [amount] is due.");
+    expect(claude.bodies.at(-1)).not.toContain("1,200.00");
+    session.client = granted.client;
+    expect(await suggestReply({ conversationId: t.conversationId, channel: "sms" })).toMatchObject({ ok: true, data: { text: REPLY } });
+    expect(claude.bodies.at(-1)).toContain("Your invoice for $1,200.00 is due.");
+  } finally {
+    restore();
+  }
+});
+
 test("another client's conversation answers as one that does not exist; staff reach only their clients; 10 a minute per member", async () => {
   const mine = await thread("Mine", { ai: false });
   const theirs = await thread("Theirs", { fixture: other });
@@ -286,4 +339,40 @@ test("another client's conversation answers as one that does not exist; staff re
   session.client = member.client;
   for (let n = 0; n < 10; n++) expect(await suggestReply({ conversationId: mine.conversationId, channel: "sms" })).toEqual({ ok: false, error: SUGGEST_WORDS.off });
   expect(await suggestReply({ conversationId: mine.conversationId, channel: "sms" })).toEqual({ ok: false, error: SUGGEST_WORDS.busy });
+});
+
+// Task AIO-1 Part A (B3, B4): with AI turned off for the client Suggest reply calls nothing and says so; back on, its ledger row
+test("with AI turned off Suggest reply calls nothing and says AI is off; back on, the call has its ledger row", async () => {
+  const t = await thread("Suggest off");
+  session.client = owner.client;
+  expect((await owner.client.rpc("ai_switch_set", { p_client_id: t.clientId, p_on: false })).error).toBeNull();
+  const before = aiCalls();
+  expect(await suggestReply({ conversationId: t.conversationId, channel: "sms" })).toEqual({ ok: false, error: "AI is off for this client. An owner or admin can turn it back on in Settings, AI." });
+  expect(aiCalls()).toBe(before);
+  expect(ok(await admin.from("ai_runs").select("id").eq("client_id", t.clientId), "read the AI runs")).toEqual([]);
+  expect((await owner.client.rpc("ai_switch_set", { p_client_id: t.clientId, p_on: true })).error).toBeNull();
+  expect(await suggestReply({ conversationId: t.conversationId, channel: "sms" })).toMatchObject({ ok: true });
+  expect(ok(await admin.from("ai_runs").select("door, status").eq("client_id", t.clientId), "read the AI runs")).toEqual([{ door: "suggest", status: "ok" }]);
+});
+
+// AIO-1 Part B (B2): a rule saved from an edit (the composer's "Save this as a rule?"): a staff member's waits, an owner's is used; one that
+// names a tool is refused; Suggest reply then reads the confirmed one first
+test("a rule saved from an edit: staff propose, an admin's is used at once and Suggest reply reads it first; a tool word is refused", async () => {
+  const t = await thread("Rules");
+  const staff = await fx.member("staff", [t.clientId]);
+  const admin_ = await fx.member("admin"); // a member of its own: Suggest reply allows 10 a minute per member
+  session.client = staff.client;
+  expect(await addAiRule({ clientId: t.clientId, body: "Offer a morning visit first.", fromEdit: true })).toEqual({ ok: true, data: { status: "proposed" } });
+  session.client = admin_.client;
+  expect(await addAiRule({ clientId: t.clientId, body: "Say the AI can help.", fromEdit: true })).toEqual({ ok: false, error: expect.any(String), fieldErrors: { body: "A rule cannot name AI or a tool, or promise a result. Reword it." } });
+  expect(await addAiRule({ clientId: t.clientId, body: "Call it a visit, never an appointment.", fromEdit: true })).toEqual({ ok: true, data: { status: "confirmed" } });
+  expect(ok(await admin.from("ai_rules").select("body, status, from_edit, proposed_by").eq("client_id", t.clientId).order("id"), "read the rules")).toEqual([
+    { body: "Offer a morning visit first.", status: "proposed", from_edit: true, proposed_by: staff.id },
+    { body: "Call it a visit, never an appointment.", status: "confirmed", from_edit: true, proposed_by: admin_.id },
+  ]);
+  expect(await suggestReply({ conversationId: t.conversationId, channel: "sms" })).toMatchObject({ ok: true });
+  const system = (JSON.parse(claude.bodies.at(-1)!) as { system: string }).system;
+  expect(system).toContain("- Call it a visit, never an appointment.");
+  expect(system).not.toContain("Offer a morning visit first.");
+  expect(system.indexOf("Call it a visit")).toBeLessThan(system.indexOf("The input holds"));
 });

@@ -14,14 +14,14 @@ do $$ begin
 end $$;
 
 -- Phase 3 final fix wave part 2, FR-2 (security-review.md Low L-1 to L-5, ruling FR-f's L-6; task-fr2-brief.md;
--- 20261115005300_grants_security_fixes.sql):
+-- 20261124000207_grants_security_fixes.sql):
 --  * L-1: grant_host_turn books one host's turns for every worker: the first request waits for nothing, the next one about the gap, a longer
 --    gap (a Crawl-delay) counts from the turn booked last; service role only;
 --  * L-4: grant_knowledge_item_add's summary note names none of the agency's customers (GR059). The removal note and the AI rule's replace note
 --    are tested beside their writers (grants_p3_approval_integrity, grants_p3_ai_rules);
 --  * L-6: the inputs call 0 read live beside the brief in grant_brief_build_inputs, which no member reads; grant_brief_fail and a dead
 --    build_brief job delete them (the save: grants_p3_final_fixes); disposing of a document takes its quote out of every copy.
---  * Fix round 1 (fr2-review.md Minor 2, ruling FR-x; 20261115005310_grants_security_fixes_2.sql): a turn whose wait would pass the caller's
+--  * Fix round 1 (fr2-review.md Minor 2, ruling FR-x; 20261124000208_grants_security_fixes_2.sql): a turn whose wait would pass the caller's
 --    limit (p_max_ms) is not booked, so a job that gives it up never holds the host for others; grant_knowledge_playbook_save's summary note
 --    names no customer (GR059).
 -- Fixtures (superuser; rolled back): agency A (AA admin, AO owner, AS staff assigned to client FA and its workspace for Acme Plumbing), the

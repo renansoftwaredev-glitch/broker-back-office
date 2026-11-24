@@ -38,7 +38,9 @@ export const AUTH_SCOPE_KEYS: Readonly<Record<AuthKind, readonly string[]>> = {
   data_sharing: ["data_classes", "lender_classes", "lender_ids", "lender_names"],
   credit_pull: ["lender_ids", "lender_names", "pull_type"],
   application: ["attested", "issuer", "lender_ids", "lender_names", "product"],
-  fee_terms: ["fee_basis", "fee_bp", "fee_cents"], // FX-0: the fee, an amount or a rate with what it applies to (one of them, the database checks)
+  // FX-0: the fee, an amount or a rate with what it applies to (one of them, the database checks); F2-B: the fee agreement's own 4 keys,
+  // which only its exact terms carry (FEE_AGREEMENT_TERMS)
+  fee_terms: ["agreement_version", "due_business_days", "fee_basis", "fee_bp", "fee_cents", "late_cents_per_business_day", "late_max_business_days"],
   texts: [],
   privacy_notice: [],
   report_import: [],
@@ -99,19 +101,23 @@ export const FUNDING_PRODUCTS = [
   "Consolidation loan",
 ] as const;
 
-export type AuthorizationRow = { id: number; contact_id: number | null; kind: string; status: string; revokes_id: number | null; captured_at: string };
+// `scope` (EN901, I1): read to tell the fee agreement's fee consent from another fee's; a row read without it counts as another fee's
+export type AuthorizationRow = { id: number; contact_id: number | null; kind: string; status: string; revokes_id: number | null; captured_at: string; scope?: unknown };
+
+// EN901 (I1): a fee consent is the fee agreement's (its scope has agreement_version) or another fee's; a revocation withdraws only its own sort
+const agreementSort = (r: AuthorizationRow) => typeof r.scope === "object" && r.scope !== null && Object.hasOwn(r.scope, "agreement_version");
+/** Whether a revocation of `r`'s contact and kind withdraws `grant` (FR25): the same kind, and for a fee consent the same sort (EN901, I1). */
+export const sameSort = (r: AuthorizationRow, grant: AuthorizationRow): boolean =>
+  r.contact_id === grant.contact_id && r.kind === grant.kind && (grant.kind !== "fee_terms" || agreementSort(r) === agreementSort(grant));
 
 // Ruling FR25, as private.authorization_in_force and authorization_revoke read it: a grant is in force until a revocation points at it or
-// a revocation of the same contact and kind is captured after it. A deleted contact's grant (contact_id null) is never in force.
+// a revocation of the same contact and kind (for a fee consent, of the same sort: EN901, I1) is captured after it. A deleted contact's grant
+// (contact_id null) is never in force.
 // ponytail: compares at millisecond precision, the database at microseconds; the database refuses the rare tie (22023).
 export const inForce = (grant: AuthorizationRow, rows: AuthorizationRow[]): boolean =>
   grant.status === "granted" &&
   grant.contact_id !== null &&
-  !rows.some(
-    (r) =>
-      r.status === "revoked" &&
-      (r.revokes_id === grant.id || (r.contact_id === grant.contact_id && r.kind === grant.kind && Date.parse(r.captured_at) > Date.parse(grant.captured_at))),
-  );
+  !rows.some((r) => r.status === "revoked" && (r.revokes_id === grant.id || (sameSort(r, grant) && Date.parse(r.captured_at) > Date.parse(grant.captured_at))));
 
 // Whether a credit-pull grant's scope covers this lender, as package_check reads it (credit_pull_recipients): it names the lender by id,
 // or by name when it names no ids, or names no lender at all. With no lender chosen, any grant covers (Task 25 carry 11).

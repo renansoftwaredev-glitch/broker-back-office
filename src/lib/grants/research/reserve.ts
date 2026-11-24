@@ -13,9 +13,13 @@ export const worstCaseMicrocents = (call: CallSize, model: string): number =>
 
 export const batchReserve = (calls: readonly CallSize[], model: string): number => calls.reduce((sum, call) => sum + worstCaseMicrocents(call, model), 0);
 
-/** Whether the batch may start: what is used this month plus the batch's reserve stays within the cap (as statementReaderBlocked counts it). */
-export const capAllows = (usedMicrocents: number, capCents: number, reserveMicrocents: number): boolean =>
-  usedMicrocents + reserveMicrocents <= capCents * 1_000_000;
+/** Whether the batch may start: what is used this month plus the batch's reserve stays within the cap (as statementReaderBlocked counts it).
+ *  A null cap is none (Ruling EN970: a client of our own agency has no monthly cap). */
+export const capAllows = (usedMicrocents: number, capCents: number | null, reserveMicrocents: number): boolean =>
+  capCents === null || usedMicrocents + reserveMicrocents <= capCents * 1_000_000;
+
+/** ai_step_facts' cap_cents as statement-server.ts reads it: null is no cap (EN970), a cap the read did not return is $0 (fail closed). */
+export const capCentsOf = (facts: { cap_cents?: number | null } | null): number | null => (facts?.cap_cents === undefined ? 0 : facts.cap_cents);
 
 /** Task 26 fix round 1 (I-3): the calls of one Research this funder run, by step, and the model each step runs on. */
 export type RunCalls = { extract: readonly CallSize[]; support: readonly CallSize[]; infer: readonly CallSize[] };

@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { afterEach, expect, test, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
@@ -66,13 +67,17 @@ test("Google Calendar's link carries the same facts, in UTC", () => {
   });
 });
 
-test("the change links: one token per appointment, the server's, 43 characters, never a link token of another kind", () => {
+test("the change links: one token per appointment, the server's HMAC of its ids and its own key (SEC-1), 43 characters", () => {
   const secret = "s".repeat(32);
-  const a = changeToken(7, 41, secret);
+  const key = "ab".repeat(32);
+  const a = changeToken(7, 41, key, secret);
   expect(a).toMatch(/^[A-Za-z0-9_-]{43}$/);
-  expect(changeToken(7, 41, secret)).toBe(a); // the booking page and every message give the same link
-  expect(new Set([changeToken(7, 42, secret), changeToken(8, 41, secret), changeToken(7, 41, "t".repeat(32))]).has(a)).toBe(false);
-  expect(() => changeToken(7, 41, "short")).toThrow("LINK_SECRET_MISSING");
+  expect(changeToken(7, 41, key, secret)).toBe(a); // the booking page and every message give the same link
+  const others = [changeToken(7, 42, key, secret), changeToken(8, 41, key, secret), changeToken(7, 41, "cd".repeat(32), secret), changeToken(7, 41, null, secret), changeToken(7, 41, key, "t".repeat(32))];
+  expect(others.includes(a)).toBe(false); // the secret alone no longer makes the link: the key is the appointment's, in the database
+  // an appointment linked before SEC-1 has no key: its link is the old HMAC of the ids, so the links already sent keep working
+  expect(changeToken(7, 41, null, secret)).toBe(createHmac("sha256", secret).update("b.7.41").digest("base64url"));
+  expect(() => changeToken(7, 41, key, "short")).toThrow("LINK_SECRET_MISSING");
   expect(changePaths(a)).toEqual({ reschedule: `/b/reschedule/${a}`, cancel: `/b/cancel/${a}` });
 });
 

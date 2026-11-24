@@ -1,5 +1,5 @@
 // Phase 3 Task 34 (spec §6.4, §10.2, §10.3): which claims of a brief are kept, and the recommendation cap. Each claim is held to its label
-// by the rules private.grant_claim_valid and grant_brief_save apply (20261115002900, 20261115002910), so a claim that would refuse the whole
+// by the rules private.grant_claim_valid and grant_brief_save apply (20261124000119, 20261124000120), so a claim that would refuse the whole
 // save is dropped here instead (task-34-carries.md note 1). A claim that fails is dropped and counted by its reason. It is never relabelled
 // or changed: the kept claims are the objects given. It reads the model's claims only: code's own claims go straight to the save (ruling
 // T34-a), and sit in ctx.earlier for the model's to build on. Pure.
@@ -7,7 +7,7 @@ import { STATES } from "@/lib/funding/rules";
 import type { Assessment } from "@/lib/grants/assess";
 import { PATTERN_MIN_AWARDS, type PatternNumbers, patternValue } from "@/lib/grants/awards/patterns";
 import { GRANT_DOC_KINDS } from "@/lib/grants/documents";
-import { datesIn, holdsId, MONTH, MONTHS as MONTH_KEYS, withoutDates } from "@/lib/grants/extract/quote-check";
+import { datesIn, holdsId, MONTH, MONTHS as MONTH_KEYS, REMOVED_MARKER, withoutDates } from "@/lib/grants/extract/quote-check";
 import { FACT_CATALOGUE } from "@/lib/grants/facts";
 import { SHOWN_BY_FACT } from "@/lib/grants/strategy-state";
 import {
@@ -181,6 +181,8 @@ function fault(c: ProposedClaim, ctx: BriefContext, claims: ReadonlyMap<string, 
     const banned = bannedWords(words);
     if (banned !== null) return banned;
   }
+  // FR-5 (merge review I-2): the funding strip's marker, where the model read a hidden number or date, is never saved
+  if ([c.text, c.needed_other ?? ""].some((words) => REMOVED_MARKER.test(words))) return "removed_marker";
   if ([c.text, c.needed_other ?? ""].some(holdsId)) return "holds_id"; // the tables' sensitive-text triggers would refuse the save
   const needs = [c.needed_fact_key, c.needed_doc_kind, c.needed_other].filter((v) => v !== null);
   if (c.claim_type !== "missing_evidence" && needs.length > 0) return "needed_not_missing";

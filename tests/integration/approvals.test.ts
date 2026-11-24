@@ -2,7 +2,8 @@
 // decides with enrollment_approve (their own aal2 session), and the next tick sends the approved text, ends the run, or (when nobody
 // decided in time) makes an escalation task and never sends. Approval never skips a gate: an approved text still passes the copy rules,
 // and a draft written again after its approval is never sent (EN23).
-import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
+import type Anthropic from "@anthropic-ai/sdk";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import type { WorkflowDefinition, WorkflowNode, WorkflowTrigger } from "@/lib/automation/definition";
 import type { Json, TablesInsert } from "@/lib/database.types";
 import { Fixture, localAdmin, type Member, ok } from "./db";
@@ -169,4 +170,97 @@ test("a page left open from an earlier wait decides nothing (review I1)", async 
   const { error } = await owner.client.rpc("enrollment_approve", { p_enrollment_id: runId, p_node_id: "n_appr0001", p_since: seen, p_approve: true, p_edits: { reply: DRAFT } });
   expect(error?.code).toBe("AP001");
   expect((await runOf(runId)).vars).not.toHaveProperty("approved");
+});
+
+// ---------------------------------------------------------------- AIO-1 Part B (B1): Needs changes and Escalate
+
+const DRAFT_STEP: WorkflowNode = { id: "n_draft001", type: "action", kind: "ai_draft", params: { name: "reply", instructions: "Thank them for the visit.", inputs: ["contact.first_name"] } };
+// the fake Anthropic client: answers `texts` in turn (the last one again after), and from call `failFrom` on fails with no answer
+function fakeAi(texts: string[], { failFrom }: { failFrom?: number } = {}) {
+  let n = 0;
+  const create = vi.fn(async (params: { model: string }) => {
+    const at = n++;
+    if (failFrom !== undefined && at >= failFrom) throw new Error("connection reset");
+    const text = texts[Math.min(at, texts.length - 1)]!;
+    return { model: params.model, stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ text }) }], usage: { input_tokens: 800, output_tokens: 40, iterations: null } };
+  });
+  return { client: { beta: { messages: { create } } } as unknown as Anthropic, create };
+}
+// a run whose AI draft step wrote the first draft and waits at the approval
+async function drafted(name: string, ai: Anthropic) {
+  const c = await client(name);
+  ok(await admin.from("client_billing").upsert({ client_id: c.id, ai_addon: "growth" }, { onConflict: "client_id" }).select("client_id"), "give the AI add-on");
+  const { workflowId } = await publishWorkflow(fx, c, flow([DRAFT_STEP, approval(), email("n_mail0001", "{{draft.reply}}")]));
+  ok(await admin.from("contacts").insert({ client_id: c.id, first_name: "Ana", email: "ana@example.test" }).select("id"), "make a contact");
+  await tick({ providers: { ai } });
+  await tick({ providers: { ai } });
+  const run = ok(await admin.from("enrollments").select("*").eq("workflow_id", workflowId).single(), "read the run");
+  expect([run.node_id, (run.wait as { event?: string }).event]).toEqual(["n_appr0001", "approval.decided"]);
+  return { c, runId: run.id };
+}
+const draftOf = async (runId: number) => ((await runOf(runId)).vars as { draft_reply?: string }).draft_reply;
+const waitingFor = async (m: Member, clientId: number) => ok(await m.client.rpc("approvals_waiting", { p_client_id: clientId }), "read the queue");
+
+test("Needs changes: the draft is written again with the note and the draft sent back, waits for a decision again, and then goes as approved", async () => {
+  const ai = fakeAi(["Thanks for having us, Ana!", "Thanks so much for having us today, Ana. See you next spring!"]);
+  const { c, runId } = await drafted("Sent back", ai.client);
+  expect(await draftOf(runId)).toBe("Thanks for having us, Ana!");
+  const { error } = await owner.client.rpc("enrollment_send_back", { p_enrollment_id: runId, p_node_id: "n_appr0001", p_since: await since(runId), p_note: "Mention next spring's check." });
+  expect(error).toBeNull();
+  expect(await waitingFor(owner, c.id)).toEqual([]); // out of the queue until it is written again
+  await tick({ providers: { ai: ai.client } });
+  expect(await draftOf(runId)).toBe("Thanks so much for having us today, Ana. See you next spring!");
+  // fix round 1 (correctness M4): the last draft and the note are input data; the instructions keep only the fixed line
+  const asked = ai.create.mock.calls.at(-1)![0] as unknown as { system: string; messages: { content: string }[] };
+  expect(asked.system).toContain("Thank them for the visit. A person sent the last draft back for changes");
+  expect(asked.system).not.toMatch(/next spring|Thanks for having us/);
+  expect(asked.messages[0]!.content).toContain('"approval.note":"Mention next spring\'s check."');
+  expect(asked.messages[0]!.content).toContain('"approval.last_draft":"Thanks for having us, Ana!"');
+  const queue = await waitingFor(owner, c.id);
+  expect(queue.map((a) => [a.drafts, a.escalated])).toEqual([[{ reply: "Thanks so much for having us today, Ana. See you next spring!" }, null]]);
+  expect((await tasksOf(c.id)).map((t) => [t.title, t.done_at === null])).toEqual([["Approve a message for Ana", false], ["Approve a message for Ana", true]]);
+  expect((await history(runId)).map((e) => e.reason_code).filter((r) => r?.startsWith("APPROVAL_"))).toEqual(["APPROVAL_WAIT", "APPROVAL_SENT_BACK", "APPROVAL_REDRAFTED"]);
+  await decide(runId, true, { reply: "Thanks so much for having us today, Ana. See you next spring!" });
+  const mail = fakeEmail();
+  await tick({ providers: { email: mail.sender } });
+  expect(mail.sent.map((m) => m.body)).toEqual(["Thanks so much for having us today, Ana. See you next spring!"]);
+});
+
+test("a redraft that fails never runs: the approval escalates to an owner with the reason, the old draft kept, nothing sent", async () => {
+  const ai = fakeAi(["Thanks for having us, Ana!"], { failFrom: 1 });
+  const { c, runId } = await drafted("Redraft fails", ai.client);
+  expect((await owner.client.rpc("enrollment_send_back", { p_enrollment_id: runId, p_node_id: "n_appr0001", p_since: await since(runId), p_note: "Warmer, please." })).error).toBeNull();
+  const mail = fakeEmail();
+  await tick({ providers: { ai: ai.client, email: mail.sender } });
+  expect(mail.sent).toHaveLength(0);
+  expect(await draftOf(runId)).toBe("Thanks for having us, Ana!");
+  const [queued] = await waitingFor(owner, c.id);
+  expect(queued!.escalated).toMatchObject({ code: "AI_NO_ANSWER" });
+  const adminMember = await fx.member("admin");
+  expect(await waitingFor(adminMember, c.id)).toEqual([]); // only an owner decides it now
+  const task = ok(await admin.from("tasks").select("title, assignee_user_id").eq("client_id", c.id).is("done_at", null).single(), "read the task");
+  expect(task).toEqual({ title: "An approval needs you: its new draft could not be written", assignee_user_id: owner.id });
+  expect((await history(runId)).map((e) => e.reason_code).filter((r) => r?.startsWith("APPROVAL_"))).toEqual(["APPROVAL_WAIT", "APPROVAL_SENT_BACK", "APPROVAL_ESCALATED"]);
+});
+
+test("Escalate: an admin hands it to the owners with a note; the owner decides it and it goes", async () => {
+  const { c, runId } = await waiting("Escalated", [approval(), email("n_mail0001", "{{draft.reply}}")]);
+  const adminMember = await fx.member("admin");
+  expect((await adminMember.client.rpc("enrollment_escalate", { p_enrollment_id: runId, p_node_id: "n_appr0001", p_since: await since(runId), p_note: "Is this tone right?" })).error).toBeNull();
+  expect(await waitingFor(adminMember, c.id)).toEqual([]);
+  const [queued] = await waitingFor(owner, c.id);
+  expect(queued!.escalated).toMatchObject({ by: adminMember.id, note: "Is this tone right?" });
+  expect(ok(await admin.from("tasks").select("title, assignee_user_id").eq("client_id", c.id).is("done_at", null), "read the tasks")).toEqual([{ title: "An approval was escalated to you", assignee_user_id: owner.id }]);
+  // a closed-day hold or a Retry that wakes it keeps it an owner's
+  ok(await admin.from("enrollments").update({ next_run_at: new Date(Date.now() - 1_000).toISOString() }).eq("id", runId).select("id"), "wake it early");
+  await tick();
+  expect((await waitingFor(owner, c.id))[0]!.escalated).toMatchObject({ note: "Is this tone right?" });
+  await decide(runId, true, { reply: DRAFT });
+  const mail = fakeEmail();
+  await tick({ providers: { email: mail.sender } });
+  expect(mail.sent.map((m) => m.body)).toEqual([DRAFT]);
+  expect(ok(await admin.from("audit_log").select("action, actor_user_id").eq("client_id", c.id).in("action", ["runs.escalated", "runs.approved"]).order("id"), "read the audit log")).toEqual([
+    { action: "runs.escalated", actor_user_id: adminMember.id },
+    { action: "runs.approved", actor_user_id: owner.id },
+  ]);
 });

@@ -1,7 +1,7 @@
 import "server-only";
 import type { Supabase } from "@/lib/actions/common";
 import { contactName } from "@/lib/contacts/phone";
-import { row, rows } from "@/lib/data/load";
+import { row, rows, withTexts } from "@/lib/data/load";
 import { type Channel, type InboxFilters, whenWords } from "./words";
 
 // The inbox's reads (Task R4a-1), each with the member's own session: conversation_list and conversation_counts are security invoker, and
@@ -25,6 +25,7 @@ export type InboxRow = {
   // matched (masked as stored), for the snippet under the preview
   inboundSeq: number;
   match: string | null;
+  updatedAt: string; // C600: when the row last changed, which the live updates compare (Realtime sends no preview)
 };
 export type Cursor = { at: string; id: number };
 
@@ -65,6 +66,7 @@ export async function readInbox(
       starred: r.starred,
       inboundSeq: r.inbound_seq,
       match: r.match ?? null,
+      updatedAt: r.updated_at,
     })),
   };
 }
@@ -94,7 +96,7 @@ export async function readThread(supabase: Supabase, clientId: number, conversat
     supabase.from("contacts").select("id, first_name, last_name, phone, email, tags, owner_user_id, source").eq("client_id", clientId).eq("id", conversation.contact_id).maybeSingle(),
     supabase
       .from("messages")
-      .select("id, channel, direction, status, error_code, subject, body, created_at, enrollment_id, step_run_id, sent_by, client_number, cc, bcc, ai_assist, ai_sources")
+      .select("id, channel, direction, status, error_code, created_at, enrollment_id, step_run_id, sent_by, client_number, cc, bcc, ai_assist, ai_sources")
       .match(mine)
       .order("created_at", { ascending: false })
       .order("id", { ascending: false })
@@ -102,7 +104,7 @@ export async function readThread(supabase: Supabase, clientId: number, conversat
     supabase
       .from("calls")
       // Task R4b-3: its transcript and summary, read as the call is (members of the client)
-      .select("id, direction, provider, answered, duration_seconds, voicemail_seconds, voicemail_ref, recording_seconds, recording_ref, created_at, placed_by, status, outcome, outcome_at, call_transcripts(origin, status, body, summary, summary_skip, failure, created_at, updated_at)")
+      .select("id, direction, provider, answered, duration_seconds, voicemail_seconds, voicemail_ref, recording_seconds, recording_ref, created_at, placed_by, status, outcome, outcome_at, call_transcripts(origin, status, body, summary, summary_skip, failure, created_at, updated_at, intent, urgency, follow_up)")
       .match(mine)
       .order("created_at", { ascending: false })
       .limit(THREAD_LIMIT),
@@ -113,7 +115,7 @@ export async function readThread(supabase: Supabase, clientId: number, conversat
     // shows as its message, and one a person cancelled is gone
     supabase
       .from("scheduled_messages")
-      .select("id, channel, subject, body, cc, bcc, send_at, status, error_code, created_by, from_number")
+      .select("id, channel, cc, bcc, send_at, status, error_code, created_by, from_number") // AIO-1 C610: the words through scheduled_message_texts
       .eq("client_id", clientId)
       .eq("conversation_id", conversationId)
       .is("sent_message_id", null)
@@ -131,11 +133,12 @@ export async function readThread(supabase: Supabase, clientId: number, conversat
       .order("id", { ascending: false })
       .limit(THREAD_LIMIT),
     // Task R4c-2: the waiting auto-suggestion, if any
-    supabase.from("conversation_suggestions").select("body, nonce, created_at").eq("client_id", clientId).eq("conversation_id", conversationId).maybeSingle(),
+    supabase.from("conversation_suggestions").select("body, nonce, created_at, held_reason").eq("client_id", clientId).eq("conversation_id", conversationId).maybeSingle(),
   ]);
   if (contact.error) throw new Error(`could not load the contact (${contact.error.code})`);
   if (!contact.data) return null; // deleted meanwhile (C163): not found, like a missing conversation
-  const messageRows = rows(messages, "load the messages");
+  // C600: the subject and body through message_texts ("[amount]" for a member without the money grant on our own funding client)
+  const messageRows = await withTexts(supabase, clientId, rows(messages, "load the messages"));
   const callRows = rows(calls, "load the calls");
   const noteRows = rows(notes, "load the notes");
   return {
@@ -147,7 +150,8 @@ export async function readThread(supabase: Supabase, clientId: number, conversat
     starred: rows(star, "load the star").length > 0,
     deals: rows(deals, "load the deals"),
     tasks: rows(tasks, "load the tasks"),
-    scheduled: rows(scheduled, "load the scheduled messages"),
+    // AIO-1 C610: masked like a sent message for a member without the money grant on our own funding client
+    scheduled: (await withTexts(supabase, clientId, rows(scheduled, "load the scheduled messages"), "scheduled_message_texts")).map((s) => ({ ...s, subject: s.subject ?? "", body: s.body ?? "" })),
     notes: noteRows,
     suggestion: row(suggestion, "load the suggestion"),
   };
@@ -157,10 +161,10 @@ export type Snippet = { id: number; name: string; folder: string | null; body: s
 
 /** What the composer offers for this contact (Task R4a-2): the client's texting numbers, its saved replies, the address email goes from, and
  *  what stops each channel (Do not disturb per channel, a STOP for their number). */
-export async function readComposer(supabase: Supabase, clientId: number, contactId: number, emailProvider: string | null) {
+export async function readComposer(supabase: Supabase, clientId: number, contactId: number, emailProvider: string | null, userId?: string) {
   const connection = emailProvider === "gmail" ? "google" : emailProvider;
   const [numbers, snippets, from, dnd, stopped] = await Promise.all([
-    supabase.from("phone_numbers").select("e164, is_default").eq("client_id", clientId).order("e164"),
+    supabase.from("phone_numbers").select("e164, is_default, member_user_id").eq("client_id", clientId).order("e164"),
     supabase.from("snippets").select("id, name, folder, body, channel").eq("client_id", clientId).order("folder", { nullsFirst: true }).order("name"),
     connection ? supabase.from("connections").select("account_ref").eq("client_id", clientId).eq("provider", connection).eq("status", "connected").limit(1) : null,
     supabase.from("contact_dnd").select("channel").eq("client_id", clientId).eq("contact_id", contactId),
@@ -170,6 +174,8 @@ export async function readComposer(supabase: Supabase, clientId: number, contact
     numbers: rows(numbers, "load the business's numbers").map((n) => n.e164),
     // Task R4b-4: the client's default number, where a conversation that never texted starts from
     defaultNumber: rows(numbers, "load the business's numbers").find((n) => n.is_default)?.e164 ?? null,
+    // F2-O (EN963): the number given to this person, which their texts start from
+    ownNumber: (userId && rows(numbers, "load the business's numbers").find((n) => n.member_user_id === userId)?.e164) || null,
     snippets: rows(snippets, "load the saved replies") as Snippet[],
     emailFrom: (from ? rows(from, "load the email address")[0]?.account_ref : null) ?? null,
     dnd: rows(dnd, "load Do not disturb").map((d) => d.channel),

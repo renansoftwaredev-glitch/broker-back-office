@@ -6,19 +6,30 @@ import { CustomFieldInput } from "@/components/custom-field-input";
 import { Button } from "@/components/ui/button";
 import { createCompany, updateCompany } from "@/lib/actions/companies";
 import { createContact, updateContact } from "@/lib/actions/contacts";
+import { askApplication } from "@/lib/actions/links";
 import { createOpportunity } from "@/lib/actions/opportunities";
 import type { IntakeSummary } from "@/lib/funding/intake";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { type LenderForMatch, matchLenders } from "@/lib/funding/match";
-import { AboutFields, BusinessFields, focusFirstInvalid, NeedFields } from "./fields";
+import { APPLY_COPY } from "@/lib/funding/apply-copy";
+import { AboutFields, BusinessFields, focusFirstInvalid, HomeFields, NeedFields } from "./fields";
 import { askedFields, askedName, customErrorKey, type StaffFields, type StaffRecord, type StaffSaved, type StaffValues, staffCustom, staffFacts, staffPlan, staffRecords } from "./staff";
 import { answerNotes, moneyCents } from "./steps";
 
 // Nothing typed yet: every answer empty, so each lender says what it is still missing.
 const EMPTY: StaffValues = {
   first_name: "", last_name: "", email: "", phone: "", ownership_percent: "", legal_name: "", entity_type: "", industry: "", state: "", started: "",
-  monthly_sales: "", existing_advances: "", credit_range: "", amount: "", use_of_funds: "", needed_by: "", kind: "", business_purpose: false,
+  monthly_sales: "", credit_range: "", amount: "", use_of_funds: "", needed_by: "", kind: "", business_purpose: false,
+  business_street: "", business_city: "", business_zip: "", location_phone: "", website: "", incorporation_state: "", annual_sales: "", card_sales: "",
+  property_type: "", property_current: "", property_payment: "", landlord_name: "", landlord_contact: "", landlord_phone: "", seasonal: "",
+  home_street: "", home_city: "", home_state: "", home_zip: "", home_phone: "",
 };
+// Task F2-C1: the new questions the form reads as typed (the same names as the application's)
+const MORE = [
+  "business_street", "business_city", "business_zip", "location_phone", "website", "incorporation_state", "annual_sales", "card_sales", "property_type",
+  "property_current", "property_payment", "landlord_name", "landlord_contact", "landlord_phone", "seasonal", "home_street", "home_city", "home_state", "home_zip",
+  "home_phone",
+] as const;
 const CARD = "flex min-w-0 flex-col gap-5 rounded-xl border bg-card p-6 shadow-xs max-md:p-4";
 
 function read(form: HTMLFormElement): StaffValues {
@@ -38,13 +49,13 @@ function read(form: HTMLFormElement): StaffValues {
     state: t("state"),
     started: month && /^\d{4}$/.test(year) ? `${year}-${month}` : "",
     monthly_sales: t("monthly_sales"),
-    existing_advances: t("existing_advances"),
     credit_range: t("credit_range"),
     amount: t("amount"),
     use_of_funds: t("use_of_funds"),
     needed_by: t("needed_by"),
     kind: t("kind"),
     business_purpose: data.has("business_purpose"),
+    ...(Object.fromEntries(MORE.map((name) => [name, t(name)])) as Record<(typeof MORE)[number], string>),
   };
 }
 
@@ -75,6 +86,7 @@ export function StaffApplyForm({
   summary,
   todayIso,
   fields,
+  ownerId,
 }: {
   clientId: number;
   pipelineId: number;
@@ -83,6 +95,7 @@ export function StaffApplyForm({
   summary: IntakeSummary | null;
   todayIso: string;
   fields: StaffFields;
+  ownerId: string; // W-1 (a): the member saving the form, who owns the file (the form picks no other owner)
 }) {
   const router = useRouter();
   const today = new Date(`${todayIso}T12:00:00Z`);
@@ -101,7 +114,6 @@ export function StaffApplyForm({
     {
       started: values.started || undefined,
       monthly_sales_cents: moneyCents(values.monthly_sales) ?? undefined,
-      existing_advances: /^\d$/.test(values.existing_advances) ? Number(values.existing_advances) : undefined,
       credit_range: values.credit_range || undefined,
       state: values.state || undefined,
       industry: values.industry || undefined,
@@ -165,15 +177,24 @@ export function StaffApplyForm({
       name: records.deal.name,
       contact_id: made.current.contact!.id,
       company_id: companyId,
+      owner_user_id: ownerId,
       custom: records.deal.custom,
     });
     if (!deal.ok) return stop(LINK_COPY.staffPartly.replace("{words}", deal.error), actionErrors("deal", deal.fieldErrors));
+    // F2-H (Must fix 1): the file's applicant link, as the online application makes one; if it is not made now, the deal's Send the
+    // application makes it, so the deal opens either way
+    await askApplication({ opportunity_id: deal.data.id }).catch(() => undefined);
     setResult({ text: LINK_COPY.staffSaved, error: false });
     router.push(`/clients/${clientId}/opportunities/${deal.data.id}`);
   }
 
   // the shared fields' own keys for the two amounts
-  const shown: Record<string, string> = { ...errors, ...(errors.monthly_sales && { monthly_sales_cents: errors.monthly_sales }), ...(errors.amount && { amount_cents: errors.amount }) };
+  const shown: Record<string, string> = {
+    ...errors,
+    ...Object.fromEntries(
+      (["monthly_sales", "amount", "annual_sales", "card_sales", "property_payment"] as const).flatMap((k) => (errors[k] ? [[`${k}_cents`, errors[k]]] : [])),
+    ),
+  };
   return (
     <form
       ref={formRef}
@@ -189,13 +210,14 @@ export function StaffApplyForm({
             {LINK_COPY.staffAbout}
           </h2>
           <AboutFields prefix="s" errors={errors} shareLabel={LINK_COPY.staffShare} shareHint={LINK_COPY.staffShareHint} callLine={false} />
+          <HomeFields prefix="s" legend={APPLY_COPY.staffHome} values={{}} errors={errors} boxed={false} />
           {askedInputs("contact")}
         </section>
         <section aria-labelledby="staff-business" className={CARD}>
           <h2 id="staff-business" className="section-title">
             {LINK_COPY.staffBusiness}
           </h2>
-          <BusinessFields prefix="s" values={{}} errors={shown} notes={notes} dba={false} />
+          <BusinessFields prefix="s" values={{}} errors={shown} notes={notes} staff />
           {askedInputs("company")}
         </section>
         <section aria-labelledby="staff-need" className={CARD}>

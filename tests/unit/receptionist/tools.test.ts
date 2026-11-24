@@ -18,6 +18,7 @@ import {
   toolDefs,
   transferRefusal,
   verifiedFor,
+  visitService,
   workflowRefusal,
   type ToolRequest,
   type ToolSession,
@@ -211,6 +212,19 @@ function fakeDb(o: { defs?: Record<string, unknown>[]; answer?: (name: string) =
 }
 
 // Task DS-3 (demo spec §4.4): the live message, through its definer with the session, its generation and what code carried
+describe("visitService (DS-8 round 3, EN831)", () => {
+  it("the one service a visit line names (every word of its name), else the first that books by voice, else none", () => {
+    const services = context().services; // Furnace tune-up (1), Install estimate (2), New system install (3, a deposit)
+    expect(visitService(services, "I need a furnace tune-up, can someone come out?")?.id).toBe(1);
+    expect(visitService(services, "Can someone come out for an install estimate?")?.id).toBe(2);
+    expect(visitService(services, "Can someone come out for a new system install?")?.id).toBe(3); // named: its deposit is the brain's to refuse
+    expect(visitService(services, "Can someone come out?")?.id).toBe(1);
+    expect(visitService(services, "a furnace tune-up and an install estimate")?.id).toBe(1); // two named: the first that books
+    expect(visitService([services[2]!], "Can someone come out?")).toBeNull();
+    expect(visitService([], "Can someone come out?")).toBeNull();
+  });
+});
+
 describe("the live take_message", () => {
   const live = (db: ScopedDb): ToolSession => ({ kind: "live", clientId: 1, sessionId: "s-1", gen: 2, db, zone: "America/Chicago", now: new Date("2026-11-02T15:00:00Z") });
   it("calls receptionist_message_take with the session, the generation and the carried value (null when none)", async () => {

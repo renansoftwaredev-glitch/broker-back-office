@@ -8,6 +8,7 @@ import { type EditorInvoice, InvoiceEditor } from "@/components/invoice-editor";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import { DEMO_WORDS } from "@/lib/demo/words";
 import { invoiceStateWords, stateTone } from "@/lib/payments/invoice-list";
 import { useSubmit } from "@/components/use-submit";
 import { recordPayment, type RepeatPlanRow, type SplitPlanRow, stopRepeating, voidManualPayment } from "@/lib/actions/payments";
@@ -123,6 +124,7 @@ export function InvoiceList(props: {
   admin: boolean;
   hasPhone: boolean; // the contact's: an invoice can be sent by text too
   statusOnly: boolean; // a funding or credit-repair client: its contacts' texts are status updates only
+  demo?: boolean; // DS-9 (C541): a typed demo client's contact or deal: nothing new to send, no invoice's Send, and the reason in its place
 }) {
   const { invoices, timeZone } = props;
   const router = useRouter();
@@ -229,7 +231,7 @@ export function InvoiceList(props: {
                       }
                       invoice={{ ...invoice, number: name, status, extendable: isEstimate && invoice.status === "open" }}
                       sending={sending?.id === invoice.id}
-                      onSend={(opener) => (setNotice(""), setSending({ id: invoice.id, opener }))}
+                      onSend={props.demo ? null : (opener) => (setNotice(""), setSending({ id: invoice.id, opener }))}
                       removals={removable.map((p) => ({ id: p.id, label: `Remove the ${formatMoney(p.amount_cents)} payment`, name: `Remove the ${formatMoney(p.amount_cents)} payment on ${name}` }))}
                       onRemove={(id) => {
                         const payment = invoice.payments.find((p) => p.id === id);
@@ -388,6 +390,8 @@ export function InvoiceList(props: {
       </p>
       {props.billingHold ? (
         <p className="meta">Credit repair billing is not available yet.</p>
+      ) : props.demo ? (
+        <p className="meta">{DEMO_WORDS.noLive}</p>
       ) : props.contactId === null ? (
         <p className="meta">Add a contact to this deal to make an invoice.</p>
       ) : (
@@ -412,6 +416,7 @@ export function InvoiceList(props: {
           statusOnly={props.statusOnly}
           invoice={editing.invoice ? forEditor(editing.invoice) : undefined}
           startAs={editing.startAs}
+          demo={props.demo}
           onClose={(words) => {
             const opener = editing.opener;
             setEditing(null);

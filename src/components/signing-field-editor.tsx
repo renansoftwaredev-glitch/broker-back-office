@@ -6,11 +6,14 @@ import { DocumentWriter, type WriterApi } from "@/components/document-writer";
 import { ScanChip, useScanStatuses } from "@/components/funding/scan-chip";
 import { StepUp } from "@/components/funding/step-up";
 import { PdfPages, type PageSize } from "@/components/pdf-pages";
-import { FormError, SelectField, TextField } from "@/components/text-field";
+import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { saveSigningTemplate } from "@/lib/actions/signing";
 import { PLACEHOLDERS } from "@/lib/automation/placeholders";
-import { FIELD_KINDS, FIELD_WORDS, type FieldKind, MAX_FIELDS, PREFILL_KEYS } from "@/lib/signing/fields";
+import {
+  CHOICE_KINDS, FIELD_KINDS, FIELD_WORDS, type FieldKind, FILLED_KINDS, MAX_FIELDS, MAX_OPTIONS, MIN_TEXT_BOX, minTextWidth, PREFILL_KEYS, tooNarrowToPrint, tooNarrowWords,
+  tooSmallToPrint, tooSmallWords,
+} from "@/lib/signing/fields";
 import type { WrittenBlock } from "@/lib/signing/document";
 import { photosToPdf } from "@/lib/signing/photos";
 import { MAX_SIGNERS, placeToSign, type Roles } from "@/lib/signing/signers";
@@ -25,7 +28,8 @@ import { uploadContract } from "@/lib/signing/upload";
 // as any PDF), or written here (DocumentWriter: its signing boxes are the fields, and the server renders the PDF when it is saved).
 
 type Signer = { key: number; role: string; who: string; name: string; email: string };
-type Box = { key: number; signer: number; kind: FieldKind; page: number; x: number; y: number; w: number; h: number; required: boolean; label: string; prefill: string };
+// options: a dropdown's or a radio group's, as typed (one on each line; Task ES-2a, item 10)
+type Box = { key: number; signer: number; kind: FieldKind; page: number; x: number; y: number; w: number; h: number; required: boolean; label: string; prefill: string; options: string };
 export type EditorTemplate = {
   id: number;
   name: string;
@@ -34,7 +38,7 @@ export type EditorTemplate = {
   roles: Roles;
   expires_in_days: number;
   remind_every_days: number;
-  fields: { signer_position: number; kind: FieldKind; page: number; x: number; y: number; w: number; h: number; required: boolean; label: string | null; prefill: string | null }[];
+  fields: { signer_position: number; kind: FieldKind; page: number; x: number; y: number; w: number; h: number; required: boolean; label: string | null; prefill: string | null; options?: string[] | null }[];
   // Task 88: a template written in the app, and its logo (a PNG in base64)
   content: { blocks: WrittenBlock[] } | null;
   logo: string | null;
@@ -48,11 +52,17 @@ const SIZES: Record<FieldKind, [number, number]> = {
   date_signed: [0.2, 0.04],
   text: [0.3, 0.04],
   checkbox: [0.04, 0.03],
+  number: [0.15, 0.04],
+  dropdown: [0.25, 0.04],
+  radio: [0.25, 0.04],
 };
 const COLOURS = ["#2563eb", "#b45309", "#047857", "#7c3aed", "#be123c", "#0e7490", "#4d7c0f", "#a21caf", "#c2410c", "#334155"]; // one per signer, AA on white
 const round = (n: number) => Math.round(n * 100_000) / 100_000;
 const clamp = (n: number, low: number, high: number) => Math.min(high, Math.max(low, n));
 const UNREACHABLE = "Could not reach the server. Check your connection and try again.";
+
+// the options as typed, one on each line, blank lines left out
+const optionList = (text: string) => text.split("\n").map((o) => o.trim()).filter(Boolean);
 
 const toSigners = (roles: Roles): Signer[] =>
   [...roles]
@@ -88,7 +98,7 @@ export function SigningFieldEditor({
   const [signers, setSigners] = useState<Signer[]>(() => (template ? toSigners(template.roles) : [{ key: 0, role: "Client", who: "contact", name: "", email: "" }]));
   const nextSigner = useRef(signers.length);
   const [boxes, setBoxes] = useState<Box[]>(() =>
-    (template?.fields ?? []).map((f, i) => ({ key: i, signer: f.signer_position - 1, kind: f.kind, page: f.page, x: f.x, y: f.y, w: f.w, h: f.h, required: f.required, label: f.label ?? "", prefill: f.prefill ?? "" })),
+    (template?.fields ?? []).map((f, i) => ({ key: i, signer: f.signer_position - 1, kind: f.kind, page: f.page, x: f.x, y: f.y, w: f.w, h: f.h, required: f.required, label: f.label ?? "", prefill: f.prefill ?? "", options: (f.options ?? []).join("\n") })),
   );
   const nextBox = useRef(boxes.length);
   const [selected, setSelected] = useState<number | null>(null);
@@ -173,7 +183,7 @@ export function SigningFieldEditor({
     const [w, h] = SIZES[kind];
     const key = nextBox.current++;
     const box: Box = {
-      key, signer, kind, page, w, h, required: true, label: "", prefill: "",
+      key, signer, kind, page, w, h, required: true, label: "", prefill: "", options: "",
       x: round(clamp((at?.x ?? 0.5) - w / 2, 0, 1 - w)),
       y: round(clamp((at?.y ?? 0.5) - h / 2, 0, 1 - h)),
     };
@@ -283,6 +293,22 @@ export function SigningFieldEditor({
     const who = missing.map((s) => signerWords(s.key));
     setToBoxes(missing.length > 0 && !!blocks);
     if (missing.length > 0) return stop(blocks ? placeToSign(who) : `Add a signature field for ${who.join(" and ")}.`);
+    // ES-2a fix round 1 (item 6, review R2): a box that prints text holds one line at 6 pt (the save checks again); the box is chosen
+    const small = blocks ? undefined : boxes.find((b) => pages[b.page - 1] && tooSmallToPrint(b.kind, b.h * pages[b.page - 1]!.height));
+    if (small) {
+      setSelected(small.key);
+      focusBox(small.key);
+      const share = Math.ceil((MIN_TEXT_BOX / pages[small.page - 1]!.height) * 1000) / 10;
+      return stop(`${tooSmallWords(small)} On this page that is ${share} % of its height or more.`);
+    }
+    // ES-2a fix round 1b: and one character across (the save checks again)
+    const narrow = blocks ? undefined : boxes.find((b) => pages[b.page - 1] && tooNarrowToPrint(b.kind, b.w * pages[b.page - 1]!.width));
+    if (narrow) {
+      setSelected(narrow.key);
+      focusBox(narrow.key);
+      const share = Math.ceil((minTextWidth(narrow.kind) / pages[narrow.page - 1]!.width) * 1000) / 10;
+      return stop(`${tooNarrowWords(narrow)} On this page that is ${share} % of its width or more.`);
+    }
     setStatus(written ? "Making the PDF and saving…" : "Saving…");
     const result = await saveSigningTemplate({
       client_id: clientId,
@@ -319,9 +345,10 @@ export function SigningFieldEditor({
       y: b.y,
       w: b.w,
       h: b.h,
-      required: b.kind === "text" || b.kind === "checkbox" ? b.required : true,
+      required: FILLED_KINDS.includes(b.kind) ? b.required : true,
       label: b.label.trim() || null,
       prefill: b.kind === "text" && b.prefill ? (b.prefill as (typeof PREFILL_KEYS)[number]) : null,
+      options: CHOICE_KINDS.includes(b.kind) ? optionList(b.options) : null,
     }));
   }
 
@@ -602,7 +629,17 @@ export function SigningFieldEditor({
                 </SelectField>
               )}
             </div>
-            {(chosen.kind === "text" || chosen.kind === "checkbox") && (
+            {CHOICE_KINDS.includes(chosen.kind) && (
+              <TextAreaField
+                label="Options, one on each line"
+                id="tbox-options"
+                rows={4}
+                value={chosen.options}
+                onChange={(event) => changeBox(chosen.key, { options: event.target.value })}
+                hint={`What the signer chooses from, in this order: 1 to ${MAX_OPTIONS}, each 80 characters or fewer.`}
+              />
+            )}
+            {FILLED_KINDS.includes(chosen.kind) && (
               <label className="flex items-center gap-2 text-sm">
                 <input type="checkbox" className="size-5" checked={chosen.required} onChange={(event) => changeBox(chosen.key, { required: event.target.checked })} />
                 Required

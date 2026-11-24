@@ -6,6 +6,7 @@
 import "server-only";
 import http from "node:http";
 import type https from "node:https";
+import type { AiRun } from "@/lib/ai/step";
 import { testBase } from "@/lib/connectors/test-override";
 import type { AnswerFacts } from "./answer-rules";
 import { type AnswerInput, answerClient, runAnswerCheck } from "./answers";
@@ -15,7 +16,7 @@ import { runSpeedTest, type SpeedFacts } from "./speed";
 export type AuditServices = {
   reader: Reader;
   speed: ((url: string) => Promise<SpeedFacts>) | null;
-  answers: ((input: AnswerInput, notAfter: number) => Promise<AnswerFacts>) | null;
+  answers: ((input: AnswerInput, notAfter: number, run: AiRun) => Promise<AnswerFacts>) | null; // AIO-1: the audit client's ledger and AI switch
 };
 
 function testReader(base: string, options: { maxCrawlDelayMs?: number }): Reader {
@@ -47,6 +48,6 @@ export function auditServices(): AuditServices {
   return {
     reader: siteReader(),
     speed: key ? (url) => runSpeedTest(url, key) : null,
-    answers: claude ? (input, notAfter) => runAnswerCheck(input, claude, notAfter) : null,
+    answers: claude ? (input, notAfter, run) => runAnswerCheck(input, claude, notAfter, run) : null,
   };
 }

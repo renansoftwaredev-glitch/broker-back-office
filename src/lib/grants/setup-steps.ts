@@ -62,7 +62,7 @@ export const SETUP_STEPS: readonly SetupStep[] = [
   {
     id: "licensed",
     title: "Optional: a licensed grant database (costs money).",
-    lead: "Nothing is bought without your yes. Until a license is bought, this source shows \"Unavailable: no licence\".",
+    lead: "Nothing is bought without your yes. Until a license is bought, this source shows \"Unavailable: no license\".",
     items: [
       "If you buy one, record the agreement on its row on the Sources page: its terms page and what the license allows.",
       "Add its key (`CANDID_API_KEY` or `OPENGRANTS_API_KEY`) in Vercel.",
@@ -95,7 +95,7 @@ export const SETUP_STEPS: readonly SetupStep[] = [
   },
 ];
 
-// Ruling T24-d: what every agency but the platform's own sees instead of the steps (and its source notices say, 20261114002410)
+// Ruling T24-d: what every agency but the platform's own sees instead of the steps (and its source notices say, 20261124000023)
 export const PLATFORM_TEAM_LINE = "Sources and their keys are set up by the platform team. If a source stays unavailable, contact support.";
 
 export const SETUP_RULE = "No key is ever pasted into chat, committed or printed. The Sources page shows whether each key is present (yes or no), never its value.";
@@ -115,7 +115,7 @@ const stepOf = (id: string) => {
 export type SetupOnlyKey = "fac" | "licensed_database";
 
 /**
- * The setup step a source's state points to, as the source notices do (20261114001810_grants_sync_notices.sql): a SAM.gov key not set; a
+ * The setup step a source's state points to, as the source notices do (20261124000014_grants_sync_notices.sql): a SAM.gov key not set; a
  * refused key (http_401, http_403); SAM.gov's daily limit (quota_exceeded); more pages than the sync reads (too_many_pages). The Federal
  * Audit Clearinghouse and the licensed database always point to their own step (Phase 3 Task 3: neither has a connector). Null otherwise.
  */

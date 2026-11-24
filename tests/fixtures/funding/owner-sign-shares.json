@@ -1,0 +1,13 @@
+[
+  { "custom": { "ownership_percent": 40 }, "signs": true },
+  { "custom": { "ownership_percent": 20 }, "signs": true },
+  { "custom": { "ownership_percent": 20.0 }, "signs": true },
+  { "custom": { "ownership_percent": 100 }, "signs": true },
+  { "custom": { "ownership_percent": 19 }, "signs": false },
+  { "custom": { "ownership_percent": 20.5 }, "signs": false },
+  { "custom": { "ownership_percent": 101 }, "signs": false },
+  { "custom": { "ownership_percent": 0 }, "signs": false },
+  { "custom": { "ownership_percent": "40" }, "signs": false },
+  { "custom": { "ownership_percent": null }, "signs": false },
+  { "custom": {}, "signs": false }
+]

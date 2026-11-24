@@ -1,0 +1,64 @@
+{
+  "recorded": "live 2026-11-24",
+  "kind": "grant_extract",
+  "key": "e1/d-submission",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 4122,
+    "output": 1278
+  },
+  "costMicrocents": 4204800,
+  "input": "Document: Synthetic notice of funding opportunity (E1) (nofo)\nSection: Section D. Application and Submission Information (synthetic) (other)\n<document>\nD. Application and Submission Information. Applications are due by 5:00 p.m. Eastern Time on March 15, 2027. The project narrative may not exceed 15 pages, single spaced, in a 12-point font. The budget justification may not exceed 5 pages. A letter of commitment is required from each partner. Letters of support are limited to three per application. Applications submitted after the deadline will not be reviewed. Applicants should allow at least 4 weeks to complete SAM.gov registration. For example, an applicant that starts registration on February 20 may not finish before the deadline. The funding opportunity number is RMR-27-4410062.\n</document>",
+  "output": {
+    "items": [
+      {
+        "part": "submission_rule",
+        "text": "Applications are due by 5:00 p.m. Eastern Time on March 15, 2027.",
+        "quote": "Applications are due by 5:00 p.m. Eastern Time on March 15, 2027.",
+        "value_json": null
+      },
+      {
+        "part": "submission_rule",
+        "text": "The project narrative may not exceed 15 pages.",
+        "quote": "The project narrative may not exceed 15 pages",
+        "value_json": "{\"kind\":\"page_limit\",\"number\":15,\"unit\":\"pages\",\"name\":\"project narrative\",\"doc_kind\":null}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "The project narrative must be single spaced, in a 12-point font.",
+        "quote": "single spaced, in a 12-point font",
+        "value_json": "{\"kind\":\"format\",\"number\":12,\"unit\":\"point font\",\"name\":\"project narrative\",\"doc_kind\":null}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "The budget justification may not exceed 5 pages.",
+        "quote": "The budget justification may not exceed 5 pages.",
+        "value_json": "{\"kind\":\"page_limit\",\"number\":5,\"unit\":\"pages\",\"name\":\"budget justification\",\"doc_kind\":null}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "A letter of commitment is required from each partner.",
+        "quote": "A letter of commitment is required from each partner.",
+        "value_json": "{\"kind\":\"attachment\",\"number\":null,\"unit\":null,\"name\":\"letter of commitment\",\"doc_kind\":\"support_letter\"}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "Letters of support are limited to three per application.",
+        "quote": "Letters of support are limited to three per application.",
+        "value_json": "{\"kind\":\"attachment\",\"number\":3,\"unit\":\"per application\",\"name\":\"Letters of support\",\"doc_kind\":\"support_letter\"}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "Applications submitted after the deadline will not be reviewed.",
+        "quote": "Applications submitted after the deadline will not be reviewed.",
+        "value_json": null
+      },
+      {
+        "part": "submission_rule",
+        "text": "Applicants should allow at least 4 weeks to complete SAM.gov registration.",
+        "quote": "Applicants should allow at least 4 weeks to complete SAM.gov registration.",
+        "value_json": "{\"kind\":\"registration\",\"number\":4,\"unit\":\"weeks\",\"name\":\"SAM.gov registration\",\"doc_kind\":null}"
+      }
+    ]
+  }
+}

@@ -3,8 +3,8 @@ import { addDays } from "@/lib/time";
 import { findSensitive } from "@/lib/funding/sensitive";
 import { generateDataKey, seal, unseal } from "@/lib/vault/crypto";
 import {
-  CLASS_LABELS, declaredType, documentContext, GRANT_UPLOAD_TYPES, isPlainText, normalizeVaultValue, OFFERED_CLASSES, sniffType, UPLOAD_TYPES, VALUE_KINDS, valueContext, VAULT_CLASSES,
-  vaultFileName,
+  CLASS_LABELS, declaredType, documentContext, GRANT_UPLOAD_TYPES, isPlainText, normalizeVaultValue, OFFERED_CLASSES, openedType, sniffType, UPLOAD_TYPES, VALUE_KINDS,
+  valueContext, VAULT_CLASSES, vaultFileName,
 } from "@/lib/vault/files";
 
 // One byte per character (latin1), so "\xFF" is the byte 0xFF, not UTF-8.
@@ -138,6 +138,32 @@ describe("isPlainText", () => {
     ["a pop directional isolate (U+2069)", utf8("a\u2069b")],
   ])("refuses %s", (_, data) => {
     expect(isPlainText(data)).toBe(false);
+  });
+});
+
+// Task SEC-1: a file opened from the vault is checked again after unsealing, so a stored file whose bytes are not the type its row names
+// is never handed to the user under that name; the download is named by what the bytes are.
+describe("openedType", () => {
+  test.each([
+    ["%PDF-1.7\n", "application/pdf", "pdf"],
+    ["\xFF\xD8\xFF\xE0", "image/jpeg", "jpg"],
+    [PNG_MAGIC, "image/png", "png"],
+    [HEIC_HEAD, "image/heic", "heic"],
+    ["Dear bureau,\nPlease correct my file.\n", "text/plain", "txt"],
+    ["PK\x03\x04\x14\x00\x06\x00", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"], // a grant DOCX
+  ])("%# the bytes are the row's type", (head, mime, ext) => {
+    expect(openedType(bytes(head), mime)).toBe(ext);
+  });
+  test.each([
+    [PNG_MAGIC, "application/pdf"], // a PNG stored as a PDF
+    ["%PDF-1.7\n", "text/plain"],
+    ["<html><script>alert(1)</script>", "application/pdf"], // a page made to look like a PDF
+    ["<html><script>alert(1)</script>", "image/png"],
+    ["\x00\x01\x02", "text/plain"],
+    ["%PDF-1.7\n", "application/zip"], // a type the vault never takes
+    ["PK\x03\x04\x14\x00\x06\x00", "application/pdf"], // a zip stored as a PDF: only a DOCX row takes a zip
+  ])("%# a mismatch is refused", (head, mime) => {
+    expect(openedType(bytes(head), mime)).toBeNull();
   });
 });
 

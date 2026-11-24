@@ -47,12 +47,12 @@ describe("needsAttention: the count", () => {
       row("grants_gov"),
       row("sam_listings", { needsKey: true }),
       row("fac", { status: "unavailable", reason: "Key not set", lastAttemptAt: null, needsKey: true }),
-      row("licensed_database", { status: "unavailable", reason: "No licence", lastAttemptAt: null, retrieval: "licensed_feed" }),
+      row("licensed_database", { status: "unavailable", reason: "No license", lastAttemptAt: null, retrieval: "licensed_feed" }),
       row("nih_reporter", { status: "failing", errorCode: "http_500" }),
       row("usaspending", { lastAttemptAt: null }),
     ].filter(needsAttention).map((r) => r.key)).toEqual(["sam_listings", "nih_reporter"]);
     expect(needsAttention(row("fac", { status: "unavailable", reason: "Key not set", lastAttemptAt: null, needsKey: true }))).toBe(false);
-    expect(needsAttention(row("licensed_database", { status: "unavailable", reason: "No licence", lastAttemptAt: null, retrieval: "licensed_feed" }))).toBe(false);
+    expect(needsAttention(row("licensed_database", { status: "unavailable", reason: "No license", lastAttemptAt: null, retrieval: "licensed_feed" }))).toBe(false);
   });
 });
 
@@ -121,7 +121,7 @@ describe("AI cost this month", () => {
 describe("needsAttention", () => {
   const row = (key: string, o: Partial<SourceRow> & { needsKey?: boolean; keyPresent?: boolean } = {}) => ({ ...synced, needsKey: false, keyPresent: false, ...o, key });
   it("names the sources it counts", () => {
-    const rows = [row("sam_listings", { needsKey: true }), row("licensed_database", { status: "unavailable", reason: "No licence", retrieval: "licensed_feed" }), row("grants_gov")];
+    const rows = [row("sam_listings", { needsKey: true }), row("licensed_database", { status: "unavailable", reason: "No license", retrieval: "licensed_feed" }), row("grants_gov")];
     expect(rows.filter(needsAttention).map((r) => r.key)).toEqual(["sam_listings"]);
   });
 });

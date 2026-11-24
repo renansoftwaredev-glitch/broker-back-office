@@ -15,6 +15,8 @@ import {
   FALLBACK_WORDS,
   HANG_UP,
   keyUrl,
+  memberAfterUrl,
+  memberRingTwiml,
   NOT_TAKING_CALLS,
   outStatusUrl,
   receptionistAnswer,
@@ -103,6 +105,9 @@ import { failureCode } from "@/lib/sync/worker";
 //   recording RecordVerb is the voicemail, DialVerb the call's recording; any other source is the receptionist's <Start><Recording> on a
 //             call with a session: the call's recording [A until RXa-0b reads the value]. No transcript is asked of Twilio on a call the
 //             receptionist handled (its own transcript is the call's one row, RXa-5)
+// Task F2-O (Ruling EN963): a number given to a team member (call_number_member) rings that member first, alone, for the number's ring time
+// (their browser and/or cell, per My calls), unless the receptionist answers at once; its end is after?ring=member (signed over that
+// address): answered ends the call there, anything else takes the number's own way as `in` would (the recording notice said once).
 // EN536 (I1): a failure inside the app at key, relay, screen or after answers 200 whatever its kind (recorded for Health all the same):
 // Twilio neither retries an action or <Number url> request nor uses the number's fallback for it (task-83-verify.md rows 65-67), so a 500
 // would cut the caller off. key, relay and after answer the plain fallback (EN538: after too), the screen a hang-up, and recorded (the
@@ -179,6 +184,9 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
     const browserEnd = step === "status" && !out && address.get("way") === "browser";
     // RXa-3a: the end of a screened team ring, and the end of the receptionist's stream at its generation (both in the signed address)
     const screened = step === "after" && address.get("ring") === "screen";
+    // F2-O (EN963): the end of a member's own first ring (signed over its address too)
+    const memberEnd = step === "after" && address.get("ring") === "member";
+    const memberScreened = memberEnd && address.get("screen") === "1"; // fix round 1 (review I2): its cell had the screen
     const gen = step === "relay" ? (address.get("gen") ?? "") : null;
     // EN536 (I2, M5): what the notice (key) or the ring (screen) said about recording, 0 or 1, in the signed address
     const rec = step === "key" || step === "screen" ? (address.get("rec") ?? "") : null;
@@ -259,11 +267,13 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
         ? browserAppUrls().status
         : screened
           ? screenedAfterUrl()
-          : gen !== null
-            ? relayUrl(Number(gen))
-            : rec !== null
-              ? (step === "key" ? keyUrl : screenUrl)(rec === "1")
-              : voiceStepUrl(step);
+          : memberEnd
+            ? memberAfterUrl(memberScreened)
+            : gen !== null
+              ? relayUrl(Number(gen))
+              : rec !== null
+                ? (step === "key" ? keyUrl : screenUrl)(rec === "1")
+                : voiceStepUrl(step);
     if (!twilioSignatureMatches(token, signed, params, signature)) {
       // the client's own account, and a signature that does not match its Auth Token (Task 89, review I2); unsigned posts do not count
       if (signature) noteWebhook("twilio", String(owner.client_id), true);
@@ -307,9 +317,9 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
       return read.data as { record: boolean; template_key: string | null } | null;
     };
     const callOf = async () => {
-      const read = await db.select("calls", "id, answered").eq("provider", "twilio").eq("provider_call_id", callSid).maybeSingle();
+      const read = await db.select("calls", "id, answered, contact_id").eq("provider", "twilio").eq("provider_call_id", callSid).maybeSingle();
       if (read.error) throw new DbError("read the call", read.error.code);
-      return read.data as { id: number; answered: boolean | null } | null;
+      return read.data as { id: number; answered: boolean | null; contact_id: number | null } | null;
     };
     const sessionOf = async (callId: number) => {
       const read = await db
@@ -347,39 +357,76 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
       return hoursState({ hours: ranges, closed: (closed.data ?? []) as ClosedDay[], timeZone: zone, now: new Date() }).open;
     };
     // a step handled to the end clears the app's streak (R2-1); the early answers above (junk, refusals, a Deleted client) do not
+    // RXa-3a (§9.1): who answers first. Today's path unless the number's receptionist is on and session begin's own checks pass (C291);
+    // "blocked": a number the receptionist blocks (§9.6)
+    const firstOf = async (n: NumberRow, from: string | null): Promise<"blocked" | "today" | "screen" | "receptionist"> => {
+      if (n.receptionist_mode === "off") return "today";
+      const check = await db.rpc("receptionist_in_check", { p_number_id: n.id, p_from: from as string }); // null: withheld
+      if (check.error) throw new DbError("check the receptionist", check.error.code);
+      if (check.data === "RC015") return "blocked";
+      if (check.data !== null) return "today";
+      const open = n.receptionist_mode === "after_hours" ? await openNow() : null;
+      return n.receptionist_mode === "always" || open === false ? "receptionist" : "screen";
+    };
+    // The number's own way: its forward numbers and the browsers (the screened ring in backup mode), or the receptionist. `noticeSaid`
+    // (F2-O): after a member's own ring, which said the recording notice already.
+    const numberAnswer = async (n: NumberRow, how: "today" | "screen" | "receptionist", callId: number | null, contactId: number | null, from: string | null, noticeSaid = false) => {
+      let first = how;
+      // R4b-2: the people who take calls in the browser on this client ring too (a demo agency has no number, so never)
+      const members = await db.rpc("call_browser_members", {});
+      if (members.error) throw new DbError("read who takes calls in the browser", members.error.code);
+      const browsers = ((members.data ?? []) as string[]).map((userId) => voiceIdentity(userId, ownerId));
+      // backup with nobody to ring: the receptionist at once; a hand-off takes today's path
+      if (first === "receptionist" || (first === "screen" && n.forward_to.length === 0 && browsers.length === 0)) {
+        const answer = callId === null ? null : await receptionist(callId, from);
+        if (answer) return answer;
+        first = "today";
+      }
+      return xml(voiceAnswer(n, business, voiceUrls(), { browsers, contactId }, first === "screen", noticeSaid));
+    };
+    // F2-O (EN963): who a number given to a team member rings first (call_number_member: their browser and/or cell, per My calls); null
+    // for a shared number, or a member with nothing to ring
+    const memberOf = async (numberId: number, contactId: number | null) => {
+      const read = await db.rpc("call_number_member", { p_phone_number_id: numberId });
+      if (read.error) throw new DbError("read who the number is given to", read.error.code);
+      const m = read.data as { user_id: string; browser: boolean; cell: string | null } | null;
+      return m && (m.browser || m.cell) ? { identity: m.browser ? voiceIdentity(m.user_id, ownerId) : null, cell: m.cell, contactId } : null;
+    };
+
     const answer = await (async () => {
       switch (step) {
         case "in": {
           if (!number) return refused();
           // a withheld caller (anonymous, restricted …, or Twilio's keypad digits for one, C292) makes no contact
           const from = callerOf(params.From);
-          // RXa-3a (§9.1): who answers first. Today's path unless the number's receptionist is on and session begin's own checks pass (C291)
-          let first: "today" | "screen" | "receptionist" = "today";
-          if (number.receptionist_mode !== "off") {
-            const check = await db.rpc("receptionist_in_check", { p_number_id: number.id, p_from: from as string }); // null: withheld
-            if (check.error) throw new DbError("check the receptionist", check.error.code);
-            if (check.data === "RC015") return xml(sayOnly(NOT_TAKING_CALLS)); // §9.6: a blocked number, nothing written
-            if (check.data === null) {
-              const open = number.receptionist_mode === "after_hours" ? await openNow() : null;
-              first = number.receptionist_mode === "always" || open === false ? "receptionist" : "screen";
-            }
-          }
+          const first = await firstOf(number, from);
+          if (first === "blocked") return xml(sayOnly(NOT_TAKING_CALLS)); // §9.6: nothing written
           const contact = from ? await contactFor(db, from, "Phone call") : null;
           // RXb-3: whether this call made its contact (a contact that existed before is the one caller ID could lie about, I3)
           const callId = await record({ contact_id: contact?.id ?? null, started_at: new Date().toISOString(), caller_verified: callerVerified(params.StirVerstat), contact_new: contact?.created ?? false });
-          // R4b-2: the people who take calls in the browser on this client ring too (a demo agency has no number, so never)
-          const members = await db.rpc("call_browser_members", {});
-          if (members.error) throw new DbError("read who takes calls in the browser", members.error.code);
-          const browsers = ((members.data ?? []) as string[]).map((userId) => voiceIdentity(userId, ownerId));
-          // backup with nobody to ring: the receptionist at once; a hand-off takes today's path
-          if (first === "receptionist" || (first === "screen" && number.forward_to.length === 0 && browsers.length === 0)) {
-            const answer = callId === null ? null : await receptionist(callId, from);
-            if (answer) return answer;
-            first = "today";
+          // F2-O (EN963): a number given to a team member rings them first, alone; the receptionist at once (always, or closed) stays first
+          if (first !== "receptionist") {
+            const member = await memberOf(number.id, contact?.id ?? null);
+            if (member) return xml(memberRingTwiml(number, member, voiceUrls(), first === "screen"));
           }
-          return xml(voiceAnswer(number, business, voiceUrls(), { browsers, contactId: contact?.id ?? null }, first === "screen"));
+          return numberAnswer(number, first, callId, contact?.id ?? null, from);
         }
         case "after": {
+          if (memberEnd) {
+            // F2-O (EN963): the member's own ring ended. Answered: the call is theirs and ends there; else the number's own way, as `in`
+            // gives it; a caller already gone gets nothing more (the status step records the missed call)
+            // fix round 1 (review I2): a screened ring (backup) ends only on the call's answered mark (the screen's press of 1, or a
+            // browser's answer): the member's cell voicemail completes the Dial too, and must not take the call from the team and the receptionist
+            const row = await callOf();
+            if (memberScreened ? row?.answered === true : params.DialCallStatus === "completed") {
+              if (!memberScreened) await record({ answered: true });
+              return xml(HANG_UP);
+            }
+            if (!number || ENDED.has(params.CallStatus ?? "")) return xml(HANG_UP);
+            const from = callerOf(params.From);
+            const first = await firstOf(number, from);
+            return numberAnswer(number, first === "blocked" ? "today" : first, row?.id ?? null, row?.contact_id ?? null, from, true);
+          }
           if (screened) {
             // §9.1 (C286): the screened ring ended. Only the screen's press of 1 marks the call answered; nothing is written before the
             // receptionist is tried, so a caller who hangs up during its notice stays a missed call (status writes it, Nm1)

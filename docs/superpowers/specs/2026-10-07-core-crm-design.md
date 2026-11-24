@@ -94,6 +94,7 @@ Conventions:
 
 Rules:
 - Custom field values in `custom jsonb` are validated against `field_definitions` in server code (zod) on every write. A GIN index supports filtering on them.
+- Bounds (C576): text and url values take up to 5000 characters and email up to 254, counted in code points; the database refuses any new custom string past 5000 (CF001). A text field whose key is `zip`, ends in `_zip` or `_zip_code` (`zipcode` too) takes US ZIP codes only: 5 digits or ZIP+4. An edit re-checks only the values it changes. Imports keep the row: long text is cut to the bound, a ZIP missing its leading zeros (or a 9-digit one) is mended, and a value that still does not fit is left out with a warning.
 - Contacts are not unique on email or phone, because family members can share a phone number. Imports deduplicate by email first, then by phone, within one client.
 - Deleting a contact deletes its tasks, activities and consents, and unlinks its opportunities. The unlink uses `on delete set null (contact_id)` (Postgres 15+), so the composite key nulls only `contact_id` and keeps `client_id`. Hard deletes are used so privacy deletion requests can be honored.
 - A contact can be texted, emailed or called for a purpose only when its latest consent row for that channel and purpose is `granted`. Sub-project 1 only stores consents; sub-project 3 enforces them when sending.

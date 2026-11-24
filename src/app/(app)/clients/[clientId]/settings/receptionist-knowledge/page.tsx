@@ -1,7 +1,8 @@
 import { notFound } from "next/navigation";
 import { type GapRow, type KnowledgeRow, KnowledgeSettings } from "@/components/receptionist/knowledge";
 import { CODE_MESSAGES } from "@/lib/actions/common";
-import { isStatusOnly } from "@/lib/automation/content";
+import { aiOff } from "@/lib/automation/content";
+import { getOwnAgencyClient } from "@/lib/clients/own-agency";
 import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
 import { keptFacts } from "@/lib/receptionist/knowledge";
 import { GAPS_SHOWN } from "@/lib/receptionist/knowledge-words";
@@ -13,7 +14,8 @@ export const maxDuration = 60;
 
 // Settings → Receptionist → Knowledge (Task RXc-1; spec rx-receptionist-spec.md §8.6, §17): what the receptionist answers callers from.
 // Owners and admins only; anyone else gets a 404 (the database lets staff add questions and notes, off, for the gaps of RXc-2). Read with
-// the member's own session. Never for a funding, credit-repair or healthcare business (RC001: the receptionist is never theirs).
+// the member's own session. Never for a funding, credit-repair or healthcare business (RC001: the receptionist is never theirs). Ruling EN970
+// (F2-P): a funding client of Trifecta's own agency has it.
 // Task RXc-2: the open knowledge gaps, most asked first, then the newest; at most GAPS_SHOWN [A], and whether there are more.
 export default async function ReceptionistKnowledgePage({ params }: PageProps<"/clients/[clientId]/settings/receptionist-knowledge">) {
   const clientId = parseId((await params).clientId);
@@ -41,11 +43,13 @@ export default async function ReceptionistKnowledgePage({ params }: PageProps<"/
     client.pack_key ? supabase.from("packs").select("definition").eq("key", client.pack_key).eq("version", client.pack_version ?? 0).maybeSingle() : null,
   ]);
   const flags = (pack ? (row(pack, "load the pack") as { definition: { compliance_flags?: unknown } } | null)?.definition?.compliance_flags : null) ?? [];
-  const unavailable = isStatusOnly(client.pack_key) || (Array.isArray(flags) && flags.includes("hipaa")) ? CODE_MESSAGES.RC001! : null;
+  const off = aiOff(client.pack_key, client.pack_key === "funding" && (await getOwnAgencyClient(clientId)));
+  const unavailable = off || (Array.isArray(flags) && flags.includes("hipaa")) ? CODE_MESSAGES.RC001! : null;
   // fix round 1 (EN537, m7): the details shown are the ones the loader keeps (a name that fails a word check is left out of both)
   const facts = keptFacts({
     business: client.name,
     timeZone: client.timezone,
+    funding: client.pack_key === "funding", // C600 fix 2b
     hours: rows(hours, "load the business hours"),
     services: rows(services, "load the services"),
     calendars: rows(calendars, "load the calendars"),

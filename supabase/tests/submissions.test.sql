@@ -5,7 +5,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(262);
+select plan(267);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -376,8 +376,14 @@ select is((select status || ':' || channel || ':' || product || ':' || (stacking
   'the submission starts packaged, with its channel and product, and no stacking acknowledgement');
 select throws_ok($$select submission_package(deal, l2, 'Term loan', null, 'portal', false) from fx$$, 'CR022', null, 'a check that does not pass refuses the package');
 select throws_ok($$select submission_package(deal, l1, 'Term loan', null, 'fax', false) from fx$$, '22023', null, 'the channel is one the lenders use');
+-- C572: one open package per lender on a deal, checked under the deal lock, so two presses at the same moment cannot both make one
+select throws_ok($$select submission_package(deal, l1, 'Term loan', null, 'portal', false) from fx$$, 'CR042',
+  'This lender already has a package open on this deal. Find it in its row.', 'a second package for a lender while its first is open is refused');
 
+-- the stacking cases below package L1 on deal again: s1 (and then s2) are closed for that, as the superuser, and reopened after them, so
+-- the sends and decisions further down still have them
 reset role;
+update submissions set status = 'withdrawn' where channel = 'portal';
 update opportunities set custom = custom || '{"positions": 2}' where id = (select deal from fx);
 update lenders set bans_double_funding = true where id = (select l1 from fx);
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
@@ -389,6 +395,7 @@ select is((select stacking_ack_by::text || ':' || (stacking_ack_at is not null) 
 reset role;
 update opportunities set custom = custom || '{"positions": 0}' where id = (select deal from fx);
 update lenders set bans_double_funding = null where id = (select l1 from fx);
+update submissions set status = 'withdrawn' where channel = 'email';
 create temp table s as
 select
   (select id from submissions where channel = 'portal') as s1,
@@ -405,9 +412,10 @@ reset role;
 update submissions set status = 'withdrawn' where lender_id = (select l2 from fx);
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
 select lives_ok($$select submission_package(deal, l1, 'Term loan', null, 'api', false) from fx$$,
-  'a withdrawn submission is closed, and the lender''s own open submissions do not count');
+  'a withdrawn submission is closed');
 reset role;
 update lenders set bans_double_funding = null where id = (select l1 from fx);
+update submissions set status = 'packaged' where id in (select s1 from s union all select s2 from s);
 create temp table s3 as select (select id from submissions where channel = 'api') as id;
 grant select on s3 to authenticated;
 
@@ -512,7 +520,26 @@ select lives_ok($$select submission_set_status(submission_package(deal_mo, l1, '
   'a package never sent can be withdrawn');
 select is((select status || ':' || (submitted_at is null) from submissions where opportunity_id = (select deal_mo from fx)), 'withdrawn:true',
   '... and has no send time');
-select lives_ok($$select submission_package(deal, l1, 'Business credit card', 'Issuer B', 'portal', false) from fx$$, 'a card package for Issuer B');
+-- C572: L1's earlier packages on deal are all closed now (s1 funded, s2 declined, s3 withdrawn), so it may have another
+select is((select array_agg(status order by id) from submissions where opportunity_id = (select deal from fx) and lender_id = (select l1 from fx)),
+  array['funded', 'declined', 'withdrawn'], 'the lender''s packages on the deal are funded, declined and withdrawn');
+select lives_ok($$select submission_set_status(submission_package(deal, l1, 'Term loan', null, 'portal', false), 'withdrawn', null) from fx$$,
+  'once the lender''s earlier packages are closed, another is allowed (withdrawn again at once)');
+-- C572, cards (fix round 1, EN892): one package per issuer and card, as one authorization per issuer and card, so a card lender's open
+-- package for one issuer leaves room for another issuer, never a second for the same one
+reset role;
+select pg_temp.grant_auth('app_card_a', 'application', (select jsonb_build_object('opportunity_id', deal, 'lender_names', '["Example Capital (Demo)"]'::jsonb,
+  'product', 'Business credit card', 'issuer', 'Issuer A') from fx));
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select lives_ok($$select submission_package(deal, l1, 'Business credit card', 'Issuer A', 'portal', false) from fx$$, 'a card package for Issuer A');
+select lives_ok($$select submission_package(deal, l1, 'Business credit card', 'Issuer B', 'portal', false) from fx$$,
+  'a card package for Issuer B while the same lender''s Issuer A package is open');
+select throws_ok($$select submission_package(deal, l1, 'Business credit card', 'Issuer B', 'portal', false) from fx$$, 'CR042',
+  'This lender already has a package open on this deal. Find it in its row.', '... and a second for Issuer B while its first is open is refused');
+-- the card rows below are Issuer B's alone
+reset role;
+delete from submissions where issuer = 'Issuer A';
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
 select throws_ok($$select submission_set_status(id, 'offer', null) from submissions where product = 'Business credit card'$$,
   '22023', null, 'a package not yet sent has no decision');
 select throws_ok($$select submission_set_status(id, 'declined', 'credit') from submissions where product = 'Business credit card'$$,

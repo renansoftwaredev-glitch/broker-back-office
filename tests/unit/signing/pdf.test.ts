@@ -358,24 +358,37 @@ test("the certificate lists each signer's fields filled and when", async () => {
   expect(lines).toContain("Field filled: Initials, page 2, 2026-10-13 15:30:00 UTC");
 });
 
+// Task ES-2a (item 10)
+test("the certificate names each copy-only recipient and prints a chosen option or a number as filled", async () => {
+  const fields = [fieldOf({ kind: "dropdown", label: "Plan", value: "Growth plan" }), fieldOf({ kind: "number", label: "Seats", value: "-12.5" })];
+  const lines = certificateLines({ ...(await input({ fields, copies: [{ name: "Lee Counsel", email: "counsel@example.com" }, { name: null, email: "boss@example.com" }] })), pages: 3 }).join("\n");
+  expect(lines).toContain("Copy sent to: Lee Counsel <counsel@example.com> (does not sign)");
+  expect(lines).toContain("Copy sent to: boss@example.com (does not sign)");
+  expect(lines).toContain("Field filled: Plan, page 1, 2026-10-13 15:20:00 UTC: Growth plan");
+  expect(lines).toContain("Field filled: Seats, page 1, 2026-10-13 15:20:00 UTC: -12.5");
+});
+
 // ---------------------------------------------------------------- Task 85b fix round 1 (task-85b-review.md I2, I3, M2, M5, M8)
 
-// The strings drawn on a page (pdf-lib writes the standard fonts' text as hex), in Windows-1252 as written.
-function strings(doc: PDFDocument, index: number): string[] {
-  const contents = doc.getPage(index).node.Contents();
-  const streams = contents instanceof PDFArray ? Array.from({ length: contents.size() }, (_, i) => contents.lookup(i)) : [contents];
-  const text = streams.map((s) => new TextDecoder("latin1").decode(decodePDFRawStream(s as PDFRawStream).decode())).join("\n");
-  return [...text.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)].map((m) => Buffer.from(m[1]!, "hex").toString("latin1"));
+// The text drawn on a page as a reader extracts it (Task ES-2a: the copy draws with embedded Unicode fonts, through their ToUnicode maps).
+async function strings(bytes: Uint8Array, index: number): Promise<string[]> {
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const doc = await pdfjs.getDocument({ data: bytes.slice(), disableFontFace: true, useSystemFonts: false }).promise;
+  const content = await (await doc.getPage(index + 1)).getTextContent();
+  return content.items.flatMap((item) => ("str" in item && item.str.trim() ? [item.str] : []));
 }
 
-test("a value cut to its box is marked, and the certificate prints every value in full", async () => {
+test("a long value wraps and shrinks to fit its box; one that cannot fit at 6 pt is cut; the certificate prints every value in full", async () => {
   const long = "Acme Holdings International Limited Liability Company of Springfield";
   const fields = [fieldOf({ x: 0.1, w: 0.12, value: long, label: "Company" })];
-  const signed = await PDFDocument.load(await stampSigned(await input({ fields })));
-  const drawn = strings(signed, 0).filter((s) => s.startsWith("Acme"));
-  expect(drawn).toHaveLength(1);
-  expect(drawn[0]!.endsWith("\x85")).toBe(true); // Windows-1252's "…"
-  expect(drawn[0]!.length).toBeLessThan(long.length);
+  const drawn = (await strings(await stampSigned(await input({ fields })), 0)).filter((s) => !s.startsWith("Signed electronically") && !s.startsWith("Page "));
+  expect(drawn.length).toBeGreaterThan(1); // on several lines
+  expect(drawn.join(" ")).toBe(long);
+  const tiny = [fieldOf({ x: 0.1, w: 0.03, h: 0.008, value: long, label: "Company" })];
+  const cut = (await strings(await stampSigned(await input({ fields: tiny })), 0)).filter((s) => s.startsWith("A"));
+  expect(cut).toHaveLength(1);
+  expect(cut[0]!.endsWith("…")).toBe(true);
+  expect(cut[0]!.length).toBeLessThan(long.length);
   const lines = certificateLines({ ...(await input({ fields })), pages: 3 }).join(" ");
   expect(lines).toContain(`Field filled: Company, page 1, 2026-10-13 15:20:00 UTC: ${long}`);
 });
@@ -391,10 +404,11 @@ test("a value filled in from the record is the request's, never the signer's own
 
 test("with a drawn signature, the initials boxes get the typed initials, and the certificate says so", async () => {
   const fields = [fieldOf({ kind: "signature", page: 1, y: 0.5, value: "Ann Lee" }), fieldOf({ kind: "initials", page: 2, y: 0.5, w: 0.1, value: "AL" })];
-  const signed = await PDFDocument.load(await stampSigned(await input({ fields }, { method: "drawn", png: PNG_1x1 })));
+  const bytes = await stampSigned(await input({ fields }, { method: "drawn", png: PNG_1x1 }));
+  const signed = await PDFDocument.load(bytes);
   expect(marks(signed, 0).filter((m) => m.kind === "image")).toHaveLength(1);
   expect(marks(signed, 1).filter((m) => m.kind === "image")).toHaveLength(0);
-  expect(strings(signed, 1)).toContain("AL");
+  expect(await strings(bytes, 1)).toContain("AL");
   const lines = certificateLines({ ...(await input({ fields }, { method: "drawn", png: PNG_1x1 })), pages: 3 }).join("\n");
   expect(lines).toContain("Initials: typed from the signed name");
 });
@@ -444,4 +458,33 @@ test("the certificate names each hand-off from and to, and marks the earlier per
   const plain = certificateLines({ ...(await input()), pages: 3 }).join("\n");
   expect(plain).not.toContain("Handed ");
   expect(plain).not.toContain("| for ");
+});
+
+test("Task ES-2a (item 8): the certificate says which identity check each signer passed and when, or that none was asked", async () => {
+  const at = new Date("2026-11-22T15:04:05.000Z");
+  const lines = async (one: Partial<Signer>) => certificateLines({ ...(await input({}, one)), pages: 1 }).join("\n");
+  expect(await lines({ identity: { check: "access_code", at } })).toContain("Identity check: an access code the sender gave them, passed 2026-11-22 15:04:05 UTC");
+  expect(await lines({ email: "ann@example.com", identity: { check: "email_code", at } })).toContain("Identity check: a code emailed to ann@example.com, passed 2026-11-22 15:04:05 UTC");
+  expect(await lines({ identity: null })).toContain("Identity check: none, the emailed link alone");
+  expect(await lines({ inPersonHost: "mia@example.com", identity: { check: "email_code", at } })).toContain(
+    "Identity check: not asked, signed in person on the business's device with the host present",
+  );
+  const portal: CertificateEvent = { kind: "portal", at: at.toISOString(), ip: null, userAgent: null, email: null };
+  expect(await lines({ events: [portal] })).toContain("Identity check: not asked, signed in the applicant's own portal");
+  expect(await lines({ events: [{ ...portal, kind: "identity_passed" }] })).toContain("Identity check passed");
+});
+
+test("ES-2a fix round 1 (item 1): a portal signature says the emailed code it passed, and that it was signed in the portal", async () => {
+  const at = new Date("2026-11-22T15:04:05.000Z");
+  const lines = async (one: Partial<Signer>) => certificateLines({ ...(await input({}, one)), pages: 1 }).join("\n");
+  const sent: CertificateEvent = { kind: "sent", at: at.toISOString(), ip: null, userAgent: null, email: "ann@example.com" };
+  const portal: CertificateEvent = { ...sent, kind: "portal", email: null };
+  // a new portal request (its first event the portal's) and one staff emailed first (sent, then portal): both say what really happened
+  for (const events of [[portal], [sent, portal]]) {
+    const text = await lines({ email: "ann@example.com", events, identity: { check: "email_code", at, portal: true } });
+    expect(text).toContain("Identity check: a code emailed to ann@example.com, passed 2026-11-22 15:04:05 UTC, signed in the applicant's own portal");
+    expect(text).toContain("Signed through the applicant's own portal");
+  }
+  // a request staff emailed and the portal signed before the code was asked there: never "the emailed link alone"
+  expect(await lines({ events: [sent, portal], identity: null })).toContain("Identity check: not asked, signed in the applicant's own portal");
 });

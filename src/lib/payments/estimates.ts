@@ -3,12 +3,12 @@
 // estimate" step (automation/step.ts) and the page's answer route use it, and none of it is callable from the browser.
 //
 // The token is made by the server only (EN153/EN154), as the invoice's /i/ token is (invoice-link.ts): an HMAC-SHA256 of the estimate's
-// ids under LINK_TOKEN_SECRET, 43 base64url characters, a kind of its own ("e."), so an invoice token never opens an estimate. The
-// database keeps only its SHA-256 (estimate_issue_token, the service role). One estimate has one link: "Send again" sends the same one.
+// ids and its own key (SEC-1, src/lib/link-key.ts), 43 base64url characters, a kind of its own ("e."), so an invoice token never opens an estimate. The
+// database keeps only its SHA-256 (estimate_issue_link, the service role). One estimate has one link: "Send again" sends the same one.
 // The token is the link's only check: never logged, and stored copies mask it ([estimate link], EN14).
 import "server-only";
-import { createHmac } from "node:crypto";
 import { appUrl } from "@/lib/app-url";
+import { issueInvoiceToken, keyedToken } from "@/lib/link-key";
 import { formatMoney } from "@/lib/money";
 import { issueInvoiceLink } from "@/lib/payments/invoice-link";
 import { type PaymentRegistry, paymentRegistry } from "@/lib/payments/provider";
@@ -17,20 +17,13 @@ import { tokenHash } from "@/lib/proposals/token";
 import { perMinute } from "@/lib/rate-limit";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 
-const SECRET_MIN_BYTES = 32;
-
-/** The estimate's token. Throws LINK_SECRET_MISSING without a usable secret. */
-export function estimateToken(clientId: number, estimateId: number, secret = process.env.LINK_TOKEN_SECRET): string {
-  if (secret === undefined || Buffer.byteLength(secret, "utf8") < SECRET_MIN_BYTES) throw new Error("LINK_SECRET_MISSING");
-  return createHmac("sha256", secret).update(`e.${clientId}.${estimateId}`).digest("base64url");
-}
+/** The estimate's token under its key (null: linked before SEC-1). Throws LINK_SECRET_MISSING without a usable secret. */
+export const estimateToken = (clientId: number, estimateId: number, key: string | null, secret = process.env.LINK_TOKEN_SECRET): string =>
+  keyedToken("e", clientId, estimateId, key, secret);
 
 /** The estimate's absolute link, its hash made the estimate's own (an estimate of this client, not void). Throws on a database refusal. */
 export async function issueEstimateLink(db: ScopedDb, clientId: number, estimateId: number): Promise<string> {
-  const token = estimateToken(clientId, estimateId);
-  const { error } = await db.rpc("estimate_issue_token", { p_invoice_id: estimateId, p_token_hash: tokenHash(token) });
-  if (error) throw Object.assign(new Error("ESTIMATE_LINK"), { code: error.code });
-  return appUrl(`/e/${token}`);
+  return appUrl(`/e/${await issueInvoiceToken(db, "e", clientId, estimateId)}`); // LINK_EXPIRED: closed more than 30 days ago (I1)
 }
 
 const dayWords = (day: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" }).format(new Date(`${day}T00:00:00Z`));

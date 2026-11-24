@@ -18,7 +18,7 @@ export const fetchDetail: GrantJobHandler = async (job, { admin, deadline }) => 
   if (error) throw new Error(`Could not read a grant record (database error ${error.code ?? "unknown"})`);
   if (!row || row.source_key !== "grants_gov") return;
 
-  const backend = grantsGovBackend(process.env, { closeDefault: await sourceCloseDefault(admin, "grants_gov") });
+  const backend = grantsGovBackend(undefined, { closeDefault: await sourceCloseDefault(admin, "grants_gov") });
   let record: Awaited<ReturnType<typeof backend.fetch>>;
   try {
     record = await backend.fetch(row.source_id, deadline);

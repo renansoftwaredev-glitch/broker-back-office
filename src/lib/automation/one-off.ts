@@ -7,6 +7,7 @@
 // service role, through the scopedDb the caller gives.
 import "server-only";
 import { dbFailure, fail } from "@/lib/actions/common";
+import { appUrl } from "@/lib/app-url";
 import { bookingLink } from "@/lib/booking/links";
 import type { ActionResult } from "@/lib/actions/result";
 import { type EmailSender, emailSenderFor } from "@/lib/connectors/email";
@@ -21,6 +22,7 @@ import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { clientCopyProblem, contentCheck, isStatusOnly } from "./content";
 import { reasonText } from "./describe";
 import { classify, DbError, ProviderError } from "./errors";
+import { linkToken } from "./links";
 import { connectionProviders } from "./needs";
 import { type PlaceholderContext, renderText } from "./placeholders";
 import { connectionFailed } from "./step";
@@ -29,7 +31,7 @@ type Supabase = Awaited<ReturnType<typeof createServerSupabase>>;
 type Channel = "sms" | "email";
 
 const SMS_MAX = 1_600;
-const PURPOSE = "transactional"; // every one-off message: a member's own, the engine's client messages, invoices and booking emails
+const PURPOSE = "transactional"; // every one-off message: a member's own, the engine's client messages, invoices and booking emails (an offer email is marketing, F2-A0)
 // Texts the gate holds or blocks whose email may go now: the email has no quiet hours and its own consent rules
 const HOLD_EMAIL_OK = new Set(["QUIET_HOURS", "CAP_SMS", "CAP_MARKETING", "ZONE_NEEDED"]);
 
@@ -37,7 +39,9 @@ const HOLD_EMAIL_OK = new Set(["QUIET_HOURS", "CAP_SMS", "CAP_MARKETING", "ZONE_
 export type Recipient = {
   clientId: number;
   contactId: number;
-  client: { name: string; timezone: string; booking_url: string | null; review_url: string | null; pack_key: string | null; demo: boolean };
+  // demo: a demo agency (sends recorded, never sent); typedDemo: a demo prospect's client, which sends nothing at all (DS-9; readRecipient sets it,
+  // a recipient built by hand leaves it to the send gate's DEMO_CLIENT)
+  client: { name: string; timezone: string; booking_url: string | null; review_url: string | null; pack_key: string | null; demo: boolean; typedDemo?: boolean };
   contact: { first_name: string | null; last_name: string | null; email: string | null };
   location: { phone: string | null; address: string | null } | null;
   settings: Tables<"messaging_settings"> | null;
@@ -48,13 +52,14 @@ export async function readRecipient(supabase: Supabase, contactId: number): Prom
   if (error) throw new DbError("read the contact", error.code);
   if (!contact) return null;
   const clientId = contact.client_id;
-  const [client, location, settings, page] = await Promise.all([
+  const [client, location, settings, page, typedDemo] = await Promise.all([
     supabase.from("clients").select("name, timezone, booking_url, review_url, pack_key, agencies!clients_agency_id_fkey(is_demo)").eq("id", clientId).maybeSingle(),
     supabase.from("locations").select("phone, address").eq("client_id", clientId).order("id").limit(1).maybeSingle(),
     supabase.from("messaging_settings").select("*").eq("client_id", clientId).maybeSingle(),
     supabase.rpc("client_booking_path", { p_client_id: clientId }), // Task R5b-3: {{business.booking_link}}, the default booking page
+    supabase.rpc("client_is_demo", { p_client_id: clientId }), // DS-9 fix round 1 (EN846 I2)
   ]);
-  for (const [what, result] of [["the client", client], ["its location", location], ["its sending rules", settings], ["its booking link", page]] as const) {
+  for (const [what, result] of [["the client", client], ["its location", location], ["its sending rules", settings], ["its booking link", page], ["the demo line", typedDemo]] as const) {
     if (result.error) throw new DbError(`read ${what}`, result.error.code);
   }
   if (!client.data) return null;
@@ -62,7 +67,7 @@ export async function readRecipient(supabase: Supabase, contactId: number): Prom
   return {
     clientId,
     contactId,
-    client: { ...rest, booking_url: bookingLink(page.data, rest.booking_url), demo: agencies?.is_demo === true },
+    client: { ...rest, booking_url: bookingLink(page.data, rest.booking_url), demo: agencies?.is_demo === true, typedDemo: typedDemo.data === true },
     contact: { first_name: contact.first_name?.trim() || null, last_name: contact.last_name?.trim() || null, email: contact.email?.trim() || null },
     location: location.data ?? null,
     settings: settings.data ?? null,
@@ -122,6 +127,13 @@ export type OneOff = {
   // goes only for status_update and appointment_reminder). Set only by src/lib/connectors/client-messages.ts, from the queued row, never
   // from a request, a workflow step, Auto-pilot or a person (tests/unit/funding/text-key.test.ts pins it; message_begin refuses it with one)
   queuedTemplate?: TemplateKey;
+  // Ruling EN968 (F2-N fix round 1): a person's own typed text (the composer's and the contact page's Send, Send later's drain), never a
+  // suggestion's, Auto-pilot's or a payment request's. On a funding account the gate lets it go to anyone who agreed to texts unless it
+  // reads as an offer (FUNDING_TEXT_OFFER); message_begin refuses it with anything but a member's own transactional text
+  typed?: boolean;
+  // Task F2-A0 (funding spec G5): marketing, an offer email of client-messages.ts only (server code, from the template's class, never from a
+  // request): the content gate's Reg Z terms, the contact's unsubscribe line and one-click pair, the footer or FN001, the gate's marketing consent
+  purpose?: "marketing";
 };
 
 /** sent: the sender took it (demo: a demo agency, nothing sent); a lost outcome is `unknown`. */
@@ -171,6 +183,9 @@ type Senders = { sms?: SmsSender | null; email?: EmailSender | null };
 // copy rules, the placeholders, the content gate, the length and a connected sender.
 function prepare(db: ScopedDb, to: Recipient, message: OneOff, senders: Senders) {
   const { channel } = message;
+  // DS-9 fix round 1 (EN846 I2): a typed demo client first, in its own words, never "No account is connected" (an invitation to connect a live
+  // account to it): a series' Tell, Auto-pilot, Send later's tick, a booking's email
+  if (to.client.typedDemo) return refused("DEMO_CLIENT");
   const texts = { subject: channel === "email" ? message.subject : "", body: message.body };
   const statusOnly = isStatusOnly(to.client.pack_key);
   if (statusOnly && !message.rendered && Object.values(texts).some((text) => clientCopyProblem(text))) return refused("CLIENT_COPY_CLAIM");
@@ -182,7 +197,8 @@ function prepare(db: ScopedDb, to: Recipient, message: OneOff, senders: Senders)
   // Task F1-2a: final text (a system email) masks each value it holds, as a rendered one would (its link becomes "[your link]")
   const stored = !message.masked ? out : message.rendered ? maskValues(out, values, message.masked) : render(texts, context(to, { ...values, ...message.masked }));
   if (!stored.ok) return refused(stored.code, { key: stored.key });
-  const gate = { channel, purpose: "transactional" as const, firstSms: false, businessName: to.client.name };
+  const purpose: "marketing" | "transactional" = message.purpose ?? PURPOSE;
+  const gate = { channel, purpose, firstSms: false, businessName: to.client.name };
   for (const text of [out.subject, out.body]) {
     const check = contentCheck(text, gate);
     if (!check.ok) return refused(check.code);
@@ -212,11 +228,28 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
   const { gate, provider, sms, email, statusOnly } = ready;
   let { out, stored } = ready;
   const { client, settings } = to;
+  const { purpose } = gate;
+  // Task F2-A0 (funding spec G5, F1 §9): a marketing email carries the contact's unsubscribe line and the one-click pair (RFC 8058), as the
+  // engine's marketing email does (step.ts), above the footer; the stored copy reads [unsubscribe link] (private.redact_text). With no app
+  // address or link secret it is refused in that code, before the gate
+  let headers: Record<string, string> | undefined;
+  if (channel === "email" && purpose === "marketing") {
+    let link: string;
+    try {
+      link = appUrl(`/u/${linkToken("u", { c: to.clientId, k: to.contactId })}`);
+    } catch (error) {
+      if (error instanceof Error && (error.message === "APP_URL_MISSING" || error.message === "LINK_SECRET_MISSING")) return refused(error.message);
+      throw error;
+    }
+    out = { ...out, body: `${out.body}\n\nUnsubscribe: ${link}` };
+    stored = { ...stored, body: `${stored.body}\n\nUnsubscribe: ${link}` };
+    headers = { "List-Unsubscribe": `<${link}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" };
+  }
   // Task F1-1, Ruling EN650 (funding spec §9): every email a funding client sends here (a member's message or reply, Send later, an
   // invoice, a booking's email, a client message) ends with its footer, in the email and its stored copy, once: no caller adds its own
   // (the engine's email step and the signing emails, which add theirs, never come here). Warn first, refuse only marketing (FN001; a
-  // one-off is always transactional): with no address it goes without it, and the owners and admins are told once it went (fix round 1,
-  // EN652 m1: an email the gate blocks or the sender refuses raises nothing).
+  // one-off is transactional but for an offer email, F2-A0): with no address it goes without it, and the owners and admins are told once it
+  // went (fix round 1, EN652 m1: an email the gate blocks or the sender refuses raises nothing).
   let footerMissing = false;
   if (channel === "email" && client.pack_key === FUNDING_PACK) {
     let footer: string | null;
@@ -225,7 +258,7 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
     } catch (error) {
       throw new DbError("read the broker profile", (error as { code?: string }).code);
     }
-    const footed = footedEmail(out.body, footer, PURPOSE);
+    const footed = footedEmail(out.body, footer, purpose);
     if (!footed.ok) return refused(footed.code);
     footerMissing = footed.warn;
     const tail = footed.body.slice(out.body.length); // the footer paragraph, or nothing: the stored copy (its masks kept) ends the same
@@ -235,7 +268,7 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
 
   const send = {
     channel,
-    purpose: PURPOSE,
+    purpose,
     ...(statusOnly && channel === "sms" && { content_class: message.contentClass ?? "status" }),
     provider: provider ?? "demo",
     subject: channel === "email" ? stored.subject : null,
@@ -250,6 +283,7 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
     ...(message.system === "booking" && { appointment_id: message.appointmentId }),
     ...(message.receptionistSession && { receptionist_session: message.receptionistSession, from: message.from ?? null }),
     ...(message.queuedTemplate && { template: message.queuedTemplate }),
+    ...(message.typed && channel === "sms" && { typed: true }),
   };
   // EN279: a copy to a contact of this client follows that contact's email opt-out and Do not disturb, refused like the gate refuses (an
   // address that is no contact's goes). Checked for a new request only: one already begun is message_begin's to answer.
@@ -266,14 +300,16 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
   }
   const { data, error } = await db.rpc("message_begin", { p_contact_id: to.contactId, p_send: send as Json });
   if (error) throw new DbError("check the sending rules", error.code);
-  const begun = data as { go?: boolean; existing?: string; message_id?: number; first_sms?: boolean; to?: string; decision?: string; reason?: string; until?: string; fallback?: string };
+  const begun = data as { go?: boolean; existing?: string; message_id?: number; first_sms?: boolean; to?: string; decision?: string; reason?: string; until?: string; fallback?: string; detail?: { match?: unknown } };
   if (begun.existing === "failed") return refused("ALREADY_FAILED");
   if (begun.existing === "unknown") return refused("SEND_UNKNOWN", { messageId: begun.message_id }); // review M3: a lost send is never "Sent."
   if (begun.existing) return { ok: true, status: begun.existing, messageId: begun.message_id! };
   if (!begun.go) {
     const reason = begun.reason ?? "GATE_ERROR";
     const offer = channel === "sms" && to.contact.email !== null && (begun.decision === "hold" ? HOLD_EMAIL_OK.has(reason) : begun.fallback === "email");
-    return refused(reason, { until: begun.decision === "hold" ? begun.until : undefined, emailInstead: offer });
+    // fix round 2 (re-review M3): a funding offer's refusal names what tripped it
+    const match = reason === "FUNDING_TEXT_OFFER" && typeof begun.detail?.match === "string" ? begun.detail.match : undefined;
+    return refused(reason, { until: begun.decision === "hold" ? begun.until : undefined, emailInstead: offer, ...(match && { key: match }) });
   }
   const messageId = begun.message_id!;
   // the number this text goes from, so the composer starts from it next time (Task R4a-2), and who an email was copied to (fix round 1,
@@ -314,7 +350,7 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
     if (client.demo) providerId = "demo";
     else if (email) {
       const copies = { ...(message.cc?.length && { cc: message.cc }), ...(message.bcc?.length && { bcc: message.bcc }) };
-      providerId = (await email.send({ clientId: to.clientId, to: String(begun.to), subject: out.subject, body, idempotencyKey: `trifecta-message-${message.requestId}`, contactId: to.contactId, ...copies })).providerId;
+      providerId = (await email.send({ clientId: to.clientId, to: String(begun.to), subject: out.subject, body, idempotencyKey: `trifecta-message-${message.requestId}`, contactId: to.contactId, ...copies, ...(headers && { headers }) })).providerId;
     } else providerId = (await sms!.send({ clientId: to.clientId, to: String(begun.to), body, messageId, ...(message.from && { from: message.from }) })).providerId;
   } catch (failure) {
     const code = failure instanceof ProviderError && /^[A-Z0-9_]{1,64}$/.test(failure.code) ? failure.code : "UNEXPECTED";
@@ -357,11 +393,16 @@ const MESSAGE_WORDS: Record<string, string> = {
   ALREADY_FAILED: "This message was not sent. Close the form and open it again to send a new one.",
 };
 
+/** Ruling EN968: a funding text that reads as an offer, with what tripped it (fix round 2, re-review M3: the gate's first match). */
+export const fundingOfferWords = (match?: string | null): string =>
+  `Send offers and amounts by email, not text.${match ? ` (It mentions "${match}".)` : ""}`;
+
 /** A refused one-off message in words, with the email offer for a text. */
 export function oneOffWords(result: Extract<OneOffResult, { ok: false }>, channel: Channel, timeZone: string): string {
   const what = channel === "sms" ? "text" : "email";
   let words: string;
   if (result.code === "SEND_UNKNOWN") words = `It is not known whether the ${what} was sent${result.key ? ` (${reasonText(result.key)})` : ""}. Ask the contact before you send it again.`;
+  else if (result.code === "FUNDING_TEXT_OFFER") words = fundingOfferWords(result.key);
   else if (Object.hasOwn(MESSAGE_WORDS, result.code)) words = MESSAGE_WORDS[result.code]!;
   else if (result.code === "NO_CONSENT") words = `This contact has not agreed to ${channel === "sms" ? "texts" : "email"}.`;
   else if (result.until) words = `${capital(reasonText(result.code))}, so it cannot go now. It can go ${formatDateTime(result.until, timeZone)}.`;
@@ -386,5 +427,10 @@ export async function oneOffAction(db: ScopedDb, to: Recipient, message: OneOff)
   return answer(result, message.channel, to.client.timezone);
 }
 
-const answer = (result: Extract<OneOffResult, { ok: false }>, channel: Channel, timeZone: string) =>
-  ({ ok: false as const, error: oneOffWords(result, channel, timeZone), ...(result.emailInstead && { emailInstead: true }) });
+// consent (Ruling EN968): a text refused for want of text consent, so the composer offers "They agreed to texts"
+const answer = (result: Extract<OneOffResult, { ok: false }>, channel: Channel, timeZone: string) => ({
+  ok: false as const,
+  error: oneOffWords(result, channel, timeZone),
+  ...(result.emailInstead && { emailInstead: true }),
+  ...(result.code === "NO_CONSENT" && channel === "sms" && { consent: true }),
+});

@@ -140,8 +140,24 @@ export function briefInputsOf(sets: EvalSets): { key: string; inputs: ReturnType
   });
 }
 
-/** The calls a run makes, one entry each. L1: every step on the gold sets. L2: extract and infer on E3, E4, E10. L3: the support checks. L4: the largest NOFO end to end. L5: E7's requests. */
-export function plannedCalls(run: LiveRun, sets: EvalSets): PlannedCall[] {
+const ONLY_SETS = ["e1", "e3", "e4", "e10"] as const;
+/** FR-6 (--only): the sections each name selects: a set (its recorded fixture's sections), a document (a NOFO id or an E10 profile key) or
+ * one section by its key. A name that selects none is an error, so a typo never plans an empty run. */
+export function onlySections(sections: EvalSection[], sets: EvalSets, names: readonly string[]): EvalSection[] {
+  const inSet = (name: string, s: EvalSection) =>
+    (ONLY_SETS as readonly string[]).includes(name) && (s.set === name || (s.set === "e3e4" && s.key in answersOf(sets.recorded[name as SetKey])));
+  const named = (name: string, s: EvalSection) => s.key === name || s.nofo === name || inSet(name, s);
+  for (const name of names) if (!sections.some((s) => named(name, s))) throw new Error(`--only: ${name} selects no section (sets: ${ONLY_SETS.join(", ")}, a document or a section key).`);
+  return sections.filter((s) => names.some((name) => named(name, s)));
+}
+/** FR-6 round 2: the selected sections of each document whose every section is selected, so its infer call reads the whole document. */
+export const wholeDocSections = (selected: EvalSection[], all: EvalSection[]): EvalSection[] =>
+  selected.filter((s) => all.filter((a) => a.nofo === s.nofo).every((a) => selected.some((x) => x.key === a.key)));
+
+/** The calls a run makes, one entry each. L1: every step on the gold sets. L2: extract and infer on E3, E4, E10. L3: the support checks. L4: the largest NOFO end to end. L5: E7's requests.
+ * With `only` (FR-6), extract and support on the sections it names, infer on each document whose sections are all named, and no brief.
+ * `withInfer` false (FR-6 round 3, --no-infer): no infer call in any run. */
+export function plannedCalls(run: LiveRun, sets: EvalSets, only?: readonly string[], withInfer = true): PlannedCall[] {
   const sections = sectionsOf(sets);
   const extract = (list: EvalSection[]): PlannedCall[] =>
     list.map((s) => ({ kind: "grant_extract", key: s.key, size: sized("grant_extract", EXTRACT_SYSTEM, extractInput({ heading: s.heading, section_kind: s.kind as never, text: s.text }, s.doc)) }));
@@ -151,12 +167,16 @@ export function plannedCalls(run: LiveRun, sets: EvalSets): PlannedCall[] {
       return input ? [{ kind: "grant_support" as const, key: s.key, size: sized("grant_support", SUPPORT_SYSTEM, input) }] : [];
     });
   const infer = (list: EvalSection[]): PlannedCall[] =>
-    inferDocs(list, sets).map((d) => ({ kind: "grant_infer" as const, key: d.key, size: sized("grant_infer", INFER_SYSTEM, inferOf(d.items, d.patterns)) }));
+    (withInfer ? inferDocs(list, sets) : []).map((d) => ({ kind: "grant_infer" as const, key: d.key, size: sized("grant_infer", INFER_SYSTEM, inferOf(d.items, d.patterns)) }));
   const briefs = (): PlannedCall[] =>
     briefInputsOf(sets).flatMap(({ key, inputs }) => {
       const codes = codeClaims(inputs);
       return ([0, 1, 2, 3] as const).map((call) => ({ kind: "grant_brief" as const, key: `${key}/${call}`, size: sized("grant_brief", BRIEF_SYSTEM, briefInput(call, inputs, codes)) }));
     });
+  if (only) {
+    const some = onlySections(sections, sets, only);
+    return [...extract(some), ...support(some), ...infer(wholeDocSections(some, sections))];
+  }
   switch (run) {
     case "L1": return [...extract(sections), ...support(sections), ...infer(sections), ...briefs()];
     case "L2": {
@@ -179,8 +199,8 @@ export function plannedCalls(run: LiveRun, sets: EvalSets): PlannedCall[] {
 }
 
 /** The most a run can cost: each call at worstCaseMicrocents on its step's model, summed and rounded up to whole cents. */
-export function planLiveRun(run: LiveRun, sets: unknown): { calls: number; estimateCents: number } {
-  const calls = plannedCalls(run, sets as EvalSets);
+export function planLiveRun(run: LiveRun, sets: unknown, only?: readonly string[], withInfer = true): { calls: number; estimateCents: number } {
+  const calls = plannedCalls(run, sets as EvalSets, only, withInfer);
   const microcents = calls.reduce((sum, c) => sum + worstCaseMicrocents(c.size, AI_MODELS[c.kind]), 0);
   return { calls: calls.length, estimateCents: Math.ceil(microcents / 1_000_000) };
 }

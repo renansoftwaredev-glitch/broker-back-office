@@ -7,11 +7,12 @@ import type { ActionKey, HeadlineAction, Part } from "@/lib/funding/headline";
 // The headline card (spec §17.1 item 2): the sentence of two short clauses (the page's second heading, after the business name), the facts
 // line from records only, the next action(s) and the route. An action goes to its phase ("#phase-lenders" opens it), a header panel
 // ("#panel-edit"), a call or the contact's messages (Send a message on the contact page).
-export function HeadlineCard({ sentence, facts, actions, hrefs, route }: {
+export function HeadlineCard({ sentence, facts, actions, hrefs, move = null, route }: {
   sentence: string[];
   facts: Part[][];
   actions: HeadlineAction[];
-  hrefs: { call: string | null; email: string | null; programs: string };
+  hrefs: { call: string | null; email: string | null; programs: string; renewal: string | null };
+  move?: ReactNode; // F2-J (ruling EN941, 5): the move in one press, the header's stage button, in place of the link to Move to another stage
   route: ReactNode;
 }) {
   const href = (key: ActionKey): string | null =>
@@ -21,6 +22,8 @@ export function HeadlineCard({ sentence, facts, actions, hrefs, route }: {
       ? hrefs.call
       : key === "email"
         ? hrefs.email
+        : key === "renewal_deal"
+        ? hrefs.renewal // F2-F fix round 1 (M7): the renewal deal itself
         : ({
               documents: "#phase-documents",
               review: "#phase-review",
@@ -29,9 +32,14 @@ export function HeadlineCard({ sentence, facts, actions, hrefs, route }: {
               edit: "#panel-edit",
               move: "#panel-move",
               mark_funded: "#panel-funded",
-              invoice_fee: "#phase-funded",
+              record_bill: "#phase-funded",
+              add_late_fee: "#phase-funded",
+              mark_paid: "#phase-funded",
               missing: "#missing",
-              application: "#panel-application",
+              application: "#phase-apply", // F2-H: Send the application, or Copy link (the e-sign stays in the header)
+              watch: "#panel-watch", // F2-E: the header's "What did you find?" panel
+              growth: "#growth", // C570: the growth card
+              renewal: "#renewal", // F2-F: the Funded phase's Paid down block
             } as const)[key];
   const links = actions.flatMap((a) => {
     const to = href(a.key);
@@ -66,16 +74,20 @@ export function HeadlineCard({ sentence, facts, actions, hrefs, route }: {
         </div>
         {links.length > 0 && (
           <div className="flex min-w-68 flex-col items-stretch gap-2 @max-3xl:min-w-0 @max-3xl:flex-row @max-3xl:flex-wrap max-md:flex-col">
-            {links.map((a, i) => (
-              <a
-                key={a.key}
-                href={a.to}
-                className={cn(buttonVariants({ variant: i === 0 ? "default" : "outline" }), "h-11 px-4 text-[0.9375rem] max-md:w-full")}
-              >
-                {a.key === "call" ? <Phone aria-hidden="true" /> : a.key === "email" ? <Mail aria-hidden="true" /> : null}
-                {a.label}
-              </a>
-            ))}
+            {links.map((a, i) =>
+              a.key === "move" && move ? (
+                <div key={a.key}>{move}</div>
+              ) : (
+                <a
+                  key={a.key}
+                  href={a.to}
+                  className={cn(buttonVariants({ variant: i === 0 ? "default" : "outline" }), "h-11 px-4 text-[0.9375rem] max-md:w-full")}
+                >
+                  {a.key === "call" ? <Phone aria-hidden="true" /> : a.key === "email" ? <Mail aria-hidden="true" /> : null}
+                  {a.label}
+                </a>
+              ),
+            )}
           </div>
         )}
       </div>

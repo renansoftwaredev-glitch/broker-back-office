@@ -164,7 +164,7 @@ const REFUSALS: Record<string, string> = {
   MALWARE: "This file did not pass the malware check, so it cannot be opened.", // grants Task 11 (T11-c): infected or scan_failed (spec §11)
 };
 
-type OpenResult = { url: string; key: string; file_name: string; class: VaultClass } | { value: string } | { stepUp: true };
+type OpenResult = { url: string; key: string; file_name: string; class: VaultClass; mime: string } | { value: string } | { stepUp: true };
 
 // Opens a document (a signed URL and its data key; the browser fetches and unseals it) or a value (unsealed here). The database refuses
 // without the vault power, a reason or an authenticator code in this sign-in (C490: once per sign-in), and logs the attempt first. STEP_UP
@@ -193,11 +193,11 @@ export async function openVaultItem(input: {
         return { ok: true, data: { value: new TextDecoder().decode(plain) } };
       }
       // the file name and the client are on the row, which the caller can read now that the database let them open it
-      const { data: doc, error: docError } = await supabase.from("vault_documents").select("client_id, file_name").eq("id", data.id).maybeSingle();
+      const { data: doc, error: docError } = await supabase.from("vault_documents").select("client_id, file_name, mime").eq("id", data.id).maybeSingle();
       if (docError) throw vaultFailure(docError, "open this item");
       if (!doc) throw fail(REFUSALS.NO_ACCESS!);
       const url = await signedDownload(doc.client_id, opened.storage_path);
-      return { ok: true, data: { url, key: toBase64(dataKey), file_name: doc.file_name, class: opened.class } };
+      return { ok: true, data: { url, key: toBase64(dataKey), file_name: doc.file_name, class: opened.class, mime: doc.mime } };
     } catch (caught) {
       // a wrapped key or value that does not open: tampered with, moved to another row, or the wrong KEK
       if (!(caught instanceof VaultCryptoError)) throw caught;

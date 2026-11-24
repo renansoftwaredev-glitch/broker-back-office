@@ -1,7 +1,9 @@
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { AppSidebar } from "@/components/app-sidebar";
 import { TopBar } from "@/components/top-bar";
-import { canManageBilling, getClaims, getDemoProspectClientIds, getShell, getTrifectaClientIds } from "@/lib/data/load";
+import { canManageBilling, getClaims, getDemoLineOpen, getDemoProspectClientIds, getShell, getTrifectaClientIds } from "@/lib/data/load";
+import { NAV_COOKIE, readNavCookie } from "@/lib/nav";
 import { toEntitlements } from "@/lib/plans/entitlements";
 import { toSidebarClients } from "@/lib/shell";
 
@@ -10,7 +12,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // The shell's reads (one rpc, Task 99) start with the claims check, not after it: they go through row-level security (which needs aal2), so
   // a session without full MFA reads nothing, and nothing is rendered before the redirects below. The pages of this render take their
   // client, roles and plan from the same answer (getShell).
-  const [data, shell] = await Promise.all([getClaims(), getShell()]);
+  const [data, shell, jar] = await Promise.all([getClaims(), getShell(), cookies()]);
   if (!data) redirect("/login");
   if (data.claims.aal !== "aal2") redirect("/mfa");
 
@@ -23,14 +25,28 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const offer = canManageBilling(roles);
   const owner = roles.some((member) => member.role === "owner");
   const clients = shell?.clients ?? [];
-  // Task DS-4: an owner's demo prospects' clients, which the switcher leaves out (only owners read the rows); a failed read is logged with its
-  // code and marks none
-  const prospects = owner && clients.length > 0
-    ? await getDemoProspectClientIds().catch((error: unknown) => {
-        console.error("could not mark the demo line's clients", { code: (error as { code?: string }).code ?? "UNEXPECTED" });
-        return new Set<number>();
-      })
-    : new Set<number>();
+  // Task P-1 (EN867): the asks below go out together, one round trip instead of several.
+  const [prospects, trifecta, demoLine] = await Promise.all([
+    // Task DS-4: an owner's demo prospects' clients, which the switcher leaves out (only owners read the rows); a failed read is logged with
+    // its code and marks none
+    owner && clients.length > 0
+      ? getDemoProspectClientIds().catch((error: unknown) => {
+          console.error("could not mark the demo line's clients", { code: (error as { code?: string }).code ?? "UNEXPECTED" });
+          return new Set<number>();
+        })
+      : new Set<number>(),
+    // Task R6a-7: Trifecta's own account (its menu has Prospecting), in one ask, made only when an ai-agency account is listed; a failed ask
+    // leaves Prospecting out
+    // Task R6a-7 fix round 1 (EN462, R11): a failed read is logged with its code, as getShell's is; Prospecting then stays out (fail closed)
+    clients.some((c) => c.pack_key === "ai-agency")
+      ? getTrifectaClientIds().catch((error: unknown) => {
+          console.error("could not mark Trifecta's own account", { code: (error as { code?: string }).code ?? "UNEXPECTED" });
+          return new Set<number>();
+        })
+      : new Set<number>(),
+    // AIO-1 fix round 1: the Demo line link only for an owner of our own agency (demo_line_open, as the page asks); a failed ask hides it
+    owner ? getDemoLineOpen().catch(() => false) : false,
+  ]);
   const listed = toSidebarClients(clients, shell?.packs ?? [], prospects);
   const entitlements = new Map((shell?.entitlements ?? []).map((row) => [row.client_id, toEntitlements(row)]));
   const approvals = new Map<number, number>();
@@ -38,15 +54,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // The sidebar and the top bar are client components, so their props reach the browser: they get the module part only, never `usage`.
   // owner or admin of each client's own agency (the palette's owner-and-admin settings, Task 96 review M5)
   const agencyOf = new Map(clients.map((c) => [c.id, c.agency_id]));
-  // Task R6a-7: Trifecta's own account (its menu has Prospecting), in one ask, made only when an ai-agency account is listed; a failed ask
-  // leaves Prospecting out
-  // Task R6a-7 fix round 1 (EN462, R11): a failed read is logged with its code, as getShell's is; Prospecting then stays out (fail closed)
-  const trifecta = listed.some((c) => c.packKey === "ai-agency")
-    ? await getTrifectaClientIds().catch((error: unknown) => {
-        console.error("could not mark Trifecta's own account", { code: (error as { code?: string }).code ?? "UNEXPECTED" });
-        return new Set<number>();
-      })
-    : new Set<number>();
+  const navGroups = readNavCookie(jar.get(NAV_COOKIE)?.value);
   const sidebarClients = listed.map((client) => {
     const own = entitlements.get(client.id);
     const agency = agencyOf.get(client.id);
@@ -64,9 +72,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       </a>
       <div className="flex flex-1">
         {/* null: the shell read failed, so the list is unknown, not empty (a client page keeps its menu: QA-1 fix round 1, M2) */}
-        <AppSidebar clients={shell ? sidebarClients : null} offer={offer} owner={owner} />
+        {/* UI-1 (EN858): the menu's groups as the person folded or opened them */}
+        <AppSidebar clients={shell ? sidebarClients : null} offer={offer} owner={owner} demoLine={demoLine} navGroups={navGroups} />
         <div className="flex min-w-0 flex-1 flex-col">
-          <TopBar email={data.claims.email ?? "Account"} clients={shell ? sidebarClients : null} offer={offer} owner={owner} tasks={shell ? shell.open_tasks : null} />
+          <TopBar email={data.claims.email ?? "Account"} clients={shell ? sidebarClients : null} offer={offer} owner={owner} demoLine={demoLine} tasks={shell ? shell.open_tasks : null} navGroups={navGroups} />
           {/* A page with a button pinned to the bottom of a phone screen keeps its last line clear of it (Task 98-1). A utility, so it wins
               over pb-10 (as a component rule it never applied: QA-1 G20). */}
           <main id="main" tabIndex={-1} className="flex-1 px-4 pt-7 pb-10 outline-none max-md:has-[[data-pinned-bar]]:pb-24 md:px-8">

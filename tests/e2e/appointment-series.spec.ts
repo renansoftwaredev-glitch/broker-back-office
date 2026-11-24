@@ -181,7 +181,6 @@ test.describe.serial("repeating bookings", () => {
   });
 
   test("the booking page repeats only when the calendar lets it: the words before Book, the visits after", async ({ page }) => {
-    test.setTimeout(90_000);
     const slug = sql<{ s: string }>(`update clients set booking_slug = 'e2e-repeat' where id = ${clientId} returning booking_slug as s`)[0]!.s;
     sql(`update calendars set repeat_booking = true where client_id = ${clientId} and slug = 'tune-up' returning id`);
     sql("delete from private.booking_hits returning id"); // every page of the run comes from this machine's one address

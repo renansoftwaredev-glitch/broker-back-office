@@ -107,9 +107,10 @@ export type PublishError = { nodeId: string | null; code: string; message: strin
 const nodeId = z.string().regex(/^n_[a-z0-9]{6,16}$/, "A step id is n_ and 6 to 16 lowercase letters or digits");
 const triggerId = z.string().regex(/^t_[a-z0-9]{6,16}$/, "A trigger id is t_ and 6 to 16 lowercase letters or digits");
 
-// `Record<ContentClass, true>` fails to compile when F adds or drops a class, so this list cannot drift from `ContentClass`.
-const CONTENT_CLASSES: Record<ContentClass, true> = { status: true, document: true, stip: true, appointment: true };
-const contentClass = z.custom<ContentClass>((value) => typeof value === "string" && Object.hasOwn(CONTENT_CLASSES, value), "Choose a message type");
+// `Record<...>` fails to compile when F adds or drops a class, so this list cannot drift from `ContentClass`. F2-A0: offer is a client
+// message's class only (an email, never a text), so no workflow step carries it.
+const CONTENT_CLASSES: Record<Exclude<ContentClass, "offer">, true> = { status: true, document: true, stip: true, appointment: true };
+const contentClass = z.custom<Exclude<ContentClass, "offer">>((value) => typeof value === "string" && Object.hasOwn(CONTENT_CLASSES, value), "Choose a message type");
 
 // The node schema refers to itself through these getters, so a list of nodes is made on first use, once.
 let nodeListSchema: z.ZodType<WorkflowNode[]> | undefined;

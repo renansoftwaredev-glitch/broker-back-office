@@ -100,6 +100,13 @@ export function resolveService(services: readonly Service[], name: string | null
   const wanted = name ? plainName(name) : "";
   return wanted ? (services.find((service) => plainName(service.name) === wanted) ?? null) : null;
 }
+/** DS-8 round 3 (EN831): the service a visit line names, for code's own find_times: the one active service every word of whose name the
+ *  line holds; else the first that books by voice (no deposit, I6); else null (times for any service) */
+export function visitService(services: readonly Service[], text: string): Service | null {
+  const words = new Set(plainName(text).split(" "));
+  const named = services.filter((service) => plainName(service.name).split(" ").every((word) => words.has(word)));
+  return named.length === 1 ? named[0]! : (services.find((service) => !service.deposit) ?? null);
+}
 const byId = (services: readonly Service[], id: number | null) => (id === null ? null : (services.find((service) => service.id === id) ?? null));
 /** I6: a service with a deposit is never booked by voice (its texted booking page takes the deposit). By id (C3). */
 export const depositService = (services: readonly Service[], id: number | null) => byId(services, id)?.deposit === true;

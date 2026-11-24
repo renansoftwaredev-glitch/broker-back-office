@@ -5,7 +5,7 @@ import type { Json } from "@/lib/database.types";
 import { appUrl } from "@/lib/app-url";
 import { changePaths } from "@/lib/booking/words";
 import { loadFacts } from "@/lib/automation/conditions";
-import { isStatusOnly } from "@/lib/automation/content";
+import { isStatusOnly, ownFunding } from "@/lib/automation/content";
 import { DEFINITION_MAX_BYTES, fitSubject, newTriggerId, parseDefinition, type PublishError, type WorkflowDefinition, walkNodes } from "@/lib/automation/definition";
 import { runStatus } from "@/lib/automation/describe";
 import { listTriggers } from "@/lib/automation/catalog";
@@ -17,6 +17,7 @@ import { publishErrors } from "@/lib/automation/publish-check";
 import { newReentry, newTriggerParams, triggerWorkflowName } from "@/lib/automation/trigger-picker";
 import { describeNames } from "@/lib/automation/registry";
 import { type GateDecision, simulateRun, type TestStep } from "@/lib/automation/test-run";
+import { getOwnAgencyClient } from "@/lib/clients/own-agency";
 import { STATUS_ONLY_REFUSED } from "@/lib/connectors/webhooks/spec";
 import { contactName } from "@/lib/contacts/phone";
 import { stripSensitive } from "@/lib/funding/sensitive";
@@ -295,8 +296,10 @@ export async function publishWorkflow(input: { id: number; base_updated_at: stri
       fields = found ?? [];
     }
     const errors = [...(strict.ok ? [] : strict.errors), ...(loose.ok ? publishErrors(loose.def, fields) : [])];
-    // EN10: a funding or credit-repair client's amounts never leave for another tool (the step refuses them at run time too).
-    if (loose.ok && isStatusOnly(row.clients?.pack_key ?? null)) {
+    // EN10: a funding or credit-repair client's amounts never leave for another tool (the step refuses them at run time too). Ruling EN970
+    // (F2-P): a funding client of Trifecta's own agency may send them to its own endpoints.
+    const pack = row.clients?.pack_key ?? null;
+    if (loose.ok && isStatusOnly(pack) && !ownFunding(pack, pack === "funding" && (await getOwnAgencyClient(row.client_id)))) {
       for (const { node } of walkNodes(loose.def)) {
         const fields = node.type === "action" && node.kind === "webhook.send" ? paramsOf(node.params).fields : undefined;
         if (Array.isArray(fields) && fields.some((field) => STATUS_ONLY_REFUSED.includes(field)))
@@ -552,7 +555,7 @@ export async function runWorkflowTest(input: { id: number; contact_id: number })
       facts: conditionFacts,
       names: describeNames(fieldRows.data ?? [], workflowRows.data ?? [], undefined, templateRows.data ?? []),
       subject: { workflowId: data.id, type: subject.subject_type, id: subject.subject_id, ...(standIn ? { standIn } : {}) }, // the record a live run is for: a split draws on it
-      async gate(channel, purpose, sendAnyway, contentClass, at) {
+      async gate(channel, purpose, sendAnyway, contentClass, at, body) {
         const { data: decision, error: gateError } = await supabase.rpc("send_gate_preview", {
           p_client_id: clientId,
           p_contact_id: contact.id,
@@ -562,6 +565,7 @@ export async function runWorkflowTest(input: { id: number; contact_id: number })
           p_content_class: contentClass as string,
           p_send_anyway: sendAnyway,
           p_at: at.toISOString(),
+          ...(body !== undefined && { p_body: body }), // Ruling EN970 (F2-P): our own funding client's text meets the offer check
         });
         if (gateError) throw dbFailure(gateError, "check the sending rules");
         const answer = decision as GateDecision;

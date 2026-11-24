@@ -4,32 +4,19 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Collapsible, useCloseCollapsible } from "@/components/collapsible";
 import { FocusedError } from "@/components/focused-error";
-import { SelectField, TextField } from "@/components/text-field";
+import { TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
 import { useSubmit } from "@/components/use-submit";
-import { recordClawback, recordCommission, recordReturned, updateFee } from "@/lib/actions/money";
-import { invoiceFee } from "@/lib/actions/payments";
+import { addLateFee, correctFeePayment, markFeePaid, recordClawback, recordCommission, recordFeeBill, recordReturned, voidFee } from "@/lib/actions/money";
 import type { ActionResult } from "@/lib/actions/result";
 import { dayWords } from "@/lib/funding/lenders";
-import { FEE_STATUS_WORDS, FEE_STATUSES, feeTermsWords, MONEY_WORDS, NO_FEE_TEXT, type NoFeeReason, payoutWords, varianceWords } from "@/lib/funding/money";
+import {
+  FEE_WORDS, type FeeFigures, feeMeaning, feeView, MONEY_WORDS, NO_FEE_TEXT, type NoFeeReason, owedCents, payoutWords, shortWords, varianceWords,
+} from "@/lib/funding/money";
 import { dollarsText } from "@/lib/money";
 import { usd } from "@/lib/proposals/figure";
 
-export type FeeLine = {
-  id: number;
-  base_cents: number;
-  rate_bp: number | null; // null: an amount (fixed_cents), FX-0
-  basis: string; // what base_cents is: funded_amount or net_disbursed
-  fixed_cents: number | null;
-  amount_cents: number | null;
-  status: string;
-  invoice_ref: string | null;
-  invoiced_on: string | null;
-  paid_on: string | null;
-  paid_cents: number | null;
-  invoice_id?: number | null;
-  invoices?: { status: string } | null; // the invoice it bills (Task 34a): a void one can be billed again (EN191)
-};
 export type CommissionLine = {
   id: number;
   lender: string;
@@ -55,7 +42,6 @@ const day = (date: string | null) => (date === null ? NOT_STATED : dayWords(date
 const on = (cents: number | null, date: string | null) => (cents === null ? NOT_STATED : `${usd(cents)} on ${day(date)}`);
 const eventWords = (e: CommissionEvent) =>
   `${e.kind === "clawback" ? MONEY_WORDS.clawedBack : "Returned"} ${on(e.cents, e.on_date)}${e.reason ? `: ${e.reason}` : ""}`;
-const feeStatus = (status: string) => FEE_STATUS_WORDS[status as keyof typeof FEE_STATUS_WORDS] ?? "Status not known";
 
 function Facts({ label, items }: { label: string; items: [string, ReactNode][] }) {
   return (
@@ -71,12 +57,20 @@ function Facts({ label, items }: { label: string; items: [string, ReactNode][] }
 }
 
 // The deal's money (Funding Task 27, spec §9.1, §9.2), for holders of the money power only: the page loads none of it for anyone else.
-// The fee line, or why there is none; the lender's commission with its payout, variance, clawback window, the clawed-back and returned
-// totals and every clawback and return as its own line (FR53). Every amount in dollars, every day in words, every unset value "not
-// stated", every state in words. Each form calls one money definer; the result line below stays when a form closes, and is cleared when
-// any form inside is sent, so the same result is announced again (fix round 1, M5). No commission: only the fee line (the lender hub is off
-// for the client's plan, plans spec §9.4; the fee stays on the funding pack).
-export function MoneySection({ fee, commission, events, today }: { fee: FeeLine | null; commission: CommissionLine | null; events: CommissionEvent[]; today: string }) {
+// Our fee (F2-A, spec §5.4), or why there is none; the lender's commission with its payout, variance, clawback window, the clawed-back and
+// returned totals and every clawback and return as its own line (FR53). Every amount in dollars, every day in words, every unset value
+// "not stated", every state in words. Each form calls one money definer; the result line below stays when a form closes, and is cleared
+// when any form inside is sent, so the same result is announced again (fix round 1, M5). No commission: only the fee (the lender hub is off
+// for the client's plan, plans spec §9.4; the fee stays on the funding pack). `admin`: the viewer is an owner or admin (Correct the payment,
+// Void this fee); `business`: the name the late-fee question says.
+export function MoneySection({ fee, commission, events, today, business, admin }: {
+  fee: FeeFigures | null;
+  commission: CommissionLine | null;
+  events: CommissionEvent[];
+  today: string;
+  business: string;
+  admin: boolean;
+}) {
   const router = useRouter();
   const [message, setMessage] = useState("");
   const statusRef = useRef<HTMLParagraphElement>(null);
@@ -92,37 +86,8 @@ export function MoneySection({ fee, commission, events, today }: { fee: FeeLine 
   return (
     <div className="flex flex-col gap-4" onSubmitCapture={() => setMessage("")}>
       <div className="flex flex-col gap-2">
-        <h3 className="font-medium">{MONEY_WORDS.fee}</h3>
-        {fee ? (
-          <>
-            <Facts
-              label={MONEY_WORDS.fee}
-              items={[
-                [MONEY_WORDS.terms, feeTermsWords(fee)],
-                ...(fee.rate_bp === null ? [] : [[fee.basis === "funded_amount" ? MONEY_WORDS.baseFunded : MONEY_WORDS.base, usd(fee.base_cents)] as [string, ReactNode]]),
-                [MONEY_WORDS.amountFee, money(fee.amount_cents)],
-                [MONEY_WORDS.status, feeStatus(fee.status)],
-                [MONEY_WORDS.invoiceRef, fee.invoice_ref ?? NOT_STATED],
-                [MONEY_WORDS.invoicedOn, day(fee.invoiced_on)],
-                [MONEY_WORDS.paid, on(fee.paid_cents, fee.paid_on)],
-              ]}
-            />
-            <p className="meta">
-              {MONEY_WORDS.invoiceTool} <InvoicesLink />
-            </p>
-            {/* EN191 (review I1): a line not billed yet, or one whose own invoice was voided; never one billed in another tool */}
-            {((fee.status === "to_invoice" && !fee.invoice_ref) || (fee.status === "invoiced" && fee.invoices?.status === "void")) && (
-              <InvoiceFeeButton feeId={fee.id} onDone={() => done(MONEY_WORDS.feeInvoiced)} />
-            )}
-            {fee.status !== "void" && (
-              <Collapsible flat title={MONEY_WORDS.editFee}>
-                <FeeForm fee={fee} onDone={() => done(MONEY_WORDS.feeSaved)} />
-              </Collapsible>
-            )}
-          </>
-        ) : (
-          <p>{reason ?? NOT_STATED}</p>
-        )}
+        <h3 className="font-medium">{FEE_WORDS.heading}</h3>
+        {fee ? <OurFee fee={fee} today={today} business={business} admin={admin} done={done} /> : <p>{reason ?? NOT_STATED}</p>}
       </div>
 
       {commission && (
@@ -155,7 +120,7 @@ export function MoneySection({ fee, commission, events, today }: { fee: FeeLine 
             </ul>
           )}
           <Collapsible flat title={MONEY_WORDS.recordPayout}>
-            <PayoutForm id={commission.id} today={today} onDone={() => done(MONEY_WORDS.payoutSaved)} />
+            <PayoutForm id={commission.id} today={today} onDone={(received) => done(shortWords(commission.expected_cents, received) ?? MONEY_WORDS.payoutSaved)} />
           </Collapsible>
           {/* offered while something received is not clawed back yet, and a return while less came back than was clawed back; the
               database holds both caps */}
@@ -188,54 +153,254 @@ export function MoneySection({ fee, commission, events, today }: { fee: FeeLine 
       <p ref={statusRef} role="status" tabIndex={-1} className="min-h-5 text-sm">
         {message}
       </p>
-      {message === MONEY_WORDS.feeInvoiced && (
-        <p className="text-sm">
-          <InvoicesLink />
-        </p>
+    </div>
+  );
+}
+
+// Our fee (F2-A, spec §5.4): the amount and its chip, its one-line meaning, the state's lines and the one path for a funding fee: Record the
+// bill you sent, Add the late fee, Mark paid; owners and admins also Correct the payment (a paid or part-paid line) and Void this fee.
+// Invoice this fee and the generic fee form are gone from here: a funding fee is billed in FastAppPros and only recorded here (D3).
+function OurFee({ fee, today, business, admin, done }: { fee: FeeFigures; today: string; business: string; admin: boolean; done: (text: string) => void }) {
+  const view = feeView(fee);
+  const paidSome = fee.status === "paid" || (fee.status === "invoiced" && (fee.paid_cents ?? 0) > 0);
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="text-xl font-medium tabular-nums">{usd(fee.amount_cents)}</span>
+        <Chip tone={view.chip.tone}>{view.chip.text}</Chip>
+      </div>
+      <p className="meta max-w-prose">{feeMeaning(fee)}</p>
+      {view.lines.length > 0 && (
+        <ul className="flex flex-col gap-1 text-sm">
+          {view.lines.map((line) => (
+            <li key={line} className="break-words tabular-nums">
+              {line}
+            </li>
+          ))}
+        </ul>
       )}
-    </div>
+      {fee.invoice_ref && <p className="meta break-words">FastAppPros reference: {fee.invoice_ref}</p>}
+      {fee.status === "invoiced" && <p className="meta">{FEE_WORDS.owedMeaning}</p>}
+      {view.actions.includes("record_bill") && (
+        <Collapsible flat title={FEE_WORDS.recordBill}>
+          <BillForm feeId={fee.id} today={today} onDone={() => done(FEE_WORDS.billSaved)} />
+        </Collapsible>
+      )}
+      {view.actions.includes("add_late") && (
+        <Collapsible flat title={FEE_WORDS.addLate(view.addLateCents)}>
+          <AddLate feeId={fee.id} question={FEE_WORDS.addLateQuestion(view.addLateCents, business)} onDone={() => done(FEE_WORDS.lateAdded)} />
+        </Collapsible>
+      )}
+      {view.actions.includes("mark_paid") && (
+        <Collapsible flat title={FEE_WORDS.markPaid}>
+          <PaidForm fee={fee} today={today} onDone={(owed) => done(FEE_WORDS.paidSaved(owed))} />
+        </Collapsible>
+      )}
+      {paidSome &&
+        (admin ? (
+          <Collapsible flat title={FEE_WORDS.correct}>
+            <CorrectForm fee={fee} onDone={() => done(FEE_WORDS.corrected)} />
+          </Collapsible>
+        ) : (
+          <p className="meta">{FEE_WORDS.askAdmin}</p>
+        ))}
+      {admin && fee.status !== "void" && fee.status !== "paid" && (
+        <Collapsible flat title={FEE_WORDS.voidFee}>
+          <VoidForm feeId={fee.id} onDone={() => done(FEE_WORDS.voided)} />
+        </Collapsible>
+      )}
+    </>
   );
 }
 
-// EN664: Invoices on the deal page; on the funding route they sit under More, folded, and "#invoices" opens it (phase.tsx MORE_PARTS)
-function InvoicesLink() {
-  return (
-    <a href="#invoices" className="inline-flex min-h-6 items-center rounded-sm text-foreground underline underline-offset-4 hover:no-underline">
-      Go to Invoices
-    </a>
-  );
-}
+const field = (form: HTMLFormElement, name: string) => String(new FormData(form).get(name) ?? "");
+const errorOf = (error: string | null, fieldErrors: Record<string, string>) => (Object.keys(fieldErrors).length > 0 ? null : error);
 
-// "Invoice this fee" (Task 34a): the fee line becomes a draft invoice on the client's default provider (invoiceFee); a refusal is said
-// next to the button.
-function InvoiceFeeButton({ feeId, onDone }: { feeId: number; onDone: () => void }) {
-  const p = useId();
-  const { busy, error, submit } = useSubmit();
-  async function onClick() {
-    if (await submit(() => invoiceFee({ fee_id: feeId }))) onDone();
-  }
-  return (
-    <div className="flex flex-col gap-2">
-      <Button type="button" variant="outline" className="w-fit" disabled={busy} onClick={onClick}>
-        {MONEY_WORDS.invoiceFee}
-      </Button>
-      <FocusedError id={`${p}error`} message={error} />
-    </div>
-  );
-}
-
-// The fee line's status, invoice and payment; its fee is the one the client agreed to (FX-0) and does not change here. The database refuses
-// a step back in status.
-function FeeForm({ fee, onDone }: { fee: FeeLine; onDone: () => void }) {
+// Record the bill you sent: the day billed (today by default) and the FastAppPros reference.
+function BillForm({ feeId, today, onDone }: { feeId: number; today: string; onDone: () => void }) {
   const p = useId();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const close = useCloseCollapsible();
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const field = (name: string) => String(data.get(`${p}${name}`) ?? "");
+    const form = event.currentTarget;
+    if (!(await submit(() => recordFeeBill({ fee_id: feeId, invoiced_on: field(form, `${p}on`), invoice_ref: field(form, `${p}ref`) })))) return;
+    close();
+    onDone();
+  }
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
+      <p className="text-sm text-muted-foreground">{FEE_WORDS.billHint}</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <TextField label={FEE_WORDS.billedOn} id={`${p}on`} type="date" defaultValue={today} error={fieldErrors.invoiced_on ?? null} />
+        <TextField label={FEE_WORDS.reference} id={`${p}ref`} maxLength={100} autoComplete="off" error={fieldErrors.invoice_ref ?? null} />
+      </div>
+      <FocusedError id={`${p}error`} message={errorOf(error, fieldErrors)} />
+      <div>
+        <Button type="submit" disabled={busy}>
+          {FEE_WORDS.save}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+// Add the late fee, asked first in its own words: the late fee so far as of the client's today.
+function AddLate({ feeId, question, onDone }: { feeId: number; question: string; onDone: () => void }) {
+  const p = useId();
+  const { busy, error, submit } = useSubmit();
+  const close = useCloseCollapsible();
+  async function add() {
+    if (!(await submit(() => addLateFee({ fee_id: feeId, on: "" })))) return;
+    close();
+    onDone();
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      <p id={`${p}question`} className="text-sm">
+        {question}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" disabled={busy} aria-describedby={`${p}question`} onClick={add}>
+          {FEE_WORDS.addLateConfirm}
+        </Button>
+        <Button type="button" variant="outline" disabled={busy} onClick={close}>
+          {FEE_WORDS.cancel}
+        </Button>
+      </div>
+      <FocusedError id={`${p}error`} message={error} />
+    </div>
+  );
+}
+
+// Mark paid: "Amount paid now" (what is owed, to start) and the day the client paid. While a late fee as of that day is not added, the
+// database saves nothing and the form warns: Add the late fee first (as of the typed day) or Save without it. Fix round 1 (EN894, I2): Add
+// the late fee first keeps what is in the amount, says what is owed now and returns to the amount, so §5.6's default path saves the $6,000
+// typed and leaves the $25 owed; the amount follows the line only while it still holds what was prefilled. A new Paid on clears the warning.
+// F2-J (ruling EN941, 6): Paid on starts at the client's today.
+function PaidForm({ fee, today, onDone }: { fee: FeeFigures; today: string; onDone: (owedCents: number) => void }) {
+  const p = useId();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const close = useCloseCollapsible();
+  const router = useRouter();
+  const owed = owedCents(fee);
+  const [amount, setAmount] = useState(dollarsText(owed));
+  // what the amount was last prefilled with, for what owed: when the line changes, an amount still holding it follows; a typed one stays
+  const [prefill, setPrefill] = useState({ owed, text: dollarsText(owed) });
+  if (prefill.owed !== owed) {
+    const follow = amount === prefill.text;
+    setPrefill({ owed, text: follow ? dollarsText(owed) : prefill.text });
+    if (follow) setAmount(dollarsText(owed));
+  }
+  const [warning, setWarning] = useState<{ cents: number; on: string } | null>(null);
+  const [note, setNote] = useState("");
+  const warningRef = useRef<HTMLParagraphElement>(null);
+  const amountRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (warning) warningRef.current?.focus();
+  }, [warning]);
+
+  async function save(withoutLate: boolean) {
+    const form = formRef.current!;
+    const on = field(form, `${p}on`);
+    setNote("");
+    const saved = await submit(() => markFeePaid({ fee_id: fee.id, amount, paid_on: on, without_late: withoutLate }));
+    if (!saved) return;
+    if (!saved.saved) {
+      setWarning({ cents: saved.late_cents, on });
+      return;
+    }
+    setWarning(null);
+    // the next payment starts from what is owed now
+    setAmount(dollarsText(saved.owed_cents));
+    setPrefill({ owed: saved.owed_cents, text: dollarsText(saved.owed_cents) });
+    close();
+    onDone(saved.owed_cents);
+  }
+  async function addFirst() {
+    if (!warning) return;
+    const added = await submit(() => addLateFee({ fee_id: fee.id, on: warning.on }));
+    if (!added) return;
+    const now = owedCents({ ...fee, late_fee_cents: added.late_fee_cents });
+    setWarning(null);
+    // the amount in the field stays: the line's new owed is no prefill to follow
+    setPrefill({ owed: now, text: dollarsText(now) });
+    setNote(FEE_WORDS.lateAddedOwed(now));
+    amountRef.current?.focus();
+    router.refresh(); // the section's late fee lines say it is added
+  }
+  return (
+    <form
+      ref={formRef}
+      method="post"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save(false);
+      }}
+      noValidate
+      className="flex flex-col gap-3"
+    >
+      <div className="grid gap-3 sm:grid-cols-2">
+        <TextField
+          ref={amountRef}
+          label={FEE_WORDS.amountNow}
+          id={`${p}amount`}
+          inputMode="decimal"
+          autoComplete="off"
+          value={amount}
+          onChange={(event) => setAmount(event.target.value)}
+          error={fieldErrors.amount ?? null}
+        />
+        <TextField
+          label={FEE_WORDS.paidOn}
+          id={`${p}on`}
+          type="date"
+          required
+          defaultValue={today}
+          hint={FEE_WORDS.paidHint}
+          onChange={() => setWarning(null)}
+          error={fieldErrors.paid_on ?? null}
+        />
+      </div>
+      <p aria-live="polite" className="text-sm">
+        {note}
+      </p>
+      <FocusedError id={`${p}error`} message={errorOf(error, fieldErrors)} />
+      {warning ? (
+        <div role="alert" className="flex flex-col gap-2 rounded-md border border-warning/30 bg-warning-soft p-3">
+          <p ref={warningRef} tabIndex={-1} className="text-sm text-foreground">
+            {FEE_WORDS.lateWarning(warning.cents)}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" disabled={busy} onClick={addFirst}>
+              {FEE_WORDS.addFirst}
+            </Button>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => void save(true)}>
+              {FEE_WORDS.saveWithout}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div>
+          <Button type="submit" disabled={busy}>
+            {FEE_WORDS.savePayment}
+          </Button>
+        </div>
+      )}
+    </form>
+  );
+}
+
+// Correct the payment (owners and admins): the total paid so far, its day and why.
+function CorrectForm({ fee, onDone }: { fee: FeeFigures; onDone: () => void }) {
+  const p = useId();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const close = useCloseCollapsible();
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
     const saved = await submit(() =>
-      updateFee({ fee_id: fee.id, status: field("status"), invoice_ref: field("ref"), invoiced_on: field("invoiced"), paid_on: field("paid_on"), paid: field("paid") }),
+      correctFeePayment({ fee_id: fee.id, total: field(form, `${p}total`), paid_on: field(form, `${p}on`), reason: field(form, `${p}why`) }),
     );
     if (!saved) return;
     close();
@@ -244,36 +409,86 @@ function FeeForm({ fee, onDone }: { fee: FeeLine; onDone: () => void }) {
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
       <div className="grid gap-3 sm:grid-cols-2">
-        <SelectField label={MONEY_WORDS.status} id={`${p}status`} defaultValue={fee.status} error={fieldErrors.status ?? null}>
-          {FEE_STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {FEE_STATUS_WORDS[s]}
-            </option>
-          ))}
-        </SelectField>
-        <TextField label={MONEY_WORDS.invoiceRef} id={`${p}ref`} maxLength={100} defaultValue={fee.invoice_ref ?? ""} error={fieldErrors.invoice_ref ?? null} />
-        <TextField label={MONEY_WORDS.invoicedOn} id={`${p}invoiced`} type="date" defaultValue={fee.invoiced_on ?? ""} error={fieldErrors.invoiced_on ?? null} />
-        <TextField label={MONEY_WORDS.paidOn} id={`${p}paid_on`} type="date" defaultValue={fee.paid_on ?? ""} error={fieldErrors.paid_on ?? null} />
-        <TextField
-          label={MONEY_WORDS.paidAmount}
-          id={`${p}paid`}
-          inputMode="decimal"
-          defaultValue={dollarsText(fee.paid_cents)}
-          error={fieldErrors.paid ?? null}
-        />
+        <TextField label={FEE_WORDS.totalPaid} id={`${p}total`} inputMode="decimal" autoComplete="off" defaultValue={dollarsText(fee.paid_cents)} error={fieldErrors.total ?? null} />
+        <TextField label={FEE_WORDS.paidOn} id={`${p}on`} type="date" defaultValue={fee.paid_on ?? ""} error={fieldErrors.paid_on ?? null} />
+        <TextField label={FEE_WORDS.why} id={`${p}why`} maxLength={500} autoComplete="off" hint={FEE_WORDS.whyHint} error={fieldErrors.reason ?? null} />
       </div>
-      <FocusedError id={`${p}error`} message={Object.keys(fieldErrors).length > 0 ? null : error} />
+      <FocusedError id={`${p}error`} message={errorOf(error, fieldErrors)} />
       <div>
         <Button type="submit" disabled={busy}>
-          {MONEY_WORDS.saveFee}
+          {FEE_WORDS.saveCorrection}
         </Button>
       </div>
     </form>
   );
 }
 
-// The lender's payout; it closes the late-payout task.
-function PayoutForm({ id, today, onDone }: { id: number; today: string; onDone: () => void }) {
+// Void this fee (owners and admins): why, then a confirm step, as a clawback asks first.
+function VoidForm({ feeId, onDone }: { feeId: number; onDone: () => void }) {
+  const p = useId();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const close = useCloseCollapsible();
+  const [confirming, setConfirming] = useState(false);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  const askRef = useRef<HTMLButtonElement>(null);
+  const cancelled = useRef(false);
+  useEffect(() => {
+    if (confirming) confirmRef.current?.focus();
+    else if (cancelled.current) askRef.current?.focus(); // Cancel: back to Void this fee
+    cancelled.current = false;
+  }, [confirming]);
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!confirming) {
+      setConfirming(true);
+      return;
+    }
+    const reason = field(event.currentTarget, `${p}why`);
+    const saved = await submit(() => voidFee({ fee_id: feeId, reason }));
+    setConfirming(false);
+    if (!saved) return;
+    close();
+    onDone();
+  }
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
+      <TextField label={FEE_WORDS.why} id={`${p}why`} maxLength={500} autoComplete="off" hint={FEE_WORDS.whyHint} error={fieldErrors.reason ?? null} />
+      <FocusedError id={`${p}error`} message={errorOf(error, fieldErrors)} />
+      {confirming ? (
+        <div className="flex flex-col gap-2 rounded-md border p-3">
+          <p id={`${p}confirm`} className="text-sm">
+            {FEE_WORDS.voidQuestion}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button ref={confirmRef} type="submit" variant="destructive" disabled={busy} aria-describedby={`${p}confirm`}>
+              {FEE_WORDS.voidConfirm}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                cancelled.current = true;
+                setConfirming(false);
+              }}
+            >
+              {FEE_WORDS.cancel}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div>
+          <Button ref={askRef} type="submit" variant="outline" disabled={busy}>
+            {FEE_WORDS.voidFee}
+          </Button>
+        </div>
+      )}
+    </form>
+  );
+}
+
+// The lender's payout, the total received so far; it closes the late-payout task once that reaches the expected amount (F2-3).
+function PayoutForm({ id, today, onDone }: { id: number; today: string; onDone: (receivedCents: number) => void }) {
   const p = useId();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const close = useCloseCollapsible();
@@ -285,12 +500,19 @@ function PayoutForm({ id, today, onDone }: { id: number; today: string; onDone: 
     );
     if (!saved) return;
     close();
-    onDone();
+    onDone(saved.received_cents);
   }
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
       <div className="grid gap-3 sm:grid-cols-2">
-        <TextField label={MONEY_WORDS.amountReceived} id={`${p}amount`} inputMode="decimal" autoComplete="off" error={fieldErrors.received ?? null} />
+        <TextField
+          label={MONEY_WORDS.amountReceived}
+          id={`${p}amount`}
+          inputMode="decimal"
+          autoComplete="off"
+          hint={MONEY_WORDS.amountReceivedHint}
+          error={fieldErrors.received ?? null}
+        />
         <TextField label={MONEY_WORDS.receivedOn} id={`${p}on`} type="date" defaultValue={today} error={fieldErrors.received_on ?? null} />
       </div>
       <FocusedError id={`${p}error`} message={Object.keys(fieldErrors).length > 0 ? null : error} />

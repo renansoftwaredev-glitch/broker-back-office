@@ -44,10 +44,10 @@ const header = {
 };
 const recordedHeader = { recorded: z.string().min(1) };
 
-/** "not measured" for hand-written outputs; a live recording (run L1, spec §17.5) has no model bar built yet, so it is refused, never passed. */
+/** "not measured" for hand-written outputs. A live run's answers (run L1, spec §17.5) are scored by scoreLive in live.ts, so one here is refused, never passed. */
 function modelBar(set: EvalSetKey, recorded: { recorded: string }): "not measured" {
   if (recorded.recorded.startsWith("hand-written")) return "not measured";
-  throw new Error(`The ${set} model bar is measured only on live outputs (run L1, spec §17.5), and it is not built yet.`);
+  throw new Error(`The ${set} model bar is measured on a live run's answer folder by scoreLive (live.ts), not by scoreSet.`);
 }
 
 const fail = (message: string): never => {
@@ -56,7 +56,7 @@ const fail = (message: string): never => {
 
 // ---------------------------------------------------------------- E1 citations: a claim and its cited span
 
-const e1Gold = z.strictObject({
+export const e1Gold = z.strictObject({
   ...header,
   sections: z.array(z.strictObject({ id: z.string(), title: z.string(), text: z.string().min(1) })).min(1),
   pairs: z.array(
@@ -193,7 +193,7 @@ const patternValue = z.strictObject({
   numbers: z.record(z.string(), z.number().int()),
   capped: z.boolean(),
 });
-const e10Gold = z.strictObject({
+export const e10Gold = z.strictObject({
   ...header,
   profiles: z.array(
     z.strictObject({
@@ -308,7 +308,7 @@ type Sources = Readonly<Record<string, string>>;
 const RECORDED_LINE = /^recorded: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z https:\/\/([^/\s:]+)\/\S*$/;
 
 /** A NOFO's stored text: a first line "recorded: <UTC> <URL>" from a federal host, then the text as normalizeText leaves it (carry 2). */
-function nofoText(sources: Sources, path: string): string {
+export function nofoText(sources: Sources, path: string): string {
   const [first = "", ...rest] = (sources[path] ?? fail(`No recorded source ${path}.`)).split(/\r?\n/); // a CRLF checkout reads the same
   const host = RECORDED_LINE.exec(first)?.[1] ?? fail(`Source ${path} must open with "recorded: <UTC> <URL>".`);
   if (!federalHost(host)) fail(`Source ${path} was not recorded from a federal host (${host}).`);
@@ -359,7 +359,7 @@ const e3Value = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("cost_share"), share_pct: z.number().nullable(), pct: z.number().nullable(), cents: z.number().int().nullable() }),
 ]);
 const VALUE_PARTS: Record<z.infer<typeof e3Value>["kind"], readonly string[]> = { deadline: ["submission_rule"], amount: ["budget_rule"], cost_share: ["eligibility", "budget_rule"] };
-const e3Gold = z.strictObject({
+export const e3Gold = z.strictObject({
   ...header,
   nofos: z.array(nofoSchema).min(1),
   requirements: z.array(
@@ -440,7 +440,7 @@ function scoreE3(goldIn: unknown, recordedIn: unknown, sources: Sources): SetSco
   return { codeBar: { pass, detail: d }, modelBar: modelBar("e3", recorded) };
 }
 
-const e4Gold = z.strictObject({
+export const e4Gold = z.strictObject({
   ...header,
   nofos: z.array(nofoSchema).min(1),
   criteria: z.array(
@@ -593,7 +593,7 @@ async function scoreE2(goldIn: unknown, recordedIn: unknown): Promise<SetScore> 
     const award = awards.get(pair.award) ?? fail(`Pair ${pair.id} names an unknown award.`);
     const grant = grants.get(pair.grant) ?? fail(`Pair ${pair.id} names an unknown grant.`);
     if (pair.hard_negative && pair.level === "exact") fail(`Pair ${pair.id}: a hard negative is never exact.`);
-    // match.ts, carry 2, and the where exists in grant_award_links_rebuild (20261115001820): the database applies linkLevel only to awards read in a listing's pass, so an award with no listing is never linked
+    // match.ts, carry 2, and the where exists in grant_award_links_rebuild (20261124000054): the database applies linkLevel only to awards read in a listing's pass, so an award with no listing is never linked
     const got = award.assistance_listings.length === 0 ? "none"
       : (linkLevel(award, { opportunity_number: grant.opportunity_number, assistance_listings: grant.assistance_listings, funderIds: grant.funder_ids }) ?? "none");
     d.pairs++;

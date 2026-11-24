@@ -13,7 +13,7 @@ do $$ begin
   delete from public.agencies;
 end $$;
 
--- Phase 3 Task 44 fix round 2 (ruling T44-d): 20261115004420.
+-- Phase 3 Task 44 fix round 2 (ruling T44-d): 20261124000148.
 --  * private.grant_review_notices: a grant entered by hand and rejected before anyone checked it tells its author the one step its page shows, to
 --    check its official page again, never "add it again with the correction" (which made a second record of the same grant). A program's words
 --    and every other notice are unchanged.

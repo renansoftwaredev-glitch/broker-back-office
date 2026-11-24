@@ -32,7 +32,7 @@ beforeEach(() => {
   storage.uploaded.length = 0;
   storage.removed.length = 0;
   // one row serves the member's read of the deal and the answers' read of it
-  fake.ok("opportunities.select", { id: 21, status: "open", contact_id: 5, custom: {}, clients: { id: 7, name: "Trifecta Funding", pack_key: "funding", timezone: "America/New_York" } });
+  fake.ok("opportunities.select", { id: 21, status: "open", contact_id: 5, company_id: null, custom: {}, clients: { id: 7, name: "Trifecta Funding", pack_key: "funding", timezone: "America/New_York" } });
   fake.ok("contacts.select", { id: 5, first_name: "Dee", last_name: "Test", email: "dee@example.test", phone: null, custom: {}, company_id: null });
   fake.ok("vault_values.select", []);
   fake.ok("messaging_settings.select", { email_provider: "gmail" });
@@ -71,4 +71,12 @@ test("a send refused because an older request may not be voided says so and remo
   expect(fake.one("vault_documents.delete").filters).toEqual(expect.arrayContaining([["eq", "id", 41]]));
   expect(storage.removed).toEqual([[PATH]]);
   expect(fake.all("rpc.signing_issue_token")).toEqual([]); // nothing emailed
+});
+
+// F2-H (Should fix 3): a demo client sends nothing, so the press says the demo words and makes nothing ("tried again within the hour" never)
+test("F2-H: a demo client's Send the application to sign is refused in the demo words before anything is made", async () => {
+  fake.ok("rpc.client_is_demo", true);
+  expect(await sendApplicationToSign({ opportunity_id: 21 })).toEqual({ ok: false, error: "This is a typed demo client, so no calls or messages go out." });
+  expect(fake.all("rpc.funding_application_send")).toEqual([]);
+  expect(storage.uploaded).toEqual([]);
 });

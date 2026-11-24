@@ -3,6 +3,7 @@
 // refuses; documentView says each linked document's real state, and never calls a file clean or scanned.
 import { describe, expect, test } from "vitest";
 import { CODE_MESSAGES } from "@/lib/actions/common";
+import { AI_OFF_WORDS, JOB_OFF_WORDS } from "@/lib/ai/activity-words";
 import { DOC_KIND_LABELS, type DocumentRecord, documentView, GRANT_DOC_KINDS, type LinkCandidate, linkRefusal, offerable } from "@/lib/grants/documents";
 
 const X = 10;
@@ -55,7 +56,7 @@ describe("linkRefusal is grant_document_link's rule (R1, T2-a)", () => {
 
 const record = (over: Partial<DocumentRecord> = {}): DocumentRecord => ({
   id: 5, vault_document_id: 50, kind: "business_plan", text_status: "pending", scan_status: "unscanned", unscanned_ack_at: null, pages: null,
-  created_at: "2026-11-14T15:00:00Z", file_name: "grant-evidence-1.pdf", vault_status: "stored", facts: 0, consent: null, ...over,
+  created_at: "2026-11-14T15:00:00Z", file_name: "grant-evidence-1.pdf", vault_status: "stored", facts: 0, consent: null, last_code: null, ...over,
 });
 const view = (over: Partial<DocumentRecord> = {}, policy: "ask" | "block" | "allow" = "ask", archived = false) =>
   documentView(record(over), { policy, archived, timeZone: "America/Chicago", applications: new Map([[7, "Rural Business Grant"]]) });
@@ -129,6 +130,16 @@ describe("documentView says the real state (T11-i)", () => {
     expect(view({ text_status: "too_large", ...acked })).toMatchObject({ status: { words: "Too long to read" }, actions: [] });
     // under ask with no choice made, Try again needs Read it anyway first (GR009), so both are offered
     expect(view({ text_status: "failed" }).actions).toEqual(["read_anyway", "retry"]);
+  });
+
+  // FR-5 fix round 1 (fr5-review.md F-6), fix round 2 (re-review N-1, ruling FR-bb): a read stopped by AI off, or its Grants job off, says
+  // which switch and still offers Try again: the row cannot tell that the switch is back on, and a retry while it is off fails with the same words
+  test("a read stopped by AI off names the switch and still offers Try again", () => {
+    const acked = { unscanned_ack_at: "2026-11-14T15:01:00Z", text_status: "failed" as const };
+    expect(view({ ...acked, last_code: "AI_OFF" })).toMatchObject({ status: { words: "Could not read" }, detail: AI_OFF_WORDS, actions: ["retry"] });
+    expect(view({ ...acked, last_code: "AI_JOB_OFF_GRANTS" })).toMatchObject({ detail: JOB_OFF_WORDS.AI_JOB_OFF_GRANTS, actions: ["retry"] });
+    expect(view({ ...acked, last_code: "AI_REFUSED" })).toMatchObject({ detail: "Try again, or enter its facts by hand.", actions: ["retry"] });
+    expect(AI_OFF_WORDS).toBe(CODE_MESSAGES.AI001); // one sentence for the panel and every other screen
   });
 
   test("waiting with the choice made (the click a finishing job missed) offers Try again", () => {

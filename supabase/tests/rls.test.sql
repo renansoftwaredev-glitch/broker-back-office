@@ -126,6 +126,10 @@ insert into submissions (client_id, opportunity_id, lender_id, product, authoriz
   select o.client_id, o.id, l.id, 'Term loan', '{}' from opportunities o join lenders l on l.client_id = o.client_id;
 insert into submission_stips (client_id, submission_id, title) select client_id, id, 'Voided check' from submissions;
 insert into offers (client_id, submission_id, opportunity_id) select client_id, id, opportunity_id from submissions;
+-- F2-D: a current advance per deal (members add, edit, mark paid off and, EN918 I2, remove the rows a person added)
+insert into funding_advances (client_id, opportunity_id, lender_name, balance_cents, source, as_of) select client_id, id, 'Fixture Lender', 100, 'client', '2026-10-01' from opportunities;
+-- F2-E: a 120-day watch per deal (written by the watch's trigger and definers only), read by every member of the client
+insert into funding_watches (client_id, opportunity_id, starts_on, ends_on) select client_id, id, '2026-10-01', date '2026-10-01' + 120 from opportunities;
 -- money (written by deal_mark_funded and the money functions only, FR49; read under the money rule): a fee line and a commission per deal
 insert into deal_fees (client_id, opportunity_id, base_cents, rate_bp) select client_id, id, 5000000, 1000 from opportunities;
 insert into commissions (client_id, opportunity_id, lender_id) select o.client_id, o.id, l.id from opportunities o join lenders l on l.client_id = o.client_id;
@@ -232,6 +236,13 @@ insert into contact_scores (client_id, contact_id, score) select client_id, id, 
 insert into score_events (client_id, contact_id, rule_id, event_kind, points, automation_event_id)
   select k.client_id, k.id, r.id, 'payment.received', 20, k.id from contacts k join scoring_rules r on r.client_id = k.client_id;
 insert into ai_usage (client_id, month, cost_microcents, calls) select id, date_trunc('month', now() at time zone 'utc')::date, 100, 1 from clients;
+-- AIO-1: the AI switch (every member who reaches the client reads it) and a run of the ledger (owners and admins), written by their definers only
+insert into client_ai_off (client_id) select id from clients;
+insert into ai_runs (client_id, door, model, month) select id, 'workflow', 'claude-haiku-5-5', date_trunc('month', now())::date from clients;
+-- AIO-1 fix round 1, item 12: a job switched off (owners and admins read it), written by ai_job_set only
+insert into client_ai_jobs_off (client_id, job) select id, 'call_summary' from clients;
+-- AIO-1 B2: a confirmed standing rule (owners and admins read it), written by ai_rule_add and ai_rule_change only
+insert into ai_rules (client_id, body, status, confirmed_at) select id, 'Call it a visit.', 'confirmed', now() from clients;
 -- the partner portal (Task 94a): a program, a partner and its person per client (its links, sessions and tries are the service role's only)
 insert into partner_programs (client_id, name) select id, 'Program' from clients;
 insert into partners (client_id, code, name, kind) select id, 'P-0001', 'Partner', 'iso' from clients;
@@ -280,6 +291,8 @@ insert into signing_fields (client_id, request_id, signer_position, kind, page, 
 -- Task 87: a bulk send per client from its template, with an item per contact (written by the bulk functions only)
 insert into signing_bulk_sends (client_id, template_id, title, selection_label, total) select client_id, id, 'Agreement', 'Picked', 1 from signing_templates;
 insert into signing_bulk_items (client_id, bulk_id, contact_id) select b.client_id, b.id, k.id from signing_bulk_sends b join contacts k on k.client_id = b.client_id;
+-- Task ES-2a (item 10): a copy-only recipient per request (written by its definers only; members read every column but the link's hash)
+insert into signing_copies (client_id, request_id, position, email) select client_id, id, 1, 'copy@example.com' from signing_requests;
 -- appointments (Task 22): one per contact, members write them like tasks
 insert into appointments (client_id, contact_id, title, starts_at, ends_at) select client_id, id, 'Visit', now() + interval '1 day', now() + interval '25 hours' from contacts;
 -- Task R5d-1: a paid booking's deposit per appointment (written by its definers and the service role only; members read, the Calendar shows it)
@@ -862,6 +875,11 @@ select is(
                                  'grant_reviews', 'grant_review_criteria', 'grant_review_findings', -- Phase 4 Task 17: written by the grant_review_* and grant_finding_* functions only
                                  'grant_exports', -- Phase 4 Task 22: written by grant_export_create and grant_export_store only
                                  'grant_writer_signoffs', -- Phase 4 Task 23: written by grant_writer_signoff_add and grant_writing_stage_move only
+                                 'funding_watches', -- F2-E: written by the watch's trigger and definers only
+                                 'signing_copies', -- ES-2a (item 10): written by its definers only
+                                 'client_ai_off', 'ai_runs', -- AIO-1: written by ai_switch_set, ai_run_begin and ai_run_finish only
+                                 'client_ai_jobs_off', -- AIO-1 fix round 1, item 12: written by ai_job_set only
+                                 'ai_rules', -- AIO-1 B2: written by ai_rule_add and ai_rule_change only
                                  'appointments') then 'SELECT' -- R5a-3 fix round 1: members change appointments only through the calendar functions
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'grant_jobs', 'grant_research_cache',
                                  'grant_brief_build_inputs') then '' -- grants Task 5: the service role's queue; P3 FR-2 L-6: a building brief's inputs

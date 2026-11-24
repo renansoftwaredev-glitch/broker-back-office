@@ -1,0 +1,328 @@
+{
+  "recorded": "live 2026-11-24, rerun fr6r3",
+  "kind": "grant_extract",
+  "key": "doe-de-foa-0003647-aspect#4",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 10240,
+    "output": 9081
+  },
+  "costMicrocents": 22258000,
+  "input": "Document: Accelerating Scale-up and Pre-piloting of Emerging Chemical Technologies (ASPECT), NOFO Part 1 (nofo)\nSection: Section I. Administrative Information (program_description)\n<document>\nSection I. Administrative Information 1 page Section II. Characteristics of Proposed Project 4 pages Total Pages Not to Exceed Any information beyond 5 pages will NOT be reviewed and may result in disqualification of Concept Paper 5 pages Concept papers will be reviewed based on the technical review criteria for concept papers described below. For qualifying concept papers, the applicants will be invited to submit a Stage 1 application. Applicants whose concept papers do not qualify will not be allowed to submit a Stage 1 application. All decisions are final, and there will be no appeal process. You can find more information on this process in NOFO Part 2, Selection and Award Notices—Concept Paper Notifications. Stage 1 Application Content Requirements Each Stage 1 application must be limited to a single concept. Stage 1 applications must conform to the following requirements and must not exceed the stated page limits. NOFO Part 2, Application Content and Form, includes a complete list of application requirements. You can find detailed guidance on the content and form of NOFO-specific requirements in the Summary of Stage 1 Application Requirements table below. Covered Individuals: Definition, Designation, and Responsibility Several of the Stage 1 application content requirements in the table below and in the NOFO Part 2 are required for Covered Individuals (as defined below). Covered Individuals are those with key roles in a DOE-funded project; as such, they are identified by DOE to help assess potential conflicts of interest, prevent malign foreign influence, and ensure proper research security training. For this NOFO, a Covered Individual is an individual who both: Contributes to a substantive, meaningful way to develop and execute the scope of work of a project proposed for DOE Is designated as a Covered Individual by DOE Often, these individuals have doctoral or other professional degrees, although the following may be considered Covered Individuals if their involvement meets this definition: Individuals at the master's or PhD-candidate level Consultants Graduate students Individuals with a postdoctoral role DOE designates Covered Individuals as any: Principal investigator (PI) Project director (PD) Co-principal investigator (Co-PI) Co-project director (Co-PD) Project manager Any individual functionally performing as a PI, PD, Co-PI, Co-PD, or project manager You must assess how DOE's definition of a Covered Individual applies to each person listed on your application. You are also responsible for identifying any individual to DOE who should be designated as a Covered Individual if DOE does not already designate them as described above. When you submit a current and pending support disclosure and biosketch or resume for a person, you are acknowledging that DOE designates that person as a Covered Individual. We may further designate Covered Individuals during award negotiations or the award period of performance. Throughout the life of the award, you have an ongoing responsibility to submit: Current and pending support disclosure statements and resumes or biosketches for any new Covered Individuals Updated disclosures if a current and pending support disclosure statement, resume, or biosketch previously submitted to DOE changes Summary of Stage 1 Application Requirements Component File Format Page Limit File Name Application for Federal Assistance (SF-424) PDF n/a ControlNumber_LeadOrganization_424 Technical Volume ControlNumber_LeadOrganization_TechnicalVolume Subtopic Area 1a PDF 15 Subtopic Area 1b 25 Subtopic Area 2a 30 Subtopic Area 2b 25 Block Flow Diagram (Topic Area 2 only) PDF 5 ControlNumber_LeadOrganization_BFD Budget Justification Workbook MS Excel n/a ControlNumber_LeadOrganization_Budget_Justification Biosketch (for each Covered Individual) PDF n/a ControlNumber_LeadOrganization_Biosketch Current and Pending Support (for each Covered Individual) PDF n/a ControlNumber_LeadOrganization_CPS Letters of Commitment PDF 1 page each ControlNumber_LeadOrganization_LOCs Transparency of Foreign Connections (required for subrecipients as well) Business Sensitive PDF n/a ControlNumber_LeadOrganization_TFC Digital Persistent Identifier (for each Covered Individual) n/a n/a Include in Current and Pending Support Research Security Training Requirement (for each Covered Individual) n/a n/a Include in Current and Pending Support Technical Volume Your application's technical volume must conform to the following content and form requirements and address the technical review criteria in Section VI.C.2 (Technical Review Criteria). You must provide sufficient citations and references to primary research literature to justify the claims and approaches made in your technical volume. However, DOE and reviewers are under no obligation to review cited sources. The Technical Volume to the application may not be more than: 15 pages for Subtopic Area 1a (Bench Only), 25 pages for Subtopic Area 1b (Bench Scale and Unit Operation Pre-Piloting), 30 pages for Subtopic Area 2a (Unit Operation Pre-piloting and Pre-pilot System Integration), or 25 pages for Subtopic Area 2b (Pre-pilot System Integration Only). The page limit includes the cover page; table of contents; all citations, charts, graphs, maps, photos, or other graphics; and all information below. You should consider the weight of each technical review criteria (see Technical Review Criteria) when preparing your technical volume. Topic Area 1: Technical Volume Content Requirements Overview Cover Page: The project title Specific NOFO topic areas (if applicable) Technical and business points of contact The project team, including recipient name, entity type, and names of all team member organizations The project locations The proposed federal funding level, cost share, and performance period Senior and key personnel and other individuals Statements regarding confidentiality, if applicable Project Overview Background: Discuss the history, successes, and current research and development status (i.e., the technical baseline) relevant to the technical topic addressed in the application Project goal: Explicitly identify the targeted improvements to the baseline technology and the critical success factors in achieving that goal DOE impact: Discuss the impact DOE funding would have on the proposed project, specifically how DOE funding—relative to prior, current, or anticipated funding from other public and private sources—is necessary to achieve the project objectives Technical Description, Innovation, and Impact Relevance and outcomes: Provide a detailed description of the technology or focus area, including the scientific and other principles and objectives you will pursue during the project Describe the relevance of the proposed project to the goals and objectives of the NOFO, including the potential to meet specific DOE technical targets or other relevant performance targets Clearly specify the expected outcomes of the project Feasibility: Demonstrate the technical feasibility of the proposed technology and the likelihood it will achieve anticipated performance targets, including a description of previous work done and prior results Address the project's access to necessary (including existing) infrastructure (e.g., transportation, water, electricity transmission) and to a skilled workforce Innovation and impacts: Describe the current state-of-the-art in the applicable field, the specific innovation of the proposed technology or focus area, the advantages of proposed technology over current and emerging technologies, and the overall impact on advancing the state-of-the-art and technical baseline if the project is successful Workplan The workplan included in the Stage 1 application is a precursor to a statement of project objectives (SOPO) that will be required in Stage 2. The required elements of the workplan are outlined below: Project objectives: Provide a clear and concise (high-level) statement of the goals and objectives of the project as well as the expected outcome. Technical scope: Provide a summary description of the overall work scope and approach to achieve the objectives. Divide the overall work scope by performance periods that are separated by discrete, approximately annual, decision points (you can find more information on go/no-go decision points below). Describe the specific expected end-result of each go/no-go. Work breakdown structure (WBS) and project tasks: Describe the work to be accomplished and how you will achieve the milestones, accomplish the final project goals, and produce all deliverables. Structure the workplan with a hierarchy of go/no-go decision points (approximately annual with flexibility to align with project objectives), tasks, and subtasks. Describe concisely the specific activities to be conducted over the life of the project, which must constitute a full explanation and disclosure of the project. being proposed (e.g., a statement such as \"we will then complete a proprietary process\" is unacceptable). Prepare an adequately detailed task plan to describe the proposed project and the plan for addressing the objectives of this NOFO. Milestones: Summarize the appropriate milestones throughout the project to demonstrate progress and success—SMART (specific, measurable, achievable, relevant, and timely) technical milestones. Must be SMART, and they must demonstrate a technical achievement rather than simply completing a task. Must have at least one milestone per quarter for the duration of the project, with at least one SMART technical milestone per year (depending on the project, more milestones may be necessary to comprehensively demonstrate progress). For each milestone, you must include an explanation of how it will be verified. Go/No-Go decision points: Summarize the project-wide go/no-go decision points at appropriate points in the workplan. Provide the specific technical criteria to evaluate the project at each go/no-go decision point. Consider go/no-go decision points as SMART milestones, which can fulfill the requirement for an annual SMART milestone. End of project goal: Include a summary of the end-of-project goals. Have at least one SMART end-of-project goal. Project schedule (Gantt chart or similar): Provide a schedule for the entire project, including task and subtask durations, any milestones, and any go/no-go decision points. Build America, Buy America (BABA) requirements for infrastructure projects: Include a short statement in the first two pages of the workplan on whether the project will involve construction, alteration, maintenance, or repair of public infrastructure in the United States. See Build America, Buy America (www.energy.gov/management/build-america-buy-america) and 2 C.F.R. § 184 (https://www.ecfr.gov/current/title-2/subtitle-A/chapter-I/part-184) for definitions and other information regarding infrastructure projects and the Buy America requirement. Project management: Discuss the team's proposed management plan, including: The overall approach to and organization for managing the work The roles of each project team member Any critical handoffs or interdependencies among project team members Technical and management aspects of the management plan, including systems and practices, such as financial and project management practices The approach to project risk-management, including a plan for securing a qualified workforce and mitigating risks to project performance, including but not limited to conflicts related to siting The approach to addressing permits and other approvals, including compliance with any current permits and any permits and natural or cultural resource issues that could require discretionary permits or approvals How project changes will be handled If applicable, the approach to quality assurance and control How communications will be maintained among project team members Market transformation plan: Provide a market transformation plan that identifies: Target market, competitors, and distribution channels for proposed technology, along with known or perceived barriers to market penetration, including a mitigation plan Product development or service plan Commercialization timeline Financing Product marketing Legal and regulatory considerations, including intellectual property (IP), infrastructure requirements, data dissemination, and product distribution Current industry interest Commitments for adoption if the project is successful and impact of those commitments across the industry Technical Qualifications and Resources The project team's unique qualifications and expertise, including those of key subrecipients The project team's existing equipment and facilities or equipment or facilities already in place on the proposed project site that will facilitate the successful completion of the proposed project; include a justification of any new equipment or facilities requested as part of the project Relevant, previous work efforts, demonstrated innovations, and how these will enable you to achieve the project objectives The time commitment of the key team members to support the project The technical services to be provided by DOE federally funded research and development centers (FFRDCs), if applicable The skills, certifications, or other credentials of the construction and ongoing operations workforce For multi-organizational projects, describe succinctly: The roles and the work to be performed by the project manager and senior or key personnel at the recipient and subrecipient levels Business agreements between the applicant and subrecipient How the various efforts will be integrated and managed Process for making decisions on technical direction Publication arrangements Strategy to address known resource constraints or challenges, including for IP and real property Communication plans Topic Area 2: Technical Volume Content Requirements Overview Cover Page: The project title Specific NOFO topic areas (if applicable) Technical and business points of contact The project team, including recipient name, entity type, and names of all team member organizations The project locations The proposed federal funding level, cost share, and performance period Senior and key personnel and other Covered Individuals Statements regarding confidentiality Project Overview: The technology solution to be demonstrated The major value proposition of the proposed solution and the plan to translate pilot demonstration results into a commercial solution Your rationale for pursuing this project Your project's high-level objectives and performance targets The demonstration location and why you chose it The expected impact of DOE funding and why that funding—relative to prior, current, or anticipated funding from other public and private sources—is necessary to achieve the project's objectives How the project will enable further replication or extension of the project and approach The ways the proposed project location and related infrastructure, skilled workforce, and others will contribute to overall project viability and long-term success Technical Approach: The specific pilot system proposed for this project, including any existing engineering evaluations and design work Operational characteristics and typical system architectures, including a system schematic A justification of the system size chosen, including the relevance of this system size for future commercial operation A clear explanation of similarities and differences between the proposed pilot system and the anticipated commercial system design Preliminary supply-chain assessment for pilot project and future commercial systems, including required critical minerals and raw materials Current manufacturing approaches, a comparison to anticipated manufacturing methods for commercial-scale deployments, and a discussion of how the system components will be procured or fabricated for this project Test data and test reports from prior-scale systems and an explanation of a path toward required performance levels Key performance indicators, including: System capital costs, lifetime and degradation, and system physical size for: Existing systems Planned pilot system in this project Targets for future commercial-scale systems Sources of lifetime limitations and degradation and how the proposed pilot will mitigate those issues to prepare for future commercial deployment Any additional metrics and associated target values you will use to establish the value of the proposed pilot system Siting and test considerations, including: The pilot-test environment and the rationale for selection Considerations based on the National Environmental Policy Act for the proposed site Known conflicts related to natural or cultural resources, and any known opposition or concerns from communities or tribes related to siting For existing facilities, any past and current permits and workplace-safety violations related to the site Testing plans and justification of how the tests chosen will provide the needed information for future scale-up and deployment Data- and information-sharing agreements the project will need, including a full discussion of the agreements already in place and the required steps to obtain the remaining agreements Key items such as contracts, required permits, and other agreements required to accomplish the proposed project Environmental impact of the proposed approach, including changes in emissions from current operations, along with any other local air and water emissions or usage impacts Financial and Market Viability: An evaluation of the project's commercial adoption readiness using the risk dimensions outlined in DOE's Adoption Readiness Level Framework (ARL) or a similar framework Include a rating (high/medium/low) for each risk dimension and discuss which elements of the application address higher-risk dimensions (e.g., delivered cost is currently \"medium risk,\" and the techno-economic analysis [TEA] demonstrates the cost-curve pathway to \"low risk\" status or cost parity with incumbent solutions) A preliminary project finance plan that includes: Total project funding requirements Financial relationships between project members A plan and ability to meet cost share requirements, including other sources of project funding or financing and a project finance diagram A preliminary business plan that: Includes TEA of the proposed technology solution that considers both the proposed project and future commercial deployments under selected market conditions Identifies potential sources of cost reductions for future projects and estimates of Nth-of-a-kind costs Includes strategies and key actions to replicate and scale-up the proposed solution to commercial scale, including key partnerships, future demonstrations, and similar considerations Management and Organization: Identify key organizational members and structure, project partners' roles and responsibilities, and relevant prior experience in the Management Plan Address any changes to the personnel, approach, or responsibilities as the project moves from planning to implementation and demonstration Describe the skills and expertise the lead project manager (LPM) and project team need to successfully design, develop, and operate the proposed plan Describe any relevant experience of your team's staff that demonstrates an ability to perform tasks of similar risk and complexity, including details on your team's prior work together on projects, if applicable Include the following in Safety and Occupational Health Plans: A brief description of safety culture A safety and occupational health plan Available performance history (such as an OSHA 300A form or Experience Modification Rating) of the entities and management involved in the award Create a table that shows the time commitment (in hours per week) of key organizational roles for all project phases and identifies the personnel to fill each role Provide a summary organizatio\n</document>",
+  "output": {
+    "items": [
+      {
+        "part": "submission_rule",
+        "text": "Any information beyond 5 pages in the concept paper will NOT be reviewed and may result in disqualification of the Concept Paper.",
+        "quote": "Any information beyond 5 pages will NOT be reviewed and may result in disqualification of Concept Paper",
+        "value_json": "{\"kind\":\"page_limit\",\"number\":5,\"unit\":\"pages\",\"name\":\"Concept Paper\",\"doc_kind\":null}"
+      },
+      {
+        "part": "eligibility",
+        "text": "Applicants with qualifying concept papers will be invited to submit a Stage 1 application.",
+        "quote": "For qualifying concept papers, the applicants will be invited to submit a Stage 1 application.",
+        "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+      },
+      {
+        "part": "eligibility",
+        "text": "Applicants whose concept papers do not qualify will not be allowed to submit a Stage 1 application.",
+        "quote": "Applicants whose concept papers do not qualify will not be allowed to submit a Stage 1 application.",
+        "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+      },
+      {
+        "part": "restriction",
+        "text": "All concept paper decisions are final, and there will be no appeal process.",
+        "quote": "All decisions are final, and there will be no appeal process.",
+        "value_json": null
+      },
+      {
+        "part": "restriction",
+        "text": "Each Stage 1 application must be limited to a single concept.",
+        "quote": "Each Stage 1 application must be limited to a single concept.",
+        "value_json": null
+      },
+      {
+        "part": "submission_rule",
+        "text": "Stage 1 applications must conform to the stated requirements and must not exceed the stated page limits.",
+        "quote": "Stage 1 applications must conform to the following requirements and must not exceed the stated page limits.",
+        "value_json": "{\"kind\":\"page_limit\",\"number\":null,\"unit\":null,\"name\":\"Stage 1 applications\",\"doc_kind\":null}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "The Technical Volume may not be more than 15 pages for Subtopic Area 1a (Bench Only).",
+        "quote": "15 pages for Subtopic Area 1a (Bench Only)",
+        "value_json": "{\"kind\":\"page_limit\",\"number\":15,\"unit\":\"pages\",\"name\":\"Technical Volume\",\"doc_kind\":null}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "The Technical Volume may not be more than 25 pages for Subtopic Area 1b (Bench Scale and Unit Operation Pre-Piloting).",
+        "quote": "25 pages for Subtopic Area 1b (Bench Scale and Unit Operation Pre-Piloting)",
+        "value_json": "{\"kind\":\"page_limit\",\"number\":25,\"unit\":\"pages\",\"name\":\"Technical Volume\",\"doc_kind\":null}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "The Technical Volume may not be more than 30 pages for Subtopic Area 2a (Unit Operation Pre-piloting and Pre-pilot System Integration).",
+        "quote": "30 pages for Subtopic Area 2a (Unit Operation Pre-piloting and Pre-pilot System Integration)",
+        "value_json": "{\"kind\":\"page_limit\",\"number\":30,\"unit\":\"pages\",\"name\":\"Technical Volume\",\"doc_kind\":null}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "The Technical Volume may not be more than 25 pages for Subtopic Area 2b (Pre-pilot System Integration Only).",
+        "quote": "25 pages for Subtopic Area 2b (Pre-pilot System Integration Only)",
+        "value_json": "{\"kind\":\"page_limit\",\"number\":25,\"unit\":\"pages\",\"name\":\"Technical Volume\",\"doc_kind\":null}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "The Technical Volume page limit includes the cover page, table of contents, all citations, charts, graphs, maps, photos, or other graphics, and all listed information.",
+        "quote": "The page limit includes the cover page; table of contents; all citations, charts, graphs, maps, photos, or other graphics; and all information below.",
+        "value_json": "{\"kind\":\"page_limit\",\"number\":null,\"unit\":null,\"name\":\"Technical Volume\",\"doc_kind\":null}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "A Block Flow Diagram (Topic Area 2 only) must be submitted as a PDF with a 5 page limit.",
+        "quote": "Block Flow Diagram (Topic Area 2 only) PDF 5 ControlNumber_LeadOrganization_BFD",
+        "value_json": "{\"kind\":\"page_limit\",\"number\":5,\"unit\":\"pages\",\"name\":\"Block Flow Diagram\",\"doc_kind\":\"other\"}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "Letters of Commitment must be submitted as PDF with a limit of 1 page each.",
+        "quote": "Letters of Commitment PDF 1 page each",
+        "value_json": "{\"kind\":\"page_limit\",\"number\":1,\"unit\":\"page each\",\"name\":\"Letters of Commitment\",\"doc_kind\":\"support_letter\"}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "The Application for Federal Assistance (SF-424) must be submitted as a PDF.",
+        "quote": "Application for Federal Assistance (SF-424) PDF n/a ControlNumber_LeadOrganization_424",
+        "value_json": "{\"kind\":\"attachment\",\"number\":null,\"unit\":null,\"name\":\"Application for Federal Assistance (SF-424)\",\"doc_kind\":\"other\"}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "The Budget Justification Workbook must be submitted in MS Excel format.",
+        "quote": "Budget Justification Workbook MS Excel n/a ControlNumber_LeadOrganization_Budget_Justification",
+        "value_json": "{\"kind\":\"format\",\"number\":null,\"unit\":null,\"name\":\"Budget Justification Workbook\",\"doc_kind\":\"project_budget\"}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "A Biosketch must be submitted as a PDF for each Covered Individual.",
+        "quote": "Biosketch (for each Covered Individual) PDF n/a ControlNumber_LeadOrganization_Biosketch",
+        "value_json": "{\"kind\":\"attachment\",\"number\":null,\"unit\":null,\"name\":\"Biosketch\",\"doc_kind\":\"other\"}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "A Current and Pending Support document must be submitted as a PDF for each Covered Individual.",
+        "quote": "Current and Pending Support (for each Covered Individual) PDF n/a ControlNumber_LeadOrganization_CPS",
+        "value_json": "{\"kind\":\"attachment\",\"number\":null,\"unit\":null,\"name\":\"Current and Pending Support\",\"doc_kind\":\"other\"}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "A Transparency of Foreign Connections document, required for subrecipients as well, must be submitted as a Business Sensitive PDF.",
+        "quote": "Transparency of Foreign Connections (required for subrecipients as well) Business Sensitive PDF n/a ControlNumber_LeadOrganization_TFC",
+        "value_json": "{\"kind\":\"attachment\",\"number\":null,\"unit\":null,\"name\":\"Transparency of Foreign Connections\",\"doc_kind\":\"other\"}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "A Digital Persistent Identifier for each Covered Individual must be included in the Current and Pending Support.",
+        "quote": "Digital Persistent Identifier (for each Covered Individual) n/a n/a Include in Current and Pending Support",
+        "value_json": "{\"kind\":\"attachment\",\"number\":null,\"unit\":null,\"name\":\"Digital Persistent Identifier\",\"doc_kind\":\"other\"}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "The Research Security Training Requirement for each Covered Individual must be included in the Current and Pending Support.",
+        "quote": "Research Security Training Requirement (for each Covered Individual) n/a n/a Include in Current and Pending Support",
+        "value_json": "{\"kind\":\"attachment\",\"number\":null,\"unit\":null,\"name\":\"Research Security Training Requirement\",\"doc_kind\":\"other\"}"
+      },
+      {
+        "part": "application_instruction",
+        "text": "Applicants must assess how DOE's definition of a Covered Individual applies to each person listed on the application.",
+        "quote": "You must assess how DOE's definition of a Covered Individual applies to each person listed on your application.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Applicants are responsible for identifying to DOE any individual who should be designated as a Covered Individual if DOE does not already designate them.",
+        "quote": "You are also responsible for identifying any individual to DOE who should be designated as a Covered Individual if DOE does not already designate them as described above.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Submitting a current and pending support disclosure and biosketch or resume for a person acknowledges that DOE designates that person as a Covered Individual.",
+        "quote": "When you submit a current and pending support disclosure and biosketch or resume for a person, you are acknowledging that DOE designates that person as a Covered Individual.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "The technical volume must conform to the content and form requirements and address the technical review criteria in Section VI.C.2.",
+        "quote": "Your application's technical volume must conform to the following content and form requirements and address the technical review criteria in Section VI.C.2 (Technical Review Criteria).",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Applicants must provide sufficient citations and references to primary research literature to justify the claims and approaches in the technical volume.",
+        "quote": "You must provide sufficient citations and references to primary research literature to justify the claims and approaches made in your technical volume.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Applicants should consider the weight of each technical review criterion when preparing the technical volume.",
+        "quote": "You should consider the weight of each technical review criteria (see Technical Review Criteria) when preparing your technical volume.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "For Topic Area 1, the Background must discuss the history, successes, and current research and development status (the technical baseline) relevant to the technical topic.",
+        "quote": "Background: Discuss the history, successes, and current research and development status (i.e., the technical baseline) relevant to the technical topic addressed in the application",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "The project goal must explicitly identify the targeted improvements to the baseline technology and the critical success factors in achieving that goal.",
+        "quote": "Project goal: Explicitly identify the targeted improvements to the baseline technology and the critical success factors in achieving that goal",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "The application must discuss the impact DOE funding would have, specifically how DOE funding, relative to prior, current, or anticipated funding from other public and private sources, is necessary to achieve the project objectives.",
+        "quote": "DOE impact: Discuss the impact DOE funding would have on the proposed project, specifically how DOE funding—relative to prior, current, or anticipated funding from other public and private sources—is necessary to achieve the project objectives",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "The application must demonstrate the technical feasibility of the proposed technology and the likelihood it will achieve anticipated performance targets, including previous work and prior results.",
+        "quote": "Feasibility: Demonstrate the technical feasibility of the proposed technology and the likelihood it will achieve anticipated performance targets, including a description of previous work done and prior results",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "The Stage 1 workplan is a precursor to a statement of project objectives (SOPO) that will be required in Stage 2.",
+        "quote": "The workplan included in the Stage 1 application is a precursor to a statement of project objectives (SOPO) that will be required in Stage 2.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "The overall work scope must be divided by performance periods separated by discrete, approximately annual, decision points.",
+        "quote": "Divide the overall work scope by performance periods that are separated by discrete, approximately annual, decision points",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "The workplan must describe concisely the specific activities over the life of the project, constituting a full explanation and disclosure of the project.",
+        "quote": "Describe concisely the specific activities to be conducted over the life of the project, which must constitute a full explanation and disclosure of the project.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Milestones must be SMART and must demonstrate a technical achievement rather than simply completing a task.",
+        "quote": "Must be SMART, and they must demonstrate a technical achievement rather than simply completing a task.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "The workplan must have at least one milestone per quarter for the duration of the project, with at least one SMART technical milestone per year.",
+        "quote": "Must have at least one milestone per quarter for the duration of the project, with at least one SMART technical milestone per year",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "For each milestone, applicants must include an explanation of how it will be verified.",
+        "quote": "For each milestone, you must include an explanation of how it will be verified.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Applicants must provide the specific technical criteria to evaluate the project at each go/no-go decision point.",
+        "quote": "Provide the specific technical criteria to evaluate the project at each go/no-go decision point.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "The workplan must have at least one SMART end-of-project goal.",
+        "quote": "Have at least one SMART end-of-project goal.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Applicants must provide a schedule (Gantt chart or similar) for the entire project, including task and subtask durations, any milestones, and any go/no-go decision points.",
+        "quote": "Project schedule (Gantt chart or similar): Provide a schedule for the entire project, including task and subtask durations, any milestones, and any go/no-go decision points.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "A short statement in the first two pages of the workplan must state whether the project will involve construction, alteration, maintenance, or repair of public infrastructure in the United States.",
+        "quote": "Include a short statement in the first two pages of the workplan on whether the project will involve construction, alteration, maintenance, or repair of public infrastructure in the United States.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "The project management section must discuss the team's proposed management plan, including the overall approach and organization for managing the work and the roles of each team member.",
+        "quote": "Project management: Discuss the team's proposed management plan, including: The overall approach to and organization for managing the work The roles of each project team member",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Applicants must provide a market transformation plan identifying target market, competitors, distribution channels, and barriers to market penetration with a mitigation plan.",
+        "quote": "Market transformation plan: Provide a market transformation plan that identifies: Target market, competitors, and distribution channels for proposed technology, along with known or perceived barriers to market penetration, including a mitigation plan",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "The Technical Qualifications section must include a justification of any new equipment or facilities requested as part of the project.",
+        "quote": "include a justification of any new equipment or facilities requested as part of the project",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "For Topic Area 2, the technical approach must include a justification of the system size chosen, including its relevance for future commercial operation.",
+        "quote": "A justification of the system size chosen, including the relevance of this system size for future commercial operation",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Topic Area 2 applications must include test data and test reports from prior-scale systems and an explanation of a path toward required performance levels.",
+        "quote": "Test data and test reports from prior-scale systems and an explanation of a path toward required performance levels",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Topic Area 2 applications must include testing plans and justification of how the tests will provide needed information for future scale-up and deployment.",
+        "quote": "Testing plans and justification of how the tests chosen will provide the needed information for future scale-up and deployment",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Topic Area 2 applications must evaluate commercial adoption readiness using the risk dimensions in DOE's Adoption Readiness Level Framework (ARL) or a similar framework.",
+        "quote": "An evaluation of the project's commercial adoption readiness using the risk dimensions outlined in DOE's Adoption Readiness Level Framework (ARL) or a similar framework",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Applicants must include a rating (high/medium/low) for each risk dimension and discuss which elements of the application address higher-risk dimensions.",
+        "quote": "Include a rating (high/medium/low) for each risk dimension and discuss which elements of the application address higher-risk dimensions",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "The preliminary project finance plan must include a plan and ability to meet cost share requirements, including other funding or financing sources and a project finance diagram.",
+        "quote": "A plan and ability to meet cost share requirements, including other sources of project funding or financing and a project finance diagram",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "The preliminary business plan must include TEA of the proposed technology solution considering both the proposed project and future commercial deployments under selected market conditions.",
+        "quote": "Includes TEA of the proposed technology solution that considers both the proposed project and future commercial deployments under selected market conditions",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Safety and Occupational Health Plans must include a brief description of safety culture, a safety and occupational health plan, and available performance history (such as an OSHA 300A form or Experience Modification Rating).",
+        "quote": "Include the following in Safety and Occupational Health Plans: A brief description of safety culture A safety and occupational health plan Available performance history (such as an OSHA 300A form or Experience Modification Rating) of the entities and management involved in the award",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Applicants must create a table showing the time commitment (in hours per week) of key organizational roles for all project phases and identifying the personnel to fill each role.",
+        "quote": "Create a table that shows the time commitment (in hours per week) of key organizational roles for all project phases and identifies the personnel to fill each role",
+        "value_json": null
+      }
+    ]
+  }
+}

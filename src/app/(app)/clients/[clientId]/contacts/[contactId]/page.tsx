@@ -36,14 +36,15 @@ import { loadContactRuns } from "@/lib/automation/load";
 import { callReadiness } from "@/lib/calls/ready";
 import { consentsInForce } from "@/lib/consents";
 import { dndSwitches, emailUnsubscribed, textsNotes } from "@/lib/contacts/dnd";
-import { canManageBilling, getClient, getClientPowers, getMemberRoles, getUserId, one, param, parseId, row, rows, signingContracts, signingRows, signingTemplates, timelineCalls, timelineMessages, timelineSignings } from "@/lib/data/load";
+import { canManageBilling, getClient, getClientPowers, getDemoClient, getMemberRoles, getUserId, one, param, parseId, row, rows, signedCopyTitles, signingContracts, signingRows, signingTemplates, timelineCalls, timelineMessages, timelineSignings } from "@/lib/data/load";
 import { loadFundingConsents } from "@/lib/data/funding-consents";
 import { givenGrants, isFundingPack } from "@/lib/funding/authorizations";
 import { FUNDING_PACK } from "@/lib/funding/footer";
-import { READINESS_WORDS } from "@/lib/funding/readiness";
+import { contactLanes, READINESS_WORDS } from "@/lib/funding/readiness";
 import { loadReadiness } from "@/lib/data/readiness";
 import { getClientTeam } from "@/lib/data/team";
 import { getAppointmentViewer, getBookingCalendars } from "@/lib/data/calendar-board";
+import { DEMO_WORDS } from "@/lib/demo/words";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { addressLines, contactName, formatPhone } from "@/lib/contacts/phone";
 import { dayWords, formatDateTime, formatMoney, humanize } from "@/lib/format";
@@ -85,7 +86,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
           getClientTeam(clientId),
           c.pack_key === FUNDING_PACK
             ? null
-            : supabase.from("authorizations").select("id, contact_id, opportunity_id, kind, status, revokes_id, captured_at").match({ ...mine, contact_id: contactId }),
+            : supabase.from("authorizations").select("id, contact_id, opportunity_id, kind, status, revokes_id, captured_at, scope").match({ ...mine, contact_id: contactId }), // scope: EN901 (I1)
           loadReadiness(supabase, clientId, contactId, c.timezone),
         ])
       : null,
@@ -155,7 +156,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
   for (const read of [teamRead, contractsRead, bookingRead, viewerRead]) read.catch(() => {}); // awaited below; a contact that is not found returns first
 
   // One round trip's worth of independent queries; row-level security limits all of them to this agency's clients.
-  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers, invoices, scoreRead, scoreEvents, scoringOn, subscriptions, templates, consentPart, grantPart] = await Promise.all([
+  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers, invoices, scoreRead, scoreEvents, scoringOn, subscriptions, templates, consentPart, grantPart, demo] = await Promise.all([
     getClient(clientId),
     getUserId(),
     contactRead,
@@ -187,6 +188,8 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
     signingTemplates(supabase, clientId), // the saved templates (Task 85b)
     consentRead,
     grantRead,
+    // DS-7 (C537): a demo prospect's client (its typed demo's contacts hold 555-01xx numbers); DS-9 (C541): for every member who reaches it
+    getDemoClient(clientId),
   ]);
   const subscriptionRows = rows(subscriptions, "load the subscriptions") as SubscriptionView[];
   const contact = row(contactResult, "load the contact") ?? notFound();
@@ -203,8 +206,9 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
   const stopNotes = textsNotes(rows(stoppedRead, "load the STOP in force"), onDay);
   const timeline = rows(activities, "load the timeline");
   const invoiceList = rows(invoices, "load the invoices") as InvoiceRecord[]; // lines, discount and taxes: jsonb the database checks (invoices_money_guard)
-  const [sentMessages, callRows, signingTitles, invoiceRows, signTeam, contracts, callReady, bookingCalendars, viewer, inUse] = await Promise.all([
-    timelineMessages(supabase, timeline), // the engine's texts and emails on it (EF20)
+  const contactDocs = rows(vaultDocs, "load the documents");
+  const [sentMessages, callRows, signingTitles, invoiceRows, signTeam, contracts, callReady, bookingCalendars, viewer, inUse, copyNames] = await Promise.all([
+    timelineMessages(supabase, clientId, timeline), // the engine's texts and emails on it (EF20)
     timelineCalls(supabase, clientId, timeline), // its calls (Task 83)
     timelineSignings(supabase, clientId, timeline), // its documents sent for signature (Task 84b)
     // Task 35: the installments and repeating invoices behind the listed invoices
@@ -215,6 +219,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
     bookingRead,
     viewerRead,
     supabase.rpc("client_tags_in_use", { p_client_id: clientId }), // QF-2 review I1: the edit form's tag picker offers the tags in use too
+    signedCopyTitles(supabase, clientId, contactDocs.filter((d) => d.class === "contract").map((d) => d.id)), // F2-J: the signed copies' names
   ]);
   const tagChoices = [...new Set([...client.tag_options, ...(row(inUse, "load the tags in use") ?? [])])];
   // Do not disturb (Task 28b): a member who turned a switch on is named by their email, from the client's team
@@ -312,7 +317,12 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
                 <span className="sr-only">Phone: </span>
                 {formatPhone(contact.phone) || "No phone"}
               </span>
-              {contact.phone && <CallButton clientId={clientId} contactId={contactId} phone={formatPhone(contact.phone)} ready={callReady} admin={clientPowers.admin} />}
+              {/* DS-7 (C537): no live Call on a demo client's contact (it rang the owner's own phone), nor Send a message below */}
+              {demo ? (
+                <span className="meta">{DEMO_WORDS.noLive}</span>
+              ) : (
+                contact.phone && <CallButton clientId={clientId} contactId={contactId} phone={formatPhone(contact.phone)} ready={callReady} admin={clientPowers.admin} />
+              )}
               <span className="inline-flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere]">
                 <Mail aria-hidden="true" className="size-3.5 shrink-0" />
                 <span className="sr-only">Email: </span>
@@ -322,10 +332,10 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
             {vault && <ReferredBy clientId={clientId} contactId={contactId} />}
           </span>
         }
-        message={<SendMessageForm contactId={contactId} hasPhone={contact.phone !== null} statusOnly={isStatusOnly(client.pack_key)} channel={startOnEmail ? "email" : undefined} />}
+        message={demo ? null : <SendMessageForm contactId={contactId} hasPhone={contact.phone !== null} statusOnly={isStatusOnly(client.pack_key)} funding={client.pack_key === "funding"} channel={startOnEmail ? "email" : undefined} />}
         note={<NoteForm clientId={clientId} contactId={contactId} />}
         task={<TaskForm clientId={clientId} contactId={contactId} timeZone={client.timezone} userId={userId} />}
-        edit={<EditContactForm clientId={clientId} contactId={contactId} fields={fieldDefs} tagOptions={tagChoices} values={values} />}
+        edit={<EditContactForm clientId={clientId} contactId={contactId} fields={fieldDefs} tagOptions={tagChoices} values={values} dobInVault={vault} />}
         timezone={<TimezoneForm contactId={contactId} timezone={contact.timezone} zones={CONTACT_ZONES} />}
       />
 
@@ -415,7 +425,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
 
           {readinessCard && (
             <Section id="readiness" title={READINESS_WORDS.title}>
-              <ReadinessCard clientId={clientId} contactId={contactId} fixes={readinessFixes} {...readinessCard} />
+              <ReadinessCard clientId={clientId} contactId={contactId} lanes={contactLanes(opportunityRows.map((o) => one(o.pipelines)?.key))} fixes={readinessFixes} {...readinessCard} />
             </Section>
           )}
 
@@ -426,10 +436,11 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
                 contactId={contactId}
                 opportunityId={null}
                 canOpen={!!powers?.vault}
-                documents={rows(vaultDocs, "load the documents").map((d) => ({
+                documents={contactDocs.map((d) => ({
                   ...d,
                   class: d.class as VaultClass,
                   uploaded_by: vaultActor(d.uploaded_by, emails),
+                  title: copyNames.get(d.id) ?? null, // F2-J: a signing's copy by its title and signer
                 }))}
                 values={rows(vaultValues, "load the stored numbers").map((v) => ({ ...v, kind: v.kind as ValueKind, disposed: v.disposed_at !== null }))}
               />
@@ -508,9 +519,11 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
               admin={clientPowers.admin}
               hasPhone={contact.phone !== null}
               statusOnly={isStatusOnly(client.pack_key)}
+              demo={demo}
             />
-            {/* Task 38: text-to-pay, for the members who see the client's invoices; none for credit repair while it is on hold (EN7) */}
-            {canPay && client.pack_key !== "credit-repair" && (
+            {/* Task 38: text-to-pay, for the members who see the client's invoices; none for credit repair while it is on hold (EN7), nor on a
+                demo client (DS-9: the invoice list says why) */}
+            {canPay && client.pack_key !== "credit-repair" && !demo && (
               <Collapsible flat title="Request a payment">
                 <RequestPaymentForm
                   contactId={contactId}
@@ -536,7 +549,7 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
 
           <Section id="appointments" title="Appointments">
             <ContactAppointments
-              booking={{ clientId, timeZone: client.timezone, business: client.name, calendars: bookingCalendars, admin: clientPowers.admin }}
+              booking={{ clientId, timeZone: client.timezone, business: client.name, calendars: bookingCalendars, admin: clientPowers.admin, demo }}
               contact={{ id: contactId, name }}
               appointments={appointmentRows(rows(appointments, "load the appointments"), client.timezone, viewer)}
               names={viewer.statuses.names}
@@ -549,19 +562,25 @@ export default async function ContactPage({ params, searchParams }: PageProps<"/
             ) : (
               <SigningTable clientId={clientId} rows={signings} timeZone={client.timezone} caption="Documents sent to this contact for signature" />
             )}
-            <Collapsible flat title="Send for signature">
-              <SendForSignatureForm
-                clientId={clientId}
-                contactId={contactId}
-                contact={{ name, email: contact.email }}
-                deals={opportunityRows.map((o) => ({ id: o.id, name: o.name }))}
-                dealId={null}
-                contracts={contracts}
-                excluded={EXCLUDED_KINDS}
-                team={teamOptions}
-                templates={templates}
-              />
-            </Collapsible>
+            {/* DS-9 (C541): a demo client's contact is sent nothing; the reason in its place */}
+            {demo ? (
+              <p className="meta">{DEMO_WORDS.noLive}</p>
+            ) : (
+              <Collapsible flat title="Send for signature">
+                <SendForSignatureForm
+                  clientId={clientId}
+                  contactId={contactId}
+                  contact={{ name, email: contact.email }}
+                  deals={opportunityRows.map((o) => ({ id: o.id, name: o.name }))}
+                  dealId={null}
+                  contracts={contracts}
+                  excluded={EXCLUDED_KINDS}
+                  team={teamOptions}
+                  templates={templates}
+                  identityDefault={client.pack_key === "funding" ? "email_code" : "none"} // Task ES-2a (item 8)
+                />
+              </Collapsible>
+            )}
           </Section>
 
           <Section id="automations" title="Automations">

@@ -128,9 +128,10 @@ export const clientFooter = (clientId: number): NavItem[] => [
   { href: "/hq", label: "Agency HQ", icon: Gauge },
 ];
 
-/** The agency's menu. `offer`: an owner or admin somewhere (Plans and prices, Team, Records and compliance); `owner`: Incidents too, and
- *  the Sales group's Demo line (Task DS-4, demo-sprint-spec.md §2 D-b, D-c: owners only; the home of every page under /agency/demo). */
-export function agencyMenu({ offer, owner }: { offer: boolean; owner: boolean }): NavGroup[] {
+/** The agency's menu. `offer`: an owner or admin somewhere (Plans and prices, Team, Records and compliance); `owner`: Incidents too.
+ *  `demoLine`: the Sales group's Demo line (Task DS-4, demo-sprint-spec.md §2 D-b, D-c: owners only; the home of every page under
+ *  /agency/demo), only for an owner of our own agency (AIO-1 fix round 1: demo_line_open, as the page and Start ask it). */
+export function agencyMenu({ offer, owner, demoLine = false }: { offer: boolean; owner: boolean; demoLine?: boolean }): NavGroup[] {
   return [
     {
       label: null,
@@ -140,7 +141,7 @@ export function agencyMenu({ offer, owner }: { offer: boolean; owner: boolean })
         { href: "/tasks", label: "My tasks", icon: ListChecks },
       ],
     },
-    ...(owner ? [{ label: "Sales", items: [{ href: "/agency/demo", label: "Demo line", icon: Headset, below: true }] }] : []),
+    ...(owner && demoLine ? [{ label: "Sales", items: [{ href: "/agency/demo", label: "Demo line", icon: Headset, below: true }] }] : []),
     {
       label: "Run the agency",
       items: [
@@ -170,6 +171,37 @@ export function agencyMenu({ offer, owner }: { offer: boolean; owner: boolean })
   ];
 }
 
+// ---- Folding (UI-1, EN858; fix round 1, EN860 I3, I4): each named group of the menu folds and unfolds, and the person's choice is kept in
+// one cookie for a year, so the server draws the menu as they left it. The group holding the page opens on arrival whatever was saved, and
+// folds for that view only (`foldedHere`). With no choice, a short menu is open; a long one (more than FOLD_ABOVE links above Settings: a
+// funding client's, Trifecta's own) opens only the group holding the page, or on a page none holds the first, so it fits a 1366x768
+// laptop's page (about 650 px).
+export const NAV_COOKIE = "nav-groups";
+const FOLD_ABOVE = 13;
+
+/** Whether a named group is open. `holding`: the group whose link is the page (null: none); `first`: the menu's first named group. */
+export function groupOpen(
+  label: string,
+  { saved, holding, foldedHere, links, first }: { saved: Record<string, boolean>; holding: string | null; foldedHere: string | null; links: number; first: string | null },
+): boolean {
+  if (label === holding) return foldedHere !== label;
+  return saved[label] ?? (links <= FOLD_ABOVE || (holding === null && label === first));
+}
+
+/** The cookie's value as written by navCookie (URL-encoded or not): group label to open; anything else is dropped. */
+export function readNavCookie(raw: string | undefined): Record<string, boolean> {
+  try {
+    const value: unknown = JSON.parse(raw?.startsWith("%") ? decodeURIComponent(raw) : (raw ?? ""));
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+    return Object.fromEntries(Object.entries(value).filter(([, open]) => typeof open === "boolean")) as Record<string, boolean>;
+  } catch {
+    return {};
+  }
+}
+
+/** The Set-Cookie line (document.cookie) that keeps the choices. */
+export const navCookie = (state: Record<string, boolean>): string => `${NAV_COOKIE}=${encodeURIComponent(JSON.stringify(state))}; Path=/; Max-Age=31536000; SameSite=Lax`;
+
 /** "page" on the item's own page; "true" on a page it is the menu home of; undefined elsewhere. */
 export function currentOf(item: Pick<NavItem, "href" | "below" | "also">, pathname: string): "page" | "true" | undefined {
   if (pathname === item.href) return "page";
@@ -187,8 +219,9 @@ export function menuHome(pathname: string, items: NavItem[]): NavItem | undefine
 // ---- Settings (Task 96f, direction §3.5): a home grouped by job instead of a row of 15 tabs. One list feeds the home, its sub-menu, the
 // palette and the route test. `admin`: owners and admins only (today's Access, Billing and Plan tabs); `packs`: only on those packs.
 
-// `own`: Trifecta's own account only (the database's private.is_trifecta_account, Task R6c-2 fix round 1).
-export type SettingsPage = { slug: string; label: string; does: string; admin?: boolean; packs?: readonly string[]; notPacks?: readonly string[]; money?: boolean; own?: boolean };
+// `own`: Trifecta's own account only (the database's private.is_trifecta_account, Task R6c-2 fix round 1). `ai`: an AI page, never for a
+// funding or credit-repair client but a funding client of Trifecta's own agency (Ruling EN970; aiOff in src/lib/automation/content.ts).
+export type SettingsPage = { slug: string; label: string; does: string; admin?: boolean; packs?: readonly string[]; notPacks?: readonly string[]; money?: boolean; own?: boolean; ai?: boolean };
 export type SettingsGroup = { label: string; pages: SettingsPage[] };
 
 const FUNDING_AND_CREDIT = ["funding", "credit-repair"] as const;
@@ -224,20 +257,27 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     label: "Messages and connections",
     pages: [
       { slug: "connections", label: "Connections", does: "Texting, email, calendar, payments and webhooks, with phone numbers and texting registration." },
-      // Task R4b-4 (EN345): not for funding and credit repair, whose texts go through GoHighLevel only (no Twilio numbers)
-      { slug: "phone-numbers", label: "Phone numbers", does: "The numbers this business texts and calls from: names, the default, call settings and new numbers.", notPacks: FUNDING_AND_CREDIT },
+      // Task R4b-4 (EN345): not for credit repair, whose texts go through GoHighLevel only (no Twilio numbers); Ruling EN962: funding has it
+      { slug: "phone-numbers", label: "Phone numbers", does: "The numbers this business texts and calls from: names, the default, call settings and new numbers.", notPacks: ["credit-repair"] },
       { slug: "saved-replies", label: "Saved replies", does: "Short replies to insert by typing / when you write to a customer." },
-      // Task R4c-2: never for funding and credit repair (their texts are status only, and AI replies are never theirs)
-      { slug: "ai-replies", label: "AI replies", does: "Auto-pilot for texts, and a suggested reply when a text comes in.", notPacks: FUNDING_AND_CREDIT },
+      // Task R4c-2: never for funding and credit repair (their texts are status only, and AI replies are never theirs); Ruling EN970: but ours
+      { slug: "ai-replies", label: "AI replies", does: "Auto-pilot for texts, and a suggested reply when a text comes in.", ai: true },
       { slug: "my-calls", label: "My calls", does: "The cell we ring when you press Call. Yours alone, on every client." },
+    ],
+  },
+  {
+    // AIO-1 B3, B4: one press turns all AI off for the client, and what AI ran with its cost; owners and admins, on every pack
+    label: "AI",
+    pages: [
+      { slug: "ai", label: "AI", does: "Turn all AI off for this client with one press, and see what AI ran, when, whether it worked and what it cost.", admin: true },
     ],
   },
   {
     label: "Receptionist",
     pages: [
       // Task RXc-1: what the receptionist answers callers from; owners and admins only (the database lets staff add questions and notes, off);
-      // never for funding and credit repair, which have no receptionist (RC001)
-      { slug: "receptionist-knowledge", label: "Knowledge", does: "What the receptionist tells callers: questions and answers, notes and pages of your website.", admin: true, notPacks: FUNDING_AND_CREDIT },
+      // never for funding and credit repair, which have no receptionist (RC001); Ruling EN970: but our own agency's funding client
+      { slug: "receptionist-knowledge", label: "Knowledge", does: "What the receptionist tells callers: questions and answers, notes and pages of your website.", admin: true, ai: true },
     ],
   },
   {
@@ -281,13 +321,17 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
 ];
 
 /** The settings groups this member sees on this client: pages for other packs, owner-and-admin pages for staff, and Trifecta's own account's
- *  pages on any other account (`own`) are left out. */
-export function settingsFor({ admin, packKey, own = false }: { admin: boolean; packKey: string | null; own?: boolean }): SettingsGroup[] {
+ *  pages on any other account (`own`) are left out. `ownAgency`: the client is one of Trifecta's own agency's (Ruling EN970), so a funding
+ *  one has the AI pages. */
+export function settingsFor({ admin, packKey, own = false, ownAgency = false }: { admin: boolean; packKey: string | null; own?: boolean; ownAgency?: boolean }): SettingsGroup[] {
+  // aiOff's rule, kept here so the menu (and the palette in the browser) pulls in no content checks; tests/unit/funding/own-agency.test.ts
+  const aiOff = packKey !== null && (FUNDING_AND_CREDIT as readonly string[]).includes(packKey) && !(ownAgency && packKey === "funding");
   return SETTINGS_GROUPS.map((group) => ({
     label: group.label,
     pages: group.pages.filter(
       (page) =>
-        (!page.admin || admin) && (!page.own || own) && (!page.packs || (packKey !== null && page.packs.includes(packKey))) && !(packKey !== null && page.notPacks?.includes(packKey)),
+        (!page.admin || admin) && (!page.own || own) && (!page.packs || (packKey !== null && page.packs.includes(packKey))) && !(packKey !== null && page.notPacks?.includes(packKey)) &&
+        !(page.ai && aiOff),
     ),
   })).filter((group) => group.pages.length > 0);
 }

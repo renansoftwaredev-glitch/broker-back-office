@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { dateWords } from "@/lib/grants/time";
 import { addDays, localDate } from "@/lib/time";
-import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
+import { axe, type Credentials, hydrated, localQuery, loginWithMfa, openMenu } from "./helpers";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, superuser } from "./users";
 
 // The coverage report (grant intelligence Phase 3 Task 46, spec §12.5, §16.3; task-46-carries.md). This spec's owner and staff S (assigned to
@@ -125,6 +125,7 @@ test.describe.serial("coverage report", () => {
   test("staff open Coverage: one row per kind for the agency's states, the verified program, test data apart, the fixed sentence and the filter", async ({ page }) => {
     await loginWithMfa(page, staff);
     await open(page, `/clients/${clientId}`);
+    await openMenu(page); // UI-1: the menu's other groups are folded
     await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Coverage", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${base}/coverage$`));
     await hydrated(page);

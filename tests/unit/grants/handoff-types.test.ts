@@ -57,7 +57,7 @@ describe("quotedUnder (A8, I-2): a quoted field never holds more than its record
   // FR-1 fix round 1 (ruling FR-k): the packet names a licence by one of the table's values, never "excluded" (an excluded document is
   // never cited, retrieved or quoted), so a citation on one is withheld
   it("names a license by the table's values, never excluded, and withholds a citation on an excluded document", () => {
-    const knowledge = readFileSync("supabase/migrations/20261115000500_grants_knowledge.sql", "utf8");
+    const knowledge = readFileSync("supabase/migrations/20261124000033_grants_knowledge.sql", "utf8");
     const listed = knowledge.match(/licence_status text not null check \(licence_status in \(([^)]+)\)\)/)?.[1]?.match(/'([a-z_]+)'/g)?.map((v) => v.slice(1, -1));
     expect(listed).toEqual([...LICENCE_STATUSES]);
     expect(LICENCE_STATUSES.map(sentLicence)).toEqual(["public_domain_us_gov", "open_licence", "licensed", "permission_on_file", "agency_owned", "link_only", null]);

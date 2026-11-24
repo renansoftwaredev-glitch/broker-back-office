@@ -90,7 +90,9 @@ select throws_ok(
 -- row-level security on messages is unchanged: one select policy, members read, only the service role writes
 select is((select count(*)::int from pg_policies where schemaname = 'public' and tablename = 'messages'), 1, 'messages keep their one policy');
 select is((select policyname::text from pg_policies where schemaname = 'public' and tablename = 'messages'), 'messages_select', 'it is the select policy');
-select ok(has_table_privilege('authenticated', 'public.messages', 'select'), 'members read messages');
+-- C600: through column grants, every column but subject and body (their words come through message_texts)
+select ok(has_column_privilege('authenticated', 'public.messages', 'ai_assist', 'select') and not has_column_privilege('authenticated', 'public.messages', 'body', 'select'),
+  'members read messages (every column but subject and body)');
 select ok(not has_table_privilege('authenticated', 'public.messages', 'update') and not has_column_privilege('authenticated', 'public.messages', 'ai_assist', 'update'), 'members never write ai_assist');
 select ok(not has_table_privilege('authenticated', 'public.messages', 'insert'), 'members insert no message');
 select is(pg_temp.assists((select m from fx)), 'suggested,edited,none', 'the owner of A reads A''s marks');

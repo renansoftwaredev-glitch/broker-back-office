@@ -2,6 +2,7 @@ import { PageHeader } from "@/components/page-header";
 import { ContactForm } from "@/components/contact-form";
 import { getClient, parseId, row, rows } from "@/lib/data/load";
 import { toFieldDefs } from "@/lib/fields/form";
+import { isFundingPack } from "@/lib/funding/authorizations";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Add contact" };
@@ -19,7 +20,7 @@ export default async function NewContactPage({ params }: PageProps<"/clients/[cl
   return (
     <div className="flex flex-col gap-4">
       <PageHeader back={{ href: `/clients/${clientId}/contacts`, label: "Contacts" }} title="Add contact" />
-      <ContactForm clientId={clientId} fields={fields} tagOptions={tags} />
+      <ContactForm clientId={clientId} fields={fields} tagOptions={tags} dobInVault={isFundingPack(client.pack_key)} />
     </div>
   );
 }

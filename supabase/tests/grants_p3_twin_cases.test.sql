@@ -18,7 +18,7 @@ end $$;
 --    Task 42c (N-1 of the Task 42a re-review): a date inside another date's words is taken out longest first.
 --  * patterns (Task 42c, Gate 3C M-2, eval gap 4): private.grant_pattern_value over pattern_numbers (what grant_award_pattern_numbers returns),
 --    against patternValue. private.grant_claim_valid holds a code pattern to it (grants_p3_gate_fix_three.test.sql).
---  * Task 42d (20261115004230_grants_gate_fix_five.sql): two overlapping dates of one length are taken out in code-unit order (Minor 2);
+--  * Task 42d (20261124000139_grants_gate_fix_five.sql): two overlapping dates of one length are taken out in code-unit order (Minor 2);
 --    private.grant_rule_need_key, the fact key a rule kind reads (the TypeScript side proves each with the engine); private.grant_need_differs
 --    against needDiffers (eval gap 6); private.grant_evidence_held against heldEvidence (ruling T42c-b), with SHOWN_BY_FACT's pair; and
 --    private.grant_known_fact_ids against knownFacts (Minor 8, ruling T42b-b). grant_claim_valid calls each (grants_p3_gate_fix_five.test.sql).

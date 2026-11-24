@@ -13,7 +13,7 @@ import { createSafePost, type SafePost } from "@/lib/automation/net";
 import { verifyStandardWebhook } from "@/lib/automation/webhooks";
 import { WEBHOOK_FIELDS, type WebhookField } from "@/lib/connectors/webhooks/spec";
 import type { Json, TablesInsert } from "@/lib/database.types";
-import { Fixture, localAdmin, type Member, ok } from "./db";
+import { asOwnAgency, Fixture, localAdmin, type Member, ok } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 
 const admin = localAdmin();
@@ -375,6 +375,24 @@ test("a funding client's webhook never carries an invoice total", async () => {
   await contact(d.id);
   await tick({ post });
   expect(posted).toHaveLength(1);
+});
+
+// Task F2-P (Ruling EN970): our own agency's funding client may send the invoice total to its own endpoints (set by owners and admins)
+test("our own funding client's webhook carries the invoice total", async () => {
+  const restore = asOwnAgency(fx.agencyId);
+  try {
+    const c = await client("Our funding", { pack_key: "funding" });
+    const target = await endpoint(c.id);
+    const { workflowId } = await publishWorkflow(fx, c, flow([hook(target.id, ["contact.first_name", "invoice.total_cents"])]));
+    await contact(c.id);
+    const { post, posted } = fakePost(200);
+    await tick({ post });
+    expect((await runOf(workflowId)).status).toBe("completed");
+    expect(posted).toHaveLength(1);
+    expect(Object.keys((JSON.parse(posted[0]!.body) as { data: { invoice: object } }).data.invoice)).toEqual(["total_cents"]);
+  } finally {
+    restore();
+  }
 });
 
 test("another client's endpoint, an inbound one or a switched-off one is never posted to", async () => {

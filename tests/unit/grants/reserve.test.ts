@@ -5,7 +5,7 @@ import { spendWords } from "@/components/grants/ai-limit-notice";
 import { unreadDocumentCalls } from "@/lib/grants/jobs/extract-section";
 import { analysisCall } from "@/lib/grants/jobs/infer-profile";
 import { inferInput } from "@/lib/grants/research/prompts/infer";
-import { batchReserve, capAllows, runReserve, worstCaseMicrocents } from "@/lib/grants/research/reserve";
+import { batchReserve, capAllows, capCentsOf, runReserve, worstCaseMicrocents } from "@/lib/grants/research/reserve";
 import { OFFICIAL_LIMITS } from "@/lib/grants/extract/text";
 import { SECTION_MAX_CHARS, split, WINDOW_CHARS } from "@/lib/grants/research/split";
 
@@ -45,6 +45,15 @@ describe("capAllows", () => {
   });
   it("allows a fully cached batch under the cap", () => {
     expect(capAllows(100 * CENT, 250, batchReserve([], OPUS))).toBe(true);
+  });
+  // the merge with origin/main's Ruling EN970: our own agency's clients have no monthly cap (ai_step_facts' cap_cents null)
+  it("has no cap for a null cap, and reads a cap the facts did not return as $0", () => {
+    expect(capAllows(1_000_000 * CENT, null, 1_000_000 * CENT)).toBe(true);
+    expect(capCentsOf({ cap_cents: null })).toBeNull();
+    expect(capCentsOf({ cap_cents: 250 })).toBe(250);
+    expect(capCentsOf({})).toBe(0);
+    expect(capCentsOf(null)).toBe(0);
+    expect(capAllows(0, capCentsOf(null), 1)).toBe(false);
   });
 });
 

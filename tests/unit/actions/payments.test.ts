@@ -287,7 +287,7 @@ test("Mark as sent opens a Manual draft with no message, for owners and admins (
   fake.ok("agency_members.select", { role: "staff" });
   expect(await markInvoiceSent({ invoice_id: 31 })).toEqual({ ok: false, error: ADMIN_ONLY });
   fake.ok("agency_members.select", { role: "admin" });
-  fake.ok("rpc.invoice_issue_token", null);
+  fake.ok("rpc.invoice_issue_link", null);
   fake.ok("rpc.invoice_claim", CLAIMED);
   fake.okOnce("invoices.select", draft); // the read
   fake.okOnce("invoices.select", [draft]); // the row the claim took
@@ -308,7 +308,7 @@ test("Mark as sent lets its claim go when the open fails, and frees stray coupon
   vi.stubEnv("APP_URL", "https://app.example.test");
   const claimed = { ...draft, provider_tried_at: CLAIMED.tried_at };
   fake.ok("agency_members.select", { role: "admin" });
-  fake.ok("rpc.invoice_issue_token", null);
+  fake.ok("rpc.invoice_issue_link", null);
   fake.ok("rpc.invoice_claim", CLAIMED);
   fake.okOnce("invoices.select", draft);
   fake.okOnce("invoices.select", [claimed]); // the row the claim took

@@ -2,7 +2,8 @@ import Link from "next/link";
 import { type DncList, DncLists } from "@/components/dnc-lists";
 import { NumberPorting, type PortChecklist } from "@/components/number-porting";
 import { AddNumber, CallsAbroadSwitch, type PhoneNumberRow, PhoneNumberItem } from "@/components/phone-numbers";
-import { isStatusOnly } from "@/lib/automation/content";
+import { TwilioAccountNumbers } from "@/components/twilio-numbers";
+import { twilioOff } from "@/lib/automation/content";
 import { PORT_STEPS, PORT_WORDS } from "@/lib/calls/porting";
 import { getAgencyRole, getClient, getClientPowers, parseId, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
@@ -13,12 +14,15 @@ export const metadata = { title: "Phone numbers" };
 
 // Settings > Phone numbers (Task R4b-4, Ruling EN345): the client's Twilio numbers, one row each, the default first. Every member reads
 // them (row-level security); owners and admins name them, choose the default, change their call settings (moved here from the
-// Connections page) and add a number while Twilio is connected. Nothing here calls Twilio on load. Funding and credit-repair clients text
-// through GoHighLevel only, so they have no numbers here (the menu leaves the page out). Task C174 (C169): "Allow calls to other
+// Connections page) and add a number while Twilio is connected. Nothing here calls Twilio on load. Credit-repair clients text through
+// GoHighLevel only, so they have no numbers here (the menu leaves the page out); funding accounts do (Ruling EN962). Task C174 (C169): "Allow calls to other
 // countries" (every member reads it, only an owner changes it), and under each number the forward numbers a call does not ring, and why.
 // Task R6a-6: in Trifecta's own account, the national do-not-call lists sales calls check (every member reads them, an owner uploads one).
 // Task RXd-4: "Bring your own number", the porting checklist (every member reads it; owners and admins work it), oldest first; who marked a
 // step is the team member's email, and when is the day in the client's time zone.
+// Task F2-O (Rulings EN963, EN964): each number may be given to one team member (who has it is read by every member; owners and admins
+// change it), and owners and admins see every number of the connected Twilio account (loaded from Twilio after the page, the only Twilio
+// read here) with one press each, and the Messaging Service texts go through.
 export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[clientId]/settings/phone-numbers">) {
   const clientId = parseId((await params).clientId);
   const supabase = await createServerSupabase();
@@ -27,7 +31,7 @@ export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[
     getClientPowers(clientId),
     supabase
       .from("phone_numbers")
-      .select("id, e164, label, number_type, is_default, voice_on, forward_to, ring_seconds, voicemail_greeting, record_calls, record_notice, transcribe_calls")
+      .select("id, e164, label, number_type, is_default, voice_on, forward_to, ring_seconds, voicemail_greeting, record_calls, record_notice, transcribe_calls, member_user_id")
       .eq("client_id", clientId)
       .order("is_default", { ascending: false })
       .order("created_at")
@@ -55,6 +59,7 @@ export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[
   const dncLists = (dnc?.data ?? null) as DncList[] | null;
   const connections = `/clients/${clientId}/settings/connections`;
   const emails = new Map(team.map((m) => [m.userId, m.email]));
+  const teamOptions = team.map((m) => ({ userId: m.userId, email: m.email })); // F2-O: who a number can be given to
   const portRows = rows(ports, "load the porting checklists");
   const checklists: PortChecklist[] = [...new Set(portRows.map((r) => r.number))].map((number) => ({
     number,
@@ -73,10 +78,13 @@ export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[
           </h2>
           <p className="meta max-w-prose">
             The numbers this business texts and calls from, in its own Twilio account. The default is used when nothing else picks a number: a
-            conversation that never texted, and a call to someone who never texted. Workflow texts let Twilio pick among them.
+            conversation that never texted, and a call to someone who never texted.{" "}
+            {/* F2-N fix round 1 (review M1): funding sends no workflow texts; its status updates and reminders are the ones Twilio routes.
+                Fix round 2 (re-review M4): funding only (credit repair has no numbers here) */}
+            {client.pack_key === "funding" ? "Status updates and reminders let Twilio pick among them." : "Workflow texts let Twilio pick among them."}
           </p>
         </div>
-        {isStatusOnly(client.pack_key) ? (
+        {twilioOff(client.pack_key) ? (
           <p className="border-t px-5 py-4 text-sm max-md:px-4">This client texts through GoHighLevel, so it has no phone numbers here.</p>
         ) : list.length === 0 ? (
           <p className="border-t px-5 py-4 text-sm max-md:px-4">
@@ -94,7 +102,7 @@ export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[
                 "Ask an owner to connect a phone number."
               )
             ) : admin ? (
-              "Add one below, or use a number already in the Twilio account from Settings, Connections."
+              "Use a number already in the Twilio account, or add one, below."
             ) : (
               "Ask an owner to connect a phone number."
             )}
@@ -102,14 +110,15 @@ export default async function PhoneNumbersPage({ params }: PageProps<"/clients/[
         ) : (
           <ul aria-label="Phone numbers" className="flex flex-col">
             {list.map((n) => (
-              <PhoneNumberItem key={n.id} clientId={clientId} number={n} admin={admin} editable={admin && connected} business={client.name} hipaa={hipaa} abroad={abroad} />
+              <PhoneNumberItem key={n.id} clientId={clientId} number={n} admin={admin} editable={admin && connected} business={client.name} hipaa={hipaa} abroad={abroad} team={teamOptions} />
             ))}
           </ul>
         )}
       </section>
-      {connected && !isStatusOnly(client.pack_key) && <CallsAbroadSwitch clientId={clientId} on={abroad} owner={owner} />}
-      {admin && connected && !isStatusOnly(client.pack_key) && <AddNumber clientId={clientId} />}
-      {!isStatusOnly(client.pack_key) && <NumberPorting clientId={clientId} admin={admin} checklists={checklists} />}
+      {admin && connected && !twilioOff(client.pack_key) && <TwilioAccountNumbers clientId={clientId} />}
+      {connected && !twilioOff(client.pack_key) && <CallsAbroadSwitch clientId={clientId} on={abroad} owner={owner} />}
+      {admin && connected && !twilioOff(client.pack_key) && <AddNumber clientId={clientId} />}
+      {!twilioOff(client.pack_key) && <NumberPorting clientId={clientId} admin={admin} checklists={checklists} />}
       {dncLists && <DncLists clientId={clientId} lists={dncLists} owner={owner} />}
     </div>
   );

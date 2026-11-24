@@ -97,7 +97,7 @@ select is((select id from saved where round = 2), (select id from saved where ro
 select is((select count(*)::int from grant_funder_profiles f join grant_opportunities o on o.id = f.opportunity_id where o.source_id = 'pa-pub'), 1,
   'and writes no second one');
 
--- a value with no link hashes as it did before Task 24 (20261115002200's formula)
+-- a value with no link hashes as it did before Task 24 (20261124000057's formula)
 insert into saved select 3, public.grant_profile_save(pg_temp.research(jsonb_build_array(pg_temp.criterion(0, 'null'), pg_temp.guidance(1, 'null'))));
 select is((select inputs_hash from grant_funder_profiles where id = (select id from saved where round = 3)),
   (select encode(sha256(convert_to(string_agg(x.e, chr(10) order by x.e collate "C"), 'UTF8')), 'hex')

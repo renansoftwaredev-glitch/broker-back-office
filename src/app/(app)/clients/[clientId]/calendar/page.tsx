@@ -3,7 +3,7 @@ import { NotInPlan } from "@/components/not-in-plan";
 import { isDay } from "@/lib/actions/common";
 import { isView, localSpot, rangeTitle, spanWords, viewDays, zoneName } from "@/lib/calendars/board";
 import { getCalendarBoard } from "@/lib/data/calendar-board";
-import { canManageBilling, getClient, getMemberRoles, param, parseId } from "@/lib/data/load";
+import { canManageBilling, getClient, getDemoClient, getMemberRoles, param, parseId } from "@/lib/data/load";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { addDays, daysBetween, localDate } from "@/lib/time";
 
@@ -38,7 +38,7 @@ export default async function CalendarPage({ params, searchParams }: PageProps<"
   const cal = many(q.cal).filter((c) => /^\d{1,18}$/.test(c) || c === "none" || c === "-");
   const who = many(q.who).filter((w) => UUID.test(w) || w === "-");
   const query = { view, date, cal, who, status, from, to };
-  const data = await getCalendarBoard(client.id, client.timezone, query, now);
+  const [data, demo] = await Promise.all([getCalendarBoard(client.id, client.timezone, query, now), getDemoClient(client.id)]);
   const asOpen = param(q.open);
   const openId = /^\d{1,18}$/.test(asOpen) ? Number(asOpen) : null;
   const title = view === "list" ? spanWords(from, to) : rangeTitle(view, data.days.length ? data.days : viewDays(view, date, data.weekStart), date);
@@ -55,6 +55,7 @@ export default async function CalendarPage({ params, searchParams }: PageProps<"
       nowMin={localSpot(now.toISOString(), client.timezone).min}
       data={data}
       openId={openId}
+      demo={demo}
     />
   );
 }

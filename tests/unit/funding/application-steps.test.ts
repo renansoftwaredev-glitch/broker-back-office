@@ -23,14 +23,19 @@ import { textOf } from "../actions/fake-supabase";
 const DISCLOSURE = portalDisclosureText({ name: "Trifecta Funding", email: "office@trifecta.example", phone: "(312) 555-0100" });
 // Task F1-10, C460: the application's own words, as its PDF prints them (owners and shares, identity numbers as their last 4 only, the
 // certification), the lines the sign route keeps with the signature
+const NO_HOME = { street: null, city: null, state: null, zip: null };
 const SIGNED_ANSWERS: ApplicationAnswers = {
-  business: { legalName: "Brightline Plumbing LLC", dba: null, entityType: "LLC", industry: "Plumbing", state: "FL", startedOn: "2023-08-01", ein: "6789" },
+  business: {
+    legalName: "Brightline Plumbing LLC", dba: null, entityType: "LLC", industry: "Plumbing", state: "FL", startedOn: "2023-08-01", ein: "6789",
+    address: { street: "12 Harbor Way", city: "Tampa", state: "FL", zip: "33602" }, phone: null, website: null, formedIn: "FL",
+  },
   owners: [
-    { name: "Dana Applyfield", email: "dana@example.com", phone: "+14075550186", percent: 70, applicant: true, ssn: "4321", itin: null },
-    { name: "Sam Partner", email: "sam@example.com", phone: null, percent: 30, applicant: false, ssn: null, itin: null },
+    { name: "Dana Applyfield", email: "dana@example.com", phone: "+14075550186", percent: 70, applicant: true, ssn: "4321", itin: null, home: { street: "8 Palm Court", city: "Tampa", state: "FL", zip: "33606" }, homePhone: null },
+    { name: "Sam Partner", email: "sam@example.com", phone: null, percent: 30, applicant: false, ssn: null, itin: null, home: NO_HOME, homePhone: null },
   ],
   need: { amountCents: 6_000_000, product: "Term loan", useOfFunds: "A second van", neededBy: null },
-  stated: { monthlySalesCents: 9_000_000, existingAdvances: 1, creditRange: "700-749" },
+  stated: { monthlySalesCents: 9_000_000, existingAdvances: 1, creditRange: "700-749", annualSalesCents: 108_000_000, cardSalesCents: null, seasonal: false, advances: [] },
+  place: { type: "Neither", current: null, paymentCents: null, landlord: null, landlordContact: null, landlordPhone: null },
 };
 const DOCUMENT = applicationText(SIGNED_ANSWERS, "Trifecta Funding");
 const doc = (requestId: number, title: string, status: LinkDocument["status"] = "needed"): LinkDocument => ({ requestId, title, status, reason: null, plainText: false });
@@ -57,6 +62,27 @@ const BASE: Props = {
     monthly_sales_cents: 9_000_000,
     existing_advances: 1,
     credit_range: "700-749",
+    business_street: "12 Harbor Way",
+    business_city: "Tampa",
+    business_zip: "33602",
+    location_phone: null,
+    website: "brightline.com",
+    incorporation_state: "FL",
+    annual_sales_cents: 108_000_000,
+    card_sales_cents: null,
+    property_type: "Rent",
+    property_current: true,
+    property_payment_cents: 450_000,
+    landlord_name: "Bay Realty",
+    landlord_contact: null,
+    landlord_phone: null,
+    seasonal: false,
+    advances: [{ lender: "Summit Ridge Capital", balance_cents: 1_420_000, payment_cents: null, payment_every: null }],
+    home_street: "8 Palm Court",
+    home_city: "Tampa",
+    home_state: "FL",
+    home_zip: "33606",
+    home_phone: null,
     amount_cents: 6_000_000,
     use_of_funds: "A second van",
     needed_by: null,
@@ -90,7 +116,7 @@ describe("every step 2 to 5: the layout, the route, Save and finish later", () =
   test.each([
     [2, "Your business"],
     [3, "What you need"],
-    [4, "Bank statements"],
+    [4, "Statements and your details"], // F2-C1 (§6.2)
     [5, "Review and sign"],
   ] as const)("step %i: its card and the route say %s, with Step %i of 5 on a phone and Save and finish later in the header", (n, name) => {
     const html = render({ startAt: n });
@@ -110,12 +136,13 @@ describe("step 2, Your business", () => {
   const html = render({ startAt: 2 });
   test("its title, its line, the answers so far and the notes under the answers they concern, tied to them", () => {
     expect(html).toMatch(/<h2[^>]*>Your business<\/h2>/);
-    expect(textOf(html)).toContain("Lenders ask these first. A note appears under an answer when it changes which lenders can help.");
+    expect(textOf(html)).toContain("A note appears under an answer when it changes which lenders can help.");
     expect(html).toMatch(/value="Brightline Plumbing LLC"/);
     const note = "That is common. Some lenders only take businesses with none, so we leave them out.";
     const id = html.match(new RegExp(`<p[^>]*id="([^"]+)"[^>]*>(?:(?!</p>).)*${note}`, "s"))?.[1];
     expect(id).toBeDefined();
-    expect(html).toMatch(new RegExp(`<input[^>]*aria-describedby="[^"]*\\b${id}\\b[^"]*"[^>]*name="existing_advances"|<input[^>]*name="existing_advances"[^>]*aria-describedby="[^"]*\\b${id}\\b`));
+    // F2-C1: the open-advances note sits under "Do you have loans or advances now?", tied to its choices
+    expect(html).toMatch(new RegExp(`<input[^>]*aria-describedby="[^"]*\\b${id}\\b[^"]*"[^>]*name="has_advances"|<input[^>]*name="has_advances"[^>]*aria-describedby="[^"]*\\b${id}\\b`));
     expect(textOf(html)).toContain("3 years 3 months. Every lender we work with takes businesses this age.");
   });
   test("C419: the boxes held from step 1, each ticked and in its own words, with §10's opt-in words on the text box", () => {
@@ -125,6 +152,46 @@ describe("step 2, Your business", () => {
     expect(held.match(/<input[^>]*type="checkbox"[^>]*checked/g)).toHaveLength(2);
   });
   test("no held boxes, no fieldset", () => expect(render({ startAt: 2, held: [] })).not.toContain("You ticked these when you started"));
+
+  // Task F2-C1 (funding F-2 spec §6.2, §6.5): the new questions in two groups, each led by "Lenders ask these first.", the optional ones folded
+  test("F2-C1: Where the business is, then Money and place of business, each with its lead", () => {
+    const text = textOf(html);
+    expect(text.indexOf("Where the business is")).toBeGreaterThan(-1);
+    expect(text.indexOf("Money and place of business")).toBeGreaterThan(text.indexOf("Where the business is"));
+    expect(text.match(/Lenders ask these first\./g)).toHaveLength(2);
+    const where = html.slice(html.indexOf("Where the business is"), html.indexOf("Money and place of business"));
+    const money = html.slice(html.indexOf("Money and place of business"), html.indexOf("Other owners with 20% or more"));
+    for (const name of ["business_street", "business_city", "state", "business_zip", "incorporation_state", "location_phone", "website"]) expect(where, name).toContain(`name="${name}"`);
+    for (const name of ["annual_sales", "monthly_sales", "card_sales", "property_type", "seasonal", "has_advances", "credit_range"]) expect(money, name).toContain(`name="${name}"`);
+  });
+  test("F2-C1: plain labels and hints; the optional ones say so and the phone and website are folded", () => {
+    const text = textOf(html);
+    for (const words of [
+      "Business street address", "ZIP code", "State where the business was formed", "Sales in the last 12 months", "Your best estimate. If the business is newer, the sales since it started.",
+      "Card sales in a typical month (optional)", "Leave blank if you do not take cards.", "Your place of business", "We rent it", "We have a mortgage on it", "Neither",
+      "Are the payments up to date?", "Monthly rent or mortgage payment (optional)", "Landlord or mortgage company (optional)", "Are your sales seasonal?",
+      "Do you have loans or advances now?", "Business phone (optional)", "Website (optional)",
+    ]) {
+      expect(text, words).toContain(words);
+    }
+    expect(html).toMatch(/<details[^>]*>\s*<summary[^>]*>(?:(?!<\/summary>)[\s\S])*Add a business phone or website(?:(?!<\/details>)[\s\S])*name="location_phone"(?:(?!<\/details>)[\s\S])*name="website"/);
+    expect(html).toMatch(/<details[^>]*>\s*<summary[^>]*>(?:(?!<\/summary>)[\s\S])*Add a contact person and phone(?:(?!<\/details>)[\s\S])*name="landlord_contact"(?:(?!<\/details>)[\s\S])*name="landlord_phone"/);
+    expect(claimProblems(text)).toEqual([]);
+    // EN897 M2: the monthly sales first, then the 12 months
+    expect(html.indexOf('name="monthly_sales"')).toBeLessThan(html.indexOf('name="annual_sales"'));
+  });
+  test("F2-C1: the answers so far are shown again, the advances listed one row each", () => {
+    for (const value of ["12 Harbor Way", "Tampa", "33602", "brightline.com", "1,080,000", "4,500", "Bay Realty", "Summit Ridge Capital", "14,200"]) expect(html, value).toContain(`value="${value}"`);
+    expect(html.match(/<input[^>]*name="has_advances"[^>]*>/g)?.find((tag) => tag.includes('value="yes"'))).toContain('checked=""');
+    expect(html).toMatch(/<legend[^>]*>Loan or advance 1<\/legend>/);
+    expect(html).toMatch(/name="advance-\d+-lender"/);
+  });
+  test("F2-C1: Neither on record hides the rent or mortgage questions; no advances hides the rows", () => {
+    const none = render({ startAt: 2, answers: { ...BASE.answers, property_type: "Neither", property_current: null, existing_advances: 0, advances: [] } });
+    expect(none).not.toContain('name="property_current"');
+    expect(none).not.toContain('name="landlord_name"');
+    expect(none).not.toMatch(/name="advance-\d+-lender"/);
+  });
 });
 
 describe("step 4, Bank statements", () => {
@@ -134,6 +201,16 @@ describe("step 4, Bank statements", () => {
     expect(cards[0]).toContain("Business bank statements, last 3 months, all pages");
     expect(cards[0]).toContain("The PDFs your bank gives you, every page.");
     expect(cards[1]).toContain("A photo ID for each owner");
+  });
+  // Task F2-C1 (§6.2): "Your home address", above the secure details, the answers so far shown again
+  test("F2-C1: the Your home address card comes before the secure details, the phone optional", () => {
+    const text = textOf(html);
+    expect(text.indexOf("Your home address")).toBeGreaterThan(-1);
+    expect(text.indexOf("Your home address")).toBeLessThan(text.indexOf("Your identity numbers (secure)"));
+    expect(text).toContain("Home phone (optional)");
+    for (const name of ["home_street", "home_city", "home_state", "home_zip", "home_phone"]) expect(html, name).toContain(`name="${name}"`);
+    for (const value of ["8 Palm Court", "33606"]) expect(html).toContain(`value="${value}"`);
+    expect(html).toMatch(/<form[^>]*method="post"(?:(?!<\/form>)[\s\S])*name="home_street"/);
   });
   test("§13.4: the secure details card; a number on file is never shown, only said to be on file", () => {
     const text = textOf(html);

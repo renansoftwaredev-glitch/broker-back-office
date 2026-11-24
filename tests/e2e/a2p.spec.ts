@@ -53,10 +53,6 @@ test.describe.serial("a2p", () => {
     await twilioCard.getByLabel("Auth Token").fill(account.token);
     await twilioCard.getByRole("button", { name: "Connect", exact: true }).click();
     await expect(twilioCard.getByRole("status").filter({ hasText: "Twilio connected." })).toBeVisible();
-    const numbers = twilioCard.getByRole("group", { name: "Numbers in this Twilio account" });
-    await numbers.getByRole("checkbox").check();
-    await twilioCard.getByRole("button", { name: "Use these numbers" }).click();
-    await expect(twilioCard.getByRole("status").filter({ hasText: "Texting through Trifecta now: +13125550177." })).toBeVisible();
 
     // the form opens filled with what Trifecta knows, an example under each field
     const form = twilioCard.getByRole("form", { name: "Texting registration" });

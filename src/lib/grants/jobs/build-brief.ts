@@ -15,9 +15,12 @@ import "server-only";
 //    count, then the draft (grant_brief_draft_put). It then queues the next call, once.
 //  * After call 3 code's claims and the four drafts are saved once (grant_brief_save), then the assessments are computed (runAssessment).
 // Every failure ends the brief through grant_brief_fail, which tells the requester, the owners and the admins (carry 6): cap_reached (no
-// call), inputs_changed (before call 0), save_refused, and job_failed (a refusal or a bad answer, which is never called again without a
-// person, or a last try). A call with no answer is billed at its most and retried at most twice (T7-j). Logs hold codes and ids only.
+// call), inputs_changed (before call 0), save_refused, ai_off and ai_job_off (AI, or its Grants job, off for the client: FR-5, M-1), and
+// job_failed (a refusal or a bad answer, which is never called again without a person, or a last try). A call with no answer is billed at
+// its most and retried at most twice (T7-j). Logs hold codes and ids only.
+import { aiOffCode } from "@/lib/ai/activity-words";
 import { neverOpened } from "@/lib/ai/statement";
+import { aiRun } from "@/lib/ai/run";
 import { AI_MODELS, AiError, type AiUsage, GRANT_RESEARCH_MAX_TOKENS, GRANT_RESEARCH_TIMEOUT_MS, runAiStructured } from "@/lib/ai/step";
 import type { Json } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -29,7 +32,7 @@ import {
 import type { ProposedClaim } from "../research/check-brief";
 import { briefAnswerSchema } from "../research/claims";
 import * as BRIEF from "../research/prompts/brief";
-import { batchReserve, type CallSize, capAllows, worstCaseMicrocents } from "../research/reserve";
+import { batchReserve, type CallSize, capAllows, capCentsOf, worstCaseMicrocents } from "../research/reserve";
 import { JOB_MAX_ATTEMPTS } from "./backoff";
 import { CALL_ROOM_MS, outcomeOf } from "./extract-document";
 import { addRun } from "./extract-section";
@@ -71,7 +74,7 @@ export const buildBrief: GrantJobHandler = async (job, { admin, deadline }) => {
   if (brief.client_id !== clientId) throw new JobError("bad_payload", false);
 
   let ended = false;
-  const fail = async (code: "inputs_changed" | "cap_reached" | "save_refused" | "job_failed") => {
+  const fail = async (code: "inputs_changed" | "cap_reached" | "save_refused" | "job_failed" | "ai_off" | "ai_job_off") => {
     ended = true;
     const { error: failError } = await admin.rpc("grant_brief_fail", { p_brief_id: brief.id, p_code: code });
     if (failError) throw dbError("end a brief", failError);
@@ -96,8 +99,8 @@ export const buildBrief: GrantJobHandler = async (job, { admin, deadline }) => {
     const allows = async (most: number) => {
       const { data: facts, error: factsError } = await db.rpc("ai_step_facts", {});
       if (factsError) throw dbError("read the AI limit", factsError);
-      const limit = facts as { used_microcents?: number; cap_cents?: number } | null;
-      return capAllows(limit?.used_microcents ?? 0, limit?.cap_cents ?? 0, most);
+      const limit = facts as { used_microcents?: number; cap_cents?: number | null } | null;
+      return capAllows(limit?.used_microcents ?? 0, capCentsOf(limit), most);
     };
 
     if (first) {
@@ -141,7 +144,8 @@ export const buildBrief: GrantJobHandler = async (job, { admin, deadline }) => {
       if (Date.now() + timeoutMs > deadline + CALL_ROOM_MS) throw new JobError("no_time", true);
       let answered: { output: BriefAnswer; usage: AiUsage };
       try {
-        const a = await runAiStructured({ kind: "grant_brief", system: BRIEF.SYSTEM, input, schema: briefAnswerSchema, effort: BRIEF.EFFORT, timeoutMs });
+        // the customer's facts are a funding client's input, so what EN970 never sends is taken out first (funding)
+        const a = await runAiStructured({ kind: "grant_brief", system: BRIEF.SYSTEM, input, schema: briefAnswerSchema, effort: BRIEF.EFFORT, timeoutMs, funding: true, run: aiRun(db, "grant_brief") });
         answered = { output: a.output, usage: { model: a.model, tokens: a.tokens, costMicrocents: a.costMicrocents } };
       } catch (caught) {
         if (!(caught instanceof AiError)) throw caught;
@@ -159,7 +163,8 @@ export const buildBrief: GrantJobHandler = async (job, { admin, deadline }) => {
           return (data ?? []).length;
         };
         if (caught.retryable && job.attempts <= JOB_MAX_ATTEMPTS && (!blind || (await blindRuns()) < BLIND_MAX)) throw new JobError(caught.code, true, caught.retryAfterMs);
-        await fail("job_failed");
+        // FR-5 (merge review M-1): AI or its Grants job off has its own words (who can turn it back on), never "ask for it again"
+        await fail(caught.code === "AI_OFF" ? "ai_off" : aiOffCode(caught.code) ? "ai_job_off" : "job_failed");
         throw new JobError(caught.code, false);
       }
       const { usage } = answered;

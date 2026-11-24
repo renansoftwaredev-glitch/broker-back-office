@@ -1,0 +1,244 @@
+{
+  "recorded": "live 2026-11-24, rerun fr6r2",
+  "kind": "grant_extract",
+  "key": "nih-par-25-439#10",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 9930,
+    "output": 7827
+  },
+  "costMicrocents": 19626000,
+  "input": "Document: Community-Partnered Nursing Research Centers (P20 Clinical Trial Optional) (nofo)\nSection: Section V. Application Review Information (review_criteria)\n<document>\nSection V. Application Review Information 1. Criteria Only the review criteria described below will be considered in the review process. Applications submitted to NIH in support of the NIH mission are evaluated for scientific and technical merit through the NIH peer review system. A proposed Clinical Trial application may include study design, methods, and intervention that are not by themselves innovative but address important questions or unmet needs. Additionally, the results of the clinical trial may indicate that further clinical development of the intervention is unwarranted or lead to new avenues of scientific investigation. Overall Impact - Overall Reviewers will provide an overall impact score to reflect their assessment of the likelihood for the project to exert a sustained, powerful influence on the research field(s) involved, in consideration of the following review criteria and additional review criteria (as applicable for the project proposed). Scored Review Criteria - Overall Reviewers will consider each of the review criteria below in the determination of scientific merit and give a separate score for each. An application does not need to be strong in all categories to be judged likely to have major scientific impact. For example, a project that by its nature is not innovative may be essential to advance a field. Significance Does the project address an important problem or a critical barrier to progress in the field? Is the prior research that serves as the key support for the proposed project rigorous? If the aims of the project are achieved, how will scientific knowledge, technical capability, and/or clinical practice be improved? How will successful completion of the aims change the concepts, methods, technologies, treatments, services, or preventative interventions that drive this field? In addition, for applications involving clinical trials Are the scientific rationale and need for a clinical trial to test the proposed hypothesis or intervention well supported by preliminary data, clinical and/or preclinical studies, or information in the literature or knowledge of biological mechanisms? For trials focusing on clinical or public health endpoints, is this clinical trial necessary for testing the safety, efficacy or effectiveness of an intervention that could lead to a change in clinical practice, community behaviors or health care policy? For trials focusing on mechanistic, behavioral, physiological, biochemical, or other biomedical endpoints, is this trial needed to advance scientific understanding? Investigator(s) Are the PD(s)/PI(s), collaborators, and other researchers well suited to the project? If Early Stage Investigators or those in the early stages of independent careers, do they have appropriate experience and training? If established, have they demonstrated an ongoing record of accomplishments that have advanced their field(s)? If the project is collaborative or multi-PD/PI, do the investigators have complementary and integrated expertise; are their leadership approach, governance and organizational structure appropriate for the project? Is the Center Director a nurse with a research doctorate, an appointment at the SON/CON, and appropriate experience and leadership abilities to manage and lead a complex center? What experience does the Center Director have in coordinating, integrating, and providing guidance in the establishment of new programs in nursing research? Is a community member listed as co-investigator and key personnel overall and included as part of the Internal Executive Committee? Is the effort of the Center Director appropriate to lead the Center activities? Does the Pilot Core Director have a research doctorate and appropriate experience in mentoring researchers? Has a community investigator been incorporated in the Pilot study as a co-investigator? Is the academic pilot PI a nurse with an appointment in the SON/CON? In addition, for applications involving clinical trials With regard to the proposed leadership for the project, do the PD/PI(s) and key personnel have the expertise, experience, and ability to organize, manage and implement the proposed clinical trial and meet milestones and timelines? Do they have appropriate expertise in study coordination, data management and statistics? For a multicenter trial, is the organizational structure appropriate and does the application identify a core of potential center investigators and staffing for a coordinating center? Innovation Does the application challenge and seek to shift current research or clinical practice paradigms by utilizing novel theoretical concepts, approaches or methodologies, instrumentation, or interventions? Are the concepts, approaches or methodologies, instrumentation, or interventions novel to one field of research or novel in a broad sense? Is a refinement, improvement, or new application of theoretical concepts, approaches or methodologies, instrumentation, or interventions proposed? In addition, for applications involving clinical trials Does the design/research plan include innovative elements, as appropriate, that enhance its sensitivity, potential for information or potential to advance scientific knowledge or clinical practice? Approach Are the overall strategy, methodology, and analyses well-reasoned and appropriate to accomplish the specific aims of the project? Have the investigators included plans to address weaknesses in the rigor of prior research that serves as the key support for the proposed project? Have the investigators presented strategies to ensure a robust and unbiased approach, as appropriate for the work proposed? Are potential problems, alternative strategies, and benchmarks for success presented? If the project is in the early stages of development, will the strategy establish feasibility and will particularly risky aspects be managed? Have the investigators presented adequate plans to address relevant biological variables, such as sex, for studies in vertebrate animals or human subjects? If the project involves human subjects and/or NIH-defined clinical research, are the plans to address: 1) the protection of human subjects from research risks, and 2) inclusion (or exclusion) of individuals on the basis of sex, race, and ethnicity, as well as the inclusion or exclusion of individuals of all ages (including children and older adults), justified in terms of the scientific goals and research strategy proposed? How well does the application describe: The process to name a qualified successor to the Center Director? The process to develop and execute a Center evaluation plan that includes record of pilot projects, grant submissions, and funding resulting from Center activities, along with peer-reviewed publications, presentations, and collaborations with other schools and institutions? Structure sufficient to manage the key activities of the Center? The plans for management of the pilot core, including selection of and oversight of pilot projects? Inclusion of community representation in the pilot projects? Annual milestones showing incorporation of community partners in each core? For the pilot project, in addition to the criteria above: How well described is the role of the Community Advisory Board in the development, implementation, evaluation, and dissemination of findings? Does the pilot describe gathering data from primary sources? Does the theoretical or conceptual basis provide foundation for the study? In addition, for applications involving clinical trials Does the application adequately address the following, if applicable Study Design Is the study design justified and appropriate to address primary and secondary outcome variable(s)/endpoints that will be clear, informative and relevant to the hypothesis being tested? Is the scientific rationale/premise of the study based on previously well-designed preclinical and/or clinical research? Given the methods used to assign participants and deliver interventions, is the study design adequately powered to answer the research question(s), test the proposed hypothesis/hypotheses, and provide interpretable results? Is the trial appropriately designed to conduct the research efficiently? Are the study populations (size, sex, age, demographic group), proposed intervention arms/dose, and duration of the trial, appropriate and well justified? Are potential ethical issues adequately addressed? Is the process for obtaining informed consent or assent appropriate? Is the eligible population available? Are the plans for recruitment outreach, enrollment, retention, handling dropouts, missed visits, and losses to follow-up appropriate to ensure robust data collection? Are the planned recruitment timelines feasible and is the plan to monitor accrual adequate? Has the need for randomization (or not), masking (if appropriate), controls, and inclusion/exclusion criteria been addressed? Are differences addressed, if applicable, in the intervention effect due to sex and race/ethnicity? Are the plans to standardize, assure quality of, and monitor adherence to, the trial protocol and data collection or distribution guidelines appropriate? Is there a plan to obtain required study agent(s)? Does the application propose to use existing available resources, as applicable? Data Management and Statistical Analysis Are planned analyses and statistical approach appropriate for the proposed study design and methods used to assign participants and deliver interventions? Are the procedures for data management and quality control of data adequate at clinical site(s) or at center laboratories, as applicable? Have the methods for standardization of procedures for data management to assess the effect of the intervention and quality control been addressed? Is there a plan to complete data analysis within the proposed period of the award? Environment Will the scientific environment in which the work will be done contribute to the probability of success? Are the institutional support, equipment and other physical resources available to the investigators adequate for the project proposed? Will the project benefit from unique features of the scientific environment, subject populations, or collaborative arrangements? Is there evidence of support from members of the Community Advisory Board and the Scientific and Operational Advisory Committee? In addition, for applications involving clinical trials If proposed, are the administrative, data coordinating, enrollment and laboratory/testing centers, appropriate for the trial proposed? Does the application adequately address the capability and ability to conduct the trial at the proposed site(s) or centers? Are the plans to add or drop enrollment centers, as needed, appropriate? If international site(s) is/are proposed, does the application adequately address the complexity of executing the clinical trial? If multi-sites/centers, is there evidence of the ability of the individual site or center to: (1) enroll the proposed numbers; (2) adhere to the protocol; (3) collect and transmit data in an accurate and timely fashion; and, (4) operate within the proposed organizational structure? Additional Review Criteria - Overall As applicable for the project proposed, reviewers will evaluate the following additional items while determining scientific and technical merit, and in providing an overall impact score, but will not give separate scores for these items. Study Timeline Specific to applications involving clinical trials Is the study timeline described in detail, taking into account start-up activities, the anticipated rate of enrollment, and planned follow-up assessment? Is the projected timeline feasible and well justified? Does the project incorporate efficiencies and utilize existing resources (e.g., CTSAs, practice-based research networks, electronic medical records, administrative database, or patient registries) to increase the efficiency of participant enrollment and data collection, as appropriate? Are potential challenges and corresponding solutions discussed (e.g., strategies that can be implemented in the event of enrollment shortfalls)? Protections for Human Subjects For research that involves human subjects but does not involve one of the categories of research that are exempt under 45 CFR Part 46, the committee will evaluate the justification for involvement of human subjects and the proposed protections from research risk relating to their participation according to the following five review criteria: 1) risk to subjects, 2) adequacy of protection against risks, 3) potential benefits to the subjects and others, 4) importance of the knowledge to be gained, and 5) data and safety monitoring for clinical trials. For research that involves human subjects and meets the criteria for one or more of the categories of research that are exempt under 45 CFR Part 46, the committee will evaluate: 1) the justification for the exemption, 2) human subjects involvement and characteristics, and 3) sources of materials. For additional information on review of the Human Subjects section, please refer to the Guidelines for the Review of Human Subjects. Inclusion of Human Subjects Policies When the proposed project involves human subjects and/or NIH-defined clinical research, the committee will evaluate the proposed plans for inclusion. For additional information on review of the Inclusion section, please refer to the Guidelines for the Review of Inclusion in Clinical Research. Vertebrate Animals The committee will evaluate the involvement of live vertebrate animals as part of the scientific assessment according to the following three points: (1) a complete description of all proposed procedures including the species, strains, ages, sex, and total numbers of animals to be used; (2) justifications that the species is appropriate for the proposed research and why the research goals cannot be accomplished using an alternative non-animal model; and (3) interventions including analgesia, anesthesia, sedation, palliative care, and humane endpoints that will be used to limit any unavoidable discomfort, distress, pain and injury in the conduct of scientifically valuable research. Methods of euthanasia and justification for selected methods, if NOT consistent with the American Veterinary Medicine Association (AVMA) Guidelines for the Euthanasia of Animals, is also required but is found in a separate section of the application. For additional information on review of the Vertebrate Animals Section, please refer to the Worksheet for Review of the Vertebrate Animals Section. Biohazards Reviewers will assess whether materials or procedures proposed are potentially hazardous to research personnel and/or the environment, and if needed, determine whether adequate protection is proposed. Resubmissions For Resubmissions, the committee will evaluate the application as now presented, taking into consideration the responses to comments from the previous scientific review group and changes made to the project. Renewals Not Applicable Revisions Not Applicable Additional Review Considerations - Overall As applicable for the project proposed, reviewers will consider each of the following items, but will not give scores for these items, and should not consider them in providing an overall impact score. Budget (Administrative Core) Have appropriate funds been budgeted to support travel for annual NINR Center meetings? Applications from Foreign Organizations Not Applicable Select Agent Research Reviewers will assess the information provided in this section of the application, including 1) the Select Agent(s) to be used in the proposed research, 2) the registration status of all entities where Select Agent(s) will be used, 3) the procedures that will be used to monitor possession use and transfer of Select Agent(s), and 4) plans for appropriate biosafety, biocontainment, and security of the Select Agent(s). Resource Sharing Plans Reviewers will comment on whether the Resource Sharing Plan(s) (e.g., Sharing Model Organisms) or the rationale for not sharing the resources, is reasonable. Authentication of Key Biological and/or Chemical Resources: For projects involving key biological and/or chemical resources, reviewers will comment on the brief plans proposed for identifying and ensuring the validity of those resources. Budget and Period of Support Reviewers will consider whether the budget and the requested period of support are fully justified and reasonable in relation to the proposed research. 2. Review and Selection Process Applications will be evaluated for scientific and technical merit by (an) appropriate Scientific Review Group(s) convened by the Center for Scientific Review in accordance with NIH peer review policies and practices, using the stated review criteria. Assignment to a Scientific Review Group will be shown in the eRA Commons. As part of the scientific peer review, all applications will receive a written critique. Applications may undergo a selection process in which only those applications deemed to have the highest scientific and technical merit (generally the top half of applications under review) will be discussed and assigned an overall impact score. Appeals of initial peer review will not be accepted for applications submitted in response to this NOFO. Applications will be assigned to the appropriate NIH Institute or Center. Applications will compete for available funds with all other recommended applications submitted in response to this NOFO. Following initial peer review, recommended applications will receive a second level of review by the National Advisory Council for Nursing Research. The following will be considered in making funding decisions: Scientific and technical merit of the proposed project as determined by scientific peer review. Availability of funds. Relevance of the proposed project to program priorities. If the application is under consideration for funding, NIH will request \"just-in-time\" information from the applicant as described in the NIH Grants Policy Statement Section 2.5.1. Just-in-Time Procedures. This request is not a Notice of Award nor should it be construed to be an indicator of possible funding. Prior to making an award, NIH reviews an applicant's federal award history in SAM.gov to ensure sound business practices. An applicant can review and comment on any information in the Responsibility/Qualification records available in SAM.gov. NIH will consider any comments by the applicant in the Responsibility/Qualification records in SAM.gov to ascertain the applicant's integrity, business ethics, and performance record of managing Federal awards per 2 CFR Part 200.206 \"Federal awarding agency review of risk posed by applicants.\" This provision will apply to all NIH grants and cooperative agreements except fellowships. 3. Anticipated Announcement and Award Dates After the peer review of the application is completed, the PD/PI will be able to access their Summary Statement (written critique) via the eRA Commons. Refer to Part 1 for dates for peer review, advisory council review, and earliest start date. Information regarding the disposition of applications is available in the NIH Grants Policy Statement Section 2.4.4 Disposition of Applications. \n</document>",
+  "output": {
+    "items": [
+      {
+        "part": "criterion",
+        "text": "Overall Impact: reviewers will provide an overall impact score reflecting their assessment of the likelihood for the project to exert a sustained, powerful influence on the research field(s) involved.",
+        "quote": "Overall Impact - Overall Reviewers will provide an overall impact score to reflect their assessment of the likelihood for the project to exert a sustained, powerful influence on the research field(s) involved",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Significance (separately scored): does the project address an important problem or a critical barrier to progress in the field.",
+        "quote": "Significance Does the project address an important problem or a critical barrier to progress in the field?",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Investigator(s) (separately scored): are the PD(s)/PI(s), collaborators, and other researchers well suited to the project.",
+        "quote": "Investigator(s) Are the PD(s)/PI(s), collaborators, and other researchers well suited to the project?",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Innovation (separately scored): does the application challenge and seek to shift current research or clinical practice paradigms by utilizing novel theoretical concepts, approaches or methodologies, instrumentation, or interventions.",
+        "quote": "Innovation Does the application challenge and seek to shift current research or clinical practice paradigms by utilizing novel theoretical concepts, approaches or methodologies, instrumentation, or interventions?",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Approach (separately scored): are the overall strategy, methodology, and analyses well-reasoned and appropriate to accomplish the specific aims of the project.",
+        "quote": "Approach Are the overall strategy, methodology, and analyses well-reasoned and appropriate to accomplish the specific aims of the project?",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Environment (separately scored): will the scientific environment in which the work will be done contribute to the work's prospects.",
+        "quote": "Environment Will the scientific environment in which the work will be done contribute to the probability of success?",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "Reviewers evaluate the additional review criteria while determining scientific and technical merit and in providing an overall impact score, but will not give separate scores for these items.",
+        "quote": "As applicable for the project proposed, reviewers will evaluate the following additional items while determining scientific and technical merit, and in providing an overall impact score, but will not give separate scores for these items.",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "criterion",
+        "text": "Study Timeline (not separately scored, for applications involving clinical trials): is the study timeline described in detail, taking into account start-up activities, the anticipated rate of enrollment, and planned follow-up assessment.",
+        "quote": "Study Timeline Specific to applications involving clinical trials Is the study timeline described in detail, taking into account start-up activities, the anticipated rate of enrollment, and planned follow-up assessment?",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":false}"
+      },
+      {
+        "part": "criterion",
+        "text": "Protections for Human Subjects (not separately scored): for non-exempt human subjects research, the committee evaluates the justification for involvement and protections according to five review criteria: risk to subjects, adequacy of protection against risks, potential benefits, importance of the knowledge to be gained, and data and safety monitoring for clinical trials.",
+        "quote": "For research that involves human subjects but does not involve one of the categories of research that are exempt under 45 CFR Part 46, the committee will evaluate the justification for involvement of human subjects and the proposed protections from research risk relating to their participation according to the following five review criteria: 1) risk to subjects, 2) adequacy of protection against risks, 3) potential benefits to the subjects and others, 4) importance of the knowledge to be gained, and 5) data and safety monitoring for clinical trials.",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":false}"
+      },
+      {
+        "part": "criterion",
+        "text": "Inclusion of Human Subjects Policies (not separately scored): when the project involves human subjects and/or NIH-defined clinical research, the committee will evaluate the proposed plans for inclusion.",
+        "quote": "When the proposed project involves human subjects and/or NIH-defined clinical research, the committee will evaluate the proposed plans for inclusion.",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":false}"
+      },
+      {
+        "part": "criterion",
+        "text": "Vertebrate Animals (not separately scored): the committee will evaluate the involvement of live vertebrate animals as part of the scientific assessment according to three points.",
+        "quote": "The committee will evaluate the involvement of live vertebrate animals as part of the scientific assessment according to the following three points",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":false}"
+      },
+      {
+        "part": "criterion",
+        "text": "Biohazards (not separately scored): reviewers assess whether proposed materials or procedures are potentially hazardous to research personnel and/or the environment and, if needed, whether adequate protection is proposed.",
+        "quote": "Reviewers will assess whether materials or procedures proposed are potentially hazardous to research personnel and/or the environment, and if needed, determine whether adequate protection is proposed.",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":false}"
+      },
+      {
+        "part": "criterion",
+        "text": "Resubmissions (not separately scored): the committee evaluates the application as now presented, considering responses to comments from the previous scientific review group and changes made to the project.",
+        "quote": "For Resubmissions, the committee will evaluate the application as now presented, taking into consideration the responses to comments from the previous scientific review group and changes made to the project.",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":false}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "An application does not need to be strong in all categories to be judged likely to have major scientific impact.",
+        "quote": "An application does not need to be strong in all categories to be judged likely to have major scientific impact.",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "Reviewers consider whether the Center Director is a nurse with a research doctorate, an appointment at the SON/CON, and appropriate experience and leadership abilities to manage and lead a complex center.",
+        "quote": "Is the Center Director a nurse with a research doctorate, an appointment at the SON/CON, and appropriate experience and leadership abilities to manage and lead a complex center?",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "Reviewers consider what experience the Center Director has in coordinating, integrating, and providing guidance in establishing new programs in nursing research.",
+        "quote": "What experience does the Center Director have in coordinating, integrating, and providing guidance in the establishment of new programs in nursing research?",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "Reviewers consider whether a community member is listed as co-investigator and key personnel overall and included as part of the Internal Executive Committee.",
+        "quote": "Is a community member listed as co-investigator and key personnel overall and included as part of the Internal Executive Committee?",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "Reviewers consider whether the effort of the Center Director is appropriate to lead the Center activities.",
+        "quote": "Is the effort of the Center Director appropriate to lead the Center activities?",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "Reviewers consider whether the Pilot Core Director has a research doctorate and appropriate experience in mentoring researchers.",
+        "quote": "Does the Pilot Core Director have a research doctorate and appropriate experience in mentoring researchers?",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "Reviewers consider whether a community investigator has been incorporated in the Pilot study as a co-investigator.",
+        "quote": "Has a community investigator been incorporated in the Pilot study as a co-investigator?",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "Reviewers consider whether the academic pilot PI is a nurse with an appointment in the SON/CON.",
+        "quote": "Is the academic pilot PI a nurse with an appointment in the SON/CON?",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "Under Approach, reviewers consider how well the application describes the process to name a qualified successor to the Center Director.",
+        "quote": "The process to name a qualified successor to the Center Director?",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "Under Approach, reviewers consider the process to develop and execute a Center evaluation plan including record of pilot projects, grant submissions, and funding resulting from Center activities, plus peer-reviewed publications, presentations, and collaborations with other schools and institutions.",
+        "quote": "The process to develop and execute a Center evaluation plan that includes record of pilot projects, grant submissions, and funding resulting from Center activities, along with peer-reviewed publications, presentations, and collaborations with other schools and institutions?",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "Under Approach, reviewers consider whether the structure is sufficient to manage the key activities of the Center.",
+        "quote": "Structure sufficient to manage the key activities of the Center?",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "Under Approach, reviewers consider the plans for management of the pilot core, including selection of and oversight of pilot projects.",
+        "quote": "The plans for management of the pilot core, including selection of and oversight of pilot projects?",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "Under Approach, reviewers consider inclusion of community representation in the pilot projects.",
+        "quote": "Inclusion of community representation in the pilot projects?",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "Under Approach, reviewers consider annual milestones showing incorporation of community partners in each core.",
+        "quote": "Annual milestones showing incorporation of community partners in each core?",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "For the pilot project, reviewers consider how well the role of the Community Advisory Board is described in the development, implementation, evaluation, and dissemination of findings.",
+        "quote": "How well described is the role of the Community Advisory Board in the development, implementation, evaluation, and dissemination of findings?",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "For the pilot project, reviewers consider whether the pilot describes gathering data from primary sources.",
+        "quote": "Does the pilot describe gathering data from primary sources?",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "For the pilot project, reviewers consider whether the theoretical or conceptual basis provides foundation for the study.",
+        "quote": "Does the theoretical or conceptual basis provide foundation for the study?",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "Under Environment, reviewers consider whether there is evidence of support from members of the Community Advisory Board and the Scientific and Operational Advisory Committee.",
+        "quote": "Is there evidence of support from members of the Community Advisory Board and the Scientific and Operational Advisory Committee?",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "For applications involving clinical trials, reviewers consider whether the scientific rationale and need for a clinical trial are well supported by preliminary data, clinical and/or preclinical studies, literature or knowledge of biological mechanisms.",
+        "quote": "Are the scientific rationale and need for a clinical trial to test the proposed hypothesis or intervention well supported by preliminary data, clinical and/or preclinical studies, or information in the literature or knowledge of biological mechanisms?",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "For applications involving clinical trials, reviewers consider whether the PD/PI(s) and key personnel have the expertise, experience, and ability to organize, manage and implement the proposed clinical trial and meet milestones and timelines.",
+        "quote": "With regard to the proposed leadership for the project, do the PD/PI(s) and key personnel have the expertise, experience, and ability to organize, manage and implement the proposed clinical trial and meet milestones and timelines?",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "Reviewers consider whether there is a plan to complete data analysis within the proposed period of the award.",
+        "quote": "Is there a plan to complete data analysis within the proposed period of the award?",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "Additional review considerations are considered by reviewers but not scored, and should not be considered in providing an overall impact score.",
+        "quote": "As applicable for the project proposed, reviewers will consider each of the following items, but will not give scores for these items, and should not consider them in providing an overall impact score.",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "For the Administrative Core budget, reviewers consider whether appropriate funds have been budgeted to support travel for annual NINR Center meetings.",
+        "quote": "Have appropriate funds been budgeted to support travel for annual NINR Center meetings?",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "Reviewers will consider whether the budget and the requested period of support are fully justified and reasonable in relation to the proposed research.",
+        "quote": "Reviewers will consider whether the budget and the requested period of support are fully justified and reasonable in relation to the proposed research.",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "Reviewers will comment on whether the Resource Sharing Plan(s) or the rationale for not sharing the resources is reasonable.",
+        "quote": "Reviewers will comment on whether the Resource Sharing Plan(s) (e.g., Sharing Model Organisms) or the rationale for not sharing the resources, is reasonable.",
+        "value_json": "{\"criterion_item_id\":null}"
+      }
+    ]
+  }
+}

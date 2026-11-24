@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { dateWords } from "@/lib/grants/time";
 import { addDays, localDate } from "@/lib/time";
-import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
+import { axe, type Credentials, hydrated, localQuery, loginWithMfa, openMenu } from "./helpers";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, superuser } from "./users";
 
 // The application page, a customer's Applications and Find grants (grant intelligence Task 23a, spec §7.1, §9.4, §9.5, §10; R1, R2, R3, F4;
@@ -226,6 +226,7 @@ test.describe.serial("grant applications", () => {
     await loginWithMfa(page, staff);
     await open(page, `/clients/${clientId}/grants/applications/${staffAppId}`);
     // fix wave B (carry): a staff member's menu in a funding client draws Customers with its items, never an empty heading
+    await openMenu(page); // UI-1: the menu's other groups are folded
     await expect(page.getByRole("navigation", { name: "Main" }).getByRole("list", { name: "Customers" }).getByRole("link", { name: "Contacts" })).toHaveCount(1);
     const results = page.getByRole("region", { name: "Status, decision and preparation time" });
     await results.getByRole("button", { name: "Withdraw", exact: true }).click();

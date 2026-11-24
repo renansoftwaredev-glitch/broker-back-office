@@ -1,0 +1,363 @@
+{
+  "recorded": "live 2026-11-24, rerun fr6r2",
+  "kind": "grant_infer",
+  "key": "ed-eir-expansion-2025",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 5294,
+    "output": 6001
+  },
+  "costMicrocents": 14119600,
+  "input": "<document>\nPublished items:\n[item 1] submission_rule: The deadline for transmittal of applications is October 14, 2025.\n[item 2] submission_rule: The deadline for intergovernmental review is December 11, 2025.\n[item 3] eligibility: Only applications that meet the absolute priority (Field-Initiated Innovations: Promoting Evidence-Based Literacy) are considered.\n[item 4] priority: The absolute priority, Promoting Evidence-Based Literacy, covers projects to create, develop, implement, replicate, or take to scale entrepreneurial, evidence-based, field-initiated innovations to improve student achievement and attainment for high-need students, and to advance, increase, or expand evidence-based literacy instruction.\n[item 5] criterion: Competitive Preference Priority 1: Returning Education to the States (up to 10 points) covers projects carried out by one or more of State educational agencies, an Indian Tribe, Tribal organization, or Tribal educational agency, or consortia of these entities.\n[item 6] criterion: Competitive Preference Priority 2: Expanding Education Choice (High-Impact Tutoring) (up to 5 points) covers projects that will expand access to education services that accelerate learning such as high-impact tutoring.\n[item 7] reviewer_guidance: Up to an additional 10 points are awarded depending on how well the application addresses Competitive Preference Priority 1, and up to an additional 5 points depending on how well it addresses Competitive Preference Priority 2.\n[item 8] application_instruction: Applicants are encouraged to review the evidence on education services that accelerate learning, including high-impact tutoring, and to cite the highest-level of evidence supporting their response to the competitive preference priority.\n[item 9] program_purpose: The EIR program funds the creation, development, implementation, replication, or scaling of entrepreneurial, evidence-based, field-initiated innovations to improve student achievement and attainment for high-need students, and the rigorous evaluation of such innovations.\n[item 10] program_purpose: This notice invites applications for Expansion grants only.\n[item 11] program_purpose: Expansion grants fund implementation and rigorous evaluation of a program found to produce sizable, significant impacts under a Mid-phase grant or similar effort, to determine whether impacts can be reproduced and sustained over time and to identify the conditions in which the program is most effective.\n[item 12] priority: Expansion grants are supported by strong evidence for at least one population and setting, and grantees are encouraged to implement at the national level.\n[item 13] application_instruction: All EIR applicants and grantees should indicate how they will develop organizational capacity, project financing, and business plans to sustain their projects and continue implementation and adaptation after Federal funding ends.\n[item 14] application_instruction: Expansion grant applicants design an evaluation that has the potential to meet strong evidence.\n[item 15] program_purpose: Expansion grants shall measure the cost-effectiveness of their practices using administrative or other readily available data.\n[item 16] priority: Projects that directly benefit all students, especially high-need students, through effective literacy instruction aligned to the science of reading are strongly encouraged.\n[item 17] eligibility: Eligible applicants are an LEA; an SEA; the Bureau of Indian Education (BIE); a consortium of SEAs or LEAs; a nonprofit organization; and an LEA, an SEA, the BIE, or such a consortium in partnership with a nonprofit organization, a business, an educational service agency, or an IHE.\n[item 18] eligibility: With respect to IHEs and their affiliates, a private IHE that is a nonprofit organization, a nonprofit organization such as a development foundation affiliated with a public IHE, and a public IHE with 501(c)(3) status may apply.\n[item 19] eligibility: An IHE that is a partner in an application submitted by an LEA, SEA, BIE, consortium of SEAs or LEAs, or a nonprofit organization may apply for a grant under this competition.\n[item 20] eligibility: A public IHE without 501(c)(3) status (even if tax exempt under Section 115 of the Internal Revenue Code or any other State or Federal provision), or that cannot provide other documentation of nonprofit status, does not qualify as a nonprofit organization and is not eligible to apply for and receive an EIR grant.\n[item 21] eligibility: Each grant recipient must provide, from Federal, State, local, or private sources, an amount equal to 10 percent of funds provided under the grant.\n[item 22] budget_rule: The matching amount may be provided in cash or through in-kind contributions, to carry out activities supported by the grant.\n[item 23] submission_rule: Applicants must include a budget showing their matching contributions to the budget amount of EIR grant funds and must provide evidence of their matching contributions for the first year of the grant in their applications.\n[item 24] budget_rule: The Secretary may waive the matching requirement on a case-by-case basis, upon a showing of exceptional circumstances.\n[item 25] application_instruction: An applicant wishing to apply for a match waiver must include a request in its application describing the exceptional circumstances that make it difficult to meet the matching requirement.\n[item 26] budget_rule: No award will exceed $15,000,000 for a project period of 60 months.\n[item 27] budget_rule: The Secretary may reject, without consideration or evaluation, any application proposing a project funding level that exceeds the stated maximum award amount.\n[item 28] budget_rule: This program uses an unrestricted indirect cost rate.\n[item 29] budget_rule: All administrative expenses must be reasonable and necessary and conform to the Cost Principles in 2 CFR part 200 subpart E.\n[item 30] restriction: A grantee may not award subgrants to entities to directly carry out project activities described in its application.\n[item 31] priority: The Department must use at least 25 percent of EIR funds for a fiscal year to make awards to applicants serving rural areas, contingent on receipt of a sufficient number of applications of sufficient quality.\n[item 32] application_instruction: An applicant is considered rural if it meets the qualifications for rural applicants in the Eligible Applicants section and certifies that it meets those qualifications through the application.\n[item 33] application_instruction: Applicants are required to follow the Common Instructions for Applicants to Department of Education Discretionary Grant Programs, which contain requirements and information on how to submit an application.\n[item 34] submission_rule: The Department recommends limiting the application narrative for an Expansion grant to no more than 35 pages.\n[item 35] criterion: A. Significance (up to 15 points): the significance of the proposed project.\n[item 36] reviewer_guidance: For significance, the Secretary considers the extent to which the project introduces an innovative approach, such as modifying an evidence-based component for different populations, extending an existing evidence-based component, a unique composition of components to explore combined effects, or developing an emerging component needing further testing.\n[item 37] criterion: B. Strategy to Scale (up to 35 points).\n[item 38] criterion: The extent of unmet demand for broader implementation of the project aligned with the proposed level of scale (up to 10 points).\n[item 39] criterion: The feasibility of the management plan to achieve objectives and goals on time and within budget, including clearly defined responsibilities, timelines, and milestones (up to 10 points).\n[item 40] criterion: The relevance and demonstrated commitment of each partner to the implementation and success of the project (up to 5 points).\n[item 41] criterion: The quality of the plan to deliver project services more efficiently at scale and maintain effectiveness (up to 5 points).\n[item 42] criterion: The quality of mechanisms to broadly disseminate project information and resources to support further development, adaptation, or replication by other entities in additional settings or with other populations (up to 5 points).\n[item 43] criterion: C. Quality of the Project Design (up to 20 points): the quality of the design of the proposed project.\n[item 44] criterion: The quality of the logic model or other conceptual framework underlying the project, including how inputs relate to outcomes (up to 15 points).\n[item 45] criterion: The extent to which goals, objectives, and outcomes are clearly specified, measurable, ambitious yet achievable within the project period, and aligned with the program's purposes (up to 5 points).\n[item 46] criterion: D. Quality of the Project Evaluation or Other Evidence-Building (up to 30 points).\n[item 47] criterion: The extent to which evaluation methods will, if well implemented, produce evidence of effectiveness on relevant outcomes meeting What Works Clearinghouse standards without reservations (up to 15 points).\n[item 48] criterion: The extent to which the evaluation will provide guidance about effective strategies suitable for replication or testing and potential implementation in other settings (up to 5 points).\n[item 49] criterion: The quality of the evaluation plan for measuring fidelity of implementation, including thresholds for acceptable implementation, to inform how implementation is associated with outcomes (up to 5 points).\n[item 50] criterion: The extent to which the design for implementing and evaluating the project will yield information to guide possible replication, including valid and reliable information about effectiveness (up to 5 points).\n[item 51] eligibility: Applicants determined to be ineligible will not receive a grant, regardless of whether the application was included in the peer review process.\n[item 52] application_instruction: Applicants must propose project-specific performance measures and performance targets (both as defined in this notice) consistent with the objectives of the proposed project.\n[item 53] application_instruction: Applications must explain, as directed under 34 CFR 75.110(b) and (c), how each proposed project-specific performance measure would accurately measure the performance of the project, be consistent with the program performance measures established under this notice, and be used to inform continuous improvement of the project.\n[item 54] application_instruction: Applications must provide baseline data, explaining why each proposed baseline is valid and reliable, including an assessment of the quality data used, or, if no established baseline data exist for a performance measure, why there is none and how and when during the project period the applicant would establish a valid baseline.\n[item 55] application_instruction: Applications must explain why each proposed performance target is ambitious yet achievable compared to the baseline for the performance measure and when, during the project period, the applicant would meet the performance target(s).\n[item 56] restriction: Grantees must ensure, and may be required to demonstrate, that federal funds will not be used under the project in any manner that violates the United States Constitution, specified civil rights and other federal laws, or other applicable federal law.\nAward patterns:\n(none)\n</document>",
+  "output": {
+    "items": [
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "program_purpose",
+        "text": "Because this competition invites only Expansion grants, which fund programs that already showed sizable, significant impacts under a Mid-phase grant or similar effort and rest on strong evidence, an applicant needs an existing program with a documented record of impact rather than a new or early-stage idea.",
+        "builds_on": [
+          10,
+          11,
+          12
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "priority",
+        "text": "The items read require that Expansion projects be supported by strong evidence and that evaluations have the potential to meet strong evidence, but they do not define what qualifies as strong evidence, so an applicant needs the notice's full definition before judging whether its prior studies are sufficient.",
+        "builds_on": [
+          12,
+          14
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "program_purpose",
+        "text": "The items read do not explain what counts as a 'similar effort' to a Mid-phase grant, so an applicant whose prior impact evidence came from outside the EIR program cannot tell from these documents whether that record qualifies.",
+        "builds_on": [
+          11
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "eligibility",
+        "text": "Since only applications meeting the absolute priority on evidence-based literacy are considered, a project whose core aim is not literacy instruction would be screened out regardless of quality, so the narrative should make the literacy focus explicit from the outset.",
+        "builds_on": [
+          3,
+          4,
+          16
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "criterion",
+        "text": "Among the selection criteria read, Strategy to Scale and the evaluation section carry the largest point allocations, with Significance and Project Design weighted less, so an applicant may want to devote proportionate narrative space to scaling plans and evaluation design.",
+        "builds_on": [
+          35,
+          37,
+          43,
+          46
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "criterion",
+        "text": "The evaluation criterion rewards methods that could produce evidence meeting What Works Clearinghouse standards without reservations, which matches the instruction that Expansion evaluations be designed to potentially meet strong evidence, so the evaluation plan is central rather than an add-on.",
+        "builds_on": [
+          14,
+          46,
+          47
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "criterion",
+        "text": "The items read refer to What Works Clearinghouse standards without reservations but do not state which version of those standards applies or what design features reviewers will treat as meeting them.",
+        "builds_on": [
+          47
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "criterion",
+        "text": "Competitive Preference Priority on Returning Education to the States applies to projects carried out by State educational agencies, Tribal entities or their consortia, so a nonprofit or LEA applying on its own appears unable to earn those added points.",
+        "builds_on": [
+          5,
+          7,
+          17
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "criterion",
+        "text": "The items read do not settle whether a project led by a nonprofit or LEA that partners with a State educational agency or Tribal entity counts as 'carried out by' those entities for the competitive preference points.",
+        "builds_on": [
+          5,
+          7,
+          17
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "criterion",
+        "text": "The competitive preference points are awarded in addition to the selection criteria and scale with how well the application addresses each priority, and the notice encourages citing the highest-level evidence on tutoring, so a brief mention is unlikely to capture the full points available.",
+        "builds_on": [
+          6,
+          7,
+          8
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "criterion",
+        "text": "The items read do not define high-impact tutoring or say what level of evidence reviewers expect for the priority on expanding education choice, so an applicant cannot tell what program features qualify.",
+        "builds_on": [
+          6,
+          8
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "budget_rule",
+        "text": "Because the application must include a budget showing matching contributions and evidence of the match for the initial grant year, and the match may be cash or in-kind, an applicant should secure and document its match sources before submission rather than after award.",
+        "builds_on": [
+          21,
+          22,
+          23
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "submission_rule",
+        "text": "The items read require evidence of matching contributions for the initial grant year but do not say what form that evidence must take, such as commitment documentation, or how in-kind contributions should be valued.",
+        "builds_on": [
+          22,
+          23
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "budget_rule",
+        "text": "The items read allow a match waiver upon a showing of exceptional circumstances but do not describe what circumstances qualify or what documentation supports a waiver request.",
+        "builds_on": [
+          24,
+          25
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "budget_rule",
+        "text": "Since an application proposing funding above the stated maximum may be rejected without evaluation, an applicant should check that its total request across the full project period stays within the ceiling before submission.",
+        "builds_on": [
+          26,
+          27
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "restriction",
+        "text": "The bar on subgrants to entities that directly carry out project activities sits alongside a criterion scoring each partner's commitment to implementation, so an applicant must plan how partners will contribute without receiving subgrants for those activities.",
+        "builds_on": [
+          30,
+          40
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "restriction",
+        "text": "The items read prohibit subgrants for directly carrying out project activities but do not state what alternative arrangements, such as contracts, are permitted for partners that deliver services.",
+        "builds_on": [
+          30
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "eligibility",
+        "text": "A public institution of higher education that lacks documentation of nonprofit status cannot apply itself, so it would need to apply through an affiliated nonprofit such as a development foundation or confirm its documented nonprofit status beforehand.",
+        "builds_on": [
+          18,
+          20
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "eligibility",
+        "text": "The items read say an IHE partner in an application led by another eligible entity may apply, yet exclude public IHEs without nonprofit documentation, and do not make clear whether such an IHE may still take part as a partner.",
+        "builds_on": [
+          19,
+          20
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "eligibility",
+        "text": "Rural status depends on qualifications set out in the Eligible Applicants section, but those qualifications are not among the items read, so an applicant cannot yet confirm whether it may certify as rural.",
+        "builds_on": [
+          31,
+          32
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "priority",
+        "text": "The rural funding commitment is contingent on enough applications of sufficient quality, so a rural applicant still needs a competitive application and must certify its rural status through the application to be counted.",
+        "builds_on": [
+          31,
+          32
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "priority",
+        "text": "The notice strongly encourages literacy instruction aligned to the science of reading, but the items read do not define that alignment or indicate whether or where it is scored among the criteria.",
+        "builds_on": [
+          16,
+          35,
+          43
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "application_instruction",
+        "text": "The performance measure instructions require project-specific measures, valid baseline data or a plan to establish it, and targets justified against that baseline, so an applicant should assemble baseline data sources and quality assessments well before drafting.",
+        "builds_on": [
+          52,
+          53,
+          54,
+          55
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "application_instruction",
+        "text": "Project-specific measures must be consistent with the program performance measures established under the notice, but those program measures and the notice's definitions of performance measures and targets are not among the items read.",
+        "builds_on": [
+          52,
+          53
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "program_purpose",
+        "text": "Because Expansion grants must measure the cost-effectiveness of their practices using administrative or readily available data, the evaluation and data plan should identify those data sources from the start.",
+        "builds_on": [
+          15,
+          46
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "program_purpose",
+        "text": "The items read require cost-effectiveness measurement but do not specify a method, what cost data to capture, or how this requirement is weighed in scoring.",
+        "builds_on": [
+          15
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "criterion",
+        "text": "Although Expansion projects build on proven programs, the significance review looks for an innovative approach such as adapting or extending evidence-based components, so an applicant should explain what is new about expanding to its proposed populations or settings.",
+        "builds_on": [
+          11,
+          35,
+          36
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "criterion",
+        "text": "The fidelity criterion asks for thresholds of acceptable implementation linked to outcomes, so the evaluation plan should define those thresholds explicitly rather than only describing monitoring.",
+        "builds_on": [
+          49,
+          50
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "criterion",
+        "text": "With grantees encouraged to implement at the national level and a criterion scoring unmet demand aligned with the proposed scale, an applicant should show demand data that match the geographic reach it proposes.",
+        "builds_on": [
+          12,
+          38
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "criterion",
+        "text": "The items read score the extent of unmet demand for broader implementation but do not say what kinds of evidence of demand reviewers will accept.",
+        "builds_on": [
+          38
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "application_instruction",
+        "text": "The expectation that applicants show how they will sustain projects after Federal funding ends connects to the criterion on delivering services more efficiently at scale, so sustainability and business planning can serve both purposes in the narrative.",
+        "builds_on": [
+          13,
+          41
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "submission_rule",
+        "text": "The narrative page limit is stated as a recommendation rather than a requirement, while the transmittal and intergovernmental review deadlines are separate dates, so an applicant should track both deadlines and treat the page guidance as advisory.",
+        "builds_on": [
+          1,
+          2,
+          34
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "application_instruction",
+        "text": "Formatting and submission requirements are deferred to the Common Instructions for Applicants, which are not among the items read, so an applicant still needs that document for format and transmittal rules.",
+        "builds_on": [
+          33
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "restriction",
+        "text": "The items read refer to specified civil rights and other federal laws that funds may not violate, and say grantees may be required to demonstrate compliance, but do not name those laws or the form of demonstration expected.",
+        "builds_on": [
+          56
+        ],
+        "confidence": "low"
+      }
+    ]
+  }
+}

@@ -46,6 +46,14 @@ describe("clientChecklist", () => {
     expect(clientChecklist(7, none).steps[2]!.sentence).toMatch(/^Connect a Twilio account or texting through GoHighLevel\./);
     expect(clientChecklist(7, { ...none, ghlOnly: true }).steps[2]!.sentence).toMatch(/^Connect texting through GoHighLevel\./);
   });
+  // UI-1 (EN858): the email step names no email vendor
+  it("says how to choose who emails come from without naming a vendor", () => {
+    for (const facts of [none, { ...none, ghlOnly: true }]) {
+      const step = clientChecklist(7, facts).steps[3]!;
+      expect(step.sentence).toBe("Connect your Google account or another email service so emails come from your business.");
+      expect(step.sentence).not.toMatch(/Resend/);
+    }
+  });
 });
 
 describe("hiding", () => {

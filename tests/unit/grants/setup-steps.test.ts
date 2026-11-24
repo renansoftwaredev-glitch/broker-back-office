@@ -60,7 +60,7 @@ describe("the setup steps", () => {
       [2, "sam", ["`https://sam.gov`", "`SAM_API_KEY`"]],
       [3, "simpler", ["`SIMPLER_GRANTS_API_KEY`"]],
       [4, "fac", ["request a key at `https://api.fac.gov`", "the variable will be `FAC_API_KEY`"]],
-      [5, "licensed", ["`CANDID_API_KEY`", "`OPENGRANTS_API_KEY`", "Unavailable: no licence", "Nothing is bought without your yes."]],
+      [5, "licensed", ["`CANDID_API_KEY`", "`OPENGRANTS_API_KEY`", "Unavailable: no license", "Nothing is bought without your yes."]],
       [6, "services", ["May cover our services"]],
       [7, "terms", ["Terms allow this use", "Only the platform owner sees this button."]],
       [8, "reskin", ["`platform_owner_set`", "No grant data needs changing."]],

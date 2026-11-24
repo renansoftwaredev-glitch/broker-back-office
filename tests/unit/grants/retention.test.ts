@@ -76,7 +76,7 @@ describe("keepView", () => {
 // Task 23b (Task 20 review M-7): the Retention page reads stage policies and an application's own assignments as what they are
 describe("stage policies and application assignments on the Retention page (M-7)", () => {
   it("offers the 13 stages the database's check lists, in its order", () => {
-    const sql = readFileSync("supabase/migrations/20261114002000_grants_applications.sql", "utf8");
+    const sql = readFileSync("supabase/migrations/20261124000015_grants_applications.sql", "utf8");
     const list = /applies_stage text check \(applies_stage in \(([^)]*)\)\)/.exec(sql)![1]!.match(/'([a-z_]+)'/g)!.map((q) => q.slice(1, -1));
     expect(GRANT_STAGES).toEqual(list);
     expect(GRANT_STAGES).toHaveLength(13);

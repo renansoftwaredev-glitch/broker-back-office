@@ -12,7 +12,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { Worker } from "node:worker_threads";
 import { DAY_MS } from "@/lib/time";
-import { type Changed, instructionLike, MAX_PAGES, type PageScan, READ_WORDS, type ReadRefusal, scanPage, type TextItem } from "./statements";
+import { type Changed, instructionLike, MAX_PAGES, type PageScan, pageLines, READ_WORDS, type ReadRefusal, scanPage, type TextItem } from "./statements";
 
 export const SCAN_DEADLINE_MS = 20_000; // [A] inside the worker route's 300 s, leaving the call its time
 const LIMITS = { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 32, stackSizeMb: 4 }; // [A] the worker's heap
@@ -36,7 +36,8 @@ const EDITING_TOOLS = [
 export type ScanFailure = { step: string; name: string; message: string };
 
 export type PdfCheck =
-  | { ok: true; pageCount: number; sha256: string; changed: Changed[]; scan: PageScan[]; meta_instructions: boolean }
+  // AIO-1 B16: `texts`, each page's text layer as lines (pageLines), for checking the payees read off it; in memory only, never stored or logged
+  | { ok: true; pageCount: number; sha256: string; changed: Changed[]; scan: PageScan[]; meta_instructions: boolean; texts: string[] }
   | { ok: false; refusal: ReadRefusal; words: string; failed?: ScanFailure };
 
 /** Grants Task 6: a document's text by page (pages numbered from 1), or a plain status with a code (codes only, never document text). */
@@ -223,6 +224,7 @@ export async function checkPdf(bytes: Uint8Array, opts: { deadlineMs?: number } 
     changed,
     scan: read.pages.map((page, i) => scanPage(i + 1, page.items, page.notes)),
     meta_instructions: read.strings.some(instructionLike),
+    texts: read.pages.map((page) => pageLines(page.items).join("\n")),
   };
 }
 

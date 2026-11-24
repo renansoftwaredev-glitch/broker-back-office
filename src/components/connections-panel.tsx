@@ -5,6 +5,7 @@ import { ConnectInvite, type InviteView } from "@/components/connect-invite";
 import { ConnectionRow, ConnectionsNotice } from "@/components/connection-row";
 import { AlertClientForm, GoogleConnect } from "@/components/google-connect";
 import { CONNECTOR_CARDS, type ConnectorCard } from "@/lib/automation/catalog";
+import { isStatusOnly } from "@/lib/automation/content";
 import { GhlTextingControls } from "@/components/ghl-texting-card";
 import { ResendControls } from "@/components/resend-card";
 import { AppLink } from "@/components/app-link";
@@ -18,13 +19,14 @@ import { allowedLine, INVALID_WORDS as GOOGLE_INVALID_WORDS, notAllowedLine } fr
 import { RESEND_INVALID_WORDS, repliesLine } from "@/lib/connectors/resend/spec";
 import { STRIPE_INVALID_WORDS } from "@/lib/connectors/stripe/spec";
 import { A2P_STATUS_WORDS, type A2pStatus } from "@/lib/connectors/twilio/a2p-checks";
-import { CALLS_BILLED, textBackLine, TWILIO_INVALID_WORDS } from "@/lib/connectors/twilio/spec";
+import { CALLS_BILLED, textBackLine, TWILIO_FUNDING_DOES, TWILIO_INVALID_WORDS } from "@/lib/connectors/twilio/spec";
 
 // The connection cards of a client's Connections page (engine Task 15), one per CONNECTOR_CARDS entry: its status in words, what it does,
 // who bills for it, and what must happen first (one row each since Task 98-4e). Every member sees them; owners and admins also get a card's own connect button (Google,
 // Task 20; Twilio's fields and buttons, Task 27; Stripe's connect and every Disconnect, Task 26; "Send an invite link" on Google and Stripe, Task 69; Authorize.net's three keys, Task 41; Calendly's token, Task 48). What can be changed for webhooks lives in the cards below them. A card whose
-// hiddenForPacks holds the client's pack is not shown (Twilio for funding and credit repair, whose texts go through GoHighLevel only), unless
-// an account is still connected there (C01: then only what removes it).
+// hiddenForPacks holds the client's pack is not shown (Twilio for credit repair, whose texts go through GoHighLevel only; Ruling EN962:
+// funding accounts get the whole card), unless an account is still connected there (C01: then only what removes it). A status-only client's
+// texts are about the client's own file (gate 2a refuses the missed-call text), so its Twilio card does not promise that text.
 
 type Connection = { provider: string; status: string; last_error_code?: string | null; scopes?: string[]; account_ref?: string | null };
 // numbers: the client's Twilio numbers that text through Trifecta (phone_numbers), shown to every member; a2p: its A2P status through
@@ -157,8 +159,10 @@ function Row({ card, connection, hidden, facts, clientId, admin }: {
 }) {
   const status = cardStatus(card, facts);
   const chip = <Chip tone={statusTone(status)} dot>{status}</Chip>;
-  const lead = firstSentence(card.does);
-  const rest = card.does.slice(lead.length).trim();
+  // F2-N fix round 1 (review I1): a status-only pack that sees Twilio (funding) gets words with no workflow texts in them
+  const does = card.key === "twilio" && isStatusOnly(facts.packKey ?? null) ? TWILIO_FUNDING_DOES : card.does;
+  const lead = firstSentence(does);
+  const rest = does.slice(lead.length).trim();
   if (isWebhookCard(card)) {
     // nothing to open: its webhooks are made in the Webhooks card below
     return (
@@ -220,7 +224,7 @@ function Row({ card, connection, hidden, facts, clientId, admin }: {
           {card.key === "twilio" && facts.numbers && facts.numbers.length > 0 && <p className="text-sm">Numbers texting through Trifecta: {facts.numbers.join(", ")}</p>}
           {card.key === "twilio" && connection && <p className="text-sm">Texting registration (A2P): {A2P_STATUS_WORDS[facts.a2p ?? "not_started"]}</p>}
           {card.key === "twilio" && <p className="meta">{CALLS_BILLED}</p>}
-          {card.key === "twilio" && <p className="meta">{textBackLine(facts.business ?? "")}</p>}
+          {card.key === "twilio" && !isStatusOnly(facts.packKey ?? null) && <p className="meta">{textBackLine(facts.business ?? "")}</p>}
           {/* Task R4b-4 (EN345): each number's name, default and call settings live on Settings, Phone numbers */}
           {card.key === "twilio" && connection && (
             <p className="text-sm">

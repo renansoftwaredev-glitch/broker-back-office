@@ -2,11 +2,14 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 import { claimProblems } from "../../src/lib/funding/claims";
-import { MONEY_WORDS } from "../../src/lib/funding/money";
+import { FEE_WORDS, MONEY_WORDS } from "../../src/lib/funding/money";
+import { OFFER_WORDS } from "../../src/lib/funding/offers";
 import { dayWords } from "../../src/lib/format";
 import { localDate } from "../../src/lib/time";
-import { ageMfa, axe, type Credentials, headerPanel, hydrated, localQuery, loginWithMfa, openPhase, phase } from "./helpers";
-import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedDeal, seedFundedDeal, seedFundingLenders, seedSubmissionLenders, signedUp } from "./users";
+import { ageMfa, axe, type Credentials, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, openMoveForm, openPhase, phase } from "./helpers";
+import {
+  createPackClient, deleteClientsNamed, deleteUserByEmail, linkToken, publishAuthorizationTexts, putOnPlan, seedDeal, seedFundedDeal, seedFundingLenders, seedSubmissionLenders, signedUp, SUBMISSION_TEXTS,
+} from "./users";
 
 // The funding deal page as a route, look C (F1-6a, spec §17.0, §17.1, §17.7), on today's data. This spec's own owner (every power, money
 // too) and a staff member assigned to the client without the money grant, each with a TOTP factor of their own and signed in once in a
@@ -19,6 +22,7 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedDeal, seed
 // the conditions to fund, the application's one record and a staff request a portal sign left live. Screenshots go to f1-6b.
 const SHOTS = ".superpowers/sdd/2026-10-09-automation-engine/design/built/f1-6b";
 const CLIENT = "E2E Funding Deal Route";
+const NO_HUB = "E2E Funding Deal No Hub"; // EN904: a funding client whose plan has no lender hub
 const emails = { owner: "e2e-route-owner@example.com", staff: "e2e-route-staff@example.com" };
 const people: Record<keyof typeof emails, Credentials> = {} as Record<keyof typeof emails, Credentials>;
 const pages: Partial<Record<keyof typeof emails, Page>> = {};
@@ -52,6 +56,9 @@ const savedRead = (dealId: number, documentId: number, month: string, deposits: 
   return read!.id;
 };
 let today = "";
+// C571: Dana's signature time, worked out once: the seed writes it and the Signed test reads its Chicago date, so the two can never fall
+// either side of midnight
+const signedAt = new Date(Date.now() - 86_400_000).toISOString();
 // C465: the statements item is held only by read statements of the 3 months before the client's month, so the Review deal's months move
 // with the client's today (Chicago): months[1..3] are the 3 read, months[0] the older month a later read adds (I2)
 let months: string[] = [];
@@ -123,7 +130,7 @@ test.describe.serial("the funding deal page as a route", () => {
     );
 
     // Offers: Example Capital's offer on Dana's link (F1-6b: its factor and an APR estimate as numbers, beside its words); Third Lender's
-    // recorded, waiting on two items asked of Dana
+    // recorded, waiting on two items asked of Dana (F2-1: it pays off a current advance, $8,400 of its $60,000)
     deals.offers = await seedDeal(clientId, {
       name: "Brightline expansion", stageKey: "decisions_in", pipelineKey: "business_funding", ownerEmail: emails.owner, custom: { ...ASK, avg_monthly_deposits: 8_420_000, avg_daily_balance: 1_285_000, nsfs_90d: 2 }, ...DANA,
     });
@@ -135,9 +142,9 @@ test.describe.serial("the funding deal page as a route", () => {
     const harbor = submission(active, "offer");
     const bayview = submission(third, "stips_requested");
     localQuery(
-      `insert into public.offers (client_id, opportunity_id, submission_id, amount_cents, net_disbursed_cents, total_repayment_cents, payment_cents, payment_frequency, term_months, rate_text, holdback_text, expires_on, published_at, factor_rate, apr_bp, apr_basis) values
-        (${clientId}, ${deals.offers}, ${harbor}, 6000000, 5880000, 7920000, 56571, 'each business day', 7, '1.32 factor', 'None, fixed payment', current_date + 6, now() - interval '1 day', 1.32, 4599, 'estimate'),
-        (${clientId}, ${deals.offers}, ${bayview}, 6500000, 5497500, 8970000, null, '10% of deposits', null, '1.38 factor', '10% of deposits', current_date + 8, null, null, null, null) returning id`,
+      `insert into public.offers (client_id, opportunity_id, submission_id, amount_cents, net_disbursed_cents, total_repayment_cents, payment_cents, payment_frequency, term_months, rate_text, holdback_text, expires_on, published_at, factor_rate, apr_bp, apr_basis, lender_fees_cents, payoff_cents) values
+        (${clientId}, ${deals.offers}, ${harbor}, 6000000, 5880000, 7920000, 56571, 'each business day', 7, '1.32 factor', 'None, fixed payment', current_date + 6, now() - interval '1 day', 1.32, 4599, 'estimate', null, null),
+        (${clientId}, ${deals.offers}, ${bayview}, 6000000, 5040000, 8100000, null, '10% of deposits', null, '1.35 factor', '10% of deposits', current_date + 8, null, null, null, null, 120000, 840000) returning id`,
     );
     localQuery(
       `insert into public.submission_stips (client_id, submission_id, title, status) values (${clientId}, ${bayview}, 'Voided business check', 'asked_of_client'), (${clientId}, ${bayview}, 'Letter from the landlord', 'requested') returning id`,
@@ -186,10 +193,10 @@ test.describe.serial("the funding deal page as a route", () => {
       const original = vaultRow(deals.signed, "contract", `application-${status === "sent" ? 1 : 2}.pdf`);
       const signed = status === "signed" ? vaultRow(deals.signed, "contract", "application-3.pdf") : null;
       const [r] = localQuery<{ id: number }>(
-        `insert into public.signing_requests (client_id, contact_id, opportunity_id, title, source, original_document_id, original_sha256, page_count, purpose, status, sent_by, sent_at, signed_at, signed_document_id, signed_sha256) values (${clientId}, ${dana}, ${deals.signed}, 'Application for business funding', 'upload', ${original}, sha256(convert_to('${original}', 'UTF8')), 2, 'funding_application', '${status}', ${sentBy ? `'${sentBy}'` : "null"}, now() - interval '3 days', ${signed ? "now() - interval '1 day'" : "null"}, ${signed ?? "null"}, ${signed ? `sha256(convert_to('${signed}', 'UTF8'))` : "null"}) returning id`,
+        `insert into public.signing_requests (client_id, contact_id, opportunity_id, title, source, original_document_id, original_sha256, page_count, purpose, status, sent_by, sent_at, signed_at, signed_document_id, signed_sha256) values (${clientId}, ${dana}, ${deals.signed}, 'Application for business funding', 'upload', ${original}, sha256(convert_to('${original}', 'UTF8')), 2, 'funding_application', '${status}', ${sentBy ? `'${sentBy}'` : "null"}, now() - interval '3 days', ${signed ? `'${signedAt}'` : "null"}, ${signed ?? "null"}, ${signed ? `sha256(convert_to('${signed}', 'UTF8'))` : "null"}) returning id`,
       );
       localQuery(
-        `insert into public.signing_signers (client_id, request_id, contact_id, name, email, token_hash, expires_at, status, signed_at, signed_name, method) values (${clientId}, ${r!.id}, ${dana}, 'Dana Whitfield', 'dana.whitfield@example.com', sha256(convert_to('${randomUUID()}', 'UTF8')), now() + interval '20 days', '${status}', ${status === "signed" ? "now() - interval '1 day', 'Dana Whitfield', 'typed'" : "null, null, null"}) returning id`,
+        `insert into public.signing_signers (client_id, request_id, contact_id, name, email, token_hash, expires_at, status, signed_at, signed_name, method) values (${clientId}, ${r!.id}, ${dana}, 'Dana Whitfield', 'dana.whitfield@example.com', sha256(convert_to('${randomUUID()}', 'UTF8')), now() + interval '20 days', '${status}', ${status === "signed" ? `'${signedAt}', 'Dana Whitfield', 'typed'` : "null, null, null"}) returning id`,
       );
       return r!.id;
     };
@@ -223,6 +230,7 @@ test.describe.serial("the funding deal page as a route", () => {
   test.afterAll(async () => {
     for (const page of Object.values(pages)) await page?.context().close();
     await deleteClientsNamed(CLIENT);
+    await deleteClientsNamed(NO_HUB);
     for (const email of Object.values(emails)) await deleteUserByEmail(email);
   });
 
@@ -261,7 +269,7 @@ test.describe.serial("the funding deal page as a route", () => {
 
     // ahead: folded, with when it opens
     await expect(phase(page, "Lenders")).toContainText("Opens when the file is reviewed.");
-    await expect(phase(page, "Funded")).toContainText("Opens when Dana picks an offer");
+    await expect(phase(page, "Closing")).toContainText("Opens when Dana picks an offer"); // F2-L (C587): the sixth phase reads Closing until Mark funded
     expect(claimProblems(await page.getByRole("main").innerText())).toEqual([]);
     await noSideways(page);
     await axe(page);
@@ -285,6 +293,11 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(card.getByRole("link", { name: "Call Dana · (407) 555-0186" })).toHaveAttribute("href", "tel:+14075550186");
     await expect(card.getByRole("link", { name: "Email Dana" })).toHaveAttribute("href", /\/contacts\/\d+\?channel=email#panel-message$/); // on email (EN654 (c))
     expect(await states(page)).toEqual(["passed", "passed", "passed", "needs you", "current", "not yet"]);
+    // F2-L (C587): before Dana chose, the sixth stop and phase read Closing, and no stage button offers Closing
+    await expect(page.getByRole("list", { name: "The file's route, phase 5 of 6" }).getByRole("listitem").last()).toContainText("Closing");
+    await expect(phase(page, "Closing")).toHaveCount(1);
+    await expect(page.getByRole("button", { name: /^Move to .*Closing/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Move to .*Offer Accepted/ })).toHaveCount(0); // F2-M (EN956 1): its record, the choice, is not there
 
     const lenders = phase(page, "Lenders");
     await expect(lenders).toHaveAccessibleName("Phase 4 of 6, Lenders, needs you: Who got the file");
@@ -297,13 +310,31 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(offers).toContainText("$58,800most cash to Dana, from Example Capital (Demo)");
     const harbor = offers.getByRole("article", { name: "Offer from Example Capital (Demo)" });
     await expect(harbor).toContainText("On Dana's link");
-    await expect(harbor).toContainText("Net to client$58,800");
+    await expect(harbor).toContainText(`${MONEY_WORDS.net}$58,800`); // F2-1 fix round 2: one name for the net
     await expect(harbor).toContainText("Total cost (computed)$20,400");
     await expect(harbor).toContainText("Not stated by the lender: fees,"); // one line for what the lender leaves out (EN654 (i))
     const bayview = offers.getByRole("article", { name: "Offer from Third Lender (Demo)" });
     await expect(bayview).toContainText("Not shown to the client yet");
+    await expect(bayview).toContainText("Total cost (computed)$22,200 · $0.37 per $1"); // F2-1: $81,000 − $50,400 − the $8,400 payoff
     await expect(bayview.locator("summary", { hasText: "Publish to the client" })).toHaveCount(1); // today's publish, on its card
-    await expect(offers.locator("summary", { hasText: "Record an offer: Third Lender (Demo)" })).toHaveCount(1);
+    // F2-J (ruling EN941, 3): Record an offer sits on the lender's row in Lenders, one click away; the Offers phase holds the cards
+    await expect(offers.getByLabel(/^Record an offer/)).toHaveCount(0);
+    await expect(lenders.getByLabel("Record an offer: Third Lender (Demo)", { exact: true })).toHaveCount(1);
+    // F2-1 (EN868, fix round 2): the offer form's net field, renamed, with its hint
+    const recordSummary = lenders.getByLabel("Record an offer: Third Lender (Demo)", { exact: true });
+    await recordSummary.click();
+    const form = recordSummary.locator("xpath=..");
+    const net = form.getByLabel(MONEY_WORDS.net, { exact: true });
+    await expect(net).toHaveAccessibleDescription(MONEY_WORDS.netHint); // the warning under it is empty
+    // C566 (2): the warning under the net describes the field too, once the figures do not add up ($58,800 + the $8,400 payoff > $60,000)
+    await form.getByLabel("Amount", { exact: true }).fill("60000");
+    await form.getByLabel(OFFER_WORDS.payoff, { exact: true }).fill("8400");
+    await form.getByLabel("Total payback", { exact: true }).fill("81000");
+    await net.fill("58800");
+    await expect(net).toHaveAccessibleDescription(`${MONEY_WORDS.netHint} ${OFFER_WORDS.figuresDoNotAddUp}`);
+    await net.fill("50400");
+    await expect(net).toHaveAccessibleDescription(MONEY_WORDS.netHint);
+    await recordSummary.click();
     expect(claimProblems(await page.getByRole("main").innerText())).toEqual([]);
     await noSideways(page);
     await axe(page);
@@ -324,14 +355,16 @@ test.describe.serial("the funding deal page as a route", () => {
     expect(past).toEqual([]);
   });
 
-  test("Funded, with the money grant: the fee to invoice is the next step, and the money rows show", async () => {
+  test("Funded, with the money grant: billing the fee is the next step, and the money rows show", async () => {
     const page = await open("owner", deals.funded);
     const funded = `Funded ${dayWords(today)}.`;
-    await expect(page.getByRole("heading", { level: 2, name: `${funded} Invoice the fee next.` })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Invoice this fee" })).toHaveAttribute("href", "#phase-funded");
+    // F2-A (spec §5.3): the fee's next step; this line rests on no consent with a due date, so none is named
+    await expect(page.getByRole("heading", { level: 2, name: `${funded} Bill the $1,500 fee in FastAppPros next.` })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Record the bill you sent" }).first()).toHaveAttribute("href", "#phase-funded");
     expect(await states(page)).toEqual(["passed", "passed", "passed", "passed", "passed", "done"]); // a direct deal: only Funded on record
+    await expect(phase(page, "Funded")).toHaveAccessibleName("Phase 6 of 6, Funded, done"); // F2-L fix 1 (EN953 5): Funded once Mark funded is done
     const money = phase(page, "Funded").getByRole("region", { name: MONEY_WORDS.section });
-    await expect(money).toContainText("StatusTo invoice");
+    await expect(money).toContainText("Not billed yet");
     await expect(page.getByRole("region", { name: /^Missing · / })).toHaveCount(0); // a funded file asks nothing more (fix round 1, M6)
     await noSideways(page);
     await axe(page);
@@ -345,10 +378,10 @@ test.describe.serial("the funding deal page as a route", () => {
   test("Funded, without the money grant: no fee step, no money rows, nothing of them in the page", async () => {
     const page = await open("staff", deals.funded);
     await expect(page.getByRole("heading", { level: 2, name: `Funded ${dayWords(today)}.` })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Invoice this fee" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Record the bill you sent" })).toHaveCount(0);
     await expect(page.getByRole("region", { name: MONEY_WORDS.section })).toHaveCount(0);
     const payload = await page.content();
-    for (const value of ["To invoice", "expected_cents", "base_cents", MONEY_WORDS.invoiceTool]) expect(payload).not.toContain(value);
+    for (const value of ["Not billed yet", "expected_cents", "base_cents", "late_fee_cents", FEE_WORDS.recordBill]) expect(payload).not.toContain(value);
     await axe(page);
     await shot(page, "funded-staff-1440"); // F1-6b: each phase with and without the money grant
   });
@@ -387,6 +420,22 @@ test.describe.serial("the funding deal page as a route", () => {
     }
   });
 
+  // F2-L fix round 1 (EN953 6, C587): the check above at Decisions In held on the old code too. At Offer Accepted, before Dana chose, the
+  // stage after the file's own is Closing, and the header must not offer it (moveTarget's `chosen`). F2-M (EN956 1): no button offers Offer
+  // Accepted before a choice either, so the waiting deal gets there by Move to another stage.
+  test("C587: at Offer Accepted before Dana chose, no stage button offers Closing", async () => {
+    let page = await open("owner", deals.waiting);
+    await expect(page.getByRole("button", { name: /^Move to .*Offer Accepted/ })).toHaveCount(0);
+    const move = await openMoveForm(page);
+    await move.getByLabel("Move to stage").selectOption({ label: "Offer Accepted" });
+    await move.getByRole("button", { name: "Move", exact: true }).click();
+    await expect(move.getByRole("status").filter({ hasText: /^Moved to / })).toHaveText("Moved to Offer Accepted.");
+    page = await open("owner", deals.waiting);
+    await expect(page.getByText(/Offer Accepted, day \d+ · Business funding · /)).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "Third Lender (Demo) needs 2 items. Dana uploads next." })).toBeVisible(); // no choice yet
+    await expect(page.getByRole("button", { name: /^Move to .*Closing/ })).toHaveCount(0);
+  });
+
   test("The full history opens More, and again after More was folded", async () => {
     const page = await open("owner", deals.funded);
     const all = page.getByRole("link", { name: "The full history" });
@@ -404,7 +453,8 @@ test.describe.serial("the funding deal page as a route", () => {
     test.setTimeout(120_000); // several saves and reloads
     // a staff-entered file with nothing asked: its five catalogue items are asked in one press (fix round 1, EN729, I3)
     const page = await open("owner", deals.fresh);
-    const fresh = page.getByRole("region", { name: "Missing · 6 items, all for the application" });
+    // F2-B: the fee agreement is one of them, its own card with its own Ask (never in the documents press)
+    const fresh = page.getByRole("region", { name: "Missing · 7 items, all for the application" });
     await expect(fresh.getByRole("button", { name: /^Ask Dana: / })).toHaveCount(0); // no Ask per catalogue item
     await fresh.getByRole("button", { name: "Ask Dana for these 5 items" }).click();
     const dialog = page.getByRole("dialog", { name: "Ask Dana for these 5 items" });
@@ -436,6 +486,28 @@ test.describe.serial("the funding deal page as a route", () => {
     expect(chain).toEqual({ n: 4, links: 1, keys: 5, approval: "person" });
     await expect(fresh.getByRole("button", { name: /^Remind: / })).toHaveCount(5); // each asked on the link now
 
+    // F2-B (§5.2 (b), §5.4): the fee agreement's card, "Not signed yet", and its one button: the Send dialog with fee_agreement_ready (no
+    // reminders), and Send asks it on Dana's newest open link (the one just made) and approves the email
+    const agreement = fresh.getByRole("list", { name: "Missing items" }).getByRole("listitem").filter({ hasText: "Fee agreement" });
+    await expect(agreement).toContainText("Not signed yet");
+    await agreement.getByRole("button", { name: "Ask Dana to sign the fee agreement" }).click();
+    const ask = page.getByRole("dialog", { name: "Ask Dana to sign the fee agreement" });
+    await expect(ask).toContainText("Please sign our fee agreement");
+    await expect(ask).toContainText("please read and sign");
+    await expect(ask.getByRole("checkbox")).toHaveCount(0); // no reminders
+    expect(claimProblems(await ask.innerText())).toEqual([]);
+    await axe(page);
+    await ask.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(ask).toBeHidden();
+    await expect(fresh.getByRole("status")).toContainText("Sent for the fee agreement. The email goes within the minute.");
+    expect(
+      localQuery<{ n: number }>(
+        `select count(*)::int as n from public.document_requests q join public.document_links l on l.id = q.link_id where l.opportunity_id = ${deals.fresh} and q.authorization_kind = 'fee_terms' and q.scope ? 'agreement_version' and q.link_id = ${links[0]!.id}`,
+      )[0]!.n,
+    ).toBe(1);
+    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.client_messages where opportunity_id = ${deals.fresh} and template = 'fee_agreement_ready' and status = 'queued'`)[0]!.n).toBe(1);
+    await expect(agreement).toContainText(/Not signed yet · asked on Dana's link [A-Z][a-z]{2} \d{1,2}, \d{4}/);
+
     // Cancel reminders, from the header's ⋮
     await page.getByRole("button", { name: /^More actions for / }).click();
     await page.getByRole("menuitem", { name: "Cancel reminders" }).click();
@@ -448,12 +520,15 @@ test.describe.serial("the funding deal page as a route", () => {
 
     // the Documents deal: one received (no button), the identity numbers (never on a staff link), one asked (Remind), two to ask together
     await open("owner", deals.documents);
-    const band = page.getByRole("region", { name: "Missing · 5 items, all for the application" });
+    const band = page.getByRole("region", { name: "Missing · 6 items, all for the application" });
     const cards = band.getByRole("list", { name: "Missing items" }).getByRole("listitem");
-    await expect(cards).toHaveCount(5);
+    await expect(cards).toHaveCount(6); // F2-B: the fee agreement too
     await expect(cards.filter({ hasText: "A photo ID for each owner" })).toContainText("Received");
     await expect(cards.filter({ hasText: "A photo ID for each owner" }).getByRole("button")).toHaveCount(0); // a person accepts it in Documents
-    await expect(cards.filter({ hasText: "Your identity numbers (secure)" })).toContainText("Not asked yet · given on the online application");
+    // F2-H; F2-L (C588 (b)): the card's exact title, as hasText's substring match would also take "Your identity numbers (secure)"
+    const numbers = cards.filter({ has: page.getByRole("heading", { level: 3, name: "Identity numbers (secure)", exact: true }) });
+    await expect(numbers).toHaveCount(1);
+    await expect(numbers).toContainText("Not asked yet · the application's link in Apply asks for them");
     await expect(cards.filter({ hasText: "Articles of organization or incorporation" })).toContainText(/Asked on Dana's link [A-Z][a-z]{2} \d{1,2}, \d{4}/);
     await expect(band.getByRole("button", { name: "Remind: Articles of organization or incorporation" })).toBeVisible();
     await band.getByRole("button", { name: "Ask Dana for these 2 items" }).click();
@@ -494,6 +569,9 @@ test.describe.serial("the funding deal page as a route", () => {
     test.setTimeout(120_000); // several saves and reloads; the step-up waits for the next 30-second code
     const page = await open("owner", deals.review);
     await expect(page.getByRole("heading", { level: 2, name: "Statements are in. Read them next." })).toBeVisible(); // statement-4 and 5 unread
+    // UI-1 (EN858): a move that leaves the phase names the phase it goes to
+    await expect(page.getByText(/^Review · In Review, day \d+ · Business funding · /)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Move to Lenders · Matching", exact: true })).toBeVisible();
     const reviewPhase = phase(page, "Review");
     await expect(reviewPhase).toContainText(`$84,200true monthly revenue, ${monthSpan(months[1]!, months[3]!)}`);
     await expect(reviewPhase).toContainText("Read from 3 statements. A person confirms each number before a lender sees it.");
@@ -678,8 +756,10 @@ test.describe.serial("the funding deal page as a route", () => {
   test("Closing: the conditions to fund, and the headline asks for them", async () => {
     const page = await open("owner", deals.closing);
     await expect(page.getByRole("heading", { level: 2, name: "Dana chose Example Capital (Demo). Clear 1 closing condition next." })).toBeVisible();
+    await expect(page.getByText(/^Closing, day \d+ · Business funding · /)).toBeVisible(); // F2-K (C586): never Funded before Mark funded
+    await expect(phase(page, "Closing")).toHaveAccessibleName("Phase 6 of 6, Closing, current"); // F2-L fix 1 (EN953 5): its title is Closing too, no ": Funded"
     await expect(page.getByRole("link", { name: "Ask Dana" })).toHaveAttribute("href", "#missing");
-    const conditions = phase(page, "Funded").getByRole("region", { name: "Conditions to fund" });
+    const conditions = phase(page, "Closing").getByRole("region", { name: "Conditions to fund" });
     await expect(conditions).toContainText("A voided business check");
     await expect(conditions).toContainText("Requested");
     await expect(page.getByRole("region", { name: /^Missing · / }).getByRole("button", { name: "Ask Dana for a voided business check" })).toBeVisible(); // asked through its stip (C464: one press)
@@ -794,25 +874,36 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(page.getByText(/^Status updates may also go by text/)).toHaveCount(0);
   });
 
-  // Task F1-11 (C480, lane 2's part; F1-8's review M3): on a co-owner deal F1-2i's "Photo ID, owner 2 of 2" is open on the link, so the photo
-  // ID reads asked; Harbor's photo ID condition, still Requested, is not on the link, and the band's lenders' press asks it (F1-2h keeps base
-  // items and conditions as separate requests). The card keeps its Remind for the link's own request. Task F1-11 part B (C480's rest, F1-2j's
-  // review M2; F1-11's review M1): the card says the lender's item is not asked yet; Remind previews and queues the email that goes, the
-  // documents email (1 of the link's 2 photo IDs) before the press, the stip email naming the condition after it
-  test("C480: a lender's photo ID condition behind owner 2 of 2's open request is asked from the band", async () => {
+  // Task F1-11 (C480, lane 2's part; F1-8's review M3), as F2-J fix round 1 (EN944, 1) left it: on a co-owner deal Dana's own photo ID is in,
+  // and Sam's is asked on his own link (owner_link_ask's "Your photo ID"), so the photo ID reads asked of Sam, with no Remind of Dana's;
+  // the lender's photo ID condition, still Requested, is Dana's, and the band's lenders' press asks it (F1-2h keeps base items and
+  // conditions as separate requests). Task F1-11 part B (C480's rest, F1-2j's review M2; F1-11's review M1): the card says the lender's item
+  // is not asked yet; after the press, Remind previews and queues the stip email naming the condition
+  test("C480: a lender's photo ID condition, while the co-owner's own ID waits on his link, is asked from the band", async () => {
     const deal = await seedDeal(clientId, { name: "Brightline co-owned", stageKey: "decisions_in", pipelineKey: "business_funding", ownerEmail: emails.owner, custom: ASK, ...DANA });
     const own = `from public.opportunities o join public.contacts c on c.id = o.contact_id where o.id = ${deal}`;
     localQuery(`update public.contacts c set email = 'dana.whitfield@example.com', phone = '+14075550186' from public.opportunities o where o.id = ${deal} and c.id = o.contact_id returning c.id`);
     // the co-owner, as step 2 records one: another contact of the business with a share
-    localQuery(`insert into public.contacts (client_id, first_name, last_name, email, company_id, custom) select c.client_id, 'Sam', 'Partner', 'sam.partner@example.com', c.company_id, '{"ownership_percent": 40}'::jsonb ${own} returning id`);
-    // Dana's photo ID accepted on the link, which then asked for the second owner's (F1-2i's trigger words it so)
-    const [link] = localQuery<{ id: number }>(
-      `insert into public.document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, issued_at) select o.client_id, o.contact_id, o.id, sha256(convert_to('${deal}-co-owned', 'UTF8')), now() + interval '14 days', now() ${own} returning id`,
+    const [sam] = localQuery<{ id: number }>(
+      `insert into public.contacts (client_id, first_name, last_name, email, company_id, custom) select c.client_id, 'Sam', 'Partner', 'sam.partner@example.com', c.company_id, '{"ownership_percent": 40}'::jsonb ${own} returning id`,
+    );
+    // Dana's photo ID accepted on her link; Sam's own link, as owner_link_ask makes it: his photo ID and his signature
+    const [link, samLink] = localQuery<{ id: number }>(
+      `insert into public.document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, issued_at)
+       select o.client_id, v.contact, o.id, sha256(convert_to('${deal}-co-owned-' || v.contact, 'UTF8')), now() + interval '14 days', now()
+       from public.opportunities o cross join (values (1, (select contact_id from public.opportunities where id = ${deal})), (2, ${sam!.id})) v (n, contact)
+       where o.id = ${deal} order by v.n returning id`,
     );
     localQuery(
       `insert into public.document_requests (client_id, link_id, kind, position, title, class, item_key, scope, status) values
-        (${clientId}, ${link!.id}, 'document', 1, 'A photo ID for each owner', 'identity', 'owner_id', '{}', 'accepted'),
-        (${clientId}, ${link!.id}, 'document', 2, 'Photo ID, owner 2 of 2', 'identity', 'owner_id', '{}', 'needed') returning id`,
+        (${clientId}, ${link!.id}, 'document', 1, 'Your photo ID', 'identity', 'owner_id', '{}', 'accepted'),
+        (${clientId}, ${samLink!.id}, 'document', 1, 'Your photo ID', 'identity', 'owner_id', '{}', 'needed'),
+        (${clientId}, ${samLink!.id}, 'application', 2, 'Review and sign your application', null, null, '{}', 'needed') returning id`,
+    );
+    // Sam's link handed out, as the owner's email does it (a token row): F2-K (C585 (1)), a link nobody was handed asks nothing yet
+    localQuery(
+      `insert into private.document_link_tokens (client_id, link_id, token_hash, expires_at, reason)
+       values (${clientId}, ${samLink!.id}, sha256(convert_to('${deal}-co-owned-sam-token', 'UTF8')), now() + interval '14 days', 'email') returning id`,
     );
     const [submission] = localQuery<{ id: number }>(
       `insert into public.submissions (client_id, opportunity_id, lender_id, product, authorization_ids, status, submitted_at) values (${clientId}, ${deal}, ${lenderIds.active}, 'Merchant cash advance', '{}', 'stips_requested', now() - interval '2 days') returning id`,
@@ -823,11 +914,10 @@ test.describe.serial("the funding deal page as a route", () => {
     const page = await open("owner", deal);
     const missing = page.getByRole("region", { name: /^Missing · / });
     const card = missing.getByRole("list", { name: "Missing items" }).getByRole("listitem").filter({ hasText: "A photo ID for each owner" });
-    await expect(card).toContainText("Asked on Dana's link");
+    await expect(card).toContainText("Asked of Sam on their own link");
     await expect(card).toContainText(" · for the application · not asked yet for Example Capital (Demo)"); // M1
-    await expect(card.getByRole("button", { name: /^Remind: / })).toBeVisible();
+    await expect(card.getByRole("button", { name: /^Remind: / })).toHaveCount(0); // Sam's own ID is never Dana's to be reminded of
     await shot11(page, "deal-condition-behind-request-1440");
-    // C480's rest: before the press Remind is the documents email, as the approval sends it, counting the link's two photo IDs
     const queued = (template: string) =>
       localQuery<{ n: number }>(`select count(*)::int as n from public.client_messages where opportunity_id = ${deal} and template = '${template}' and status = 'queued'`)[0]!.n;
     const remind = async (subject: string) => {
@@ -839,8 +929,6 @@ test.describe.serial("the funding deal page as a route", () => {
       await expect(sendDialog).toBeHidden();
       await expect(missing.getByRole("status")).toContainText("Sent for A photo ID for each owner");
     };
-    await remind("Documents still missing: 1 of 2");
-    expect([queued("documents_missing"), queued("stip_requested")]).toEqual([4, 0]);
     await missing.getByRole("button", { name: "Ask Dana for a photo ID for each owner" }).click();
     const dialog = page.getByRole("dialog", { name: "Ask Dana for a photo ID for each owner" });
     // fix round 1 (EN771, B1): the press lists the condition by its own title, as stip_ask_client writes its request and the email says it
@@ -865,7 +953,7 @@ test.describe.serial("the funding deal page as a route", () => {
     await expect(card).toContainText(" · for the application and Example Capital (Demo)");
     await expect(card).not.toContainText("not asked yet");
     await remind(`${CLIENT} needs one more item: A photo ID`);
-    expect([queued("documents_missing"), queued("stip_requested")]).toEqual([4, 8]);
+    expect([queued("documents_missing"), queued("stip_requested")]).toEqual([0, 8]);
   });
 
   // Fix round 1 (EN771, B2): a lender's title-only items on two open links (each press makes a link). The approval sends on the newest open
@@ -910,20 +998,64 @@ test.describe.serial("the funding deal page as a route", () => {
     ).toEqual([{ n: 4, link: newer }]);
   });
 
-  // F1-6b (C412): Apply, not signed: the headline's action opens Send the application to sign in the header
-  test("Apply: Send the application, from the headline to the header's panel", async () => {
+  // F1-6b (C412): Apply, not signed: the headline's action opens the Apply phase. F2-H (Must fix 1): Send the application there sends the
+  // applicant's link (application_ready, the Send dialog); the e-sign stays in the header's panel
+  test("Apply: Send the application, from the headline to the Apply phase's Send dialog", async () => {
     const page = await open("owner", deals.apply);
     await expect(page.getByRole("heading", { level: 2, name: "Application started. Dana signs next." })).toBeVisible();
+    // UI-1 (EN858): one vocabulary: the header says the phase first and the stage as its detail, the move names where the deal goes in
+    // the same words, and no stage bar sits under the header (the route shows the progress)
+    await expect(page.getByText(/^Apply · New Application, day \d+ · Business funding · /)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Move to Pre-qualified", exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Where this deal is" })).toHaveCount(0);
     const send = page.getByRole("region", { name: "Application started. Dana signs next." }).getByRole("link", { name: "Send the application", exact: true });
-    await expect(send).toHaveAttribute("href", "#panel-application");
+    await expect(send).toHaveAttribute("href", "#phase-apply");
     await send.click();
+    const application = page.locator("#phase-apply").getByRole("region", { name: "The application" });
+    await expect(application).toContainText("Not sent to sign yet.");
+    await application.getByRole("button", { name: "Send the application", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Send Dana the application" });
+    await expect(dialog).toContainText("Dana Whitfield · dana.whitfield@example.com");
+    await expect(dialog).toContainText(`Your application with ${CLIENT} is ready to sign`);
+    expect(claimProblems(await dialog.innerText())).toEqual([]);
+    await axe(page);
+    await shot(page, "apply-send-1440");
+    await dialog.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(application.getByRole("status").filter({ hasText: "Sent to Dana. The email goes within the minute." })).toBeVisible({ timeout: 30_000 });
+    // the applicant's link, as the online application makes one, and the email queued on it
+    expect(
+      localQuery<{ template: string; asks: boolean; issued: boolean }>(
+        `select m.template, exists (select 1 from public.document_requests r where r.link_id = l.id and r.kind = 'application') as asks, l.issued_at is not null as issued
+         from public.client_messages m join public.document_links l on l.id = m.link_id where m.opportunity_id = ${deals.apply}`,
+      ),
+    ).toEqual([{ template: "application_ready", asks: true, issued: true }]);
+    // fix round 1 (EN933, 2): the panel and the headline say it was emailed, and Send again; (1) the link's items are not asked until its
+    // token is handed out (the email's own, a minute later): they point at the application's link in Apply
+    const emailed = `Emailed ${dayWords(today)}, waiting for Dana.`;
+    await open("owner", deals.apply);
+    await expect(page.getByRole("heading", { level: 2, name: `Application emailed ${dayWords(today)}. Dana signs next.` })).toBeVisible();
+    await openPhase(page, "Apply");
+    await expect(application).toContainText(emailed);
+    await expect(application.getByRole("button", { name: "Send again", exact: true })).toBeVisible();
+    const missing = page.getByRole("list", { name: "Missing items" }).getByRole("listitem");
+    const statements = missing.filter({ hasText: "Business bank statements" });
+    await expect(statements).toContainText("Not asked yet · the application's link in Apply asks for them");
+    await expect(statements.getByRole("link", { name: "the application's link in Apply" })).toHaveAttribute("href", "#phase-apply");
+    await expect(statements.getByRole("button")).toHaveCount(0); // no second link beside the application's
+    const [made] = localQuery<{ id: number }>(`select l.id from public.document_links l where l.opportunity_id = ${deals.apply}`);
+    await linkToken(clientId, made!.id); // the email went: its token is in Dana's hands
+    await open("owner", deals.apply);
+    await expect(statements).toContainText(`Asked on Dana's link ${dayWords(today)}`);
+    // the e-sign stays in the header's panel, under ⋮
+    await menuAction(page, /^More actions for /, "Send the application to sign");
     const panel = await headerPanel(page, "Send the application to sign");
-    await expect(panel).toContainText("Not sent to sign yet.");
+    await expect(panel).toContainText(emailed);
     await expect(panel.getByRole("button", { name: "Send the application to sign" })).toBeVisible();
     await noSideways(page);
     await axe(page);
     await shot(page, "apply-1440");
     await open("owner", deals.apply, 390);
+    await openPhase(page, "Apply");
     await noSideways(page);
     await axe(page);
     await shot(page, "apply-390");
@@ -933,9 +1065,13 @@ test.describe.serial("the funding deal page as a route", () => {
   test("Signed: the application's signing request is the record; the emailed one left live shows with Void, and has no Replace", async () => {
     const page = await open("owner", deals.signed);
     expect(await states(page)).toEqual(["done", "current", "not yet", "not yet", "not yet", "not yet"]); // signed: Apply proved, Documents next
+    // fix round 1 (EN860, I1): the header leads with the phase the route marks Now; the stage is behind it, and the move names its phase
+    await expect(page.getByText(/^Documents · stage still New Application, day \d+ · Business funding · /)).toBeVisible();
+    // F2-J (ruling EN941, 5): the move goes where the headline's step is, so the stage catches up with the route
+    await expect(page.getByRole("button", { name: "Move to Docs Needed", exact: true })).toBeVisible();
     const apply = await openPhase(page, "Apply");
     const application = apply.getByRole("region", { name: "The application" });
-    await expect(application).toContainText(`Dana signed the application on ${dayWords(localDate(new Date(Date.now() - 86_400_000), "America/Chicago"))}.`);
+    await expect(application).toContainText(`Dana signed the application on ${dayWords(localDate(new Date(signedAt), "America/Chicago"))}.`);
     await expect(application).toContainText("still waits for a signature and reminds Dana every 3 days");
     await expect(application.getByRole("button", { name: "Void" })).toBeVisible();
     await expect(application.getByRole("link", { name: "Sign again" })).toHaveAttribute("href", "#panel-application");
@@ -953,8 +1089,13 @@ test.describe.serial("the funding deal page as a route", () => {
     const route = page.getByRole("list", { name: "The file's route: closed" });
     await expect(route.locator('li[aria-current="step"]')).toHaveCount(0);
     expect(await states(page)).toEqual(Array(6).fill("closed"));
-    // Task QF-2 (QA-1 F3): made at Changed Mind with no move, so the stage rail reads no stage as done, never every open stage
-    await expect(page.getByRole("region", { name: "Where this deal is" }).getByText("(done)")).toHaveCount(0);
+    // UI-1 (EN858): a lost stage is in no phase, so the header names the stage alone; no stage bar (QF-2's rail stays on other deals)
+    await expect(page.getByText(/^Changed Mind, day \d+ · Business funding · /)).toBeVisible();
+    await expect(page.getByRole("region", { name: "Where this deal is" })).toHaveCount(0);
+    // F2-M (EN956 2): the sixth phase reads Funded, a stop the file did not reach; only an open, unfunded file reads Closing
+    await expect(route.getByRole("listitem").last()).toContainText("Funded");
+    await expect(phase(page, "Funded")).toHaveAccessibleName("Phase 6 of 6, Funded, closed"); // its area and its title
+    await expect(phase(page, "Closing")).toHaveCount(0);
     for (const area of ["Apply", "Documents", "Review", "Lenders", "Offers", "Funded"])
       await expect(phase(page, area).getByRole("button", { name: `Open ${area}` })).toHaveAttribute("aria-expanded", "false");
     await expect(phase(page, "Funded")).toContainText("Closed before funding.");
@@ -968,19 +1109,126 @@ test.describe.serial("the funding deal page as a route", () => {
     await noSideways(page);
     await axe(page);
     await shot(page, "lost-390");
+  });
 
-    // QF-2 review M1 (QA-1 F3): moved to Changed Mind from the third open stage, the lost file is done only before that stage, never through it
-    const stages = localQuery<{ id: number; name: string }>(
-      `select s.id, s.name from public.pipeline_stages s join public.opportunities o on o.pipeline_id = s.pipeline_id where o.id = ${deals.lost} and s.kind = 'open' order by s.position, s.id`,
+  // EN904: a client without the lender hub sends no client email (the approval needs the hub), so Ask Dana asks the fee agreement and shows
+  // its link once, with Copy link and the message to send from your own email or phone, filled from fee_agreement_ready
+  test("EN904: without the lender hub, Ask Dana shows the fee agreement's link once with the message to send", async () => {
+    await deleteClientsNamed(NO_HUB);
+    const noHub = await createPackClient(people.owner, NO_HUB, "funding");
+    await putOnPlan(noHub, { plan_key: null, internal: false }); // the core only: no lender hub
+    const deal = await seedDeal(noHub, { name: "Brightline, no hub", stageKey: "docs_needed", pipelineKey: "business_funding", ownerEmail: emails.owner, custom: ASK, ...DANA });
+    localQuery(`update public.contacts c set email = 'dana.whitfield@example.com' from public.opportunities o where o.id = ${deal} and c.id = o.contact_id returning c.id`);
+    const page = pages.owner!;
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/clients/${noHub}/opportunities/${deal}`);
+      await hydrated(page);
+      const band = page.getByRole("region", { name: /^Missing · / });
+      const agreement = band.getByRole("list", { name: "Missing items" }).getByRole("listitem").filter({ hasText: "Fee agreement" });
+      await expect(agreement).toContainText("Not signed yet");
+      await expect(band.getByRole("button", { name: /^Ask Dana for / })).toHaveCount(0); // the documents press needs the hub
+      if (width === 390) {
+        await noSideways(page);
+        await axe(page);
+        continue;
+      }
+      await agreement.getByRole("button", { name: "Ask Dana to sign the fee agreement" }).click();
+      await expect(page.getByRole("dialog")).toHaveCount(0); // no Send dialog
+      await expect(band.getByRole("button", { name: "Copy link" })).toBeVisible();
+      const url = await band.getByLabel("Document link").inputValue();
+      expect(url).toMatch(/\/d\/[A-Za-z0-9_-]{43}$/);
+      await expect(band.getByLabel("Message to send from your own email or phone")).toHaveValue(
+        `Hi Dana, please read and sign ${NO_HUB}'s fee agreement for your funding file here: ${url}`,
+      );
+      expect(
+        localQuery<{ n: number }>(
+          `select count(*)::int as n from public.document_requests r join public.document_links l on l.id = r.link_id where l.opportunity_id = ${deal} and r.authorization_kind = 'fee_terms' and r.status = 'needed'`,
+        )[0]!.n,
+      ).toBe(1);
+      await axe(page);
+      await shot11(page, "en904-no-hub-copy-1440");
+    }
+  });
+
+  // Task F2-C2 (funding F-2 spec §6.3, §6.4): the Apply phase lists each owner with 20% or more and where their signature stands, one button
+  // each; an owner with no email says so with Edit contact; one under 20% is listed only. Missing names the owners who have not signed.
+  // Ask Luis opens the Send dialog with owner_sign_ready to him, and Send asks him on his own link and queues the email.
+  test("F2-C2: Apply lists each 20%+ owner with one Ask each; Ask Luis sends owner_sign_ready to him; Missing names him", async () => {
+    test.setTimeout(150_000);
+    const deal = await seedDeal(clientId, { name: "Brightline owners", stageKey: "new_application", pipelineKey: "business_funding", ownerEmail: emails.owner, custom: ASK, ...DANA });
+    const [dana] = localQuery<{ id: number; company_id: number }>(
+      `update public.contacts c set custom = '{"ownership_percent": 60}', email = 'dana.owners@example.com' from public.opportunities o where o.id = ${deal} and c.id = o.contact_id returning c.id, c.company_id`,
     );
-    localQuery(
-      `insert into public.activities (client_id, contact_id, opportunity_id, type, body)
-       select client_id, contact_id, id, 'stage_change', jsonb_build_object('from_stage_id', ${stages[2]!.id}, 'to_stage_id', stage_id) from public.opportunities where id = ${deals.lost} returning id`,
+    const others = localQuery<{ id: number; first_name: string }>(
+      `insert into public.contacts (client_id, first_name, last_name, email, company_id, custom) values
+         (${clientId}, 'Luis', 'Ortiz', 'luis.ortiz.owners@example.com', ${dana!.company_id}, '{"ownership_percent": 40}'),
+         (${clientId}, 'Bo', 'Reyes', null, ${dana!.company_id}, '{"ownership_percent": 25}'),
+         (${clientId}, 'Ana', 'Cole', 'ana.cole.owners@example.com', ${dana!.company_id}, '{"ownership_percent": 10}') returning id, first_name`,
     );
-    await open("owner", deals.lost);
-    const rail = page.getByRole("region", { name: "Where this deal is" });
-    await expect(rail.getByText("(done)")).toHaveCount(2);
-    for (const name of [stages[0]!.name, stages[1]!.name]) await expect(rail.getByRole("listitem").filter({ hasText: name }).first()).toContainText("(done)");
-    await expect(rail.getByRole("listitem").filter({ hasText: stages[2]!.name }).first()).not.toContainText("(done)");
+    const luis = others.find((k) => k.first_name === "Luis")!.id;
+    const have = localQuery<{ kind: string }>(`select distinct kind from public.authorization_texts where client_id = ${clientId} and kind in ('data_sharing', 'credit_pull')`).map((t) => t.kind);
+    const texts = Object.fromEntries(Object.entries({ data_sharing: SUBMISSION_TEXTS.data_sharing, credit_pull: SUBMISSION_TEXTS.credit_pull }).filter(([kind]) => !have.includes(kind)));
+    if (Object.keys(texts).length > 0) await publishAuthorizationTexts(clientId, texts);
+
+    const page = await open("owner", deal);
+    const apply = await openPhase(page, "Apply");
+    const owners = apply.getByRole("region", { name: "Owners who sign" });
+    await expect(owners.getByRole("listitem")).toHaveText([
+      "Dana Whitfield · 60% · not signed yet",
+      /^Luis Ortiz · 40% · not asked yet/,
+      /^Bo Reyes · 25% · Add Bo's email to ask them\.Edit contact$/,
+    ]);
+    await expect(owners.getByRole("link", { name: "Edit contact" })).toHaveAttribute("href", `/clients/${clientId}/contacts/${others.find((k) => k.first_name === "Bo")!.id}`);
+    await expect(owners).toContainText("Owners with less than 20% are listed only.");
+    const card = page.getByRole("list", { name: "Missing items" }).getByRole("listitem").filter({ hasText: "Signature from each owner with 20% or more" });
+    await expect(card).toContainText("Luis Ortiz and Bo Reyes have not signed the application");
+    // EN908 (M4): each owner's row says only who and where it stands, the card's sentence once
+    await expect(card.getByRole("list", { name: "Owners who have not signed" }).getByRole("listitem").first()).toContainText("Luis Ortiz · not asked yet");
+    await expect(card.getByText("has not signed the application")).toHaveCount(0);
+    await expect(card.getByRole("button", { name: "Ask Luis to add their details and sign" })).toBeVisible();
+    expect(claimProblems(await owners.innerText())).toEqual([]);
+    await noSideways(page);
+    await axe(page);
+    await shot11(page, "f2-c2-apply-owners-1440");
+
+    // Ask Luis: the email exactly as it goes, to him; Send asks him on his own link and queues it (the send gate sends it)
+    await owners.getByRole("button", { name: "Ask Luis to add their details and sign" }).click();
+    const dialog = page.getByRole("dialog", { name: "Ask Luis to sign the application" });
+    await expect(dialog).toContainText("Luis Ortiz · luis.ortiz.owners@example.com");
+    await expect(dialog).toContainText("Please add your details and sign");
+    await expect(dialog).toContainText(`Hi Luis, you are listed as an owner on a business funding application with ${CLIENT}. Please add your details and sign here: [your link]`);
+    await axe(page);
+    await dialog.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(owners.getByRole("status").filter({ hasText: "Sent to Luis. The email goes within the minute." })).toBeVisible({ timeout: 30_000 });
+    expect(
+      localQuery<{ template: string; to_luis: boolean; his_link: boolean }>(
+        `select m.template, m.contact_id = ${luis} as to_luis, l.contact_id = ${luis} as his_link from public.client_messages m join public.document_links l on l.id = m.link_id where m.opportunity_id = ${deal}`,
+      ),
+    ).toEqual([{ template: "owner_sign_ready", to_luis: true, his_link: true }]);
+    expect(localQuery(`select 1 from public.document_requests r join public.document_links l on l.id = r.link_id where l.contact_id = ${luis} and r.authorization_kind = 'fee_terms'`)).toEqual([]);
+    await expect(owners.getByRole("listitem").nth(1)).toContainText(`Luis Ortiz · 40% · asked ${dayWords(localDate(new Date(), "America/Chicago"))}`);
+
+    // F2-H (Should fix 2): Add an owner, as a phone file needs: a contact of the deal's company with the share, then Ask Mia works on it
+    await owners.getByText("Add an owner", { exact: true }).click();
+    await owners.getByRole("button", { name: "Add the owner" }).click();
+    await expect(owners.getByLabel("First name")).toHaveAccessibleDescription("Enter the owner's first name");
+    await owners.getByLabel("First name").fill("Mia");
+    await owners.getByLabel("Last name").fill("Lane");
+    await owners.getByLabel("Email").fill("mia.lane.owners@example.com");
+    await owners.getByLabel("Ownership (%)").fill("30");
+    await axe(page);
+    await owners.getByRole("button", { name: "Add the owner" }).click();
+    await expect(owners.getByRole("status").filter({ hasText: "Added Mia. Ask Mia from the list above." })).toBeVisible({ timeout: 30_000 });
+    await expect(owners.getByRole("listitem").filter({ hasText: "Mia Lane · 30% · not asked yet" })).toBeVisible();
+    await expect(owners.getByRole("button", { name: "Ask Mia to add their details and sign" })).toBeVisible();
+    expect(localQuery(`select custom -> 'ownership_percent' as share from public.contacts where email = 'mia.lane.owners@example.com' and company_id = ${dana!.company_id}`)).toEqual([{ share: 30 }]);
+
+    await open("owner", deal, 390);
+    await openPhase(page, "Apply");
+    await page.getByRole("region", { name: "Owners who sign" }).getByText("Add an owner", { exact: true }).click();
+    await noSideways(page);
+    await axe(page);
+    await shot11(page, "f2-c2-apply-owners-390");
   });
 });

@@ -2,12 +2,13 @@
 // Every model sentence passes sentenceProblem before it becomes audio (a failed one is never spoken); every fixed line passes wordProblem
 // (lines.ts). What a caller says is read here before the model: life-safety phrases, "are you a person?", a request for a person, money.
 // Auto-pilot (RXc-4) and chat (RXd-3a/3b) import these checks and keep their own reply paths.
-import { AMOUNT } from "@/lib/ai/step";
+import { hasAmount } from "@/lib/ai/amounts";
 import { linkLike } from "@/lib/ai/link-like";
 import { cardShaped, DIGIT_RUN, fillerless, maskVoice, type NumberRun, readNumbers, saidDigits, spokenDigits } from "./numbers";
 import { moneyTerms, PERSON_PHRASES, replyProblem, touchesTopic, withoutName } from "@/lib/conversations/autopilot-rules";
 import { claimProblems, vendorProblem } from "@/lib/funding/claims";
 import { findSensitive } from "@/lib/funding/sensitive";
+import { addDays, localDate } from "@/lib/time";
 
 // ---------------------------------------------------------------- what the receptionist may say
 
@@ -17,7 +18,7 @@ const SPEECH_VENDOR = new RegExp(`(?<![\\p{L}\\p{N}])(?:${RECEPTIONIST_VENDORS.j
 // the receptionist's own words, not TOOL_WORDS ("chatbot" only), which client copy shares
 const BOT = /(?<![\p{L}\p{N}])(?:ro)?bots?(?![\p{L}\p{N}])/iu;
 // M1: an amount said in words: number words next to a money word ("fifty dollars", "two grand", "ninety-nine cents"); digits before "cents"
-// or "grand" too (AMOUNT has the rest: "$40", "40 bucks")
+// or "grand" too (hasAmount has the rest: "$40", "40 bucks", "50k")
 const NUMBER_WORD =
   "(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|few|couple|several|half)";
 const SPOKEN_AMOUNT = new RegExp(`\\b${NUMBER_WORD}(?:[\\s-]+(?:and[\\s-]+)?${NUMBER_WORD})*[\\s-]+(?:dollars?|bucks|cents?|grand)\\b|\\d[\\d,.]*\\s*(?:cents?|grand)\\b`, "i");
@@ -28,13 +29,15 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** The first word check a line fails, or null: a promise or a tool word (claimProblems, TOOL_WORDS), a vendor, "bot" or "robot", an amount
  *  in digits or words, a link, email or phone number; with `money` (what the knowledge keeps, Ruling EN584 C1), then a money or offer term
- *  (moneyTerms, the test every check shares). The business's own name is not checked (as Auto-pilot: "Gemini Hair Studio"). */
-export function wordProblem(text: string, business = "", money = false): WordProblem | null {
+ *  (moneyTerms, the test every check shares). The business's own name is not checked (as Auto-pilot: "Gemini Hair Studio"). C600 fix 2b:
+ *  `funding`, whether the client is on funding: there a bare figure ("50k") is an amount too, elsewhere only one with a money mark; a caller
+ *  that does not know the client's pack leaves it out (true, fail closed). */
+export function wordProblem(text: string, business = "", money = false, funding = true): WordProblem | null {
   const own = withoutName(text, business);
   if (claimProblems(own).length > 0) return "claims";
   if (vendorProblem(own) || SPEECH_VENDOR.test(own)) return "vendor";
   if (BOT.test(own)) return "bot";
-  if (AMOUNT.test(own) || SPOKEN_AMOUNT.test(own)) return "amount";
+  if (hasAmount(own, { funding }) || SPOKEN_AMOUNT.test(own)) return "amount";
   if (linkLike(own) !== null) return "link";
   if (money && moneyTerms(own)) return "money";
   return null;
@@ -54,9 +57,12 @@ const MARKUP = /[[\]<>{}_*]/;
 
 /** §8.3: the first problem of one model sentence, or null: markup (m4), the word checks, then replyProblem with the voice topic test (no day
  *  or time the call, the hours or a tool result do not hold; VISIT and C178's phrases feed only its hours rule, NI8). */
-export function sentenceProblem(sentence: string, p: { business: string; thread: string; hours: string; services: readonly string[] }): WordProblem | "markup" | "unsure" | "topic" | null {
+export function sentenceProblem(
+  sentence: string,
+  p: { business: string; thread: string; hours: string; services: readonly string[]; funding?: boolean },
+): WordProblem | "markup" | "unsure" | "topic" | null {
   if (MARKUP.test(sentence)) return "markup";
-  return wordProblem(sentence, p.business) ?? replyProblem(sentence, p.thread, p.hours, voiceTopic(p.services, p.business));
+  return wordProblem(sentence, p.business, false, p.funding ?? true) ?? replyProblem(sentence, p.thread, p.hours, voiceTopic(p.services, p.business));
 }
 
 // ---------------------------------------------------------------- what the caller says (code reads it first, never the model)
@@ -378,6 +384,132 @@ export function yesTo(text: string, start: string, zone: string, address: string
     (address === null && /\b\d{1,2}\b/.test(rest) && !namesPlace(rest));
   return { change, rest };
 }
+// DS-8 round 3 (EN832 C1): the yes that books a read-back is a plain one: a yes word, no no word, no question, and every word left, once
+// the read-back's own day and time (yesTo's `rest`) and the closings earlier rounds ruled a yes (C392 S5; EN614 R3, EN617 S3: "see you
+// later", "have a nice weekend", "the sooner the better", "earlier than I expected") are set aside, a consent word, a word of the address
+// read back, or one a booking's yes takes ("Yes, book it", "Yes, I'd prefer that", "Yes, I can make it"). "Ok, what else do you have?",
+// "ok so what other options are there" and "Yes, but can you text me the link too?" are no yes: the line goes on as any turn does
+const CLOSINGS = new RegExp(`${GOODBYE.source}|\\bbut\\s+(?:that's\\s+|it's\\s+)?(?:fine|ok|okay|good|great|alright)\\s*[.!]*\\s*$|\\b(?:see\\s+(?:you|ya)|talk\\s+to\\s+you)\\s+later\\b|\\bi'?ll\\s+call\\s+you\\s+later\\s+if\\s+anything\\s+changes\\b|` +
+  `\\bthe\\s+sooner\\s+the\\s+better\\b|\\bhow\\s+about\\s+that\\b|\\bunless\\s+something\\s+comes\\s+up\\b|\\b(?:that's\\s+)?(?:earlier|later|sooner)\\s+${THAN_HOPED}\\b`, "gi");
+// round 4 (EN835 I1): the closings a caller types or says with the yes ("Yes, thank you so much", "Yes, see you then", "Yes thanks, bye", "yes
+// sir", "Yeah go for it", "Yes, I'll be home"): none makes the line a no or a question, and the "?" and no-word rules still hold
+const BOOK_YES = new Set(("book it me in that thats its is perfect works good i ill id can make work on time thanks prefer rather apartment apt unit suite " +
+  "so much bye sir maam see then there home go for awesome would be to and").split(" "));
+const wordsOf = (text: string) => text.toLowerCase().replace(/['’]/g, "").match(/[\p{L}\p{N}]+/gu) ?? [];
+/** DS-8 round 4 (EN835 I1): a yes word to a read-back: saidYes, with perfect, great, alright and awesome as yes words too ("Perfect", "Great,
+ *  thanks"); for the read-back only (a text link's yes is unchanged). */
+export const bookYesWord = (text: string) => saidYes(text.replace(/\b(?:perfect|great|alright|awesome)\b/gi, "yes"));
+export function bookingYes(text: string, rest: string, address: string | null): boolean {
+  const own = new Set(wordsOf(address ?? ""));
+  const words = wordsOf(rest.replace(/[’]/g, "'").replace(CLOSINGS, " "));
+  return bookYesWord(text) && !text.includes("?") && words.every((word) => CONSENT.has(word) || BOOK_YES.has(word) || own.has(word));
+}
+// DS-10 (C554): a plain no to a read-back: a no word, no question, and only no and polite words ("No", "No, not now, thanks", "Nope, that
+// doesn't work for me"), so "No, do you have anything on Wednesday?" or "No, Tuesday instead" go on as any turn does. Fix round 1 (review
+// M3): no "works", so "No, that works for me" is no no
+const NO_WORDS = new Set(["no", "nope", "nah", "not", "doesnt", "dont", "wont"]);
+const DECLINE = new Set([...NO_WORDS, ..."now thanks thank you sorry that thats it work for me".split(" ")]);
+export function plainNo(text: string): boolean {
+  const words = wordsOf(text);
+  return !text.includes("?") && words.some((word) => NO_WORDS.has(word)) && words.every((word) => DECLINE.has(word));
+}
+// DS-8 round 2 (EN829): a place in the order read, with "one" ("the first one", "last option"), or as the whole line ("second", "The
+// second, please"), so "First, how much?", "give me a second" and "my first time calling" name none
+const ORDINAL_ONE = /\b(first|second|third|last)\s+(?:one|option|slot|choice)\b/gi;
+const ORDINAL_ALONE = /^\s*(?:(?:yes|yeah|ok|okay|sure)[\s,]+)?(?:the\s+)?(first|second|third|last)(?:\s+(?:time|please))?[\s,]*(?:please)?[\s.!]*$/i;
+// round 3 (EN831): "the first time" too, when it takes it ("The first time works for me"), never "the last time you came out"
+const ORDINAL_TIME = /\bthe\s+(first|second|third|last)\s+time\b(?=\s+(?:works?|is|sounds|would|please|for)\b|\s*(?:[.,!;]|$))/gi;
+const PLACES = ["first", "second", "third"];
+// DS-8 round 3 (EN832 C1): the words a pick line may hold besides its time, its place in the order read and its address: yes and filler
+// words. The call's bookable service names are allowed too ("Yes, a diagnostic visit Monday at 9 AM please")
+const PICK_WORDS = new Set(("yes yeah yep yup sure ok okay please lets let do go with take i ill id like want book it that this one the a an for " +
+  "me us works fine good great perfect then and thanks thank you im at in is time slot option appointment visit").split(" "));
+/** DS-8 round 2 (EN829), round 3 (EN832 C1, I1): the one time on offer the caller's line names, by its number (1 to 3), else null: its
+ *  weekday and hour ("Monday at 9", "9 AM Monday", "monday 9am", "Monday at nine", "Monday at noon") or its place in the order read ("the
+ *  first one", "second", "the last one"). Never a guess, and an allow-list, not a blocklist: a line with a "?", a time "after" or "before"
+ *  another, a word that is neither a yes or filler word nor one of `services`' (the bookable services' names) once the time, the place and
+ *  the address are set aside ("Monday at 9 is bad", "I cant do Monday at 9", "call me back Monday at 9", "next Monday at 9"), or naming none
+ *  or more than one, or a day or time that time is not, names none, and the model answers it.
+ *  Round 3 (EN831): an hour alone names the one offered time at that hour ("9 works", "the 9 o'clock"), and "tomorrow" the one offered
+ *  time on the business's next day by date (`now`), with or without its hour. Round 4 (EN835 M1): these three, and "the first time works",
+ *  only with `loose` (the typed demo, Context.codeTimes); voice keeps round 2's forms (a weekday and an hour) until it is checked. */
+export function pickedSlot(text: string, starts: readonly string[], zone: string, services: readonly string[], now: Date, loose = false): number | null {
+  const plain = text.replace(/[’]/g, "'");
+  if (plain.includes("?")) return null;
+  const said = (plain.match(MENTION) ?? []).map((mention) => mention.toLowerCase());
+  if (said.some((m) => /\b(?:after|before|until|till|by|around)\b/.test(m))) return null;
+  const tomorrow = loose && said.some((m) => /\btomorrow\b/.test(m)) ? addDays(localDate(now, zone), 1) : null;
+  const mentions = loose ? said.map((m) => m.replace(/\btomorrow\b/, " ")) : said;
+  const places = new Set([...plain.matchAll(ORDINAL_ONE), ...(loose ? plain.matchAll(ORDINAL_TIME) : []), ...[ORDINAL_ALONE.exec(plain)].filter((m) => m !== null)]
+    .map((m) => m[1]!.toLowerCase()));
+  const address = lineAddress(plain);
+  let rest = (address ? plain.replace(address, " ") : plain).replace(MENTION, " ").replace(ORDINAL_ONE, " ");
+  if (loose) rest = rest.replace(ORDINAL_TIME, " ");
+  if (places.size > 0) rest = rest.replace(/\b(?:first|second|third|last)\b/gi, " ");
+  const allowed = new Set([...PICK_WORDS, ...services.flatMap(wordsOf)]);
+  if (!wordsOf(rest).every((word) => allowed.has(word))) return null;
+  const clocked = mentions.some((m) => CLOCK.test(m) || /\b(?:noon|midday|midnight)\b/.test(m));
+  // voice: an hour counts only with a weekday, and that weekday must be the time's (round 2)
+  const timed = clocked && (loose || mentions.some((m) => DAY_SAID.test(m)));
+  if (!timed && places.size === 0 && tomorrow === null) return null;
+  const named = starts.flatMap((start, i) => {
+    const when = readBackTime(start, zone);
+    const own = mentions.every((m) => readBackOwn(m, when)) && (tomorrow === null || localDate(new Date(start), zone) === tomorrow) &&
+      (loose || !timed || mentions.some((m) => DAY_SAID.exec(m)?.[0] === when.weekday));
+    const placed = places.size === 0 || [...places].every((p) => p === PLACES[i] || (p === "last" && i === starts.length - 1));
+    return own && placed ? [i + 1] : [];
+  });
+  return named.length === 1 ? named[0]! : null;
+}
+/** DS-8 round 2 (EN829): a street address said in a pick line ("Monday at 9 works. I'm at 12 Orchard Lane in Alburtis."): in one sentence,
+ *  its times set aside, from its house number on, naming a road or a unit, that addressTurn reads as an address; else null (code asks for
+ *  the address, as before). ponytail: only a house number in digits; one in words ("twelve Oak Drive") is asked for.
+ *  Round 3 (EN832 I2, M3): nothing from a line holding a card, an SSN or a card word (addressProblem on the whole line, as the asked path
+ *  reads its whole turn); no house number with digits right before it (a card's, phone's or SSN's last group); a sentence ends at . ! ? or ;
+ *  before a space or the end, never after a road or unit short form ("12 Main St. Apt 4") or inside an email. */
+export function lineAddress(text: string, funding = true): string | null {
+  const plain = text.replace(/[’]/g, "'");
+  if (addressProblem(plain, "", funding) === "sensitive") return null;
+  for (const sentence of plain.split(/(?<!\b(?:st|rd|ave|ln|dr|blvd|ct|pl|apt|ste))[.!?;]+(?=\s|$)/i)) {
+    const rest = sentence.replace(MENTION, " ");
+    const at = rest.search(/(?<!\d[\s.-]*)\b\d{1,6}[a-z]?\s+\p{L}/iu);
+    const held = at === -1 ? "" : rest.slice(at).replace(/[\s,.]+$/, "").trim();
+    if (held && namesPlace(held) && addressTurn(held) === "address" && addressProblem(held, "", funding) === null) return held;
+  }
+  return null;
+}
+// DS-8 round 3 (EN831): a line asking for a visit, which the typed demo's code answers with find_times itself: a booking word or someone to
+// come ("book", "schedule a", "an appointment", "can someone come out", "come look", "set up a visit"), or a visit, next week or a day
+// named outside a question about hours or prices; never with a no, a cancel or move, or an appointment the caller already has
+const VISIT_ASK = /\b(?:book|booking|appointment|appt|schedule\s+(?:a|an|me|us|someone|somebody|something|it|service)|come\s+(?:out|by|over|look|take\s+a\s+look|check)|send\s+(?:someone|somebody|a\s+tech(?:nician)?)|(?:someone|somebody|a\s+tech(?:nician)?)\s+(?:to\s+)?(?:come|look|check|stop\s+by)|set\s+up\s+a\s+visit)\b/i;
+// round 4 (EN835 I2): a day name counts only next to possible, available or work(s) ("Does Monday work?", "Is Tuesday available?"), so "My
+// tech came Monday", "I'm busy Monday" and "Tomorrow I have a meeting" are none; and a no without its apostrophe ("I dont want an
+// appointment"), any cancel word, an appointment the caller has ("I have a visit booked for Monday", "confirm my Monday visit") and a
+// working-hours question ("Are you guys working Saturday?") never count
+const VISIT_DAY = "monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow";
+const VISIT_WORD = new RegExp(`\\b(?:visit|next\\s+week)\\b|\\b(?:${VISIT_DAY})\\b.*\\b(?:possible|available|availability|works?)\\b|\\b(?:possible|available|availability)\\b.*\\b(?:${VISIT_DAY})\\b`, "i");
+const NOT_VISIT = new RegExp("\\b(?:not|never|reschedule|move|change|already|dont|didnt|doesnt|wont|cant|cannot|nah|nope|cancel\\w*|call\\s+off|postpone\\w*)\\b|n't\\b|" +
+  "\\bno\\s+(?:need|thanks)\\b|\\b(?:my|our|the|existing)\\s+(?:appointment|appt|booking|visit)\\b|\\b(?:have|had|got)\\s+(?:an?\\s+|my\\s+)?(?:appointment|appt|visit|booking)\\b|" +
+  "\\b(?:appointment|appt|visit|booking)\\s+(?:booked|scheduled|set)\\b|\\bconfirm\\s+(?:my|our|the)\\b", "i");
+const ASKS_ABOUT = /\b(?:open|opening|close|closed|closing|hours|working|schedule|how\s+much|price|prices|cost|costs|fee|fees|charge|rates?)\b/i;
+export function asksForVisit(text: string): boolean {
+  const plain = text.replace(/[’]/g, "'");
+  return !NOT_VISIT.test(plain) && (VISIT_ASK.test(plain) || (VISIT_WORD.test(plain) && !ASKS_ABOUT.test(plain)));
+}
+const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+/** DS-8 round 3 (EN831): the day a visit line asks for, as find_times' from_day, from `today` (YYYY-MM-DD in the business's zone): tomorrow;
+ *  a weekday, the soonest from today, or in the coming week after "next" ("next Friday", "Tuesday next week"); the coming Monday for "next
+ *  week" alone (tomorrow on a Sunday); of several days, the soonest; else null (find_times starts today). */
+export function visitDay(text: string, today: string): string | null {
+  const plain = text.toLowerCase();
+  if (/\btomorrow\b/.test(plain)) return addDays(today, 1);
+  const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
+  const monday = addDays(today, (8 - (weekday || 7)) % 7 || 7);
+  const next = /\bnext\s+(?:week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/.test(plain);
+  const days = [...plain.matchAll(/\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/g)].map((m) => WEEKDAYS.indexOf(m[1]!));
+  const dates = days.map((d) => (next ? addDays(monday, (d + 6) % 7) : addDays(today, (d - weekday + 7) % 7))).sort();
+  return dates[0] ?? (next ? monday : null);
+}
 // C357 item 5 (re-check 6 N-e): a unit with no road ("the apartment is 4B", "unit 2"), which joins the address already held
 const UNIT = /\b(?:apartment|apt|suite|unit)\b/i;
 // C384 R1-4 (re-check 1): a bare unit mark ("4B", "#12C") is a unit too, so "Yes, 4B" joins the held address; a yes naming the unit the
@@ -464,9 +596,9 @@ const FOUR_FOUR = new RegExp(`\\b\\d{4}[\\s.-]+\\d{4}\\b(?!\\s*(?:${ROAD_AFTER})
  *  and street number, "12345 67th Ave", reads as 7 digits). Amounts, links, emails, domains and vendor names still fail; a card is S1's
  *  (cardScan, before this). linkLike gives "phone" only when the text holds no link, email or domain. C357 item 7: first, no SSN or card
  *  number (sensitiveSaid), and no part of a card (M1). */
-export function addressProblem(text: string, business = ""): WordProblem | "sensitive" | null {
+export function addressProblem(text: string, business = "", funding = true): WordProblem | "sensitive" | null {
   if (sensitiveSaid(text) || CARD_WORD.test(text) || FOUR_FOUR.test(text)) return "sensitive";
-  const problem = wordProblem(text, business);
+  const problem = wordProblem(text, business, false, funding);
   return problem === "link" && linkLike(text) === "phone" && phoneRuns(text) ? null : problem;
 }
 // fix round 7 (EN576 point 2): the phone exemption holds only for runs a phone number can be: no joined run (spaces, dashes, dots) of more than
@@ -486,7 +618,14 @@ function phoneRun(run: string): boolean {
   return !stretches(groups).some(cardShaped) && pieces(groups);
 }
 const phoneRuns = (text: string) => (text.match(DIGIT_RUN) ?? []).every(phoneRun);
-// fix round 6b (EN574 point 2): the words before an address that are not part of it ("Yes, actually it's 14 Main Street")
-const LEAD = /^(?:\s*(?:yes|yeah|yep|actually|no|but|it's|it is|that's|that is|the address is)\b[\s,.!]*)+/i;
+// fix round 6b (EN574 point 2): the words before an address that are not part of it ("Yes, actually it's 14 Main Street"). DS-10 fix round 2
+// (EN855): and the usual ways of saying where ("I'm at", "I am at", "we're at", "my address is", "at")
+const LEAD = /^(?:\s*(?:yes|yeah|yep|actually|no|but|it's|it is|that's|that is|the address is|my address is|i'?m at|i am at|we're at|at)\b[\s,.!]*)+/i;
 /** The address as held and read back: the caller's turn without its leading yes, correction or filler words, or a clause calling it wrong. */
 export const addressWords = (text: string) => withoutWrong(text.replace(/[’]/g, "'")).replace(LEAD, "").replace(/[\s,;]+$/, "").trim();
+/** DS-10 fix round 2 (EN855): the answer to "What's the address for the visit?" as held and read back: of a line that also names a time
+ *  ("Monday at 12 works, I'm at 14 Oak Drive"), only its address part (lineAddress); else the turn as typed, without its lead-in words. */
+export function askedAddress(text: string): string {
+  const plain = text.replace(/[’]/g, "'");
+  return (plain.replace(MENTION, " ") !== plain ? lineAddress(plain) : null) ?? addressWords(plain);
+}

@@ -21,5 +21,5 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
     }
     if (json) return linkReply({ done: "paper" });
     return endPage("Paper copy requested", `Thank you. ${link.business} will send you the document on paper. This link no longer works.`);
-  });
+  }, { request });
 }

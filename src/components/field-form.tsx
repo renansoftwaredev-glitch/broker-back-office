@@ -61,7 +61,13 @@ export function FieldForm({ clientId, object, takenKeys, field }: { clientId: nu
       <TextField label="Label (required)" id={id("label")} autoComplete="off" defaultValue={field?.label} error={fieldErrors.label} />
       {field ? null : (
         <>
-          <TextField label="Key (optional, lower case letters, numbers and underscores)" id={id("key")} autoComplete="off" error={fieldErrors.key} />
+          <TextField
+            label="Key (optional, lower case letters, numbers and underscores)"
+            id={id("key")}
+            autoComplete="off"
+            error={fieldErrors.key}
+            hint="Left blank, it is made from the label. A text field whose key is zip or ends in _zip or _zip_code, like home_zip, takes US ZIP codes only: 5 digits or ZIP+4."
+          />
           <SelectField label="Type" id={id("type")} value={type} onChange={(event) => setType(event.target.value)} error={fieldErrors.type}>
             {FIELD_TYPES.map(([value, label]) => (
               <option key={value} value={value}>{label}</option>

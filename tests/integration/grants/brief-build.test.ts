@@ -474,6 +474,32 @@ it("over the monthly AI limit, call 0 makes no call, records cap_reached and end
   expect(told.map((n) => n.user_id).sort()).toEqual([owner.id, staff.id].sort());
 });
 
+// FR-5 (merge review M-1): AI off, or its Grants job off: no call, the brief ends failed with its own code, and the people read which switch
+it("AI off or the Grants job off: no call, the brief ends ai_off or ai_job_off, and who asked, the owners and the admins are told which switch", async () => {
+  const off = await world("off", "live");
+  const switches = [
+    [`insert into public.client_ai_off (client_id) values (${clientId})`, `delete from public.client_ai_off where client_id = ${clientId}`, "ai_off", "AI is off for this client."],
+    [`insert into public.client_ai_jobs_off (client_id, job) values (${clientId}, 'grants')`, `delete from public.client_ai_jobs_off where client_id = ${clientId}`, "ai_job_off", 'The AI job "Grants" is off for this client.'],
+  ] as const;
+  for (const [turnOff, turnOn, code, words] of switches) {
+    superuserExec(turnOff);
+    try {
+      const calls = briefCalls();
+      const requests = claude.requests.length;
+      const id = await request(off.applicationId);
+      await work();
+      expect(claude.requests.length).toBe(requests); // nothing reached the model
+      expect(briefCalls()).toBe(calls + 1); // the door was asked, and refused before any call
+      expect((await briefsOf(off.applicationId)).find((b) => b.id === id)).toMatchObject({ status: "failed", fail_code: code });
+      const told = ok(await admin.from("notifications").select("user_id, text").eq("client_id", clientId).like("engine_key", `grant_brief_failed:${id}:%`), "read the notices");
+      expect(told.map((n) => n.user_id).sort()).toEqual([owner.id, staff.id].sort());
+      for (const n of told) expect(n.text).toBe(`The strategy brief for Rural Business Grant off could not be built. ${words} An owner or admin can turn it back on in Settings, AI.`);
+    } finally {
+      superuserExec(turnOn);
+    }
+  }
+});
+
 it("marks a brief on a fixture grant test data, with the cap investigate", async () => {
   const fixture = await world("fixture", "fixture");
   const id = await request(fixture.applicationId);

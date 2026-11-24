@@ -1,13 +1,18 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 import { DocumentFrame, SignaturePad, ViewNotice } from "@/components/signature-pad";
+import { FitCheck } from "@/components/signing-fit";
 import { type FilledField, FilledFields, InitialsPreview, type SignerField, SignerFields, SignerPages } from "@/components/signing-fields-form";
 import { fieldName, fieldsForSigner, valueWords } from "@/lib/signing/fields";
 import { buttonVariants } from "@/components/ui/button";
 import { formatDateTime } from "@/lib/format";
 import { CONSENT_LINE, disclosureText } from "@/lib/signing/disclosure";
-import { handOffAllowed, MAX_HANDOFFS, resolveSigningLink, SIGNER_ERRORS, signingLinkPath } from "@/lib/signing/link";
+import { handOffAllowed, MAX_HANDOFFS, resolveSigningLink, SIGNER_ERRORS, type SigningLink, signingLinkPath } from "@/lib/signing/link";
+import { resolveCopyLink } from "@/lib/signing/copies";
+import { DEMO_COOKIE, demoCode, demoCodeWords, IDENTITY_COOKIE, identityOpen, identityState, type IdentityState, maskEmail } from "@/lib/signing/identity";
+import { isLinkToken } from "@/lib/proposals/token";
 import { businessEmail } from "@/lib/signing/mail";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -17,10 +22,15 @@ import { scopedDb } from "@/lib/sync/scoped-db";
 // (I2). Typed signing works without JavaScript: tick, type, "Sign and agree". Below 768 px the page leads with "Open the document" (I14).
 // Task 85a: "Decline to sign" beside "Ask for paper instead"; a signer who signed while others still have to sees how far it got. Task 87:
 // "Someone else should sign this" hands the place to another person (a form that works without JavaScript).
+// Task ES-2a (item 10): a token that is no signer's may be a copy-only recipient's, which only ever shows the signed copy.
+// Task ES-2a (item 8): a signer with an identity check sees only the code step (no document, no fields) until this browser passed it; the
+// GET never sends a code (the signer asks for one with a post).
 const resolve = cache((token: string) => resolveSigningLink(createAdminSupabase(), token));
+const resolveCopy = cache((token: string) => resolveCopyLink(createAdminSupabase(), token));
 
 export async function generateMetadata({ params }: PageProps<"/s/[token]">): Promise<Metadata> {
-  const link = await resolve((await params).token);
+  const { token } = await params;
+  const link = (await resolve(token)) ?? (await resolveCopy(token));
   return { title: { absolute: link ? `${link.title}, from ${link.business}` : "Document to sign" }, robots: { index: false, follow: false } };
 }
 
@@ -30,10 +40,48 @@ const OUTLINE = buttonVariants({ variant: "outline", size: "lg" }) + " min-h-11 
 export default async function SigningPage({ params, searchParams }: PageProps<"/s/[token]">) {
   const { token } = await params;
   const query = await searchParams;
-  const link = (await resolve(token)) ?? notFound();
+  const found = await resolve(token);
   const base = signingLinkPath(token);
   const document = `${base}/document`;
+  if (!found) {
+    const copy = (await resolveCopy(token)) ?? notFound();
+    return (
+      <main className="mx-auto flex w-full max-w-[72ch] flex-col gap-4 px-4 py-10 [overflow-wrap:anywhere] sm:px-6">
+        <p className="meta">{`From ${copy.business}`}</p>
+        <h1 className="page-title">{copy.title}</h1>
+        <p role="status" className="font-medium">
+          {`${copy.business} sent you a copy of this signed document. You do not need to sign anything.`}
+        </p>
+        <p>{`Everyone signed it by ${formatDateTime(copy.signedAt, copy.timeZone)}.`}</p>
+        <a href={document} download="signed-document.pdf" className={BUTTON + " self-start"}>
+          Download signed copy
+        </a>
+        <p className="meta">{"This link works for 90 days from when we sent it. The email we sent you has the same link."}</p>
+        <div className="flex flex-col gap-1">
+          <p className="text-sm font-medium">The signed file&apos;s SHA-256 fingerprint</p>
+          <p className="font-mono text-sm break-all">{copy.signedSha256}</p>
+          <p className="meta">
+            Any change to the file would change this fingerprint. To check a copy later, drop it on the{" "}
+            <a href="/verify" className="underline underline-offset-4 hover:no-underline">
+              Verify page
+            </a>
+            .
+          </p>
+        </div>
+      </main>
+    );
+  }
+  const link = found;
   const error = typeof query.error === "string" && Object.hasOwn(SIGNER_ERRORS, query.error) ? SIGNER_ERRORS[query.error] : null;
+  if (!link.inPerson) {
+    const jar = await cookies();
+    const session = jar.get(IDENTITY_COOKIE)?.value;
+    const identity = await identityState(scopedDb(createAdminSupabase(), link.clientId), link, isLinkToken(session) ? session : null);
+    if (!identityOpen(identity, link)) {
+      const demo = demoCode(identity, jar.get(DEMO_COOKIE)?.value); // fix round 2 (I1): a typed demo client's code, shown, never emailed
+      return <CodeStep link={link} identity={identity} base={base} error={error ?? null} sent={query.done === "code_sent"} demo={demo} />;
+    }
+  }
 
   if (link.mode === "between") {
     // Task 85a: this signer signed; the others have not all signed yet
@@ -68,7 +116,13 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
         <div className="flex flex-col gap-1">
           <p className="text-sm font-medium">The signed file&apos;s SHA-256 fingerprint</p>
           <p className="font-mono text-sm break-all">{link.signedSha256}</p>
-          <p className="meta">Any change to the file would change this fingerprint.</p>
+          <p className="meta">
+            Any change to the file would change this fingerprint. To check a copy later, drop it on the{" "}
+            <a href="/verify" className="underline underline-offset-4 hover:no-underline">
+              Verify page
+            </a>
+            .
+          </p>
         </div>
         <p className="text-sm">{`Would you like it on paper? Reply to the email from ${link.business}, and they will send you a paper copy free of charge.`}</p>
       </main>
@@ -80,7 +134,7 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
   const lines = disclosureText({ name: link.business, replyTo });
   // Task 85b: this signer's own fields, in reading order; fix round 1 (I1): every field already filled, by whom, with its value
   const [{ data: fieldRows, error: fieldsError }, { data: signerRows, error: signersError }, handOff] = await Promise.all([
-    db.select("signing_fields", "id, kind, page, x, y, w, h, required, label, prefill, value, signer_position").eq("request_id", link.requestId),
+    db.select("signing_fields", "id, kind, page, x, y, w, h, required, label, prefill, options, value, signer_position").eq("request_id", link.requestId),
     db.select("signing_signers", "position, role").eq("request_id", link.requestId),
     handOffAllowed(db, link), // Task 87
   ]);
@@ -181,6 +235,7 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
           {hasInitials && <InitialsPreview />}
         </div>
         <SignaturePad />
+        <FitCheck />
         <button type="submit" className={BUTTON + " self-start"}>
           Sign and agree
         </button>
@@ -241,6 +296,73 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
           </form>
         </details>
       </div>
+    </main>
+  );
+}
+
+// The code step (Task ES-2a, item 8): plain forms that work without JavaScript, each input labelled, the outcome in a status region.
+function CodeStep({ link, identity, base, error, sent, demo }: { link: SigningLink; identity: IdentityState; base: string; error: string | null; sent: boolean; demo: string | null }) {
+  const note = error ?? (sent ? "We emailed you a code. It works for 10 minutes." : null);
+  const tries = `${identity.triesLeft} ${identity.triesLeft === 1 ? "try" : "tries"} left before this link locks.`;
+  const input = "min-h-11 rounded-md border border-border bg-card px-3 text-base";
+  return (
+    <main className="mx-auto flex w-full max-w-[72ch] flex-col gap-4 px-4 py-10 [overflow-wrap:anywhere] sm:px-6">
+      <p className="meta">{`From ${link.business}`}</p>
+      <h1 className="page-title">{link.title}</h1>
+      <div role="status" aria-live="polite" className={error ? "font-medium text-destructive" : note ? "font-medium" : "sr-only"}>
+        {note ?? ""}
+      </div>
+      <h2 className="section-title">Confirm it is you</h2>
+      {identity.locked ? (
+        <p>{`This link is locked after 5 wrong codes. Ask ${link.business} to send you a new link.`}</p>
+      ) : identity.check === "access_code" ? (
+        <form method="post" action={`${base}/code`} className="card flex flex-col gap-4 p-4">
+          <p className="text-sm">{`${link.business} gave you an access code for this document. It is not in the email. Type it to open the document.`}</p>
+          <input type="hidden" name="action" value="check" />
+          <div className="flex flex-col gap-1">
+            <label htmlFor="identity-code" className="text-sm font-medium">
+              Access code
+            </label>
+            <input id="identity-code" name="code" required maxLength={40} autoComplete="off" autoCapitalize="characters" spellCheck={false} aria-describedby="identity-tries" className={input} />
+            <p id="identity-tries" className="meta">{tries}</p>
+          </div>
+          <button type="submit" className={BUTTON + " self-start"}>
+            Open the document
+          </button>
+        </form>
+      ) : identity.codeLive ? (
+        <>
+          {demo && <p className="font-medium">{demoCodeWords(demo)}</p>}
+          <form method="post" action={`${base}/code`} className="card flex flex-col gap-4 p-4">
+            <input type="hidden" name="action" value="check" />
+            <div className="flex flex-col gap-1">
+              <label htmlFor="identity-code" className="text-sm font-medium">
+                {demo ? "The 6-digit code shown above" : `The 6-digit code we emailed to ${maskEmail(link.email)}`}
+              </label>
+              <input id="identity-code" name="code" required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" aria-describedby="identity-tries" className={input} />
+              <p id="identity-tries" className="meta">{tries}</p>
+            </div>
+            <button type="submit" className={BUTTON + " self-start"}>
+              Open the document
+            </button>
+          </form>
+          <form method="post" action={`${base}/code`} className="flex flex-col gap-2">
+            <input type="hidden" name="action" value="send" />
+            <p className="text-sm">No email? Check your spam folder, or ask for a new code. Only the newest code works.</p>
+            <button type="submit" className={OUTLINE + " self-start"}>
+              Email me a new code
+            </button>
+          </form>
+        </>
+      ) : (
+        <form method="post" action={`${base}/code`} className="card flex flex-col gap-4 p-4">
+          <input type="hidden" name="action" value="send" />
+          <p className="text-sm">{`To open this document, confirm it is you. We will email a 6-digit code to ${maskEmail(link.email)}.`}</p>
+          <button type="submit" className={BUTTON + " self-start"}>
+            Email me a code
+          </button>
+        </form>
+      )}
     </main>
   );
 }

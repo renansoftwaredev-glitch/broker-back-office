@@ -30,5 +30,5 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
     }
     if (json) return linkReply({ done: "declined" });
     return endPage("You declined to sign", `${link.business} has been told. Nobody else will be asked to sign "${link.title}", and this link no longer works.`);
-  });
+  }, { request });
 }

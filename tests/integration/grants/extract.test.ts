@@ -15,7 +15,9 @@ process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // this run's o
 const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 
+import { CODE_MESSAGES } from "@/lib/actions/common";
 import { beginVaultUpload, finishVaultUpload } from "@/lib/actions/vault";
+import { JOB_OFF_WORDS } from "@/lib/ai/activity-words";
 import { aiCostMicrocents } from "@/lib/ai/prices";
 import type { Json } from "@/lib/database.types";
 import { extractDocument, extractDocumentWith } from "@/lib/grants/jobs/extract-document";
@@ -213,6 +215,41 @@ it("acknowledged under ask: one call at high effort, only the quoted facts saved
   const audits = ok(await admin.from("audit_log").select("before, after").eq("client_id", clientId).in("action", ["grant_document.extract", "grant_fact.extract"]), "read the audit");
   expect(audits.length).toBeGreaterThanOrEqual(2);
   for (const text of [JSON.stringify(notes), JSON.stringify(audits), JSON.stringify(log.mock.calls)]) expect(text).not.toMatch(/bakery in|employ 12|850,000|Austin/i);
+});
+
+// FR-5 (merge review M-5; ruling FR-aw): the request the model gets for a funding client's document, through the grant strip: its dates,
+// years, award numbers and amounts as written (the shared cases), a person's number still removed
+it("sends the document's dates, years and award numbers as written, and no SSN", async () => {
+  await policy("allow");
+  const strip = JSON.parse(readFileSync("tests/fixtures/grants/strip-cases.json", "utf8")) as { kept: string[] };
+  await linked(await pdfOf([[...strip.kept, "Owner SSN 123-45-6789"]]));
+  await work();
+  const sent = (JSON.parse(claude.bodies[0]!) as { messages: { content: string }[] }).messages[0]!.content;
+  for (const text of strip.kept) expect(sent).toContain(text);
+  expect(sent).toContain("Owner SSN [removed]");
+  expect(sent).not.toContain("6789");
+});
+
+// FR-5 (merge review M-1): AI off, or its Grants job off, for the client: no call, and the staff read which switch is off and who turns it on
+it("AI off or the Grants job off: no call, the document ends failed and the staff are told which switch is off", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  await policy("allow");
+  const switches = [
+    [`insert into public.client_ai_off (client_id) values (${clientId})`, `delete from public.client_ai_off where client_id = ${clientId}`, CODE_MESSAGES.AI001],
+    [`insert into public.client_ai_jobs_off (client_id, job) values (${clientId}, 'grants')`, `delete from public.client_ai_jobs_off where client_id = ${clientId}`, JOB_OFF_WORDS.AI_JOB_OFF_GRANTS],
+  ] as const;
+  for (const [off, on, words] of switches) {
+    superuserExec(off);
+    try {
+      const { grantDoc } = await linked(await pdfOf(PAGES));
+      await work();
+      expect(claude.requests).toEqual([]);
+      expect(await link(grantDoc)).toMatchObject({ text_status: "failed" });
+      expect((await told(grantDoc)).map((n) => n.text)).toEqual([`${label} was not read. ${words}`]);
+    } finally {
+      superuserExec(on);
+    }
+  }
 });
 
 it("allow: an unscanned file is read without a choice and stays labelled unscanned", async () => {

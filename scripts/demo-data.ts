@@ -194,6 +194,7 @@ export type DemoApplicant = {
   texts: boolean;
   step2: Record<string, unknown>;
   step3: Record<string, unknown> | null;
+  home: Record<string, unknown> | null; // Task F2-C1: step 4's home address, before signing
   sign: boolean; // signs the application on the portal (its text kept, so View shows it)
 };
 export type DemoDesk = {
@@ -900,6 +901,25 @@ function fundingPlan(clock: Clock, deals: DemoDeal[]): DemoFunding {
         ],
         agreement: { signedOn: clock.ago(60), signedFile: true, terms: { auto_renew: true, clawback_days: 90 }, commission: null },
       },
+      // Task C581 (funding F-2 spec §16): a third lender you work with, so the walk-through's new term loan file goes to three in one press
+      {
+        name: "Fictional Lending (Demo)",
+        class: "term",
+        status: "active",
+        channel: null,
+        portalUrl: null,
+        bansDoubleFunding: false,
+        turnTimeHours: 48,
+        criteria: [
+          { product: "Term loan", values: { min_months: 12, min_monthly_revenue_cents: 1_500_000, max_amount_cents: 20_000_000, pull_type: "soft", required_documents: ["bank_statement"] } },
+        ],
+        agreement: {
+          signedOn: clock.ago(200),
+          signedFile: true,
+          terms: { notice_days: 30, term_months: 12 },
+          commission: { product: "Term loan", rate_bp: 250, basis: "funded_amount", payout_days: 30 },
+        },
+      },
       {
         name: "Placeholder Bank (Demo)",
         class: "bank_sba",
@@ -1057,9 +1077,13 @@ function deskPlan(clock: Clock, deal: (label: string) => number, deals: DemoDeal
         texts: false,
         step2: {
           legal_name: "Raman Floral Studio LLC (Demo)", dba: "", entity_type: "LLC", industry: "Florist", state: "NY", started: "2021-04",
-          monthly_sales_cents: 4_200_000, existing_advances: 0, credit_range: "700-749", owners: [],
+          monthly_sales_cents: 4_200_000, credit_range: "700-749", owners: [],
+          // Task F2-C1 (funding F-2 spec §6.2): made-up address, sales and place of business
+          business_street: "210 Demo Avenue", business_city: "Brooklyn", business_zip: "11201", incorporation_state: "NY", annual_sales_cents: 50_400_000,
+          property_type: "Rent", property_current: true, landlord_name: "Demo Street Realty", seasonal: true, has_advances: false,
         },
         step3: null, // stopped after step 2: the portal opens on step 3
+        home: null,
         sign: false,
       },
       {
@@ -1071,9 +1095,12 @@ function deskPlan(clock: Clock, deal: (label: string) => number, deals: DemoDeal
         texts: true,
         step2: {
           legal_name: "Bell & Daughters Bakery LLC (Demo)", dba: "", entity_type: "LLC", industry: "Bakery", state: "NY", started: "2019-06",
-          monthly_sales_cents: 6_800_000, existing_advances: 0, credit_range: "650-699", owners: [],
+          monthly_sales_cents: 6_800_000, credit_range: "650-699", owners: [],
+          business_street: "48 Sample Street", business_city: "Queens", business_zip: "11101", incorporation_state: "NY", annual_sales_cents: 81_600_000,
+          card_sales_cents: 2_500_000, property_type: "Mortgage", property_current: true, seasonal: false, has_advances: false, // its matching as before
         },
         step3: { amount_cents: 4_000_000, use_of_funds: "A second oven and a walk-in cooler", needed_by: null, kind: "Term loan", business_purpose: true },
+        home: { home_street: "12 Example Lane", home_city: "Queens", home_state: "NY", home_zip: "11102" },
         sign: true,
       },
     ],
@@ -1089,7 +1116,7 @@ function deskPlan(clock: Clock, deal: (label: string) => number, deals: DemoDeal
           lender: "Example Capital (Demo)",
           product: "Term loan",
           offer: {
-            amount_cents: 3_000_000, net_disbursed_cents: 2_940_000, total_repayment_cents: 3_690_000, payment_cents: 307_500, payment_frequency: "Monthly",
+            amount_cents: 3_000_000, net_disbursed_cents: 2_940_000, total_repayment_cents: 3_690_000, payment_cents: 307_500, payment_frequency: "Monthly", payment_every: "monthly",
             term_months: 12, term_text: "12 months", rate_text: "24.9% APR (demo figure)", apr_bp: 2490, apr_basis: "stated",
             lender_fees_cents: 60_000, fees_text: "Origination fee, 2% of the amount (demo figure)", personal_guarantee: true,
             expires_on: addDays(today, 10), basis_amount_cents: 3_000_000,
@@ -1099,7 +1126,7 @@ function deskPlan(clock: Clock, deal: (label: string) => number, deals: DemoDeal
           lender: "Sample Funding (Demo)",
           product: "Merchant cash advance",
           offer: {
-            amount_cents: 3_000_000, net_disbursed_cents: 2_925_000, total_repayment_cents: 3_990_000, payment_cents: 28_500, payment_frequency: "Each business day",
+            amount_cents: 3_000_000, net_disbursed_cents: 2_925_000, total_repayment_cents: 3_990_000, payment_cents: 28_500, payment_frequency: "Each business day", payment_every: "daily",
             term_months: 7, term_text: "About 7 months", rate_text: "1.33 factor (demo figure)", factor_rate: 1.33, apr_bp: 5120, apr_basis: "estimate",
             holdback_bp: 1000, holdback_text: "10% of daily card sales (demo figure)", lender_fees_cents: 75_000, fees_text: "Underwriting fee (demo figure)",
             personal_guarantee: false, expires_on: addDays(today, 12), basis_amount_cents: 3_000_000, // no advance to pay off: no payoff figure
@@ -1131,6 +1158,161 @@ function deskPlan(clock: Clock, deal: (label: string) => number, deals: DemoDeal
     }),
     stopSharing: deal("Expansion term loan"),
   };
+}
+
+// ---------------------------------------------------------------- the 10/10 walk-through (Task C581, funding F-2 spec §16)
+
+/** §16: the seeded funded file funded this many business days back (the seed asks SQL for the day: G4 counts the holidays there). */
+export const WALK_FUNDED_BUSINESS_DAYS = 70;
+/** §16: the seeded closed file closed this many days back, so its 120-day watch's midway check (60 days in) falls due today. */
+export const WALK_CLOSED_DAYS = 60;
+
+type WalkSend = {
+  lender: string;
+  product: string;
+  status: "submitted" | "accepted" | "declined";
+  sentAt: string;
+  offerAt: string | null;
+  decidedAt: string | null;
+  declineCode: "time_in_business" | "cash_flow" | null;
+};
+// One file of the walk-through set: its own made-up person and business, the deal waiting at an open stage (its last moves), the
+// permissions that share it with the lenders it went to (with the Fee Agreement where `agreement`), the sends, and how the seed closes it.
+export type DemoWalkFile = {
+  label: string; // the deal is "{label}: {last name}"
+  person: { first: string; last: string; email: string; phone: string };
+  business: string; // the contact's company
+  stage: string; // the business funding stage it waits at until the seed closes it
+  custom: Record<string, unknown>; // the deal's fields as a person types them (money in dollars)
+  contactAt: string;
+  emailConsent: string | null; // when the contact agreed to marketing email (steps 9 and 11 email about other funding)
+  openedAt: string;
+  moves: { from: string; to: string; at: string }[];
+  agreedAt: string;
+  agreement: boolean;
+  sends: WalkSend[];
+  close: { to: "funded" | "changed_mind" | "declined_by_all"; on: string; at: string };
+};
+export type DemoWalkThrough = {
+  // the lender's offer as staff record it, the client's yes taken on a call (F2-2a), then the lender's acceptance and Mark funded
+  funded: DemoWalkFile & { lender: string; cents: number; netCents: number; offer: DemoDeskOffer["offer"]; chosenAt: string; chosenNote: string };
+  closed: DemoWalkFile;
+  declined: DemoWalkFile;
+};
+
+/**
+ * The walk-through set (§16 "Before the walk-through"), dated from the client's today, with the funded file's day as SQL counts it
+ * (`fundedOn`, 70 business days back): a file funded then on a daily-payment offer under the Fee Agreement, a file closed 60 days ago after
+ * it went to two lenders under the agreement, and a file every lender you work with declined. SAMPLE people, businesses and figures.
+ */
+export function walkThroughPlan(now: Date, timeZone: string, fundedOn: string): DemoWalkThrough {
+  const clock = clockFor(now, timeZone);
+  const later = (ms: number) => iso(ms + 5 * 60_000); // a consent noted as the contact came in
+
+  // funded at 11:00: opened 21 days before, shared 14, sent 12, the offer 11, the client's yes 10, the lender's 9
+  const funds = clock.at(fundedOn, "11:00");
+  const opened = funds - 21 * DAY;
+  const [sent, offer, chosen, accepted] = [12, 11, 10, 9].map((days) => funds - days * DAY) as [number, number, number, number];
+  const funded: DemoWalkThrough["funded"] = {
+    label: "Roaster expansion",
+    person: { first: "Rosa", last: "Calloway", email: "rcalloway.demo@example.com", phone: "+17185550131" },
+    business: "Calloway Coffee Roasters LLC (Demo)",
+    stage: "closing",
+    custom: {
+      product: "Merchant cash advance", amount_requested: 40_000, use_of_funds: "A second roaster and green coffee stock", entity_type: "LLC", state: "NY",
+      industry: "Coffee roaster", months_in_business: 40, monthly_revenue_stated: 55_000, credit_range_stated: "650-699", avg_monthly_deposits: 52_000,
+      lowest_monthly_deposits: 38_000, nsfs_90d: 0, positions: 0,
+    },
+    contactAt: iso(opened - 2 * DAY),
+    emailConsent: later(opened - 2 * DAY),
+    openedAt: iso(opened),
+    moves: [
+      { from: "submitted", to: "decisions_in", at: iso(offer) },
+      { from: "decisions_in", to: "offer_accepted", at: iso(chosen) },
+      { from: "offer_accepted", to: "closing", at: iso(accepted) },
+    ],
+    agreedAt: iso(funds - 14 * DAY),
+    agreement: true,
+    sends: [{ lender: "Sample Funding (Demo)", product: "Merchant cash advance", status: "accepted", sentAt: iso(sent), offerAt: iso(offer), decidedAt: iso(accepted), declineCode: null }],
+    close: { to: "funded", on: fundedOn, at: iso(funds) },
+    lender: "Sample Funding (Demo)",
+    cents: 4_000_000,
+    netCents: 3_900_000,
+    // 130 payments of $400 each business day pay back $52,000: 70 of them are $28,000, about 54% (F2-F reads payment, payback, how often)
+    offer: {
+      amount_cents: 4_000_000, net_disbursed_cents: 3_900_000, total_repayment_cents: 5_200_000, payment_cents: 40_000, payment_frequency: "Each business day",
+      payment_every: "daily", term_months: 6, term_text: "About 6 months", rate_text: "1.30 factor (demo figure)", factor_rate: 1.3, lender_fees_cents: 100_000,
+      fees_text: "Underwriting fee (demo figure)", personal_guarantee: false, expires_on: addDays(localDate(new Date(offer), timeZone), 14), basis_amount_cents: 4_000_000,
+    },
+    chosenAt: iso(chosen),
+    chosenNote: "Rosa said yes to this offer on a call (demo note).",
+  };
+
+  // closed at 15:00, 60 days ago: opened 30 days before, shared 4 days in, sent to two lenders 2 days later, never answered
+  const closes = clock.at(clock.ago(WALK_CLOSED_DAYS), "15:00");
+  const cOpened = closes - 30 * DAY;
+  const cAgreed = cOpened + 4 * DAY;
+  const cSent = cAgreed + 2 * DAY;
+  const closed: DemoWalkFile = {
+    label: "Landscape trucks",
+    person: { first: "Tobias", last: "Wren", email: "twren.demo@example.com", phone: "+19175550138" },
+    business: "Wren Landscape Supply LLC (Demo)",
+    stage: "submitted",
+    custom: {
+      product: "Term loan", amount_requested: 55_000, use_of_funds: "Two trucks for the spring season", entity_type: "LLC", state: "NJ", industry: "Landscaping",
+      months_in_business: 60, monthly_revenue_stated: 70_000, credit_range_stated: "700-749", avg_monthly_deposits: 66_000, lowest_monthly_deposits: 48_000,
+      nsfs_90d: 0, positions: 0,
+    },
+    contactAt: iso(cOpened - 3 * DAY),
+    emailConsent: null,
+    openedAt: iso(cOpened),
+    moves: [
+      { from: "docs_complete", to: "matching", at: iso(cAgreed + HOUR) },
+      { from: "matching", to: "submitted", at: iso(cSent + HOUR) },
+    ],
+    agreedAt: iso(cAgreed),
+    agreement: true,
+    sends: ["Example Capital (Demo)", "Fictional Lending (Demo)"].map((lender, i): WalkSend => ({
+      lender, product: "Term loan", status: "submitted", sentAt: iso(cSent + i * 30 * 60_000), offerAt: null, decidedAt: null, declineCode: null,
+    })),
+    close: { to: "changed_mind", on: clock.ago(WALK_CLOSED_DAYS), at: iso(closes) },
+  };
+
+  // declined at 14:00, 9 days ago: opened 20 days before, shared 2 days in, sent to every lender you work with the next day; each declined
+  const dCloses = clock.at(clock.ago(9), "14:00");
+  const dOpened = dCloses - 20 * DAY;
+  const dAgreed = dOpened + 2 * DAY;
+  const dSent = dAgreed + DAY;
+  const declines = [
+    ["Example Capital (Demo)", "time_in_business"],
+    ["Sample Funding (Demo)", "cash_flow"],
+    ["Fictional Lending (Demo)", "time_in_business"],
+  ] as const;
+  const declined: DemoWalkFile = {
+    label: "Wide-format printer",
+    person: { first: "Ines", last: "Farraday", email: "ifarraday.demo@example.com", phone: "+16465550144" },
+    business: "Farraday Print Shop LLC (Demo)",
+    stage: "decisions_in",
+    custom: {
+      product: "Term loan", amount_requested: 35_000, use_of_funds: "A wide-format printer", entity_type: "LLC", state: "NY", industry: "Print shop",
+      months_in_business: 9, monthly_revenue_stated: 14_000, credit_range_stated: "600-649", avg_monthly_deposits: 13_000, lowest_monthly_deposits: 9_000,
+      nsfs_90d: 1, positions: 0,
+    },
+    contactAt: iso(dOpened - DAY),
+    emailConsent: later(dOpened - DAY),
+    openedAt: iso(dOpened),
+    moves: [
+      { from: "matching", to: "submitted", at: iso(dSent + HOUR) },
+      { from: "submitted", to: "decisions_in", at: iso(dSent + declines.length * DAY + HOUR) },
+    ],
+    agreedAt: iso(dAgreed),
+    agreement: false,
+    sends: declines.map(([lender, code], i): WalkSend => ({
+      lender, product: "Term loan", status: "declined", sentAt: iso(dSent), offerAt: null, decidedAt: iso(dSent + (i + 1) * DAY), declineCode: code,
+    })),
+    close: { to: "declined_by_all", on: clock.ago(9), at: iso(dCloses) },
+  };
+  return { funded, closed, declined };
 }
 
 const SPECS: Spec[] = [

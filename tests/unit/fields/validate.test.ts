@@ -92,6 +92,80 @@ describe("phone, email, url, text", () => {
   });
 });
 
+// C576 (EN899): the server holds every text value to a bound, and a ZIP to its shape, whatever the browser form sent
+describe("server bounds and shapes", () => {
+  const text = def("notes", "text", { label: "Guest notes" });
+  test("text takes 5000 characters, counted after trimming", () => {
+    expect(validateCustom([text], { notes: "x".repeat(5000) })).toEqual({ ok: true, value: { notes: "x".repeat(5000) } });
+    expect(validateCustom([text], { notes: `  ${"x".repeat(5000)}  ` }).ok).toBe(true);
+  });
+  test("text past 5000 characters is refused, naming the field", () =>
+    expect(validateCustom([text], { notes: "x".repeat(5001) })).toEqual({
+      ok: false,
+      errors: { notes: "Guest notes can be at most 5000 characters" },
+    }));
+  // EN900 item 5: code points, as Postgres length counts; a family emoji is 5 code points and 8 UTF-16 units
+  test("characters are code points, as Postgres length counts: 1000 family emoji are 5000, one more code point is too many", () => {
+    expect(validateCustom([text], { notes: "👨‍👩‍👧".repeat(1000) }).ok).toBe(true);
+    expect(validateCustom([text], { notes: `${"👨‍👩‍👧".repeat(1000)}a` })).toEqual({ ok: false, errors: { notes: "Guest notes can be at most 5000 characters" } });
+  });
+  test("a field read without its label is named plainly", () =>
+    expect(validateCustom([def("t", "text")], { t: "x".repeat(5001) })).toEqual({ ok: false, errors: { t: "This field can be at most 5000 characters" } }));
+
+  test("email takes 254 characters, not 255", () => {
+    const email = def("e", "email", { label: "Billing email" });
+    expect(validateCustom([email], { e: `${"a".repeat(248)}@b.com` }).ok).toBe(true);
+    expect(validateCustom([email], { e: `${"a".repeat(249)}@b.com` })).toEqual({ ok: false, errors: { e: "Billing email can be at most 254 characters" } });
+  });
+  test("url takes 5000 characters, not 5001", () => {
+    const url = def("u", "url", { label: "Website" });
+    const base = "https://acme.com/";
+    expect(validateCustom([url], { u: base + "a".repeat(5000 - base.length) }).ok).toBe(true);
+    expect(validateCustom([url], { u: base + "a".repeat(5001 - base.length) })).toEqual({ ok: false, errors: { u: "Website can be at most 5000 characters" } });
+  });
+
+  const zip = def("home_zip", "text", { label: "Home ZIP code" });
+  test.each([["30309", "30309"], ["30309-1234", "30309-1234"], [" 02134 ", "02134"]])("ZIP %j is taken as %j", (raw, out) =>
+    expect(validateCustom([zip], { home_zip: raw })).toEqual({ ok: true, value: { home_zip: out } }));
+  test.each(["3030", "303091", "30309-123", "30309-12345", "30309 1234", "303O9", "ABCDE", "１２３４５", "30309-"])("ZIP %j is refused", (raw) =>
+    expect(validateCustom([zip], { home_zip: raw })).toEqual({ ok: false, errors: { home_zip: "Home ZIP code must be 5 digits, or ZIP+4 like 30309-1234" } }));
+  test.each(["zip", "business_zip", "zip_code", "zipcode", "mailing_zip_code"])("a text field keyed %j is a ZIP", (key) =>
+    expect(validateCustom([def(key, "text")], { [key]: "nope" })).toEqual({ ok: false, errors: { [key]: "This field must be 5 digits, or ZIP+4 like 30309-1234" } }));
+  test.each(["zip_codes_served", "zipper", "unzip_note"])("a text field keyed %j is plain text", (key) =>
+    expect(validateCustom([def(key, "text")], { [key]: "30309, 30310 and 30311" }).ok).toBe(true));
+
+  test("an edit is not blocked by a long value already stored; a long value sent is refused", () => {
+    const defs = [text, dd("kind", ["a", "b"])];
+    const stored = { notes: "x".repeat(6000) };
+    expect(mergeCustom(defs, stored, { kind: "a" })).toEqual({ ok: true, value: { notes: "x".repeat(6000), kind: "a" } });
+    expect(mergeCustom(defs, stored, { notes: "y".repeat(5001) })).toEqual({ ok: false, errors: { notes: "Guest notes can be at most 5000 characters" } });
+  });
+  // EN900 item 1: an edit form sends every field back; what comes back unchanged is the stored value, kept and not checked again
+  test("the full form shape with unchanged over-bound and non-ZIP stored values and a changed phone saves", () => {
+    const defs = [text, zip, def("cell", "phone", { label: "Cell" })];
+    const stored = { notes: `first line\r\nsecond ${"x".repeat(6000)}`, home_zip: "3030", cell: "+12125551234" };
+    // a single-line input drops the line breaks of an imported value, so it comes back without them
+    const sent = { notes: `first linesecond ${"x".repeat(6000)}`, home_zip: "3030", cell: "(212) 555-9999" };
+    expect(mergeCustom(defs, stored, sent)).toEqual({ ok: true, value: { ...stored, cell: "+12125559999" } });
+  });
+  // EN902 A: only what a single-line input makes of the stored value counts as unchanged; a change that adds line breaks is a change
+  test("a value that only adds line breaks is a change, and is saved", () =>
+    expect(mergeCustom([text], { notes: "ab" }, { notes: "a\nb" })).toEqual({ ok: true, value: { notes: "a\nb" } }));
+  test("a value that only removes some of the line breaks is a change too", () =>
+    expect(mergeCustom([text], { notes: "a\nb\nc" }, { notes: "a\nbc" })).toEqual({ ok: true, value: { notes: "a\nbc" } }));
+  // EN902 B: plain equality counts for strings only; a number sent for money is dollars, never the stored cents
+  test("a money number equal to the stored cents is converted, not kept", () =>
+    expect(mergeCustom([money("job_value")], { job_value: 750050 }, { job_value: 750050 })).toEqual({ ok: true, value: { job_value: 75005000 } }));
+  test("a stored value that is changed is checked again", () => {
+    const defs = [text, zip];
+    const stored = { notes: "x".repeat(6000), home_zip: "3030" };
+    expect(mergeCustom(defs, stored, { notes: "x".repeat(6000), home_zip: "3031" })).toEqual({
+      ok: false,
+      errors: { home_zip: "Home ZIP code must be 5 digits, or ZIP+4 like 30309-1234" },
+    });
+  });
+});
+
 describe("required, optional and unknown keys", () => {
   const defs = [def("name", "text", { required: true }), def("note", "text")];
   test("missing required field", () =>

@@ -621,7 +621,6 @@ test.describe.serial("design pass", () => {
   });
 
   test("long client name never widens the page", async ({ page }) => {
-    test.setTimeout(60_000); // 27 page loads; on the dev server they took 22–31 s once the contact and deal pages gained their header menus (Task 98-2)
     for (const [width, height] of [[1440, 900], [1280, 720], [1024, 800], [375, 812]] as const) {
       await page.setViewportSize({ width, height });
       // The pipeline board scrolls inside itself, not the page; so do the tables that are wider than their card.

@@ -53,3 +53,16 @@ export const rolesSchema = z
   });
 
 export type Roles = z.infer<typeof rolesSchema>;
+
+/** Task ES-2a (item 10): people who get the signed copy by email and never sign, at most MAX_COPIES, each once (signing_copies_add checks again). */
+export const MAX_COPIES = 5; // [A]
+export const copiesSchema = z
+  .array(
+    z.strictObject({
+      email: z.email("Type the email address of each person who gets a copy").max(320, "Use 320 characters or fewer"),
+      name: z.string().trim().max(200, "Use 200 characters or fewer").refine((t) => !CONTROL.test(t), NO_CONTROL).optional(),
+    }),
+  )
+  .max(MAX_COPIES, `Add at most ${MAX_COPIES} people for a copy`)
+  .refine((list) => new Set(list.map((c) => c.email.toLowerCase())).size === list.length, "Add each person for a copy once");
+export type Copies = z.infer<typeof copiesSchema>;

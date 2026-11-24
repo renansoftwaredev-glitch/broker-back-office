@@ -31,7 +31,7 @@ Every task's requirements include this section. An implementer sees only this se
 - **Private grants stay private.** Every table with an `opportunity_id` copies the grant's `owner_agency_id`, and its select policy also requires `exists (select 1 from public.grant_opportunities o where o.id = opportunity_id)`.
 - **Never changed:** `private.grant_opportunity_hash`, `private.grant_opportunity_fields()`, the eligibility engine, `ELIGIBILITY_KEYS`, `ENGINE_VERSION`, `grant_facts_field_key_check`, `grant_ai_runs`. `tests/grants/benchmark/v1` and `supabase/tests/grants_hash_content_only.test.sql` stay untouched and green. No job writes an eligibility decision except through `runCheck` and `grant_check_save`.
 - **No vault listing.** Documents are listed and fetched only through the workspace-scoped `grant_documents`, never by querying `vault_documents` under a staff session. Cost figures show to owners and admins only.
-- **Migrations** are `2026111500NNNN_grants_<topic>.sql` (letters and underscores only after `_grants_`, so `tests/unit/grants/error-codes.test.ts` reads them), NNNN = task number × 100 (a `b` task adds 50), in task order after `20261114002800`. pgTAP files are `supabase/tests/grants_p3_<topic>.test.sql`. A re-created function carries its full body and its grants; `cron.schedule` by name. After a migration run `npm run gen:types` and stage `src/lib/database.types.ts`.
+- **Migrations** are `2026111500NNNN_grants_<topic>.sql` (letters and underscores only after `_grants_`, so `tests/unit/grants/error-codes.test.ts` reads them), NNNN = task number × 100 (a `b` task adds 50), in task order after `20261124000027`. pgTAP files are `supabase/tests/grants_p3_<topic>.test.sql`. A re-created function carries its full body and its grants; `cron.schedule` by name. After a migration run `npm run gen:types` and stage `src/lib/database.types.ts`.
 - **Screens.** House components only (`PageHeader`, `Section`, `Collapsible`, `EmptyState`, `StatusBadge`, `TestDataNote`, `WorkspaceTabs`). Each page says in one sentence what it is for, has exactly one primary action, gives every term of art a tooltip, gets an `impeccable` skill pass (Operate mode) and passes axe in its e2e spec. Pages live under `/clients/[clientId]/grants/…`, refuse a non-funding client with `notFound()` and gate on module `grant_desk`. Actions use the `attempt` / `begin` / `requireModule` shape of `src/lib/actions/grant-*.ts`.
 - **Flow.** Each task's reviewer checks its Flow: where the result lands, who is told, the next step (spec §15). Notices are sent inside the SQL writer with `private.grant_notify`; no TypeScript code calls it.
 - **Precondition.** Task 1 starts only after the FC-1 residual commit is in `git log` and `git status` shows no modified file under `src/`, `supabase/` or `tests/`.
@@ -68,7 +68,7 @@ Every task's requirements include this section. An implementer sees only this se
 | GR041 | "Reviewer comments are kept but not read. Reading them needs the client's signed permission and is not switched on yet." |
 | GR042 | "This page may not be checked automatically (its robots file or terms say so). Check it by hand." |
 | GR043 | "This funder does not accept applications written by AI. Strategy, outlines and review are available; drafting sections is not." |
-| GR044 | "Remove the promise or the odds. We never promise an award or state a chance of winning." |
+| GR044 | "Remove the promise or the odds. We never promise an award or give odds of one." |
 | GR045 | "This item was reported by another site. Check it on the official page before it is used." |
 | GR046 | "This funder's rule on AI-written text has not been recorded. Find it in the funder's documents and record it before drafting sections." |
 | GR052 | "This permission cannot be recorded. Choose the client's signed permission form from this customer's documents, and confirm the client received this as the applicant." (Task 39, ruling T39-a: `grant_consent_record`, for every input it refuses) |
@@ -173,7 +173,7 @@ Milestone 3.0 (the foundation check) is done once the FC-1 residual round is com
 ### Task 2: Closed lists and error codes (first migration)
 
 **Files:**
-- Create: `supabase/migrations/20261115000200_grants_lists.sql`, `supabase/tests/grants_p3_lists.test.sql`
+- Create: `supabase/migrations/20261124000028_grants_lists.sql`, `supabase/tests/grants_p3_lists.test.sql`
 - Modify: `src/lib/actions/common.ts` (`CODE_MESSAGES`), `src/lib/grants/jobs/queue.ts` (`GrantJobKind`), `src/lib/ai/step.ts`, `src/lib/grants/sources.ts` (`SourceKey`, `OriginVar`), `src/lib/connectors/test-override.ts`, this plan's error-code table (only if a code shifts)
 - Test: `tests/unit/grants/error-codes.test.ts`, `tests/unit/grants/sources.test.ts`, `tests/unit/ai/step.test.ts`
 
@@ -202,7 +202,7 @@ Milestone 3.0 (the foundation check) is done once the FC-1 residual round is com
 ### Task 3: Source registry, terms approval and setup steps
 
 **Files:**
-- Create: `supabase/migrations/20261115000300_grants_sources.sql`, `supabase/tests/grants_p3_sources.test.sql`, `src/components/grants/source-approve-form.tsx`
+- Create: `supabase/migrations/20261124000029_grants_sources.sql`, `supabase/tests/grants_p3_sources.test.sql`, `src/components/grants/source-approve-form.tsx`
 - Modify: `src/app/(app)/clients/[clientId]/grants/sources/page.tsx`, `src/lib/grants/data.ts` (the Sources loader), `src/lib/actions/grants.ts`, `src/lib/grants/setup-steps.ts`, `docs/grants/setup.md`, `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`
 - Test: `tests/unit/grants/setup-steps.test.ts`, `tests/unit/grants/error-codes.test.ts`, `tests/e2e/grants-sources.spec.ts`
 
@@ -228,7 +228,7 @@ Flow: starts on Sources; lands on the source row; owners and admins see the new 
 ### Task 4: Funders
 
 **Files:**
-- Create: `supabase/migrations/20261115000400_grants_funders.sql`, `supabase/tests/grants_p3_funders.test.sql`
+- Create: `supabase/migrations/20261124000031_grants_funders.sql`, `supabase/tests/grants_p3_funders.test.sql`
 - Modify: `src/lib/grants/jobs/sync-grants-gov.ts` (seed funders from the agency codes a page holds)
 - Test: `tests/integration/grants/sync.test.ts`
 
@@ -253,7 +253,7 @@ Flow: starts on Sources; lands on the source row; owners and admins see the new 
 ### Task 5: Knowledge store, licence rules and playbooks
 
 **Files:**
-- Create: `supabase/migrations/20261115000500_grants_knowledge.sql`, `supabase/tests/grants_p3_knowledge.test.sql`, `src/lib/grants/knowledge/licence.ts`
+- Create: `supabase/migrations/20261124000033_grants_knowledge.sql`, `supabase/tests/grants_p3_knowledge.test.sql`, `src/lib/grants/knowledge/licence.ts`
 - Modify: `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`
 - Test: `tests/unit/grants/licence.test.ts`
 
@@ -341,7 +341,7 @@ Flow: starts from "Research this funder" (Task 16) or the daily cron (Task 13); 
 ### Task 8: Knowledge search and the Knowledge page
 
 **Files:**
-- Create: `supabase/migrations/20261115000800_grants_knowledge_search.sql`, `supabase/tests/grants_p3_knowledge_search.test.sql`, `src/lib/grants/knowledge/search.ts`, `src/lib/actions/grant-knowledge.ts`, `src/app/(app)/clients/[clientId]/grants/knowledge/page.tsx`, `src/components/grants/knowledge-item-form.tsx`, `src/components/grants/licence-review-form.tsx`
+- Create: `supabase/migrations/20261124000037_grants_knowledge_search.sql`, `supabase/tests/grants_p3_knowledge_search.test.sql`, `src/lib/grants/knowledge/search.ts`, `src/lib/actions/grant-knowledge.ts`, `src/app/(app)/clients/[clientId]/grants/knowledge/page.tsx`, `src/components/grants/knowledge-item-form.tsx`, `src/components/grants/licence-review-form.tsx`
 - Modify: `src/lib/nav.ts` (add **Knowledge**, all staff, module `grant_desk`), `src/lib/grants/data.ts`
 - Test: `tests/e2e/grants-knowledge.spec.ts`
 
@@ -365,7 +365,7 @@ Flow (spec §15.6): starts "Add a source"; lands on the Knowledge page as "Waiti
 ### Task 9: Knowledge seed list
 
 **Files:**
-- Create: `src/lib/grants/knowledge/seed.ts`, `supabase/migrations/20261115000900_grants_knowledge_seed.sql`, `supabase/tests/grants_p3_knowledge_seed.test.sql`, `tests/unit/grants/knowledge-seed.test.ts`, `docs/grants/knowledge-seed.md` (what was read, where, when)
+- Create: `src/lib/grants/knowledge/seed.ts`, `supabase/migrations/20261124000039_grants_knowledge_seed.sql`, `supabase/tests/grants_p3_knowledge_seed.test.sql`, `tests/unit/grants/knowledge-seed.test.ts`, `docs/grants/knowledge-seed.md` (what was read, where, when)
 
 **Interfaces:**
 - Consumes: the knowledge and funder tables (Tasks 4, 5); `grant_knowledge_search` (Task 8).
@@ -388,7 +388,7 @@ Flow (spec §15.6): starts "Add a source"; lands on the Knowledge page as "Waiti
 ### Task 10: Award tables and award search
 
 **Files:**
-- Create: `supabase/migrations/20261115001000_grants_awards.sql`, `supabase/tests/grants_p3_awards.test.sql`
+- Create: `supabase/migrations/20261124000041_grants_awards.sql`, `supabase/tests/grants_p3_awards.test.sql`
 - Modify: `src/lib/grants/knowledge/search.ts`
 
 **Interfaces:**
@@ -453,7 +453,7 @@ Flow (spec §15.6): starts "Add a source"; lands on the Knowledge page as "Waiti
 ### Task 13: Award sync, links and the daily research cron
 
 **Files:**
-- Create: `src/lib/grants/awards/match.ts`, `src/lib/grants/jobs/sync-awards.ts`, `supabase/migrations/20261115001300_grants_research_cron.sql`, `supabase/tests/grants_p3_research_cron.test.sql`
+- Create: `src/lib/grants/awards/match.ts`, `src/lib/grants/jobs/sync-awards.ts`, `supabase/migrations/20261124000043_grants_research_cron.sql`, `supabase/tests/grants_p3_research_cron.test.sql`
 - Modify: `src/lib/grants/jobs/handlers.ts`
 - Test: `tests/unit/grants/award-match.test.ts`, `tests/integration/grants/awards.test.ts`
 
@@ -482,7 +482,7 @@ Flow (spec §15.5): starts at first research or the daily cron; lands in Award r
 ### Task 14: Award patterns computed by code
 
 **Files:**
-- Create: `src/lib/grants/awards/patterns.ts`, `supabase/migrations/20261115001400_grants_patterns.sql`, `supabase/tests/grants_p3_patterns.test.sql`, `tests/fixtures/grants/awards/pattern-set.json` (212 synthetic award rows with a hand count beside it in `pattern-set.expected.json`)
+- Create: `src/lib/grants/awards/patterns.ts`, `supabase/migrations/20261124000047_grants_patterns.sql`, `supabase/tests/grants_p3_patterns.test.sql`, `tests/fixtures/grants/awards/pattern-set.json` (212 synthetic award rows with a hand count beside it in `pattern-set.expected.json`)
 - Test: `tests/unit/grants/award-patterns.test.ts`
 
 **Interfaces:**
@@ -509,7 +509,7 @@ Flow (spec §15.5): starts at first research or the daily cron; lands in Award r
 ### Task 15: AI-use rules and the drafting gate
 
 **Files:**
-- Create: `supabase/migrations/20261115001500_grants_ai_rules.sql`, `supabase/tests/grants_p3_ai_rules.test.sql`, `src/lib/grants/research/ai-rule.ts`
+- Create: `supabase/migrations/20261124000049_grants_ai_rules.sql`, `supabase/tests/grants_p3_ai_rules.test.sql`, `src/lib/grants/research/ai-rule.ts`
 - Modify: `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`
 - Test: `tests/unit/grants/ai-rule.test.ts`
 
@@ -661,7 +661,7 @@ Flow (spec §15.10): the AI rule starts here; lands on the grant page; owners an
 ### Task 21: Research cache, research runs and cost by workflow
 
 **Files:**
-- Create: `supabase/migrations/20261115002100_grants_research_runs.sql`, `supabase/tests/grants_p3_research_runs.test.sql`, `tests/unit/grants/costs.test.ts`
+- Create: `supabase/migrations/20261124000055_grants_research_runs.sql`, `supabase/tests/grants_p3_research_runs.test.sql`, `tests/unit/grants/costs.test.ts`
 - Modify: `src/lib/grants/costs.ts`, `src/app/(app)/clients/[clientId]/grants/sources/page.tsx`
 
 **Interfaces:**
@@ -683,7 +683,7 @@ Flow (spec §15.10): the AI rule starts here; lands on the grant page; owners an
 ### Task 22: Funder profiles, profile items and profile reviews
 
 **Files:**
-- Create: `supabase/migrations/20261115002200_grants_profiles.sql`, `supabase/tests/grants_p3_profiles.test.sql`
+- Create: `supabase/migrations/20261124000057_grants_profiles.sql`, `supabase/tests/grants_p3_profiles.test.sql`
 - Modify: `src/lib/grants/knowledge/search.ts` (profile-item hits), `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`
 
 **Interfaces:**
@@ -785,7 +785,7 @@ Flow (spec §15.10): the AI rule starts here; lands on the grant page; owners an
 ### Task 25: Eligibility rules drafted at profile approval
 
 **Files:**
-- Create: `supabase/migrations/20261115002500_grants_drafted_rules.sql`, `supabase/tests/grants_p3_drafted_rules.test.sql`
+- Create: `supabase/migrations/20261124000106_grants_drafted_rules.sql`, `supabase/tests/grants_p3_drafted_rules.test.sql`
 - Modify: `src/lib/actions/common.ts`, `tests/unit/grants/error-codes.test.ts` (GR012's words become "Approve or reject each staff or drafted rule on this grant before approving the review.")
 - Test: `tests/integration/grants/review.test.ts`
 
@@ -891,7 +891,7 @@ Flow (spec §15.1, §15.2): lands on the research page and the Review page; the 
 ### Task 29: Evidence-gone helper, briefs, claims and references
 
 **Files:**
-- Create: `supabase/migrations/20261115002900_grants_briefs.sql`, `supabase/tests/grants_p3_briefs.test.sql`
+- Create: `supabase/migrations/20261124000119_grants_briefs.sql`, `supabase/tests/grants_p3_briefs.test.sql`
 - Modify: `src/lib/grants/evidence.ts`, `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`
 - Test: `tests/unit/grants/evidence.test.ts`
 
@@ -962,7 +962,7 @@ Flow (spec §15.1, §15.2): lands on the research page and the Review page; the 
 ### Task 31: Stored assessments, and the re-check recomputes them
 
 **Files:**
-- Create: `supabase/migrations/20261115003100_grants_assessments.sql`, `supabase/tests/grants_p3_assessments.test.sql`, `src/lib/grants/assess/run.ts`
+- Create: `supabase/migrations/20261124000122_grants_assessments.sql`, `supabase/tests/grants_p3_assessments.test.sql`, `src/lib/grants/assess/run.ts`
 - Modify: `src/lib/grants/jobs/recheck.ts`
 - Test: `tests/integration/grants/check.test.ts`
 
@@ -986,7 +986,7 @@ Flow (spec §15.1, §15.2): lands on the research page and the Review page; the 
 ### Task 32: Staleness triggers and disposal
 
 **Files:**
-- Create: `supabase/migrations/20261115003200_grants_staleness.sql`, `supabase/tests/grants_p3_staleness.test.sql`
+- Create: `supabase/migrations/20261124000123_grants_staleness.sql`, `supabase/tests/grants_p3_staleness.test.sql`
 
 **Interfaces:**
 - Consumes: `grant_briefs_mark_stale` (Task 29); `latest_assessment_id` (Task 31); `private.grant_job_enqueue`.
@@ -1014,7 +1014,7 @@ Flow (spec §15.4): starts with a changed fact, grant or review; lands as a "Wha
 ### Task 33: Stage moves, sign-offs, approval guards and professional points
 
 **Files:**
-- Create: `supabase/migrations/20261115003300_grants_stage_moves.sql`, `supabase/tests/grants_p3_stage_moves.test.sql`, `src/lib/grants/research/needs.ts`
+- Create: `supabase/migrations/20261124000125_grants_stage_moves.sql`, `supabase/tests/grants_p3_stage_moves.test.sql`, `src/lib/grants/research/needs.ts`
 - Modify: `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`
 - Test: `tests/unit/grants/needs.test.ts`
 
@@ -1165,14 +1165,14 @@ Flow (spec §15.3): lands on the Strategy page and the Applications list; the re
 ### Task 38: Next-step cards and the Review queue
 
 **Files:**
-- Create: `src/components/grants/next-step-card.tsx`, `supabase/migrations/20261115003800_grants_review_counts.sql`, `supabase/tests/grants_p3_review_counts.test.sql`
+- Create: `src/components/grants/next-step-card.tsx`, `supabase/migrations/20261124000131_grants_review_counts.sql`, `supabase/tests/grants_p3_review_counts.test.sql`
 - Modify: `src/app/(app)/clients/[clientId]/grants/customers/[workspaceId]/page.tsx`, `src/components/grants/grants-card.tsx`, `src/app/(app)/clients/[clientId]/grants/customers/page.tsx`, `src/app/(app)/clients/[clientId]/grants/customers/[workspaceId]/applications/page.tsx`, `src/app/(app)/clients/[clientId]/grants/review/page.tsx`, `src/lib/grants/data.ts`
 - Modify (one sentence on what the screen is for, and the term tooltips): `src/app/(app)/clients/[clientId]/grants/page.tsx`, `src/app/(app)/clients/[clientId]/grants/[opportunityId]/page.tsx`, `src/app/(app)/clients/[clientId]/grants/applications/[applicationId]/page.tsx`, `src/app/(app)/clients/[clientId]/grants/customers/[workspaceId]/find/page.tsx`
 - Test: `tests/e2e/grants-customers.spec.ts`, `tests/e2e/grants-review.spec.ts`, `tests/e2e/grants-finder.spec.ts`
 
 **Interfaces:**
 - Consumes: `nextStep`, `loadGuideSnapshot` (Tasks 36, 37); `compareByMatch` (Task 30); `grant_review_counts` (Task 25).
-- Produces: `loadNextSteps(db, clientId, workspaceIds: number[]): Promise<Map<number, GuideStep>>` (one query set for all workspaces, chunked `in()` lists; never one query per customer); `grant_review_counts` gains `briefs_waiting` and `knowledge_waiting` (migration `20261115003800_grants_review_counts.sql`, the function re-created in full).
+- Produces: `loadNextSteps(db, clientId, workspaceIds: number[]): Promise<Map<number, GuideStep>>` (one query set for all workspaces, chunked `in()` lists; never one query per customer); `grant_review_counts` gains `briefs_waiting` and `knowledge_waiting` (migration `20261124000131_grants_review_counts.sql`, the function re-created in full).
 
 - [ ] **Step 1: Write the failing e2e assertions.** The workspace Overview and the contact page's Grants card each show a "Next step" card with the current step's title, reason and action; the Grant customers page shows "N customers have a step waiting on you" and lists them; the Applications list shows the three assessments per application and, sorted by match, an INELIGIBLE row (saved in `beforeAll` by a service-role `grant_check_save`, with no `recheck` queued) is last and shows no number; the Review page lists briefs waiting for approval and knowledge items waiting for licence review; the Finder, the grant page, the application page and Find each open with one sentence on what the screen is for, and show the `TERM_TOOLTIPS` tooltip on "NOFO", "cost share" and "Assistance Listing" where the term appears; the Finder shows no assessment on a grant without an application; axe passes. pgTAP: `grant_review_counts` returns `briefs_waiting = 1` for a brief at `strategy_approval`, to an owner or admin only, and still returns every earlier count.
 - [ ] **Step 2:** Run. Expected: FAIL.
@@ -1183,7 +1183,7 @@ Flow (spec §15.3): lands on the Strategy page and the Applications list; the re
 ### Task 39: Document consents; reviewer comments are kept and never read
 
 **Files:**
-- Create: `supabase/migrations/20261115003900_grants_consents.sql`, `supabase/tests/grants_p3_consents.test.sql`, `src/components/grants/consent-form.tsx`
+- Create: `supabase/migrations/20261124000132_grants_consents.sql`, `supabase/tests/grants_p3_consents.test.sql`, `src/components/grants/consent-form.tsx`
 - Modify: `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`, `src/lib/grants/documents.ts` (`GRANT_DOC_KINDS`), `src/lib/actions/grant-documents.ts`, `src/components/grants/document-row.tsx`, `src/app/(app)/clients/[clientId]/grants/customers/[workspaceId]/documents/page.tsx`
 - Test: `tests/integration/grants/documents.test.ts`, `tests/e2e/grants-documents.spec.ts`
 
@@ -1286,7 +1286,7 @@ Flow (spec §15.9): starts on the Documents tab; lands there as "Kept, not read"
 ### Task 43a: Program candidates, details and verification
 
 **Files:**
-- Create: `supabase/migrations/20261115004300_grants_programs.sql`, `supabase/tests/grants_p3_programs.test.sql`
+- Create: `supabase/migrations/20261124000142_grants_programs.sql`, `supabase/tests/grants_p3_programs.test.sql`
 - Modify: `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`
 
 **Interfaces:**
@@ -1319,7 +1319,7 @@ Flow (spec §15.9): starts on the Documents tab; lands there as "Kept, not read"
 ### Task 43b: The Open evidence rule on approval (a deliberate Phase 2 change)
 
 **Files:**
-- Create: `supabase/migrations/20261115004350_grants_program_review.sql`, `supabase/tests/grants_p3_program_review.test.sql`
+- Create: `supabase/migrations/20261124000144_grants_program_review.sql`, `supabase/tests/grants_p3_program_review.test.sql`
 - Modify (Phase 2 tests that approve an Open staff grant; give each a verification row): `tests/e2e/grants-review.spec.ts`, `tests/e2e/grants-journey.spec.ts`, `tests/e2e/grants-applications.spec.ts`, `tests/integration/grants/bulk.test.ts`, `supabase/tests/grants_opportunities.test.sql`, `supabase/tests/grants_review_fix.test.sql`, `supabase/tests/grants_review_notices.test.sql`
 
 **Interfaces:**
@@ -1342,7 +1342,7 @@ Flow (spec §15.9): starts on the Documents tab; lands there as "Kept, not read"
 ### Task 44: Programs to verify: the queue and the verification screen
 
 **Files:**
-- Create: `supabase/migrations/20261115004400_grants_program_count.sql`, `supabase/tests/grants_p3_program_count.test.sql`, `src/app/(app)/clients/[clientId]/grants/programs/page.tsx`, `src/app/(app)/clients/[clientId]/grants/programs/[candidateId]/page.tsx`, `src/lib/actions/grant-programs.ts`, `src/components/grants/{program-lead-form,program-verify-form}.tsx`
+- Create: `supabase/migrations/20261124000146_grants_program_count.sql`, `supabase/tests/grants_p3_program_count.test.sql`, `src/app/(app)/clients/[clientId]/grants/programs/page.tsx`, `src/app/(app)/clients/[clientId]/grants/programs/[candidateId]/page.tsx`, `src/lib/actions/grant-programs.ts`, `src/components/grants/{program-lead-form,program-verify-form}.tsx`
 - Modify: `src/lib/nav.ts` (**Programs to verify**, all staff; the `count` union gains `"grantPrograms"`), `src/lib/shell-reads.ts`, `src/lib/shell-client.ts` and `src/components/app-sidebar.tsx` (the new count, beside `grantReview`), `src/app/(app)/clients/[clientId]/grants/new/page.tsx` and `src/components/grants/manual-grant-form.tsx` (a staff grant now ends on the verification screen), `src/app/(app)/clients/[clientId]/grants/review/page.tsx` (programs waiting, flagged programs), `src/lib/grants/data.ts`
 - Test: `tests/e2e/grants-programs.spec.ts`
 
@@ -1369,7 +1369,7 @@ Flow (spec §15.7): starts in the queue or "Add a program lead"; lands in the qu
 ### Task 45: California Grants Portal connector
 
 **Files:**
-- Create: `src/lib/grants/discovery/ca-portal.ts`, `src/lib/grants/jobs/sync-ca-portal.ts`, `supabase/migrations/20261115004500_grants_ca_portal.sql`, `tests/fixtures/grants/ca-portal/{page-1.json,value-lists.json}`, `tests/integration/mocks/ca-portal.ts`
+- Create: `src/lib/grants/discovery/ca-portal.ts`, `src/lib/grants/jobs/sync-ca-portal.ts`, `supabase/migrations/20261124000149_grants_ca_portal.sql`, `tests/fixtures/grants/ca-portal/{page-1.json,value-lists.json}`, `tests/integration/mocks/ca-portal.ts`
 - Modify: `src/lib/grants/connectors/normalized.ts` (`source_key` gains `"ca_grants_portal"`), `src/lib/grants/status.ts`, `src/lib/grants/jobs/handlers.ts`, `scripts/grants-smoke.ts`, `src/app/(app)/clients/[clientId]/grants/[opportunityId]/page.tsx` (the letter-of-intent line)
 - Test: `tests/unit/grants/ca-portal.test.ts`, `tests/unit/grants/status.test.ts`, `tests/integration/grants/sync.test.ts`, `tests/e2e/grants-finder.spec.ts`
 
@@ -1397,7 +1397,7 @@ Flow (spec §15.7): starts in the queue or "Add a program lead"; lands in the qu
 ### Task 46: Coverage report
 
 **Files:**
-- Create: `supabase/migrations/20261115004600_grants_coverage.sql`, `supabase/tests/grants_p3_coverage.test.sql`, `src/lib/grants/discovery/coverage.ts`, `src/app/(app)/clients/[clientId]/grants/coverage/page.tsx`
+- Create: `supabase/migrations/20261124000151_grants_coverage.sql`, `supabase/tests/grants_p3_coverage.test.sql`, `src/lib/grants/discovery/coverage.ts`, `src/app/(app)/clients/[clientId]/grants/coverage/page.tsx`
 - Modify: `src/lib/nav.ts` (**Coverage**, all staff), `src/app/(app)/clients/[clientId]/grants/customers/[workspaceId]/find/page.tsx` (the coverage level of the customer's state), `src/lib/grants/data.ts`
 - Test: `tests/unit/grants/coverage.test.ts`, `tests/e2e/grants-coverage.spec.ts`
 
@@ -1421,16 +1421,16 @@ Flow (spec §15.7): starts in the queue or "Add a program lead"; lands in the qu
 ### Task 47: Grants that may cover our services: filter, disclosure and the stage guard
 
 **Files:**
-- Create: `supabase/migrations/20261115004700_grants_services.sql`, `supabase/tests/grants_p3_services.test.sql`, `src/lib/grants/discovery/services.ts`, `src/components/grants/{services-form,disclosure-form}.tsx`
+- Create: `supabase/migrations/20261124000154_grants_services.sql`, `supabase/tests/grants_p3_services.test.sql`, `src/lib/grants/discovery/services.ts`, `src/components/grants/{services-form,disclosure-form}.tsx`
 - Modify: `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`, `src/lib/grants/research/brief.ts` (`codeClaims`), `src/components/grants/finder-filters.tsx`, `src/app/(app)/clients/[clientId]/grants/page.tsx`, `src/app/(app)/clients/[clientId]/grants/customers/[workspaceId]/find/page.tsx`, `src/app/(app)/clients/[clientId]/grants/sources/page.tsx` ("Services we sell", "States to cover"), `src/lib/actions/grant-programs.ts`, `src/lib/grants/data.ts`
 - Test: `tests/unit/grants/services.test.ts`, `tests/unit/grants/brief-assembly.test.ts`, `tests/e2e/grants-services.spec.ts`
 
 **Interfaces:**
-- Consumes: `grant_program_details`, `grant_settings.service_expense_types` (Task 43a); `private.grant_strategy_guard` (Task 33, `20261115003310`), re-created here with its full body, and through it `grant_application_stage_move`, `grant_brief_submit` and `grant_brief_request`, none of which is re-created (Task 42a); `ProposedClaim`, `BriefInputs` (Tasks 34, 35).
+- Consumes: `grant_program_details`, `grant_settings.service_expense_types` (Task 43a); `private.grant_strategy_guard` (Task 33, `20261124000126`), re-created here with its full body, and through it `grant_application_stage_move`, `grant_brief_submit` and `grant_brief_request`, none of which is re-created (Task 42a); `ProposedClaim`, `BriefInputs` (Tasks 34, 35).
 - Produces:
   - `grant_service_disclosures` (spec §4.7; `evidence_document_id` through `grant_documents (workspace_id, id)`, the unique key of Task 39); `grant_disclosure_record(p jsonb) returns bigint` and `grant_disclosure_review(p_id bigint, p_note text)` (assigned staff; GR038 when the reviewer is the recorder, unless the agency has one member only, in which case a note is required and the row records it).
   - `private.grant_may_cover_services(p_opportunity_id bigint, p_agency_id bigint) returns boolean` (the program's `eligible_expense_types` overlaps the agency's `service_expense_types`).
-  - `private.grant_strategy_guard` (Task 33, `20261115003310`) is re-created here with its full body and now also raises GR037 when the grant may cover our services and no disclosure of the current version is recorded, and GR038 when it is recorded and not reviewed. The guard is the one place these checks live (Task 42a, Gate 3C I-3), so the move into `strategy_in_progress` (`grant_application_stage_move`), `grant_brief_submit` and `grant_brief_request` (both of its paths, the move back from `strategy_approval` included) all raise them; none of the three writes the checks inline.
+  - `private.grant_strategy_guard` (Task 33, `20261124000126`) is re-created here with its full body and now also raises GR037 when the grant may cover our services and no disclosure of the current version is recorded, and GR038 when it is recorded and not reviewed. The guard is the one place these checks live (Task 42a, Gate 3C I-3), so the move into `strategy_in_progress` (`grant_application_stage_move`), `grant_brief_submit` and `grant_brief_request` (both of its paths, the move back from `strategy_approval` included) all raise them; none of the three writes the checks inline.
   - `EXPENSE_TYPES`; `DISCLOSURE_VERSION = 1`; `DISCLOSURE_TEXT` (the paragraph of spec §12.6, word for word); `mayCoverServices(eligible: readonly string[], sold: readonly string[]): boolean`; `paymentWords(basis: "reimbursement" | "advance" | "direct_to_vendor" | "mixed" | "not_stated"): string` (`reimbursement`: "The client pays first and is paid back later, and only if the paperwork is accepted."); `servicesRiskClaim(inputs: BriefInputs): ProposedClaim | null`.
   - Actions `saveServices`, `recordDisclosure`, `reviewDisclosure`.
 
@@ -1459,7 +1459,7 @@ Flow (spec §15.7): starts in the queue or "Add a program lead"; lands in the qu
 **Hold.** Do not start Task 49 or 50 until the ledger holds a line `Ruling 3D-2: go` (the lawyer answered L12, or the owner said go). Milestone 3E does not wait for them.
 
 **Files:**
-- Create: `supabase/migrations/20261115004900_grants_watch.sql`, `supabase/tests/grants_p3_watch.test.sql`, `src/lib/grants/discovery/robots.ts`, `src/lib/grants/discovery/watch.ts`
+- Create: `supabase/migrations/20261124000156_grants_watch.sql`, `supabase/tests/grants_p3_watch.test.sql`, `src/lib/grants/discovery/robots.ts`, `src/lib/grants/discovery/watch.ts`
 - Modify: `src/lib/grants/jobs/queue.ts` (`GrantJobKind` gains `"watch_page"`), `src/lib/audit/labels.ts` and `tests/unit/audit/labels.test.ts` (`grant_watched_page.add`)
 - Test: `tests/unit/grants/robots.test.ts`, `tests/unit/grants/watch-flags.test.ts`
 
@@ -1479,7 +1479,7 @@ Flow (spec §15.7): starts in the queue or "Add a program lead"; lands in the qu
 ### Task 50 (3D-2, HELD): The `watch_page` job, its schedule and its screens
 
 **Files:**
-- Create: `src/lib/grants/jobs/watch-page.ts`, `supabase/migrations/20261115005000_grants_watch_cron.sql`, `tests/integration/mocks/watched-site.ts`
+- Create: `src/lib/grants/jobs/watch-page.ts`, `supabase/migrations/20261124000158_grants_watch_cron.sql`, `tests/integration/mocks/watched-site.ts`
 - Modify: `src/lib/grants/jobs/handlers.ts`, `src/app/(app)/clients/[clientId]/grants/sources/page.tsx` (watched pages and their last check), `src/lib/grants/discovery/coverage.ts` (the Watched column), `src/app/(app)/clients/[clientId]/grants/programs/page.tsx`
 - Test: `tests/integration/grants/watch.test.ts`, `tests/e2e/grants-sources.spec.ts`
 
@@ -1502,7 +1502,7 @@ Flow (spec §15.8): starts with the job; lands as a flag in Programs to verify, 
 ### Task 51: The Phase 4 handoff: types and the writer packet
 
 **Files:**
-- Create: `src/lib/grants/handoff/packet.ts`, `supabase/migrations/20261115005100_grants_handoff.sql`, `supabase/tests/grants_p3_handoff.test.sql`
+- Create: `src/lib/grants/handoff/packet.ts`, `supabase/migrations/20261124000202_grants_handoff.sql`, `supabase/tests/grants_p3_handoff.test.sql`
 - Modify: `src/lib/grants/handoff/types.ts` (complete it)
 - Test: `tests/unit/grants/handoff-types.test.ts`, `tests/integration/grants/handoff.test.ts`
 

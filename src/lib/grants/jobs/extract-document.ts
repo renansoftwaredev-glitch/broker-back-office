@@ -16,6 +16,7 @@ import "server-only";
 // grant_extraction_status (migration grants_ai_runs) sets each end and tells the people. Logs and codes carry no document text.
 import { aiCostMicrocents } from "@/lib/ai/prices";
 import { neverOpened } from "@/lib/ai/statement";
+import { aiRun } from "@/lib/ai/run";
 import { AI_MODELS, AiError, type AiUsage, GRANT_FACTS_MAX_TOKENS, runAiStructured } from "@/lib/ai/step";
 import type { Json } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -26,6 +27,7 @@ import { checkPath, openDataKey } from "@/lib/vault/server";
 import { FACTS_SYSTEM, factsAnswerSchema, factsInput } from "../extract/facts-prompt";
 import { checkQuotes } from "../extract/quote-check";
 import { documentPages } from "../extract/text";
+import { capAllows, capCentsOf } from "../research/reserve";
 import { scanFile, scanVerdict } from "../scan";
 import { JOB_MAX_ATTEMPTS } from "./backoff";
 import { type GrantJobHandler, JobError } from "./queue";
@@ -123,8 +125,8 @@ export function extractDocumentWith(deps: { scan?: typeof scanFile } = {}): Gran
       const most: AiUsage = { model: AI_MODELS.grant_facts, tokens, costMicrocents: aiCostMicrocents(AI_MODELS.grant_facts, tokens) };
       const { data: facts, error: factsError } = await db.rpc("ai_step_facts", {});
       if (factsError) throw dbError("read the AI limit", factsError);
-      const limit = facts as { used_microcents?: number; cap_cents?: number } | null;
-      if ((limit?.used_microcents ?? 0) + most.costMicrocents > (limit?.cap_cents ?? 0) * 1_000_000) {
+      const limit = facts as { used_microcents?: number; cap_cents?: number | null } | null;
+      if (!capAllows(limit?.used_microcents ?? 0, capCentsOf(limit), most.costMicrocents)) {
         await record(null, "cap_reached", "cap_reached");
         await end(scanned, "failed", { code: "cap_reached" });
         throw new JobError("cap_reached", false);
@@ -134,7 +136,8 @@ export function extractDocumentWith(deps: { scan?: typeof scanFile } = {}): Gran
 
       let answered;
       try {
-        answered = await runAiStructured({ kind: "grant_facts", system: FACTS_SYSTEM, input, schema: factsAnswerSchema, effort: "high", timeoutMs: EXTRACT_TIMEOUT_MS });
+        // a customer's own document: a funding client's input, so what EN970 never sends is taken out first (funding)
+        answered = await runAiStructured({ kind: "grant_facts", system: FACTS_SYSTEM, input, schema: factsAnswerSchema, effort: "high", timeoutMs: EXTRACT_TIMEOUT_MS, funding: true, run: aiRun(db, "grant_documents") });
       } catch (caught) {
         if (!(caught instanceof AiError)) throw caught;
         // T7-j: a call with no answer (a timeout, a dropped connection) is billed but reports no usage, so it counts its most, as the

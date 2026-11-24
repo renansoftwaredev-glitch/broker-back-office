@@ -1,0 +1,376 @@
+{
+  "recorded": "live 2026-11-24, rerun fr6r3",
+  "kind": "grant_extract",
+  "key": "nsf-27-500-mri#2",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 10680,
+    "output": 9677
+  },
+  "costMicrocents": 23626000,
+  "input": "Document: Major Research Instrumentation Program (MRI): Instrument Acquisition or Development (nofo)\nSection: Document (other)\n<document>\nst expected start date is October 1st of the year following the competition submission window. IV. Eligibility Information Who May Submit Proposals: Proposals may only be submitted by the following: Institutions of Higher Education (IHEs): Two- and four-year IHEs (including community colleges) accredited in, and having a campus located in the US, acting on behalf of their faculty members. Special Instructions for International Branch Campuses of US IHEs: If the proposal includes funding to be provided to an international branch campus of a US institution of higher education (including through use of sub-awards and consultant arrangements), the proposer must explain the benefit(s) to the project of performance at the international branch campus, and justify why the project activities cannot be performed at the US campus. Non-profit, non-academic organizations: Independent museums, observatories, research laboratories, professional societies and similar organizations located in the U.S. that are directly associated with educational or research activities. Tribal Nations: An American Indian or Alaska Native tribe, band, nation, pueblo, village, or community that the Secretary of the Interior acknowledges as a federally recognized tribe pursuant to the Federally Recognized Indian Tribe List Act of 1994, 25 U.S.C. §§ 5130-5131. Who May Serve as PI: There are no restrictions or limits. Limit on Number of Proposals per Organization: There are no restrictions or limits. Limit on Number of Proposals Per PI or Co-PI: There are no restrictions or limits. V. Proposal Preparation and Submission Instructions A. Proposal Preparation Instructions Full Proposal Preparation Instructions: Proposers may opt to submit proposals in response to this Program Solicitation via Research.gov or Grants.gov. You must prepare your proposal according to Chapter II.D.2 of the PAPPG, unless this solicitation specifies different instructions. Always use the version of the PAPPG in effect on your proposal's due date. For proposals submitted via Research.gov, PAPPG guidelines apply. For proposals submitted via Grants.gov, NSF Grants.gov Application Guide guidelines apply. In determining which method to utilize in the electronic preparation and submission of the proposal, please note the following: Collaborative Proposals. All collaborative proposals submitted as separate submissions from multiple organizations must be submitted via Research.gov. PAPPG Chapter II.E.3 provides additional information on collaborative proposals. If submitting through Research.gov (recommended), select \"Equipment\" as the proposal type. a. Cover Sheet: Proposal Title must begin with \"MRI Acquisition:\" or \"MRI Development:\" as appropriate. Research.gov will prepend the proposal title with \"Equipment:\". Proposed duration is up to 36 months for acquisition and 60 months for development proposals. b. Project Description: This section must include the components listed below. For all proposals Location: Include on a separate line the physical location of the proposed instrument as follows, \"Instrument Location: _____________\". Research Activities. Describe the research project(s) and training in the operation of the proposed equipment activities that will be enabled and current and potential funding sources that may support these activities. Describe the personnel by research area, number, and role (e.g., senior personnel, postdoctoral fellows, graduate students, undergraduate students), as well as major users' research objectives with the instrument. Results of Prior NSF Support (if applicable): Preference should be given to MRI or other instrumentation awards. Include information on instrument operations and maintenance, downtime and usage history. Broader Impacts: Describe the broader impacts that will result from the acquisition or development of the instrument, including how the instrument will make a substantial improvement in the organization's capabilities to conduct leading-edge research and training in the operation of the proposed instrument. Proposals requesting over $1.4 million should address the potential impact of the instrument on the research community of interest at the regional or national level, including concrete plans for enabling access by external users. For acquisition proposals Description of instrument and needs: Explain how the planned research drives the specific capabilities of the instrument requested. Include a technical description of the requested instrument. Address the availability and capabilities of comparable instruments (e.g., at nearby organizations, available through a virtual interface, or through collaborations). Provide a clear justification for the requested instrument. When integrating components to serve as a research instrument, justify the request in the context of the MRI goal of providing support for a single well-integrated research instrument. Instrument Management Plan: Describe the space or the facility in which the instrument will be placed; how and by whom the instrument will be operated and maintained; procedures for user training; procedures for allocating instrument access; plans for attracting and supporting new users; and anticipated usage and downtime. For development proposals Description of instrument and needs: Provide a justification for submission as a Development proposal, as described above in Section II.A. Explain how the planned research drives the capabilities of the instrument to be developed. Describe significant new capabilities that are not available through an instrument acquisition, the need for development in-house, the expertise the team brings to the project, and confirm the availability for shared use at the end of the award period. Instrument Management Plan: In addition to the items listed for acquisition proposals: Describe project management for the design, construction and commissioning phases. Recommended elements include a high-level work breakdown structure for project activities, required parts and materials, deliverables, and estimated schedules and costs for each phase. Discuss the required personnel and anticipated costs of each project phase, including descriptions of members' technical expertise to execute each project activity. Include a plan for risk mitigation comprising potential mitigating steps to stay within scope, schedule and budget. Describe knowledge transfer and dissemination of the instrument design upon completion. For proposals related to use of helium or helium recovery equipment Describe current and/or anticipated helium volume and expenses and projections of helium use with and without the requested equipment. Provide current or planned shared-usage statistics and metrics. c. Budget and Budget Justification: MRI proposals may request between $100,000 to $4 million, except for proposals (a) in mathematics or (b) from non-Ph.D.-granting institutions of higher education for all NSF-supported disciplines. Such proposals may request budgets under $100,000. d. Facilities, Equipment and Other Resources. Along with information as described in the PAPPG, provide a listing of similar and/or related instrumentation at or near the performing organization as \"Other Resources.\" e. Biographical Sketches. In addition to biographical sketches required in the PAPPG, a separate Biographical Sketch should be included for the individual most responsible for the management of the instrument if not a PI, Co-PI, or senior personnel. f. Supplementary Documents: In addition to the requirements contained in the PAPPG, the following items must be included for all proposals. No other supplementary documents are allowed: A 1-2-page letter documenting the performing organization's commitment to ensuring successful operations and maintenance over the expected lifetime of the instrument. This letter must also list the MRI awards made to the organization with a start date in the previous five calendar years and briefly describe the status of the instrumentation obtained from each award. If applicable, a separate letter certifying that the proposal is submitted by a non-Ph.D.-granting institution of higher education. Representative, itemized vendor quotes. Although a proposal might reference and have a quote(s) for a specific make and model, the proposer is reminded that in the event of an award, the awardee organization's approved procurement processes must be utilized to establish the appropriate item(s) to be purchased and ensure that applicable procurement standards are utilized. The following items must be included when applicable for the given proposal: If a proposed effort involves a private sector partner or other organization serving as a partner, or a large, formalized collaboration, a letter (one page maximum) confirming their participation must be included. Proposals for the acquisition or development of an instrument to be located at an organization other than the performing organization must provide a (one-page maximum) supplementary document stating the host organization's commitment to house the instrument. Use of instruments at NSF's Antarctic facilities is considered field deployment and a supplementary document from the host facility is not required. Optional: Key collaborators who are not senior/key personnel may provide a commitment letter using only the format provided in the PAPPG, Chapter II.D.2.i.(iv). No letter is required or accepted from potential users after instrument commissioning. Single Copy Documents: The following information applies only to those MRI proposals that will be reviewed in the Office of Polar Programs: PIs proposing instruments intended for use in the Antarctic are required to consult with the NSF Office of Polar Programs (OPP) to discuss the timing and feasibility of their project. Documentation in the form of email correspondence must be provided as a Single Copy Document. Failure to do so may result in a proposal being returned without review. B. Budgetary Information Cost Sharing: Inclusion of voluntary committed cost sharing is prohibited. Other Budgetary Limitations: The Total Project Cost should be based on the net price of the instrument, considering all discounts. NSF will not provide salary support for personnel employed by Federal agencies or Federally Funded Research and Development Centers. Funds requested from NSF must be used for eligible project costs, as described below. a. Acquisition proposals: Within the Total Project Cost, eligible project costs are limited to the cost of the instrument, shipping, installation, commissioning, and calibration; the direct and indirect costs of maintenance; and of appropriate technical support and training of personnel to operate the instrument during the award period. They should be commensurate with the scale of the instrument. All other costs are ineligible for acquisition proposals. For acquisition proposals, at least 70% of the Total Project Cost must consist of items included on the Equipment line of the NSF budget form (Line D). b. Development proposals: Within the Total Project Cost, eligible project costs are limited to parts and materials needed for the construction of the instrument, commissioning costs, and the direct and indirect costs associated with support of personnel engaged strictly in the instrument development effort. Requests for personnel support must include a description of the responsibilities of the individuals involved and explain why a given position is necessary for the completion of the design, construction and commissioning of the new instrument. Any request for training support should be justified in terms of project needs. Sufficient detail should be given to allow reviewers to analyze the development costs and risks. Travel costs that are integral to the development work are eligible expenses. Publication costs associated with the dissemination of information about the design and capabilities of the instrument are also eligible. No other costs are allowed for development proposals. C. Research.gov/Grants.gov Requirements You can submit proposals in response to this solicitation through Research.gov or Grants.gov, unless otherwise noted. Information on how to prepare and submit proposals is available on the Submitting Your Proposal page on NSF.gov. VI. NSF Proposal Processing and Review Procedures Information on NSF's proposal processing and review procedures is available on the Overview of the NSF Proposal and Award Process page on NSF.gov. A. Merit Review Principles and Criteria All NSF proposals are evaluated through use of the two National Science Board-approved merit review criteria: Intellectual Merit, which encompasses the potential to advance knowledge. Broader Impacts, which encompass the potential to benefit society and contribute to the achievement of specific, desired societal outcomes. Information on NSF's merit review principles and process can be found on the How We Make Funding Decisions page on NSF.gov. Additional Solicitation Specific Review Criteria Within the evaluation criteria stated above, reviewers will assess the following: All Proposals: The extent to which the proposed project will make a substantial improvement in the organization's capabilities to conduct leading-edge research. The extent to which the instrument will be used for multi-user, shared-use research. The organization's commitment to ensuring successful operations and maintenance over the expected lifetime of the instrument. For proposals requesting over $1.4 million, the potential impact of the instrument on the research community of interest at the regional or national level. Instrument Acquisition Proposals: Whether the instrument management plan demonstrates sufficient commitment and technical expertise for effective scheduling and usage of the instrument. If student involvement is requested in the form of direct support for operations and maintenance of the instrument, reviewers will be asked to evaluate the involvement in terms of both instrument needs and training for operations and maintenance. Instrument Development Proposals: The appropriateness of submission as a development proposal. The need for development of a new instrument. Will the proposed instrument enable enhanced performance over existing instruments, or new types of measurement or information gathering? Is there a strong need for the new instrument in the larger user community to advance new frontiers of research? The adequacy of the instrument management plan. Does the plan have a realistic schedule that is described in sufficient detail to be assessed? Are mechanisms described to mitigate and deal with potential risks? B. Review and Selection Process Proposals submitted in response to this program solicitation will be reviewed by Ad hoc Review and/or Panel Review, or Internal NSF Review. After a proposal passes an initial compliance check, it will be reviewed by an NSF Program Officer. In most cases, two or more experts will also review it (either as ad hoc reviewers, panelists or both). Visit the Overview of the NSF Proposal and Award Process page for more information on the proposal review and selection process. In alignment with Executive Order 14332 (Improving Oversight of Federal Grantmaking), all else being equal after merit review, NSF may give preference to institutions with lower indirect cost rates. VII. Award Administration Information A. Notification of the Award Notification of an award is made to the submitting organization by an NSF Grants and Agreements Officer. B. Award Conditions Information on NSF award conditions can be found on the Award Terms and Conditions page on NSF.gov and Chapter VII of the PAPPG. Administrative and National Policy Requirements: Information on administrative and national policy requirements can be found on the National Policy Requirements for Recipients of NSF Awards page on NSF.gov. Consistent with the requirements specified in 2 CFR § 200.332, recipients of NSF awards must adhere to the requirements for pass-through entities in establishing and managing subawards issued ensuring alignment with Administration and NSF policies and priorities. In alignment with Executive Order 14332 (Improving Oversight of Federal Grantmaking), proposers should be aware that NSF awards offered under this funding opportunity may include termination for convenience provisions. C. Reporting Requirements Unless your award notice says otherwise, NSF requires the principal investigator of every grant to submit annual project reports and a project outcomes report for the general public. For complete reporting requirements, see Chapter VII of the PAPPG. The following topics should be addressed in all MRI annual and final project reports: For Instrument Acquisition Proposals: Status of order, delivery, installation, and commissioning; Brief description of research projects that have been enabled by the instrument; A list of the research groups granted access, along with the titles of the research undertaken and organizational affiliations. Include both on-campus and outside users; Data on usage and downtime; A short description of deviations from the plan as described in the proposal; Description of setbacks and resulting change of plans; and Information on broader impacts to date. For Instrument Development Proposals: Status of development effort to date; Information on broader impacts to date; Where applicable: New industrial partnerships; Where applicable: Technology transfer (e.g., design); Any deviations from the plan as described in the proposal; Description of setbacks and resulting change of plans; and Modifications in timeline. For helium-related Proposals: Current and anticipated helium expenses and use projections with and without recovery systems installed, including impacts and efficiencies gained; The volume and price of helium purchased; Changes in pricing and availability of helium; Any supply disruptions impacting the availability of helium. VIII. Agency Contacts For questions related to the use of NSF systems contact: Research.gov: NSF IT Service Desk at rgov@nsf.gov or 1-800-381-1532. The Service Desk is open from 7 a.m. to 9 p.m. Eastern time, Monday through Friday (except for federal holidays). For questions relating to Grants.gov contact: Grants.gov: The Grants.gov Contact Center at support@grants.gov or 1-800-518-4726. (Contact if the Authorized Organizational Representative (AOR) has not received a confirmation message from Grants.gov within 48 hours of submitting an application.) Additional MRI Program Contacts For up-to-date contacts, see the MRI webpage at https://www.nsf.gov/funding/opportunities/mri-major-research-instrumentation-program General information for the MRI Program is available as follows: Office of Integrative Activities (OIA) Major Research Instrumentation Program National Science Foundation Randolph Building, 401 Dulany Street, Alexandria, VA 22314 E-Mail: mri@nsf.gov IX. Other Information For information on NSF directorates, programs and funding opportunities, go to NSF.gov. About the National Science Foundation The U.S. National Science Foundation is an independent federal agency created by the \"National Science Foundation Act of 1950.\" More information about NSF can be found on NSF.gov. Location: Randolph Building 401 Dulany Street Alexandria, VA 22314 General information: (703) 292-5111 TYY/TDD (for the hearing impaired): Domestic callers: Dial 711 to connect to NSF. International callers: Dial 1-800-548-2546 or 1-605-224-1837 preceded by your country code to reach a U.S. relay service provider and ask to be connected to NSF. Privacy Act and Public Burden Statements The information requested on proposal forms and project reports is solicited under the authority of the \"National Science Foundation Act of 1950,\" as amended. More information can be found on the Privacy Act and Public Burden Statements page on NSF.gov. Print: Required Policy Links Vulnerability disclosure Inspector General Privacy FOIA No FEAR Act USA.gov Accessibility Plain language Tel: (703) 292-5111 Top Publication date: November 6, 2026 Last updated: November 6, 2026 Randolph Building 401 Dulany Street Alexandria, VA 22314 (703) 292-5111 Sign up for email updates Footer About Us About NSF Careers Our Directorates & Offices National Science Board Contact Us What's New News & Announcements Events Science Matters Blog Information For Funding Seekers NSF Awardees Congress Media Educators Panelists Resources Documents & Reports Budget, Performance & Financial Reporting Public Access Stopping Harassment Research Security Scientific Integrity Research.gov Required Policy Links Vulnerability disclosure Inspector General Privacy FOIA No FEAR Act USA.gov Accessibility Plain language\n</document>",
+  "output": {
+    "items": [
+      {
+        "part": "eligibility",
+        "text": "Two- and four-year IHEs (including community colleges) accredited in, and having a campus located in the US, may submit proposals, acting on behalf of their faculty members.",
+        "quote": "Two- and four-year IHEs (including community colleges) accredited in, and having a campus located in the US, acting on behalf of their faculty members.",
+        "value_json": "{\"kind\":\"applicant_type\",\"rule\":{\"codes\":[\"06\",\"20\"]}}"
+      },
+      {
+        "part": "eligibility",
+        "text": "Non-profit, non-academic organizations may submit proposals: independent museums, observatories, research laboratories, professional societies and similar organizations located in the U.S. that are directly associated with educational or research activities.",
+        "quote": "Non-profit, non-academic organizations: Independent museums, observatories, research laboratories, professional societies and similar organizations located in the U.S. that are directly associated with educational or research activities.",
+        "value_json": "{\"kind\":\"applicant_type\",\"rule\":{\"codes\":[\"12\",\"13\"]}}"
+      },
+      {
+        "part": "eligibility",
+        "text": "Tribal Nations may submit proposals: an American Indian or Alaska Native tribe, band, nation, pueblo, village, or community that the Secretary of the Interior acknowledges as a federally recognized tribe.",
+        "quote": "Tribal Nations: An American Indian or Alaska Native tribe, band, nation, pueblo, village, or community that the Secretary of the Interior acknowledges as a federally recognized tribe pursuant to the Federally Recognized Indian Tribe List Act of 1994, 25 U.S.C. §§ 5130-5131.",
+        "value_json": "{\"kind\":\"applicant_type\",\"rule\":{\"codes\":[\"07\"]}}"
+      },
+      {
+        "part": "application_instruction",
+        "text": "If the proposal includes funding to an international branch campus of a US institution of higher education (including through sub-awards and consultant arrangements), the proposer must explain the benefit(s) of performance there and justify why the activities cannot be performed at the US campus.",
+        "quote": "If the proposal includes funding to be provided to an international branch campus of a US institution of higher education (including through use of sub-awards and consultant arrangements), the proposer must explain the benefit(s) to the project of performance at the international branch campus, and justify why the project activities cannot be performed at the US campus.",
+        "value_json": null
+      },
+      {
+        "part": "restriction",
+        "text": "There are no restrictions or limits on the number of proposals per organization.",
+        "quote": "Limit on Number of Proposals per Organization: There are no restrictions or limits.",
+        "value_json": null
+      },
+      {
+        "part": "restriction",
+        "text": "There are no restrictions or limits on the number of proposals per PI or Co-PI.",
+        "quote": "Limit on Number of Proposals Per PI or Co-PI: There are no restrictions or limits.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Proposers may submit proposals via Research.gov or Grants.gov.",
+        "quote": "Proposers may opt to submit proposals in response to this Program Solicitation via Research.gov or Grants.gov.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Proposals must be prepared according to Chapter II.D.2 of the PAPPG, unless the solicitation specifies different instructions.",
+        "quote": "You must prepare your proposal according to Chapter II.D.2 of the PAPPG, unless this solicitation specifies different instructions.",
+        "value_json": null
+      },
+      {
+        "part": "submission_rule",
+        "text": "All collaborative proposals submitted as separate submissions from multiple organizations must be submitted via Research.gov.",
+        "quote": "All collaborative proposals submitted as separate submissions from multiple organizations must be submitted via Research.gov.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "If submitting through Research.gov (recommended), select \"Equipment\" as the proposal type.",
+        "quote": "If submitting through Research.gov (recommended), select \"Equipment\" as the proposal type.",
+        "value_json": null
+      },
+      {
+        "part": "submission_rule",
+        "text": "The Proposal Title must begin with \"MRI Acquisition:\" or \"MRI Development:\" as appropriate.",
+        "quote": "Proposal Title must begin with \"MRI Acquisition:\" or \"MRI Development:\" as appropriate.",
+        "value_json": "{\"kind\":\"format\",\"number\":null,\"unit\":null,\"name\":\"Proposal Title\",\"doc_kind\":null}"
+      },
+      {
+        "part": "application_instruction",
+        "text": "Proposed duration is up to 36 months for acquisition and 60 months for development proposals.",
+        "quote": "Proposed duration is up to 36 months for acquisition and 60 months for development proposals.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "The Project Description must include on a separate line the physical location of the proposed instrument in the form \"Instrument Location: _____________\".",
+        "quote": "Include on a separate line the physical location of the proposed instrument as follows, \"Instrument Location: _____________\".",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "The Project Description must describe the research project(s) and training enabled by the equipment, current and potential funding sources, the personnel by research area, number, and role, and major users' research objectives.",
+        "quote": "Describe the research project(s) and training in the operation of the proposed equipment activities that will be enabled and current and potential funding sources that may support these activities. Describe the personnel by research area, number, and role (e.g., senior personnel, postdoctoral fellows, graduate students, undergraduate students), as well as major users' research objectives with the instrument.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Results of Prior NSF Support should include information on instrument operations and maintenance, downtime and usage history.",
+        "quote": "Include information on instrument operations and maintenance, downtime and usage history.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Proposals requesting over $1.4 million should address the potential impact of the instrument on the research community at the regional or national level, including concrete plans for enabling access by external users.",
+        "quote": "Proposals requesting over $1.4 million should address the potential impact of the instrument on the research community of interest at the regional or national level, including concrete plans for enabling access by external users.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Acquisition proposals must include an Instrument Management Plan describing the space or facility, operation and maintenance, user training, allocation of access, plans for new users, and anticipated usage and downtime.",
+        "quote": "Instrument Management Plan: Describe the space or the facility in which the instrument will be placed; how and by whom the instrument will be operated and maintained; procedures for user training; procedures for allocating instrument access; plans for attracting and supporting new users; and anticipated usage and downtime.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Development proposals must justify submission as a Development proposal, explain how planned research drives the instrument's capabilities, describe new capabilities, the need for in-house development, team expertise, and confirm availability for shared use at the end of the award.",
+        "quote": "Provide a justification for submission as a Development proposal, as described above in Section II.A. Explain how the planned research drives the capabilities of the instrument to be developed. Describe significant new capabilities that are not available through an instrument acquisition, the need for development in-house, the expertise the team brings to the project, and confirm the availability for shared use at the end of the award period.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Development proposals' management plan must include a plan for risk mitigation comprising potential mitigating steps to stay within scope, schedule and budget.",
+        "quote": "Include a plan for risk mitigation comprising potential mitigating steps to stay within scope, schedule and budget.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Helium-related proposals must describe current and/or anticipated helium volume and expenses and projections of helium use with and without the requested equipment.",
+        "quote": "Describe current and/or anticipated helium volume and expenses and projections of helium use with and without the requested equipment.",
+        "value_json": null
+      },
+      {
+        "part": "budget_rule",
+        "text": "MRI proposals may request between $100,000 to $4 million, except for proposals in mathematics or from non-Ph.D.-granting institutions of higher education.",
+        "quote": "MRI proposals may request between $100,000 to $4 million, except for proposals (a) in mathematics or (b) from non-Ph.D.-granting institutions of higher education for all NSF-supported disciplines.",
+        "value_json": "{\"kind\":\"award_ceiling\",\"amount_cents\":400000000,\"pct\":null}"
+      },
+      {
+        "part": "budget_rule",
+        "text": "MRI proposals may request a minimum of $100,000, except for proposals in mathematics or from non-Ph.D.-granting institutions of higher education.",
+        "quote": "MRI proposals may request between $100,000 to $4 million, except for proposals (a) in mathematics or (b) from non-Ph.D.-granting institutions of higher education for all NSF-supported disciplines.",
+        "value_json": "{\"kind\":\"award_floor\",\"amount_cents\":10000000,\"pct\":null}"
+      },
+      {
+        "part": "budget_rule",
+        "text": "Proposals in mathematics or from non-Ph.D.-granting institutions may request budgets under $100,000.",
+        "quote": "Such proposals may request budgets under $100,000.",
+        "value_json": "{\"kind\":\"other\",\"amount_cents\":10000000,\"pct\":null}"
+      },
+      {
+        "part": "application_instruction",
+        "text": "Facilities, Equipment and Other Resources must provide a listing of similar and/or related instrumentation at or near the performing organization as \"Other Resources.\"",
+        "quote": "provide a listing of similar and/or related instrumentation at or near the performing organization as \"Other Resources.\"",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "A separate Biographical Sketch should be included for the individual most responsible for the management of the instrument if not a PI, Co-PI, or senior personnel.",
+        "quote": "a separate Biographical Sketch should be included for the individual most responsible for the management of the instrument if not a PI, Co-PI, or senior personnel.",
+        "value_json": null
+      },
+      {
+        "part": "submission_rule",
+        "text": "No supplementary documents other than those listed are allowed.",
+        "quote": "No other supplementary documents are allowed",
+        "value_json": null
+      },
+      {
+        "part": "submission_rule",
+        "text": "All proposals must include a 1-2-page letter documenting the performing organization's commitment to ensuring successful operations and maintenance over the instrument's expected lifetime.",
+        "quote": "A 1-2-page letter documenting the performing organization's commitment to ensuring successful operations and maintenance over the expected lifetime of the instrument.",
+        "value_json": "{\"kind\":\"attachment\",\"number\":2,\"unit\":\"page\",\"name\":\"letter documenting the performing organization's commitment\",\"doc_kind\":\"support_letter\"}"
+      },
+      {
+        "part": "application_instruction",
+        "text": "The commitment letter must also list MRI awards made to the organization with a start date in the previous five calendar years and briefly describe the status of the instrumentation from each.",
+        "quote": "This letter must also list the MRI awards made to the organization with a start date in the previous five calendar years and briefly describe the status of the instrumentation obtained from each award.",
+        "value_json": null
+      },
+      {
+        "part": "submission_rule",
+        "text": "If applicable, a separate letter certifying that the proposal is submitted by a non-Ph.D.-granting institution of higher education must be included.",
+        "quote": "If applicable, a separate letter certifying that the proposal is submitted by a non-Ph.D.-granting institution of higher education.",
+        "value_json": "{\"kind\":\"attachment\",\"number\":null,\"unit\":null,\"name\":\"letter certifying that the proposal is submitted by a non-Ph.D.-granting institution\",\"doc_kind\":\"other\"}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "All proposals must include representative, itemized vendor quotes.",
+        "quote": "Representative, itemized vendor quotes.",
+        "value_json": "{\"kind\":\"attachment\",\"number\":null,\"unit\":null,\"name\":\"Representative, itemized vendor quotes\",\"doc_kind\":\"other\"}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "If the effort involves a private sector partner or other partner organization, or a large, formalized collaboration, a letter (one page maximum) confirming their participation must be included.",
+        "quote": "If a proposed effort involves a private sector partner or other organization serving as a partner, or a large, formalized collaboration, a letter (one page maximum) confirming their participation must be included.",
+        "value_json": "{\"kind\":\"attachment\",\"number\":1,\"unit\":\"page\",\"name\":\"letter confirming their participation\",\"doc_kind\":\"support_letter\"}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "Proposals for an instrument to be located at an organization other than the performing organization must provide a (one-page maximum) supplementary document stating the host organization's commitment to house the instrument.",
+        "quote": "Proposals for the acquisition or development of an instrument to be located at an organization other than the performing organization must provide a (one-page maximum) supplementary document stating the host organization's commitment to house the instrument.",
+        "value_json": "{\"kind\":\"attachment\",\"number\":1,\"unit\":\"page\",\"name\":\"supplementary document stating the host organization's commitment\",\"doc_kind\":\"support_letter\"}"
+      },
+      {
+        "part": "application_instruction",
+        "text": "Use of instruments at NSF's Antarctic facilities is considered field deployment and a supplementary document from the host facility is not required.",
+        "quote": "Use of instruments at NSF's Antarctic facilities is considered field deployment and a supplementary document from the host facility is not required.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Key collaborators who are not senior/key personnel may optionally provide a commitment letter using only the format in the PAPPG, Chapter II.D.2.i.(iv).",
+        "quote": "Key collaborators who are not senior/key personnel may provide a commitment letter using only the format provided in the PAPPG, Chapter II.D.2.i.(iv).",
+        "value_json": null
+      },
+      {
+        "part": "submission_rule",
+        "text": "No letter is required or accepted from potential users after instrument commissioning.",
+        "quote": "No letter is required or accepted from potential users after instrument commissioning.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "PIs proposing instruments intended for use in the Antarctic are required to consult with the NSF Office of Polar Programs (OPP) about the timing and feasibility of their project.",
+        "quote": "PIs proposing instruments intended for use in the Antarctic are required to consult with the NSF Office of Polar Programs (OPP) to discuss the timing and feasibility of their project.",
+        "value_json": null
+      },
+      {
+        "part": "submission_rule",
+        "text": "Documentation of OPP consultation in the form of email correspondence must be provided as a Single Copy Document, and failure to do so may result in the proposal being returned without review.",
+        "quote": "Documentation in the form of email correspondence must be provided as a Single Copy Document. Failure to do so may result in a proposal being returned without review.",
+        "value_json": "{\"kind\":\"attachment\",\"number\":null,\"unit\":null,\"name\":\"Single Copy Document\",\"doc_kind\":\"other\"}"
+      },
+      {
+        "part": "budget_rule",
+        "text": "Inclusion of voluntary committed cost sharing is prohibited.",
+        "quote": "Inclusion of voluntary committed cost sharing is prohibited.",
+        "value_json": "{\"kind\":\"other\",\"amount_cents\":null,\"pct\":null}"
+      },
+      {
+        "part": "budget_rule",
+        "text": "The Total Project Cost should be based on the net price of the instrument, considering all discounts.",
+        "quote": "The Total Project Cost should be based on the net price of the instrument, considering all discounts.",
+        "value_json": "{\"kind\":\"other\",\"amount_cents\":null,\"pct\":null}"
+      },
+      {
+        "part": "budget_rule",
+        "text": "NSF will not provide salary support for personnel employed by Federal agencies or Federally Funded Research and Development Centers.",
+        "quote": "NSF will not provide salary support for personnel employed by Federal agencies or Federally Funded Research and Development Centers.",
+        "value_json": "{\"kind\":\"unallowable_cost\",\"amount_cents\":null,\"pct\":null}"
+      },
+      {
+        "part": "budget_rule",
+        "text": "For acquisition proposals, eligible costs are limited to the instrument, shipping, installation, commissioning, calibration, direct and indirect costs of maintenance, and technical support and training of personnel to operate the instrument during the award period.",
+        "quote": "Within the Total Project Cost, eligible project costs are limited to the cost of the instrument, shipping, installation, commissioning, and calibration; the direct and indirect costs of maintenance; and of appropriate technical support and training of personnel to operate the instrument during the award period.",
+        "value_json": "{\"kind\":\"other\",\"amount_cents\":null,\"pct\":null}"
+      },
+      {
+        "part": "budget_rule",
+        "text": "All other costs are ineligible for acquisition proposals.",
+        "quote": "All other costs are ineligible for acquisition proposals.",
+        "value_json": "{\"kind\":\"unallowable_cost\",\"amount_cents\":null,\"pct\":null}"
+      },
+      {
+        "part": "budget_rule",
+        "text": "For acquisition proposals, at least 70% of the Total Project Cost must consist of items on the Equipment line of the NSF budget form (Line D).",
+        "quote": "For acquisition proposals, at least 70% of the Total Project Cost must consist of items included on the Equipment line of the NSF budget form (Line D).",
+        "value_json": "{\"kind\":\"other\",\"amount_cents\":null,\"pct\":70}"
+      },
+      {
+        "part": "budget_rule",
+        "text": "For development proposals, eligible costs are limited to parts and materials for construction, commissioning costs, and direct and indirect costs of personnel engaged strictly in instrument development.",
+        "quote": "Within the Total Project Cost, eligible project costs are limited to parts and materials needed for the construction of the instrument, commissioning costs, and the direct and indirect costs associated with support of personnel engaged strictly in the instrument development effort.",
+        "value_json": "{\"kind\":\"other\",\"amount_cents\":null,\"pct\":null}"
+      },
+      {
+        "part": "budget_rule",
+        "text": "Travel costs integral to the development work and publication costs for disseminating the instrument's design and capabilities are eligible; no other costs are allowed for development proposals.",
+        "quote": "Travel costs that are integral to the development work are eligible expenses. Publication costs associated with the dissemination of information about the design and capabilities of the instrument are also eligible. No other costs are allowed for development proposals.",
+        "value_json": "{\"kind\":\"other\",\"amount_cents\":null,\"pct\":null}"
+      },
+      {
+        "part": "application_instruction",
+        "text": "Requests for personnel support in development proposals must describe the individuals' responsibilities and explain why each position is necessary for design, construction and commissioning.",
+        "quote": "Requests for personnel support must include a description of the responsibilities of the individuals involved and explain why a given position is necessary for the completion of the design, construction and commissioning of the new instrument.",
+        "value_json": null
+      },
+      {
+        "part": "criterion",
+        "text": "Intellectual Merit, which encompasses the potential to advance knowledge.",
+        "quote": "Intellectual Merit, which encompasses the potential to advance knowledge.",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Broader Impacts, which encompass the potential to benefit society and contribute to the achievement of specific, desired societal outcomes.",
+        "quote": "Broader Impacts, which encompass the potential to benefit society and contribute to the achievement of specific, desired societal outcomes.",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "All proposals: the extent to which the project will make a substantial improvement in the organization's capabilities to conduct leading-edge research.",
+        "quote": "The extent to which the proposed project will make a substantial improvement in the organization's capabilities to conduct leading-edge research.",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "All proposals: the extent to which the instrument will be used for multi-user, shared-use research.",
+        "quote": "The extent to which the instrument will be used for multi-user, shared-use research.",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "All proposals: the organization's commitment to ensuring successful operations and maintenance over the expected lifetime of the instrument.",
+        "quote": "The organization's commitment to ensuring successful operations and maintenance over the expected lifetime of the instrument.",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "For proposals requesting over $1.4 million, the potential impact of the instrument on the research community at the regional or national level.",
+        "quote": "For proposals requesting over $1.4 million, the potential impact of the instrument on the research community of interest at the regional or national level.",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Acquisition proposals: whether the instrument management plan demonstrates sufficient commitment and technical expertise for effective scheduling and usage of the instrument.",
+        "quote": "Whether the instrument management plan demonstrates sufficient commitment and technical expertise for effective scheduling and usage of the instrument.",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "If student involvement is requested as direct support for instrument operations and maintenance, reviewers will evaluate it in terms of both instrument needs and training for operations and maintenance.",
+        "quote": "If student involvement is requested in the form of direct support for operations and maintenance of the instrument, reviewers will be asked to evaluate the involvement in terms of both instrument needs and training for operations and maintenance.",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "criterion",
+        "text": "Development proposals: the appropriateness of submission as a development proposal.",
+        "quote": "The appropriateness of submission as a development proposal.",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Development proposals: the need for development of a new instrument.",
+        "quote": "The need for development of a new instrument.",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "Reviewers consider whether the proposed instrument will enable enhanced performance over existing instruments or new types of measurement, and whether there is a strong need in the larger user community.",
+        "quote": "Will the proposed instrument enable enhanced performance over existing instruments, or new types of measurement or information gathering? Is there a strong need for the new instrument in the larger user community to advance new frontiers of research?",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "criterion",
+        "text": "Development proposals: the adequacy of the instrument management plan.",
+        "quote": "The adequacy of the instrument management plan.",
+        "value_json": "{\"points\":null,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "Reviewers consider whether the plan has a realistic schedule described in sufficient detail and whether mechanisms are described to mitigate potential risks.",
+        "quote": "Does the plan have a realistic schedule that is described in sufficient detail to be assessed? Are mechanisms described to mitigate and deal with potential risks?",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "All else being equal after merit review, NSF may give preference to institutions with lower indirect cost rates.",
+        "quote": "all else being equal after merit review, NSF may give preference to institutions with lower indirect cost rates.",
+        "value_json": "{\"criterion_item_id\":null}"
+      }
+    ]
+  }
+}

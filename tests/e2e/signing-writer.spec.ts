@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { hydrated, loginWithMfa, owner } from "./helpers";
+import { hydrated, loginWithMfa, owner, PAGE_LOAD_MS } from "./helpers";
 import { createPackClient, deleteClientsNamed } from "./users";
 
 // Task QF-5: the document writer used as a person uses it, with the mouse and the keyboard only (never fill, never setting its HTML): a
@@ -201,7 +201,7 @@ test("a person writes a document by hand, previews it and saves it, and it opens
 
   // 7. the preview and back
   await page.getByRole("tab", { name: "Preview pages" }).click();
-  await expect(page.getByText("Page 1 of 2")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("Page 1 of 2")).toBeVisible({ timeout: PAGE_LOAD_MS });
   await expect(page.getByText("Signature · 1")).toBeVisible();
   await page.getByRole("tab", { name: "Write" }).click();
   await expect(text).toBeVisible();
@@ -209,7 +209,7 @@ test("a person writes a document by hand, previews it and saves it, and it opens
   // 8. saved, reloaded, the same document
   await page.getByLabel("This document is none of the kinds listed below, which cannot be signed this way.").click();
   await page.getByRole("button", { name: "Save template" }).click();
-  await expect(page).toHaveURL(/\/documents\/templates\/\d+\?saved=1$/, { timeout: 20_000 });
+  await expect(page).toHaveURL(/\/documents\/templates\/\d+\?saved=1$/, { timeout: PAGE_LOAD_MS });
   await page.reload();
   await hydrated(page);
   await expect(page.getByLabel("Write it here")).toBeChecked();
@@ -494,7 +494,7 @@ test("on a phone the page keeps a page's shape, values stay inside it, the caret
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
   await page.getByRole("tab", { name: "Preview pages" }).click();
-  await expect(page.getByText("Page 1 of 1")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("Page 1 of 1")).toBeVisible({ timeout: PAGE_LOAD_MS });
   await page.getByRole("tab", { name: "Write" }).click();
   await page.getByLabel("This document is none of the kinds listed below, which cannot be signed this way.").click();
   await page.getByRole("button", { name: "Save template" }).click();

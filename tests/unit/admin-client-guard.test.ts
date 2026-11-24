@@ -49,6 +49,8 @@ const ALLOWED = [
   // Task 84a (ruling 53): the signer link has no user, like /d/; its helpers read the sealed contract and store the signed copy, and the
   // send action reads the member's own upload (signing_document_key checks the member uploaded it) and calls the service-role steps
   "src/app/(public)/s/**",
+  // Task ES-2a: the Verify page's lookup by a file's SHA-256 (signing_verify, the service role's only): no user, like /s/
+  "src/app/(public)/verify/**",
   "src/lib/signing/**",
   "src/lib/actions/signing.ts",
   // Task 84b (Ruling EN149): the staff download of a signed copy. vault_open, with the member's own session, checks the vault power, a
@@ -78,6 +80,10 @@ const ALLOWED = [
   // the client its own getClient already reached, to show the button
   "src/lib/actions/conversations.ts",
   "src/app/(app)/clients/*/conversations/page.tsx", // [clientId] reads as a glob class, so *
+  // AIO-1 fix round 2 (correctness F3): Settings, AI. The member's own session reads the client and the page refuses anyone but owners and
+  // admins first; only then does the service role say, read only and through scopedDb, whether the client has a demo line (demo_prospects is
+  // the owners' to read), so admins see the Demo line job too
+  "src/app/(app)/clients/*/settings/ai/page.tsx",
   // Task 34a: the customer's invoice link has no user, like /s/; its page and view action call invoice_view (service role) with the token,
   // which decides everything (never a draft, never a client in Deleted)
   "src/app/(public)/i/**",
@@ -226,6 +232,9 @@ const ALLOWED = [
   // the live tools, ai_usage_add) and the setup's knowledge pages (DS-3, DS-4)
   "src/lib/demo/**",
   "src/lib/actions/demo-*.ts",
+  // Task F2-P (Ruling EN970): the one read of whether a client is our own agency's (public.own_agency_client, the service role's only), for
+  // a page or action that has already reached the client with the member's own session, through scopedDb
+  "src/lib/clients/own-agency.ts",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 
@@ -285,6 +294,16 @@ test("proposals (Audit Task 14): the send reads the draft's audit with the membe
 // Task DS-4 (EN812 M7, DS-2 review): the demo line's setup reaches the service role in one place, the website pre-fill (its AI guard and
 // count), only through scopedDb; its action checks the owner and reads the prospect with the member's own session first. Save and Make live
 // never reach it (tests/unit/demo/prospect-actions.test.ts runs the actions in that order).
+// AIO-1 fix round 2 (correctness F3): Settings, AI asks the service role one thing, after the owners-and-admins check: whether the client
+// has a demo prospect, a read through scopedDb
+test("Settings, AI: after the owners-and-admins check, the service role only reads whether the client has a demo line, through scopedDb", () => {
+  const page = readFileSync("src/app/(app)/clients/[clientId]/settings/ai/page.tsx", "utf8");
+  expect(page.match(/createAdminSupabase\(\)/g)).toHaveLength(1);
+  expect(page).toContain(`scopedDb(createAdminSupabase(), client.id).select("demo_prospects", "id").limit(1)`);
+  expect(page.indexOf("if (!canManageBilling(await getMemberRoles(), client.agency_id)) notFound();")).toBeGreaterThan(-1);
+  expect(page.indexOf("notFound();")).toBeLessThan(page.indexOf("scopedDb(createAdminSupabase()"));
+});
+
 test("demo line (DS-4): Start checks the owner and reads the prospect as the member before the pre-fill, the one service-role reach, through scopedDb", () => {
   const actions = readFileSync("src/lib/actions/demo-prospects.ts", "utf8");
   const prefill = readFileSync("src/lib/demo/prefill.ts", "utf8");
@@ -400,6 +419,7 @@ const ENGINE_DIRECT_CALLS = [
   "src/app/api/hooks/stripe/platform/[hookKey]/route.ts: rpc stripe_event_done",
   "src/app/api/hooks/stripe/platform/[hookKey]/route.ts: rpc stripe_event_seen",
   "src/app/api/hooks/twilio/inbound/route.ts: from messaging_settings", // the client that owns the Messaging Service (Task 28)
+  "src/app/api/hooks/twilio/inbound/route.ts: from phone_numbers", // F2-O fix round 1 (m7a): a text naming no service: the client of the one number it was sent to
   "src/app/api/hooks/twilio/status/route.ts: from messages", // the message's client, by our own message id (Task 27)
   "src/app/api/hooks/twilio/transcript/route.ts: from call_transcripts", // the transcript by Twilio's GT id, its call and its client's account (Task R4b-3)
   "src/app/api/hooks/twilio/voice/[step]/route.ts: from calls", // the client of the call a recording or a forward leg is for (Task 83, C1)
@@ -1156,10 +1176,13 @@ test("the booking page calls the service-role client only for its definers, and 
 // cross-client claims, and the booker's contact for the refund message (readRecipient, then sendOneOff through scopedDb).
 const BOOKING_PAY_DIRECT_CALLS = [
   "src/lib/booking/pay.ts: from clients",
+  "src/lib/booking/pay.ts: handed to payIds", // Task SEC-1: the pay token's booking, by its kept hash or an old-style link's rule
   "src/lib/booking/pay.ts: handed to readRecipient",
   "src/lib/booking/pay.ts: handed to tellRefunded", // a refund made at the provider: the booker told
   "src/lib/booking/pay.ts: handed to tellRefunded", // fix round 1 M5: nothing left to refund (refunded already): done, the booker told
   "src/lib/booking/pay.ts: rpc booking_holds_release",
+  "src/lib/booking/pay.ts: rpc booking_pay_find", // SEC-1: a pay link's booking by its hash (cross-client: the hash names it)
+  "src/lib/booking/pay.ts: rpc booking_pay_legacy", // SEC-1: an old-style link opens only a booking made before SEC-1
   "src/lib/booking/pay.ts: rpc booking_pay_view",
   "src/lib/booking/pay.ts: rpc booking_refunds_claim",
 ];

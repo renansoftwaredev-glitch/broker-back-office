@@ -4,7 +4,7 @@ import { AUTH_KIND_LABELS } from "../../src/lib/funding/authorizations";
 import { INTAKE_WORDS } from "../../src/lib/funding/intake";
 import { MONEY_WORDS } from "../../src/lib/funding/money";
 import { CHOICE_FIRST, OFFER_WORDS } from "../../src/lib/funding/offers";
-import { MATCH_WORDS, PACKAGE_WORDS, SUBMISSION_STATUS_WORDS } from "../../src/lib/funding/submissions";
+import { MATCH_WORDS, PACKAGE_WORDS, SEND_WORDS, SUBMISSION_STATUS_WORDS } from "../../src/lib/funding/submissions";
 import { LINK_COPY } from "../../src/lib/funding/templates";
 import { addDays, localDate } from "../../src/lib/time";
 import {
@@ -47,6 +47,8 @@ const STAFF_KINDS = KINDS.filter((kind) => kind !== "fee_terms");
 const MONEY_MARKERS = [
   "Commissions, promised and paid", "Fees to invoice", "Commission promised", "$50,000", "$5,000", "funded_cents", "promised_cents", "paid_cents", "late_commissions",
   "to_invoice", "owes a",
+  // F2-A: Fees owed and its card
+  "Fees owed", "to bill or collect", "fees-owed", "late_so_far_cents",
   // fix round 1 M4 (EN719): the lender upkeep line's 30-day funded dollars and the agreement's volume minimum
   "$1,000,000", "volume minimum of",
 ];
@@ -235,6 +237,7 @@ test.describe.serial("Funding HQ", () => {
     await openPhase(page, "Documents");
     form = await expand(page, "Request documents");
     await form.getByRole("checkbox", { name: AUTH_KIND_LABELS.fee_terms }).check();
+    await form.getByRole("radio", { name: "Another fee" }).check(); // F2-B: Which fee starts on the fee agreement
     await form.getByLabel("Fee (%)").fill("10");
     await form.getByLabel("A percent of").selectOption("net_disbursed");
     await form.getByRole("button", { name: "Make the link" }).click();
@@ -288,10 +291,17 @@ test.describe.serial("Funding HQ", () => {
       .getByRole("listitem")
       .filter({ has: page.getByText(EXAMPLE, { exact: true }) });
     await expect(fit).toContainText(`${MATCH_WORDS.fits}, rank 1: 12 months in business (needs 6)`);
-    await fit.locator("summary", { hasText: `Package for ${EXAMPLE}` }).click();
-    await expect(fit.getByRole("radio", { name: "Lender portal" })).toBeChecked();
-    await fit.getByRole("button", { name: MATCH_WORDS.make }).click();
-    await expect(fit.getByRole("status").filter({ hasText: MATCH_WORDS.packaged })).toBeVisible(); // the row's own line (its submissions have theirs)
+    // F2-2b: ticked, then one press of the bar; the dialog says what was packaged
+    await fit.getByRole("checkbox", { name: `${SEND_WORDS.sendTo} ${EXAMPLE}` }).check();
+    await lenders(page).getByRole("button", { name: SEND_WORDS.press(1) }).click();
+    const press = page.getByRole("dialog", { name: SEND_WORDS.press(1) });
+    await expect(press.getByRole("radio", { name: "Lender portal" })).toBeChecked();
+    await press.getByRole("button", { name: SEND_WORDS.package, exact: true }).click();
+    await expect(press.getByRole("heading", { name: SEND_WORDS.made(1, 1) })).toBeFocused();
+    await press.getByRole("button", { name: SEND_WORDS.close }).click();
+    // fix round 1 (EN890, M4): every lender left was packaged, so the bar has gone and focus goes to the phase's heading
+    await expect(lenders(page).getByRole("button", { name: /^Package for / })).toHaveCount(0);
+    await expect(lenders(page).getByRole("heading", { level: 2 }).first()).toBeFocused();
     page = await dealPage();
     await openRows(page);
     const packaged = sentItem(page, SUBMISSION_STATUS_WORDS.packaged!);
@@ -306,16 +316,19 @@ test.describe.serial("Funding HQ", () => {
     await answer(page, SUBMISSION_STATUS_WORDS.offer!);
     await expect(sentItem(page, SUBMISSION_STATUS_WORDS.offer!).getByRole("status").filter({ hasText: OFFER_WORDS.answerSaved })).toBeFocused();
     page = await dealPage();
-    const offers = await openPhase(page, "Offers");
-    const add = block(page, offers, `${OFFER_WORDS.addOffer}: ${EXAMPLE}`);
-    await add.locator("summary").click();
+    // F2-J (ruling EN941, 3): Record an offer sits on the lender's row; the Offers phase publishes
+    const row = await openPhase(page, "Lenders");
+    const record = row.getByLabel(`${OFFER_WORDS.addOffer}: ${EXAMPLE}`, { exact: true });
+    await record.click();
+    const add = record.locator("xpath=.."); // its <details>
     await add.getByLabel("Amount", { exact: true }).fill("50000");
-    await add.getByLabel("Net disbursed", { exact: true }).fill("50000");
-    await add.getByLabel("Total repayment or purchased amount", { exact: true }).fill("62500");
+    await add.getByLabel(MONEY_WORDS.net, { exact: true }).fill("50000");
+    await add.getByLabel("Total payback", { exact: true }).fill("62500");
+    await add.locator("summary", { hasText: OFFER_WORDS.moreFromLender }).click(); // F2-2a: the lender's own words are folded
     await add.getByLabel("Holdback, as stated", { exact: true }).fill("12% of daily card sales");
     await add.getByLabel("Rate or factor, as stated", { exact: true }).fill("1.25 factor");
-    await add.getByLabel(OFFER_WORDS.basis, { exact: true }).fill("50000");
     await add.getByRole("button", { name: OFFER_WORDS.saveOffer }).click();
+    const offers = await openPhase(page, "Offers");
     const card = offers.getByRole("article", { name: `Offer from ${EXAMPLE}` });
     await expect(card).toContainText(OFFER_WORDS.draft);
     await upload(await openPhase(page, "Documents"), "Lender disclosure", "Example disclosure.pdf");
@@ -376,6 +389,8 @@ test.describe.serial("Funding HQ", () => {
     // Funding HQ, first in the funding client's sidebar after Home and its Results (Task 96: the funding group comes before Customers;
     // Task 91: Results sits with Home)
     const nav = page.getByRole("navigation", { name: "Main" });
+    // UI-1 fix round 1 (EN860, I4): on a deal page the menu opens the group holding it (Customers); Funding opens with its heading
+    await nav.getByRole("button", { name: /^Funding/ }).click();
     await expect(nav.getByRole("link").nth(2)).toHaveText("Funding HQ");
     await nav.getByRole("link", { name: "Funding HQ", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${hqPath()}$`));
@@ -387,10 +402,21 @@ test.describe.serial("Funding HQ", () => {
     await expect(headline(page)).toContainText("No files are open.");
     await expect(stop(page, "Funded")).toContainText("None open; 1 funded this month");
     await expect(stop(page, "Funded")).toHaveAttribute("href", `/clients/${clientId}/pipelines?pipeline=${businessFunding()}&phase=funded`);
-    // commissions by the month the file funded, and the fee still to invoice (10% of the net disbursed)
+    // commissions by the month the file funded
     const ledger = page.getByRole("table", { name: /^Commissions by the month the files funded/ });
     await expect(ledger.getByRole("row").filter({ has: page.getByRole("rowheader", { name: new RegExp(`^${monthName()}`) }) })).toContainText("$50,000");
-    await expect(page.getByRole("region", { name: "Commissions, promised and paid" })).toContainText("Fees to invoice from January: $5,000");
+    // F2-A: Fees owed replaces "Fees to invoice from ...": the fee not billed yet (10% of the net disbursed), its next step on the deal, and
+    // the needs-you card that counts it
+    await expect(page.getByRole("region", { name: "Commissions, promised and paid" })).not.toContainText("Fees to invoice");
+    const owed = page.getByRole("region", { name: "Fees owed" });
+    await expect(owed).toContainText("Fees from funded files not paid yet, oldest due first.");
+    await expect(owed.getByRole("listitem")).toHaveCount(1);
+    await expect(owed.getByRole("listitem")).toContainText("Dana Baker$5,000 fee");
+    await expect(owed.getByRole("listitem")).toContainText("Not billed yet");
+    await expect(owed.getByRole("link", { name: "Record the bill you sent for Dana Baker" })).toHaveAttribute("href", `/clients/${clientId}/opportunities/${dealId}#phase-funded`);
+    await expect(page.locator("#needs")).toContainText("1 fee to bill or collect");
+    await expect(page.locator("#needs")).toContainText("Dana Baker's $5,000 fee is not billed yet.");
+    await expect(page.locator("#needs").getByRole("link", { name: /See the fees/ })).toHaveAttribute("href", "#fees-owed");
     // the scorecard: components only, the money columns for a money holder
     const example = scoreRow(page, EXAMPLE);
     await expect(example).toContainText("100%");
@@ -433,6 +459,8 @@ test.describe.serial("Funding HQ", () => {
     // the sentence counts for a member without the money grant; the facts name the stuck file's days in its stage (C437)
     await expect(staff.getByRole("heading", { level: 2, name: `1 file funded so far in ${monthName()}.` })).toBeVisible();
     await expect(headline(staff)).toContainText("1 file is open. One has sat 10 days in Docs Needed.");
+    // UI-1 (EN858): the open files' count opens them, on the Business funding board
+    await expect(headline(staff).getByRole("link", { name: "1 file", exact: true })).toHaveAttribute("href", `/clients/${clientId}/pipelines?pipeline=${businessFunding()}`);
     await expect(stop(staff, "Documents")).toContainText("1 stuck, 10 days");
     await expect(stop(staff, "Documents")).toHaveAccessibleName(/^Phase 2 of 6, Documents, needs you: 1 open file/);
     // the stuck file is a card of Needs you, with one button to the file
@@ -548,6 +576,10 @@ test.describe.serial("Funding HQ", () => {
        values (${clientId}, 'opportunity', 'lead_source', 'Lead source', 'dropdown', '["Phone", "Partner"]', true, 999) returning id`,
     );
     const page = await open("owner", hqPath());
+    // F2-H (Nice to have 1): the public online application's link, with Copy, for every member who reaches the client
+    const online = page.getByRole("region", { name: "Your online application" });
+    await expect(online).toContainText(/\/apply\/[a-z0-9-]+/);
+    await expect(online.getByRole("button", { name: "Copy the online application link" })).toBeVisible();
     await page.getByRole("link", { name: "New deal" }).click();
     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/funding/apply$`));
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("New application");
@@ -560,11 +592,13 @@ test.describe.serial("Funding HQ", () => {
     await page.getByLabel("Legal business name").fill(FIELD_CO);
     await page.getByLabel("Kind of business").selectOption("LLC");
     await page.getByLabel("Industry", { exact: true }).fill("Bakery");
-    await page.getByLabel("State", { exact: true }).selectOption("IL");
+    // F2-C1: the staff form has a State in the home address too; the business's is in its own group
+    await page.getByRole("group", { name: "Where the business is" }).getByLabel("State", { exact: true }).selectOption("IL");
     await page.getByLabel("Month", { exact: true }).selectOption("01");
     await page.getByLabel("Year", { exact: true }).fill("2020");
     await page.getByLabel("Average monthly sales").fill("15,000");
-    await page.getByRole("radio", { name: "No" }).check();
+    // F2-H (Nice to have 2): no count of advances is asked; the deal's advances card holds the rows
+    await expect(page.getByRole("radiogroup", { name: "An open advance or business loan right now?" })).toHaveCount(0);
     await page.getByLabel("Personal credit score, roughly").selectOption("650-699");
     await page.getByLabel("Amount", { exact: true }).fill("40,000");
     await page.getByLabel("What the money is for").fill("A new oven");
@@ -587,6 +621,14 @@ test.describe.serial("Funding HQ", () => {
         `select o.custom ->> 'lead_source' as source, (select count(*)::int from public.companies where client_id = ${clientId} and name = '${FIELD_CO}') as companies from public.opportunities o where o.id = ${made}`,
       ),
     ).toEqual([{ source: "Phone", companies: 1 }]);
+    // F2-H (Must fix 1): the phone file has the applicant's link, as the online application makes one, issued, and no advances count
+    const links = localQuery<{ source: string; issued: boolean; asks: string; count: unknown }>(
+      `select l.source, l.issued_at is not null as issued, (select string_agg(coalesce(r.authorization_kind, r.item_key, r.kind), ',' order by r.position) from public.document_requests r where r.link_id = l.id) as asks,
+              o.custom -> 'existing_advances' as count
+       from public.document_links l join public.opportunities o on o.id = l.opportunity_id where l.opportunity_id = ${made}`,
+    );
+    expect(links).toMatchObject([{ source: "staff", issued: true, count: null }]);
+    expect(links[0]!.asks).toMatch(/^details,bank_statements,owner_id,.*fee_terms,application$/); // the sharing and credit boxes ride when their texts are published
     localQuery(`delete from public.field_definitions where client_id = ${clientId} and key = 'lead_source' returning id`);
   });
 
@@ -614,6 +656,8 @@ test.describe.serial("Funding HQ", () => {
         for (const action of [page.getByRole("link", { name: "New deal" }), page.getByRole("button", { name: /^Start the application/ })]) {
           expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(44); // fix round 1 I2: the program seeded above, so both are there
         }
+        // F2-A: Fees owed at 390 px, for the money holder only
+        await expect(page.getByRole("region", { name: "Fees owed" })).toHaveCount(who === "owner" ? 1 : 0);
         await shot(page, `hq-${who === "owner" ? "money" : "staff"}${suffix}-390`);
         if (!suffix) await axe(page);
       }

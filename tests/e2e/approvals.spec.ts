@@ -7,6 +7,8 @@ import { addContact, createClientAsAdmin, createMember, deleteClientsNamed, dele
 // single agency, with a client that has one run waiting for an owner's or admin's approval of an AI-drafted reply. The sidebar's
 // "Approvals" says one is waiting; the owner reads the draft, edits a word and approves it in one click; the count goes away. Staff, who
 // cannot decide an owner-or-admin approval, see nothing waiting.
+// AIO-1 Part B (B1): "Needs changes" sends a draft back with a note (the next tick writes it again: tests/integration/approvals.test.ts),
+// "Escalate" hands one to the owners with a note, and a missing draft cannot be approved.
 const ownerEmail = "e2e-approvals-owner@example.com";
 const staffEmail = "e2e-approvals-staff@example.com";
 const CLIENT = "E2E Approvals";
@@ -79,6 +81,49 @@ test.describe.serial("approvals", () => {
     const { wait, vars } = await runWaitAndVars(runId);
     expect(wait.fired).toBe("approval.decided");
     expect(vars.approved).toEqual({ reply: DRAFT.replace("loved", "enjoyed") });
+  });
+
+  test("Needs changes sends a draft back with a note; Escalate hands one to the owners; a missing draft cannot be approved", async ({ page }) => {
+    const bea = await addContact(clientId, "Bea", "Changes", "bea@example.test");
+    const cy = await addContact(clientId, "Cy", "Escalates", "cy@example.test");
+    const dee = await addContact(clientId, "Dee", "Missing", "dee@example.test");
+    const beaRun = await seedApprovalWait(clientId, bea, DRAFT);
+    const cyRun = await seedApprovalWait(clientId, cy, DRAFT);
+    await seedApprovalWait(clientId, dee, "");
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/approvals`);
+
+    // Needs changes: a note is needed; sent back, the message leaves the list until its new draft is written
+    const beaCard = page.getByRole("article", { name: "Message for Bea Changes" });
+    await beaCard.getByRole("button", { name: "Needs changes", exact: true }).click();
+    const note = beaCard.getByLabel("What should change?");
+    await expect(note).toBeVisible();
+    await axe(page);
+    await beaCard.getByRole("button", { name: "Send back", exact: true }).click();
+    await expect(note).toHaveAccessibleDescription(/Say what should change/);
+    await note.fill("Mention the spring check.");
+    await beaCard.getByRole("button", { name: "Send back", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Sent back" })).toHaveText("Sent back: a new draft for Bea Changes comes back here within a minute or two.");
+    await expect(beaCard).toHaveCount(0);
+    const back = await runWaitAndVars(beaRun);
+    expect([back.wait.fired, back.wait.note]).toEqual(["approval.changes", "Mention the spring check."]);
+
+    // Escalate: with a note; it stays here for the owner, says who sent it, and cannot be escalated again
+    const cyCard = page.getByRole("article", { name: "Message for Cy Escalates" });
+    await cyCard.getByRole("button", { name: "Escalate", exact: true }).click();
+    await cyCard.getByLabel("Note for the owner (optional)").fill("Check the tone.");
+    await cyCard.getByRole("button", { name: "Escalate to an owner", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Escalated" })).toHaveText("Escalated: the message for Cy Escalates waits for an owner.");
+    await expect(cyCard).toContainText(`Escalated to an owner by ${ownerEmail}: "Check the tone."`);
+    await expect(cyCard.getByRole("button", { name: "Escalate", exact: true })).toHaveCount(0);
+    expect((await runWaitAndVars(cyRun)).wait.escalated).toMatchObject({ note: "Check the tone." });
+
+    // a blank draft is never approved: the card says why, and Approve is off
+    const deeCard = page.getByRole("article", { name: "Message for Dee Missing" });
+    await expect(deeCard).toContainText('The draft "reply" is missing, so this cannot be approved. Choose Needs changes for a new draft, or reject it.');
+    await expect(deeCard.getByRole("button", { name: "Approve and send", exact: true })).toBeDisabled();
+    await axe(page);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 
   test("the Approvals page works at 375 px without sideways scroll", async ({ page }) => {

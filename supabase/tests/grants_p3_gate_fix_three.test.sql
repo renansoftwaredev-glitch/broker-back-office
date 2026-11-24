@@ -13,12 +13,12 @@ do $$ begin
   delete from public.agencies;
 end $$;
 
--- Phase 3 Task 42c (gate-3c-review.md M-1, M-2; eval gaps 1 and 4; ruling G3C-d; 20261115004220_grants_gate_fix_three.sql): a code pattern
+-- Phase 3 Task 42c (gate-3c-review.md M-1, M-2; eval gaps 1 and 4; ruling G3C-d; 20261124000137_grants_gate_fix_three.sql): a code pattern
 -- cites exactly the award records linked to the grant (never a selection, as grant_profile_save holds the research's patterns), and its
 -- computed value is the one private.grant_pattern_value gives over grant_award_pattern_numbers for its kind and filters, or
 -- private.grant_claim_valid refuses it (pattern_sources). checkBrief holds the same rule (tests/unit/grants/check-brief.test.ts), and the two
 -- value functions answer one shared case table (grants_p3_twin_cases.test.sql).
--- Part 4 (20261115004225_grants_gate_fix_three_b.sql): the consent check fits Task 51's invoker packet without telling a caller about a
+-- Part 4 (20261124000138_grants_gate_fix_three_b.sql): the consent check fits Task 51's invoker packet without telling a caller about a
 -- workspace they do not reach (M-6); a rule a brief cites, rejected or decided again, makes the brief stale (M-7); and the daily run tells
 -- owners and admins once when a rule that opens drafting has a source whose licence term ended by date (carry T32).
 -- Fixtures (superuser; rolled back): agency A (AA admin, AS staff on the workspace, AU staff assigned to the client but not the workspace)
@@ -198,10 +198,10 @@ select private.grant_research_daily();
 select is(array(select i.title || ' ' || (r.source_changed_at is not null) from grant_ai_use_rules r join grant_knowledge_items i on i.id = r.item_id order by i.title),
   array['Current guide false', 'Ended guide true', 'Strict guide false'],
   'carry T32: the daily run marks a rule that opens drafting once its source''s licence term ended by date; a strict rule only limits, and a term not ended stays');
-select is(pg_temp.told(), '22222222-2222-2222-2222-222222222222 An AI rule needs checking: its source document''s licence has ended. 1',
+select is(pg_temp.told(), '22222222-2222-2222-2222-222222222222 An AI rule needs checking: its source document''s license has ended. 1',
   'the agency''s owners and admins are told, in these words (one notice each: repeats 1)');
 select private.grant_research_daily();
-select is(pg_temp.told(), '22222222-2222-2222-2222-222222222222 An AI rule needs checking: its source document''s licence has ended. 1',
+select is(pg_temp.told(), '22222222-2222-2222-2222-222222222222 An AI rule needs checking: its source document''s license has ended. 1',
   '... once: the next day''s run tells no one again (no repeat)');
 select is((select link from notifications where engine_key like 'grant_ai_rule_licence:%'),
   '/clients/' || (select id from clients where name = 'FA') || '/grants/' || pg_temp.grant_id() || '/research', 'the notice opens the grant''s Funder research');

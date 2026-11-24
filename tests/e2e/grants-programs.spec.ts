@@ -3,7 +3,7 @@ import { dayIn } from "@/lib/format";
 import { addDays, localDate } from "@/lib/time";
 import { type AnthropicMock, startAnthropicMock } from "../integration/mocks/anthropic";
 import { ANTHROPIC_MOCK_PORT } from "./app-url";
-import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
+import { axe, type Credentials, hydrated, localQuery, loginWithMfa, openMenu } from "./helpers";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp, superuser } from "./users";
 
 // Programs to verify (grant intelligence Phase 3 Task 44, spec §12.2 to §12.4, §15.7, §16.1, §16.3; task-44-carries.md; rulings T44-a, T44-b).
@@ -108,6 +108,7 @@ test.describe.serial("programs to verify", () => {
   test("staff see Programs to verify, empty at first, add a lead from the Finder's Add a program lead, and the menu counts it", async ({ page }) => {
     await loginWithMfa(page, staff);
     await open(page, base);
+    await openMenu(page); // UI-1: the menu's other groups are folded
     await menu(page).getByRole("link", { name: "Programs to verify", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${base}/programs$`));
     await hydrated(page);

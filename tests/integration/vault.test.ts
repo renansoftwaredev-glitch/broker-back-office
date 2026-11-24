@@ -101,7 +101,7 @@ test("the owner opens it after a fresh verify; the object at the signed URL unse
   as(owner);
   const opened = await openVaultItem({ kind: "document", id: documentId, reason: "submission", reason_text: "" });
   if (!opened.ok || !("url" in opened.data)) throw new Error(`not opened: ${JSON.stringify(opened)}`);
-  expect(opened.data).toEqual({ url: expect.any(String), key: expect.any(String), file_name: "bank-statement-1.pdf", class: "bank_statement" });
+  expect(opened.data).toEqual({ url: expect.any(String), key: expect.any(String), file_name: "bank-statement-1.pdf", class: "bank_statement", mime: "application/pdf" }); // SEC-1: the row's type, checked again on open
   const response = await fetch(opened.data.url);
   expect(response.ok).toBe(true);
   const sealed = new Uint8Array(await response.arrayBuffer());

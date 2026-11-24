@@ -1,0 +1,334 @@
+{
+  "recorded": "live 2026-11-24",
+  "kind": "grant_extract",
+  "key": "nih-par-25-439#6",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 9817,
+    "output": 8310
+  },
+  "costMicrocents": 20546800,
+  "input": "Document: Community-Partnered Nursing Research Centers (P20 Clinical Trial Optional) (nofo)\nSection: Section IV. Application and Submission Information (application_contents)\n<document>\nSection IV. Application and Submission Information 1. Requesting an Application Package The application forms package specific to this opportunity must be accessed through ASSIST or an institutional system-to-system solution. A button to apply using ASSIST is available in Part 1 of this NOFO. See the administrative office for instructions if planning to use an institutional system-to-system solution. 2. Content and Form of Application Submission It is critical that applicants follow the Multi-Project (M) Instructions in the How to Apply - Application Guide, except where instructed in this notice of funding opportunity to do otherwise and where instructions in the How to Apply - Application Guide are directly related to the Grants.gov downloadable forms currently used with most NIH opportunities. Conformance to the requirements in the How to Apply - Application Guide is required and strictly enforced. Applications that are out of compliance with these instructions may be delayed or not accepted for review. Page Limitations All page limitations described in the How to Apply- Application Guide and the Table of Page Limits must be followed. Component Component Type for Submission Page Limit Required/Optional Minimum Maximum Overall Overall 12 Required 1 1 Admin Core Admin Core 12 Required 1 1 Pilot Core Core 6 Required 1 1 Pilot Project Project 6 Required 1 3 Capacity Building Core Core 6 Required 1 1 Instructions for the Submission of Multi-Component Applications The following section supplements the instructions found in How to Apply- Application Guide and should be used for preparing a multi-component application. The application should consist of the following components: Overall Administrative Core Pilot Core Pilot Project(s) Capacity Building Core Overall Component When preparing the application, use Component Type 'Overall'. All instructions in the How to Apply - Application Guide must be followed, with the following additional instructions, as noted. SF424(R&R) Cover (Overall) Complete entire form. PHS 398 Cover Page Supplement (Overall) Note: Human Embryonic Stem Cell lines from other components should be repeated in cell line table in Overall component. Research & Related Other Project Information (Overall) Follow standard instructions. Facilities and Other Resources: Describe the existing environment and facilities available to the Center. The Institutional Commitment at the applicant institution will be a major consideration in ensuring the goals of the Center. The parent institution should recognize the Center as a formal organizational component and provide documented evidence of space dedicated to the needs of the Center, protected time to devote to Center activities, staff recruitment, dedicated equipment, or other financial support for the proposed Center. The parent institution should provide assurance of its commitment to continuing support of the Center in the event of a change in directorship and a well-defined plan for this eventuality should be in place. Other Attachments: Grant Support: Please title this attachment \"Grant Support\". There should be four sections to this attachment: \"Active Grant Support\", \"Related Grant Support\", \"Other Grant Support\", and \"Pending Grant Support\". Under \"Active Grant Support\" list all current Federal and non-federal grant support for the Center investigators. Complete and organize alphabetically by the last name of the Center investigator who is listed as the contact Program Director/Principal Investigator (PD/PI) on the grant. Include Supporting Organization/Grant Numbers, Complete Grant Title, Project Period, Annual Direct Costs). Applicants are strongly encouraged to provide this in a table format. The \"Related Current Grant Support\" table should include a brief description of each project and how it relates to community-engaged research. \"Other Grant Support\"' should include infrastructure/services grants (other Centers) and other grants awarded to the SON/CON that would not be direct users of Center services. \"Pending Grant Support\" should provide information on pending support for Center investigators. Center Collaborations: Please title this attachment \"Center Collaborations\" and organize alphabetically by name. List all individuals and organizations affiliated with the Center. Provide primary affiliation, key words for research interests, names of other Center members who are collaborators (through publications, grants or research projects), the number of collaborative publications (only those relevant to the Center), and how their work relates to the theme of the Center and the objectives of this NOFO. Include existing community partners, listing their organization, role, and areas of expertise. Applicants are strongly encouraged to use a table format. Project/Performance Site Locations (Overall) Enter primary site only. A summary of Project/Performance Sites in the Overall section of the assembled application image in eRA Commons compiled from data collected in the other components will be generated upon submission. Research and Related Senior/Key Person Profile (Overall) Include only the Project Director/Principal Investigator (PD/PI) and any multi-PDs/PIs (if applicable to this NOFO) for the entire application. The Center Director (PD/PI/Contact PI) must be a nurse and hold a research doctorate degree. The applicant must also be a faculty member at the applicant School/College of Nursing (SON/CON). Because the NINR P20 Exploratory Center has a large and complex administrative structure, the Center Director must have strong leadership abilities and demonstrate proficiency in managing large, multi-component programs. The Center Director should be an experienced scientist with a proven track record for obtaining NIH or other funding at a similar scale (e.g., NIH R01, P01 or U-series awards or other significant peer-reviewed funding from Federal or private sources). The Center Director must be able to coordinate, integrate, and provide guidance in the establishment of new programs in nursing research. Only the contact PD/PI must be a nurse and hold a research doctorate degree. A community member or representative of a community organization must be included as a co-investigator and key personnel of the Overall application and be included in the Internal Executive Committee. A summary of Senior/Key Persons followed by their Biographical Sketches in the Overall section of the assembled application image in eRA Commons will be generated upon submission. Budget (Overall) The only budget information included in the Overall component is the Estimated Project Funding section of the SF424 (R&R) Cover. A budget summary in the Overall section of the assembled application image in eRA Commons compiled from detailed budget data collected in the other components will be generated upon submission. PHS 398 Research Plan (Overall) Introduction to Application: For Resubmission and Revision applications, an Introduction to Application is required in the Overall component. Specific Aims: Describe the overall specific aims of the Center. Research Strategy: The research strategy should: Describe the rationale for the Center including the resources that will be used to build interdisciplinary research capacity for nurse researchers to support a community-partnered research portfolio at the institution. Describe existing community partnerships and the milestones for community engagement in each year of the award. Describe the overall Organization and Management Plan for the Center which should clearly convey the strategy by which the goals of the Center will be met and will be aligned with NINR's research lenses. Describe the structure and plans for the Center, including: An Internal Executive Committee, consisting of all PI(s), the heads of all proposed Center Cores and Programs, a community co-investigator, and appropriate business official(s), should be established to assist the Center PI(s) in the allocation of Center resources, the identification and selection of key personnel, and the planning and execution of Center activities. Other members may be added to the Executive Committee at the Director's discretion. A Community Advisory Board (CAB), including representatives of community-partner organizations should be established to assure that the Center reflects the principle of community-partnered research. The CAB should be integrated into the planning, implementation, evaluation, and dissemination of all Center activities. Details about the planned activities and evaluation of the CAB should be included in the Administrative Core. A Scientific and Operational Advisory Committee (SOAC) of scientists and administrators should be established to provide guidance on selection of pilots and scientific advancement, and for efficient operation of the Center, and plans for sustainability. Details about the planned activities and evaluation of the SOAC should be included in the Administrative Core. Describe the coordination and interaction among the Administrative Core, the Pilot Core, the Pilot Projects, and the Capacity Building Core. Provide a justification and description for each component in terms of the overall goals of the Center. State how Center resources will provide a unique contribution to the research infrastructure at the applicant School or College of Nursing. If applicable, a MPI leadership plan that describes the roles, responsibilities, communication plans, process for making decisions on scientific direction, and procedures for resolving conflicts between the overall MPIs should be included in the overall plan. Letters of Support: Overall letters of support should be obtained from individuals, institutions, and community organizations providing resources to the Center. Letters from the Institution, Dean of the College/School of Nursing, the Community Advisory Board, and the Scientific and Operational Advisory Committee members must be included. The letter of support from the Institution should include the commitment to continuing support of the Center in the event of a change in Directorship and support for the implementation and sustainability of the Center. Letters of support from community partners should include a statement of commitment to the Center. Resource Sharing Plan: Individuals are required to comply with the instructions for the Resource Sharing Plans as provided in the How to Apply - Application Guide. Other Plan(s): All instructions in the How to Apply- Application Guide must be followed, with the following additional instructions: All applicants planning research (funded or conducted in whole or in part by NIH) that results in the generation of scientific data are required to comply with the instructions for the Data Management and Sharing Plan. All applications, regardless of the amount of direct costs requested for any one year, must address a Data Management and Sharing Plan. Appendix: Only limited items are allowed in the Appendix. Follow all instructions for the Appendix as described in How to Apply- Application Guide; any instructions provided here are in addition to the How to Apply - Application Guide instructions. Appendices titled \"Grant Support\" and \"Center Collaborations\" must be included. PHS Human Subjects and Clinical Trials Information (Overall) When involving human subjects research, clinical research, and/or NIH-defined clinical trials follow all instructions for the PHS Human Subjects and Clinical Trials Information form in the How to Apply - Application Guide, with the following additional instructions: If you answered \"Yes\" to the question \"Are Human Subjects Involved?\" on the R&R Other Project Information form, there must be at least one human subjects study record using the Study Record: PHS Human Subjects and Clinical Trials Information form or a Delayed Onset Study record within the application. The study record(s) must be included in the component(s) where the work is being done, unless the same study spans multiple components. To avoid the creation of duplicate study records, a single study record with sufficient information for all involved components must be included in the Overall component when the same study spans multiple components. Study Record: PHS Human Subjects and Clinical Trials Information All instructions in the How to Apply - Application Guide must be followed. Human subjects and clinical trials Information for the Pilot(s) should be included in the \"Pilot Project\" section of the application, unless the project with human subjects information spans multiple components of the Center (e.g., the Pilot Core and the Capacity Building Core). Human subjects and clinical trials information for the delayed onset Pilots 2 and 3 should be entered into the Pilot Core, unless the information of the pilot spans multiple components of the Center. Delayed Onset Study Note: Delayed onset does NOT apply to a study that can be described but will not start immediately (i.e., delayed start). All instructions in the How to Apply- Application Guide must be followed. Pilots not proposed in this application (e.g., pilot 2 & 3) will be delayed onset and will require prior approval from NINR as per NIH policy. PHS Assignment Request Form (Overall) All instructions in the How to Apply- Application Guide must be followed. Administrative Core When preparing your application, use Component Type 'Admin Core.' All instructions in the How to Apply- Application Guide must be followed, with the following additional instructions, as noted. SF424 (R&R) Cover (Administrative Core) Complete only the following fields: Applicant Information Type of Applicant (optional) Descriptive Title of Applicant's Project Proposed Project Start/Ending Dates Research & Related Other Project Information (Administrative Core) Human Subjects: Answer only the 'Are Human Subjects Involved?' and 'Is the Project Exempt from Federal regulations?' questions. NOTE: No human subjects activities take place in the Administrative Core. Project Narrative: Do not complete. Note: ASSIST screens will show an asterisk for this attachment indicating it is required. However, eRA systems only enforce this requirement in the Overall component and applications will not receive an error if omitted in other components. Project /Performance Site Location(s) (Administrative Core) List all performance sites that apply to the specific component. Note: The Project Performance Site form allows up to 300 sites, prior to using additional attachment for additional entries. Research & Related Senior/Key Person Profile (Administrative Core) In the Project Director/Principal Investigator section of the form, use Project Role of 'Other' with Category of 'Project Lead' and provide a valid eRA Commons ID in the Credential field. In the additional Senior/Key Profiles section, list Senior/Key persons that are working in the component. Include a single Biographical Sketch for each Senior/Key person listed in the application regardless of the number of components in which they participate. When a Senior/Key person is listed in multiple components, the Biographical Sketch can be included in any one component. If more than 100 Senior/Key persons are included in a component, the Additional Senior Key Person attachments should be used. The Center Director (contact PD/PI) must also be the Administrative Core Director. A community member or representative from a community organization must serve as a co-investigator and key personnel overall. The complex nature of administrative requirements of Centers will necessitate the assistance of a person with business management expertise. It is important that such an official is identified and is directly involved with the fiscal aspects of the application and grant. An appropriate amount of this individual's time and effort should be committed for this purpose. The institutional business official should be a member of the internal Center Executive Committee. The business official should be involved in the budgeting process and should provide consultation in matters of fiscal administration and evaluate such issues as equipment on hand versus that requested for the Core facilities. Additionally, this institutional official can assist the Center PI(s) in determining the compliance with NIH research guidelines. Budget (Administrative Core) Budget forms appropriate for the specific component will be included in the application package. The Administrative Core Director (Center Director) must contribute no less than 1.8 person months out of 12 months (15% time and effort) to the Center's activities. The Administrative Core budget must include travel expenses for the Center PI(s), Core Directors (as necessary), key community partners and the current Pilot PIs community co-investigators to attend each annual NINR Center Meeting. The budget should include appropriate compensation for the community member listed as a co-investigator and for any community members serving on the Internal Executive Committee. Note: The R&R Budget form included in many of the component types allows for up to 100 Senior/Key Persons in section A and 100 Equipment Items in section C prior to using attachments for additional entries. All other SF424 (R&R) instructions apply. PHS 398 Research Plan (Administrative Core) Specific Aims: The specific aims for the Administrative Core should be described. Research Strategy: Clearly state how the Administrative Core will contribute to the goals of the Center and outline interactions of the Administrative Core with each of the other Cores. Provide an overview of how the Administrative Core will play a key role in the coordination and functioning of the Center, including managing the overall activities of the Center, including developing, promoting, and managing use of Center resources. The Administrative Core must contain the following: A presentation of the administrative structure. Include the role of the Administrative Core in 1) establishing and maintaining all collaborations, and 2) working with the institution and local regulatory bodies to ensure that the research complies with appropriate regulations and guidelines governing studies involving human subjects research. A description of how the Administrative Core will ensure the synthesis of findings and activities from research projects and cores. A process must be in place, and should be described in the application, that would be used to recommend a qualified successor to the Director, if needed. The Administrative Core must describe how they will meet their responsibilities to: Review utilization of funds, including funds for pilot projects, Cores, and other Center activities, and assure the appropriate expenditure of funds. Optimize the utilization of the shared resources of the Center, such as all Core resources. Develop and execute a Center evaluation plan that includes ongoing evaluation of all Center activities. Develop and execute a sustainability plan that includes ongoing evaluation of the progress toward: 1) Outcomes for sustaining science including leveraging additional research grants and products; 2) Outcomes for sustaining infrastructure including leveraging resources for short-term continuation such as a business model approach, development of an effective budget model, cost sharing, partnerships with other Centers and, 3) Outcomes for sustaining science including publications, presentations, policy briefs, measurement methods and scientific methods. The organization of the Administrative Core must encompass a supportive structure sufficient to accomplish the following: Coordinate and integrate the Center components and activities. Review the utilization and quality of Core resources. Review utilization of funds, including funds for pilot projects and other Core(s) activities, and assure the appropriate expenditure of these funds. Establish a Center web page, with the Administrativ\n</document>",
+  "output": {
+    "items": [
+      {
+        "part": "eligibility",
+        "text": "The Center Director (PD/PI/Contact PI) must be a nurse and hold a research doctorate degree.",
+        "quote": "The Center Director (PD/PI/Contact PI) must be a nurse and hold a research doctorate degree.",
+        "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+      },
+      {
+        "part": "eligibility",
+        "text": "The applicant must also be a faculty member at the applicant School/College of Nursing (SON/CON).",
+        "quote": "The applicant must also be a faculty member at the applicant School/College of Nursing (SON/CON).",
+        "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+      },
+      {
+        "part": "eligibility",
+        "text": "Only the contact PD/PI must be a nurse and hold a research doctorate degree.",
+        "quote": "Only the contact PD/PI must be a nurse and hold a research doctorate degree.",
+        "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+      },
+      {
+        "part": "eligibility",
+        "text": "The Center Director must have strong leadership abilities and demonstrate proficiency in managing large, multi-component programs, because the NINR P20 Exploratory Center has a large and complex administrative structure.",
+        "quote": "Because the NINR P20 Exploratory Center has a large and complex administrative structure, the Center Director must have strong leadership abilities and demonstrate proficiency in managing large, multi-component programs.",
+        "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+      },
+      {
+        "part": "eligibility",
+        "text": "The Center Director should be an experienced scientist with a proven track record for obtaining NIH or other funding at a similar scale.",
+        "quote": "The Center Director should be an experienced scientist with a proven track record for obtaining NIH or other funding at a similar scale",
+        "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+      },
+      {
+        "part": "eligibility",
+        "text": "The Center Director must be able to coordinate, integrate, and provide guidance in the establishment of new programs in nursing research.",
+        "quote": "The Center Director must be able to coordinate, integrate, and provide guidance in the establishment of new programs in nursing research.",
+        "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+      },
+      {
+        "part": "eligibility",
+        "text": "A community member or representative of a community organization must be included as a co-investigator and key personnel of the Overall application and be included in the Internal Executive Committee.",
+        "quote": "A community member or representative of a community organization must be included as a co-investigator and key personnel of the Overall application and be included in the Internal Executive Committee.",
+        "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+      },
+      {
+        "part": "eligibility",
+        "text": "The Center Director (contact PD/PI) must also be the Administrative Core Director.",
+        "quote": "The Center Director (contact PD/PI) must also be the Administrative Core Director.",
+        "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+      },
+      {
+        "part": "application_instruction",
+        "text": "The application forms package for this opportunity must be accessed through ASSIST or an institutional system-to-system solution.",
+        "quote": "The application forms package specific to this opportunity must be accessed through ASSIST or an institutional system-to-system solution.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Applicants must follow the Multi-Project (M) Instructions in the How to Apply - Application Guide, except where this notice instructs otherwise and where Guide instructions are directly related to the Grants.gov downloadable forms.",
+        "quote": "It is critical that applicants follow the Multi-Project (M) Instructions in the How to Apply - Application Guide, except where instructed in this notice of funding opportunity to do otherwise and where instructions in the How to Apply - Application Guide are directly related to the Grants.gov downloadable forms currently used with most NIH opportunities.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Conformance to the How to Apply - Application Guide is required and strictly enforced, and applications out of compliance may be delayed or not accepted for review.",
+        "quote": "Conformance to the requirements in the How to Apply - Application Guide is required and strictly enforced. Applications that are out of compliance with these instructions may be delayed or not accepted for review.",
+        "value_json": null
+      },
+      {
+        "part": "submission_rule",
+        "text": "All page limitations described in the How to Apply- Application Guide and the Table of Page Limits must be followed.",
+        "quote": "All page limitations described in the How to Apply- Application Guide and the Table of Page Limits must be followed.",
+        "value_json": "{\"kind\":\"page_limit\",\"number\":null,\"unit\":null,\"name\":\"Table of Page Limits\",\"doc_kind\":null}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "The Overall component has a page limit of 12 and is required (minimum 1, maximum 1).",
+        "quote": "Overall Overall 12 Required 1 1",
+        "value_json": "{\"kind\":\"page_limit\",\"number\":12,\"unit\":null,\"name\":\"Overall\",\"doc_kind\":null}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "The Admin Core component has a page limit of 12 and is required (minimum 1, maximum 1).",
+        "quote": "Admin Core Admin Core 12 Required 1 1",
+        "value_json": "{\"kind\":\"page_limit\",\"number\":12,\"unit\":null,\"name\":\"Admin Core\",\"doc_kind\":null}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "The Pilot Core component (Component Type Core) has a page limit of 6 and is required (minimum 1, maximum 1).",
+        "quote": "Pilot Core Core 6 Required 1 1",
+        "value_json": "{\"kind\":\"page_limit\",\"number\":6,\"unit\":null,\"name\":\"Pilot Core\",\"doc_kind\":null}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "The Pilot Project component has a page limit of 6 and is required (minimum 1, maximum 3).",
+        "quote": "Pilot Project Project 6 Required 1 3",
+        "value_json": "{\"kind\":\"page_limit\",\"number\":6,\"unit\":null,\"name\":\"Pilot Project\",\"doc_kind\":null}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "The Capacity Building Core component has a page limit of 6 and is required (minimum 1, maximum 1).",
+        "quote": "Capacity Building Core Core 6 Required 1 1",
+        "value_json": "{\"kind\":\"page_limit\",\"number\":6,\"unit\":null,\"name\":\"Capacity Building Core\",\"doc_kind\":null}"
+      },
+      {
+        "part": "application_instruction",
+        "text": "The application should consist of the Overall, Administrative Core, Pilot Core, Pilot Project(s) and Capacity Building Core components.",
+        "quote": "The application should consist of the following components: Overall Administrative Core Pilot Core Pilot Project(s) Capacity Building Core",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Under Facilities and Other Resources, applicants describe the existing environment and facilities available to the Center.",
+        "quote": "Facilities and Other Resources: Describe the existing environment and facilities available to the Center.",
+        "value_json": null
+      },
+      {
+        "part": "reviewer_guidance",
+        "text": "The Institutional Commitment at the applicant institution will be a major consideration in ensuring the goals of the Center.",
+        "quote": "The Institutional Commitment at the applicant institution will be a major consideration in ensuring the goals of the Center.",
+        "value_json": "{\"criterion_item_id\":null}"
+      },
+      {
+        "part": "application_instruction",
+        "text": "The parent institution should recognize the Center as a formal organizational component and provide documented evidence of dedicated space, protected time, staff recruitment, dedicated equipment, or other financial support for the Center.",
+        "quote": "The parent institution should recognize the Center as a formal organizational component and provide documented evidence of space dedicated to the needs of the Center, protected time to devote to Center activities, staff recruitment, dedicated equipment, or other financial support for the proposed Center.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "The parent institution should assure its commitment to continuing support of the Center if the directorship changes, with a well-defined plan in place for this.",
+        "quote": "The parent institution should provide assurance of its commitment to continuing support of the Center in the event of a change in directorship and a well-defined plan for this eventuality should be in place.",
+        "value_json": null
+      },
+      {
+        "part": "submission_rule",
+        "text": "An Other Attachment titled \"Grant Support\" must be provided with four sections: \"Active Grant Support\", \"Related Grant Support\", \"Other Grant Support\", and \"Pending Grant Support\".",
+        "quote": "Grant Support: Please title this attachment \"Grant Support\". There should be four sections to this attachment: \"Active Grant Support\", \"Related Grant Support\", \"Other Grant Support\", and \"Pending Grant Support\".",
+        "value_json": "{\"kind\":\"attachment\",\"number\":null,\"unit\":null,\"name\":\"Grant Support\",\"doc_kind\":\"other\"}"
+      },
+      {
+        "part": "application_instruction",
+        "text": "Under \"Active Grant Support\" list all current Federal and non-federal grant support for the Center investigators, organized alphabetically by the contact PD/PI's last name.",
+        "quote": "Under \"Active Grant Support\" list all current Federal and non-federal grant support for the Center investigators. Complete and organize alphabetically by the last name of the Center investigator who is listed as the contact Program Director/Principal Investigator (PD/PI) on the grant.",
+        "value_json": null
+      },
+      {
+        "part": "submission_rule",
+        "text": "An attachment titled \"Center Collaborations\" must be organized alphabetically by name and list all individuals and organizations affiliated with the Center.",
+        "quote": "Center Collaborations: Please title this attachment \"Center Collaborations\" and organize alphabetically by name. List all individuals and organizations affiliated with the Center.",
+        "value_json": "{\"kind\":\"attachment\",\"number\":null,\"unit\":null,\"name\":\"Center Collaborations\",\"doc_kind\":\"other\"}"
+      },
+      {
+        "part": "application_instruction",
+        "text": "The Center Collaborations attachment should include existing community partners, listing their organization, role, and areas of expertise.",
+        "quote": "Include existing community partners, listing their organization, role, and areas of expertise.",
+        "value_json": null
+      },
+      {
+        "part": "submission_rule",
+        "text": "Appendices titled \"Grant Support\" and \"Center Collaborations\" must be included.",
+        "quote": "Appendices titled \"Grant Support\" and \"Center Collaborations\" must be included.",
+        "value_json": "{\"kind\":\"attachment\",\"number\":null,\"unit\":null,\"name\":\"Grant Support; Center Collaborations\",\"doc_kind\":\"other\"}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "For Resubmission and Revision applications, an Introduction to Application is required in the Overall component.",
+        "quote": "For Resubmission and Revision applications, an Introduction to Application is required in the Overall component.",
+        "value_json": "{\"kind\":\"attachment\",\"number\":null,\"unit\":null,\"name\":\"Introduction to Application\",\"doc_kind\":\"other\"}"
+      },
+      {
+        "part": "application_instruction",
+        "text": "The Overall research strategy should describe the rationale for the Center, including resources to build interdisciplinary research capacity for nurse researchers to support a community-partnered research portfolio.",
+        "quote": "Describe the rationale for the Center including the resources that will be used to build interdisciplinary research capacity for nurse researchers to support a community-partnered research portfolio at the institution.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "The research strategy should describe existing community partnerships and the milestones for community engagement in each year of the award.",
+        "quote": "Describe existing community partnerships and the milestones for community engagement in each year of the award.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "The research strategy should describe the overall Organization and Management Plan for the Center, aligned with NINR's research lenses.",
+        "quote": "Describe the overall Organization and Management Plan for the Center which should clearly convey the strategy by which the goals of the Center will be met and will be aligned with NINR's research lenses.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "An Internal Executive Committee of all PI(s), heads of all Cores and Programs, a community co-investigator, and appropriate business official(s) should be established to assist the Center PI(s).",
+        "quote": "An Internal Executive Committee, consisting of all PI(s), the heads of all proposed Center Cores and Programs, a community co-investigator, and appropriate business official(s), should be established to assist the Center PI(s) in the allocation of Center resources, the identification and selection of key personnel, and the planning and execution of Center activities.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "A Community Advisory Board (CAB), including representatives of community-partner organizations, should be established to assure the Center reflects community-partnered research.",
+        "quote": "A Community Advisory Board (CAB), including representatives of community-partner organizations should be established to assure that the Center reflects the principle of community-partnered research.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "A Scientific and Operational Advisory Committee (SOAC) should be established to guide pilot selection, scientific advancement, efficient operation, and sustainability planning.",
+        "quote": "A Scientific and Operational Advisory Committee (SOAC) of scientists and administrators should be established to provide guidance on selection of pilots and scientific advancement, and for efficient operation of the Center, and plans for sustainability.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "The research strategy should state how Center resources will provide a unique contribution to the research infrastructure at the applicant School or College of Nursing.",
+        "quote": "State how Center resources will provide a unique contribution to the research infrastructure at the applicant School or College of Nursing.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "If applicable, a MPI leadership plan describing roles, responsibilities, communication, decision-making, and conflict resolution should be included in the overall plan.",
+        "quote": "If applicable, a MPI leadership plan that describes the roles, responsibilities, communication plans, process for making decisions on scientific direction, and procedures for resolving conflicts between the overall MPIs should be included in the overall plan.",
+        "value_json": null
+      },
+      {
+        "part": "submission_rule",
+        "text": "Letters from the Institution, the Dean of the College/School of Nursing, the Community Advisory Board, and the Scientific and Operational Advisory Committee members must be included.",
+        "quote": "Letters from the Institution, Dean of the College/School of Nursing, the Community Advisory Board, and the Scientific and Operational Advisory Committee members must be included.",
+        "value_json": "{\"kind\":\"attachment\",\"number\":null,\"unit\":null,\"name\":\"Letters of Support\",\"doc_kind\":\"support_letter\"}"
+      },
+      {
+        "part": "application_instruction",
+        "text": "The Institution's letter of support should include commitment to continuing support of the Center if Directorship changes and support for implementation and sustainability of the Center.",
+        "quote": "The letter of support from the Institution should include the commitment to continuing support of the Center in the event of a change in Directorship and support for the implementation and sustainability of the Center.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "Letters of support from community partners should include a statement of commitment to the Center.",
+        "quote": "Letters of support from community partners should include a statement of commitment to the Center.",
+        "value_json": null
+      },
+      {
+        "part": "submission_rule",
+        "text": "All applications, regardless of the amount of direct costs requested for any one year, must address a Data Management and Sharing Plan.",
+        "quote": "All applications, regardless of the amount of direct costs requested for any one year, must address a Data Management and Sharing Plan.",
+        "value_json": "{\"kind\":\"attachment\",\"number\":null,\"unit\":null,\"name\":\"Data Management and Sharing Plan\",\"doc_kind\":\"other\"}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "If \"Yes\" is answered to \"Are Human Subjects Involved?\", there must be at least one human subjects study record or a Delayed Onset Study record within the application.",
+        "quote": "If you answered \"Yes\" to the question \"Are Human Subjects Involved?\" on the R&R Other Project Information form, there must be at least one human subjects study record using the Study Record: PHS Human Subjects and Clinical Trials Information form or a Delayed Onset Study record within the application.",
+        "value_json": "{\"kind\":\"attachment\",\"number\":null,\"unit\":null,\"name\":\"Study Record: PHS Human Subjects and Clinical Trials Information\",\"doc_kind\":\"other\"}"
+      },
+      {
+        "part": "application_instruction",
+        "text": "Human subjects and clinical trials information for the delayed onset Pilots 2 and 3 should be entered into the Pilot Core, unless the pilot's information spans multiple components.",
+        "quote": "Human subjects and clinical trials information for the delayed onset Pilots 2 and 3 should be entered into the Pilot Core, unless the information of the pilot spans multiple components of the Center.",
+        "value_json": null
+      },
+      {
+        "part": "restriction",
+        "text": "Pilots not proposed in this application will be delayed onset and will require prior approval from NINR as per NIH policy.",
+        "quote": "Pilots not proposed in this application (e.g., pilot 2 & 3) will be delayed onset and will require prior approval from NINR as per NIH policy.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "No human subjects activities take place in the Administrative Core.",
+        "quote": "NOTE: No human subjects activities take place in the Administrative Core.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "A person with business management expertise should be identified and directly involved with the fiscal aspects of the application and grant.",
+        "quote": "It is important that such an official is identified and is directly involved with the fiscal aspects of the application and grant.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "The institutional business official should be a member of the internal Center Executive Committee.",
+        "quote": "The institutional business official should be a member of the internal Center Executive Committee.",
+        "value_json": null
+      },
+      {
+        "part": "budget_rule",
+        "text": "The Administrative Core Director (Center Director) must contribute no less than 1.8 person months out of 12 months (15% time and effort) to the Center's activities.",
+        "quote": "The Administrative Core Director (Center Director) must contribute no less than 1.8 person months out of 12 months (15% time and effort) to the Center's activities.",
+        "value_json": "{\"kind\":\"other\",\"amount_cents\":null,\"pct\":15}"
+      },
+      {
+        "part": "budget_rule",
+        "text": "The Administrative Core budget must include travel expenses for the Center PI(s), Core Directors (as necessary), key community partners and the current Pilot PIs community co-investigators to attend each annual NINR Center Meeting.",
+        "quote": "The Administrative Core budget must include travel expenses for the Center PI(s), Core Directors (as necessary), key community partners and the current Pilot PIs community co-investigators to attend each annual NINR Center Meeting.",
+        "value_json": "{\"kind\":\"other\",\"amount_cents\":null,\"pct\":null}"
+      },
+      {
+        "part": "budget_rule",
+        "text": "The budget should include appropriate compensation for the community member listed as a co-investigator and for any community members serving on the Internal Executive Committee.",
+        "quote": "The budget should include appropriate compensation for the community member listed as a co-investigator and for any community members serving on the Internal Executive Committee.",
+        "value_json": "{\"kind\":\"other\",\"amount_cents\":null,\"pct\":null}"
+      },
+      {
+        "part": "application_instruction",
+        "text": "The Administrative Core research strategy should state how it will contribute to the Center's goals and outline its interactions with each of the other Cores.",
+        "quote": "Clearly state how the Administrative Core will contribute to the goals of the Center and outline interactions of the Administrative Core with each of the other Cores.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "A process to recommend a qualified successor to the Director, if needed, must be in place and should be described in the application.",
+        "quote": "A process must be in place, and should be described in the application, that would be used to recommend a qualified successor to the Director, if needed.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "The Administrative Core must describe how it will develop and execute a Center evaluation plan that includes ongoing evaluation of all Center activities.",
+        "quote": "Develop and execute a Center evaluation plan that includes ongoing evaluation of all Center activities.",
+        "value_json": null
+      },
+      {
+        "part": "application_instruction",
+        "text": "The Administrative Core must describe how it will develop and execute a sustainability plan with ongoing evaluation of progress toward sustaining science and infrastructure outcomes.",
+        "quote": "Develop and execute a sustainability plan that includes ongoing evaluation of the progress toward: 1) Outcomes for sustaining science including leveraging additional research grants and products; 2) Outcomes for sustaining infrastructure including leveraging resources for short-term continuation such as a business model approach, development of an effective budget model, cost sharing, partnerships with other Centers and, 3) Outcomes for sustaining science including publications, presentations, policy briefs, measurement methods and scientific methods.",
+        "value_json": null
+      }
+    ]
+  }
+}

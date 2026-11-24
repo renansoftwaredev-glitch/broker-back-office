@@ -1427,6 +1427,23 @@ describe("email, links and staff notices (Task 21)", () => {
     expect(none.lines.map((l) => [l.reason_code, l.detail])).toEqual([["MISSING_VALUE", { key: "review.link" }]]);
   });
 
+  // Task SEC-1 fix round 1 (I1): a link past its 30 days is never issued again by a workflow (the database refuses it, PY004): the step
+  // fails with LINK_EXPIRED, in plain words in the run log, and nothing goes out
+  test("{{invoice.link}} of an invoice whose link expired fails the step (LINK_EXPIRED) and sends nothing", async () => {
+    const paid = { id: 31, contact_id: 4, opportunity_id: null, provider: "manual", provider_invoice_id: null, kind: "invoice", status: "paid", total_cents: 50000, amount_paid_cents: 50000, due_on: "2026-09-01", hosted_url: null };
+    const db = stub(
+      { link_key: () => ({ data: "ab".repeat(32) }), invoice_issue_link: () => ({ data: null, error: { code: "PY004" } }) },
+      null,
+      null,
+      { invoices: () => ({ data: paid }) },
+    );
+    await runStep(context(db.db, [mail("n_mail0001", "Your receipt: {{invoice.link}}"), after], { subject_type: "invoice", subject_id: 31 }));
+    expect(sent()).toEqual([]);
+    expect(db.names()).not.toContain("engine_begin");
+    expect(db.lines.map((l) => l.reason_code)).toEqual(["LINK_EXPIRED"]);
+    expect(reasonText("LINK_EXPIRED")).toBe("the customer's link has expired (30 days after it was paid or closed); an owner or admin can make a new link");
+  });
+
   test("without APP_URL or the link secret, a link fails the step closed: APP_URL_MISSING, LINK_SECRET_MISSING", async () => {
     for (const [name, code] of [["APP_URL", "APP_URL_MISSING"], ["LINK_TOKEN_SECRET", "LINK_SECRET_MISSING"]] as const) {
       reset();

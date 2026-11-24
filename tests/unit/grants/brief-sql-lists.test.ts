@@ -1,5 +1,5 @@
 // Phase 3 Task 29 (spec §4.7; task-29-carries.md notes 3 and 4): the strategy brief tables check closed lists, and private.grant_banned_words
-// is bannedWords' SQL twin. The lists in 20261115002900_grants_briefs.sql must equal the TypeScript ones, and both banned-word rules answer the
+// is bannedWords' SQL twin. The lists in 20261124000119_grants_briefs.sql must equal the TypeScript ones, and both banned-word rules answer the
 // shared case table that supabase/tests/grants_p3_briefs.test.sql carries inline. Pure.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -9,11 +9,11 @@ import { FACT_CATALOGUE, STATES } from "@/lib/grants/facts";
 import { bannedWords, BRIEF_SECTIONS, CLAIM_TYPES, CODE_REF_KINDS, REF_KINDS } from "@/lib/grants/research/claims";
 import { SHOWN_BY_FACT } from "@/lib/grants/strategy-state";
 
-const sql = readFileSync("supabase/migrations/20261115002900_grants_briefs.sql", "utf8");
+const sql = readFileSync("supabase/migrations/20261124000119_grants_briefs.sql", "utf8");
 // fix round 1 (ruling T29-a (a)): needed_fact_key's list is re-made here, with every fact key
-const fix = readFileSync("supabase/migrations/20261115002910_grants_briefs_fix.sql", "utf8");
+const fix = readFileSync("supabase/migrations/20261124000120_grants_briefs_fix.sql", "utf8");
 // Task 39: reviewer_feedback joins the document kinds, and its migration re-makes the three checks that list them
-const consents = readFileSync("supabase/migrations/20261115003900_grants_consents.sql", "utf8");
+const consents = readFileSync("supabase/migrations/20261124000132_grants_consents.sql", "utf8");
 // every list a migration marks `-- <NAME> (<file>.ts)`: the values of the first `in (...)` after the marker, in order
 const listsAfter = (name: string, source = sql) =>
   [...source.matchAll(new RegExp(`-- ${name} \\([a-z]+\\.ts\\)\\n[\\s\\S]*? in \\(([^)]*)\\)`, "g"))].map((m) =>
@@ -21,16 +21,16 @@ const listsAfter = (name: string, source = sql) =>
 
 describe("the brief tables' closed lists equal the TypeScript ones", () => {
   // Task 43a fix round 1 (M-7): a lead's jurisdiction and the agency's coverage_states take only the STATES list (facts.ts), in both checks
-  it("the states a lead and the covered states take (20261115004310)", () => {
-    const fix43 = readFileSync("supabase/migrations/20261115004310_grants_programs_fix.sql", "utf8");
+  it("the states a lead and the covered states take (20261124000143)", () => {
+    const fix43 = readFileSync("supabase/migrations/20261124000143_grants_programs_fix.sql", "utf8");
     const lists = [...fix43.matchAll(/-- STATES \(facts\.ts\)\r?\n[^\n]*?(?: in \(|array\[)([^)\]]*)/g)]
       .map((m) => (m[1] ?? "").split(",").map((v) => v.trim().replace(/^'|'$/g, "")));
     expect(lists).toEqual([[...STATES], [...STATES]]);
   });
 
   // Task 43a (ruling G3C-c): grant_brief_claim_refs.kind gains program, which code's own claims alone cite
-  it("the reference kinds code may cite (20261115004300)", () => {
-    const programs = readFileSync("supabase/migrations/20261115004300_grants_programs.sql", "utf8");
+  it("the reference kinds code may cite (20261124000142)", () => {
+    const programs = readFileSync("supabase/migrations/20261124000142_grants_programs.sql", "utf8");
     expect(listsAfter("CODE_REF_KINDS", programs)).toEqual([[...CODE_REF_KINDS]]);
     expect(CODE_REF_KINDS).toEqual([...REF_KINDS, "program"]);
   });
@@ -45,10 +45,10 @@ describe("the brief tables' closed lists equal the TypeScript ones", () => {
   });
 
   // Task 42d: a finding's cause (NV_REASONS), the needs stored on rules and statements, and the two literal tables the SQL twins carry
-  const five = readFileSync("supabase/migrations/20261115004230_grants_gate_fix_five.sql", "utf8");
+  const five = readFileSync("supabase/migrations/20261124000139_grants_gate_fix_five.sql", "utf8");
   const jsonAfter = (name: string) => [...five.matchAll(new RegExp(`-- ${name} \\([a-z-]+\\.ts\\)\\n[^']*'(\\{.*?\\})'::jsonb`, "g"))]
     .map((m) => JSON.parse((m[1] ?? "").replaceAll("''", "'")) as unknown);
-  it("the cause, the stored needs, SHOWN_BY_FACT and the fact names (20261115004230)", () => {
+  it("the cause, the stored needs, SHOWN_BY_FACT and the fact names (20261124000139)", () => {
     expect(listsAfter("NV_REASONS", five)).toEqual([[...NV_REASONS]]);
     expect(listsAfter("FACT_CATALOGUE", five)).toEqual([Object.keys(FACT_CATALOGUE), Object.keys(FACT_CATALOGUE)]);
     expect(listsAfter("GRANT_DOC_KINDS", five)).toEqual([[...GRANT_DOC_KINDS], [...GRANT_DOC_KINDS]]);
@@ -66,7 +66,7 @@ const tsPattern = (name: string) => tsSource.match(new RegExp(`const ${name} = /
 
 // Task 34 fix rounds 1 and 2 (rulings T34-a M-3, T34-b): the twin is re-created whole, with the funding-rate words only; final review M-2:
 // and again with the award wording widened
-const rates = readFileSync("supabase/migrations/20261115005200_grants_final_fixes.sql", "utf8");
+const rates = readFileSync("supabase/migrations/20261124000205_grants_final_fixes.sql", "utf8");
 
 describe("private.grant_banned_words is bannedWords in SQL", () => {
   it("has the same words as PROMISE and AWARD_WORDING", () => {

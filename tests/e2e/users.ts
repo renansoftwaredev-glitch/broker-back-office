@@ -1,6 +1,6 @@
 // Test-only helpers: service-role access to the local Supabase and its mail catcher. Never import from app code.
 import { execFileSync } from "node:child_process";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID, scryptSync } from "node:crypto";
 import { PDFDocument } from "@pdfme/pdf-lib";
 import { createClient } from "@supabase/supabase-js";
 import { Secret, TOTP } from "otpauth";
@@ -791,6 +791,41 @@ export async function corruptSignedCopy(token: string): Promise<void> {
 }
 
 // The events of the link's signer, oldest first, as "kind" or "kind:dest" when the event says how the document was seen.
+// Task ES-2a (item 8): gives the signer of this link an access code (hashed as src/lib/signing/identity.ts does: scrypt of the code without
+// spaces or dashes, upper case, with a random salt), as the send form would; the checks table is private, so the superuser writes it.
+export function setSigningAccessCode(token: string, code: string): void {
+  const salt = randomBytes(16);
+  const hash = scryptSync(code.replace(/[\s-]/g, "").toUpperCase(), salt, 32);
+  superuser(
+    `insert into private.signing_identities (signer_id, client_id, check_kind, access_salt, access_hash) select id, client_id, 'access_code', decode('${salt.toString("hex")}', 'hex'), decode('${hash.toString("hex")}', 'hex') from public.signing_signers where token_hash = decode('${tokenHash(token).slice(2)}', 'hex') returning signer_id`,
+  );
+}
+
+// ES-2a fix round 3 (D1): gives the signer of this link the emailed one-time code check (the checks table is private: the superuser writes it)
+export function setSigningEmailCode(token: string): void {
+  superuser(
+    `insert into private.signing_identities (signer_id, client_id, check_kind) select id, client_id, 'email_code' from public.signing_signers where token_hash = decode('${tokenHash(token).slice(2)}', 'hex') on conflict (signer_id) do update set check_kind = 'email_code' returning signer_id`,
+  );
+}
+
+// ES-2a fix round 3 (D1): makes the client a typed demo client (public.demo_prospects, which only the superuser writes here), or real again
+export function setDemoClient(clientId: number, demo: boolean): void {
+  superuser(
+    demo
+      ? `insert into public.demo_prospects (agency_id, client_id, business_name, trade) select agency_id, id, 'Demo Plumbing', 'plumbing' from public.clients where id = ${Number(clientId)} returning id`
+      : `delete from public.demo_prospects where client_id = ${Number(clientId)} returning id`,
+  );
+}
+
+// ES-2a fix round 1 (items 9, 15): puts one box for the link's signer on page 1 of its request (as fractions of the page), as the editor's send
+// would; the superuser writes it, the request being out already.
+export function addSigningField(token: string, kind: "signature" | "text", box: { x: number; y: number; w: number; h: number }): void {
+  const [x, y, w, h] = [box.x, box.y, box.w, box.h].map(Number);
+  superuser(
+    `insert into public.signing_fields (client_id, request_id, signer_position, kind, page, x, y, w, h, required) select client_id, request_id, position, '${kind === "text" ? "text" : "signature"}', 1, ${x}, ${y}, ${w}, ${h}, ${kind === "signature"} from public.signing_signers where token_hash = decode('${tokenHash(token).slice(2)}', 'hex') returning id`,
+  );
+}
+
 export async function signingEventKinds(token: string): Promise<string[]> {
   const admin = adminClient();
   const signer = must(await admin.from("signing_signers").select("id").eq("token_hash", tokenHash(token)).single(), "find the signer");
@@ -936,6 +971,26 @@ export async function seedFundedDeal(member: Member, clientId: number, lenderId:
   return deal.id;
 }
 
+// Task F2-C2: Ask Luis as the member presses it (owner_link_ask in their own session, aal2), then a token of the owner's link the server
+// would send, added with the service role; returns the token (shown once) and the link's id.
+export async function seedOwnerLink(member: Member, clientId: number, dealId: number, contactId: number): Promise<{ token: string; linkId: number }> {
+  const { user } = await memberSession(member);
+  const { data: linkId, error } = await user.rpc("owner_link_ask", { p_opportunity_id: dealId, p_contact_id: contactId });
+  if (error) throw error;
+  const { token, hash } = newLinkToken();
+  const added = await adminClient().rpc("link_token_add", { p_client_id: clientId, p_link_id: linkId, p_token_hash: hash, p_reason: "staff" });
+  if (added.error) throw added.error;
+  return { token, linkId };
+}
+
+// F2-H: a token of the client's own for a link a staff Ask made, as the send's email adds one, so a test can act as the client on it.
+export async function linkToken(clientId: number, linkId: number): Promise<string> {
+  const { token, hash } = newLinkToken();
+  const added = await adminClient().rpc("link_token_add", { p_client_id: clientId, p_link_id: linkId, p_token_hash: hash, p_reason: "email" });
+  if (added.error) throw added.error;
+  return token;
+}
+
 // The lender's funding confirmation on the deal, stored (service role: a row only, as the vault upload would leave it), which Mark funded
 // needs (CR025).
 export async function storeFundingConfirmation(clientId: number, dealId: number): Promise<void> {
@@ -1007,7 +1062,13 @@ export async function publishAuthorizationTexts(clientId: number, texts: Record<
 // amount (fee_cents) or a percent of what it is of (fee_bp, fee_basis). Publishes the Fee terms text first when the client has none.
 // Superuser (no API role writes an authorization). Captured over 5 years ago, so it holds no client or agency delete (FR26) and a spec
 // needs no authorization cleanup for it; a consent stays in force until revoked, whatever its age.
-export async function seedFeeConsent(clientId: number, dealId: number, scope: { fee_cents: number } | { fee_bp: number; fee_basis: "funded_amount" | "net_disbursed" }): Promise<number> {
+// F2-A: the fee agreement's terms may come with it (due days, the late fee a business day and its cap), as F2-B's link will record them.
+type LateScope = Partial<{ due_business_days: number; late_cents_per_business_day: number; late_max_business_days: number; agreement_version: number }>;
+export async function seedFeeConsent(
+  clientId: number,
+  dealId: number,
+  scope: ({ fee_cents: number } | { fee_bp: number; fee_basis: "funded_amount" | "net_disbursed" }) & LateScope,
+): Promise<number> {
   const texts = must(await adminClient().from("authorization_texts").select("id").eq("client_id", clientId).eq("kind", "fee_terms"), "read the fee terms text");
   if (texts.length === 0) await publishAuthorizationTexts(clientId, { fee_terms: SUBMISSION_TEXTS.fee_terms });
   const [made] = superuserRows(
@@ -1929,6 +1990,20 @@ export async function seedDemoConversation(clientId: number): Promise<number> {
   return mara;
 }
 
+// F2-N fix round 1 (Ruling EN968): the client on the funding pack (a demo agency's, so a send is recorded, never sent) and Fay, who texted in
+// and never agreed to texts, where it is afternoon now. Removed with the agency.
+export async function seedFundingTexter(clientId: number): Promise<number> {
+  const admin = adminClient();
+  const zones = ["Pacific/Honolulu", "America/Los_Angeles", "America/Chicago", "America/Sao_Paulo", "Europe/London", "Europe/Moscow", "Asia/Kolkata", "Asia/Shanghai", "Australia/Sydney", "Pacific/Auckland"];
+  const hourIn = (timeZone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
+  const timezone = zones.find((z) => hourIn(z) >= 12 && hourIn(z) <= 17);
+  if (!timezone) throw new Error("no zone is in the afternoon now");
+  must(await admin.from("clients").update({ pack_key: "funding" }).eq("id", clientId).select("id"), "put the client on the funding pack");
+  const fay = must(await admin.from("contacts").insert({ client_id: clientId, first_name: "Fay", last_name: "Funding", phone: "+13125550184", timezone }).select("id").single(), "add Fay").id;
+  await seedInboundText(clientId, fay, "Did you get my statements?");
+  return fay;
+}
+
 // Task R4a-3: four customers for notes, search, bulk actions, export and live updates. Ann, Ben and Cy texted (unread); Dot was emailed (read).
 // Nobody owns them. Removed with the client.
 export async function seedTeamInbox(clientId: number): Promise<{ ann: number; ben: number; cy: number; dot: number }> {
@@ -2069,6 +2144,11 @@ export async function seedReplyThread(clientId: number, contactId: number, ai: b
   return must(await admin.from("conversations").select("id").eq("contact_id", contactId).single(), "find the conversation").id;
 }
 // Task R4c-1: how each message out to the contact came from a suggestion, oldest first
+// AIO-1 Part B (B2): a client's standing rules as stored, oldest first
+export async function aiRules(clientId: number): Promise<{ body: string; status: string; active: boolean; from_edit: boolean }[]> {
+  return must(await adminClient().from("ai_rules").select("body, status, active, from_edit").eq("client_id", clientId).order("id"), "read the rules");
+}
+
 export async function aiAssists(contactId: number): Promise<(string | null)[]> {
   return must(await adminClient().from("messages").select("ai_assist").eq("contact_id", contactId).eq("direction", "out").order("id"), "read the messages").map((m) => m.ai_assist);
 }
@@ -2145,9 +2225,31 @@ export async function sentMarks(contactId: number): Promise<{ ai_assist: string 
   return must(await adminClient().from("messages").select("ai_assist, body").eq("contact_id", contactId).eq("direction", "out").order("id"), "read the messages");
 }
 
+// C600 (rulings EN994, EN998): Ana's invoice email out, stored with its figures as our own funding client's copy keeps them since F2-P, its
+// timeline line as message_finish writes one, and her text in with a figure. Returns her id and the conversation's.
+export const AMOUNT_TEXTS = { subject: "Invoice INV-7 for $1,200.00", body: "Hi Ana, your invoice for $1,200.00 is due Friday.", in: "I can send 50 dollars today" };
+export async function seedAmountThread(clientId: number): Promise<{ contactId: number; conversationId: number }> {
+  const admin = adminClient();
+  const contactId = must(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ana", last_name: "Amounts", phone: "+13125550177" }).select("id").single(), "add Ana").id;
+  const out = must(
+    await admin
+      .from("messages")
+      .insert({ client_id: clientId, contact_id: contactId, channel: "email", direction: "out", purpose: "transactional", status: "sent", provider: "resend", subject: AMOUNT_TEXTS.subject, body: AMOUNT_TEXTS.body, created_at: new Date(Date.now() - 120_000).toISOString() })
+      .select("id")
+      .single(),
+    "store the invoice email",
+  ).id;
+  must(await admin.from("activities").insert({ client_id: clientId, contact_id: contactId, type: "email", body: { message_id: out } }).select("id"), "its timeline line");
+  must(
+    await admin.from("messages").insert({ client_id: clientId, contact_id: contactId, channel: "sms", direction: "in", status: "received", provider: "twilio", body: AMOUNT_TEXTS.in, created_at: new Date(Date.now() - 60_000).toISOString() }).select("id"),
+    "store her text",
+  );
+  return { contactId, conversationId: must(await admin.from("conversations").select("id").eq("contact_id", contactId).single(), "find the conversation").id };
+}
+
 // Task R6a-6: a spec's own ai-agency account made Trifecta's own account (private.platform_settings names its agency; no API role writes it),
 // and put back to what it was after; the do-not-call lists a person uploaded go with them (the registry is the platform's).
-const superuserRows = (sql: string) =>
+export const superuserRows = (sql: string) =>
   JSON.parse(execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json", sql], { encoding: "utf8", stdio: "pipe" })) as unknown[];
 export async function makePlatformOwner(clientId: number): Promise<number | null> {
   const before = (superuserRows("select own_agency_id from private.platform_settings")[0] as { own_agency_id: number | null } | undefined)?.own_agency_id ?? null;
@@ -2155,6 +2257,16 @@ export async function makePlatformOwner(clientId: number): Promise<number | null
   superuser(`update private.platform_settings set own_agency_id = ${agency}`);
   return before;
 }
+// C608: the single ordinary agency named Trifecta's own (only our own agency's owner saves a demo prospect), for a spec that sets the demo
+// line up through its pages; returns the one before, which restoreOwnAgency puts back.
+export async function makeSingleAgencyOwn(): Promise<number | null> {
+  const agencies = must(await adminClient().from("agencies").select("id").eq("is_demo", false).limit(2), "find the agency");
+  if (agencies.length !== 1) throw new Error("The e2e suite expects a single agency.");
+  const before = (superuserRows("select own_agency_id from private.platform_settings")[0] as { own_agency_id: number | null } | undefined)?.own_agency_id ?? null;
+  superuser(`update private.platform_settings set own_agency_id = ${agencies[0]!.id}`);
+  return before;
+}
+export const restoreOwnAgency = (before: number | null) => superuser(`update private.platform_settings set own_agency_id = ${before ?? "null"}`);
 export async function restorePlatformOwner(before: number | null, uploaderEmail: string): Promise<void> {
   superuser(`update private.platform_settings set own_agency_id = ${before ?? "null"}`);
   const user = await findUserByEmail(adminClient(), uploaderEmail);
@@ -2299,6 +2411,19 @@ export async function contactEmailOf(contactId: number): Promise<string | null> 
   return rows[0]?.email ?? null;
 }
 
+// Task DS-10 (C549): a repeating visit with the member, booked as the Book dialog's "Repeats every..." books it (appointment_series_book, Book
+// anyway): weekly on its first visit's weekday, three visits. Returns the first visit's id.
+export async function bookSeries(member: Member, calendarId: number, contactId: number, startsAt: Date): Promise<number> {
+  const { user, userId } = await memberSession(member);
+  const { error } = await user.rpc("appointment_series_book", {
+    p_calendar: calendarId, p_starts_at: startsAt.toISOString(), p_contact: contactId, p_new: null as unknown as Json, p_service: null as unknown as number, p_member: userId,
+    p_notes: null as unknown as string, p_deal: null as unknown as number, p_timezone: null as unknown as string, p_anyway: true,
+    p_rule: { freq: "weekly", every: 1, weekdays: [startsAt.getUTCDay()], month_by: null, until: null, count: 3 }, p_taken: "skip", p_dry_run: false,
+  });
+  if (error) throw error;
+  return must(await adminClient().from("appointments").select("id").eq("contact_id", contactId).eq("starts_at", startsAt.toISOString()).single(), "find the first visit").id;
+}
+
 // Task DS-3 (demo spec §9 DS-3: DS-4's pages may not exist yet): a demo prospect as DS-4's Save leaves it, made with DS-2's own definers as
 // the owner (aal2): the client marked as Trifecta's own with the AI tier, the "Service visits" calendar at the customer's address hosted by
 // the owner on weekdays (fixture rows, as the superuser), business hours every day, and demo_prospect_save with that calendar (the
@@ -2318,10 +2443,17 @@ export async function seedDemoProspect(member: Member, clientId: number, busines
     insert into public.client_business_hours (client_id, weekday, opens, closes) select ${clientId}, d, '00:00', '23:59' from generate_series(0, 6) d on conflict do nothing;
   end $$`);
   const calendar = must(await adminClient().from("calendars").select("id").eq("client_id", clientId).eq("slug", "service-visits").single(), "find the calendar");
-  const saved = await user.rpc("demo_prospect_save", {
-    p_client_id: clientId, p_business_name: business, p_business_phone: "+16105551234", p_website: "https://comfort-e2e.example.com", p_trade: "hvac", p_area: "Allentown, PA",
-    p_fee_cents: 8_900, p_fee_label: "diagnostic", p_urgent_words: [...urgent], p_on_call_phone: "+16105559876", p_timezone: "America/Chicago", p_calendar_id: calendar.id,
-  });
-  if (saved.error) throw saved.error;
-  return saved.data;
+  // C608: only our own agency's owner saves a demo prospect, so the client's agency is named ours for the save and put back after (C609: a
+  // chat needs it too, so a spec that chats names the agency ours for its whole run, makeSingleAgencyOwn)
+  const before = await makePlatformOwner(clientId);
+  try {
+    const saved = await user.rpc("demo_prospect_save", {
+      p_client_id: clientId, p_business_name: business, p_business_phone: "+16105551234", p_website: "https://comfort-e2e.example.com", p_trade: "hvac", p_area: "Allentown, PA",
+      p_fee_cents: 8_900, p_fee_label: "diagnostic", p_urgent_words: [...urgent], p_on_call_phone: "+16105559876", p_timezone: "America/Chicago", p_calendar_id: calendar.id,
+    });
+    if (saved.error) throw saved.error;
+    return saved.data;
+  } finally {
+    restoreOwnAgency(before);
+  }
 }

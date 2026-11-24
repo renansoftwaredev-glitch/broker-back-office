@@ -28,6 +28,7 @@ import "server-only";
 //    billed at its most and retried at most twice (T7-j).
 // Logs hold codes and ids only.
 import { neverOpened } from "@/lib/ai/statement";
+import { aiRun } from "@/lib/ai/run";
 import { AI_MODELS, AiError, type AiUsage, GRANT_RESEARCH_MAX_TOKENS, GRANT_RESEARCH_TIMEOUT_MS, runAiStructured } from "@/lib/ai/step";
 import type { Json } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -38,7 +39,7 @@ import { analysisRefs, assembleProfile, checkAnalysis, keepWording, mergeDuplica
 import * as EXTRACT from "../research/prompts/extract";
 import * as INFER from "../research/prompts/infer";
 import * as SUPPORT from "../research/prompts/support";
-import { type CallSize, capAllows, worstCaseMicrocents } from "../research/reserve";
+import { type CallSize, capAllows, capCentsOf, worstCaseMicrocents } from "../research/reserve";
 import { JOB_MAX_ATTEMPTS } from "./backoff";
 import { CALL_ROOM_MS, outcomeOf } from "./extract-document";
 import { addRun, cached, type ExtractedItem, put, readOutputs, sectionReads, sectionResult, type UnclearItem, versionContext } from "./extract-section";
@@ -403,16 +404,16 @@ export const inferProfile: GrantJobHandler = async (job, { admin, deadline }) =>
       const limit = async () => {
         const { data: facts, error } = await db.rpc("ai_step_facts", {});
         if (error) throw dbError("read the AI limit", error);
-        return facts as { used_microcents?: number; cap_cents?: number } | null;
+        return facts as { used_microcents?: number; cap_cents?: number | null } | null;
       };
       if (p.requested_by === null && (await lastFailed())) ended = "not_retried"; // waits for a person
-      else if (!(await limit().then((l) => capAllows(l?.used_microcents ?? 0, l?.cap_cents ?? 0, most)))) {
+      else if (!(await limit().then((l) => capAllows(l?.used_microcents ?? 0, capCentsOf(l), most)))) {
         await run(null, "cap_reached", "cap_reached", { reserve_microcents: most });
         ended = "cap_reached";
       } else {
         if (Date.now() + timeoutMs > deadline + CALL_ROOM_MS) throw new JobError("no_time", true);
         try {
-          const answered = await runAiStructured({ kind: "grant_infer", system, input, schema: inferAnswerSchema, effort: INFER.EFFORT, timeoutMs });
+          const answered = await runAiStructured({ kind: "grant_infer", system, input, schema: inferAnswerSchema, effort: INFER.EFFORT, timeoutMs, funding: false, run: aiRun(db, "grant_research") });
           const usage: AiUsage = { model: answered.model, tokens: answered.tokens, costMicrocents: answered.costMicrocents };
           await spend(usage);
           const output = answered.output;

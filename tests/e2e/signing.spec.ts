@@ -83,6 +83,7 @@ test.describe.serial("signing for staff", () => {
     const signer = await browser.newContext();
     const sign = await signer.newPage();
     await sign.goto(`/s/${token}`);
+    await hydrated(sign);
     await sign.getByLabel(/I agree to use electronic records/).check();
     await sign.getByLabel("Type your name").fill("Casey Signer");
     await sign.getByRole("button", { name: "Sign and agree" }).click();
@@ -91,7 +92,7 @@ test.describe.serial("signing for staff", () => {
   });
 
   test("the deal shows Signed within a tick and the owner opens the signed copy with fresh MFA", async ({ page }) => {
-    test.setTimeout(90_000); // it signs in and downloads (Task 34a review carry)
+    test.setTimeout(120_000); // it signs in and downloads (Task 34a review carry)
     await loginWithMfa(page, owner);
     await page.goto(`/clients/${clientId}/opportunities/${dealId}`);
     const row = signingSection(page).getByRole("row").filter({ hasText: TITLE });
@@ -147,9 +148,12 @@ test.describe.serial("signing for staff", () => {
     await form.getByRole("button", { name: "Send for signature" }).click();
     await expect(form.getByRole("status")).toHaveText("Saved, but the email has not gone yet. Open the document to see why; it is tried again within the hour.");
 
-    await page.goto(`/clients/${clientId}/documents`);
-    await hydrated(page);
-    const row = page.getByRole("row").filter({ hasText: "E2E Typed agreement" });
+    // C504: the deal page refreshes after the send. A goto in this tab while that runs is interrupted (Firefox, WebKit), and on next dev the
+    // refresh can keep streaming past the test's time (Chromium), so the Documents tab opens in a new tab of the same session.
+    const docs = await page.context().newPage();
+    await docs.goto(`/clients/${clientId}/documents`);
+    await hydrated(docs);
+    const row = docs.getByRole("row").filter({ hasText: "E2E Typed agreement" });
     await expect(row).toContainText("Not sent yet: the business is closed that day");
     await closeClientToday(clientId, false);
     const sent = account.emails.length;

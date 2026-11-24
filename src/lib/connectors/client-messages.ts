@@ -2,7 +2,8 @@
 // the engine's tick (engine Task 72). The order (EF7): F's claims check on the template and the staff-typed values (messageProblems, never
 // on the rendered text, so a contact named "Claude" still gets it), then renderTemplate with the business and the first name from the
 // records, then the one-off send (one-off.ts: the content gate on the rendered text, message_begin and the send gate, the send,
-// message_finish and the timeline line). A text first when the contact has a phone (gate 2a: GoHighLevel only, the message's content
+// message_finish and the timeline line). A text first when the contact has a phone (gate 2a: the provider (GoHighLevel, or for funding Twilio
+// too, Ruling EN962), the message's content
 // class, a contact with a deal); a hold waits for the gate's time (quiet hours, closed days, caps); a refused text goes by email; when
 // neither can go the message becomes the same "Send the client: ..." task F gives staff. A lost outcome counts as sent and never goes again.
 // Task F1-1 (funding spec §9, §10): both tries carry the row's template key, which the send gate reads for a funding client (a text only
@@ -16,6 +17,8 @@
 // for now (client_message_items) and skips itself (no send, no token, no task) once every item is received or accepted, the link was turned
 // off, the deal closed or a newer approval replaced it; else it fills {missing}, {total} and {stip} from those items (claims-checked as typed
 // values), adds a token row for the link (reason email), fills {link} with it and goes by email only, with the footer, through the gate.
+// Task F2-A0 (funding spec §5.2 h, G5): an offer email (renewal_ready, growth_steps; person-approved, no link) goes by email only, as
+// marketing: the gate asks the contact's email marketing consent, and sendOneOff adds the unsubscribe line and refuses it without the footer.
 import "server-only";
 import { createHash } from "node:crypto";
 import { appUrl } from "@/lib/app-url";
@@ -42,10 +45,13 @@ const GIVEN = new Set(["received", "accepted", "done"]); // I15: received counts
 
 /** Whether an approved {link} message still goes, and the values it fills at send; else why it skips itself (I15). */
 export function approvedState(template: TemplateKey, facts: MessageItems): { skip: string } | { values: Record<string, string> } {
+  // F2-A0 (funding spec §5.2 h): the two offer emails go on a won or lost deal and ask for no item. Fix round 1 (EN882, M2): they carry no
+  // link, so the send never reads their items or calls this today; the rule is kept here, with the other skips, for when one does
+  const offer = CLIENT_TEMPLATES[template].content_class === "offer";
   if (facts.link_off) return { skip: "LINK_OFF" };
-  if (!facts.deal_open) return { skip: "DEAL_CLOSED" };
+  if (!facts.deal_open && !offer) return { skip: "DEAL_CLOSED" };
   if (facts.replaced) return { skip: "REPLACED" };
-  if (template === "offer_ready") return { values: {} }; // an offer asks for no item
+  if (template === "offer_ready" || offer) return { values: {} }; // an offer asks for no item
   if (facts.items.length === 0) return { skip: "NOTHING_ASKED" };
   const open = facts.items.filter((i) => !GIVEN.has(i.status));
   if (open.length === 0) return { skip: "RECEIVED" };
@@ -109,6 +115,9 @@ export async function sendClientMessage(
   if (error) throw new DbError("read the contact", error.code);
   if (!contact) return done("task", null, "NO_CONTACT");
   const person = contact as { first_name: string | null; last_name: string | null; email: string | null; phone: string | null };
+  // Task F2-G fix round 1 (EN887, I4): an offer email goes by email or not at all (funding is never offered by text, nor by a person's
+  // other way), so a contact with no address skips it with its reason, never the staff task to reach them another way
+  if (CLIENT_TEMPLATES[template].content_class === "offer" && !person.email?.trim()) return done("skipped", null, "NO_EMAIL");
   // the message's own token for its link (R3: the token pushes the link's expiry), made here and seen only in the email's address
   let link: string | null = null;
   if (linked) {
@@ -138,6 +147,8 @@ export async function sendClientMessage(
     location: client.location,
     settings: client.settings,
   };
+  // F2-A0 (funding spec G5): an offer email is marketing (the gate's marketing consent, the footer's FN001, the unsubscribe line), by email only
+  const offer = CLIENT_TEMPLATES[template].content_class === "offer";
   const message = (channel: "sms" | "email"): OneOff => ({
     channel,
     subject: text.subject,
@@ -145,6 +156,7 @@ export async function sendClientMessage(
     requestId: requestId(row, channel),
     userId: null,
     contentClass: CLIENT_TEMPLATES[template].content_class, // review m4: the template says what the message is, never the row
+    ...(offer && { purpose: "marketing" as const }),
     rendered: true,
     sendAnyway: false, // the engine's send waits for a closed day to end
     queuedTemplate: template, // the gate's funding text rule (§10): only this file sets it, from the queued row
@@ -163,7 +175,7 @@ export async function sendClientMessage(
   // Fix round 1 (EN652, review I1): a reminder is texted only when its typed {when} is formatDateTime's time; fix round 2 (EN655, R-I1):
   // any text only when the contact's first name, which any member types, is a plain name. Anything else goes by email
   const textable = isPlainName(person.first_name?.trim() ?? "") && (template !== "appointment_reminder" || isFormattedWhen(values.when ?? ""));
-  if (person.phone && textable && !linked) { // a message with the link goes by email only (§10, §15.5)
+  if (person.phone && textable && !linked && !offer) { // a message with the link, or an offer, goes by email only (§10, §15.5, F2 G5)
     const texted = outcome(await sendOneOff(db, to, message("sms"), { sms: providers.sms }), false);
     if (texted) return texted;
   }

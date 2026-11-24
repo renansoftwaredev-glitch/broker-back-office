@@ -1731,3 +1731,166 @@ Spec: docs/superpowers/specs/2026-11-15-grant-intelligence-phase-3-design.md (fi
 - L1 try 2 refused, with no request made: the main checkout's .env.local has no ANTHROPIC_API_KEY either. The AI step reads only ANTHROPIC_API_KEY (src/lib/ai/step.ts:203). L1 is blocked on Renan: he must add the key to a file the controller can pass with --env-file. The key is never pasted in chat. No money has been spent.
 - Trial merge of this branch into a branch cut from origin/main: 18 conflicting files. origin/main holds migrations up to 20261123103605, which run after our 130 grant migrations (20261113* to 20261115*), so shared functions would lose their grant lines. Ruling FR-ak: the merge runs in this worktree, as origin/main merged into the grant branch. This worktree has its own stack and env; a fresh worktree would need an .env.local the controller may not read. The trial worktree was removed. A merge gate task (brief task-merge-brief.md, opus) resolves the conflicts, re-stamps our migrations after origin/main's newest (house rule, EN495), checks every shared function, regenerates types and runs every suite except the full e2e, which the controller runs with the lock. It starts after the license words task ends, because the tree is shared. Phases 4 and 5 must then move their migrations after ours. Cost if wrong: one merge commit to redo; nothing is pushed.
 - License words (sonnet): 6f5ce51b changes every TypeScript screen string to 'license'. Runs: npm test 12,820 (P5's 2 fail); typecheck and lint clean; grants integration 229; e2e 33 passed. 9 SQL functions and the seeded source reason 'No licence' still say 'licence', over the 5-function cap. Ruling FR-al: they go into the merge gate as step 4b, one migration made after the re-stamp, so they are re-created only once. Three test files showed line-ending-only changes (empty diff) and were restored. Merge gate dispatched (opus) at BASE 6f5ce51b plus the ledger.
+- Phase 4 note: our 91d9248b is merged into their branch as 78b84666 (sync S3b), and it holds c40ad98d, 8a441671, 37614a4c and 39e0fafc. Renan approved Phase 4 directly in their session: $45 for the brief and $12 for WL2. Gate 4G is running and its e2e waits for the lock. They want merge/grant-p3's sha when green. Ruling FR-am: the merge runs on the grant branch (FR-ak); when its suites are green, merge/grant-p3 is created at that commit, so the name promised to Phases 4 and 5 holds. The sha message also tells them that our migrations were re-stamped and theirs must move after ours. No reply now.
+- Renan added ANTHROPIC_API_KEY to this worktree's .env.local himself; the controller opened the file in his editor and never read it. Ruling FR-an: L1 runs from a clean detached worktree at 5f000bbd (AI CRM Platform Worktrees\grant-l1, node_modules joined to this worktree's). The merge gate is changing this tree, and a paid run must run on a known commit. The plan there is the same: 125 calls, $30.28. The recorded answers are copied into the branch after the merge. Cost if wrong: none; the temp worktree is removed after.
+- L1 try 3 (from the clean worktree at 5f000bbd): 11 calls passed (6 extract and 5 support on E1, `$0.29). It then failed with AI_BAD_OUTPUT on extract ed-eir-expansion-2025#1, a real ED EIR section of 43,694 characters.
+  - One diagnostic retry of that call: AI_NO_ANSWER (the 150 s timeout).
+  - Cause: the extract caps (8,000 output tokens, 150 s) cannot hold a large section, while sections run up to 60,000 characters. The live app uses the same split, so real research on long notices would fail and lose its paid calls.
+  - Phase 4 was told to hold its `$45 brief run until the fix lands.
+- Ruling FR-ao: fix task FR-4 (brief task-fr4-brief.md, opus) on branch fix/grant-extract-size in the grant-l1 worktree, beside the merge gate.
+  - It measures three window sizes against the live model (cap `$3.00, part of L1 and LIVE CHECK 15), then sets the section size, output cap and timeouts from the measurement.
+  - It updates the reserve, the plan, the spec's [A] values and the fixtures, and gives a new L1 estimate.
+  - The controller merges it into the grant branch after the merge gate, then reruns L1.
+  - Cost if wrong: a few dollars of measurement calls.
+- Phase 4: the paid brief run is held, and nothing was started. They will sync the FR-4 commit, and a cap above $45 goes back to Renan. They also report that the TS and SQL banned-word twins differ on 'Read winning applications.' and 'Winnersville' after FR-1's M-2 change; details are to follow. Ruling FR-ap: when the details arrive, the side that is wrong gets fixed on this branch, with both samples added to twin-cases.json. This is folded into the merge-gate follow-up or FR-4's merge. Cost if wrong: a dropped or kept claim on rare wording.
+- FR-4: DONE_WITH_CONCERNS at a1058186 on fix/grant-extract-size (grant-l1 worktree).
+  - Measured against the live model, with `$0.37 spent of the `$3.00 cap: a 20,000-character window needs about 4,600 output tokens (42% spare) and about 33 s.
+  - Sections and windows are now 20,000 characters, down from 60,000 and 30,000. The extract keeps 8,000 tokens and 150 s.
+  - The new L1 plan is 142 calls and `$31.82.
+  - Concerns: the E3/E4 gold files keep the name v1 with new hashes, and only keys moved; the "Up to `$X" for an unread document goes from about `$25 to `$55.55; only one notice was measured.
+- FR-4 review (opus, medium) dispatched.
+- Money spent on L1 so far: `$0.29 (11 recorded calls), plus up to two billed calls that ended in AI_BAD_OUTPUT and AI_NO_ANSWER, plus FR-4's measurement at `$0.37.
+- FR-4 review (opus, medium): approved with 1 Important and 6 Minor (fr4-review.md). I-1: the 150 s timeout margin rested on an inverted throughput bound. Rulings: I-1 raises the extract timeout to 240 s, which fits CALL_ROOM_MS and maxDuration; M-1 fixes the stale plan lines; M-2 adds no near-empty tail window; M-3 (ruling FR-aq) keeps the gold at v1, because its labels are identical, with a dated README line; M-4 caps the estimate's analysis input if that is small; M-6 adds the split-tied assertion; M-5 needs nothing, because staging has no grant tables. FR-4 fix round 1: implementer resumed, with no live calls.
+- FR-4 fix round 1: b7458b62 (with no live calls). Controller re-review, reading the 9-file diff:
+  - I-1 is addressed: the extract timeout is 240 s, fits CALL_ROOM_MS, and the step.ts comment states the unproven slowest speed.
+  - M-2 is addressed: the split's last window takes a rest of up to the overlap, so the largest call is 21,500 characters (about 4,900 tokens, 39% to spare). The new unit case is in split.test.ts.
+  - M-1, M-3 and M-6 are addressed.
+  - M-4 is partly addressed: the unread estimate is $47.01, and the support checks' assumed answer size is left as it is.
+  - The new L1 plan is 142 calls and $31.83.
+- Task FR-4: complete (a1058186, b7458b62 on fix/grant-extract-size). It is merged into the grant branch after the merge gate.
+- Phase 4 correction: there is no twin defect. TS and SQL agree on all 88 of their samples; their expectations were stale after M-2 (fixed in 43537fdd). FR-ap is closed with nothing to do. The FR-4 branch (fix/grant-extract-size at b7458b62, on 5f000bbd, which is 91d9248b plus the license words) was sent to Phase 4 so they can sync it now, without waiting for the merge gate.
+- Phase 4 synced FR-4 (b7458b62) as 073f3b9d (S3c), keeping the 240 s timeout. Their screens also say 'license'. They will count N from the app's free split of the EPA notice and recompute the cap; a figure over $45 goes to Renan. They are waiting for the merge/grant-p3 sha.
+- Merge gate: DONE_WITH_CONCERNS. origin/main was merged at 55646c6, release 10.20, not d02bc7c, because origin/main moved 18 commits meanwhile.
+  - Commits: merge 18db06b8; then 24bbc1af (AIO-1 calls); 7a9368d2 (the re-stamp after 20261123155836); 93e56c49 (the shared-functions migration, plus ai_job_known gaining 'grants'); 10658116 ('license' in the database's words); ebb70e85, 384cc0b2 (the allow list for 83 functions); efa3d3bb (folded menus); 7af2e0e2 (a real bug: a null AI cap now reads as no cap); 4607efa5.
+  - Runs: typecheck and lint clean; npm test 13,780 (P5's 2 fail; 3 load timeouts pass alone); test:db 363 files, 17,640 tests; test:int 155 files, 1,702 tests; eval:grants 92/5; e2e for 17 grant specs plus contacts, signing, navigation, vault, design and loading, 199 tests, all passing in their latest run.
+  - Next 16.4.6 ended the upgrade notice, and design:375, loading:100 and navigation:47 now pass.
+- Rulings:
+  - FR-ar: merging 55646c6 is accepted, because it is newer.
+  - FR-as: GR044's shown words used 'winning'. They now read 'We never promise an award or give odds of one.' The change is in TS CODE_MESSAGES, the e2e constant, the error-codes test and the plan row (0cd8c9b7). The internal SQL text is unchanged; the GR054 precedent applies.
+  - FR-at: the AIO-1 choices (Grants shown on Settings > AI for every funding client; the EN970 strip on customer documents and the brief) and the script-filled allow-list reasons go to a merge-gate review (opus) before the full e2e.
+- FR-4 was merged into the grant branch (dc277584). Its two import conflicts were resolved as a union, and the unused SECTION_MAX_CHARS import was dropped. Typecheck, lint, npm test and eval:grants are running (test-runner).
+- Suites after the FR-4 merge and GR044, at 0cd8c9b7: typecheck and lint clean; eval:grants 92/5; npm test 13,783 of 13,787. The failures are P5's 2; outreach/jobs.test.ts, a load timeout that passed alone; and message-words-guard, which scans every src file and took 4.25 s alone against its 5 s default. That guard now gets 30 s, as admin-client-guard's scans already do (the house precedent, Merge 92-12), commit below.
+- L1 rerun (try 4) on the merged branch at badbf531: the plan is 142 calls (38 extract, 34 support, 10 infer, 60 brief), $31.83. It runs with --budget 3183. Spend so far (about $1) plus this cap stays under the owner's $72.70.
+- L1 try 4, on the merged branch: 13 calls passed, including ed-eir#1's first window, for `$0.44 recorded. It then hit AI_BAD_OUTPUT on extract ed-eir-expansion-2025#2, a 20,160-character window.
+  - One diagnostic retry with the real schema: max_tokens stop, 10,346 in and 8,000 out, 56 s, `$0.20.
+  - FR-4's linear rate underestimates dense sections by 1.75 times or more.
+  - Two earlier diagnostic attempts, which used z.unknown() and no run, failed client-side with no request made; that is an AIO-1 artifact, and those cost nothing.
+- Ruling FR-au: extract's max_tokens goes to 16,000. That is under the 21,333 guard. A full answer needs 67 tokens a second within 240 s, and about 140 a second was measured. A larger cap costs nothing in real tokens; only the worst-case reserve rises.
+  - Worker dispatched (sonnet) for the code, spec, plan and tests.
+  - Then L1 reruns from scratch, after the partial live-2026-11-24 answers move to the ledger as evidence.
+  - Cost if wrong: one more L1 try.
+- Spend so far: about `$2 in all (L1 tries 3 and 4, the measurement, and the diagnostics).
+- FR-au: 9608e671 sets extract max_tokens to 16,000, with the spec, plan and tests updated. npm test passes bar P5's 2; typecheck and lint clean; eval:grants 92/5. The integration file extract-section.test.ts was edited but not run; the gate suites run it. The L1 plan is now $37.91. Ruling FR-av: L1 runs at --budget 3791. About $2 is spent so far, and L2 to L5 cannot run, so total exposure is about $40, under the owner's $72.70 for the five runs. Real spend is far below the worst case ($0.44 for 13 calls). Renan is told the new L1 figure plainly. Cost if wrong: up to $7.66 over the L1 figure quoted.
+- Merge-gate review (opus): the merge mechanics are sound. There are no lost lines, the re-stamp is clean, no shared function was overwritten, and every allow-list function checks access. Open: 0 Critical, 2 Important, 7 Minor (merge-gate-review.md).
+  - I-1: the EN970 strip on grant_facts and grant_brief removes unlabelled dates, ISO dates, year and fiscal ranges and opportunity numbers. That conflicts with founded_on, min_years, fiscal-year facts and §19 3A.
+  - I-2: the "[removed]" marker can be saved in facts and brief claims.
+- Ruling FR-aw (I-1, made under Renan's "do whatever to finish the grant"; he can override it): a grant variant of the strip for grant_facts and grant_brief.
+  - It keeps the removal of people's and money numbers, labelled birth dates and statement lines.
+  - It leaves unlabelled dates, ranges and opportunity numbers.
+  - Origin's full strip stays for every other funding kind.
+  - Why: grant documents are business records whose dates decide eligibility, and EN970's aim, keeping people's identifiers from the model, still holds.
+  - Cost if wrong: the strip is set to one of the review's other two options.
+- I-2 is fixed whatever the I-1 choice: prompt words, plus drops in checkQuotes and checkBrief.
+- Minors:
+  - M-1 to M-6 are fixed. M-4 renames 900000 and 900001 to 000209 and 000210, before Phase 4 re-stamps after them.
+  - M-7 (GR044's internal SQL text) is accepted under FR-as.
+- FR-5 dispatched (opus, brief task-fr5-brief.md). The branch is held from the release line until FR-5 lands and the full e2e passes.
+- L1 try 5 at 9608e671 (budget `$37.91): 79 calls were recorded, for `$7.10: all 38 extracts (the largest wrote 11,464 output tokens, so the 16,000 cap was needed), 37 supports and 4 of 10 infers.
+  - It then hit AI_BAD_OUTPUT on infer doe-de-foa-0003647-aspect (258 items, 42,391 characters in).
+  - One probe with the real schema answered fine: 70 s, 15,810 in and 7,738 out, `$0.22. So the run's failure was one variable answer, most likely a max_tokens stop at 12,000.
+- Ruling FR-ax: after FR-5 lands, because FR-5 also edits scripts/grants-eval-live.ts and step.ts:
+  - (1) infer and brief max_tokens go to 16,000, matching extract and still under the 21,333 guard;
+  - (2) the live script gains --resume: it reuses a recorded answer at no cost instead of refusing, and it still never writes over a file;
+  - (3) L1 resumes in the same live-2026-11-24 folder, so only the 6 infer and 60 brief calls remain.
+  - Cost if wrong: one more short code change.
+- The money spent so far is about `$9.30: tries 3 to 5 (`$0.29, `$0.44 and `$7.10), plus diagnostics and measurement of about `$1.50. The diagnostic script is deleted.
+- Phase 4 found a flake in supabase/tests/grants_judgements.test.sql: #25 and #27 fail whenever the rule named 'applicant' gets appO's id, because queued() filters with like 'app%'. They reproduced it on demand. Ruling FR-ay: after FR-5, the filter becomes a.name in ('appO', 'appC'), together with the FR-ax changes, and the test is run alone 5 times. Their note on the licence end day (UTC on our side, the client's day on theirs, so a refusal can come up to a day early) fails closed and is accepted. No reply sent.
+- FR-5: done at 7e5abe88, 064427a8 and 5316a233. New migration 000211; 900000 and 900001 renamed to 000209 and 000210.
+  - Runs: unit 13,813 (P5's 2 fail); typecheck and lint clean; eval 92/5; pgTAP 17,640; integration 1,705; e2e for grants-documents, grants-strategy and grants-guided-journey, 27 passed.
+  - Concerns:
+    - grantSafe is a shape test that keeps origin's long-number rule and lets only dates, ranges, award numbers and amounts through. Two edges go the wrong way: "ACCT-0001234567" is kept, and "FAIN 12345678" is removed.
+    - Unlabelled personal dates reach the model, by the ruling.
+    - Some public brief lines with "deposit" or "wire" are still removed whole.
+    - The Documents panel row still reads "Try again" when AI is off.
+    - The brief prompt is now brief-3, so briefs built under brief-2 are not reused.
+- FR-5 review (opus, medium) dispatched; privacy is its focus. FR-ax and FR-ay follow in parallel: a worker on step.ts, the live script and one pgTAP file.
+- FR-5 review (opus): changes needed; 0 Critical, 2 Important, 4 Minor (fr5-review.md).
+  - F-1: labelled IDs after a capital prefix leak (SSN-123-45-6789, EIN, TIN, ACCT, ABA, IBAN).
+  - F-2: a birth label split from its date by a line break or an age in brackets is missed.
+  - F-3: a guard for unlabelled personal dates is recommended (grant mode, narrowed roles).
+  - F-4: dates and award numbers are over-removed.
+  - F-5: the marker check is case- and space-sensitive.
+  - F-6: the Documents panel offers a retry when AI is off.
+- Ruling FR-az: all six are fixed in FR-5 fix round 1 (implementer resumed). Privacy outranks convenience, and F-3's guard fails closed, so staff type the date. The round runs unit tests only, because FR-ax uses the stack; the final gate runs the full suites. Cost if wrong: one more strip round.
+- FR-ax and FR-ay: c051dc32 (infer and brief caps at 16,000), 5359539a (--resume), 92271c66 (the pgTAP flake, 5/5 passing). npm test 13,817 (P5's 2 fail); typecheck clean; lint gives 1 warning (an unused _call in the new test); eval 92/5. The L1 plan is now 142 calls, $43.54 at worst. Ruling FR-ba: L1 resumes in live-2026-11-24, at 03:55Z, with --budget 3000 for the new calls only (about 6 infer and 60 brief). Total exposure is about $9.30 spent plus at most $30, under the owner's $72.70.
+- FR-5 fix round 1: bc8c130b fixes F-1 to F-6. RED was 26 failed of 319, then all 319 passed. The 14 nearby unit files gave 912 passed. Typecheck and lint are clean. The full suites were left for the gate.
+  - Departures from the review's snippets: the sensitive-word check reads the whole 24 characters before a number (it caught 'Loan LN-2023-1234567'); event words match at the start of a word; the AI-off words show only for a run after the last retry; AI_OFF_WORDS is shared.
+  - Accepted trade-offs, all failing closed except the last two:
+    - a date within 24 characters after a sensitive word is removed;
+    - award numbers of other shapes are removed;
+    - amounts with cents pass;
+    - the guard misses roles not on its list.
+- FR-5 fix re-review dispatched (sonnet, with a throwaway leak probe). The lint fix 54d8336e is committed.
+- FR-5 fix re-review (sonnet): F-1 to F-6 are addressed, and every leak row and new variant is removed. New: 1 Important (a document failed on AI-off has no Try again once AI is back on), plus 3 Minor (AI-off words seen only by owners and admins; 'est. 03/15/2004' removed after a person word; a blank line splitting a birth label from its date). Ruling FR-bb: fix the Important (always offer Try again) and the blank-line Minor; accept the other two, which fail closed or follow RLS. FR-5 fix round 2 dispatched.
+- FR-5 fix round 2: 0acf069b. RED was 4 failed of 223, then all 223 passed. The 14 nearby unit files gave 915. Typecheck and lint are clean. The controller read the diff: Try again always shows; the birth-label gap crosses up to two line breaks; an age on its own line is covered. Task FR-5: complete (7e5abe88, 064427a8, 5316a233, bc8c130b, 0acf069b). Next: L1 finishes, then the gate suites from a clean reset, then the full e2e with the lock.
+- L1 COMPLETE (2026-11-24, at 54d8336e plus bc8c130b; the run started before 0acf069b): "Done. Spent `$6.21 of `$30.00. Reused 79 recorded answers (`$7.11, not billed again)."
+  - Recorded in tests/grants/evals/v1/recorded/live-2026-11-24: 145 answers (38 extract, 37 support, 10 infer, 60 brief), `$13.30 in recorded cost.
+  - The plan counted 34 supports; live items drove 37.
+  - Total paid spend on L1, its failed tries, diagnostics and FR-4's measurement is about `$15.70, against the owner's `$72.70.
+- Next, Task 54 Steps 3 and 4: score the live answers into baseline.json's model bars, commit the recordings, update the README and the report ("live 2026-11-24", unproven live path 2 closed, LIVE CHECK 15 with the real cost per section). An agent does it (opus). Then the gate suites, then the full e2e.
+- L1 scored (4b5b0e2b: the 145 answers, scorer, baseline and README; f73e36d9: the report).
+  - E3 recall 91.6% (197 of 215) against at least 90%: a pass, by 3 requirements, under the scorer's own match rule.
+  - E4: 3 added against 0: a FAIL. The additions are an NIH lead-in sentence and two SBA review or screening statements. All three pass the support check.
+  - E10: 0 of 55 against 0: a pass.
+  - E1, E6, E7 and E9 are not measured (L1 makes no call they score). Evals: 98 passed, 5 skipped.
+- Ruling FR-bc (the parent's rule: no eval gap stays unfixed): FR-6 (opus, brief task-fr6-brief.md).
+  - Confirm the cause, then fix the extract prompt so lead-ins, review-process statements and screening steps are not criteria.
+  - Add a code check only if it drops no gold row.
+  - Ground E3's match rule in the README or spec, or write it down and report the strict reading.
+  - A paid rerun of E4's calls only (cap `$3.00, part of the approved L1), into a tagged folder. Gold and thresholds are never changed.
+  - Cost if wrong: a few dollars and one prompt version.
+- FR-6: 3e68dd96 (the prompt is now extract-3; the code check was removed because it dropped real NIH criterion E4-042), 219a5318 and 8e1aed43. The rerun of E4 only spent `$1.80.
+  - E4: 2 added against 0, still a FAIL (L1 had 3). The 2 are NIH funding-decision considerations, listed one by one. Gold counts DOE's named "Program Policy Factors" and not NIH's unnamed considerations.
+  - E3: 91.6% on the scored rule, a pass; 88.8% strict, a fail. It was not rerun on extract-3 (89.3% if the rerun's sections are swapped in).
+- Ruling FR-bd:
+  - Post-review funding considerations are selection process, not criteria, unless the section names them a criterion or a factor. That is consistent with gold's DOE and NIH rows, so gold is unchanged. The prompt goes to extract-4.
+  - Because the prompt changed, every extract-based bar (E1, E3, E4, E10) is re-measured in one tagged rerun of the extract, support and infer calls (no brief calls), capped at `$10.00.
+  - E3's match reading is grounded in the README, and both readings are reported.
+  - Total exposure: about `$17.50 spent plus at most `$10, under the `$72.70 approved. FR-6 round 2 dispatched.
+- FR-6 round 2: 08f9370f (extract-4), d3ac1384 (the rerun and scores), 4ad280d6 (docs). The rerun of the extract, support and infer calls spent at most `$8.05 of `$10.
+  - E3: 190/215, 88.4% against at least 90%: a FAIL. The strict reading gives 87.9%. The README's rule is the half-quote one.
+  - E4: 0 added against 0: a PASS. 70 of 75 found. That counts DOE's 22 sub-criteria under their parent, as gold's E4 note requires.
+  - E10: 0 of 56 against 0: a pass.
+  - E3 lost 13 requirements that extract-2 found, likely because of the longer prompt.
+- Ruling FR-be: one last E3 iteration.
+  - First a free diagnosis of the 13 misses (a cause, or noise).
+  - With a clear cause: extract-5, and a rerun of E3 and E4 calls only (cap `$8.00).
+  - With no clear cause: no paid call, and E3 recorded honestly at 88.4% as a known limit, with staff review as the backstop.
+  - Why: each prompt fix trades one bar for another, and one run per bar carries noise. Past one more try, the money buys little.
+  - Total paid so far is about `$27.50; the worst case after this round is about `$35.50, under the `$72.70 approved.
+- FR-6 round 3: a0acda8b (extract-5), 06fdb3d0 (the rerun and scores), a55e8e1a (docs). This rerun spent `$5.96; FR-6 in total, at most `$15.81.
+  - Cause found: rule 6's "never a criterion" list thinned the other items in sections that hold criteria (10 lost, 0 gained there); elsewhere it is noise.
+  - extract-5: E3 89.3% (fails by 2), E4 1 added (a FAIL, SBA's "5.2.1" came back).
+- Ruling FR-bf: revert to extract-4, with no more paid calls.
+  - extract-4 results: E4 0 added (a pass), E10 0/56 (a pass), E3 88.4% (below the 90% bar).
+  - Why: a false criterion shown to staff is worse than a missed requirement, which staff add by hand. The 2-requirement difference in E3 sits within one run's noise. Each prompt fix traded one bar for another (FR-be's last try is spent).
+  - E3 is recorded as a measured known limit, with its cause and a later fix named (a separate requirements pass). Renan is told plainly.
+  - The parent rule on eval gaps is met by evidence and a ruling, not by a pass.
+  - Total paid spend is about `$33.30 against `$72.70.
+- FR-6 close-out: 03333141 (the prompt is back to extract-4), 586d16de (scores and README), 5eef9756 (report). Final bars on extract-4 (rerun fr6r2): E3 190/215, 88.4% against 90%, a FAIL recorded as a known limit; E4 0 added, a pass; E10 0/56, a pass. Task FR-6: complete. Next: the gate suites from a clean reset (test-runner), then the full e2e with the lock.
+- Final gate suites at 479e3ff0 (app code 5eef9756), from a clean reset and the three seeds (test-runner):
+  - typecheck and lint: clean;
+  - npm test: 13,860 of 13,862 (P5's 2 fail, also alone);
+  - test:db: 363 files, 17,640 tests;
+  - test:int: 155 files, 1,705 tests;
+  - eval:grants: 102 passed, 5 skipped.
+  The stack is left running for the e2e.
+- The full e2e waits: release-10-22b has held the lock since 06:51:00Z. A watcher signals when it frees, and the controller then takes it with noclobber.
+- The full e2e lock was taken at 2026-11-24T08:44:13Z (line 'grant-intelligence-8d6ac1 merge-gate 2026-11-24T08:44:13Z'). The full e2e is running at 479e3ff0 at --workers=1 on 4792/4788/4796 (test-runner). No implementer runs beside it.
+- Phase 4: our b7458b62 still failed on the real EPA notice (132,983 characters, N = 9). Window 2 stopped at 8,000 tokens ($0.20, no retry; $0.38 spent; their client is at its limit). Answered: the fix is already in 9608e671 (extract at 16,000) and c051dc32 (infer and brief at 16,000). At their measured 0.30 tokens a character, a 20,000-character window writes about 6,800 tokens, so N stays 9. A failed call saves no cache row (extract-section.ts:11), so a try again calls fresh. They can cherry-pick the two commits or wait for the merged sha. Their window ends 2026-11-27 09:35Z.
+- Merged-branch full e2e at 479e3ff0, --workers=1 on 4792/4788/4796: 880 passed, 2 failed, 1 skipped, 4 did not run, in 2.1 h.
+  - payments.spec:395 (an axe document-title check after an action) passed when rerun alone. It is outside the grant module.
+  - grants-applications.spec:225 failed in the run on a page.goto login timeout under load. Alone it failed on a click (a serial file), but the whole file rerun alone passed 7/7, so it was environmental (EN688).
+  - The old overlay baseline (design:375, loading:100, navigation:47) passes on next 16.4.6.
+  - The lock was released at 10:58:36Z; it held our line.
+- MERGE GATE: closed. merge/grant-p3 is created at the head after this ledger commit, and its sha goes to Phases 4 and 5. Nothing is pushed: a push to origin/main is the release lane's step and needs Renan's push yes.

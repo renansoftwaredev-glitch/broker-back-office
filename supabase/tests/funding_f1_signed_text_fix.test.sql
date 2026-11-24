@@ -38,16 +38,27 @@ insert into document_requests (client_id, link_id, kind, position, title)
 create temp table fx as select (select id from clients where name = 'F') as f;
 grant select on fx to service_role;
 create function pg_temp.h(p text) returns bytea language sql immutable as $$ select sha256(convert_to(p, 'UTF8')) $$;
+-- ES-2a fix round 1 (item 1): the portal signs only for a browser that passed the emailed code on that link token; this marks the token's
+-- link passed for the browser 'browser' and gives that browser's session hash
+create function pg_temp.passed(p_client bigint, p_token bytea) returns bytea language sql security definer as $$
+  insert into private.link_identities (link_id, client_id, link_hash, session_hash, session_expires_at, passed_at)
+  select l.id, l.client_id, p_token, sha256('browser'::bytea), now() + interval '1 hour', now() from private.document_link_by_token(p_client, p_token) l where l.id is not null
+  on conflict (link_id) do update set link_hash = excluded.link_hash, session_hash = excluded.session_hash, session_expires_at = excluded.session_expires_at,
+    passed_at = excluded.passed_at;
+  select sha256('browser'::bytea)
+$$;
+grant execute on function pg_temp.passed(bigint, bytea) to authenticated, service_role;
 create function pg_temp.request(p_file text) returns bigint language sql as $$
   select (public.link_application_sign((select f from fx), pg_temp.h('own-' || p_file),
             (select id from public.link_application_document_begin((select f from fx), pg_temp.h('own-' || p_file), 1000, '\x01', 'v1')),
-            sha256(convert_to(p_file, 'UTF8')), 2) ->> 'request_id')::bigint
+            sha256(convert_to(p_file, 'UTF8')), 2, null, pg_temp.passed((select f from fx), pg_temp.h('own-' || p_file))) ->> 'request_id')::bigint
 $$;
 grant execute on all functions in schema pg_temp to service_role;
 
 set local role service_role;
 create temp table rq as select pg_temp.request('Dee-file') as dee, pg_temp.request('Ann-file') as ann, pg_temp.request('Kim-file') as kim;
-select public.link_application_text((select f from fx), pg_temp.h('own-' || v.file), v.id, array['Business funding application', v.file])
+select public.link_application_text((select f from fx), pg_temp.h('own-' || v.file), v.id, array['Business funding application', v.file],
+                                     pg_temp.passed((select f from fx), pg_temp.h('own-' || v.file))) -- ES-2a fix round 3 (P1): with the pass
 from rq, lateral (values ('Dee-file', rq.dee), ('Ann-file', rq.ann), ('Kim-file', rq.kim)) v (file, id);
 reset role;
 -- Kim's signed copy, a stored contract of its own (as signing_document_begin and signing_complete leave it)

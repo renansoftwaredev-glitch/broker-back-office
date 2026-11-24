@@ -1,0 +1,270 @@
+{
+  "recorded": "live 2026-11-24",
+  "kind": "grant_brief",
+  "key": "LATHE/0",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 5314,
+    "output": 3310
+  },
+  "costMicrocents": 8745600,
+  "input": "Sections to write: mission_fit, criteria, strengths\nYour first claim is number 14.\n<document>\nEligibility decision: Eligible\nEligibility findings:\n[finding 551] met: Fewer than 100 employees; the customer has 33\n[finding 552] met: At least three years in operation; the customer was founded in 2011\n[finding 553] met: Requests from $50,000 to $250,000; the customer asks for $95,000\nRules approved for this grant:\n[requirement 6211] hard: Fewer than 100 employees\n[requirement 6212] hard: At least three years in operation\n[requirement 6213] hard: Requests from $50,000 to $250,000\nFunder research statements:\n[item 621] mission, Official requirement: The program helps small manufacturers modernize equipment and keep skilled jobs in their towns. (quote: \"The program helps small manufacturers modernize equipment and keep skilled jobs in their towns.\")\n[item 622] eligibility, Official requirement: Manufacturers with fewer than 100 employees that have operated for at least three years may apply. (quote: \"Manufacturers with fewer than 100 employees that have operated for at least three years may apply.\")\n[item 623] submission_rule, Official requirement: Applications must be submitted through Grants.gov by 11:59 p.m. Eastern Time on April 30, 2027. (quote: \"Applications must be submitted through Grants.gov by 11:59 p.m. Eastern Time on April 30, 2027.\")\n[item 624] budget_rule, Official requirement: Awards range from $50,000 to $250,000. (quote: \"Awards range from $50,000 to $250,000.\")\n[item 625] criterion, Official requirement: Technical merit of the modernization plan is worth up to 50 points. (quote: \"Technical merit of the modernization plan is worth up to 50 points.\")\n[item 626] criterion, Official requirement: Workforce impact is worth up to 25 points. (quote: \"Workforce impact is worth up to 25 points.\")\n[item 627] criterion, Official requirement: Budget soundness is worth up to 25 points. (quote: \"Budget soundness is worth up to 25 points.\")\nCustomer facts (confirmed):\n[fact 501] Legal name: Northgate Precision Lathe LLC\n[fact 502] Type of organization: Organized as llc\n[fact 503] State: Located in PA\n[fact 504] Founded on: Founded on May 20, 2011\n[fact 505] Employees: 33 employees on the payroll\n[fact 506] Amount wanted: Asks for $95,000\n[fact 507] What the organization does: Machines precision shafts for pump makers\n[fact 508] Expected outcomes: Plans to replace 3 manual lathes and cut scrap by a quarter\n[fact 509] Annual revenue: Revenue of $4,100,000 in 2025\nCustomer facts not yet confirmed (missing_evidence only, by fact key):\n(none)\nEvidence in hand (never ask for it in missing_evidence): fact keys \"legal_name\", \"entity_type\", \"state\", \"founded_on\", \"employees\", \"desired_amount\", \"activities\", \"expected_outcomes\", \"annual_revenue\"\nComparable award records:\n[award 6202] Award record: Keystone Gear Works (PA), $96,000 obligated, awarded 2024-12-03. (same program, amount near the request)\n[award 6204] Award record: Huron Valve Company (MI), $58,000 obligated, awarded 2026-02-09. (same program, amount near the request)\nClaims so far:\n[claim 1] eligibility, Verified fact: Rule met: Fewer than 100 employees; the customer has 33\n[claim 2] eligibility, Verified fact: Rule met: At least three years in operation; the customer was founded in 2011\n[claim 3] eligibility, Verified fact: Rule met: Requests from $50,000 to $250,000; the customer asks for $95,000\n[claim 4] criteria, Official requirement: Technical merit of the modernization plan is worth up to 50 points.\n[claim 5] criteria, Official requirement: Workforce impact is worth up to 25 points.\n[claim 6] criteria, Official requirement: Budget soundness is worth up to 25 points.\n[claim 7] comparable_awards, Historical pattern: In the 5 award records retrieved (Assistance Listing 99.202, fiscal years 2024 to 2026), 5 had an amount obligated. The 10th percentile was $63,200, the median was $155,000 and the 90th percentile was $228,000.\n[claim 8] comparable_awards, Historical pattern: In the 5 award records retrieved (Assistance Listing 99.202, fiscal years 2024 to 2026), 3 had a recipient in OH.\n[claim 9] comparable_awards, Verified fact: Award record: Keystone Gear Works (PA), $96,000 obligated, awarded 2024-12-03. Listed as comparable: same program, amount near the request.\n[claim 10] comparable_awards, Verified fact: Award record: Huron Valve Company (MI), $58,000 obligated, awarded 2026-02-09. Listed as comparable: same program, amount near the request.\n[claim 11] budget, Verified fact: The customer's request is $95,000.\n[claim 12] budget, Historical pattern: In the 5 award records retrieved (Assistance Listing 99.202, fiscal years 2024 to 2026), 5 had an amount obligated. The 10th percentile was $63,200, the median was $155,000 and the 90th percentile was $228,000.\n[claim 13] risks, Official requirement: The earliest deadline in the funder's statement is April 30, 2027.\n</document>",
+  "output": {
+    "claims": [
+      {
+        "section": "mission_fit",
+        "claim_type": "official_requirement",
+        "text": "The program's stated mission is to help small manufacturers modernize equipment and keep skilled jobs in their towns.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 621,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "mission_fit",
+        "claim_type": "verified_fact",
+        "text": "The customer, Northgate Precision Lathe LLC, machines precision shafts for pump makers and has 33 employees on the payroll.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 501,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 507,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 505,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "mission_fit",
+        "claim_type": "reasonable_analysis",
+        "text": "The customer's plan to replace manual lathes and cut scrap lines up directly with the equipment modernization part of the program mission.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 621,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 508,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "mission_fit",
+        "claim_type": "missing_evidence",
+        "text": "The mission also covers keeping skilled jobs local, but no confirmed fact yet describes how the project affects the customer's skilled jobs or community.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 621,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": "impact",
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "criteria",
+        "claim_type": "reasonable_analysis",
+        "text": "Technical merit of the modernization plan carries up to 50 points, double the 25 points each for workforce impact and budget soundness, so the technical plan deserves the most drafting effort.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "claim",
+            "id": 4,
+            "quote": null
+          },
+          {
+            "kind": "claim",
+            "id": 5,
+            "quote": null
+          },
+          {
+            "kind": "claim",
+            "id": 6,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "criteria",
+        "claim_type": "missing_evidence",
+        "text": "To address the technical merit criterion, the application needs a detailed modernization plan describing the replacement equipment, installation and how scrap reduction will be measured.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 625,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": "Detailed technical modernization plan for the lathe replacement"
+      },
+      {
+        "section": "criteria",
+        "claim_type": "missing_evidence",
+        "text": "The workforce impact criterion needs evidence such as jobs retained, upskilled or added because of the project, which is not yet in hand.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 626,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": "Workforce impact data such as jobs retained or staff trained"
+      },
+      {
+        "section": "criteria",
+        "claim_type": "missing_evidence",
+        "text": "The budget soundness criterion calls for a project budget showing how the requested funds will be spent, and none is in hand.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "profile_item",
+            "id": 627,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": "project_budget",
+        "needed_other": null
+      },
+      {
+        "section": "strengths",
+        "claim_type": "verified_fact",
+        "text": "The customer meets every approved hard rule: it has 33 employees, was founded in 2011 and asks for $95,000.",
+        "confidence": "high",
+        "refs": [
+          {
+            "kind": "finding",
+            "id": 551,
+            "quote": null
+          },
+          {
+            "kind": "finding",
+            "id": 552,
+            "quote": null
+          },
+          {
+            "kind": "finding",
+            "id": 553,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "strengths",
+        "claim_type": "reasonable_analysis",
+        "text": "The customer already has concrete, measurable outcomes in mind (replacing manual lathes and cutting scrap), which gives a solid starting point for the heavily weighted technical merit criterion.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 508,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 625,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "strengths",
+        "claim_type": "reasonable_analysis",
+        "text": "Revenue of $4,100,000 in 2025 against a $95,000 request suggests the customer has the operating scale to carry out the project, which may help on budget soundness.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "fact",
+            "id": 509,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 506,
+            "quote": null
+          },
+          {
+            "kind": "profile_item",
+            "id": 627,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      },
+      {
+        "section": "strengths",
+        "claim_type": "reasonable_analysis",
+        "text": "The $95,000 request is close to the $96,000 obligated to Keystone Gear Works (PA) in the same program, so a request of this size has a precedent in the award records, including from the customer's own state.",
+        "confidence": "medium",
+        "refs": [
+          {
+            "kind": "award",
+            "id": 6202,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 506,
+            "quote": null
+          },
+          {
+            "kind": "fact",
+            "id": 503,
+            "quote": null
+          }
+        ],
+        "needed_fact_key": null,
+        "needed_doc_kind": null,
+        "needed_other": null
+      }
+    ],
+    "recommendation": null,
+    "recommendation_refs": []
+  }
+}

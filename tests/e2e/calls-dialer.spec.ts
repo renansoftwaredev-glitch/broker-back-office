@@ -20,6 +20,7 @@ const ownerEmail = "e2e-calls-dialer-owner@example.com";
 const READY = "E2E Dialer Ready";
 const NOT_READY = "E2E Dialer Not Ready";
 const FUNDING = "E2E Dialer Funding";
+const CREDIT = "E2E Dialer Credit";
 const OWN = "E2E Dialer Trifecta"; // Task R6a-6: an ai-agency own account, made Trifecta's own for one test
 const NUMBER = "+13125550176";
 const ANN_PHONE = "(312) 555-0111";
@@ -27,6 +28,7 @@ let owner: Credentials;
 let clientId = 0;
 let bareId = 0;
 let fundingId = 0;
+let creditId = 0;
 let ann = 0;
 let twilio: TwilioMock;
 let account: MockAccount;
@@ -74,6 +76,7 @@ test.describe.serial("calling where people expect it", () => {
     await deleteClientsNamed(READY); // left by an interrupted run
     await deleteClientsNamed(NOT_READY);
     await deleteClientsNamed(FUNDING);
+    await deleteClientsNamed(CREDIT);
     await deleteClientsNamed(OWN);
     twilio = await startTwilioMock({ port: TWILIO_MOCK_PORT });
     const made = await createMember(ownerEmail, { role: "owner" });
@@ -81,6 +84,7 @@ test.describe.serial("calling where people expect it", () => {
     clientId = await createPackClient(owner, READY, "hvac");
     bareId = await createPackClient(owner, NOT_READY, "hvac");
     fundingId = await createPackClient(owner, FUNDING, "funding");
+    creditId = await createPackClient(owner, CREDIT, "credit-repair");
     account = twilio.addAccount();
     twilio.addNumber(account, NUMBER);
     ann = await seedCallingClient(clientId, account, NUMBER);
@@ -90,6 +94,7 @@ test.describe.serial("calling where people expect it", () => {
     await deleteClientsNamed(READY);
     await deleteClientsNamed(NOT_READY);
     await deleteClientsNamed(FUNDING);
+    await deleteClientsNamed(CREDIT);
     await deleteClientsNamed(OWN);
     await deleteUserByEmail(ownerEmail);
     await twilio.close();
@@ -195,8 +200,14 @@ test.describe.serial("calling where people expect it", () => {
     await axe(page);
     await page.keyboard.press("Escape");
 
-    // a funding client (texts through GoHighLevel only): no phone button in the top bar (fix round 1, m4)
+    // Ruling EN962 (F2-N): a funding account calls through its own Twilio as every other pack: the phone button shows and says what is
+    // missing; a credit-repair client (texts through GoHighLevel only) has none (fix round 1, m4)
     await page.goto(`/clients/${fundingId}/contacts`);
+    await hydrated(page);
+    await page.getByRole("button", { name: "Make a call" }).click();
+    await expect(page.getByRole("dialog", { name: "Make a call" })).toContainText("Calls need a phone number on this business. Connect a phone number in Settings, Phone numbers.");
+    await page.keyboard.press("Escape");
+    await page.goto(`/clients/${creditId}/contacts`);
     await hydrated(page);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await expect(page.getByRole("button", { name: "Make a call" })).toHaveCount(0);

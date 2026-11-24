@@ -1,8 +1,8 @@
-import { stageTotals } from "@/lib/pipelines/board";
+import { defaultPipeline, stageTotals } from "@/lib/pipelines/board";
 
 export type DashboardInput = {
   /** In position order. */
-  pipelines: { id: number; name: string }[];
+  pipelines: { id: number; name: string; key: string }[];
   /** In position order. */
   stages: { id: number; name: string; kind: string; pipeline_id: number }[];
   openDeals: { pipeline_id: number; stage_id: number; value_cents: number }[];
@@ -10,13 +10,25 @@ export type DashboardInput = {
   wonValues: number[];
   /** The source of each new lead; null or blank when it has none. */
   leadSources: (string | null)[];
+  /** The client's pack: a funding client's stage panel is Business funding (UI-1). */
+  packKey: string | null;
 };
 
 export type DashboardSummary = {
   open: { valueCents: number; deals: number };
   won: { valueCents: number; deals: number; averageCents: number | null };
   leads: { count: number; sources: { label: string; count: number }[] };
-  pipeline: { id: number; name: string; deals: number; valueCents: number; stages: { id: number; name: string; deals: number; valueCents: number }[] } | null;
+  /** `others`: the open deals in the client's other pipelines, so the panel adds up to the open deals above it (UI-1); `otherPipelines`: how
+   *  many pipelines hold them (fix round 1, EN860 M6: "in 1 other pipeline"). */
+  pipeline: {
+    id: number;
+    name: string;
+    deals: number;
+    valueCents: number;
+    others: number;
+    otherPipelines: number;
+    stages: { id: number; name: string; deals: number; valueCents: number }[];
+  } | null;
 };
 
 /** The most leads whose sources are read; the lead count itself is not limited. */
@@ -39,17 +51,20 @@ function topSources(leadSources: (string | null)[]) {
     .slice(0, 3);
 }
 
-export function summarizeDashboard({ pipelines, stages, openDeals, wonValues, leadSources }: DashboardInput): DashboardSummary {
-  const first = pipelines[0];
+export function summarizeDashboard({ pipelines, stages, openDeals, wonValues, leadSources, packKey }: DashboardInput): DashboardSummary {
+  const first = defaultPipeline(pipelines, packKey);
   let pipeline: DashboardSummary["pipeline"] = null;
   if (first) {
     const openStages = stages.filter((stage) => stage.pipeline_id === first.id && stage.kind === "open");
     const totals = stageTotals(openStages, openDeals.filter((deal) => deal.pipeline_id === first.id));
+    const deals = sum(totals.map((total) => total.deals));
     pipeline = {
       id: first.id,
       name: first.name,
-      deals: sum(totals.map((total) => total.deals)),
+      deals,
       valueCents: sum(totals.map((total) => total.value_cents)),
+      others: openDeals.length - deals,
+      otherPipelines: new Set(openDeals.filter((deal) => deal.pipeline_id !== first.id).map((deal) => deal.pipeline_id)).size,
       stages: openStages.map((stage, index) => ({ id: stage.id, name: stage.name, deals: totals[index]!.deals, valueCents: totals[index]!.value_cents })),
     };
   }

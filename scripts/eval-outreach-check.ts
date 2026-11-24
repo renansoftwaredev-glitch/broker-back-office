@@ -14,12 +14,16 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import type Anthropic from "@anthropic-ai/sdk";
+import { scriptRun } from "@/lib/ai/run";
 import type { AiUsage } from "@/lib/ai/step";
 import { type CompanyFact, loadCompanyFacts } from "@/lib/outreach/company-facts";
 import { type FactOutcome, factCheck } from "@/lib/outreach/fact-check";
 import type { FactSheet } from "@/lib/outreach/fact-sheet";
 import { type CheckCtx, type RuleProblem, rulesCheck } from "@/lib/outreach/rules-check";
 import { type DraftStructure, draftStructureSchema, type RenderCtx, type RenderedDraft, renderDraft } from "@/lib/outreach/structure";
+
+// shortcut: an eval run belongs to no client, so it writes no ledger row and has no AI switch (AIO-1); it runs on the operator's own key
+const EVAL_RUN = scriptRun(); // AIO-1 fix round 2 (security L2): AiRun is nominal; scriptRun is the eval scripts' own
 
 export const EVAL_CLASSES = [
   "flipped_meaning",
@@ -123,8 +127,8 @@ export async function runEval(
     Array.from({ length: concurrency }, async () => {
       while (next < jobs.length) {
         const p = jobs[next++]!;
-        let out = await factCheck(p.sheet, p.rendered, { client, spend, log });
-        for (let tried = 0; out.result === "unavailable" && tried < retries; tried++) out = await factCheck(p.sheet, p.rendered, { client, spend, log });
+        let out = await factCheck(p.sheet, p.rendered, { run: EVAL_RUN, client, spend, log });
+        for (let tried = 0; out.result === "unavailable" && tried < retries; tried++) out = await factCheck(p.sheet, p.rendered, { run: EVAL_RUN, client, spend, log });
         results.set(p.c.id, [...(results.get(p.c.id) ?? []), out.result]);
       }
     }),

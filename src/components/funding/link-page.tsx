@@ -12,6 +12,7 @@ import { fromBase64, seal, unseal } from "@/lib/vault/crypto";
 import { documentContext, isPlainText, sniffType, type VaultClass } from "@/lib/vault/files";
 import type { LinkAuthorization, LinkDocument, LinkView, ScopeLine } from "@/lib/vault/link";
 import type { HeldGroup } from "./apply/held";
+import { FeeAgreementSign } from "./fee-agreement-sign";
 import { post } from "./link-post";
 import { type OnRecordChoices, PortalFooter } from "./portal-footer";
 
@@ -38,7 +39,8 @@ const STATUS: Record<LinkDocument["status"], string> = {
 // The file view's extras for an item (Task F1-5b): its due date in words ("Due Nov 7") and the catalogue's helper line.
 export type ItemExtra = { due: string | null; helper: string | null };
 
-export function DocumentItem({ item, onUploaded, extra }: { item: LinkDocument; onUploaded: () => void; extra?: ItemExtra }) {
+// `onUploaded`: optional, so a server page can show the item too (F2-J: an owner's photo ID after they signed)
+export function DocumentItem({ item, onUploaded, extra }: { item: LinkDocument; onUploaded?: () => void; extra?: ItemExtra }) {
   const [received, setReceived] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -85,7 +87,7 @@ export function DocumentItem({ item, onUploaded, extra }: { item: LinkDocument; 
     if (!done.ok) return stop(done.message);
 
     setReceived(true);
-    onUploaded();
+    onUploaded?.();
     setBusy(false);
     setStatus(LINK_COPY.uploaded);
     titleRef.current?.focus(); // the form goes away with the button that had focus
@@ -148,13 +150,17 @@ export function DocumentItem({ item, onUploaded, extra }: { item: LinkDocument; 
   );
 }
 
-function Lines({ lines }: { lines: ScopeLine[] }) {
+// `notes`: a line under a row's value, by the row's label (F2-2a fix round 1, EN883 M5: about a month under How often)
+function Lines({ lines, notes = {} }: { lines: ScopeLine[]; notes?: Record<string, string | null> }) {
   return (
     <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
       {lines.map((line) => (
         <div key={line.label} className="contents">
           <dt className="text-muted-foreground">{line.label}</dt>
-          <dd className="font-medium">{line.value}</dd>
+          <dd className="font-medium">
+            {line.value}
+            {notes[line.label] && <span className="meta block font-normal">{notes[line.label]}</span>}
+          </dd>
         </div>
       ))}
     </dl>
@@ -291,7 +297,8 @@ function Authorizations({ boxes, agreed, onAgreed, heading = "section-title" }: 
 // choosing never waits on it (C416, EN661 m-7; EN642: the lender sends its own). The disclosure is unsealed here, from a 60-second URL, and
 // shown in the page and in a new tab. "I choose this offer" or "Not for me" records the choice once; acceptance itself happens with the
 // lender. Task F1-10: the file view's cheque shows F1-2b's figures, each number over the lender's own words (offerRows, C445, C462). Task
-// F1-11 part B (C477): under them, our fee as the client agreed it, or no fee and why (portal.ts feeLine).
+// F1-11 part B (C477): under them, our fee as the client agreed it, or no fee and why (portal.ts feeLine). F2-2a: about a month under the
+// figures, and a choice staff recorded after a call said as one (OfferView's monthly and onCall, joined by withOfferTerms).
 // `title`: the lender's name, or "Offer {n} from a lender" while the client has not agreed to share with it (QF-6); the buttons' hidden words
 // repeat it, so each is told apart from the same button on another card
 function OfferItem({ offer, title, onChosen, cheque = false, fee = null }: { offer: OfferView; title: string; onChosen: (choice: "accepted" | "declined") => void; cheque?: boolean; fee?: string | null }) {
@@ -354,7 +361,8 @@ function OfferItem({ offer, title, onChosen, cheque = false, fee = null }: { off
       )}
       {!offer.expired && (
         <>
-          {cheque ? <OfferLines rows={offerRows(offer)} /> : <Lines lines={offer.figures} />}
+          {/* F2-2a: about a month, from the payment and How often, an estimate that says so, under How often (fix round 1, M5) */}
+          {cheque ? <OfferLines rows={offerRows(offer)} /> : <Lines lines={offer.figures} notes={{ [LINK_COPY.figurePaymentFrequency]: offer.monthly }} />}
           <p className="meta">{LINK_COPY.computedNote}</p>
           {fee && <p className="border-t pt-3 text-sm">{fee}</p>}
         </>
@@ -402,7 +410,8 @@ function OfferItem({ offer, title, onChosen, cheque = false, fee = null }: { off
         </div>
       )}
       <p role="status" className={error ? "text-sm text-destructive" : "text-sm font-medium"}>
-        {error ?? (choice === "accepted" ? LINK_COPY.chosen : choice === "declined" ? LINK_COPY.declinedOffer : "")}
+        {/* F2-2a: a choice staff recorded after a call says so ("You chose Harbor's offer on a call on Nov 6.") */}
+        {error ?? (choice === "accepted" ? (offer.onCall ?? LINK_COPY.chosen) : choice === "declined" ? LINK_COPY.declinedOffer : "")}
       </p>
     </article>
   );
@@ -464,7 +473,8 @@ export type FileView = {
  * `empty`: the link asks nothing (portal.ts nothingAsked); `footer`: the broker footer line; `canClose`: an open funding deal to close;
  * `privacyUrl`: the broker's privacy policy; `preferences`: what is on record, or false on a link that is not a funding one (C431);
  * `file`: the file view, when the link has a funding file to show; `held`: the boxes held from step 1, which the preferences show (F1-4, C419);
- * `fees`: each offer's fee line by offer id (C477).
+ * `fees`: each offer's fee line by offer id (C477); `agreement` (F2-B): the fee agreement to sign here, on a link that asks no application to
+ * sign: its Sign stop takes the agreement's place among the permissions (it is initialled and signed, never ticked).
  */
 export function LinkPage({
   documents,
@@ -478,6 +488,7 @@ export function LinkPage({
   file = null,
   held = [],
   fees = {},
+  agreement = null,
 }: Pick<LinkView, "documents" | "authorizations" | "offers"> & {
   empty?: boolean;
   footer?: string | null;
@@ -487,12 +498,15 @@ export function LinkPage({
   file?: FileView | null;
   held?: HeldGroup[];
   fees?: Record<number, string>;
+  agreement?: { requestId: number; disclosure: string[]; today: string; shown: string; identity?: ReactNode } | null; // identity: ES-2a fix 1
 }) {
   const [agreed, setAgreed] = useState<ReadonlySet<number>>(() => new Set(authorizations.filter((box) => box.done).map((box) => box.requestId)));
   const [uploaded, setUploaded] = useState<ReadonlySet<number>>(() => new Set());
   const [choices, setChoices] = useState<ReadonlyMap<number, OfferView["choice"]>>(() => new Map(offers.map((offer) => [offer.id, offer.choice])));
   const [closed, setClosed] = useState(false);
-  const [asked] = useState(() => authorizations.filter((box) => !box.done)); // the file view asks only these; the rest are in What you signed
+  // F2-B: the fee agreement is never a tick box; its own Sign stop asks it (agreement), and What you signed shows it once signed
+  const ticks = authorizations.filter((box) => !box.agreement);
+  const [asked] = useState(() => ticks.filter((box) => !box.done)); // the file view asks only these; the rest are in What you signed
   // the file view's sentence and route are drawn on the server: after an upload, an agreement or a choice, it draws them again, so they
   // agree with the closing line (fix round 1, EN696 M1); what the client did here (each item's state, the boxes asked, the choices) stays
   const [changes, setChanges] = useState(0);
@@ -503,7 +517,8 @@ export function LinkPage({
   const received = (item: LinkDocument) => item.status === "received" || item.status === "accepted" || uploaded.has(item.requestId);
   const closing = receivedLine(documents.filter(received).length, documents.length);
   const steps = [
-    ...(authorizations.length > 0 ? [{ label: LINK_COPY.stepAgree, done: authorizations.every((box) => !box.scope || agreed.has(box.requestId)) }] : []),
+    ...(ticks.length > 0 ? [{ label: LINK_COPY.stepAgree, done: ticks.every((box) => !box.scope || agreed.has(box.requestId)) }] : []),
+    ...(agreement ? [{ label: LINK_COPY.agreementStep, done: false }] : []),
     ...(documents.length > 0 ? [{ label: LINK_COPY.stepUpload, done: documents.every(received) }] : []),
     ...(offers.length > 0
       ? [{ label: LINK_COPY.stepOffer, done: offers.some((offer) => choiceOf(offer) === "accepted") || offers.every((offer) => offer.expired || choiceOf(offer) !== null) }]
@@ -539,8 +554,11 @@ export function LinkPage({
   );
   // the file view's Still needed: the permissions still to agree to, then the items, titled by who asked (§13.2)
   const byId = new Map(documents.map((item) => [item.requestId, item]));
+  const agreementSection = (heading: string) =>
+    agreement && <FeeAgreementSign requestId={agreement.requestId} disclosure={agreement.disclosure} today={agreement.today} shown={agreement.shown} headingClass={heading} identity={agreement.identity} />;
   const neededSection = file && (
     <>
+      {agreementSection(FILE_H2)}
       {asked.length > 0 && <Authorizations boxes={asked} agreed={agreed} onAgreed={onAgreed} heading={FILE_H2} />}
       {file.groups.map((group, g) => (
         <section key={group.title} aria-labelledby={`file-needed-${g}`} className="flex flex-col gap-5">
@@ -578,7 +596,8 @@ export function LinkPage({
         <>
           {changes > 0 && <Redraw changes={changes} />}
           <Steps steps={steps} />
-          {authorizations.length > 0 && <Authorizations boxes={authorizations} agreed={agreed} onAgreed={onAgreed} />}
+          {agreementSection("section-title")}
+          {ticks.length > 0 && <Authorizations boxes={ticks} agreed={agreed} onAgreed={onAgreed} />}
           {documents.length > 0 && (
             <section aria-labelledby="link-needed" className="flex flex-col gap-4">
               <h2 id="link-needed" className="section-title">

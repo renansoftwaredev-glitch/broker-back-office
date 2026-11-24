@@ -12,6 +12,8 @@ function fakeDb(facts: Record<string, unknown> | null = FACTS, take = "ok") {
     if (name === "ai_step_facts") return { data: facts, error: null };
     if (name === "usage_take") return { data: take, error: null };
     if (name === "ai_usage_add") return { data: null, error: null };
+    if (name === "ai_run_begin") return { data: 1, error: null }; // AIO-1: the run ledger
+    if (name === "ai_run_finish") return { data: true, error: null };
     throw new Error(`unexpected rpc ${name}`);
   });
   return { db: { rpc } as unknown as ScopedDb, rpc };
@@ -148,7 +150,7 @@ describe("labelReply", () => {
     expect(sent.system).toContain("interested, wants a time, has a question, not now, not interested, wrong person, out of office, automatic reply, spam or abuse, stop");
     expect(sent.system).toContain("Never name a price."); // the account's guardrails
     expect(sent.messages[0]!.content).toContain("Sure, what did you find?");
-    expect(rpc.mock.calls.map((c) => c[0])).toEqual(["ai_step_facts", "ai_usage_add"]);
+    expect(rpc.mock.calls.map((c) => c[0])).toEqual(["ai_step_facts", "ai_run_begin", "ai_run_finish", "ai_usage_add"]); // AIO-1: the run ledger around the call
   });
   test.each([
     ["wants a time", "wants_time"],
@@ -189,7 +191,7 @@ describe("labelReply", () => {
   test("a plan that counts takes one written reply before the call", async () => {
     const { db, rpc } = fakeDb({ ...FACTS, plan_counts: true });
     expect(await labelReply(db, "Some reply.", fakeAi({ label: "interested" }).client)).toBe("interested");
-    expect(rpc.mock.calls.map((c) => c[0])).toEqual(["ai_step_facts", "usage_take", "ai_usage_add"]);
+    expect(rpc.mock.calls.map((c) => c[0])).toEqual(["ai_step_facts", "usage_take", "ai_run_begin", "ai_run_finish", "ai_usage_add"]);
   });
   test("a failed call: no label, nothing thrown", async () => {
     const { client } = fakeAi({ throws: new Error("socket hang up") });

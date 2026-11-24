@@ -345,7 +345,7 @@ select is((select text from notifications where client_id = pg_temp.id('C2') and
   'Extra details for award records from NIH or NSF could not be read (error shape). The award records themselves are stored and linked; these details are tried again at the next refresh.',
   'a failed NIH or NSF addition says so in its own words (M-5)');
 
--- ================================================================ Task 13b (migration 20261115001320; rulings T13-a, T13-e)
+-- ================================================================ Task 13b (migration 20261124000045; rulings T13-a, T13-e)
 -- rc-open's applications are all withdrawn now; rc-withdrawn gets an open one below.
 
 -- 8: a grant's document checked while its grant had no open application is fetched once one opens (concern 3)

@@ -3,8 +3,11 @@ import { mkdirSync } from "node:fs";
 import { type Browser, expect, type Locator, type Page, test } from "@playwright/test";
 import { claimProblems } from "../../src/lib/funding/claims";
 import { LINK_COPY } from "../../src/lib/funding/templates";
-import { axe, type Credentials, deleteE2eAuthorizations, hydrated, localQuery, PAGE_LOAD_MS } from "./helpers";
-import { createPackClient, dealStage, deleteClientsNamed, deleteUserByEmail, expireDocumentLink, LINK_TEXTS, seedDocumentLink, seedFeeConsent, signedUp } from "./users";
+import { axe, type Credentials, deleteE2eAuthorizations, hydrated, localQuery, PAGE_LOAD_MS, passPortalCode, PDF } from "./helpers";
+import {
+  createPackClient, dealStage, deleteClientsNamed, deleteUserByEmail, expireDocumentLink, LINK_TEXTS, publishAuthorizationTexts, seedDocumentLink, seedFeeConsent, seedOwnerLink,
+  signedUp, SUBMISSION_TEXTS,
+} from "./users";
 
 // The client's funding file at /d/<token> (Task F1-5a, funding spec §13.2, §13.6, §17.7): a link with nothing asked, the footer with the
 // broker footer line, Email and text preferences (link_preferences_set as built) and Close my file. Each in a fresh context with no login,
@@ -288,7 +291,7 @@ test.describe.serial("the client's funding file", () => {
           await expect(main.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "A photo ID for each owner" }) })).toContainText(LINK_COPY.receivedIt);
         }
         if (phase === "offers") {
-          for (const words of [LINK_COPY.reachesBank, "$58,800"]) await expect(main.getByRole("article", { name: HARBOR })).toContainText(words);
+          for (const words of [LINK_COPY.reachesBank, "$50,400"]) await expect(main.getByRole("article", { name: HARBOR })).toContainText(words);
           await expect(main.getByRole("article", { name: HARBOR })).toContainText(LINK_COPY.lenderAcceptance);
         }
         if (phase !== "documents") {
@@ -331,7 +334,7 @@ test.describe.serial("the client's funding file", () => {
   });
 
   // Task F1-10, C445, C462 (§13.2, §13.5, §17.6 R5): the offer cards show F1-2b's figures as the lender states them, each number over the
-  // lender's own words ("as stated"), money as "$58,800"; an offer that states only words keeps its words; no commission or money-grant
+  // lender's own words ("as stated"), money as "$50,400"; an offer that states only words keeps its words; no commission or money-grant
   // figure reaches the page or its payload
   test("the offer cards: each figure as the lender states it, a number over its own words; never a commission", async ({ browser }) => {
     const link = await fileAt(browser, "offers");
@@ -339,8 +342,9 @@ test.describe.serial("the client's funding file", () => {
       const page = await open(browser, link.token, width);
       const harbor = page.locator("main").getByRole("article", { name: HARBOR });
       const row = (label: string) => figure(harbor, label);
-      await expect(harbor).toContainText(`${LINK_COPY.reachesBank}$58,800`);
-      await expect(harbor).not.toContainText("$58,800.00");
+      await expect(harbor).toContainText(`${LINK_COPY.reachesBank}$50,400`);
+      await expect(harbor).not.toContainText("$50,400.00");
+      await expect(row(LINK_COPY.figureTotalCost)).toHaveText("$22,200"); // F2-1 (§4's example): $81,000 − $50,400 − the $8,400 payoff
       await expect(row(LINK_COPY.figureFees)).toHaveText("$1,200as stated: Origination fee, 2% of the amount");
       await expect(row(LINK_COPY.figureRate)).toHaveText("1.32as stated: 1.32 factor");
       await expect(row(LINK_COPY.figureHoldback)).toHaveText("12%as stated: 12% of daily card sales");
@@ -363,6 +367,17 @@ test.describe.serial("the client's funding file", () => {
       await shot10(page, `offers-${width}`);
       await page.context().close();
     }
+    // F2-1 fix round 2 (EN876): figures that do not add up (a net typed before the payoff) show the client no figure, only that we are
+    // checking them; this file's own deal (fileAt seeds one per call), so no other test sees the offer
+    localQuery(
+      `insert into public.offers (client_id, opportunity_id, submission_id, amount_cents, lender_fees_cents, payoff_cents, net_disbursed_cents, total_repayment_cents, published_at)
+       select client_id, opportunity_id, id, 6000000, 120000, 840000, 5880000, 8100000, now() from public.submissions where opportunity_id = ${link.dealId} and lender_id = ${fileSetup()[BAYVIEW]} returning id`,
+    );
+    const checked = await open(browser, link.token, 1440);
+    const bayview = checked.locator("main").getByRole("article", { name: BAYVIEW });
+    await expect(figure(bayview, LINK_COPY.figureTotalCost)).toHaveText(LINK_COPY.figuresChecking);
+    await expect(bayview).not.toContainText("do not add up");
+    await checked.context().close();
   });
 
   // Task F1-11 part B, C477 (release condition; §13.2, §13.5, EN762): each offer card says our fee, from portalView's offerFees. With no fee
@@ -458,6 +473,191 @@ test.describe.serial("the client's funding file", () => {
       await shot10(page, `signed-again-${width}`);
       await page.context().close();
     }
+  });
+
+  // F2-B (funding F-2 spec §5.2 (c), §5.4, §5.6): a link that asks the fee agreement and no application to sign (Ask Dana's) shows the Sign
+  // stop holding just it: its 7 points, each initialled by keyboard only, the e-records box, the typed name, Sign the fee agreement; then
+  // What you signed has it, and the fee grant is the agreement's
+  test("F2-B: the agreement-only Sign stop: initials by keyboard only, then What you signed has the fee agreement", async ({ browser }) => {
+    const link = await fileAt(browser, "documents");
+    localQuery(
+      `insert into public.document_requests (client_id, link_id, kind, position, title, authorization_kind, text_id, scope)
+       select k.client_id, k.id, 'authorization', 9, 'x', 'fee_terms', (select min(t.id) from public.authorization_texts t where t.client_id = k.client_id),
+              '{"fee_bp": 1000, "fee_basis": "funded_amount", "due_business_days": 2, "late_cents_per_business_day": 2500, "late_max_business_days": 100, "agreement_version": 1}'::jsonb
+       from public.document_links k where k.opportunity_id = ${link.dealId} returning id`,
+    );
+    for (const width of [390, 1440]) {
+      const page = await open(browser, link.token, width);
+      const stop = page.getByRole("region", { name: LINK_COPY.agreementStep, exact: true });
+      await expect(stop.getByRole("heading", { level: 3, name: LINK_COPY.agreementTitle })).toBeVisible();
+      await expect(stop.getByRole("textbox", { name: /^Your initials/ })).toHaveCount(7);
+    await expect(stop.getByRole("textbox", { name: LINK_COPY.agreementFullName, exact: true })).toBeVisible(); // EN901 (M9)
+      await expect(page.getByRole("checkbox", { name: LINK_COPY.agreementTitle })).toHaveCount(0); // never a tick
+      expect(await fits(page)).toBe(true);
+      if (width === 390) await phoneButtons(page);
+      await axe(page);
+      await shot11(page, `f2-b-agreement-stop-${width}`);
+      await page.context().close();
+    }
+    const page = await open(browser, link.token, 390);
+    await passPortalCode(page, link.token); // ES-2a fix round 1 (item 1): the emailed code first (no email sender in this spec)
+    const stop = page.getByRole("region", { name: LINK_COPY.agreementStep, exact: true });
+    await expect(stop.getByText(/^Done: you typed the code we emailed to /)).toBeVisible();
+    // nothing typed: the first point is the one marked and focused
+    await stop.getByRole("button", { name: LINK_COPY.agreementSign }).click();
+    await expect(stop.locator("#sign-status")).toHaveText(LINK_COPY.signInitials);
+    await expect(page.locator("#sign-initials-1")).toBeFocused();
+    await expect(page.locator("#sign-initials-1")).toHaveAttribute("aria-invalid", "true");
+    // the keyboard only: type, Tab to the next point, seven times; then Tab on to the e-records box, Space, and the name
+    for (let n = 1; n <= 7; n += 1) {
+      await page.keyboard.type("RL");
+      await page.keyboard.press("Tab");
+    }
+    await expect(page.locator("#agreement-erecords")).toBeFocused();
+    await page.keyboard.press("Space");
+    await page.locator("#agreement-name").focus();
+    await page.keyboard.type("Robin Linkmore");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("region", { name: LINK_COPY.signedTitle }).getByText(LINK_COPY.agreementTitle, { exact: true })).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole("heading", { level: 2, name: LINK_COPY.signedTitle })).toBeFocused(); // EN901 (M10): focus goes to it
+    await expect(page.getByRole("region", { name: LINK_COPY.agreementStep, exact: true })).toHaveCount(0);
+    expect(
+      localQuery(`select a.scope ->> 'agreement_version' as v from public.authorizations a where a.contact_id = ${link.contactId} and a.kind = 'fee_terms' and a.status = 'granted'`),
+    ).toEqual([{ v: "1" }]);
+    expect(localQuery(`select status from public.signing_requests where opportunity_id = ${link.dealId} and purpose = 'fee_agreement'`)).toEqual([{ status: "signed" }]);
+    await axe(page);
+    await shot11(page, "f2-b-agreement-signed-390");
+    await page.context().close();
+  });
+
+  // Task F2-C2 (funding F-2 spec §6.3, §6.4, §6.7): owner 2 end to end. Ask Luis (owner_link_ask, as the member presses it) makes his own
+  // link; he opens it with no login and sees one short page: who asks (the bar), what for (the lead), his address, his numbers (no EIN: the
+  // business's), then his own copy with the two permissions, which he signs. Nothing lands on the applicant; no fee is ever asked of him.
+  test("F2-C2: owner 2 adds his details and signs his own copy on his own link; axe at 390 and 1440", async ({ browser }) => {
+    test.setTimeout(180_000);
+    const link = await seedDocumentLink(clientId);
+    const [company] = localQuery<{ id: number }>(`insert into public.companies (client_id, name) values (${clientId}, 'Linkmore Plumbing LLC') returning id`);
+    localQuery(`update public.contacts set company_id = ${company!.id}, custom = '{"ownership_percent": 60}' where id = ${link.contactId} returning id`);
+    localQuery(`update public.opportunities set company_id = ${company!.id}, custom = '{"amount_requested": 6000000}' where id = ${link.dealId} returning id`);
+    const [luis] = localQuery<{ id: number }>(
+      `insert into public.contacts (client_id, first_name, last_name, email, company_id, custom) values (${clientId}, 'Luis', 'Ortiz', 'luis.ortiz.portal@example.com', ${company!.id}, '{"ownership_percent": 40}') returning id`,
+    );
+    if (localQuery(`select 1 from public.authorization_texts where client_id = ${clientId} and kind = 'credit_pull'`).length === 0) {
+      await publishAuthorizationTexts(clientId, { credit_pull: SUBMISSION_TEXTS.credit_pull });
+    }
+    const owner2 = await seedOwnerLink(owner, clientId, link.dealId, luis!.id);
+    // EN908 (I2): two more owners, each asked on a link of their own, for the end states below
+    const [kim, bo] = localQuery<{ id: number }>(
+      `insert into public.contacts (client_id, first_name, last_name, email, company_id, custom) values
+         (${clientId}, 'Kim', 'Ortiz', 'kim.ortiz.portal@example.com', ${company!.id}, '{"ownership_percent": 30}'),
+         (${clientId}, 'Bo', 'Ortiz', 'bo.ortiz.portal@example.com', ${company!.id}, '{"ownership_percent": 25}') returning id`,
+    );
+    const owner3 = await seedOwnerLink(owner, clientId, link.dealId, kim!.id);
+    const owner4 = await seedOwnerLink(owner, clientId, link.dealId, bo!.id);
+
+    for (const width of [1440, 390]) {
+      const page = await open(browser, owner2.token, width);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(LINK_COPY.ownerTitle);
+      // EN908 (M5): who listed him, on which business's application
+      await expect(page.getByText("Robin Linkmore listed you as an owner on Linkmore Plumbing LLC's application. Add your details and a photo of your ID, then read it and sign.")).toBeVisible();
+      await expect(page.getByRole("heading", { level: 2, name: LINK_COPY.ownerStepDetails })).toBeVisible();
+      if (width === 1440) {
+        const stops = page.getByRole("list", { name: LINK_COPY.applySteps }).getByRole("listitem");
+        await expect(stops).toHaveCount(3);
+        for (const [i, name] of [LINK_COPY.ownerStepDetails, LINK_COPY.ownerStepNumbers, LINK_COPY.ownerStepSign].entries()) await expect(stops.nth(i)).toContainText(name);
+      } else await expect(page.getByText("Step 1 of 3")).toBeVisible();
+      expect(await fits(page)).toBe(true);
+      if (width === 390) await phoneButtons(page);
+      await axe(page);
+      await shot11(page, `f2-c2-owner-details-${width}`);
+      if (width === 1440) await page.context().close();
+      else {
+        // his home address, saved to his own contact
+        await page.getByLabel("Street address").fill("2 Oak Lane");
+        await page.getByLabel("City", { exact: true }).fill("Queens");
+        await page.getByLabel("State", { exact: true }).selectOption("NY");
+        await page.getByLabel("ZIP code").fill("11375");
+        await page.getByRole("button", { name: LINK_COPY.continue }).click();
+        // his identity numbers through the sealed route: never the business's EIN
+        await expect(page.getByRole("heading", { level: 2, name: LINK_COPY.ownerStepNumbers })).toBeFocused();
+        const details = page.getByRole("region", { name: LINK_COPY.detailsTitle });
+        await expect(details.getByLabel(LINK_COPY.ein)).toHaveCount(0);
+        await details.getByLabel(LINK_COPY.ssn, { exact: true }).fill("123-45-6789");
+        await details.getByLabel(LINK_COPY.dob).fill("1985-04-12");
+        await details.getByRole("button", { name: LINK_COPY.detailsSave }).click();
+        await expect(details.getByText("Saved, ending 6789.")).toBeVisible({ timeout: PAGE_LOAD_MS });
+        expect(await page.content()).not.toContain("123-45-6789");
+        // F2-J (ruling EN941, 7): his own photo ID is asked here, on his own link (never on Robin's); he leaves it for later
+        const id = page.getByRole("list", { name: LINK_COPY.ownerDocuments });
+        await expect(id.getByRole("heading", { name: "Your photo ID" })).toBeVisible();
+        await axe(page);
+        await shot11(page, "f2-c2-owner-numbers-390");
+        await page.getByRole("button", { name: LINK_COPY.continue }).click();
+        // his own copy: his signature, his own last 4, the two permissions; never a fee
+        await expect(page.getByRole("heading", { level: 2, name: LINK_COPY.signTitle })).toBeVisible();
+        await expect(page.getByText("Step 3 of 3")).toBeVisible();
+        const sign = page.locator('form[aria-labelledby="apply-step-title"]');
+        await page.getByText(LINK_COPY.reviewAnswers).click();
+        for (const line of ["Signature of Luis Ortiz", "Luis Ortiz: 40%", "SSN: on file, ending 6789", "Home address: 2 Oak Lane, Queens, NY 11375"]) await expect(sign).toContainText(line);
+        await expect(sign).not.toContainText("EIN: on file, ending");
+        // EN908 (I3): Robin's answers are said to be Robin's, never his own
+        await expect(sign).toContainText("E2E Funding Portal prepared this application from Robin Linkmore's answers.");
+        await expect(sign).not.toContainText("as you told us");
+        await expect(sign.getByRole("checkbox", { name: LINK_COPY.agreementTitle })).toHaveCount(0);
+        await passPortalCode(page, owner2.token); // ES-2a fix round 1 (item 1): the emailed code first (no email sender here); back on step 3
+        await expect(page.getByText("Step 3 of 3")).toBeVisible();
+        await expect(page.getByText(/^Done: you typed the code we emailed to /)).toBeVisible();
+        for (const box of await sign.locator('input[name="requestIds"]').all()) await box.check();
+        await sign.getByLabel(LINK_COPY.eRecords).check();
+        await sign.getByLabel(LINK_COPY.signature).fill("Luis Ortiz");
+        await axe(page);
+        await shot11(page, "f2-c2-owner-sign-390");
+        await sign.getByRole("button", { name: LINK_COPY.signSend }).click();
+        await expect
+          .poll(() => localQuery<{ status: string }>(`select status from public.signing_requests where opportunity_id = ${link.dealId} and contact_id = ${luis!.id} and purpose = 'funding_application'`), { timeout: 60_000 })
+          .toEqual([{ status: "signed" }]);
+        await expect(page.getByRole("heading", { level: 2, name: LINK_COPY.signTitle })).toHaveCount(0); // signed: no steps left to save
+        // EN908 (I2): signed: the day, and what he signed. F2-J (ruling EN941, 7): his photo ID is what is left, there to upload
+        const signedOn = `${today()}, ${new Date().getFullYear()}`;
+        await expect(page.getByText(LINK_COPY.ownerSignedUpload.replace("{date}", signedOn))).toBeVisible();
+        await expect(page.getByRole("region", { name: LINK_COPY.signedTitle })).toContainText("Application");
+        await expect(page.getByRole("checkbox")).toHaveCount(0);
+        expect(await fits(page)).toBe(true);
+        await axe(page);
+        const photo = page.getByRole("list", { name: LINK_COPY.ownerDocuments }).getByRole("listitem");
+        await photo.getByLabel(LINK_COPY.uploadLabel).setInputFiles({ name: "Luis ID.pdf", mimeType: "application/pdf", buffer: PDF });
+        await photo.getByRole("button", { name: /^Upload/ }).click();
+        await expect(photo.getByRole("status")).toHaveText(LINK_COPY.uploaded, { timeout: PAGE_LOAD_MS });
+        await page.reload();
+        await hydrated(page);
+        await expect(page.getByText(`You signed your copy on ${signedOn}. Nothing more is needed from you.`)).toBeVisible();
+        await axe(page);
+        await shot11(page, "f2-c2-owner-signed-390");
+        await page.context().close();
+      }
+    }
+
+    // EN908 (I2): no longer a 20%+ owner, then a closed file (which reads closed whatever the share): one plain line and nothing to tick, at
+    // 390 px
+    for (const [token, line, name, change] of [
+      [owner4.token, "You are not listed as an owner who signs this application. Nothing more is needed from you.", "share", `update public.contacts set custom = '{"ownership_percent": 10}' where id = ${bo!.id} returning id`],
+      [owner3.token, "This file is closed. Nothing more is needed from you.", "closed", `update public.opportunities set status = 'lost' where id = ${link.dealId} returning id`],
+    ] as const) {
+      localQuery(change);
+      const page = await open(browser, token, 390);
+      await expect(page.getByText(line)).toBeVisible();
+      await expect(page.getByRole("checkbox")).toHaveCount(0);
+      await expect(page.getByRole("heading", { level: 2, name: LINK_COPY.ownerStepDetails })).toHaveCount(0);
+      expect(await fits(page)).toBe(true);
+      await axe(page);
+      await shot11(page, `f2-c2-owner-${name}-390`);
+      await page.context().close();
+    }
+    expect(localQuery<{ custom: unknown }>(`select custom from public.contacts where id = ${luis!.id}`)[0]!.custom).toMatchObject({ home_street: "2 Oak Lane", home_zip: "11375" });
+    expect(localQuery<{ kind: string }>(`select kind from public.vault_values where contact_id = ${luis!.id} order by kind`)).toEqual([{ kind: "dob" }, { kind: "ssn" }]);
+    expect(localQuery<{ kind: string }>(`select kind from public.authorizations where contact_id = ${luis!.id} and status = 'granted' order by kind`)).toEqual([{ kind: "credit_pull" }, { kind: "data_sharing" }]);
+    expect(localQuery(`select 1 from public.authorizations where contact_id = ${link.contactId}`)).toEqual([]); // nothing on the applicant
+    expect(localQuery<{ status: string }>(`select status from public.document_requests where link_id = ${owner2.linkId} and kind = 'application'`)).toEqual([{ status: "done" }]);
   });
 
   // Task F1-8 (C470, F1-10 bar (c)): the closing line says which months of statements were read and the day the team confirmed the figures,
@@ -629,7 +829,7 @@ async function fileAt(browser: Browser, phase: Phase) {
     // Task F1-10 (C445): Harbor states F1-2b's figures as numbers too, beside its words; Pinecrest states words only
     `insert into public.offers (client_id, opportunity_id, submission_id, amount_cents, net_disbursed_cents, total_repayment_cents, payment_cents, payment_frequency, term_months, rate_text, expires_on, published_at,
                                 lender_fees_cents, fees_text, payoff_cents, factor_rate, apr_bp, apr_basis, holdback_bp, holdback_text, term_text) values
-      (${clientId}, ${deal}, ${harbor}, 6000000, 5880000, 7920000, 56571, 'each business day', 7, '1.32 factor', current_date + 6, now() - interval '1 day',
+      (${clientId}, ${deal}, ${harbor}, 6000000, 5040000, 8100000, 56571, 'each business day', 7, '1.32 factor', current_date + 6, now() - interval '1 day',
        120000, 'Origination fee, 2% of the amount', 840000, 1.32, 4599, 'estimate', 1200, '12% of daily card sales', 'About 7 months'),
       (${clientId}, ${deal}, ${pinecrest}, 5000000, 4900000, 5798950, 111518, 'each week', 12, '34.1% APR as stated', current_date + 10, now() - interval '1 day',
        null, null, null, null, null, null, null, null, null) returning id`,

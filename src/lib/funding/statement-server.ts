@@ -16,7 +16,9 @@ import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import { APIError } from "@anthropic-ai/sdk";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { jobOffCode } from "@/lib/ai/activity-words";
 import { readStatement, statementReaderBlocked } from "@/lib/ai/statement";
+import { aiRun } from "@/lib/ai/run";
 import { AiError, type AiUsage } from "@/lib/ai/step";
 import type { Database, Json } from "@/lib/database.types";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -24,7 +26,7 @@ import { fromBase64, unseal, VaultCryptoError } from "@/lib/vault/crypto";
 import { documentContext, type VaultClass } from "@/lib/vault/files";
 import { checkPath, openDataKey } from "@/lib/vault/server";
 import { checkPdf, type PdfCheck, SCAN_DEADLINE_MS } from "./statement-scan";
-import { FLAG_WORDS, type Flag, readFailureWords, type SavedPeriod, type StatementPeriod, summarizeRead } from "./statements";
+import { FLAG_WORDS, type Flag, readFailureWords, type SavedPeriod, type StatementPeriod, summarizeRead, verifyPayees } from "./statements";
 
 type Admin = SupabaseClient<Database>;
 type Claimed = Database["public"]["Functions"]["statement_read_claim"]["Returns"][number];
@@ -41,7 +43,7 @@ export function retryAt(attempts: number, now = Date.now()): string | null {
 }
 
 /** The code a failed call leaves on its read: "unreadable" (the plain words, statements.ts READ_WORDS) for a 413 or a too-dense PDF's 400. */
-export const failureCode = (error: AiError): string => (readFailureWords(error) ? "unreadable" : error.code);
+export const failureCode = (error: AiError): string => (readFailureWords(error) ? "unreadable" : error.code === "AI_OFF" ? "AI001" : error.code); // AIO-1: AI off keeps its words
 
 // The run's record on the read of a call that was billed: no content, only the model, tokens and cost, and the file's facts
 const record = (usage: AiUsage | null, estimated: boolean, file: { sha256: string; pageCount: number; pagesScanned: number[] }) =>
@@ -126,13 +128,18 @@ async function readOne(admin: Admin, read: Claimed, deadline: number, client?: A
   const file = { sha256: check.sha256, pageCount: check.pageCount, pagesScanned: scanned };
   const { data: facts, error: factsError } = await db.rpc("ai_step_facts", {});
   if (factsError) throw dbError("read the AI limit", factsError);
-  const limit = facts as { used_microcents?: number; cap_cents?: number } | null;
-  const blocked = statementReaderBlocked({ lenderHub: read.lender_hub, pages: check.pageCount, used_microcents: limit?.used_microcents ?? 0, cap_cents: limit?.cap_cents ?? 0 }, client);
+  const limit = facts as { used_microcents?: number; cap_cents?: number | null; ai_off?: boolean; jobs_off?: string[] } | null;
+  if (limit?.ai_off === true) return fail("AI001", null, null); // AIO-1 B3: AI turned off for the client (CODE_MESSAGES.AI001; the door refuses it too)
+  // AIO-1 fix round 1, item 12: Bank statement reading turned off (CODE_MESSAGES names the job; the door refuses it too)
+  if (limit?.jobs_off?.includes("statement")) return fail(jobOffCode("statement"), null, null);
+  // Ruling EN970 (F2-P): a null cap is none (our own agency's client); a missing one is $0 (fail closed)
+  const cap = limit?.cap_cents === undefined ? 0 : limit.cap_cents;
+  const blocked = statementReaderBlocked({ lenderHub: read.lender_hub, pages: check.pageCount, used_microcents: limit?.used_microcents ?? 0, cap_cents: cap }, client);
   if (blocked) return fail(blocked, null, null);
 
   let result;
   try {
-    result = await readStatement({ pdf: bytes, pageCount: check.pageCount, client, timeoutMs: deadline - Date.now() - SAVE_MARGIN_MS });
+    result = await readStatement({ pdf: bytes, pageCount: check.pageCount, client, timeoutMs: deadline - Date.now() - SAVE_MARGIN_MS, run: aiRun(db, "statement") });
   } catch (caught) {
     if (!(caught instanceof AiError)) throw caught;
     console.error("statement read failed", { read: read.id, step: "call", ...callFailure(caught) }); // C487
@@ -142,7 +149,9 @@ async function readOne(admin: Admin, read: Claimed, deadline: number, client?: A
   }
   await spend(result.usage); // C404: the cost first, before the summary or the save
 
-  const summary = summarizeRead(result.answer, check);
+  // AIO-1 B16: a payee its page does not hold word for word is dropped, never shown (one flag names the pages)
+  const verified = verifyPayees(result.answer, check.texts);
+  const summary = summarizeRead(verified.answer, check);
   const { data: elsewhere, error: shaError } = await db
     .select("statement_reads", "id")
     .eq("file_sha256", `\\x${check.sha256}`)
@@ -152,6 +161,7 @@ async function readOne(admin: Admin, read: Claimed, deadline: number, client?: A
   if (shaError) throw dbError("look for the same file", shaError);
   const flags: Flag[] = [
     ...summary.flags,
+    ...(verified.flag ? [verified.flag] : []),
     ...((elsewhere ?? []).length ? [{ kind: "same_file" as const, page: null, detail: `${FLAG_WORDS.same_file}: this file was also read on another deal of this client.` }] : []),
   ];
   const { data: saved, error: saveError } = await admin.rpc("statement_read_save", {

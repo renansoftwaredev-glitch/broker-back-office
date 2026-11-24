@@ -8,13 +8,15 @@
 // draft. Answers are words (CODE_MESSAGES); nothing here logs a draft's words.
 import { refresh } from "next/cache";
 import { z } from "zod";
+import { aiOffCode } from "@/lib/ai/activity-words";
+import { AiError } from "@/lib/ai/step";
 import { DbError } from "@/lib/automation/errors";
 import { OutreachDraftError, reviseOutreachDraft } from "@/lib/automation/outreach-draft";
 import { checkDraftEdit, checkNote, NOTE_MAX, type NoteProblem, noteContext, saveNote } from "@/lib/outreach/review";
 import type { RuleProblem } from "@/lib/outreach/rules-check";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
-import { attempt, begin, dbFailure, fail, recordId } from "./common";
+import { attempt, begin, CODE_MESSAGES, dbFailure, fail, recordId } from "./common";
 import type { ActionResult } from "./result";
 
 const MAX_JSON = 20_000; // outreach_checks.structure's own limit
@@ -24,6 +26,10 @@ const CHANGED = "This draft changed since you opened it. Reload to see the newes
 
 // A refusal from opening, checking or saving a draft, in words
 function refused(error: unknown, what: string): never {
+  // AIO-1 fix round 1 (review L4): AI, or the Outreach checks job, turned off says so and where to turn it back on
+  if ((error instanceof OutreachDraftError || error instanceof AiError) && aiOffCode(error.code)) {
+    throw fail(CODE_MESSAGES[error.code === "AI_OFF" ? "AI001" : error.code]!);
+  }
   if (error instanceof OutreachDraftError) {
     if (error.code === "STRUCTURE") throw fail("Each sentence needs its words, and the subject a line or a library choice.");
     if (error.code === "NO_CONTACT") throw fail("This lead has no contact yet, so its email cannot be written.");

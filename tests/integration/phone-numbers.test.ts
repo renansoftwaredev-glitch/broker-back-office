@@ -312,7 +312,7 @@ test("a buy Twilio refuses for a number it sold a moment before is found in the 
 
 test("a number the account already holds for something else is never taken as bought (fix round 1, m2)", async () => {
   const { clientId, account } = await twilioClient("Number buy owned", 0);
-  const words = "This number is already in the Twilio account and set up for something else. Use it from Settings, Connections, which says what that changes.";
+  const words = "This number is already in the Twilio account and set up for something else. Use it from the numbers in your Twilio account on this page, which say what that changes.";
   // an SMS address of its own (another app)
   twilio.addNumber(account, "+14845550181", { sms_url: "https://example.test/sms" });
   expect(await as(owner, () => buyTwilioNumber({ client_id: clientId, e164: "+14845550181", monthly_price: "1.15" }))).toEqual({ ok: false, error: words });

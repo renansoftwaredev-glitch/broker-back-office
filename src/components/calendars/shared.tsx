@@ -58,7 +58,10 @@ export function Modal({ dialog, title, sub, children, onClose, wide = false, bus
       ref={dialog}
       aria-labelledby={`${id}-title`}
       aria-describedby={sub ? `${id}-sub` : undefined}
-      onClose={onClose}
+      // React passes a nested dialog's close up the tree (F2-H: the consent's Send dialog inside the package's): only this one's counts
+      onClose={(event) => {
+        if (event.target === event.currentTarget) onClose?.();
+      }}
       onCancel={(event) => {
         if (busy) event.preventDefault();
       }}

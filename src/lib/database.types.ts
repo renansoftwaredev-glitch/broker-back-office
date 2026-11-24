@@ -135,6 +135,46 @@ isOneToOne: true
       referencedColumns: ["id"]
     }
                   ]
+                },"ai_rules": {
+                  Row: {
+                    "active": boolean,"body": string,"client_id": number,"confirmed_at": string | null,"confirmed_by": string | null,"created_at": string,"from_edit": boolean,"id": number,"proposed_by": string | null,"status": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "active"?: boolean,"body": string,"client_id": number,"confirmed_at"?: string | null,"confirmed_by"?: string | null,"created_at"?: string,"from_edit"?: boolean,"id"?: never,"proposed_by"?: string | null,"status"?: string,"updated_at"?: string
+                  }
+                  Update: {
+                    "active"?: boolean,"body"?: string,"client_id"?: number,"confirmed_at"?: string | null,"confirmed_by"?: string | null,"created_at"?: string,"from_edit"?: boolean,"id"?: never,"proposed_by"?: string | null,"status"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "ai_rules_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"ai_runs": {
+                  Row: {
+                    "client_id": number,"cost_microcents": number,"created_at": string,"door": string,"error_code": string | null,"finished_at": string | null,"id": number,"input_tokens": number,"model": string,"month": string,"output_tokens": number,"started_at": string,"status": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"cost_microcents"?: number,"created_at"?: string,"door": string,"error_code"?: string | null,"finished_at"?: string | null,"id"?: never,"input_tokens"?: number,"model": string,"month": string,"output_tokens"?: number,"started_at"?: string,"status"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"cost_microcents"?: number,"created_at"?: string,"door"?: string,"error_code"?: string | null,"finished_at"?: string | null,"id"?: never,"input_tokens"?: number,"model"?: string,"month"?: string,"output_tokens"?: number,"started_at"?: string,"status"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "ai_runs_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"ai_usage": {
                   Row: {
                     "calls": number,"client_id": number,"cost_microcents": number,"created_at": string,"month": string,"updated_at": string
@@ -863,14 +903,14 @@ isOneToOne: false
                   ]
                 },"call_transcripts": {
                   Row: {
-                    "body": string | null,"call_id": number,"client_id": number,"created_at": string,"failure": string | null,"origin": string,"source_ref": string | null,"status": string,"summary": string | null,"summary_skip": string | null,"transcript_sid": string | null,"updated_at": string
+                    "body": string | null,"call_id": number,"client_id": number,"created_at": string,"failure": string | null,"follow_up": boolean | null,"intent": string | null,"origin": string,"source_ref": string | null,"status": string,"summary": string | null,"summary_skip": string | null,"transcript_sid": string | null,"updated_at": string,"urgency": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "body"?: string | null,"call_id": number,"client_id": number,"created_at"?: string,"failure"?: string | null,"origin"?: string,"source_ref"?: string | null,"status"?: string,"summary"?: string | null,"summary_skip"?: string | null,"transcript_sid"?: string | null,"updated_at"?: string
+                    "body"?: string | null,"call_id": number,"client_id": number,"created_at"?: string,"failure"?: string | null,"follow_up"?: boolean | null,"intent"?: string | null,"origin"?: string,"source_ref"?: string | null,"status"?: string,"summary"?: string | null,"summary_skip"?: string | null,"transcript_sid"?: string | null,"updated_at"?: string,"urgency"?: string | null
                   }
                   Update: {
-                    "body"?: string | null,"call_id"?: number,"client_id"?: number,"created_at"?: string,"failure"?: string | null,"origin"?: string,"source_ref"?: string | null,"status"?: string,"summary"?: string | null,"summary_skip"?: string | null,"transcript_sid"?: string | null,"updated_at"?: string
+                    "body"?: string | null,"call_id"?: number,"client_id"?: number,"created_at"?: string,"failure"?: string | null,"follow_up"?: boolean | null,"intent"?: string | null,"origin"?: string,"source_ref"?: string | null,"status"?: string,"summary"?: string | null,"summary_skip"?: string | null,"transcript_sid"?: string | null,"updated_at"?: string,"urgency"?: string | null
                   }
                   Relationships: [
                     {
@@ -911,6 +951,46 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "phone_numbers"
       referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"client_ai_jobs_off": {
+                  Row: {
+                    "client_id": number,"created_at": string,"job": string,"turned_off_at": string,"turned_off_by": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"job": string,"turned_off_at"?: string,"turned_off_by"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"job"?: string,"turned_off_at"?: string,"turned_off_by"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "client_ai_jobs_off_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"client_ai_off": {
+                  Row: {
+                    "client_id": number,"created_at": string,"turned_off_at": string,"turned_off_by": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"turned_off_at"?: string,"turned_off_by"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"turned_off_at"?: string,"turned_off_by"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "client_ai_off_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: true
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
     }
                   ]
                 },"client_ai_replies": {
@@ -1531,14 +1611,14 @@ isOneToOne: false
                   ]
                 },"conversation_suggestions": {
                   Row: {
-                    "body": string,"client_id": number,"conversation_id": number,"created_at": string,"nonce": string,"updated_at": string
+                    "body": string,"client_id": number,"conversation_id": number,"created_at": string,"held_reason": string | null,"nonce": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "body": string,"client_id": number,"conversation_id": number,"created_at"?: string,"nonce": string,"updated_at"?: string
+                    "body": string,"client_id": number,"conversation_id": number,"created_at"?: string,"held_reason"?: string | null,"nonce": string,"updated_at"?: string
                   }
                   Update: {
-                    "body"?: string,"client_id"?: number,"conversation_id"?: number,"created_at"?: string,"nonce"?: string,"updated_at"?: string
+                    "body"?: string,"client_id"?: number,"conversation_id"?: number,"created_at"?: string,"held_reason"?: string | null,"nonce"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -1557,14 +1637,14 @@ isOneToOne: true
                   ]
                 },"conversations": {
                   Row: {
-                    "ai_pause": string | null,"ai_paused_at": string | null,"archived_at": string | null,"client_id": number,"contact_id": number,"created_at": string,"id": number,"inbound_seq": number,"last_at": string,"last_channel": string,"last_direction": string,"last_inbound_at": string | null,"preview": string,"unread": number,"updated_at": string
+                    "ai_pause": string | null,"ai_paused_at": string | null,"amounts_kept": boolean,"archived_at": string | null,"client_id": number,"contact_id": number,"created_at": string,"id": number,"inbound_seq": number,"last_at": string,"last_channel": string,"last_direction": string,"last_inbound_at": string | null,"preview": string,"unread": number,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "ai_pause"?: string | null,"ai_paused_at"?: string | null,"archived_at"?: string | null,"client_id": number,"contact_id": number,"created_at"?: string,"id"?: never,"inbound_seq"?: number,"last_at": string,"last_channel": string,"last_direction": string,"last_inbound_at"?: string | null,"preview"?: string,"unread"?: number,"updated_at"?: string
+                    "ai_pause"?: string | null,"ai_paused_at"?: string | null,"amounts_kept"?: boolean,"archived_at"?: string | null,"client_id": number,"contact_id": number,"created_at"?: string,"id"?: never,"inbound_seq"?: number,"last_at": string,"last_channel": string,"last_direction": string,"last_inbound_at"?: string | null,"preview"?: string,"unread"?: number,"updated_at"?: string
                   }
                   Update: {
-                    "ai_pause"?: string | null,"ai_paused_at"?: string | null,"archived_at"?: string | null,"client_id"?: number,"contact_id"?: number,"created_at"?: string,"id"?: never,"inbound_seq"?: number,"last_at"?: string,"last_channel"?: string,"last_direction"?: string,"last_inbound_at"?: string | null,"preview"?: string,"unread"?: number,"updated_at"?: string
+                    "ai_pause"?: string | null,"ai_paused_at"?: string | null,"amounts_kept"?: boolean,"archived_at"?: string | null,"client_id"?: number,"contact_id"?: number,"created_at"?: string,"id"?: never,"inbound_seq"?: number,"last_at"?: string,"last_channel"?: string,"last_direction"?: string,"last_inbound_at"?: string | null,"preview"?: string,"unread"?: number,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -1641,14 +1721,14 @@ isOneToOne: false
                   ]
                 },"deal_fees": {
                   Row: {
-                    "amount_cents": number | null,"authorization_id": number | null,"base_cents": number,"basis": string,"client_id": number,"created_at": string,"created_by": string | null,"fixed_cents": number | null,"id": number,"invoice_id": number | null,"invoice_ref": string | null,"invoiced_on": string | null,"opportunity_id": number,"paid_cents": number | null,"paid_on": string | null,"rate_bp": number | null,"status": string,"updated_at": string
+                    "amount_cents": number | null,"authorization_id": number | null,"base_cents": number,"basis": string,"client_id": number,"created_at": string,"created_by": string | null,"due_on": string | null,"fixed_cents": number | null,"id": number,"invoice_id": number | null,"invoice_ref": string | null,"invoiced_on": string | null,"late_fee_cents": number,"late_stops_on": string | null,"opportunity_id": number,"paid_cents": number | null,"paid_on": string | null,"rate_bp": number | null,"status": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "amount_cents"?: never,"authorization_id"?: number | null,"base_cents": number,"basis"?: string,"client_id": number,"created_at"?: string,"created_by"?: string | null,"fixed_cents"?: number | null,"id"?: never,"invoice_id"?: number | null,"invoice_ref"?: string | null,"invoiced_on"?: string | null,"opportunity_id": number,"paid_cents"?: number | null,"paid_on"?: string | null,"rate_bp"?: number | null,"status"?: string,"updated_at"?: string
+                    "amount_cents"?: never,"authorization_id"?: number | null,"base_cents": number,"basis"?: string,"client_id": number,"created_at"?: string,"created_by"?: string | null,"due_on"?: string | null,"fixed_cents"?: number | null,"id"?: never,"invoice_id"?: number | null,"invoice_ref"?: string | null,"invoiced_on"?: string | null,"late_fee_cents"?: number,"late_stops_on"?: string | null,"opportunity_id": number,"paid_cents"?: number | null,"paid_on"?: string | null,"rate_bp"?: number | null,"status"?: string,"updated_at"?: string
                   }
                   Update: {
-                    "amount_cents"?: never,"authorization_id"?: number | null,"base_cents"?: number,"basis"?: string,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"fixed_cents"?: number | null,"id"?: never,"invoice_id"?: number | null,"invoice_ref"?: string | null,"invoiced_on"?: string | null,"opportunity_id"?: number,"paid_cents"?: number | null,"paid_on"?: string | null,"rate_bp"?: number | null,"status"?: string,"updated_at"?: string
+                    "amount_cents"?: never,"authorization_id"?: number | null,"base_cents"?: number,"basis"?: string,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"due_on"?: string | null,"fixed_cents"?: number | null,"id"?: never,"invoice_id"?: number | null,"invoice_ref"?: string | null,"invoiced_on"?: string | null,"late_fee_cents"?: number,"late_stops_on"?: string | null,"opportunity_id"?: number,"paid_cents"?: number | null,"paid_on"?: string | null,"rate_bp"?: number | null,"status"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -1899,6 +1979,100 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "clients"
       referencedColumns: ["id"]
+    }
+                  ]
+                },"funding_advances": {
+                  Row: {
+                    "as_of": string,"balance_cents": number | null,"client_id": number,"created_at": string,"created_by": string | null,"id": number,"lender_id": number | null,"lender_name": string,"opportunity_id": number,"original_cents": number | null,"paid_off_offer_id": number | null,"payback_cents": number | null,"payment_cents": number | null,"payment_every": string | null,"source": string,"status": string,"terms_text": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "as_of": string,"balance_cents"?: number | null,"client_id": number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"lender_id"?: number | null,"lender_name": string,"opportunity_id": number,"original_cents"?: number | null,"paid_off_offer_id"?: number | null,"payback_cents"?: number | null,"payment_cents"?: number | null,"payment_every"?: string | null,"source": string,"status"?: string,"terms_text"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "as_of"?: string,"balance_cents"?: number | null,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"lender_id"?: number | null,"lender_name"?: string,"opportunity_id"?: number,"original_cents"?: number | null,"paid_off_offer_id"?: number | null,"payback_cents"?: number | null,"payment_cents"?: number | null,"payment_every"?: string | null,"source"?: string,"status"?: string,"terms_text"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "funding_advances_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "funding_advances_client_id_lender_id_fkey"
+      columns: ["client_id","lender_id"]
+isOneToOne: false
+      referencedRelation: "lenders"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "funding_advances_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: false
+      referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "funding_advances_paid_off_offer_fkey"
+      columns: ["client_id","opportunity_id","paid_off_offer_id"]
+isOneToOne: false
+      referencedRelation: "offers"
+      referencedColumns: ["client_id","opportunity_id","id"]
+    }
+                  ]
+                },"funding_watches": {
+                  Row: {
+                    "cancelled_on": string | null,"client_id": number,"created_at": string,"end_task_id": number | null,"ends_on": string,"fee_id": number | null,"grant_id": number | null,"id": number,"mid_done_on": string | null,"mid_task_id": number | null,"opportunity_id": number,"outcome": string | null,"outcome_lender_id": number | null,"outcome_on": string | null,"starts_on": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "cancelled_on"?: string | null,"client_id": number,"created_at"?: string,"end_task_id"?: number | null,"ends_on": string,"fee_id"?: number | null,"grant_id"?: number | null,"id"?: never,"mid_done_on"?: string | null,"mid_task_id"?: number | null,"opportunity_id": number,"outcome"?: string | null,"outcome_lender_id"?: number | null,"outcome_on"?: string | null,"starts_on": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "cancelled_on"?: string | null,"client_id"?: number,"created_at"?: string,"end_task_id"?: number | null,"ends_on"?: string,"fee_id"?: number | null,"grant_id"?: number | null,"id"?: never,"mid_done_on"?: string | null,"mid_task_id"?: number | null,"opportunity_id"?: number,"outcome"?: string | null,"outcome_lender_id"?: number | null,"outcome_on"?: string | null,"starts_on"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "funding_watches_client_id_end_task_id_fkey"
+      columns: ["client_id","end_task_id"]
+isOneToOne: false
+      referencedRelation: "tasks"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "funding_watches_client_id_fee_id_fkey"
+      columns: ["client_id","fee_id"]
+isOneToOne: false
+      referencedRelation: "deal_fees"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "funding_watches_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "funding_watches_client_id_grant_id_fkey"
+      columns: ["client_id","grant_id"]
+isOneToOne: false
+      referencedRelation: "authorizations"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "funding_watches_client_id_mid_task_id_fkey"
+      columns: ["client_id","mid_task_id"]
+isOneToOne: false
+      referencedRelation: "tasks"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "funding_watches_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: false
+      referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "funding_watches_client_id_outcome_lender_id_fkey"
+      columns: ["client_id","outcome_lender_id"]
+isOneToOne: false
+      referencedRelation: "lenders"
+      referencedColumns: ["client_id","id"]
     }
                   ]
                 },"ghl_connections": {
@@ -3909,14 +4083,14 @@ isOneToOne: false
                   ]
                 },"invoices": {
                   Row: {
-                    "amount_paid_cents": number,"booking_appointment_id": number | null,"card_unusable_at": string | null,"claim_request_id": string | null,"claim_until": string | null,"client_id": number,"contact_id": number | null,"coupon_cents": number,"coupon_code": string | null,"coupon_id": number | null,"created_at": string,"created_by": string | null,"currency": string,"deal_fee_id": number | null,"decided_at": string | null,"decline_reason": string | null,"deposit": boolean,"description": string | null,"discount": Json | null,"discount_cents": number,"due_on": string | null,"estimate_id": number | null,"expires_on": string | null,"hosted_url": string | null,"id": number,"installment_of": number | null,"installment_seq": number | null,"kind": string,"last_viewed_at": string | null,"late_fee_seq": number | null,"lines": NonNullable<Json>,"link_issued_at": string | null,"link_token_hash": string | null,"number": string | null,"opportunity_id": number | null,"paid_at": string | null,"parent_invoice_id": number | null,"processing_fee_cents": number,"provider": string,"provider_invoice_id": string | null,"provider_number": string | null,"provider_tried_at": string | null,"recurring_invoice_id": number | null,"recurring_seq": number | null,"repeat_plan": Json | null,"sent_at": string | null,"split_plan": Json | null,"status": string,"subscription_id": number | null,"subtotal_cents": number,"tax_cents": number,"tax_inclusive": boolean,"taxes": NonNullable<Json>,"terms": string | null,"tip_cents": number,"title": string | null,"total_cents": number,"updated_at": string,"viewed_at": string | null
+                    "amount_paid_cents": number,"booking_appointment_id": number | null,"card_unusable_at": string | null,"claim_request_id": string | null,"claim_until": string | null,"client_id": number,"contact_id": number | null,"coupon_cents": number,"coupon_code": string | null,"coupon_id": number | null,"created_at": string,"created_by": string | null,"currency": string,"deal_fee_id": number | null,"decided_at": string | null,"decline_reason": string | null,"deposit": boolean,"description": string | null,"discount": Json | null,"discount_cents": number,"due_on": string | null,"estimate_id": number | null,"expires_on": string | null,"hosted_url": string | null,"id": number,"installment_of": number | null,"installment_seq": number | null,"kind": string,"last_viewed_at": string | null,"late_fee_seq": number | null,"lines": NonNullable<Json>,"link_issued_at": string | null,"link_token_hash": string | null,"number": string | null,"opportunity_id": number | null,"paid_at": string | null,"parent_invoice_id": number | null,"processing_fee_cents": number,"provider": string,"provider_invoice_id": string | null,"provider_number": string | null,"provider_tried_at": string | null,"recurring_invoice_id": number | null,"recurring_seq": number | null,"repeat_plan": Json | null,"sent_at": string | null,"split_plan": Json | null,"status": string,"status_changed_at": string,"subscription_id": number | null,"subtotal_cents": number,"tax_cents": number,"tax_inclusive": boolean,"taxes": NonNullable<Json>,"terms": string | null,"tip_cents": number,"title": string | null,"total_cents": number,"updated_at": string,"viewed_at": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "amount_paid_cents"?: number,"booking_appointment_id"?: number | null,"card_unusable_at"?: string | null,"claim_request_id"?: string | null,"claim_until"?: string | null,"client_id": number,"contact_id"?: number | null,"coupon_cents"?: number,"coupon_code"?: string | null,"coupon_id"?: number | null,"created_at"?: string,"created_by"?: string | null,"currency"?: string,"deal_fee_id"?: number | null,"decided_at"?: string | null,"decline_reason"?: string | null,"deposit"?: boolean,"description"?: string | null,"discount"?: Json | null,"discount_cents"?: number,"due_on"?: string | null,"estimate_id"?: number | null,"expires_on"?: string | null,"hosted_url"?: string | null,"id"?: never,"installment_of"?: number | null,"installment_seq"?: number | null,"kind"?: string,"last_viewed_at"?: string | null,"late_fee_seq"?: number | null,"lines"?: NonNullable<Json>,"link_issued_at"?: string | null,"link_token_hash"?: string | null,"number"?: string | null,"opportunity_id"?: number | null,"paid_at"?: string | null,"parent_invoice_id"?: number | null,"processing_fee_cents"?: number,"provider": string,"provider_invoice_id"?: string | null,"provider_number"?: string | null,"provider_tried_at"?: string | null,"recurring_invoice_id"?: number | null,"recurring_seq"?: number | null,"repeat_plan"?: Json | null,"sent_at"?: string | null,"split_plan"?: Json | null,"status": string,"subscription_id"?: number | null,"subtotal_cents"?: number,"tax_cents"?: number,"tax_inclusive"?: boolean,"taxes"?: NonNullable<Json>,"terms"?: string | null,"tip_cents"?: number,"title"?: string | null,"total_cents": number,"updated_at"?: string,"viewed_at"?: string | null
+                    "amount_paid_cents"?: number,"booking_appointment_id"?: number | null,"card_unusable_at"?: string | null,"claim_request_id"?: string | null,"claim_until"?: string | null,"client_id": number,"contact_id"?: number | null,"coupon_cents"?: number,"coupon_code"?: string | null,"coupon_id"?: number | null,"created_at"?: string,"created_by"?: string | null,"currency"?: string,"deal_fee_id"?: number | null,"decided_at"?: string | null,"decline_reason"?: string | null,"deposit"?: boolean,"description"?: string | null,"discount"?: Json | null,"discount_cents"?: number,"due_on"?: string | null,"estimate_id"?: number | null,"expires_on"?: string | null,"hosted_url"?: string | null,"id"?: never,"installment_of"?: number | null,"installment_seq"?: number | null,"kind"?: string,"last_viewed_at"?: string | null,"late_fee_seq"?: number | null,"lines"?: NonNullable<Json>,"link_issued_at"?: string | null,"link_token_hash"?: string | null,"number"?: string | null,"opportunity_id"?: number | null,"paid_at"?: string | null,"parent_invoice_id"?: number | null,"processing_fee_cents"?: number,"provider": string,"provider_invoice_id"?: string | null,"provider_number"?: string | null,"provider_tried_at"?: string | null,"recurring_invoice_id"?: number | null,"recurring_seq"?: number | null,"repeat_plan"?: Json | null,"sent_at"?: string | null,"split_plan"?: Json | null,"status": string,"status_changed_at"?: string,"subscription_id"?: number | null,"subtotal_cents"?: number,"tax_cents"?: number,"tax_inclusive"?: boolean,"taxes"?: NonNullable<Json>,"terms"?: string | null,"tip_cents"?: number,"title"?: string | null,"total_cents": number,"updated_at"?: string,"viewed_at"?: string | null
                   }
                   Update: {
-                    "amount_paid_cents"?: number,"booking_appointment_id"?: number | null,"card_unusable_at"?: string | null,"claim_request_id"?: string | null,"claim_until"?: string | null,"client_id"?: number,"contact_id"?: number | null,"coupon_cents"?: number,"coupon_code"?: string | null,"coupon_id"?: number | null,"created_at"?: string,"created_by"?: string | null,"currency"?: string,"deal_fee_id"?: number | null,"decided_at"?: string | null,"decline_reason"?: string | null,"deposit"?: boolean,"description"?: string | null,"discount"?: Json | null,"discount_cents"?: number,"due_on"?: string | null,"estimate_id"?: number | null,"expires_on"?: string | null,"hosted_url"?: string | null,"id"?: never,"installment_of"?: number | null,"installment_seq"?: number | null,"kind"?: string,"last_viewed_at"?: string | null,"late_fee_seq"?: number | null,"lines"?: NonNullable<Json>,"link_issued_at"?: string | null,"link_token_hash"?: string | null,"number"?: string | null,"opportunity_id"?: number | null,"paid_at"?: string | null,"parent_invoice_id"?: number | null,"processing_fee_cents"?: number,"provider"?: string,"provider_invoice_id"?: string | null,"provider_number"?: string | null,"provider_tried_at"?: string | null,"recurring_invoice_id"?: number | null,"recurring_seq"?: number | null,"repeat_plan"?: Json | null,"sent_at"?: string | null,"split_plan"?: Json | null,"status"?: string,"subscription_id"?: number | null,"subtotal_cents"?: number,"tax_cents"?: number,"tax_inclusive"?: boolean,"taxes"?: NonNullable<Json>,"terms"?: string | null,"tip_cents"?: number,"title"?: string | null,"total_cents"?: number,"updated_at"?: string,"viewed_at"?: string | null
+                    "amount_paid_cents"?: number,"booking_appointment_id"?: number | null,"card_unusable_at"?: string | null,"claim_request_id"?: string | null,"claim_until"?: string | null,"client_id"?: number,"contact_id"?: number | null,"coupon_cents"?: number,"coupon_code"?: string | null,"coupon_id"?: number | null,"created_at"?: string,"created_by"?: string | null,"currency"?: string,"deal_fee_id"?: number | null,"decided_at"?: string | null,"decline_reason"?: string | null,"deposit"?: boolean,"description"?: string | null,"discount"?: Json | null,"discount_cents"?: number,"due_on"?: string | null,"estimate_id"?: number | null,"expires_on"?: string | null,"hosted_url"?: string | null,"id"?: never,"installment_of"?: number | null,"installment_seq"?: number | null,"kind"?: string,"last_viewed_at"?: string | null,"late_fee_seq"?: number | null,"lines"?: NonNullable<Json>,"link_issued_at"?: string | null,"link_token_hash"?: string | null,"number"?: string | null,"opportunity_id"?: number | null,"paid_at"?: string | null,"parent_invoice_id"?: number | null,"processing_fee_cents"?: number,"provider"?: string,"provider_invoice_id"?: string | null,"provider_number"?: string | null,"provider_tried_at"?: string | null,"recurring_invoice_id"?: number | null,"recurring_seq"?: number | null,"repeat_plan"?: Json | null,"sent_at"?: string | null,"split_plan"?: Json | null,"status"?: string,"status_changed_at"?: string,"subscription_id"?: number | null,"subtotal_cents"?: number,"tax_cents"?: number,"tax_inclusive"?: boolean,"taxes"?: NonNullable<Json>,"terms"?: string | null,"tip_cents"?: number,"title"?: string | null,"total_cents"?: number,"updated_at"?: string,"viewed_at"?: string | null
                   }
                   Relationships: [
                     {
@@ -4253,14 +4427,14 @@ isOneToOne: false
                   ]
                 },"messages": {
                   Row: {
-                    "address_source": string | null,"ai_assist": string | null,"ai_nonce": string | null,"ai_sources": Json | null,"answered_id": number | null,"bcc": (string)[] | null,"body": string | null,"bounce_code": string | null,"bounced_at": string | null,"cc": (string)[] | null,"channel": string,"check_id": number | null,"client_id": number,"client_number": string | null,"contact_id": number | null,"content_sha256": string | null,"created_at": string,"direction": string,"enrollment_id": number | null,"error_code": string | null,"id": number,"kind": string | null,"label_by": string | null,"mailbox_id": number | null,"provider": string | null,"provider_id": string | null,"purpose": string | null,"reply_label": string | null,"request_id": string | null,"sent_at": string | null,"sent_by": string | null,"status": string,"step_run_id": number | null,"subject": string | null,"updated_at": string,"waits_until": string | null
+                    "address_source": string | null,"ai_assist": string | null,"ai_nonce": string | null,"ai_sources": Json | null,"amounts_kept": boolean,"answered_id": number | null,"bcc": (string)[] | null,"body": string | null,"bounce_code": string | null,"bounced_at": string | null,"cc": (string)[] | null,"channel": string,"check_id": number | null,"client_id": number,"client_number": string | null,"contact_id": number | null,"content_sha256": string | null,"created_at": string,"direction": string,"enrollment_id": number | null,"error_code": string | null,"id": number,"kind": string | null,"label_by": string | null,"mailbox_id": number | null,"provider": string | null,"provider_id": string | null,"purpose": string | null,"reply_label": string | null,"request_id": string | null,"sent_at": string | null,"sent_by": string | null,"status": string,"step_run_id": number | null,"subject": string | null,"updated_at": string,"waits_until": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "address_source"?: string | null,"ai_assist"?: string | null,"ai_nonce"?: string | null,"ai_sources"?: Json | null,"answered_id"?: number | null,"bcc"?: (string)[] | null,"body"?: string | null,"bounce_code"?: string | null,"bounced_at"?: string | null,"cc"?: (string)[] | null,"channel": string,"check_id"?: number | null,"client_id": number,"client_number"?: string | null,"contact_id"?: number | null,"content_sha256"?: string | null,"created_at"?: string,"direction": string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"label_by"?: string | null,"mailbox_id"?: number | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"reply_label"?: string | null,"request_id"?: string | null,"sent_at"?: string | null,"sent_by"?: string | null,"status": string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string,"waits_until"?: string | null
+                    "address_source"?: string | null,"ai_assist"?: string | null,"ai_nonce"?: string | null,"ai_sources"?: Json | null,"amounts_kept"?: boolean,"answered_id"?: number | null,"bcc"?: (string)[] | null,"body"?: string | null,"bounce_code"?: string | null,"bounced_at"?: string | null,"cc"?: (string)[] | null,"channel": string,"check_id"?: number | null,"client_id": number,"client_number"?: string | null,"contact_id"?: number | null,"content_sha256"?: string | null,"created_at"?: string,"direction": string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"label_by"?: string | null,"mailbox_id"?: number | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"reply_label"?: string | null,"request_id"?: string | null,"sent_at"?: string | null,"sent_by"?: string | null,"status": string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string,"waits_until"?: string | null
                   }
                   Update: {
-                    "address_source"?: string | null,"ai_assist"?: string | null,"ai_nonce"?: string | null,"ai_sources"?: Json | null,"answered_id"?: number | null,"bcc"?: (string)[] | null,"body"?: string | null,"bounce_code"?: string | null,"bounced_at"?: string | null,"cc"?: (string)[] | null,"channel"?: string,"check_id"?: number | null,"client_id"?: number,"client_number"?: string | null,"contact_id"?: number | null,"content_sha256"?: string | null,"created_at"?: string,"direction"?: string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"label_by"?: string | null,"mailbox_id"?: number | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"reply_label"?: string | null,"request_id"?: string | null,"sent_at"?: string | null,"sent_by"?: string | null,"status"?: string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string,"waits_until"?: string | null
+                    "address_source"?: string | null,"ai_assist"?: string | null,"ai_nonce"?: string | null,"ai_sources"?: Json | null,"amounts_kept"?: boolean,"answered_id"?: number | null,"bcc"?: (string)[] | null,"body"?: string | null,"bounce_code"?: string | null,"bounced_at"?: string | null,"cc"?: (string)[] | null,"channel"?: string,"check_id"?: number | null,"client_id"?: number,"client_number"?: string | null,"contact_id"?: number | null,"content_sha256"?: string | null,"created_at"?: string,"direction"?: string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"label_by"?: string | null,"mailbox_id"?: number | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"reply_label"?: string | null,"request_id"?: string | null,"sent_at"?: string | null,"sent_by"?: string | null,"status"?: string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string,"waits_until"?: string | null
                   }
                   Relationships: [
                     {
@@ -4297,14 +4471,14 @@ isOneToOne: false
                   ]
                 },"messaging_settings": {
                   Row: {
-                    "a2p_provider": string | null,"a2p_status": string,"ai_monthly_cap_cents": number,"calls_abroad": boolean,"client_id": number,"cost_domains_cents": number | null,"cost_seats_cents": number | null,"cost_seeds_cents": number | null,"created_at": string,"email_provider": string | null,"google_warning_handled_at": string | null,"holds": NonNullable<Json>,"marketing_sms_per_day": number,"messaging_service_sid": string | null,"outreach_email_mode": string,"outreach_stopped": boolean,"outreach_voice": Json | null,"paused_reason": string | null,"postal_address": string | null,"quiet_end": string,"quiet_start": string,"rate_cents_per_hour": number,"sms_per_day": number,"sms_provider": string,"state_settings": NonNullable<Json>,"stop_confirmation": boolean,"sunday_start": string,"twilio_account_sid": string | null,"updated_at": string
+                    "a2p_provider": string | null,"a2p_status": string,"ai_monthly_cap_cents": number,"calls_abroad": boolean,"client_id": number,"cost_domains_cents": number | null,"cost_seats_cents": number | null,"cost_seeds_cents": number | null,"created_at": string,"email_provider": string | null,"google_warning_handled_at": string | null,"holds": NonNullable<Json>,"marketing_sms_per_day": number,"messaging_service_sid": string | null,"outreach_email_mode": string,"outreach_stopped": boolean,"outreach_voice": Json | null,"paused_reason": string | null,"postal_address": string | null,"quiet_end": string,"quiet_start": string,"rate_cents_per_hour": number,"sms_per_day": number,"sms_provider": string,"state_settings": NonNullable<Json>,"stop_confirmation": boolean,"sunday_start": string,"twilio_account_sid": string | null,"twilio_service_shared": boolean,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"calls_abroad"?: boolean,"client_id": number,"cost_domains_cents"?: number | null,"cost_seats_cents"?: number | null,"cost_seeds_cents"?: number | null,"created_at"?: string,"email_provider"?: string | null,"google_warning_handled_at"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"outreach_email_mode"?: string,"outreach_stopped"?: boolean,"outreach_voice"?: Json | null,"paused_reason"?: string | null,"postal_address"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"rate_cents_per_hour"?: number,"sms_per_day"?: number,"sms_provider"?: string,"state_settings"?: NonNullable<Json>,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
+                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"calls_abroad"?: boolean,"client_id": number,"cost_domains_cents"?: number | null,"cost_seats_cents"?: number | null,"cost_seeds_cents"?: number | null,"created_at"?: string,"email_provider"?: string | null,"google_warning_handled_at"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"outreach_email_mode"?: string,"outreach_stopped"?: boolean,"outreach_voice"?: Json | null,"paused_reason"?: string | null,"postal_address"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"rate_cents_per_hour"?: number,"sms_per_day"?: number,"sms_provider"?: string,"state_settings"?: NonNullable<Json>,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"twilio_service_shared"?: boolean,"updated_at"?: string
                   }
                   Update: {
-                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"calls_abroad"?: boolean,"client_id"?: number,"cost_domains_cents"?: number | null,"cost_seats_cents"?: number | null,"cost_seeds_cents"?: number | null,"created_at"?: string,"email_provider"?: string | null,"google_warning_handled_at"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"outreach_email_mode"?: string,"outreach_stopped"?: boolean,"outreach_voice"?: Json | null,"paused_reason"?: string | null,"postal_address"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"rate_cents_per_hour"?: number,"sms_per_day"?: number,"sms_provider"?: string,"state_settings"?: NonNullable<Json>,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
+                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"calls_abroad"?: boolean,"client_id"?: number,"cost_domains_cents"?: number | null,"cost_seats_cents"?: number | null,"cost_seeds_cents"?: number | null,"created_at"?: string,"email_provider"?: string | null,"google_warning_handled_at"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"outreach_email_mode"?: string,"outreach_stopped"?: boolean,"outreach_voice"?: Json | null,"paused_reason"?: string | null,"postal_address"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"rate_cents_per_hour"?: number,"sms_per_day"?: number,"sms_provider"?: string,"state_settings"?: NonNullable<Json>,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"twilio_service_shared"?: boolean,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -4357,14 +4531,14 @@ isOneToOne: false
                   ]
                 },"offers": {
                   Row: {
-                    "amount_cents": number | null,"apr_basis": string | null,"apr_bp": number | null,"basis_amount_cents": number | null,"chosen_at": string | null,"chosen_user_agent": string | null,"client_choice": string | null,"client_id": number,"collateral_text": string | null,"created_at": string,"disclosure_document_id": number | null,"disclosure_sent_at": string | null,"expires_on": string | null,"factor_rate": number | null,"fees_text": string | null,"holdback_bp": number | null,"holdback_text": string | null,"id": number,"lender_fees_cents": number | null,"net_disbursed_cents": number | null,"no_disclosure_reason": string | null,"opportunity_id": number,"payment_cents": number | null,"payment_frequency": string | null,"payoff_cents": number | null,"personal_guarantee": boolean | null,"prepayment_text": string | null,"published_at": string | null,"rate_text": string | null,"submission_id": number,"term_months": number | null,"term_text": string | null,"total_repayment_cents": number | null,"updated_at": string
+                    "amount_cents": number | null,"apr_basis": string | null,"apr_bp": number | null,"basis_amount_cents": number | null,"chosen_at": string | null,"chosen_by": string | null,"chosen_note": string | null,"chosen_user_agent": string | null,"client_choice": string | null,"client_id": number,"collateral_text": string | null,"created_at": string,"disclosure_document_id": number | null,"disclosure_sent_at": string | null,"expires_on": string | null,"factor_rate": number | null,"fees_text": string | null,"holdback_bp": number | null,"holdback_text": string | null,"id": number,"lender_fees_cents": number | null,"net_disbursed_cents": number | null,"no_disclosure_reason": string | null,"opportunity_id": number,"payment_cents": number | null,"payment_every": string | null,"payment_frequency": string | null,"payoff_advance_id": number | null,"payoff_cents": number | null,"personal_guarantee": boolean | null,"prepayment_text": string | null,"published_at": string | null,"rate_text": string | null,"submission_id": number,"term_months": number | null,"term_text": string | null,"total_repayment_cents": number | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "amount_cents"?: number | null,"apr_basis"?: string | null,"apr_bp"?: number | null,"basis_amount_cents"?: number | null,"chosen_at"?: string | null,"chosen_user_agent"?: string | null,"client_choice"?: string | null,"client_id": number,"collateral_text"?: string | null,"created_at"?: string,"disclosure_document_id"?: number | null,"disclosure_sent_at"?: string | null,"expires_on"?: string | null,"factor_rate"?: number | null,"fees_text"?: string | null,"holdback_bp"?: number | null,"holdback_text"?: string | null,"id"?: never,"lender_fees_cents"?: number | null,"net_disbursed_cents"?: number | null,"no_disclosure_reason"?: string | null,"opportunity_id": number,"payment_cents"?: number | null,"payment_frequency"?: string | null,"payoff_cents"?: number | null,"personal_guarantee"?: boolean | null,"prepayment_text"?: string | null,"published_at"?: string | null,"rate_text"?: string | null,"submission_id": number,"term_months"?: number | null,"term_text"?: string | null,"total_repayment_cents"?: number | null,"updated_at"?: string
+                    "amount_cents"?: number | null,"apr_basis"?: string | null,"apr_bp"?: number | null,"basis_amount_cents"?: number | null,"chosen_at"?: string | null,"chosen_by"?: string | null,"chosen_note"?: string | null,"chosen_user_agent"?: string | null,"client_choice"?: string | null,"client_id": number,"collateral_text"?: string | null,"created_at"?: string,"disclosure_document_id"?: number | null,"disclosure_sent_at"?: string | null,"expires_on"?: string | null,"factor_rate"?: number | null,"fees_text"?: string | null,"holdback_bp"?: number | null,"holdback_text"?: string | null,"id"?: never,"lender_fees_cents"?: number | null,"net_disbursed_cents"?: number | null,"no_disclosure_reason"?: string | null,"opportunity_id": number,"payment_cents"?: number | null,"payment_every"?: string | null,"payment_frequency"?: string | null,"payoff_advance_id"?: number | null,"payoff_cents"?: number | null,"personal_guarantee"?: boolean | null,"prepayment_text"?: string | null,"published_at"?: string | null,"rate_text"?: string | null,"submission_id": number,"term_months"?: number | null,"term_text"?: string | null,"total_repayment_cents"?: number | null,"updated_at"?: string
                   }
                   Update: {
-                    "amount_cents"?: number | null,"apr_basis"?: string | null,"apr_bp"?: number | null,"basis_amount_cents"?: number | null,"chosen_at"?: string | null,"chosen_user_agent"?: string | null,"client_choice"?: string | null,"client_id"?: number,"collateral_text"?: string | null,"created_at"?: string,"disclosure_document_id"?: number | null,"disclosure_sent_at"?: string | null,"expires_on"?: string | null,"factor_rate"?: number | null,"fees_text"?: string | null,"holdback_bp"?: number | null,"holdback_text"?: string | null,"id"?: never,"lender_fees_cents"?: number | null,"net_disbursed_cents"?: number | null,"no_disclosure_reason"?: string | null,"opportunity_id"?: number,"payment_cents"?: number | null,"payment_frequency"?: string | null,"payoff_cents"?: number | null,"personal_guarantee"?: boolean | null,"prepayment_text"?: string | null,"published_at"?: string | null,"rate_text"?: string | null,"submission_id"?: number,"term_months"?: number | null,"term_text"?: string | null,"total_repayment_cents"?: number | null,"updated_at"?: string
+                    "amount_cents"?: number | null,"apr_basis"?: string | null,"apr_bp"?: number | null,"basis_amount_cents"?: number | null,"chosen_at"?: string | null,"chosen_by"?: string | null,"chosen_note"?: string | null,"chosen_user_agent"?: string | null,"client_choice"?: string | null,"client_id"?: number,"collateral_text"?: string | null,"created_at"?: string,"disclosure_document_id"?: number | null,"disclosure_sent_at"?: string | null,"expires_on"?: string | null,"factor_rate"?: number | null,"fees_text"?: string | null,"holdback_bp"?: number | null,"holdback_text"?: string | null,"id"?: never,"lender_fees_cents"?: number | null,"net_disbursed_cents"?: number | null,"no_disclosure_reason"?: string | null,"opportunity_id"?: number,"payment_cents"?: number | null,"payment_every"?: string | null,"payment_frequency"?: string | null,"payoff_advance_id"?: number | null,"payoff_cents"?: number | null,"personal_guarantee"?: boolean | null,"prepayment_text"?: string | null,"published_at"?: string | null,"rate_text"?: string | null,"submission_id"?: number,"term_months"?: number | null,"term_text"?: string | null,"total_repayment_cents"?: number | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -4384,6 +4558,12 @@ isOneToOne: false
       columns: ["client_id","opportunity_id","submission_id"]
 isOneToOne: false
       referencedRelation: "submissions"
+      referencedColumns: ["client_id","opportunity_id","id"]
+    },{
+      foreignKeyName: "offers_payoff_advance_fkey"
+      columns: ["client_id","opportunity_id","payoff_advance_id"]
+isOneToOne: false
+      referencedRelation: "funding_advances"
       referencedColumns: ["client_id","opportunity_id","id"]
     }
                   ]
@@ -4961,14 +5141,14 @@ isOneToOne: false
                   ]
                 },"phone_numbers": {
                   Row: {
-                    "bought_in_app": boolean,"client_id": number,"created_at": string,"e164": string,"forward_to": (string)[],"id": number,"is_default": boolean,"label": string | null,"number_type": string | null,"provider": string,"provider_ref": string,"receptionist_mode": string,"record_calls": boolean,"record_notice": string,"ring_seconds": number,"text_optin_at": string | null,"text_optin_by": string | null,"text_optin_listed": boolean,"transcribe_calls": boolean,"updated_at": string,"voice_on": boolean,"voicemail_greeting": string | null,"ring_to": (string)[] | null
+                    "bought_in_app": boolean,"client_id": number,"created_at": string,"e164": string,"forward_to": (string)[],"id": number,"is_default": boolean,"label": string | null,"member_user_id": string | null,"number_type": string | null,"provider": string,"provider_ref": string,"receptionist_mode": string,"record_calls": boolean,"record_notice": string,"ring_seconds": number,"text_optin_at": string | null,"text_optin_by": string | null,"text_optin_listed": boolean,"transcribe_calls": boolean,"updated_at": string,"voice_on": boolean,"voicemail_greeting": string | null,"ring_to": (string)[] | null
                   }
                   ComputedFields: "ring_to"
                   Insert: {
-                    "bought_in_app"?: boolean,"client_id": number,"created_at"?: string,"e164": string,"forward_to"?: (string)[],"id"?: never,"is_default"?: boolean,"label"?: string | null,"number_type"?: string | null,"provider": string,"provider_ref": string,"receptionist_mode"?: string,"record_calls"?: boolean,"record_notice"?: string,"ring_seconds"?: number,"text_optin_at"?: string | null,"text_optin_by"?: string | null,"text_optin_listed"?: boolean,"transcribe_calls"?: boolean,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
+                    "bought_in_app"?: boolean,"client_id": number,"created_at"?: string,"e164": string,"forward_to"?: (string)[],"id"?: never,"is_default"?: boolean,"label"?: string | null,"member_user_id"?: string | null,"number_type"?: string | null,"provider": string,"provider_ref": string,"receptionist_mode"?: string,"record_calls"?: boolean,"record_notice"?: string,"ring_seconds"?: number,"text_optin_at"?: string | null,"text_optin_by"?: string | null,"text_optin_listed"?: boolean,"transcribe_calls"?: boolean,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
                   }
                   Update: {
-                    "bought_in_app"?: boolean,"client_id"?: number,"created_at"?: string,"e164"?: string,"forward_to"?: (string)[],"id"?: never,"is_default"?: boolean,"label"?: string | null,"number_type"?: string | null,"provider"?: string,"provider_ref"?: string,"receptionist_mode"?: string,"record_calls"?: boolean,"record_notice"?: string,"ring_seconds"?: number,"text_optin_at"?: string | null,"text_optin_by"?: string | null,"text_optin_listed"?: boolean,"transcribe_calls"?: boolean,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
+                    "bought_in_app"?: boolean,"client_id"?: number,"created_at"?: string,"e164"?: string,"forward_to"?: (string)[],"id"?: never,"is_default"?: boolean,"label"?: string | null,"member_user_id"?: string | null,"number_type"?: string | null,"provider"?: string,"provider_ref"?: string,"receptionist_mode"?: string,"record_calls"?: boolean,"record_notice"?: string,"ring_seconds"?: number,"text_optin_at"?: string | null,"text_optin_by"?: string | null,"text_optin_listed"?: boolean,"transcribe_calls"?: boolean,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
                   }
                   Relationships: [
                     {
@@ -5427,14 +5607,14 @@ isOneToOne: false
                   ]
                 },"scheduled_messages": {
                   Row: {
-                    "ai_assist": string | null,"ai_nonce": string | null,"attempts": number,"bcc": (string)[],"body": string,"cc": (string)[],"channel": string,"client_id": number,"contact_id": number,"conversation_id": number,"created_at": string,"created_by": string,"error_code": string | null,"from_number": string | null,"id": number,"locked_until": string | null,"request_id": string,"send_at": string,"sent_message_id": number | null,"status": string,"subject": string,"updated_at": string
+                    "ai_assist": string | null,"ai_nonce": string | null,"amounts_kept": boolean,"attempts": number,"bcc": (string)[],"body": string,"cc": (string)[],"channel": string,"client_id": number,"contact_id": number,"conversation_id": number,"created_at": string,"created_by": string,"error_code": string | null,"from_number": string | null,"id": number,"locked_until": string | null,"recipient": string | null,"request_id": string,"send_at": string,"sent_message_id": number | null,"status": string,"subject": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "ai_assist"?: string | null,"ai_nonce"?: string | null,"attempts"?: number,"bcc"?: (string)[],"body": string,"cc"?: (string)[],"channel": string,"client_id": number,"contact_id": number,"conversation_id": number,"created_at"?: string,"created_by": string,"error_code"?: string | null,"from_number"?: string | null,"id"?: never,"locked_until"?: string | null,"request_id"?: string,"send_at": string,"sent_message_id"?: number | null,"status"?: string,"subject"?: string,"updated_at"?: string
+                    "ai_assist"?: string | null,"ai_nonce"?: string | null,"amounts_kept"?: boolean,"attempts"?: number,"bcc"?: (string)[],"body": string,"cc"?: (string)[],"channel": string,"client_id": number,"contact_id": number,"conversation_id": number,"created_at"?: string,"created_by": string,"error_code"?: string | null,"from_number"?: string | null,"id"?: never,"locked_until"?: string | null,"recipient"?: string | null,"request_id"?: string,"send_at": string,"sent_message_id"?: number | null,"status"?: string,"subject"?: string,"updated_at"?: string
                   }
                   Update: {
-                    "ai_assist"?: string | null,"ai_nonce"?: string | null,"attempts"?: number,"bcc"?: (string)[],"body"?: string,"cc"?: (string)[],"channel"?: string,"client_id"?: number,"contact_id"?: number,"conversation_id"?: number,"created_at"?: string,"created_by"?: string,"error_code"?: string | null,"from_number"?: string | null,"id"?: never,"locked_until"?: string | null,"request_id"?: string,"send_at"?: string,"sent_message_id"?: number | null,"status"?: string,"subject"?: string,"updated_at"?: string
+                    "ai_assist"?: string | null,"ai_nonce"?: string | null,"amounts_kept"?: boolean,"attempts"?: number,"bcc"?: (string)[],"body"?: string,"cc"?: (string)[],"channel"?: string,"client_id"?: number,"contact_id"?: number,"conversation_id"?: number,"created_at"?: string,"created_by"?: string,"error_code"?: string | null,"from_number"?: string | null,"id"?: never,"locked_until"?: string | null,"recipient"?: string | null,"request_id"?: string,"send_at"?: string,"sent_message_id"?: number | null,"status"?: string,"subject"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -5711,16 +5891,48 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
-                },"signing_events": {
+                },"signing_copies": {
                   Row: {
-                    "at": string,"client_id": number,"created_at": string,"detail": NonNullable<Json>,"email": string | null,"id": number,"ip": string | null,"kind": string,"signer_id": number,"updated_at": string,"user_agent": string | null
+                    "client_id": number,"created_at": string,"email": string,"expires_at": string | null,"id": number,"message_id": number | null,"name": string | null,"position": number,"request_id": number,"sent_at": string | null,"token_hash": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "at"?: string,"client_id": number,"created_at"?: string,"detail"?: NonNullable<Json>,"email"?: string | null,"id"?: never,"ip"?: string | null,"kind": string,"signer_id": number,"updated_at"?: string,"user_agent"?: string | null
+                    "client_id": number,"created_at"?: string,"email": string,"expires_at"?: string | null,"id"?: never,"message_id"?: number | null,"name"?: string | null,"position": number,"request_id": number,"sent_at"?: string | null,"token_hash"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "at"?: string,"client_id"?: number,"created_at"?: string,"detail"?: NonNullable<Json>,"email"?: string | null,"id"?: never,"ip"?: string | null,"kind"?: string,"signer_id"?: number,"updated_at"?: string,"user_agent"?: string | null
+                    "client_id"?: number,"created_at"?: string,"email"?: string,"expires_at"?: string | null,"id"?: never,"message_id"?: number | null,"name"?: string | null,"position"?: number,"request_id"?: number,"sent_at"?: string | null,"token_hash"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "signing_copies_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "signing_copies_client_id_message_id_fkey"
+      columns: ["client_id","message_id"]
+isOneToOne: false
+      referencedRelation: "messages"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "signing_copies_client_id_request_id_fkey"
+      columns: ["client_id","request_id"]
+isOneToOne: false
+      referencedRelation: "signing_requests"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"signing_events": {
+                  Row: {
+                    "at": string,"chain_seq": number,"client_id": number,"created_at": string,"detail": NonNullable<Json>,"email": string | null,"id": number,"ip": string | null,"kind": string,"prev_sha256": string | null,"request_id": number,"sha256": string,"signer_id": number,"updated_at": string,"user_agent": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "at"?: string,"chain_seq": number,"client_id": number,"created_at"?: string,"detail"?: NonNullable<Json>,"email"?: string | null,"id"?: never,"ip"?: string | null,"kind": string,"prev_sha256"?: string | null,"request_id": number,"sha256": string,"signer_id": number,"updated_at"?: string,"user_agent"?: string | null
+                  }
+                  Update: {
+                    "at"?: string,"chain_seq"?: number,"client_id"?: number,"created_at"?: string,"detail"?: NonNullable<Json>,"email"?: string | null,"id"?: never,"ip"?: string | null,"kind"?: string,"prev_sha256"?: string | null,"request_id"?: number,"sha256"?: string,"signer_id"?: number,"updated_at"?: string,"user_agent"?: string | null
                   }
                   Relationships: [
                     {
@@ -5739,14 +5951,14 @@ isOneToOne: false
                   ]
                 },"signing_fields": {
                   Row: {
-                    "client_id": number,"created_at": string,"filled_at": string | null,"h": number,"id": number,"kind": string,"label": string | null,"page": number,"prefill": string | null,"request_id": number | null,"required": boolean,"signer_position": number,"template_id": number | null,"updated_at": string,"value": string | null,"w": number,"x": number,"y": number
+                    "client_id": number,"created_at": string,"filled_at": string | null,"h": number,"id": number,"kind": string,"label": string | null,"options": Json | null,"page": number,"prefill": string | null,"request_id": number | null,"required": boolean,"signer_position": number,"template_id": number | null,"updated_at": string,"value": string | null,"w": number,"x": number,"y": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"created_at"?: string,"filled_at"?: string | null,"h": number,"id"?: never,"kind": string,"label"?: string | null,"page": number,"prefill"?: string | null,"request_id"?: number | null,"required"?: boolean,"signer_position": number,"template_id"?: number | null,"updated_at"?: string,"value"?: string | null,"w": number,"x": number,"y": number
+                    "client_id": number,"created_at"?: string,"filled_at"?: string | null,"h": number,"id"?: never,"kind": string,"label"?: string | null,"options"?: Json | null,"page": number,"prefill"?: string | null,"request_id"?: number | null,"required"?: boolean,"signer_position": number,"template_id"?: number | null,"updated_at"?: string,"value"?: string | null,"w": number,"x": number,"y": number
                   }
                   Update: {
-                    "client_id"?: number,"created_at"?: string,"filled_at"?: string | null,"h"?: number,"id"?: never,"kind"?: string,"label"?: string | null,"page"?: number,"prefill"?: string | null,"request_id"?: number | null,"required"?: boolean,"signer_position"?: number,"template_id"?: number | null,"updated_at"?: string,"value"?: string | null,"w"?: number,"x"?: number,"y"?: number
+                    "client_id"?: number,"created_at"?: string,"filled_at"?: string | null,"h"?: number,"id"?: never,"kind"?: string,"label"?: string | null,"options"?: Json | null,"page"?: number,"prefill"?: string | null,"request_id"?: number | null,"required"?: boolean,"signer_position"?: number,"template_id"?: number | null,"updated_at"?: string,"value"?: string | null,"w"?: number,"x"?: number,"y"?: number
                   }
                   Relationships: [
                     {
@@ -5771,14 +5983,14 @@ isOneToOne: false
                   ]
                 },"signing_requests": {
                   Row: {
-                    "client_id": number,"contact_id": number | null,"created_at": string,"engine_key": string | null,"expires_in_days": number,"id": number,"opportunity_id": number | null,"original_document_id": number,"original_sha256": string,"page_count": number,"purpose": string | null,"remind_every_days": number,"sent_at": string,"sent_by": string | null,"signed_at": string | null,"signed_document_id": number | null,"signed_sha256": string | null,"source": string,"status": string,"template_id": number | null,"title": string,"updated_at": string,"voided_reason": string | null
+                    "answers_sha256": string | null,"client_id": number,"contact_id": number | null,"created_at": string,"engine_key": string | null,"expires_in_days": number,"id": number,"opportunity_id": number | null,"original_document_id": number,"original_sha256": string,"page_count": number,"purpose": string | null,"remind_every_days": number,"sealed": boolean,"sent_at": string,"sent_by": string | null,"signed_at": string | null,"signed_document_id": number | null,"signed_sha256": string | null,"source": string,"status": string,"template_id": number | null,"title": string,"updated_at": string,"voided_reason": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"contact_id"?: number | null,"created_at"?: string,"engine_key"?: string | null,"expires_in_days"?: number,"id"?: never,"opportunity_id"?: number | null,"original_document_id": number,"original_sha256": string,"page_count": number,"purpose"?: string | null,"remind_every_days"?: number,"sent_at"?: string,"sent_by"?: string | null,"signed_at"?: string | null,"signed_document_id"?: number | null,"signed_sha256"?: string | null,"source": string,"status"?: string,"template_id"?: number | null,"title": string,"updated_at"?: string,"voided_reason"?: string | null
+                    "answers_sha256"?: string | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"engine_key"?: string | null,"expires_in_days"?: number,"id"?: never,"opportunity_id"?: number | null,"original_document_id": number,"original_sha256": string,"page_count": number,"purpose"?: string | null,"remind_every_days"?: number,"sealed"?: boolean,"sent_at"?: string,"sent_by"?: string | null,"signed_at"?: string | null,"signed_document_id"?: number | null,"signed_sha256"?: string | null,"source": string,"status"?: string,"template_id"?: number | null,"title": string,"updated_at"?: string,"voided_reason"?: string | null
                   }
                   Update: {
-                    "client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"engine_key"?: string | null,"expires_in_days"?: number,"id"?: never,"opportunity_id"?: number | null,"original_document_id"?: number,"original_sha256"?: string,"page_count"?: number,"purpose"?: string | null,"remind_every_days"?: number,"sent_at"?: string,"sent_by"?: string | null,"signed_at"?: string | null,"signed_document_id"?: number | null,"signed_sha256"?: string | null,"source"?: string,"status"?: string,"template_id"?: number | null,"title"?: string,"updated_at"?: string,"voided_reason"?: string | null
+                    "answers_sha256"?: string | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"engine_key"?: string | null,"expires_in_days"?: number,"id"?: never,"opportunity_id"?: number | null,"original_document_id"?: number,"original_sha256"?: string,"page_count"?: number,"purpose"?: string | null,"remind_every_days"?: number,"sealed"?: boolean,"sent_at"?: string,"sent_by"?: string | null,"signed_at"?: string | null,"signed_document_id"?: number | null,"signed_sha256"?: string | null,"source"?: string,"status"?: string,"template_id"?: number | null,"title"?: string,"updated_at"?: string,"voided_reason"?: string | null
                   }
                   Relationships: [
                     {
@@ -6639,6 +6851,9 @@ isOneToOne: false
 "add_agency_member":
 { Args: { "p_actor": string,"p_agency_id": number,"p_client_ids": (number)[],"p_role": string,"p_user_id": string }; Returns: number
                            },
+"advance_balance_confirm":
+{ Args: { "p_advance_id": number,"p_balance_cents": number,"p_on": string }; Returns: number
+                           },
 "agency_hq_summary":
 { Args: Record<PropertyKey, never>; Returns: {
               "billing_status": string,"client_id": number,"client_since": string,"collected_month_cents": number,"connections": Json,"email_provider": string,"has_contact": boolean,"last_lead_on": string,"last_sync_status": string,"leads_7d": number,"leads_week": number,"location_address": string,"location_phone": string,"monthly_fee_cents": number,"name": string,"oldest_overdue_on": string,"open_value_cents": number,"overdue_tasks": number,"pack_key": string,"pack_version": number,"sms_provider": string,"started_on": string,"term_ends_on": string,"timezone": string,"today": string,"went_live_on": string,"won_month_cents": number,"workflow_on": boolean,"workflow_problems": number
@@ -6646,6 +6861,9 @@ isOneToOne: false
                            },
 "agency_set_alert_client":
 { Args: { "p_client_id": number }; Returns: undefined
+                           },
+"ai_job_set":
+{ Args: { "p_client_id": number,"p_job": string,"p_on": boolean }; Returns: boolean
                            },
 "ai_replies_set":
 { Args: { "p_auto_pilot": boolean,"p_auto_suggest": boolean,"p_client_id": number }; Returns: undefined
@@ -6668,6 +6886,18 @@ isOneToOne: false
 "ai_reply_take":
 { Args: { "p_client_id": number,"p_conversation_id": number,"p_key": number,"p_lock": string }; Returns: string
                            },
+"ai_rule_add":
+{ Args: { "p_body": string,"p_client_id": number,"p_from_edit"?: boolean }; Returns: Json
+                           },
+"ai_rule_change":
+{ Args: { "p_action": string,"p_body"?: string,"p_client_id": number,"p_id": number }; Returns: undefined
+                           },
+"ai_run_begin":
+{ Args: { "p_client_id": number,"p_door": string,"p_job": string,"p_model": string }; Returns: number
+                           },
+"ai_run_finish":
+{ Args: { "p_client_id": number,"p_cost": number,"p_error": string,"p_id": number,"p_input": number,"p_model": string,"p_output": number,"p_status": string }; Returns: boolean
+                           },
 "ai_status":
 { Args: { "p_client_id": number }; Returns: Json
                            },
@@ -6675,16 +6905,28 @@ isOneToOne: false
 { Args: { "p_client_id": number }; Returns: Json
                            },
 "ai_suggestion_store":
-{ Args: { "p_body": string,"p_client_id": number,"p_conversation_id": number,"p_nonce": string }; Returns: undefined
+{ Args: { "p_body": string,"p_client_id": number,"p_conversation_id": number,"p_held"?: string,"p_nonce": string }; Returns: undefined
+                           },
+"ai_switch_set":
+{ Args: { "p_client_id": number,"p_on": boolean }; Returns: boolean
                            },
 "ai_usage_add":
 { Args: { "p_client_id": number,"p_cost": number,"p_model": string }; Returns: number
+                           },
+"anet_pay_key":
+{ Args: { "p_client_id": number,"p_ref": string }; Returns: string
+                           },
+"anet_pay_open":
+{ Args: { "p_client_id": number,"p_ref": string }; Returns: Json
                            },
 "app_error_record":
 { Args: { "p_code": string,"p_digest": string,"p_kind": string,"p_name": string,"p_route": string,"p_source": string,"p_stack": string }; Returns: undefined
                            },
 "app_shell":
 { Args: Record<PropertyKey, never>; Returns: Json
+                           },
+"application_ask":
+{ Args: { "p_opportunity_id": number }; Returns: number
                            },
 "apply_pack":
 { Args: { "p_client_id": number,"p_pack_key": string,"p_pack_version": number }; Returns: Json
@@ -6739,7 +6981,7 @@ isOneToOne: false
                            },
 "approvals_waiting":
 { Args: { "p_client_id"?: number }; Returns: {
-              "client_id": number,"contact_id": number,"drafts": Json,"enrollment_id": number,"node_id": string,"reviews": Json,"since": string,"subject_id": number,"subject_type": string,"timeout_at": string,"workflow_id": number
+              "client_id": number,"contact_id": number,"drafts": Json,"enrollment_id": number,"escalated": Json,"node_id": string,"reviews": Json,"since": string,"subject_id": number,"subject_type": string,"timeout_at": string,"workflow_id": number
             }[]
                            },
 "authorization_revoke":
@@ -6824,8 +7066,17 @@ isOneToOne: false
 "booking_page_view":
 { Args: { "p_calendar": string,"p_client": string }; Returns: Json
                            },
+"booking_pay_find":
+{ Args: { "p_hash": string }; Returns: Json
+                           },
+"booking_pay_issue":
+{ Args: { "p_appointment_id": number,"p_client_id": number,"p_hash": string }; Returns: undefined
+                           },
 "booking_pay_keep":
 { Args: { "p_appointment_id": number,"p_client_id": number,"p_provider": string,"p_provider_invoice_id": string,"p_url": string }; Returns: string
+                           },
+"booking_pay_legacy":
+{ Args: { "p_appointment_id": number,"p_client_id": number }; Returns: boolean
                            },
 "booking_pay_ready":
 { Args: { "p_client_id": number }; Returns: boolean
@@ -6962,6 +7213,9 @@ isOneToOne: false
 "call_connect":
 { Args: { "p_call_id": number,"p_call_sid": string,"p_client_id": number }; Returns: Json
                            },
+"call_number_member":
+{ Args: { "p_client_id": number,"p_phone_number_id": number }; Returns: Json
+                           },
 "call_outcome_set":
 { Args: { "p_call_id": number,"p_outcome": string }; Returns: Json
                            },
@@ -7011,6 +7265,9 @@ isOneToOne: false
 "client_closed_until":
 { Args: { "p_at": string,"p_client_id": number }; Returns: string
                            },
+"client_code_shown":
+{ Args: { "p_client_id": number }; Returns: boolean
+                           },
 "client_daily_digest":
 { Args: { "p_client_id": number,"p_day": string }; Returns: {
               "collected_cents": number,"deals_won": number,"new_leads": number,"replies_waiting": number,"tasks_due": number,"tasks_overdue": number,"won_cents": number
@@ -7029,6 +7286,9 @@ isOneToOne: false
                            },
 "client_internal_set":
 { Args: { "p_client_id": number,"p_internal": boolean }; Returns: undefined
+                           },
+"client_is_demo":
+{ Args: { "p_client_id": number }; Returns: boolean
                            },
 "client_message_approve":
 { Args: { "p_item_keys": (string)[],"p_opportunity_id": number,"p_reminders": boolean,"p_template": string,"p_values": Json }; Returns: number
@@ -7192,7 +7452,7 @@ isOneToOne: false
                            },
 "conversation_list":
 { Args: { "p_awaiting"?: boolean,"p_before"?: string,"p_before_id"?: number,"p_channel"?: string,"p_client": number,"p_limit"?: number,"p_q"?: string,"p_starred"?: boolean,"p_tab"?: string,"p_tag"?: string,"p_unread"?: boolean }; Returns: {
-              "archived_at": string,"contact_id": number,"email": string,"first_name": string,"id": number,"inbound_seq": number,"last_at": string,"last_channel": string,"last_direction": string,"last_inbound_at": string,"last_name": string,"match": string,"owner_user_id": string,"phone": string,"preview": string,"starred": boolean,"tags": (string)[],"unread": number
+              "archived_at": string,"contact_id": number,"email": string,"first_name": string,"id": number,"inbound_seq": number,"last_at": string,"last_channel": string,"last_direction": string,"last_inbound_at": string,"last_name": string,"match": string,"owner_user_id": string,"phone": string,"preview": string,"starred": boolean,"tags": (string)[],"unread": number,"updated_at": string
             }[]
                            },
 "conversation_note_add":
@@ -7204,11 +7464,16 @@ isOneToOne: false
 "conversation_note_edit":
 { Args: { "p_body": string,"p_id": number,"p_mentions"?: (string)[] }; Returns: undefined
                            },
+"conversation_previews":
+{ Args: { "p_client_id": number,"p_ids": (number)[] }; Returns: {
+              "id": number,"preview": string
+            }[]
+                           },
 "conversation_read":
 { Args: { "p_id": number,"p_seen_seq": number }; Returns: number
                            },
 "conversation_search_hits":
-{ Args: { "p_client": number,"p_q": string }; Returns: {
+{ Args: { "p_client": number,"p_q": string,"p_snippets"?: (number)[] }; Returns: {
               "body": string,"contact_id": number
             }[]
                            },
@@ -7235,8 +7500,14 @@ isOneToOne: false
 "deal_items_held":
 { Args: { "p_opportunity_id": number }; Returns: (string)[]
                            },
+"deal_links_handed_out":
+{ Args: { "p_opportunity_id": number }; Returns: (number)[]
+                           },
 "deal_mark_funded":
 { Args: { "p_fee_bp"?: number,"p_funded_cents": number,"p_funded_on": string,"p_lender_id": number,"p_net_disbursed_cents": number,"p_opportunity_id": number }; Returns: Json
+                           },
+"deal_renewal":
+{ Args: { "p_opportunity_id": number }; Returns: Json
                            },
 "deleted_clients":
 { Args: Record<PropertyKey, never>; Returns: {
@@ -7245,6 +7516,9 @@ isOneToOne: false
                            },
 "demo_chat_begin":
 { Args: { "p_client_id": number,"p_first_name": string }; Returns: Json
+                           },
+"demo_line_open":
+{ Args: Record<PropertyKey, never>; Returns: boolean
                            },
 "demo_prospect_live":
 { Args: { "p_client_id": number }; Returns: number
@@ -7272,6 +7546,9 @@ isOneToOne: false
                            },
 "document_link_create":
 { Args: { "p_client_id": number,"p_contact_id": number,"p_due_at": string,"p_expires_at": string,"p_items": Json,"p_opportunity_id": number }; Returns: number
+                           },
+"document_link_handed_out":
+{ Args: { "p_client_id": number,"p_link_id": number }; Returns: boolean
                            },
 "document_link_issue_token":
 { Args: { "p_client_id": number,"p_expires_at": string,"p_link_id": number,"p_token_hash": string }; Returns: undefined
@@ -7495,6 +7772,9 @@ isOneToOne: false
 "enrollment_approve":
 { Args: { "p_approve": boolean,"p_edits": Json,"p_enrollment_id": number,"p_node_id": string,"p_since": string }; Returns: undefined
                            },
+"enrollment_escalate":
+{ Args: { "p_enrollment_id": number,"p_node_id": string,"p_note"?: string,"p_since": string }; Returns: undefined
+                           },
 "enrollment_job_cancel":
 { Args: { "p_job_id": number }; Returns: number
                            },
@@ -7517,6 +7797,9 @@ isOneToOne: false
 "enrollment_retry":
 { Args: { "p_ids": (number)[] }; Returns: number
                            },
+"enrollment_send_back":
+{ Args: { "p_enrollment_id": number,"p_node_id": string,"p_note": string,"p_since": string }; Returns: undefined
+                           },
 "enrollment_skip":
 { Args: { "p_ids": (number)[] }; Returns: number
                            },
@@ -7525,6 +7808,9 @@ isOneToOne: false
                            },
 "estimate_decide":
 { Args: { "p_choice": string,"p_reason": string,"p_token": string }; Returns: Json
+                           },
+"estimate_issue_link":
+{ Args: { "p_client_id": number,"p_invoice_id": number,"p_key": string,"p_token_hash": string }; Returns: undefined
                            },
 "estimate_issue_token":
 { Args: { "p_client_id": number,"p_invoice_id": number,"p_token_hash": string }; Returns: undefined
@@ -7535,17 +7821,37 @@ isOneToOne: false
 "estimate_viewed":
 { Args: { "p_token": string }; Returns: undefined
                            },
+"fee_agreement_ask":
+{ Args: { "p_opportunity_id": number }; Returns: number
+                           },
 "fee_invoice":
 { Args: { "p_due_on": string,"p_fee_id": number }; Returns: number
                            },
+"fee_late_add":
+{ Args: { "p_fee_id": number,"p_on"?: string }; Returns: number
+                           },
+"fee_payment_add":
+{ Args: { "p_cents": number,"p_fee_id": number,"p_on": string,"p_without_late"?: boolean }; Returns: Json
+                           },
+"fee_payment_correct":
+{ Args: { "p_cents": number,"p_fee_id": number,"p_on": string,"p_reason": string }; Returns: undefined
+                           },
 "fee_update":
 { Args: { "p_fee_id": number,"p_invoice_ref": string,"p_invoiced_on": string,"p_paid_cents": number,"p_paid_on": string,"p_rate_bp": number,"p_status": string }; Returns: undefined
+                           },
+"fee_void":
+{ Args: { "p_fee_id": number,"p_reason": string }; Returns: undefined
                            },
 "find_shared_contact":
 { Args: { "p_client_id": number,"p_email"?: string,"p_exclude": number,"p_phone"?: string }; Returns: number
                            },
 "funding_application_send":
-{ Args: { "p_client_id": number,"p_document_id": number,"p_expires_at": string,"p_opportunity_id": number,"p_page_count": number,"p_sha256": string }; Returns: Json
+{ Args: { "p_answers_sha256"?: string,"p_client_id": number,"p_document_id": number,"p_expires_at": string,"p_opportunity_id": number,"p_page_count": number,"p_sha256": string }; Returns: Json
+                           },
+"funding_fees_owed":
+{ Args: { "p_client_id": number }; Returns: {
+              "amount_cents": number,"business": string,"due_on": string,"fee_id": number,"invoiced_on": string,"late_days": number,"late_fee_cents": number,"late_so_far_cents": number,"opportunity_id": number,"owed_cents": number,"paid_cents": number,"status": string
+            }[]
                            },
 "funding_files":
 { Args: { "p_client_id"?: number }; Returns: {
@@ -7582,6 +7888,11 @@ isOneToOne: false
                            },
 "funding_scorecard":
 { Args: { "p_client_id": number,"p_from": string,"p_to": string }; Returns: Json
+                           },
+"funding_watches_list":
+{ Args: { "p_client_id": number,"p_opportunity_id"?: number }; Returns: {
+              "business": string,"ends_on": string,"fee_id": number,"lenders": Json,"mid_done_on": string,"mid_on": string,"opportunity_id": number,"outcome": string,"outcome_lender": string,"outcome_on": string,"starts_on": string,"watch_id": number
+            }[]
                            },
 "ghl_a2p_confirm":
 { Args: { "p_approved": boolean,"p_client_id": number }; Returns: undefined
@@ -8234,8 +8545,14 @@ isOneToOne: false
 "invoice_installments_make":
 { Args: { "p_invoice_id": number }; Returns: number
                            },
+"invoice_issue_link":
+{ Args: { "p_client_id": number,"p_invoice_id": number,"p_key": string,"p_token_hash": string }; Returns: undefined
+                           },
 "invoice_issue_token":
 { Args: { "p_client_id": number,"p_invoice_id": number,"p_token_hash": string }; Returns: undefined
+                           },
+"invoice_link_renew":
+{ Args: { "p_client_id": number,"p_invoice_id": number }; Returns: undefined
                            },
 "invoice_remove_draft":
 { Args: { "p_actor": string,"p_client_id": number,"p_invoice_id": number,"p_lease"?: string }; Returns: boolean
@@ -8274,11 +8591,17 @@ isOneToOne: false
 "lead_signal_add":
 { Args: { "p_client_id": number,"p_finding_id": number,"p_kind": string,"p_lead_id": number,"p_strength": number }; Returns: number
                            },
+"lender_consents_missing":
+{ Args: { "p_issuer"?: string,"p_lender_ids": (number)[],"p_opportunity_id": number,"p_product": string }; Returns: (number)[]
+                           },
 "lender_criteria_sourced":
 { Args: { "p_sources": Json,"p_stated": Json }; Returns: boolean
                            },
 "lender_set_status":
 { Args: { "p_lender_id": number,"p_status": string }; Returns: undefined
+                           },
+"lenders_consent_ask":
+{ Args: { "p_issuer"?: string,"p_lender_ids": (number)[],"p_opportunity_id": number,"p_product": string }; Returns: number
                            },
 "licence_records_import":
 { Args: { "p_chunk": number,"p_done": boolean,"p_file_sha256"?: string,"p_lock": string,"p_progress": number,"p_rows": Json }; Returns: number
@@ -8292,16 +8615,22 @@ isOneToOne: false
             }[]
                            },
 "link_application_sign":
-{ Args: { "p_client_id": number,"p_document_id": number,"p_page_count": number,"p_sha256": string,"p_token_hash": string }; Returns: Json
+{ Args: { "p_answers_sha256"?: string,"p_client_id": number,"p_document_id": number,"p_page_count": number,"p_session_hash"?: string,"p_sha256": string,"p_token_hash": string }; Returns: Json
                            },
 "link_application_text":
-{ Args: { "p_client_id": number,"p_lines": (string)[],"p_request_id": number,"p_token_hash": string }; Returns: undefined
+{ Args: { "p_client_id": number,"p_lines": (string)[],"p_request_id": number,"p_session_hash"?: string,"p_token_hash": string }; Returns: undefined
                            },
 "link_authorize":
 { Args: { "p_client_id": number,"p_ip": string,"p_request_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: number
                            },
 "link_close_file":
 { Args: { "p_client_id": number,"p_token_hash": string }; Returns: undefined
+                           },
+"link_code_message_begin":
+{ Args: { "p_body": string,"p_client_id": number,"p_code_hash": string,"p_code_salt": string,"p_subject": string,"p_token_hash": string }; Returns: Json
+                           },
+"link_code_message_finish":
+{ Args: { "p_client_id": number,"p_error_code": string,"p_message_id": number,"p_permanent"?: boolean,"p_provider_id": string }; Returns: undefined
                            },
 "link_disclosure_key":
 { Args: { "p_client_id": number,"p_offer_id": number,"p_token_hash": string }; Returns: Json
@@ -8317,13 +8646,30 @@ isOneToOne: false
 "link_document_complete":
 { Args: { "p_client_id": number,"p_document_id": number,"p_token_hash": string }; Returns: undefined
                            },
+"link_fee_agreement_begin":
+{ Args: { "p_client_id": number,"p_kek_version": string,"p_size": number,"p_token_hash": string,"p_wrapped_key": string }; Returns: {
+              "id": number,"storage_path": string
+            }[]
+                           },
+"link_fee_agreement_sign":
+{ Args: { "p_client_id": number,"p_document_id": number,"p_page_count": number,"p_session_hash"?: string,"p_sha256": string,"p_token_hash": string }; Returns: Json
+                           },
 "link_held_boxes":
 { Args: { "p_client_id": number,"p_token_hash": string }; Returns: {
               "channel": string,"purpose": string,"since": string
             }[]
                            },
+"link_identity_state":
+{ Args: { "p_client_id": number,"p_session_hash": string,"p_token_hash": string }; Returns: Json
+                           },
+"link_identity_try":
+{ Args: { "p_client_id": number,"p_hash": string,"p_ip": string,"p_session_hash": string,"p_token_hash": string,"p_user_agent": string }; Returns: string
+                           },
 "link_items_held":
 { Args: { "p_client_id": number,"p_link_id": number }; Returns: (string)[]
+                           },
+"link_key":
+{ Args: { "p_client_id": number,"p_id": number,"p_kind": string }; Returns: string
                            },
 "link_new_link_request":
 { Args: { "p_token_hash": string }; Returns: undefined
@@ -8362,6 +8708,11 @@ isOneToOne: false
                            },
 "message_finish":
 { Args: { "p_client_id": number,"p_error_code": string,"p_message_id": number,"p_provider_ref": string,"p_status": string }; Returns: boolean
+                           },
+"message_texts":
+{ Args: { "p_client_id": number,"p_ids": (number)[] }; Returns: {
+              "body": string,"id": number,"subject": string
+            }[]
                            },
 "move_opportunity":
 { Args: { "p_opportunity_id": number,"p_stage_id": number }; Returns: undefined
@@ -8403,6 +8754,12 @@ isOneToOne: false
                            },
 "oauth_state_create":
 { Args: { "p_client_id": number,"p_provider": string,"p_scopes": (string)[] }; Returns: string
+                           },
+"offer_choice_record":
+{ Args: { "p_choice": string,"p_note": string,"p_offer_id": number }; Returns: undefined
+                           },
+"offer_choice_undo":
+{ Args: { "p_offer_id": number }; Returns: undefined
                            },
 "offer_publish":
 { Args: { "p_disclosure_document_id": number,"p_expires_at"?: string,"p_no_disclosure_reason": string,"p_offer_id": number }; Returns: number
@@ -8692,6 +9049,12 @@ isOneToOne: false
 "override_save":
 { Args: { "p_id": number,"p_override": Json,"p_schedule_id": number }; Returns: number
                            },
+"own_agency_client":
+{ Args: { "p_client_id": number }; Returns: boolean
+                           },
+"owner_link_ask":
+{ Args: { "p_contact_id": number,"p_opportunity_id": number }; Returns: number
+                           },
 "package_check":
 { Args: { "p_issuer"?: string,"p_lender_id": number,"p_opportunity_id": number,"p_product": string }; Returns: Json
                            },
@@ -8821,6 +9184,9 @@ isOneToOne: false
 "phone_number_label_set":
 { Args: { "p_label": string,"p_phone_number_id": number }; Returns: undefined
                            },
+"phone_number_member_set":
+{ Args: { "p_phone_number_id": number,"p_user_id": string }; Returns: undefined
+                           },
 "pipeline_board_cards":
 { Args: { "p_before"?: number,"p_client_id": number,"p_per_stage"?: number,"p_pipeline_id": number,"p_stage_id"?: number }; Returns: {
               "contact_id": number,"email": string,"first_name": string,"id": number,"last_name": string,"name": string,"owner_user_id": string,"phone": string,"stage_entered_at": string,"stage_id": number,"status": string,"value_cents": number
@@ -8906,7 +9272,7 @@ isOneToOne: false
                            },
 "receptionist_knowledge_refresh_claim":
 { Args: { "p_limit": number }; Returns: {
-              "business": string,"client_id": number,"id": number,"source_url": string
+              "business": string,"client_id": number,"id": number,"pack_key": string,"source_url": string
             }[]
                            },
 "receptionist_knowledge_refresh_save":
@@ -8953,6 +9319,9 @@ isOneToOne: false
                            },
 "remove_member":
 { Args: { "p_member_id": number }; Returns: undefined
+                           },
+"renewal_start":
+{ Args: { "p_opportunity_id": number }; Returns: number
                            },
 "reply_suggest_take":
 { Args: { "p_client_id": number }; Returns: boolean
@@ -9021,10 +9390,16 @@ isOneToOne: false
 "scheduled_message_edit":
 { Args: { "p_bcc": (string)[],"p_body": string,"p_cc": (string)[],"p_id": number,"p_send_at": string,"p_subject": string }; Returns: Json
                            },
+"scheduled_message_texts":
+{ Args: { "p_client_id": number,"p_ids": (number)[] }; Returns: {
+              "body": string,"id": number,"subject": string
+            }[]
+                           },
 "scheduled_messages_claim":
 { Args: { "p_limit": number }; Returns: {
               "ai_assist": string | null,
 "ai_nonce": string | null,
+"amounts_kept": boolean,
 "attempts": number,
 "bcc": (string)[],
 "body": string,
@@ -9039,6 +9414,7 @@ isOneToOne: false
 "from_number": string | null,
 "id": number,
 "locked_until": string | null,
+"recipient": string | null,
 "request_id": string,
 "send_at": string,
 "sent_message_id": number | null,
@@ -9061,7 +9437,7 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_mailbox_id": number,"p_results": Json,"p_sent_at": string }; Returns: number
                            },
 "send_gate_preview":
-{ Args: { "p_at"?: string,"p_channel": string,"p_client_id": number,"p_contact_id": number,"p_content_class": string,"p_purpose": string,"p_send_anyway"?: boolean,"p_workflow_id": number }; Returns: Json
+{ Args: { "p_at"?: string,"p_body"?: string,"p_channel": string,"p_client_id": number,"p_contact_id": number,"p_content_class": string,"p_purpose": string,"p_send_anyway"?: boolean,"p_workflow_id": number }; Returns: Json
                            },
 "sender_domain_add":
 { Args: { "p_client_id": number,"p_domain": string }; Returns: number
@@ -9113,6 +9489,9 @@ isOneToOne: false
               "client_id": number,"signed": number
             }[]
                            },
+"signing_audit_head":
+{ Args: { "p_client_id": number,"p_request_id": number }; Returns: Json
+                           },
 "signing_bulk_claim":
 { Args: { "p_limit": number }; Returns: {
               "client_id": number,"item_id": number,"locked_until": string
@@ -9135,17 +9514,41 @@ isOneToOne: false
 "signing_bulk_send":
 { Args: { "p_client_id": number,"p_item_id": number,"p_lock": string,"p_token_hash": string }; Returns: Json
                            },
+"signing_code_message_begin":
+{ Args: { "p_body": string,"p_client_id": number,"p_code_hash": string,"p_code_salt": string,"p_signer_id": number,"p_subject": string,"p_token_hash": string }; Returns: Json
+                           },
+"signing_code_message_finish":
+{ Args: { "p_client_id": number,"p_error_code": string,"p_message_id": number,"p_permanent"?: boolean,"p_provider_id": string,"p_signer_id": number }; Returns: undefined
+                           },
 "signing_complete":
 { Args: { "p_client_id": number,"p_date_signed"?: string,"p_initials"?: string,"p_ip": string,"p_method": string,"p_next_token_hash"?: string,"p_signature_document_id"?: number,"p_signed_at": string,"p_signed_document_id": number,"p_signed_name": string,"p_signed_sha256": string,"p_signer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: undefined
                            },
 "signing_consent":
 { Args: { "p_client_id": number,"p_disclosure_sha256": string,"p_disclosure_version": number,"p_ip": string,"p_signer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: undefined
                            },
+"signing_copies_add":
+{ Args: { "p_client_id": number,"p_copies": Json,"p_request_id": number }; Returns: number
+                           },
+"signing_copy_message_begin":
+{ Args: { "p_body": string,"p_client_id": number,"p_copy_id": number,"p_subject": string,"p_token_hash": string }; Returns: Json
+                           },
+"signing_copy_message_finish":
+{ Args: { "p_client_id": number,"p_copy_id": number,"p_error_code": string,"p_permanent"?: boolean,"p_provider_id": string }; Returns: undefined
+                           },
+"signing_copy_retry":
+{ Args: { "p_client_id": number,"p_request_id": number }; Returns: number
+                           },
+"signing_copy_unsent":
+{ Args: { "p_client_id": number,"p_code": string,"p_copy_id": number }; Returns: undefined
+                           },
 "signing_create":
 { Args: { "p_client_id": number,"p_contact_id": number,"p_document_id": number,"p_expires_at": string,"p_fields"?: Json,"p_not_excluded": boolean,"p_opportunity_id": number,"p_original_sha256": string,"p_page_count": number,"p_remind_every_days": number,"p_signers"?: Json,"p_source": string,"p_title": string }; Returns: number
                            },
 "signing_create_from_template":
 { Args: { "p_client_id": number,"p_contact_id": number,"p_expires_at": string,"p_not_excluded": boolean,"p_opportunity_id": number,"p_remind_every_days": number,"p_template_id": number }; Returns: number
+                           },
+"signing_deadline":
+{ Args: { "p_client_id": number,"p_expires_at": string,"p_request_id": number }; Returns: number
                            },
 "signing_decline":
 { Args: { "p_client_id": number,"p_ip": string,"p_reason": string,"p_signer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: undefined
@@ -9184,6 +9587,15 @@ isOneToOne: false
               "client_id": number,"kind": string,"signer_id": number
             }[]
                            },
+"signing_identity_set":
+{ Args: { "p_checks": Json,"p_client_id": number,"p_request_id": number }; Returns: number
+                           },
+"signing_identity_state":
+{ Args: { "p_client_id": number,"p_session_hash": string,"p_signer_id": number,"p_token_hash": string }; Returns: Json
+                           },
+"signing_identity_try":
+{ Args: { "p_client_id": number,"p_hash": string,"p_ip": string,"p_session_hash": string,"p_signer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: string
+                           },
 "signing_in_person_cancel":
 { Args: { "p_actor": string,"p_client_id": number,"p_signer_id": number }; Returns: undefined
                            },
@@ -9214,17 +9626,33 @@ isOneToOne: false
 "signing_replace_signer":
 { Args: { "p_client_id": number,"p_email": string,"p_name": string,"p_reason": string,"p_signer_id": number }; Returns: Json
                            },
+"signing_seal_key":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "certificate_pem": string,"id": number,"kek_version": string,"sealed_key": string,"wrapped_key": string
+            }[]
+                           },
+"signing_seal_key_put":
+{ Args: { "p_certificate_pem": string,"p_kek_version": string,"p_sealed_key": string,"p_wrapped_key": string }; Returns: {
+              "certificate_pem": string,"id": number,"kek_version": string,"sealed_key": string,"wrapped_key": string
+            }[]
+                           },
 "signing_send_from_template":
 { Args: { "p_client_id": number,"p_contact_id": number,"p_engine_key": string,"p_expires_at": string,"p_opportunity_id": number,"p_template_id": number,"p_token_hash": string,"p_workflow_id": number }; Returns: number
                            },
 "signing_template_save":
 { Args: { "p_client_id": number,"p_content"?: Json,"p_document_id": number,"p_expires_in_days": number,"p_fields": Json,"p_logo"?: string,"p_name": string,"p_not_excluded": boolean,"p_original_sha256": string,"p_page_count": number,"p_remind_every_days": number,"p_roles": Json,"p_template_id": number,"p_title": string }; Returns: number
                            },
+"signing_verify":
+{ Args: { "p_sha256": string }; Returns: Json
+                           },
 "signing_viewed":
 { Args: { "p_client_id": number,"p_ip": string,"p_signer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: undefined
                            },
 "signing_void":
 { Args: { "p_client_id": number,"p_reason": string,"p_request_id": number }; Returns: undefined
+                           },
+"sms_number_member":
+{ Args: { "p_client_id": number,"p_e164": string }; Returns: string
                            },
 "sms_opt_in":
 { Args: { "p_client_id": number,"p_phone": string }; Returns: boolean
@@ -9346,6 +9774,18 @@ isOneToOne: false
 "twilio_number_bought":
 { Args: { "p_actor": string,"p_client_id": number,"p_e164": string,"p_provider_ref": string }; Returns: number
                            },
+"twilio_number_move_checked":
+{ Args: { "p_client_id": number,"p_here": boolean,"p_provider_ref": string }; Returns: boolean
+                           },
+"twilio_number_move_drop":
+{ Args: { "p_actor": string,"p_client_id": number,"p_provider_ref": string }; Returns: boolean
+                           },
+"twilio_number_move_save":
+{ Args: { "p_actor": string,"p_before": Json,"p_client_id": number,"p_e164": string,"p_provider_ref": string,"p_service_sid": string }; Returns: boolean
+                           },
+"twilio_number_moves_of":
+{ Args: { "p_client_id": number }; Returns: Json
+                           },
 "usage_take":
 { Args: { "p_always"?: boolean,"p_client_id": number,"p_metric": string,"p_qty": number }; Returns: string
                            },
@@ -9400,6 +9840,12 @@ isOneToOne: false
                            },
 "vault_value_set":
 { Args: { "p_ciphertext": string,"p_client_id": number,"p_contact_id": number,"p_kek_version": string,"p_kind": string,"p_last4": string,"p_wrapped_key": string }; Returns: number
+                           },
+"watch_fee_record":
+{ Args: { "p_funded_cents": number,"p_funded_on": string,"p_lender_id": number,"p_watch_id": number }; Returns: number
+                           },
+"watch_nothing_found":
+{ Args: { "p_watch_id": number }; Returns: string
                            },
 "webhook_delivery":
 { Args: { "p_client_id": number,"p_consents": Json,"p_endpoint_id": number,"p_external_id": string,"p_row": Json,"p_test"?: boolean }; Returns: {

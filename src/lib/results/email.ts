@@ -33,7 +33,7 @@ export async function sendResultsEmail({
   to: string | null;
   userId: string;
   month: string; // the claimed row's month, "YYYY-MM-01"
-  client: { id: number; name: string; packKey: string | null; agencyName: string };
+  client: { id: number; name: string; packKey: string | null; agencyName: string; own?: boolean }; // own: Ruling EN970, the money lines on funding
 }): Promise<ResultsOutcome> {
   if (!sender || senderClientId === null) return { outcome: "skipped", code: "NO_SENDER" };
   if (!to) return { outcome: "skipped", code: "NO_ADDRESS" };
@@ -51,6 +51,7 @@ export async function sendResultsEmail({
     clientName: client.name,
     agencyName: client.agencyName,
     packKey: client.packKey,
+    own: client.own,
     month: m,
     results: parseResults(now.data),
     previous: parseResults(before.data),

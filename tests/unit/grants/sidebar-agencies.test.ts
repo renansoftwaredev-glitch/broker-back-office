@@ -17,6 +17,8 @@ vi.mock("@/lib/data/load", async (importOriginal) => ({
   getTrifectaClientIds: async () => new Set<number>(),
   getDemoProspectClientIds: async () => new Set<number>(),
 }));
+// UI-1: the layout reads the folded groups' cookie; none is set here
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn(), usePathname: () => path.current, useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }) }));
 vi.mock("next/link", () => ({
   default: ({ href, children, ...rest }: { href: string; children: ReactNode }) => createElement("a", { href, ...Object.fromEntries(Object.entries(rest).filter(([k]) => k !== "prefetch")) }, children),

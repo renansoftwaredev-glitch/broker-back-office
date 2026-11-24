@@ -1,0 +1,106 @@
+{
+  "recorded": "live 2026-11-24, rerun fr6r3",
+  "kind": "grant_extract",
+  "key": "e10/P2",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 4630,
+    "output": 2313
+  },
+  "costMicrocents": 6478000,
+  "input": "Document: Small Business Export Readiness Grants: Notice of Funding Opportunity (synthetic) (nofo)\nSection: Small Business Export Readiness Grants: Notice of Funding Opportunity (synthetic) (other)\n<document>\nPurpose. This program helps small businesses prepare to sell their products in foreign markets. Priority is given to businesses that have not exported before. Awards. Awards range from $50,000 to $250,000 for a project period of 12 months. No more than 8 awards will be made. Eligibility. A business must have fewer than 300 employees and be majority owned by United States citizens or permanent residents. A business may hold only one award under this program at a time. Use of Funds. Funds may pay for market research, trade show fees and translation of product materials. Funds may not pay for the purchase of real estate or vehicles. Application. The business plan may not exceed 10 pages. Applicants must include financial statements for the last two fiscal years. Review. Applications are scored on Export Potential (50 points), Business Capacity (30 points) and Budget (20 points).\n</document>",
+  "output": {
+    "items": [
+      {
+        "part": "program_purpose",
+        "text": "This program helps small businesses prepare to sell their products in foreign markets.",
+        "quote": "This program helps small businesses prepare to sell their products in foreign markets.",
+        "value_json": null
+      },
+      {
+        "part": "priority",
+        "text": "Priority is given to businesses that have not exported before.",
+        "quote": "Priority is given to businesses that have not exported before.",
+        "value_json": null
+      },
+      {
+        "part": "eligibility",
+        "text": "A business must have fewer than 300 employees.",
+        "quote": "A business must have fewer than 300 employees",
+        "value_json": "{\"kind\":\"max_employees\",\"rule\":{\"max\":299}}"
+      },
+      {
+        "part": "eligibility",
+        "text": "A business must be majority owned by United States citizens or permanent residents.",
+        "quote": "be majority owned by United States citizens or permanent residents",
+        "value_json": "{\"kind\":\"other\",\"rule\":{}}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "The business plan may not exceed 10 pages.",
+        "quote": "The business plan may not exceed 10 pages.",
+        "value_json": "{\"kind\":\"page_limit\",\"number\":10,\"unit\":\"pages\",\"name\":\"business plan\",\"doc_kind\":\"business_plan\"}"
+      },
+      {
+        "part": "submission_rule",
+        "text": "Applicants must include financial statements for the last two fiscal years.",
+        "quote": "Applicants must include financial statements for the last two fiscal years.",
+        "value_json": "{\"kind\":\"attachment\",\"number\":null,\"unit\":null,\"name\":\"financial statements\",\"doc_kind\":\"financial_statement\"}"
+      },
+      {
+        "part": "criterion",
+        "text": "Applications are scored on Export Potential, worth 50 points.",
+        "quote": "Applications are scored on Export Potential (50 points)",
+        "value_json": "{\"points\":50,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Applications are scored on Business Capacity, worth 30 points.",
+        "quote": "Business Capacity (30 points) and Budget",
+        "value_json": "{\"points\":30,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "criterion",
+        "text": "Applications are scored on Budget, worth 20 points.",
+        "quote": "(30 points) and Budget (20 points).",
+        "value_json": "{\"points\":20,\"weight_pct\":null,\"parent_item_id\":null,\"scored\":true}"
+      },
+      {
+        "part": "restriction",
+        "text": "A business may hold only one award under this program at a time.",
+        "quote": "A business may hold only one award under this program at a time.",
+        "value_json": null
+      },
+      {
+        "part": "budget_rule",
+        "text": "The smallest award is $50,000, for a project period of 12 months.",
+        "quote": "Awards range from $50,000 to $250,000 for a project period of 12 months.",
+        "value_json": "{\"kind\":\"award_floor\",\"amount_cents\":5000000,\"pct\":null}"
+      },
+      {
+        "part": "budget_rule",
+        "text": "The largest award is $250,000, for a project period of 12 months.",
+        "quote": "Awards range from $50,000 to $250,000 for a project period of 12 months.",
+        "value_json": "{\"kind\":\"award_ceiling\",\"amount_cents\":25000000,\"pct\":null}"
+      },
+      {
+        "part": "budget_rule",
+        "text": "No more than 8 awards will be made.",
+        "quote": "No more than 8 awards will be made.",
+        "value_json": "{\"kind\":\"other\",\"amount_cents\":null,\"pct\":null}"
+      },
+      {
+        "part": "program_purpose",
+        "text": "Funds may pay for market research, trade show fees and translation of product materials.",
+        "quote": "Funds may pay for market research, trade show fees and translation of product materials.",
+        "value_json": null
+      },
+      {
+        "part": "budget_rule",
+        "text": "Funds may not pay for the purchase of real estate or vehicles.",
+        "quote": "Funds may not pay for the purchase of real estate or vehicles.",
+        "value_json": "{\"kind\":\"unallowable_cost\",\"amount_cents\":null,\"pct\":null}"
+      }
+    ]
+  }
+}

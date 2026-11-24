@@ -58,22 +58,22 @@ const WORDS = {
   link: "Answers can't hold links, email addresses or phone numbers.",
   money: "Answers can't hold discounts, specials, offers, percentages or financing.", // Ruling EN584 (C1)
 } as const;
-function problemWords(value: string, business: string): string | null {
-  const problem = entryProblem([value], business);
+function problemWords(value: string, business: string, funding: boolean): string | null {
+  const problem = entryProblem([value], business, funding);
   if (problem === null) return null;
   return problem === "claims" ? (claimProblems(value)[0] ?? CODE_MESSAGES.RC009!) : WORDS[problem];
 }
 // Every field's problem in words, refused before the database (RC009).
-function checkWords(fields: Record<string, string>, business: string): void {
+function checkWords(fields: Record<string, string>, client: { name: string; pack_key: string | null }): void {
   const errors = Object.fromEntries(Object.entries(fields).flatMap(([field, value]) => {
-    const words = problemWords(value, business);
+    const words = problemWords(value, client.name, client.pack_key === "funding"); // C600 fix 2b: a bare figure counts only on funding
     return words ? [[field, words]] : [];
   }));
   if (Object.keys(errors).length > 0) throw invalid(errors);
 }
 
 const clientOf = async (supabase: Supabase, clientId: number) => {
-  const { data, error } = await supabase.from("clients").select("name, agency_id").eq("id", clientId).maybeSingle();
+  const { data, error } = await supabase.from("clients").select("name, agency_id, pack_key").eq("id", clientId).maybeSingle();
   if (error) throw dbFailure(error, "read the business");
   if (!data) throw fail("Client not found.");
   return data;
@@ -103,8 +103,8 @@ const knowledgeFailure = (error: { code?: string; message?: string }, what: stri
 export async function saveKnowledgeEntry(input: z.input<typeof entrySchema>): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(entrySchema, input);
-    const business = (await clientOf(supabase, data.clientId)).name;
-    checkWords(data.kind === "faq" ? { question: data.question ?? "", body: data.body } : { title: data.title ?? "", body: data.body }, business);
+    const client = await clientOf(supabase, data.clientId);
+    checkWords(data.kind === "faq" ? { question: data.question ?? "", body: data.body } : { title: data.title ?? "", body: data.body }, client);
     const { data: id, error } = await supabase.rpc("receptionist_knowledge_save", {
       p_client_id: data.clientId,
       p_id: (data.id ?? null) as number, // the generated types call every argument non-null; null adds one
@@ -144,7 +144,7 @@ export async function addKnowledgePage(input: z.input<typeof pageSchema>): Promi
     if (added.some((p) => p.source_url && siteHost(p.source_url) !== siteHost(url))) throw invalid({ url: CODE_MESSAGES.RC011! });
     if (added.length >= PAGES_MAX) throw fail(CODE_MESSAGES.RC010!);
     if (await optedOut(supabase, client.agency_id, url)) throw invalid({ url: CODE_MESSAGES.BA002! });
-    const read = await readPage(reader(), url, client.name, Date.now() + READ_BUDGET_MS);
+    const read = await readPage(reader(), url, client.name, Date.now() + READ_BUDGET_MS, client.pack_key === "funding");
     if (!read.ok) throw invalid({ url: readFailureWords(read.code) });
     const { data: id, error } = await supabase.rpc("receptionist_knowledge_save", {
       p_client_id: data.clientId,
@@ -176,7 +176,7 @@ export async function readKnowledgePageAgain(input: z.input<typeof entryRef>): P
     if (page.error) throw dbFailure(page.error, "read the page");
     if (!page.data?.source_url) throw fail("That entry is no longer there. Reload the page.");
     if (await optedOut(supabase, client.agency_id, page.data.source_url)) throw fail(CODE_MESSAGES.BA002!);
-    const read = await readPage(reader(), page.data.source_url, client.name, Date.now() + READ_BUDGET_MS);
+    const read = await readPage(reader(), page.data.source_url, client.name, Date.now() + READ_BUDGET_MS, client.pack_key === "funding");
     if (!read.ok) throw fail(readFailureWords(read.code));
     const { error } = await supabase.rpc("receptionist_knowledge_save", {
       p_client_id: data.clientId,
@@ -238,7 +238,7 @@ const gapAnswerSchema = z
 export async function answerKnowledgeGap(input: z.input<typeof gapAnswerSchema>): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(gapAnswerSchema, input);
-    checkWords({ question: data.question, body: data.body }, (await clientOf(supabase, data.clientId)).name);
+    checkWords({ question: data.question, body: data.body }, await clientOf(supabase, data.clientId));
     const { data: id, error } = await supabase.rpc("receptionist_gap_answer", { p_client_id: data.clientId, p_id: data.gapId, p_question: data.question, p_answer: data.body });
     if (error) throw gapFailure(error, "save the answer");
     return done({ id: id as number });

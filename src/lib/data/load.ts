@@ -1,6 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
-import type { EmailState, SigningRow } from "@/lib/signing/state";
+import { copyTitles, type EmailState, type SigningRow } from "@/lib/signing/state";
 import { notesNoun, type TranscriptView, transcriptView } from "@/lib/calls/words";
 import { contactName } from "@/lib/contacts/phone";
 import { positiveInt } from "@/lib/ids";
@@ -49,8 +49,14 @@ export const one = <T>(value: T | T[] | null | undefined): T | null => (Array.is
 // The session's verified claims (null without a valid session), checked once per render: the (app) layout and getUserId share it.
 export const getClaims = cache(async () => (await (await createServerSupabase()).auth.getClaims()).data);
 
-// The signed-in user's id, from the session's verified claims. The (app) layout has already required a full MFA session.
-export const getUserId = cache(async () => (await getClaims())?.claims.sub ?? redirect("/login"));
+// The signed-in user's id, from the session's verified claims. The (app) layout requires a full MFA session too, but a page renders beside
+// its layout, so a read that goes on with the service role after this never runs for a password-only session (Task SEC-1).
+export const getUserId = cache(async () => {
+  const claims = (await getClaims())?.claims;
+  if (!claims?.sub) redirect("/login");
+  if (claims.aal !== "aal2") redirect("/mfa");
+  return claims.sub;
+});
 
 export type MemberRole = { agency_id: number; role: Role };
 const isMemberRole = (row: { agency_id: number; role: string }): row is MemberRole => (ROLES as readonly string[]).includes(row.role);
@@ -173,6 +179,41 @@ export const getTrifectaClientIds = cache(async (): Promise<Set<number>> => {
   return new Set(data ?? []);
 });
 
+// Task DS-9 (C541): whether the client is a demo prospect's, for any member who reaches it (client_is_demo; demo_prospects is owner-read), once
+// a request: the client layout and its pages hide every call and send on it. Throws when the read fails; the layout then shows its button.
+export const getDemoClient = cache(async (clientId: number): Promise<boolean> => {
+  const supabase = await createServerSupabase();
+  const { data, error } = await supabase.rpc("client_is_demo", { p_client_id: clientId });
+  if (error) throw Object.assign(new Error(`could not read the demo line (${error.code})`), { code: error.code });
+  return data === true;
+});
+
+// AIO-1 B3: whether an owner or admin turned all AI off for the client (a client_ai_off row; every member who reaches the client reads it)
+export const getAiOff = cache(async (clientId: number): Promise<boolean> => {
+  const supabase = await createServerSupabase();
+  const { data, error } = await supabase.from("client_ai_off").select("client_id").eq("client_id", clientId).maybeSingle();
+  if (error) throw Object.assign(new Error(`could not read the AI switch (${error.code})`), { code: error.code });
+  return data !== null;
+});
+
+// Ruling EN283: whether the client's agency is the demo workspace (agencies.is_demo), whose sends are recorded "Demo: not sent" and never
+// sent. The client list's own agencies(is_demo) embed, as the shell reads it (toSidebarClients), else this client's row alone, once a
+// request. Throws when the read fails.
+export const getDemoAgency = cache(
+  (clientId: number): Promise<boolean> =>
+    fromShell(
+      (shell) => {
+        const listed = shell.clients.find((c) => c.id === clientId);
+        return listed ? listed.agencies?.is_demo === true : undefined;
+      },
+      async () => {
+        const supabase = await createServerSupabase();
+        const client = row(await supabase.from("clients").select("agencies!clients_agency_id_fkey(is_demo)").eq("id", clientId).maybeSingle(), "load the agency");
+        return one(client?.agencies)?.is_demo === true;
+      },
+    ),
+);
+
 // Task DS-4 (demo-sprint-spec.md §8): the clients of the demo prospects the member reads (owners only: the rows' row-level security), for the
 // switcher to leave out. Throws when the read fails; the app layout then marks none.
 export const getDemoProspectClientIds = cache(async (): Promise<Set<number>> => {
@@ -180,6 +221,13 @@ export const getDemoProspectClientIds = cache(async (): Promise<Set<number>> => 
   const { data, error } = await supabase.from("demo_prospects").select("client_id");
   if (error) throw Object.assign(new Error(`could not read the demo line (${error.code})`), { code: error.code });
   return new Set((data ?? []).map((row) => row.client_id));
+});
+
+// AIO-1 fix round 1: whether the signed-in member owns our own agency, so the shell shows the Demo line (demo_line_open, as its page asks).
+export const getDemoLineOpen = cache(async (): Promise<boolean> => {
+  const { data, error } = await (await createServerSupabase()).rpc("demo_line_open");
+  if (error) throw Object.assign(new Error(`could not read the demo line (${error.code})`), { code: error.code });
+  return data === true;
 });
 
 // The clients the user can see, by name. One query per request (none with the shell), shared by the app shell's sidebar and the client
@@ -216,12 +264,33 @@ export const getPackNames = cache(
     ),
 );
 
+export type MessageWords = { subject: string | null; body: string | null };
+
+// C600 (rulings EN994, EN998): members read a message's subject and body only through message_texts, which shows "[amount]" for each figure
+// to a member without the money grant on our own agency's funding client. The rows come back with their words (null for one no longer
+// there); one call per PAGE ids.
+export async function withTexts<T extends { id: number }>(
+  supabase: Awaited<ReturnType<typeof createServerSupabase>>,
+  clientId: number,
+  found: T[],
+  reader: "message_texts" | "scheduled_message_texts" = "message_texts", // AIO-1 C610: a Send later message's words, masked the same way
+): Promise<(T & MessageWords)[]> {
+  const words = new Map<number, MessageWords>();
+  for (let from = 0; from < found.length; from += PAGE) {
+    const ids = found.slice(from, from + PAGE).map((m) => m.id);
+    for (const t of rows(await supabase.rpc(reader, { p_client_id: clientId, p_ids: ids }), "load the messages' words"))
+      words.set(t.id, { subject: t.subject ?? null, body: t.body ?? null });
+  }
+  return found.map((m) => ({ ...m, ...(words.get(m.id) ?? { subject: null, body: null }) }));
+}
+
 // The engine's messages the timeline's text and email activities point at ({"message_id": n}, engine Task 21, EF20), read with the
-// member's own row-level security: by id, for the timeline to show the subject or the first words and the status. A message retention
-// removed is simply not in the map (the timeline says so).
+// member's own row-level security: by id, for the timeline to show the subject or the first words (withTexts) and the status. A message
+// retention removed is simply not in the map (the timeline says so).
 export type TimelineMessage = { channel: string; subject: string | null; body: string | null; status: string };
 export async function timelineMessages(
   supabase: Awaited<ReturnType<typeof createServerSupabase>>,
+  clientId: number,
   activities: { type: string; body: unknown }[],
 ): Promise<Map<number, TimelineMessage>> {
   const ids = activities.flatMap(({ type, body }) => {
@@ -229,8 +298,23 @@ export async function timelineMessages(
     return typeof id === "number" ? [id] : [];
   });
   if (ids.length === 0) return new Map();
-  const found = rows(await supabase.from("messages").select("id, channel, subject, body, status").in("id", ids), "load the timeline's messages");
-  return new Map(found.map(({ id, ...message }) => [id, message]));
+  const found = rows(await supabase.from("messages").select("id, channel, status").eq("client_id", clientId).in("id", ids), "load the timeline's messages");
+  return new Map((await withTexts(supabase, clientId, found)).map(({ id, ...message }) => [id, message]));
+}
+
+// F2-J (ruling EN941, 7): the documents lists' names for a signing's copies (copyTitles), by document id, read with the member's own session
+export async function signedCopyTitles(supabase: Awaited<ReturnType<typeof createServerSupabase>>, clientId: number, documentIds: number[]): Promise<Map<number, string>> {
+  if (documentIds.length === 0) return new Map();
+  const ids = documentIds.join(",");
+  const found = rows(
+    await supabase
+      .from("signing_requests")
+      .select("title, original_document_id, signed_document_id, signing_signers(name, signed_name)")
+      .eq("client_id", clientId)
+      .or(`original_document_id.in.(${ids}),signed_document_id.in.(${ids})`),
+    "load the signed copies' names",
+  );
+  return copyTitles(found);
 }
 
 // The signing requests the timeline's signing lines point at ({"signing_id": n, "event": ...}; engine Task 84b): their titles, by id, read
@@ -322,9 +406,18 @@ export async function signingContracts(
   return found.filter((d) => !used.some((u) => u.original_document_id === d.id));
 }
 
-// The client's signing templates not archived (Task 85b), by name: the send form's "Template" and the workflow step's choice.
-export async function signingTemplates(supabase: Awaited<ReturnType<typeof createServerSupabase>>, clientId: number): Promise<{ id: number; name: string }[]> {
-  return rows(await supabase.from("signing_templates").select("id, name").eq("client_id", clientId).is("archived_at", null).order("name").order("id"), "load the signing templates");
+// The client's signing templates not archived (Task 85b), by name: the send form's "Template" and the workflow step's choice. ES-2a fix
+// round 1 (item 17): with each one's signers (position and role), so the send form offers each its own identity check.
+export async function signingTemplates(
+  supabase: Awaited<ReturnType<typeof createServerSupabase>>,
+  clientId: number,
+): Promise<{ id: number; name: string; signers: { position: number; role: string }[] }[]> {
+  const found = rows(await supabase.from("signing_templates").select("id, name, roles").eq("client_id", clientId).is("archived_at", null).order("name").order("id"), "load the signing templates");
+  return found.map(({ roles, ...t }) => {
+    const list = Array.isArray(roles) ? (roles as { position?: unknown; role?: unknown }[]) : [];
+    const signers = list.flatMap((r) => (typeof r?.position === "number" ? [{ position: r.position, role: typeof r.role === "string" && r.role.trim() ? r.role : `Signer ${r.position}` }] : []));
+    return { ...t, signers: signers.length > 0 ? signers : [{ position: 1, role: "Signer 1" }] };
+  });
 }
 
 // The calls the timeline's call lines point at ({"call_id": n}; engine Task 83), read with the member's own session. A call with a
@@ -354,7 +447,7 @@ export async function timelineCalls(
   const found = rows(
     await supabase
       .from("calls")
-      .select("id, direction, provider, status, answered, duration_seconds, voicemail_seconds, voicemail_ref, recording_seconds, recording_ref, call_transcripts(origin, status, body, summary, summary_skip, failure, created_at, updated_at)")
+      .select("id, direction, provider, status, answered, duration_seconds, voicemail_seconds, voicemail_ref, recording_seconds, recording_ref, call_transcripts(origin, status, body, summary, summary_skip, failure, created_at, updated_at, intent, urgency, follow_up)")
       .eq("client_id", clientId)
       .in("id", ids),
     "load the timeline's calls",

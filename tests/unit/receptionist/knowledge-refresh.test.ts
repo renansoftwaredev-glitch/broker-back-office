@@ -52,6 +52,14 @@ test("a page's sentences pass the checks, its business's own name left alone", a
   expect(calls[1]!.args).toMatchObject({ p_body: "AI Plumbing serves Tampa.", p_code: null });
 });
 
+// C608 (EN1006): the claim names each page's client pack, so a re-read checks a bare figure as the first read did (C600 fix 2b: only on funding)
+test("a re-read keeps an hvac page's bare figure and drops a funding client's", async () => {
+  const { admin, calls } = fakeAdmin([{ ...page(1, 10, "https://h.example/"), pack_key: "hvac" }, { ...page(2, 20, "https://f.example/"), pack_key: "funding" }]);
+  const reader = { robots: vi.fn(), page: async () => answer({ html: "<main><p>We put in a 50k BTU unit last spring. Call us today.</p></main>" }) } as unknown as Reader;
+  expect(await refreshKnowledge({ admin, reader, notAfter: 1 })).toEqual({ read: 2, failed: 0 });
+  expect(calls.slice(1).map((c) => c.args.p_body)).toEqual(["We put in a 50k BTU unit last spring. Call us today.", "Call us today."]);
+});
+
 test("a failed claim throws with its code; a failed save is logged with its code and the run goes on", async () => {
   const reader = { robots: vi.fn(), page: async () => answer({ html: "<main><p>Text.</p></main>" }) } as unknown as Reader;
   await expect(refreshKnowledge({ admin: fakeAdmin({ error: "57014" }).admin, reader, notAfter: 1 })).rejects.toThrow(new DbError("claim the knowledge pages due", "57014"));

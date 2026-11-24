@@ -153,7 +153,9 @@ grant select on fee_of to authenticated;
 
 -- ---------------------------------------------------------------- the fee consent names the fee (C397)
 
-select is(public.authorization_scope_keys('fee_terms'), array['fee_basis', 'fee_bp', 'fee_cents'],
+-- F2-B: and the fee agreement's own 4 keys (authorization_scope_valid takes them only on the agreement's exact terms)
+select is(public.authorization_scope_keys('fee_terms'),
+  array['agreement_version', 'due_business_days', 'fee_basis', 'fee_bp', 'fee_cents', 'late_cents_per_business_day', 'late_max_business_days'],
   'a fee consent takes an amount, or a rate with what it applies to');
 
 select pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2');

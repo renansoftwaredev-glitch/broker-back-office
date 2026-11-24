@@ -1,0 +1,306 @@
+{
+  "recorded": "live 2026-11-24",
+  "kind": "grant_infer",
+  "key": "nsf-27-500-mri",
+  "model": "claude-opus-5-5",
+  "tokens": {
+    "input": 7335,
+    "output": 4648
+  },
+  "costMicrocents": 12230000,
+  "input": "<document>\nPublished items:\n[item 1] submission_rule: Proposals are due by 5 p.m. submitting organization's local time within the submission windows January 04, 2027 - January 29, 2027; October 18, 2027 - November 19, 2027; and October 16, 2028 - November 17, 2028.\n[item 2] eligibility: Two- and four-year institutions of higher education (including community colleges) accredited in, and having a campus located in the US, may submit, acting on behalf of their faculty members.\n[item 3] eligibility: Non-profit, non-academic organizations such as independent museums, observatories, research laboratories, professional societies and similar organizations located in the U.S. that are directly associated with educational or research activities may submit.\n[item 4] eligibility: Tribal Nations that the Secretary of the Interior acknowledges as federally recognized tribes under the Federally Recognized Indian Tribe List Act of 1994 may submit.\n[item 5] eligibility: Proposals should only be submitted by organizations willing to undertake the responsibility of maintaining and operating the instrument for the benefit of a community of users engaged in research and training in its operation.\n[item 6] eligibility: There are no restrictions or limits on who may serve as PI.\n[item 7] application_instruction: If the proposal includes funding to an international branch campus of a US institution of higher education (including through sub-awards and consultant arrangements), the proposer must explain the benefit(s) of performance there and justify why the activities cannot be performed at the US campus.\n[item 8] criterion: Proposals are reviewed on the National Science Board approved merit review criteria.\n[item 9] criterion: Additional merit review criteria apply, as described in the full text of the solicitation.\n[item 10] application_instruction: All proposals must be submitted in accordance with the requirements of the funding opportunity and the Proposal & Award Policies & Procedures Guide (PAPPG) and its supplements.\n[item 11] application_instruction: Proposals should be submitted in accordance with the PAPPG in effect for the relevant due date to which the proposal is being submitted.\n[item 12] application_instruction: Letters of intent are not required.\n[item 13] application_instruction: Preliminary proposals are not required.\n[item 14] application_instruction: Full proposals submitted via Research.gov follow the NSF PAPPG guidelines.\n[item 15] application_instruction: Full proposals submitted via Grants.gov follow the NSF Grants.gov Application Guide guidelines.\n[item 16] budget_rule: Inclusion of voluntary committed cost sharing is prohibited.\n[item 17] budget_rule: The anticipated funding amount is $50,000,000, subject to the availability of funds.\n[item 18] budget_rule: An estimated 60 Standard Grant awards are anticipated, depending on the available budget and the number and quality of submissions.\n[item 19] budget_rule: Acquisition projects are expected to be funded for up to three years and development projects for up to five years.\n[item 20] application_instruction: For proposals submitted for the January 2027 window, the earliest expected start date is October 1, 2027.\n[item 21] application_instruction: For later windows, the earliest expected start date is October 1st of the year following the competition submission window.\n[item 22] restriction: MRI will not support requests that include construction, renovation, or modernization of buildings or research facilities.\n[item 23] restriction: MRI will not support requests that include general purpose, ancillary, and supporting equipment.\n[item 24] restriction: MRI will not support requests that include sustaining infrastructure and/or building systems.\n[item 25] restriction: MRI will not support requests that include instrumentation used primarily for science and engineering education courses.\n[item 26] restriction: MRI will not support requests that include instrumentation for research primarily outside of NSF-supported fields of science and engineering.\n[item 27] restriction: MRI will not support requests that include multiple, independent instruments.\n[item 28] restriction: Proposals seeking support for the excluded items or activities may be returned without review or declined.\n[item 29] restriction: MRI does not support instrumentation intended for use in medical education, research with disease-related goals, or research on animal models of such conditions or testing of drugs or other procedures for their treatment.\n[item 30] program_purpose: Instrumentation for bioengineering research with diagnosis- or treatment-related goals that apply engineering principles to problems in biology and medicine while also advancing engineering knowledge is eligible for support.\n[item 31] restriction: Acquisition of components simply combined in a new system, purchase of an upgrade, early-phase enabling technology development, or development of devices, products or techniques/protocols do not constitute instrument development.\n[item 32] restriction: The purchase of a computer(s) and subsequent porting of application-specific software does not constitute instrument development.\n[item 33] application_instruction: A development proposal with private-sector partners must build capacity for instrument development within the submitting organization(s); one that outsources the development to the partner will be considered an acquisition proposal.\n[item 34] application_instruction: A development proposal must describe the improved performance of the new instrument over existing options and the expected impact of the instrument on the broader research community.\n[item 35] application_instruction: MRI proposals leading to commercial impact should not directly outline the path to commercialization but rather describe the potential impact.\n[item 36] application_instruction: A proposal should describe the foundational research for which the instrument will be used, predominantly in fields typically supported by NSF programs.\n[item 37] application_instruction: If the instrument is to be deployed at a location other than the managing organization, it is recommended to communicate this to the cognizant MRI point of contact before preparing a proposal.\n[item 38] program_purpose: The MRI Program increases access to multi-user scientific and engineering instrumentation for research and training in the operation of the proposed equipment.\n[item 39] program_purpose: An MRI award supports acquisition of a multi-user research instrument through direct purchase from a vendor, or the personnel and components required to develop an instrument with new capabilities.\n[item 40] program_purpose: MRI will also accept requests solely for the purchase, installation, and maintenance of equipment dedicated to reducing helium consumption in existing shared-use research instrumentation.\n[item 41] program_purpose: The instrument should be operational by the end of the award period to enable the multi-user research and any training described in the proposal.\n[item 42] priority: MRI encourages proposals from early-career researchers, from all geographic regions including EPSCoR jurisdictions, and from emerging research institutions.\n[item 43] priority: The program especially welcomes proposals for instruments that will advance discovery in national R&D priority areas, including capability for scientifically justified integration with SI-enabled workflows.\n[item 44] priority: NSF welcomes submissions from all researchers, particularly those earlier in their careers and those working in research areas aligned with agency and administration priorities.\n[item 45] priority: NSF expects the highest standards of scientific rigor, integrity, and adherence to tenets of Gold Standard Science in proposals, as appropriate for the field and research modality.\n[item 46] budget_rule: Defraying the costs of operations and maintenance through user fees is permissible but not required.\n[item 47] eligibility: Two- and four-year Institutions of Higher Education (including community colleges) accredited in, and having a campus located in the US, may submit proposals, acting on behalf of their faculty members.\n[item 48] eligibility: Non-profit, non-academic organizations located in the U.S. that are directly associated with educational or research activities, such as independent museums, observatories, research laboratories and professional societies, may submit proposals.\n[item 49] eligibility: Tribal Nations that the Secretary of the Interior acknowledges as federally recognized tribes under the Federally Recognized Indian Tribe List Act of 1994 may submit proposals.\n[item 50] application_instruction: If the proposal includes funding to an international branch campus of a US institution of higher education, the proposer must explain the benefits of performance there and justify why the activities cannot be performed at the US campus.\n[item 51] application_instruction: Proposers may submit proposals via Research.gov or Grants.gov.\n[item 52] application_instruction: Proposals must be prepared according to Chapter II.D.2 of the PAPPG unless the solicitation specifies different instructions, using the PAPPG version in effect on the due date.\n[item 53] submission_rule: All collaborative proposals submitted as separate submissions from multiple organizations must be submitted via Research.gov.\n[item 54] application_instruction: When submitting through Research.gov (recommended), select \"Equipment\" as the proposal type.\n[item 55] submission_rule: The proposal title must begin with \"MRI Acquisition:\" or \"MRI Development:\" as appropriate.\n[item 56] application_instruction: Proposed duration is up to 36 months for acquisition and 60 months for development proposals.\n[item 57] application_instruction: The Project Description must include on a separate line the physical location of the proposed instrument as \"Instrument Location: _____________\".\n[item 58] application_instruction: The Project Description must describe the research projects and training enabled, current and potential funding sources, personnel by research area, number and role, and major users' research objectives with the instrument.\n[item 59] application_instruction: Results of Prior NSF Support, if applicable, should give preference to MRI or other instrumentation awards and include instrument operations and maintenance, downtime and usage history.\n[item 60] application_instruction: The Project Description must describe the broader impacts of the instrument, including how it will substantially improve the organization's capabilities for leading-edge research and training in its operation.\n[item 61] application_instruction: Proposals requesting over $1.4 million should address the instrument's potential impact on the research community at the regional or national level, including concrete plans for enabling access by external users.\n[item 62] application_instruction: Acquisition proposals must explain how the research drives the instrument's capabilities, give a technical description, address availability of comparable instruments, and provide a clear justification for the requested instrument.\n[item 63] program_purpose: The MRI goal is providing support for a single well-integrated research instrument, and requests integrating components must be justified in that context.\n[item 64] application_instruction: The Instrument Management Plan must describe the space or facility, operation and maintenance, user training, access allocation, plans for attracting and supporting new users, and anticipated usage and downtime.\n[item 65] application_instruction: Development proposals must justify submission as a Development proposal, explain how research drives the capabilities, describe new capabilities not available through acquisition, the need for in-house development, team expertise, and confirm availability for shared use at the end of the award period.\n[item 66] application_instruction: Development proposals' Instrument Management Plan must also describe project management for design, construction and commissioning, personnel and costs per phase, a risk mitigation plan, and knowledge transfer and dissemination of the design.\n[item 67] application_instruction: Proposals related to helium or helium recovery equipment must describe helium volume and expenses, projections with and without the equipment, and shared-usage statistics and metrics.\n[item 68] budget_rule: MRI proposals may request between $100,000 to $4 million.\n[item 69] budget_rule: The $100,000 minimum does not apply to proposals in mathematics or from non-Ph.D.-granting institutions of higher education, which may request budgets under $100,000.\n[item 70] application_instruction: Facilities, Equipment and Other Resources must list similar or related instrumentation at or near the performing organization as \"Other Resources.\"\n[item 71] application_instruction: A separate Biographical Sketch should be included for the individual most responsible for managing the instrument if not a PI, Co-PI, or senior personnel.\n[item 72] restriction: No supplementary documents other than those listed are allowed.\n[item 73] submission_rule: All proposals must include a 1-2-page letter documenting the performing organization's commitment to successful operations and maintenance over the instrument's expected lifetime.\n[item 74] submission_rule: The commitment letter must list MRI awards made to the organization with a start date in the previous five calendar years and briefly describe the status of each award's instrumentation.\n[item 75] submission_rule: If applicable, a separate letter certifying that the proposal is submitted by a non-Ph.D.-granting institution of higher education must be included.\n[item 76] submission_rule: All proposals must include representative, itemized vendor quotes.\n[item 77] submission_rule: If the effort involves a private sector partner, other partner organization, or large formalized collaboration, a letter of one page maximum confirming participation must be included.\n[item 78] submission_rule: Proposals for an instrument located at an organization other than the performing organization must provide a one-page maximum supplementary document stating the host organization's commitment to house the instrument.\n[item 79] application_instruction: Key collaborators who are not senior/key personnel may optionally provide a commitment letter using only the PAPPG Chapter II.D.2.i.(iv) format.\n[item 80] restriction: No letter is required or accepted from potential users after instrument commissioning.\n[item 81] submission_rule: PIs proposing instruments for use in the Antarctic must consult with the NSF Office of Polar Programs and provide email correspondence as a Single Copy Document; failure may result in return without review.\n[item 82] budget_rule: Inclusion of voluntary committed cost sharing is prohibited.\n[item 83] budget_rule: The Total Project Cost should be based on the net price of the instrument, considering all discounts.\n[item 84] budget_rule: NSF will not provide salary support for personnel employed by Federal agencies or Federally Funded Research and Development Centers.\n[item 85] budget_rule: For acquisition proposals, eligible costs are limited to the instrument, shipping, installation, commissioning, calibration, direct and indirect maintenance costs, and technical support and training of operating personnel during the award period; all other costs are ineligible.\n[item 86] budget_rule: For acquisition proposals, at least 70% of the Total Project Cost must consist of items on the Equipment line of the NSF budget form (Line D).\n[item 87] budget_rule: For development proposals, eligible costs are limited to parts and materials for construction, commissioning costs, and direct and indirect costs of personnel engaged strictly in the development effort.\n[item 88] application_instruction: Requests for personnel support in development proposals must describe the individuals' responsibilities and explain why each position is necessary for design, construction and commissioning.\n[item 89] budget_rule: Travel costs integral to development work and publication costs for disseminating the instrument's design and capabilities are eligible; no other costs are allowed for development proposals.\n[item 90] criterion: Proposals are evaluated on Intellectual Merit, the potential to advance knowledge.\n[item 91] criterion: Proposals are evaluated on Broader Impacts, the potential to benefit society and contribute to specific, desired societal outcomes.\n[item 92] criterion: Reviewers assess the extent to which the project will substantially improve the organization's capabilities to conduct leading-edge research.\n[item 93] criterion: Reviewers assess the extent to which the instrument will be used for multi-user, shared-use research.\n[item 94] criterion: Reviewers assess the organization's commitment to successful operations and maintenance over the instrument's expected lifetime.\n[item 95] criterion: For proposals requesting over $1.4 million, reviewers assess the instrument's potential impact on the research community at the regional or national level.\n[item 96] criterion: For acquisition proposals, reviewers assess whether the instrument management plan demonstrates sufficient commitment and technical expertise for effective scheduling and usage.\n[item 97] reviewer_guidance: If direct student support for operations and maintenance is requested, reviewers evaluate the involvement in terms of instrument needs and training for operations and maintenance.\n[item 98] criterion: For development proposals, reviewers assess the appropriateness of submission as a development proposal.\n[item 99] criterion: For development proposals, reviewers assess the need for development of a new instrument.\n[item 100] reviewer_guidance: Reviewers consider whether the instrument enables enhanced performance or new types of measurement, and whether there is strong need for it in the larger user community.\n[item 101] criterion: For development proposals, reviewers assess the adequacy of the instrument management plan.\n[item 102] reviewer_guidance: Reviewers consider whether the plan has a realistic, sufficiently detailed schedule and mechanisms to mitigate potential risks.\n[item 103] priority: All else being equal after merit review, NSF may give preference to institutions with lower indirect cost rates.\nAward patterns:\n(none)\n</document>",
+  "output": {
+    "items": [
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "budget_rule",
+        "text": "For acquisition proposals, the equipment-line threshold in item 86 and the closed list of eligible costs in item 85 together leave little room for non-instrument spending, so the itemized vendor quotes and net instrument price largely shape the whole budget.",
+        "builds_on": [
+          85,
+          86,
+          76,
+          83
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "application_instruction",
+        "text": "Choosing between the acquisition and development tracks is a consequential early decision: the title prefix must match the track, reviewers judge whether development is appropriate and needed, outsourced development is treated as acquisition, and several activities are expressly excluded from counting as development.",
+        "builds_on": [
+          55,
+          33,
+          31,
+          32,
+          98,
+          99,
+          65
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "criterion",
+        "text": "The criterion on long-term operations and maintenance is evidenced across several required pieces at once (the organizational commitment letter with its list of recent MRI awards and their status, the Instrument Management Plan, and prior-support history on usage and downtime), so these are best written to tell a consistent story.",
+        "builds_on": [
+          94,
+          73,
+          74,
+          64,
+          59
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "criterion",
+        "text": "Because reviewers weigh multi-user, shared-use research and the program excludes multiple independent instruments, a proposal benefits from showing a single well-integrated instrument serving named users and research areas, with access allocation and plans to attract new users spelled out.",
+        "builds_on": [
+          93,
+          38,
+          27,
+          63,
+          58,
+          64
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "application_instruction",
+        "text": "Since letters from potential users are not accepted and supplementary documents are limited to those listed, evidence of user demand has to appear within the Project Description and Instrument Management Plan rather than in support letters.",
+        "builds_on": [
+          80,
+          72,
+          58,
+          64
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "criterion",
+        "text": "Requests above the dollar threshold named in item 61 carry an extra review dimension, regional or national community impact, and a matching duty to give concrete external-access plans, so applicants near that threshold should weigh whether the larger request is worth the added burden.",
+        "builds_on": [
+          61,
+          95,
+          68
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "restriction",
+        "text": "Instruments near the biomedical boundary need careful framing: disease-related research and medical education uses are excluded, while bioengineering work with diagnosis- or treatment-related goals is eligible if it also advances engineering knowledge and the research lies in NSF-supported fields.",
+        "builds_on": [
+          29,
+          30,
+          26,
+          36,
+          28
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "budget_rule",
+        "text": "With voluntary committed cost sharing prohibited, an applicant cannot strengthen a proposal by offering institutional funds in the budget, while item 103 states that NSF may give preference to institutions with lower indirect cost rates when proposals are otherwise equal after merit review.",
+        "builds_on": [
+          16,
+          82,
+          103
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "program_purpose",
+        "text": "Because the instrument should be operational by the end of the award and the earliest start dates fall well after the submission windows, procurement lead times, installation and commissioning need to fit within the stated maximum duration for the chosen track.",
+        "builds_on": [
+          41,
+          20,
+          21,
+          19,
+          56
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "criterion",
+        "text": "Development proposals face added scrutiny on project management, so a realistic phased schedule, personnel justification per phase and a concrete risk mitigation plan bear directly on how reviewers assess the management plan.",
+        "builds_on": [
+          66,
+          88,
+          101,
+          102
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "application_instruction",
+        "text": "Where an instrument may lead to commercial products, the proposal should describe potential impact rather than a commercialization path, and any private-sector partner involvement in development must still build in-house capacity at the submitting organization.",
+        "builds_on": [
+          35,
+          33,
+          77
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "reasonable_analysis",
+        "part": "application_instruction",
+        "text": "An instrument hosted somewhere other than the performing or managing organization triggers several linked steps: early contact with the MRI point of contact, a host commitment document, and the stated instrument location line in the Project Description.",
+        "builds_on": [
+          37,
+          78,
+          57
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "priority",
+        "text": "The documents read do not explain what NSF means by Gold Standard Science or how a proposal should demonstrate adherence to it, beyond saying it applies as appropriate for the field.",
+        "builds_on": [
+          45
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "priority",
+        "text": "The national R&D priority areas, the agency and administration priorities, and the term SI-enabled workflows are not defined in the documents read, so applicants cannot tell from them whether their instrument aligns.",
+        "builds_on": [
+          43,
+          44
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "priority",
+        "text": "The documents read do not define what counts as an early-career researcher or an emerging research institution, nor list the EPSCoR jurisdictions, so applicants cannot confirm from them whether these encouragements apply.",
+        "builds_on": [
+          42,
+          44
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "program_purpose",
+        "text": "For helium-reduction equipment requests, the documents read do not say whether the acquisition or development title prefix, duration and eligible-cost rules apply, or how the equipment-line threshold and minimum request amount are treated.",
+        "builds_on": [
+          40,
+          67,
+          55,
+          85,
+          86,
+          68
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "criterion",
+        "text": "Item 9 refers to additional merit review criteria described in the full solicitation; the documents read list several such criteria but do not confirm whether that list is complete.",
+        "builds_on": [
+          9,
+          92,
+          93,
+          94,
+          95,
+          96,
+          98,
+          99,
+          101
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "submission_rule",
+        "text": "The commitment letter and criterion refer to the instrument's expected lifetime, but the documents read do not say how that lifetime should be established or what forms of commitment, such as dedicated funding or staff, are expected.",
+        "builds_on": [
+          73,
+          94
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "eligibility",
+        "text": "The documents read state that there are no limits on who may serve as PI but do not say whether any limit applies to how many proposals an organization may submit in a window.",
+        "builds_on": [
+          6,
+          2,
+          47
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "budget_rule",
+        "text": "The documents read do not say how the request range and the higher-budget threshold are applied to collaborative proposals submitted separately by multiple organizations.",
+        "builds_on": [
+          53,
+          61,
+          68,
+          95
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "reviewer_guidance",
+        "text": "Reviewers may evaluate direct student support for operations and maintenance, but the documents read do not clearly settle whether such support fits within the eligible acquisition costs for technical support and training of operating personnel.",
+        "builds_on": [
+          97,
+          85
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "budget_rule",
+        "text": "Item 103 refers to lower indirect cost rates, but the documents read do not say how rates are compared across institutions or when this preference is applied.",
+        "builds_on": [
+          103
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "historical_award",
+        "text": "No award records are provided, so typical request sizes, the balance between acquisition and development awards, and the fields funded in past rounds cannot be read from the input.",
+        "builds_on": [
+          17,
+          18
+        ],
+        "confidence": "high"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "submission_rule",
+        "text": "The documents read require a certification letter for non-Ph.D.-granting institutions but do not describe its format, signatory or required content.",
+        "builds_on": [
+          75,
+          69
+        ],
+        "confidence": "medium"
+      },
+      {
+        "claim_type": "missing_evidence",
+        "part": "application_instruction",
+        "text": "Applicants are advised to contact the cognizant MRI point of contact for off-site instruments and the Office of Polar Programs for Antarctic use, but the documents read give no contact details or timing for those consultations.",
+        "builds_on": [
+          37,
+          81
+        ],
+        "confidence": "medium"
+      }
+    ]
+  }
+}

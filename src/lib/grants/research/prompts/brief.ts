@@ -9,7 +9,8 @@ import type { ProposedClaim } from "../check-brief";
 import { CLAIM_LABELS, CLAIM_TYPES, NUMBER_WORDS, PREFERENCE_WORDS } from "../claims";
 import { escapeSource } from "./extract";
 
-export const PROMPT_VERSION = "brief-2"; // Task 42d (Minor 3): the input lists the evidence in hand
+// brief-2: Task 42d (Minor 3), the input lists the evidence in hand; brief-3: FR-5 (merge review I-2), the strip's [removed] marker
+export const PROMPT_VERSION = "brief-3";
 export const SCHEMA_VERSION = "s1";
 export const KIND = "grant_brief";
 export const EFFORT = "high";
@@ -53,6 +54,8 @@ export const SYSTEM = [
     'Never write a word that promises an award or states a chance of winning ("guarantee", "will win", "likely to win", "chance", "odds", ' +
       '"probability", a success, funding or award rate, a share of applicants or proposals funded), and never write "winning", "winner" or ' +
       '"winners", or "successful proposal" or "successful application" (one or more), of an award record, its recipients or anything else.',
+    // FR-5 (merge review I-2): the funding strip's marker; checkBrief drops a claim that holds it
+    "Text shown as [removed] was hidden on purpose: never write it, never quote around it and never guess what it hid.",
     'confidence: "low", "medium" or "high": how firmly the sources support the claim.',
     "text: one plain sentence of at most 600 characters, in our own words.",
     `At most ${BRIEF_MAX_CLAIMS_PER_SECTION} claims a section, the most useful first. When the input gives no ground for a claim, write ` +

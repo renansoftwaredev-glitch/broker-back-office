@@ -12,6 +12,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { refresh } from "next/cache";
 import { z } from "zod";
+import { twilioOff } from "@/lib/automation/content";
 import { ProviderError } from "@/lib/automation/errors";
 import { rebuildAuditFindings } from "@/lib/business-audit/rebuild";
 import { kickEngine } from "@/lib/automation/kick";
@@ -25,7 +26,7 @@ import { DNC_CHUNK, DNC_MAX_AGE_DAYS, type DncArea, dncShortWords } from "@/lib/
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
-import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId } from "./common";
+import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId, refuseDemo } from "./common";
 import { createContact } from "./contacts";
 import type { ActionResult } from "./result";
 
@@ -84,10 +85,11 @@ type Started = {
  */
 export async function startCall(input: z.input<typeof startSchema>): Promise<ActionResult<StartedCall>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(startSchema, input);
+    const { data, supabase, userId } = await begin(startSchema, input);
+    await refuseDemo(supabase, data.clientId);
     const [client, numbers, last] = await Promise.all([
-      supabase.from("clients").select("id, name, timezone").eq("id", data.clientId).maybeSingle(),
-      supabase.from("phone_numbers").select("id, e164, is_default").eq("client_id", data.clientId).eq("provider", "twilio").order("e164"),
+      supabase.from("clients").select("id, name, timezone, pack_key, agencies!clients_agency_id_fkey(is_demo)").eq("id", data.clientId).maybeSingle(),
+      supabase.from("phone_numbers").select("id, e164, is_default, member_user_id").eq("client_id", data.clientId).eq("provider", "twilio").order("e164"),
       supabase
         .from("messages")
         .select("client_number")
@@ -99,7 +101,10 @@ export async function startCall(input: z.input<typeof startSchema>): Promise<Act
     ]);
     for (const read of [client, numbers, last]) if (read.error) throw dbFailure(read.error, "start the call");
     if (!client.data) throw fail(CODE_MESSAGES.CL001!);
-    const number = pickNumber(numbers.data ?? [], last.data?.[0]?.client_number); // Task R4b-4: else the client's default
+    // F2-N fix round 1 (review M4): calls are off for credit repair (twilioOff) on the server too, as Call readiness says; a demo agency's
+    // calls are recorded, never made, on any pack (EN283)
+    if (twilioOff(client.data.pack_key) && ([client.data.agencies].flat()[0] as { is_demo: boolean } | null | undefined)?.is_demo !== true) throw fail(MY_CALLS_WORDS.notSetUp);
+    const number = pickNumber(numbers.data ?? [], last.data?.[0]?.client_number, userId); // F2-O: theirs first; Task R4b-4: else the client's default
     const key = randomBytes(24).toString("base64url"); // only in the addresses Twilio gets; the database keeps its hash
     const started = await supabase.rpc("call_start", {
       p_client_id: data.clientId,

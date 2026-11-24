@@ -19,13 +19,15 @@ export type PackageSubmission = { id: number; lender: string; product: string; c
 // masked (Reveal opens one with a reason and a fresh code, logged "Submission to <lender>"), and each document its own logged download.
 // Email: the answers the cover note gives (a vault number only as "see the secure copy", left out until ticked, with no Reveal), the
 // documents, each its own download, and the cover note to copy into the person's own mailbox; nothing is attached or sent from here (spec
-// §5.5). "Mark submitted" records exactly the documents and answers ticked as used; `onSent` says so in the row, which stays.
+// §5.5). "Mark submitted" records exactly the documents and answers ticked as used; `onSent` says so in the row, which stays. F2-2b (I11):
+// the documents list each signed application copy; `unsigned` names the 20%+ owners who have not signed (information only: no gate).
 export function PackageDialog({
   submission: s,
   business,
   answers,
   documents,
   missing,
+  unsigned = null,
   canOpen,
   onSent,
 }: {
@@ -34,6 +36,7 @@ export function PackageDialog({
   answers: PackageAnswer[];
   documents: PackageDocument[];
   missing: string[];
+  unsigned?: string | null;
   canOpen: boolean;
   onSent?: (message: string) => void;
 }) {
@@ -134,7 +137,7 @@ export function PackageDialog({
           <ul className="flex flex-col gap-2">
             {documents.map((d) => (
               <li key={d.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className="break-all">{`${d.label}: ${d.file_name}`}</span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">{`${d.label}: ${d.file_name}`}</span>
                 <ScanChip scan={scans[d.id]} />
                 {canOpen && (
                   <Button
@@ -153,6 +156,7 @@ export function PackageDialog({
           </ul>
         )}
         {missing.length > 0 && <p>{`${PACKAGE_WORDS.notOnFile}: ${missing.join(", ")}`}</p>}
+        {unsigned && <p>{unsigned}</p>}
       </div>
 
       {email && (

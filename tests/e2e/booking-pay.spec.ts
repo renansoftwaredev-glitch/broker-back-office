@@ -121,7 +121,7 @@ test.describe.serial("a paid booking", () => {
     await page.keyboard.press("Enter");
 
     // Pending payment: the time held, the amounts and the rule again, and one button
-    await expect(page).toHaveURL(/\/b\/pay\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/);
+    await expect(page).toHaveURL(/\/b\/pay\/[A-Za-z0-9_-]{43}$/); // SEC-1: the booking's keyed pay link
     await expect(page.getByRole("heading", { level: 1, name: "Pending payment" })).toBeVisible();
     const token = new URL(page.url()).pathname.split("/").pop()!;
     paidId = latest();

@@ -77,7 +77,7 @@ export function registrableDomain(host: string): string {
   return labels.slice(host.toLowerCase().endsWith(".fed.us") ? -3 : -2).join(".");
 }
 
-// private.grant_knowledge_url_ok (migration 20261115000520): an ASCII host name with no empty label or trailing dot, no user info, then
+// private.grant_knowledge_url_ok (migration 20261124000035): an ASCII host name with no empty label or trailing dot, no user info, then
 // printable ASCII. The URL parser keeps a trailing dot and user info, so its href is checked too.
 const URL_OK = /^https:\/\/[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*(:[0-9]{1,5})?([/?#][!-~]*)?$/;
 

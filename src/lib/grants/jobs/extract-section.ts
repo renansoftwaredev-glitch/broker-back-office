@@ -16,6 +16,7 @@ import "server-only";
 // The job's client_id is the account that pays. Logs hold codes and ids only.
 import type { z } from "zod";
 import { neverOpened } from "@/lib/ai/statement";
+import { aiRun } from "@/lib/ai/run";
 import { AI_MODELS, AiError, type AiUsage, GRANT_RESEARCH_MAX_TOKENS, GRANT_RESEARCH_TIMEOUT_MS, runAiStructured } from "@/lib/ai/step";
 import { isVendor, testBase } from "@/lib/connectors/test-override";
 import type { Json } from "@/lib/database.types";
@@ -28,7 +29,7 @@ import { cacheKey } from "../research/cache-key";
 import { extractAnswerSchema, GATING_PARTS, itemValue, numbersOf, type ProfilePart, supportAnswerSchema } from "../research/claims";
 import * as EXTRACT from "../research/prompts/extract";
 import * as SUPPORT from "../research/prompts/support";
-import { batchReserve, type CallSize, capAllows, worstCaseMicrocents } from "../research/reserve";
+import { batchReserve, type CallSize, capAllows, capCentsOf, worstCaseMicrocents } from "../research/reserve";
 import { readingOrder, type SectionKind, WINDOW_CHARS, WINDOW_OVERLAP } from "../research/split";
 import { verifyQuotes } from "../research/verify-quotes";
 import { JOB_MAX_ATTEMPTS } from "./backoff";
@@ -345,8 +346,8 @@ export async function queueExtractBatch(admin: Admin, input: BatchInput): Promis
   if (reserve > 0) {
     const { data: facts, error } = await scopedDb(admin, input.clientId).rpc("ai_step_facts", {});
     if (error) throw dbError("read the AI limit", error);
-    const limit = facts as { used_microcents?: number; cap_cents?: number } | null;
-    if (!capAllows(limit?.used_microcents ?? 0, limit?.cap_cents ?? 0, reserve)) {
+    const limit = facts as { used_microcents?: number; cap_cents?: number | null } | null;
+    if (!capAllows(limit?.used_microcents ?? 0, capCentsOf(limit), reserve)) {
       const step = calls.extract.length > 0 ? "extract" : "support"; // M-7: the step the reserve was for
       await addRun(admin, {
         client_id: input.clientId, workflow: step === "extract" ? "source_extract" : "support_check", step,
@@ -477,15 +478,15 @@ export const extractSection: GrantJobHandler = async (job, { admin, deadline }) 
     const most = worstCaseMicrocents(size, AI_MODELS[kind]);
     const { data: facts, error: factsError } = await db.rpc("ai_step_facts", {});
     if (factsError) throw dbError("read the AI limit", factsError);
-    const limit = facts as { used_microcents?: number; cap_cents?: number } | null;
-    if (!capAllows(limit?.used_microcents ?? 0, limit?.cap_cents ?? 0, most)) {
+    const limit = facts as { used_microcents?: number; cap_cents?: number | null } | null;
+    if (!capAllows(limit?.used_microcents ?? 0, capCentsOf(limit), most)) {
       await run(null, "cap_reached", "cap_reached", { reserve_microcents: most });
       await endSection("done", "cap_reached");
       throw new JobError("cap_reached", false);
     }
     if (Date.now() + timeoutMs > deadline + CALL_ROOM_MS) throw new JobError("no_time", true);
     try {
-      const answered = await runAiStructured({ kind, system, input, schema, effort, timeoutMs });
+      const answered = await runAiStructured({ kind, system, input, schema, effort, timeoutMs, funding: false, run: aiRun(db, "grant_research") });
       const usage: AiUsage = { model: answered.model, tokens: answered.tokens, costMicrocents: answered.costMicrocents };
       await spend(usage);
       return { output: answered.output, usage };

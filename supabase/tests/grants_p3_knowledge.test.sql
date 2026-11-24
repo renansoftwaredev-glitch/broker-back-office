@@ -136,7 +136,7 @@ select is(public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('http
   (select id from grant_knowledge_versions where item_id = pg_temp.item('https://www.nsf.gov/c.pdf')), 'the same text again returns the stored version');
 reset role;
 select is((select count(*)::int from grant_knowledge_versions where item_id = pg_temp.item('https://www.nsf.gov/c.pdf')), 1, 'and adds no version');
--- Task 7 fix round 1 (20261115000700): the reused version takes the new fetch's validators and time, so the next check can get a 304
+-- Task 7 fix round 1 (20261124000036): the reused version takes the new fetch's validators and time, so the next check can get a 304
 set local role service_role;
 select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://www.nsf.gov/c.pdf'), 'n1')
   || jsonb_build_object('etag', '"e2"', 'last_modified', 'Tue, 03 Nov 2026 10:00:00 GMT', 'retrieved_at', '2026-11-16T09:00:00Z'));
@@ -215,7 +215,7 @@ select is((select licence_status || ' ' || coalesce(reviewed_by::text, 'unreview
 select results_eq($$select array_agg(distinct n.user_id::text), count(*)::int, min(n.link), min(n.text) from notifications n
                     where n.engine_key like 'grant_knowledge_review:%'$$,
   $$values (array['33333333-3333-3333-3333-333333333333'], 2, '/clients/' || (select id from clients where name = 'FA') || '/grants/knowledge',
-            'A knowledge item is waiting for licence review: A guide.')$$,
+            'A knowledge item is waiting for license review: A guide.')$$,
   'each added item tells the agency''s owners and admins (not the admin who added it, not staff) that it waits for licence review');
 
 set local role authenticated;
@@ -310,7 +310,7 @@ select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select is((select count(*)::int from grant_knowledge_items where owner_agency_id is null), 3, 'any agency member reads the shared items');
 reset role;
 
--- ================================================================ fix round 1 (task-5-review.md; migration 20261115000510)
+-- ================================================================ fix round 1 (task-5-review.md; migration 20261124000034)
 
 -- I1, M1, M9: an address is read the same way by the fetcher (WHATWG) and by SQL, so a lookalike host is never public domain
 set local role service_role;
@@ -486,7 +486,7 @@ select results_eq($$select count(*) filter (where s.text is not null)::int, bool
                     where s.item_id = pg_temp.item('https://www.example.org/summary.pdf')$$,
   $$values (2, true, 1)$$, 'the same text saved once its licence allows store stores its sections'' text, in the same version');
 
--- ================================================================ fix round 2 (task-5-rereview.md; migration 20261115000520)
+-- ================================================================ fix round 2 (task-5-rereview.md; migration 20261124000035)
 
 -- 1: verified_mirror names the mirror that was read
 select throws_ok($$insert into grant_knowledge_items (scope, doc_type, title, source_url, licence_status, evidence_label, data_origin, retrieved_from)
@@ -556,7 +556,7 @@ select results_eq($$select (select count(*)::int from grant_knowledge_versions v
                     from grant_knowledge_items i join grant_knowledge_sections s on s.version_id = i.current_version_id where i.title = 'Heading playbook'$$,
   $$values (3, 'Changed heading'::text, 'budget'::text)$$, 'a heading change and then a kind change each make a new, current version');
 
--- ================================================================ Task 13b (migration 20261115001320; rulings T8-a, T9-e, T13-a)
+-- ================================================================ Task 13b (migration 20261124000045; rulings T8-a, T9-e, T13-a)
 
 -- the automatic writer keeps a sample application link only, on a federal host too, with no words to quote (spec §5.8 "No text is copied")
 set local role service_role;
@@ -585,7 +585,7 @@ select throws_ok($$select public.grant_knowledge_version_save(pg_temp.version(pg
 select throws_ok($$select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://www.example.org/g3a-open-null.pdf'), 'g3a'))$$,
   'GR032', null, 'M-2: and one with no scope');
 select throws_ok($$select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://example.org/b.pdf'), 't13b'))$$,
-  'GR032', 'This item has no recorded licence, so its text cannot be stored or used.', 'the version writer refuses a link-only item (T8-a)');
+  'GR032', 'This item has no recorded license, so its text cannot be stored or used.', 'the version writer refuses a link-only item (T8-a)');
 select throws_ok($$select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://www.nih.gov/t13b-old-sample.pdf'), 't13b'))$$,
   'GR032', null, 'and a sample application, though its row says public domain (T9-e)');
 select throws_ok($$select public.grant_knowledge_version_save(pg_temp.version(pg_temp.item('https://www.nsf.gov/t13b-excluded.pdf'), 't13b'))$$,

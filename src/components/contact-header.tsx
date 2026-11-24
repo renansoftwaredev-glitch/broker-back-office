@@ -6,7 +6,7 @@ import { DeleteContactDialog } from "@/components/delete-contact-button";
 import { RecordHeader } from "@/components/record-header";
 
 // A contact's page header (Task 98-2b): Send a message (primary), Add note, New task, and ⋮ with Edit contact, Change time zone and Delete
-// contact. The forms come from the server page; this only arranges them.
+// contact. The forms come from the server page; this only arranges them. `message` null: no Send a message (a demo client's contact, DS-7).
 export function ContactHeader({ clientId, contactId, name, meta, message, note, task, edit, timezone }: {
   clientId: number;
   contactId: number;
@@ -28,7 +28,7 @@ export function ContactHeader({ clientId, contactId, name, meta, message, note, 
         primary="message"
         buttons={["note", "task"]}
         panels={[
-          { key: "message", label: "Send a message", title: "Send a message", icon: <MessageSquareText aria-hidden="true" />, content: message },
+          ...(message === null ? [] : [{ key: "message", label: "Send a message", title: "Send a message", icon: <MessageSquareText aria-hidden="true" />, content: message }]),
           { key: "note", label: "Add note", title: "Add a note", icon: <NotebookPen aria-hidden="true" />, content: note },
           { key: "task", label: "New task", title: "New task", icon: <ListTodo aria-hidden="true" />, content: task },
           { key: "edit", label: "Edit contact", title: "Edit contact", content: edit },

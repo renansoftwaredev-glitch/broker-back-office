@@ -39,3 +39,34 @@ export async function decideApproval(input: { enrollment_id: number; node_id: st
     return { ok: true, data: true }; // a truthy result: useSubmit reads null as a failure
   });
 }
+
+// AIO-1 Part B (B1): the approval's two other states. "Needs changes" sends the drafts back with a note (enrollment_send_back): the next
+// tick writes them again with it and the message waits for a decision again. "Escalate" hands it to the client's owners
+// (enrollment_escalate), with an optional note. Both check who decides as enrollment_approve does, and are audited.
+const turnSchema = z.object({
+  enrollment_id: recordId("Choose a message"),
+  node_id: z.string().regex(/^n_[a-z0-9]{6,16}$/, "Choose a message"),
+  since: z.iso.datetime({ offset: true, error: "Reload the page and try again" }),
+  note: z
+    .string()
+    .transform((text) => text.replace(/\r\n?/g, "\n").trim())
+    .pipe(z.string().max(500, "Use 500 characters or fewer")),
+});
+
+export async function sendBackApproval(input: z.input<typeof turnSchema>): Promise<ActionResult<true>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(turnSchema.refine((v) => v.note !== "", { path: ["note"], message: "Say what should change" }), input);
+    const { error } = await supabase.rpc("enrollment_send_back", { p_enrollment_id: data.enrollment_id, p_node_id: data.node_id, p_since: data.since, p_note: data.note });
+    if (error) throw dbFailure(error, "send the draft back");
+    return { ok: true, data: true };
+  });
+}
+
+export async function escalateApproval(input: z.input<typeof turnSchema>): Promise<ActionResult<true>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(turnSchema, input);
+    const { error } = await supabase.rpc("enrollment_escalate", { p_enrollment_id: data.enrollment_id, p_node_id: data.node_id, p_since: data.since, p_note: (data.note || null) as string });
+    if (error) throw dbFailure(error, "escalate the message");
+    return { ok: true, data: true };
+  });
+}

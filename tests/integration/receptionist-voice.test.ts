@@ -179,6 +179,9 @@ test("always: the receptionist answers at once with the notice, then the stream;
   expect(call).toMatchObject({ answered: null, handled_by: null, caller_verified: true });
   expect(call?.contact_id).toEqual(expect.any(Number));
   expect(await sessionOf(sid)).toMatchObject({ id: stream!.session, socket_gen: 0, minutes_taken: 0, notice_sent_at: expect.any(String) });
+  // AIO-1 B8: the caller is saved as a contact (source "Phone call") before the receptionist answers anything, and the session is theirs
+  expect((await admin.from("contacts").select("source, phone").eq("id", call!.contact_id!).single()).data).toMatchObject({ source: "Phone call", phone: expect.stringMatching(/^\+1/) });
+  expect((await admin.from("receptionist_sessions").select("contact_id").eq("id", stream!.session).single()).data?.contact_id).toBe(call!.contact_id);
   expect(await minutes(rx.clientId)).toBe(0);
 });
 
@@ -226,6 +229,20 @@ test("mode off, or a receptionist that may not answer, takes today's path unchan
   const third = callSid();
   expect((await voice("in", fields(paused, third), paused.account.token)).body).toContain("<Record ");
   expect(await sessionOf(third)).toBeNull();
+});
+
+// Task AIO-1 Part A (B3): an owner or admin turned all AI off for the client: a call to an always-on receptionist takes today's path (its
+// forward phone rings), no session begins and nothing reaches the model
+test("with AI turned off for the client the receptionist never answers: today's path rings, and no session begins", async () => {
+  const rx = await receptionist("AI off", { forward: [FORWARD], mode: "always" });
+  superuserExec(`insert into public.client_ai_off (client_id) values (${rx.clientId})`);
+  const sid = callSid();
+  const answer = await voice("in", fields(rx, sid), rx.account.token);
+  expect(answer.body).toContain(`<Number statusCallbackEvent="answered" statusCallback="${APP}/api/hooks/twilio/voice/leg">${FORWARD}</Number>`);
+  expect(answer.body).not.toContain("<Connect");
+  expect(await sessionOf(sid)).toBeNull();
+  expect((await callOf(sid))?.contact_id).toEqual(expect.any(Number)); // B8: the caller is still saved as a contact
+  superuserExec(`delete from public.client_ai_off where client_id = ${rx.clientId}`);
 });
 
 test("a blocked number hears 'not taking calls' and nothing is written (§9.6)", async () => {
@@ -639,4 +656,47 @@ test("the new steps refuse another token, answer another account plainly, and si
     expect((await voice(step, f, rx.account.token, "", "?rec=0")).status, step).toBe(403);
   }
   expect(await callOf(sid)).toMatchObject({ answered: null });
+});
+
+// ---------------------------------------------------------------- F2-O fix round 1 (review I2): a number given to a team member
+
+const STAFF_CELL = "+13125550191";
+async function givenToStaff(rx: Rx) {
+  const staff = await fx.member("staff", [rx.clientId]);
+  ok(await admin.from("user_call_settings").insert({ user_id: staff.id, mode: "phone", cell_e164: STAFF_CELL }).select("user_id"), "the member's cell");
+  superuserExec(`update public.phone_numbers set member_user_id = '${staff.id}' where id = ${rx.numberId}`);
+  return staff;
+}
+
+test("backup: a member's number rings their cell first with the screen; their voicemail never takes the call, the team and then the receptionist do", async () => {
+  const rx = await receptionist("Member backup", { forward: [FORWARD], mode: "backup" });
+  await givenToStaff(rx);
+  const sid = callSid();
+  const ring = await voice("in", fields(rx, sid), rx.account.token);
+  expect(ring.body).toContain(`<Dial timeout="20" action="${APP}/api/hooks/twilio/voice/after?ring=member&amp;screen=1">`);
+  expect(ring.body).toContain(`<Number url="${APP}/api/hooks/twilio/voice/screen?rec=0">${STAFF_CELL}</Number>`);
+  expect(ring.body).not.toContain(FORWARD);
+  // the member's cell voicemail picks up and the Dial completes, but nobody pressed 1: the screened team rings next
+  const after = await voice("after", fields(rx, sid, { DialCallStatus: "completed" }), rx.account.token, "?ring=member&screen=1");
+  expect(after.body).toContain(`<Number url="${APP}/api/hooks/twilio/voice/screen?rec=0">${FORWARD}</Number>`);
+  expect(after.body).toContain("after?ring=screen");
+  expect(await callOf(sid)).toMatchObject({ answered: null });
+  // nobody presses 1 there either: the receptionist takes it
+  expect(streamOf((await voice("after", fields(rx, sid, { DialCallStatus: "completed" }), rx.account.token, "?ring=screen")).body)).toMatchObject({ gen: 0 });
+  // the member who presses 1 takes the call, and it ends there
+  const pressed = callSid();
+  await voice("in", fields(rx, pressed), rx.account.token);
+  await voice("screen", { ...screenFields(rx, pressed, { Digits: "1" }), To: STAFF_CELL }, rx.account.token, "?rec=0");
+  expect(await callOf(pressed)).toMatchObject({ answered: true });
+  expect((await voice("after", fields(rx, pressed, { DialCallStatus: "completed" }), rx.account.token, "?ring=member&screen=1")).body).toContain("<Hangup/>");
+  // the plain member ring's end is signed over its own address: one with the screen mark taken off is refused
+  expect((await voice("after", fields(rx, pressed, { DialCallStatus: "completed" }), rx.account.token, "?ring=member", "?ring=member&screen=1")).status).toBe(403);
+});
+
+test("always: the receptionist answers at once; a member's number does not ring the member first", async () => {
+  const rx = await receptionist("Member always", { forward: [FORWARD], mode: "always" });
+  await givenToStaff(rx);
+  const ring = await voice("in", fields(rx, callSid()), rx.account.token);
+  expect(streamOf(ring.body)).toMatchObject({ gen: 0 });
+  expect(ring.body).not.toContain(STAFF_CELL);
 });

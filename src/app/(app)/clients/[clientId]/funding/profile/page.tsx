@@ -1,13 +1,14 @@
 import { notFound } from "next/navigation";
 import { Section } from "@/components/contact-sections";
 import { BrokerProfileForm } from "@/components/funding/broker-profile-form";
+import { FigureRow } from "@/components/funding/program-card";
 import { VaultPanel } from "@/components/funding/vault-panel";
 import { NotInPlan } from "@/components/not-in-plan";
 import { canManageBilling, getClient, getClientPowers, getMemberRoles, parseId, row } from "@/lib/data/load";
 import { loadBroker } from "@/lib/data/lenders";
 import { getClientTeam } from "@/lib/data/team";
 import { formatPhone } from "@/lib/contacts/phone";
-import { figureWords, referenceTexts } from "@/lib/funding/lenders";
+import { figureItems, referenceTexts } from "@/lib/funding/lenders";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
@@ -38,8 +39,7 @@ export default async function BrokerProfilePage({ params }: PageProps<"/clients/
     <div className="flex min-w-0 flex-col gap-6">
       <h1 className="page-title">Broker profile</h1>
       <Section id="figures" title="Computed figures">
-        <p className="text-sm">{figureWords(broker.figures)}</p>
-        <p className="meta">Computed from the deals, submissions and lenders here, never typed.</p>
+        <FigureRow figures={figureItems(broker.figures)}>Computed from the deals, submissions and lenders here, never typed.</FigureRow>
       </Section>
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-2">
         <Section id="details" title="Details">

@@ -6,9 +6,9 @@ import { plural } from "@/lib/format";
 // "Commissions, promised and paid" (Task F1-9, funding spec §17.2 item 4): money-grant holders only (the page reads funding_hq_money only
 // for them, so nobody else's page or payload carries a figure of it). One row a month by when the files funded: the funded amount; the
 // promised bar over the paid bar on one scale, drawn only (every figure is in its own column beside them); promised and paid in words,
-// with what is an estimate, not stated, late, clawed back or not due. Under the table, the fees still to invoice. A table on a wide
-// screen and stacked rows on a phone (DataList).
-export function Commissions({ rows, fees }: { rows: LedgerRow[]; fees: string }) {
+// with what is an estimate, not stated, late, clawed back or not due. A table on a wide screen and stacked rows on a phone (DataList). The
+// fees still to invoice moved to Fees owed (F2-A).
+export function Commissions({ rows }: { rows: LedgerRow[] }) {
   return (
     <section aria-labelledby="hq-money" className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-6 shadow-xs max-md:p-4">
       <h2 id="hq-money" className="font-heading text-[1.375rem] leading-[1.875rem] font-medium">{HQ_WORDS.money}</h2>
@@ -68,7 +68,6 @@ export function Commissions({ rows, fees }: { rows: LedgerRow[]; fees: string })
           <i aria-hidden="true" className="h-1.5 w-4 rounded-full bg-success" />
           {HQ_WORDS.paid}
         </span>
-        <span className="font-medium text-foreground">{fees}</span>
       </p>
     </section>
   );

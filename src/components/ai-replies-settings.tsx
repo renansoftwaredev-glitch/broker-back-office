@@ -14,7 +14,8 @@ import { AUTO_PER_DAY, UNLOCK_AT, unlockWords } from "@/lib/conversations/autopi
 // switch role, saved when it changes; the status line says what changed. Staff-only words: the customer never sees any of this.
 
 export type Unavailable = "status_only" | "healthcare" | "no_ai" | "demo";
-const UNAVAILABLE: Record<Unavailable, string> = {
+// AIO-1 fix round 2 (correctness F2): Settings, AI shows the same words beside the same two switches (ai-jobs.tsx)
+export const UNAVAILABLE: Record<Unavailable, string> = {
   status_only: "AI replies are never used for funding or credit repair businesses.",
   healthcare: "AI replies are not used for businesses whose industry pack handles health information.",
   no_ai: "This business's plan has no AI. An owner can add it in Settings, Plan.",
@@ -113,7 +114,7 @@ export function AiRepliesSettings({ clientId, admin, unavailable, autoPilot, aut
   );
 }
 
-function Switch({ id, label, note, checked, disabled, onChange }: { id: string; label: string; note: string; checked: boolean; disabled: boolean; onChange: (on: boolean) => void }) {
+export function Switch({ id, label, note, checked, disabled, onChange }: { id: string; label: string; note: string; checked: boolean; disabled: boolean; onChange: (on: boolean) => void }) {
   return (
     <div className="flex items-start justify-between gap-4">
       <div className="flex min-w-0 flex-col gap-1">
