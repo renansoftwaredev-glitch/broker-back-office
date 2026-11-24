@@ -55,6 +55,18 @@ describe("buildSkeleton", () => {
     expect(s.sections[0]!.criterionRefKeys).toEqual(["item:-5408", "item:-5409", "item:-5410"]);
     expect(s.sections[0]!.wordBudget).toEqual({ "item:-5409": 267, "item:-5410": 133 });
   });
+  // sync S4: Phase 3 (FR-7) nests a notice's "(2)" under its 4.e, which is under its 4
+  it("a sub-criterion of a sub-criterion maps with its top-level parent too", () => {
+    const i = load("no-parts");
+    if (!i.packet.rubric.published) throw new Error("fixture");
+    const c = i.packet.rubric.criteria as [CriterionView, CriterionView, CriterionView];
+    c[1] = { ...c[1], value: { ...c[1].value!, parent_item_id: c[0].id } };
+    c[2] = { ...c[2], value: { ...c[2].value!, parent_item_id: c[1].id } };
+    const s = buildSkeleton(i);
+    expect(s.sections.map((x) => x.title)).toEqual(["Need"]);
+    expect(s.sections[0]!.criterionRefKeys).toEqual(["item:-5408", "item:-5409", "item:-5410"]);
+    expect(s.unplacedCriteria).toEqual([]);
+  });
   function withParts(names: [string, string][], criterion: string): WriterInputV1 {
     const i = load("state-no-rubric");
     const tpl = i.packet.requirements.instructions[0]!;

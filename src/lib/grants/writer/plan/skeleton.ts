@@ -63,7 +63,8 @@ export function buildSkeleton(input: WriterInputV1): Skeleton {
   const { requirements: req, rubric } = input.packet;
   const all: CriterionView[] = rubric.published ? rubric.criteria : [];
   const top = all.filter((c) => (c.value?.parent_item_id ?? null) === null); // a criterion with no typed value stands on its own
-  const kids = (c: CriterionView) => all.filter((k) => k.value?.parent_item_id === c.id).map((k) => key(k.id));
+  // every sub-criterion below it, at any depth (sync S4: a notice's "(2)" under 4.e under 4)
+  const kids = (c: CriterionView): string[] => all.filter((k) => k.value?.parent_item_id === c.id).flatMap((k) => [key(k.id), ...kids(k)]);
   const sections: Work[] = [];
   const unplacedCriteria: string[] = [];
 
