@@ -8,7 +8,7 @@ import { NUMBER_WORDS, type ProfilePart } from "@/lib/grants/research/claims";
 import type { SectionKind } from "@/lib/grants/research/split";
 import { FLAG_PARTS } from "@/lib/grants/wizard";
 
-export const PROMPT_VERSION = "extract-4";
+export const PROMPT_VERSION = "extract-5";
 export const SCHEMA_VERSION = "s1";
 export const KIND = "grant_extract";
 export const EFFORT = "medium";
@@ -95,7 +95,8 @@ const PART_WORDS: Record<ProfilePart, string> = {
   submission_rule: "a rule on what is submitted and when: a page or word limit, a required attachment, a format, a registration needed to submit, a deadline",
   restriction: "an activity the grant does not fund or allow, or a limit on how many applications an applicant may send",
   // FR-6 (L1 E4): "reviewed or scored on" let a list's lead-in, a review-process sentence and a screening step through as criteria;
-  // rule 6 (FR-bd, extract-4) also keeps out what a funding decision weighs after review, unless the section names it a criterion or factor
+  // rule 6 (FR-bd, extract-4) also keeps out what a funding decision weighs after review, unless the section names it a criterion or factor;
+  // extract-5 (FR-be): those exclusions had thinned every other item in sections holding criteria, so rule 6 says they still get them
   criterion:
     "a named item that reviewers, or the official who selects awards, score, weigh or rank applications on: a criterion, a sub-criterion or a " +
     "factor, with its points or weight where the section states them",
@@ -135,7 +136,9 @@ export const SYSTEM = [
       '("Funding decisions will also weigh the funds available and program balance" is not a criterion; "Selection factors: the degree to ' +
       'which the project serves rural areas" is); and a screening step for eligibility or completeness, even under a ' +
       'criteria heading ("Staff will check each application for completeness before review"), which is an eligibility or submission_rule ' +
-      "item if it states a rule, and otherwise no item.",
+      "item if it states a rule, and otherwise no item. Any of these that states a rule is still an item of its own part (an appeal limit is a " +
+      "restriction, a preference after review is reviewer_guidance), and a section that holds criteria still gets an item for every other " +
+      "statement it makes, as any section does.",
     "quote: the words of the section that make the statement, copied exactly, character for character, from one place in the section: at " +
       "least 30 characters and 4 words, at most 2,000 characters. Never shorten, join, correct, reorder or reword a quote.",
     "text: the statement in one plain sentence of at most 600 characters, saying only what the quote says, with every condition and " +
