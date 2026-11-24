@@ -13,6 +13,7 @@ The run is replay only. The recorded outputs in `v1/recorded/` are hand-written 
 `npm run eval:grants` is one of the gate commands of every gate task. `v1/baseline.json` holds, for each of the nine sets, its `version`, its code-bar result, `"modelBar": "not measured"` and a hash of its `gold.json`.
 - The hash is SHA-256 of the file's text with a BOM removed and CRLF read as LF, so a CRLF checkout and git's LF copy agree.
 - `replay.test.ts` fails when a gold file's hash differs from the baseline, or when a code bar differs from its stored result. A set changes only by a new version: change the set, bump its `version`, then rewrite the baseline with `npx tsx --require ./scripts/server-only-preload.cjs -e "import('./tests/grants/evals/baseline.ts').then((m) => m.writeBaseline())"` and say why in the commit.
+- 2026-11-23 (FR-4, ruling FR-aq): the E3 and E4 gold hashes changed when the section size went from 60,000 to 20,000 characters. Only each pair's `section` and `index` moved, to the section that now holds its quote; no label, value, outcome or quote was edited, so both sets stay `v1`.
 
 ## Live runs (paid, the owner's yes each time)
 

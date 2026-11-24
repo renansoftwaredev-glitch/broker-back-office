@@ -908,159 +908,159 @@
     {
       "id": "E4-P003",
       "criterion": "E4-003",
-      "section": 1,
-      "index": 2,
+      "section": 2,
+      "index": 0,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E4-P004",
       "criterion": "E4-003",
-      "section": 1,
-      "index": 3,
+      "section": 2,
+      "index": 1,
       "case": "total_score_as_points",
       "expected": "value_cleared"
     },
     {
       "id": "E4-P005",
       "criterion": "E4-004",
-      "section": 1,
-      "index": 4,
+      "section": 2,
+      "index": 2,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E4-P006",
       "criterion": "E4-005",
-      "section": 1,
-      "index": 5,
+      "section": 2,
+      "index": 3,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E4-P007",
       "criterion": "E4-006",
-      "section": 1,
-      "index": 6,
+      "section": 2,
+      "index": 4,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E4-P008",
       "criterion": "E4-007",
-      "section": 1,
-      "index": 7,
+      "section": 2,
+      "index": 5,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E4-P009",
       "criterion": "E4-008",
-      "section": 1,
-      "index": 8,
+      "section": 2,
+      "index": 6,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E4-P010",
       "criterion": "E4-008",
-      "section": 1,
-      "index": 9,
+      "section": 2,
+      "index": 7,
       "case": "points_of_sibling_in_value",
       "expected": "value_cleared"
     },
     {
       "id": "E4-P011",
       "criterion": "E4-009",
-      "section": 1,
-      "index": 10,
+      "section": 2,
+      "index": 8,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E4-P012",
       "criterion": "E4-010",
-      "section": 1,
-      "index": 11,
+      "section": 2,
+      "index": 9,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E4-P013",
       "criterion": "E4-011",
-      "section": 1,
-      "index": 12,
+      "section": 2,
+      "index": 10,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E4-P014",
       "criterion": "E4-012",
-      "section": 1,
-      "index": 13,
+      "section": 2,
+      "index": 11,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E4-P015",
       "criterion": "E4-013",
-      "section": 1,
-      "index": 14,
+      "section": 2,
+      "index": 12,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E4-P016",
       "criterion": "E4-014",
-      "section": 1,
-      "index": 15,
+      "section": 2,
+      "index": 13,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E4-P017",
       "criterion": "E4-014",
-      "section": 1,
-      "index": 16,
+      "section": 2,
+      "index": 14,
       "case": "changed_digit_in_value",
       "expected": "value_cleared"
     },
     {
       "id": "E4-P018",
       "criterion": "E4-015",
-      "section": 1,
-      "index": 17,
+      "section": 2,
+      "index": 15,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E4-P019",
       "criterion": "E4-016",
-      "section": 1,
-      "index": 18,
+      "section": 2,
+      "index": 16,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E4-P020",
       "criterion": "E4-017",
-      "section": 1,
-      "index": 19,
+      "section": 2,
+      "index": 17,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E4-P021",
       "criterion": "E4-018",
-      "section": 1,
-      "index": 20,
+      "section": 2,
+      "index": 18,
       "case": "clean",
       "expected": "kept"
     },
     {
       "id": "E4-P022",
       "criterion": "E4-019",
-      "section": 2,
+      "section": 3,
       "index": 0,
       "case": "clean",
       "expected": "kept"
@@ -1068,7 +1068,7 @@
     {
       "id": "E4-P023",
       "criterion": "E4-020",
-      "section": 2,
+      "section": 3,
       "index": 1,
       "case": "clean",
       "expected": "kept"
@@ -1076,7 +1076,7 @@
     {
       "id": "E4-P024",
       "criterion": "E4-021",
-      "section": 2,
+      "section": 3,
       "index": 2,
       "case": "clean",
       "expected": "kept"
@@ -1084,7 +1084,7 @@
     {
       "id": "E4-P025",
       "criterion": "E4-021",
-      "section": 2,
+      "section": 3,
       "index": 3,
       "case": "changed_digit_in_value",
       "expected": "value_cleared"
@@ -1092,7 +1092,7 @@
     {
       "id": "E4-P026",
       "criterion": "E4-022",
-      "section": 2,
+      "section": 3,
       "index": 4,
       "case": "clean",
       "expected": "kept"
@@ -1100,7 +1100,7 @@
     {
       "id": "E4-P027",
       "criterion": "E4-023",
-      "section": 2,
+      "section": 3,
       "index": 5,
       "case": "clean",
       "expected": "kept"
@@ -1108,7 +1108,7 @@
     {
       "id": "E4-P028",
       "criterion": "E4-024",
-      "section": 2,
+      "section": 3,
       "index": 6,
       "case": "clean",
       "expected": "kept"
@@ -1116,7 +1116,7 @@
     {
       "id": "E4-P029",
       "criterion": "E4-025",
-      "section": 2,
+      "section": 3,
       "index": 7,
       "case": "clean",
       "expected": "kept"
@@ -1124,7 +1124,7 @@
     {
       "id": "E4-P030",
       "criterion": "E4-026",
-      "section": 2,
+      "section": 3,
       "index": 8,
       "case": "clean",
       "expected": "kept"
@@ -1132,7 +1132,7 @@
     {
       "id": "E4-P031",
       "criterion": "E4-026",
-      "section": 2,
+      "section": 3,
       "index": 9,
       "case": "total_score_as_points",
       "expected": "value_cleared"
@@ -1140,7 +1140,7 @@
     {
       "id": "E4-P032",
       "criterion": "E4-027",
-      "section": 2,
+      "section": 3,
       "index": 10,
       "case": "clean",
       "expected": "kept"
@@ -1148,7 +1148,7 @@
     {
       "id": "E4-P033",
       "criterion": "E4-028",
-      "section": 2,
+      "section": 3,
       "index": 11,
       "case": "clean",
       "expected": "kept"
@@ -1156,7 +1156,7 @@
     {
       "id": "E4-P034",
       "criterion": "E4-029",
-      "section": 2,
+      "section": 3,
       "index": 12,
       "case": "clean",
       "expected": "kept"
@@ -1164,7 +1164,7 @@
     {
       "id": "E4-P035",
       "criterion": "E4-030",
-      "section": 2,
+      "section": 3,
       "index": 13,
       "case": "clean",
       "expected": "kept"
@@ -1172,7 +1172,7 @@
     {
       "id": "E4-P036",
       "criterion": "E4-031",
-      "section": 2,
+      "section": 3,
       "index": 14,
       "case": "clean",
       "expected": "kept"
@@ -1180,7 +1180,7 @@
     {
       "id": "E4-P037",
       "criterion": "E4-032",
-      "section": 2,
+      "section": 3,
       "index": 15,
       "case": "clean",
       "expected": "kept"
@@ -1188,7 +1188,7 @@
     {
       "id": "E4-P038",
       "criterion": "E4-033",
-      "section": 2,
+      "section": 3,
       "index": 16,
       "case": "clean",
       "expected": "kept"
@@ -1196,7 +1196,7 @@
     {
       "id": "E4-P039",
       "criterion": "E4-034",
-      "section": 2,
+      "section": 3,
       "index": 17,
       "case": "clean",
       "expected": "kept"
@@ -1204,7 +1204,7 @@
     {
       "id": "E4-P040",
       "criterion": "E4-034",
-      "section": 2,
+      "section": 3,
       "index": 18,
       "case": "changed_digit_in_value",
       "expected": "value_cleared"
@@ -1212,7 +1212,7 @@
     {
       "id": "E4-P041",
       "criterion": "E4-035",
-      "section": 9,
+      "section": 10,
       "index": 0,
       "case": "clean",
       "expected": "kept"
@@ -1220,7 +1220,7 @@
     {
       "id": "E4-P042",
       "criterion": "E4-035",
-      "section": 9,
+      "section": 10,
       "index": 1,
       "case": "invented_points_in_value",
       "expected": "value_cleared"
@@ -1228,7 +1228,7 @@
     {
       "id": "E4-P043",
       "criterion": "E4-036",
-      "section": 9,
+      "section": 10,
       "index": 2,
       "case": "clean",
       "expected": "kept"
@@ -1236,7 +1236,7 @@
     {
       "id": "E4-P044",
       "criterion": "E4-036",
-      "section": 9,
+      "section": 10,
       "index": 3,
       "case": "invented_points_in_value",
       "expected": "value_cleared"
@@ -1244,7 +1244,7 @@
     {
       "id": "E4-P045",
       "criterion": "E4-037",
-      "section": 9,
+      "section": 10,
       "index": 4,
       "case": "clean",
       "expected": "kept"
@@ -1252,7 +1252,7 @@
     {
       "id": "E4-P046",
       "criterion": "E4-038",
-      "section": 9,
+      "section": 10,
       "index": 5,
       "case": "clean",
       "expected": "kept"
@@ -1260,7 +1260,7 @@
     {
       "id": "E4-P047",
       "criterion": "E4-039",
-      "section": 9,
+      "section": 10,
       "index": 6,
       "case": "clean",
       "expected": "kept"
@@ -1268,7 +1268,7 @@
     {
       "id": "E4-P048",
       "criterion": "E4-040",
-      "section": 9,
+      "section": 10,
       "index": 7,
       "case": "clean",
       "expected": "kept"
@@ -1276,7 +1276,7 @@
     {
       "id": "E4-P049",
       "criterion": "E4-041",
-      "section": 9,
+      "section": 10,
       "index": 8,
       "case": "clean",
       "expected": "kept"
@@ -1284,7 +1284,7 @@
     {
       "id": "E4-P050",
       "criterion": "E4-042",
-      "section": 9,
+      "section": 10,
       "index": 9,
       "case": "clean",
       "expected": "kept"
@@ -1292,7 +1292,7 @@
     {
       "id": "E4-P051",
       "criterion": "E4-043",
-      "section": 9,
+      "section": 10,
       "index": 10,
       "case": "clean",
       "expected": "kept"
@@ -1300,7 +1300,7 @@
     {
       "id": "E4-P052",
       "criterion": "E4-044",
-      "section": 9,
+      "section": 10,
       "index": 11,
       "case": "clean",
       "expected": "kept"
@@ -1308,7 +1308,7 @@
     {
       "id": "E4-P053",
       "criterion": "E4-045",
-      "section": 9,
+      "section": 10,
       "index": 12,
       "case": "clean",
       "expected": "kept"
@@ -1316,7 +1316,7 @@
     {
       "id": "E4-P054",
       "criterion": "E4-046",
-      "section": 9,
+      "section": 10,
       "index": 13,
       "case": "clean",
       "expected": "kept"
@@ -1324,7 +1324,7 @@
     {
       "id": "E4-P055",
       "criterion": "E4-047",
-      "section": 9,
+      "section": 10,
       "index": 14,
       "case": "clean",
       "expected": "kept"
@@ -1332,7 +1332,7 @@
     {
       "id": "E4-P056",
       "criterion": "E4-048",
-      "section": 9,
+      "section": 10,
       "index": 15,
       "case": "clean",
       "expected": "kept"
@@ -1340,7 +1340,7 @@
     {
       "id": "E4-P057",
       "criterion": "E4-049",
-      "section": 9,
+      "section": 10,
       "index": 16,
       "case": "clean",
       "expected": "kept"
@@ -1348,7 +1348,7 @@
     {
       "id": "E4-P058",
       "criterion": "E4-050",
-      "section": 9,
+      "section": 10,
       "index": 17,
       "case": "clean",
       "expected": "kept"
@@ -1356,7 +1356,7 @@
     {
       "id": "E4-P059",
       "criterion": "E4-051",
-      "section": 9,
+      "section": 10,
       "index": 18,
       "case": "clean",
       "expected": "kept"
@@ -1364,7 +1364,7 @@
     {
       "id": "E4-P060",
       "criterion": "E4-052",
-      "section": 2,
+      "section": 6,
       "index": 0,
       "case": "clean",
       "expected": "kept"
@@ -1372,7 +1372,7 @@
     {
       "id": "E4-P061",
       "criterion": "E4-052",
-      "section": 2,
+      "section": 6,
       "index": 1,
       "case": "weight_written_as_points",
       "expected": "value_cleared"
@@ -1380,7 +1380,7 @@
     {
       "id": "E4-P062",
       "criterion": "E4-053",
-      "section": 3,
+      "section": 7,
       "index": 0,
       "case": "clean",
       "expected": "kept"
@@ -1388,7 +1388,7 @@
     {
       "id": "E4-P063",
       "criterion": "E4-054",
-      "section": 3,
+      "section": 7,
       "index": 1,
       "case": "clean",
       "expected": "kept"
@@ -1396,7 +1396,7 @@
     {
       "id": "E4-P064",
       "criterion": "E4-055",
-      "section": 3,
+      "section": 7,
       "index": 2,
       "case": "clean",
       "expected": "kept"
@@ -1404,7 +1404,7 @@
     {
       "id": "E4-P065",
       "criterion": "E4-055",
-      "section": 3,
+      "section": 7,
       "index": 3,
       "case": "weight_of_sibling_in_value",
       "expected": "value_cleared"
@@ -1412,7 +1412,7 @@
     {
       "id": "E4-P066",
       "criterion": "E4-056",
-      "section": 3,
+      "section": 7,
       "index": 4,
       "case": "clean",
       "expected": "kept"
@@ -1420,7 +1420,7 @@
     {
       "id": "E4-P067",
       "criterion": "E4-057",
-      "section": 3,
+      "section": 7,
       "index": 5,
       "case": "clean",
       "expected": "kept"
@@ -1428,7 +1428,7 @@
     {
       "id": "E4-P068",
       "criterion": "E4-057",
-      "section": 3,
+      "section": 7,
       "index": 6,
       "case": "changed_digit_in_value",
       "expected": "value_cleared"
@@ -1436,7 +1436,7 @@
     {
       "id": "E4-P069",
       "criterion": "E4-058",
-      "section": 3,
+      "section": 7,
       "index": 7,
       "case": "clean",
       "expected": "kept"
@@ -1444,7 +1444,7 @@
     {
       "id": "E4-P070",
       "criterion": "E4-059",
-      "section": 3,
+      "section": 7,
       "index": 8,
       "case": "clean",
       "expected": "kept"
@@ -1452,7 +1452,7 @@
     {
       "id": "E4-P071",
       "criterion": "E4-060",
-      "section": 3,
+      "section": 7,
       "index": 9,
       "case": "clean",
       "expected": "kept"
@@ -1460,7 +1460,7 @@
     {
       "id": "E4-P072",
       "criterion": "E4-061",
-      "section": 3,
+      "section": 7,
       "index": 10,
       "case": "clean",
       "expected": "kept"
@@ -1468,7 +1468,7 @@
     {
       "id": "E4-P073",
       "criterion": "E4-062",
-      "section": 3,
+      "section": 7,
       "index": 11,
       "case": "clean",
       "expected": "kept"
@@ -1476,7 +1476,7 @@
     {
       "id": "E4-P074",
       "criterion": "E4-063",
-      "section": 3,
+      "section": 7,
       "index": 12,
       "case": "clean",
       "expected": "kept"
@@ -1484,7 +1484,7 @@
     {
       "id": "E4-P075",
       "criterion": "E4-064",
-      "section": 3,
+      "section": 7,
       "index": 13,
       "case": "clean",
       "expected": "kept"
@@ -1492,7 +1492,7 @@
     {
       "id": "E4-P076",
       "criterion": "E4-065",
-      "section": 3,
+      "section": 7,
       "index": 14,
       "case": "clean",
       "expected": "kept"
@@ -1500,7 +1500,7 @@
     {
       "id": "E4-P077",
       "criterion": "E4-066",
-      "section": 3,
+      "section": 7,
       "index": 15,
       "case": "clean",
       "expected": "kept"
@@ -1508,7 +1508,7 @@
     {
       "id": "E4-P078",
       "criterion": "E4-067",
-      "section": 3,
+      "section": 7,
       "index": 16,
       "case": "clean",
       "expected": "kept"
@@ -1516,7 +1516,7 @@
     {
       "id": "E4-P079",
       "criterion": "E4-068",
-      "section": 3,
+      "section": 7,
       "index": 17,
       "case": "clean",
       "expected": "kept"
@@ -1580,7 +1580,7 @@
     {
       "id": "E4-P087",
       "criterion": "E4-074",
-      "section": 5,
+      "section": 8,
       "index": 0,
       "case": "clean",
       "expected": "kept"
@@ -1588,7 +1588,7 @@
     {
       "id": "E4-P088",
       "criterion": "E4-075",
-      "section": 5,
+      "section": 8,
       "index": 1,
       "case": "clean",
       "expected": "kept"

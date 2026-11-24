@@ -1,33 +1,37 @@
 // Phase 3 Task 20 (spec §6.3, §6.7): a batch's worst case, checked against the monthly limit once. Pure.
 import { describe, expect, it } from "vitest";
-import { GRANT_RESEARCH_MAX_TOKENS } from "@/lib/ai/step";
+import { GRANT_RESEARCH_MAX_TOKENS, GRANT_RESEARCH_TIMEOUT_MS } from "@/lib/ai/step";
 import { spendWords } from "@/components/grants/ai-limit-notice";
 import { unreadDocumentCalls } from "@/lib/grants/jobs/extract-section";
 import { analysisCall } from "@/lib/grants/jobs/infer-profile";
 import { inferInput } from "@/lib/grants/research/prompts/infer";
 import { batchReserve, capAllows, capCentsOf, runReserve, worstCaseMicrocents } from "@/lib/grants/research/reserve";
+import { OFFICIAL_LIMITS } from "@/lib/grants/extract/text";
+import { SECTION_MAX_CHARS, split, WINDOW_CHARS } from "@/lib/grants/research/split";
 
 const CENT = 1_000_000; // microcents
 const OPUS = "claude-opus-5-5"; // $4 in, $20 out per million tokens
-const section = { systemChars: 0, inputChars: 60_000, maxTokens: GRANT_RESEARCH_MAX_TOKENS.grant_extract };
+// FR-4 (L1, LIVE CHECK 15): a whole section is at most 20,000 characters, read at 8,000 max tokens and 240 s (fix round 1, I-1)
+const section = { systemChars: 0, inputChars: SECTION_MAX_CHARS, maxTokens: GRANT_RESEARCH_MAX_TOKENS.grant_extract };
 
 describe("worstCaseMicrocents", () => {
   it("counts every character, the system prompt's included, as an input token and every max token as output", () => {
-    expect(worstCaseMicrocents(section, OPUS)).toBe(40 * CENT); // 60,000 × $4/M = 24¢, 8,000 × $20/M = 16¢
+    expect([SECTION_MAX_CHARS, GRANT_RESEARCH_MAX_TOKENS.grant_extract, GRANT_RESEARCH_TIMEOUT_MS.grant_extract]).toEqual([20_000, 8_000, 240_000]);
+    expect(worstCaseMicrocents(section, OPUS)).toBe(24 * CENT); // 20,000 × $4/M = 8¢, 8,000 × $20/M = 16¢
     expect(worstCaseMicrocents({ systemChars: 1_000, inputChars: 0, maxTokens: 0 }, OPUS)).toBe(400_000);
     expect(worstCaseMicrocents({ systemChars: 0, inputChars: 0, maxTokens: 1 }, OPUS)).toBe(2_000);
   });
 });
 
 describe("batchReserve", () => {
-  it("is exactly 240 cents for six 60,000-character sections at 8,000 max tokens", () => {
-    expect(batchReserve(Array.from({ length: 6 }, () => section), OPUS)).toBe(240 * CENT);
+  it("is exactly 144 cents for six 20,000-character sections at 8,000 max tokens", () => {
+    expect(batchReserve(Array.from({ length: 6 }, () => section), OPUS)).toBe(144 * CENT);
   });
   it("reserves 0 for a batch that is fully cached (no calls)", () => {
     expect(batchReserve([], OPUS)).toBe(0);
   });
   it("adds each call's system prompt", () => {
-    expect(batchReserve([section, { ...section, systemChars: 5_000 }], OPUS)).toBe(80 * CENT + 5_000 * 400);
+    expect(batchReserve([section, { ...section, systemChars: 5_000 }], OPUS)).toBe(48 * CENT + 5_000 * 400);
   });
 });
 
@@ -60,7 +64,7 @@ describe("runReserve", () => {
   const none = { extract: [], support: [], infer: [] };
   it("adds every batch's calls and the analysis call, each at its own worst case", () => {
     const calls = { extract: [section, section], support: [section], infer: [{ systemChars: 0, inputChars: 0, maxTokens: GRANT_RESEARCH_MAX_TOKENS.grant_infer }] };
-    expect(runReserve(calls, models)).toBe(3 * 40 * CENT + 24 * CENT); // three 60,000-character calls at 8,000 max tokens, and 12,000 output tokens
+    expect(runReserve(calls, models)).toBe(3 * 24 * CENT + 24 * CENT); // three 20,000-character calls at 8,000 max tokens, and 12,000 output tokens
   });
   it("is zero, and the words say it uses none, only when every call of the run is cached, the analysis included", () => {
     expect(runReserve(none, models)).toBe(0);
@@ -69,11 +73,12 @@ describe("runReserve", () => {
     expect(analysisOnly).toBeGreaterThan(0);
     expect(spendWords("owner", Math.ceil(analysisOnly / CENT))).toMatch(/^Up to \$\d+\.\d\d to read the documents as we last stored them\. /);
   });
-  it("counts a document not read yet as a whole document at the official limit, each section with its support check", () => {
+  it("counts a document not read yet as a whole document at the official limit read in windows, each with its support check", () => {
     const unread = unreadDocumentCalls();
-    expect(unread.extract).toHaveLength(25); // 1,500,000 characters in sections of 60,000
-    expect(unread.support).toHaveLength(25);
-    expect(unread.extract.every((c) => c.inputChars >= 60_000)).toBe(true);
+    expect(unread.extract).toHaveLength(81); // 1,500,000 characters in windows of 20,000 that overlap by 1,500
+    expect(unread.support).toHaveLength(81);
+    expect(unread.extract.every((c) => c.inputChars >= WINDOW_CHARS && c.maxTokens === GRANT_RESEARCH_MAX_TOKENS.grant_extract)).toBe(true);
+    expect(unread.extract).toHaveLength(split("x".repeat(OFFICIAL_LIMITS.maxChars), [0]).length); // fix round 1 (M-6): the count is split's own
   });
   it("sizes the analysis call by the statements every section can give, so more sections never cost less", () => {
     expect(analysisCall(8).maxTokens).toBe(GRANT_RESEARCH_MAX_TOKENS.grant_infer);
@@ -81,5 +86,9 @@ describe("runReserve", () => {
     expect(analysisCall(0).inputChars).toBe(inferInput([], []).length + 15 * 640);
     expect(analysisCall(1).inputChars - analysisCall(0).inputChars).toBe(60 * 640); // 60 statements of 640 characters a section
     expect(analysisCall(9).inputChars).toBeGreaterThan(analysisCall(8).inputChars);
+    // fix round 1 (M-4): no call takes more than the model's 1,000,000-token context, so the counted input stops there, less the answer's room
+    const most = analysisCall(81);
+    expect(most.systemChars + most.inputChars + most.maxTokens).toBe(1_000_000);
+    expect(analysisCall(500)).toEqual(most);
   });
 });

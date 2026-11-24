@@ -300,10 +300,12 @@ export function analysisCall(sections: number): CallSize {
   const ITEM_LINE_MAX = 640; // "[item N] <part>: " and a statement's 600 characters
   const EXTRACT_ITEMS_MAX = 60; // extractAnswerSchema's items
   const PATTERN_LINES = 15; // computePatterns' most: 7 recipient classes, the amount range, 5 states, fiscal years, repeat recipients
-  return {
-    systemChars: INFER.SYSTEM.length, inputChars: INFER.inferInput([], []).length + (sections * EXTRACT_ITEMS_MAX + PATTERN_LINES) * ITEM_LINE_MAX,
-    maxTokens: GRANT_RESEARCH_MAX_TOKENS.grant_infer,
-  };
+  // FR-4 fix round 1 (M-4): the model's context (claude-opus-5-5: 1,000,000 tokens, input and answer together) bounds what a call can bill
+  const CONTEXT_TOKENS = 1_000_000;
+  const maxTokens = GRANT_RESEARCH_MAX_TOKENS.grant_infer;
+  const systemChars = INFER.SYSTEM.length;
+  const inputChars = INFER.inferInput([], []).length + (sections * EXTRACT_ITEMS_MAX + PATTERN_LINES) * ITEM_LINE_MAX;
+  return { systemChars, inputChars: Math.min(inputChars, CONTEXT_TOKENS - maxTokens - systemChars), maxTokens };
 }
 
 export const inferProfile: GrantJobHandler = async (job, { admin, deadline }) => {
