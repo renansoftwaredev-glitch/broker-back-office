@@ -289,4 +289,17 @@ it("an input over the section writer's limit is refused before any call or run (
     .toEqual(["Section Project Summary was not written: the research for this section is too large to send in one piece, and its text can be written by hand."]);
 });
 
+// delta review M7 (as FW-f M1 for the plan): what a request already ran counts whatever prompt version made it (a request open across a deploy)
+it("a run this request made under another prompt version ends it: no second call", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const target = await section(nsf.proposalId, "Project Summary");
+  await ask(target.id, "draft");
+  const { workspace_id } = ok(await admin.from("grant_proposal_sections").select("workspace_id").eq("id", target.id).single(), "read the section");
+  ok(await admin.rpc("grant_writing_run_add", { p: { client_id: clientId, workspace_id, application_id: nsf.applicationId, proposal_id: nsf.proposalId,
+    section_id: target.id, workflow: "section_write", prompt_version: "write-0", outcome: "refused", error_code: "AI_REFUSED" } }), "a run under an older version");
+  await work();
+  expect(claude.requests).toEqual([]);
+  expect(await section(nsf.proposalId, "Project Summary")).toMatchObject({ current_version_id: null, write_requested_at: null, write_error: "refused" });
+});
+
 // the guided edits (Task 11): tests/integration/grants/write-edits.test.ts

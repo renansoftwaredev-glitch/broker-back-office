@@ -49,6 +49,9 @@ const AFTER_RELEASE = new Set(["client_review", "ready_to_submit", "submitted", 
 const PHASE_5 = new Set(["ready_to_submit", "submitted", "awarded", "declined"]);
 /** Where the text can go back to drafting (spec §16.1, contract §12 R-a): the Writing page, and (fix wave FW-b) the pages that say to fix text. */
 export const BACK_STAGES: ReadonlySet<string> = new Set(["internal_review", "client_review"]);
+/** The way past research Phase 3 holds back: its step's own action, else Open the application (`base`); step 12 shows it, and (delta review
+ *  M4) so do Start writing and Take the new research under their refusal. */
+export const blockedWay = (action: { label: string; href: string } | null, base: string) => action ?? { label: WRITER_WORDS.actions.openApplication, href: base };
 
 export function writerGuide(s: WriterSnapshot): GuideStepView[] {
   const writing = `${s.base}/writing`;
@@ -97,7 +100,7 @@ export function writerGuide(s: WriterSnapshot): GuideStepView[] {
   const stop: { words: string; way?: { label: string; href: string } | null } | null = at === undefined ? null
     : s.outside ? { words: W.outside, way: null }
     : s.stage === "withdrawn" ? { words: W.withdrawn, way: null }
-    : !s.started && !s.input && s.blocked ? { words: PACKET_BLOCK_WORDS[s.blocked.block], way: s.blocked.way ?? act(W.actions.openApplication, s.base) }
+    : !s.started && !s.input && s.blocked ? { words: PACKET_BLOCK_WORDS[s.blocked.block], way: blockedWay(s.blocked.way, s.base) }
     : !s.started && (!s.input || s.stage !== "strategy_approval") ? { words: W.notReady, way: act(W.actions.openApplication, s.base) }
     : s.started && s.input && !s.input.current && at < 20 ? {
       words: W.researchChanged,

@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(153);
+select plan(163);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -1027,6 +1027,85 @@ select pg_temp.fact_edited(false);
 set local role authenticated;
 select is(pg_temp.refusal(format('select grant_section_version_save(%s, null, %L, %s, %L::jsonb)', section, 'revert', first_version, '[]')), 'none',
   '26c fix round 1: on current research it restores the version') from x26;
+reset role;
+
+-- Delta review M3 (20261120003700): the review's and the plan notes' model saves and the three approvals ask the SQL twin too. Each runs
+-- while a fact edit leaves the research not current (GR101 hint versions), then once the brief is approved again. Rows they need, as the
+-- database owner: the budget's line given an amount from a staff entry, inside the grant's range; a running round 2 waiting for the
+-- section's result with its answered run; an answered plan run of the section; the points an owner's waiver covers now.
+update grant_budget_lines set quantity_hundredths = 100, unit_cost_cents = 2000000, basis_kind = 'staff_entry' where budget_id = (select budget from x26);
+insert into grant_reviews (client_id, workspace_id, proposal_id, round_no, input_id, version_ids, versions_hash, scope, status)
+  select p.client_id, p.workspace_id, p.id, 2, p.input_id, private.grant_proposal_versions(p.id), private.grant_versions_hash(private.grant_proposal_versions(p.id)),
+         'full_drafting', 'running'
+  from grant_proposals p where p.id = (select proposal from w26);
+insert into grant_review_criteria (client_id, workspace_id, review_id, section_id)
+  select r.client_id, r.workspace_id, r.id, w.section from grant_reviews r join w26 w on w.proposal = r.proposal_id where r.round_no = 2;
+insert into grant_writing_runs (client_id, workspace_id, application_id, proposal_id, review_id, section_id, workflow, prompt_version, outcome)
+  select r.client_id, r.workspace_id, p.application_id, p.id, r.id, w.section, 'review', 'review-1', 'ok'
+  from grant_reviews r join grant_proposals p on p.id = r.proposal_id join w26 w on w.proposal = p.id where r.round_no = 2;
+insert into grant_writing_runs (client_id, workspace_id, application_id, proposal_id, section_id, workflow, prompt_version, outcome)
+  select p.client_id, p.workspace_id, p.application_id, p.id, w.section, 'plan', 'plan-1', 'ok' from grant_proposals p join w26 w on w.proposal = p.id;
+create temp table d37 as
+  select (select r.id from grant_reviews r where r.proposal_id = w.proposal and r.round_no = 2) as round,
+         (select x.id from grant_writing_runs x join grant_reviews r on r.id = x.review_id where r.proposal_id = w.proposal and r.round_no = 2) as review_run,
+         (select x.id from grant_writing_runs x where x.section_id = w.section and x.workflow = 'plan') as plan_run,
+         (select l.id from grant_budget_lines l where l.budget_id = (select budget from x26)) as line,
+         to_jsonb(private.grant_writer_points(w.proposal)) as covers, w.proposal, w.section
+  from w26 w;
+grant select on d37 to authenticated, service_role;
+create function pg_temp.d37_review_save() returns text language sql as $$
+  select pg_temp.refusal(format('select grant_review_save(%s, %L::jsonb)', d.round, jsonb_build_object('criterionRefKey', null, 'sectionId', d.section,
+    'weightPoints', null, 'level', 'meets', 'reason', 'The section answers its instruction.', 'runId', d.review_run, 'findings', '[]'::jsonb))) from d37 d
+$$;
+create function pg_temp.d37_notes_save() returns text language sql as $$
+  select pg_temp.refusal(format('select grant_plan_notes_save(%s, %L::jsonb, %s)', d.section,
+    '{"purpose": "Set out the work.", "answers": [], "evidence": [], "carry": [], "gaps": [], "questions": []}', d.plan_run)) from d37 d
+$$;
+grant execute on function pg_temp.d37_review_save(), pg_temp.d37_notes_save() to service_role;
+create function pg_temp.d37_signoff() returns text language sql as $$
+  select pg_temp.refusal(format('select grant_writer_signoff_add(%s, %L::jsonb)', d.proposal, jsonb_build_object('kind', 'professional_waived',
+    'personName', 'Olive Owner', 'personRole', 'Owner', 'covers', d.covers, 'note', 'Checked each listed point against the text.'))) from d37 d
+$$;
+grant execute on function pg_temp.d37_signoff() to authenticated;
+
+-- the review's model save and the plan notes' (the service role, for the review_proposal and write_outline jobs)
+select pg_temp.fact_edited(true);
+select set_config('request.jwt.claims', '{"role": "service_role"}', true);
+set local role service_role;
+select is(pg_temp.d37_review_save(), 'GR101 versions', 'delta M3: the review''s model save refuses research a fact edit left not current');
+select is(pg_temp.d37_notes_save(), 'GR101 versions', 'delta M3: the plan notes'' model save refuses research a fact edit left not current');
+reset role;
+select pg_temp.fact_edited(false);
+set local role service_role;
+select is(pg_temp.d37_review_save(), 'none', 'delta M3: on current research the review''s result is saved');
+select is(pg_temp.d37_notes_save(), 'none', 'delta M3: on current research the plan notes are saved');
+reset role;
+-- confirming the plan and the budget (staff)
+select set_config('request.jwt.claims', current_setting('test.claims'), true);
+select pg_temp.fact_edited(true);
+set local role authenticated;
+select is(pg_temp.refusal(format('select grant_plan_confirm(%s)', proposal)), 'GR101 versions',
+  'delta M3: confirming the plan refuses research a fact edit left not current') from d37;
+select is(pg_temp.refusal(format('select grant_budget_confirm(%s, %L::jsonb)', x.budget, jsonb_build_array(jsonb_build_object('lineId', d.line,
+            'note', 'The budget justification explains it.')))), 'GR101 versions', 'delta M3: confirming the budget refuses research a fact edit left not current')
+  from x26 x, d37 d;
+reset role;
+select pg_temp.fact_edited(false);
+set local role authenticated;
+select is(pg_temp.refusal(format('select grant_plan_confirm(%s)', proposal)), 'none', 'delta M3: on current research the plan is confirmed') from d37;
+select is(pg_temp.refusal(format('select grant_budget_confirm(%s, %L::jsonb)', x.budget, jsonb_build_array(jsonb_build_object('lineId', d.line,
+            'note', 'The budget justification explains it.')))), 'none', 'delta M3: on current research the budget is confirmed') from x26 x, d37 d;
+reset role;
+-- an owner's waiver (a sign-off)
+select set_config('request.jwt.claims', jsonb_build_object('sub', '11111111-1111-1111-1111-111111111111', 'session_id', '11111111-1111-1111-1111-111111111111',
+                                                           'aal', 'aal2')::text, true);
+select pg_temp.fact_edited(true);
+set local role authenticated;
+select is(pg_temp.d37_signoff(), 'GR101 versions', 'delta M3: a sign-off refuses research a fact edit left not current');
+reset role;
+select pg_temp.fact_edited(false);
+set local role authenticated;
+select is(pg_temp.d37_signoff(), 'none', 'delta M3: on current research the owner''s waiver is recorded');
 reset role;
 
 

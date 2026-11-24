@@ -93,10 +93,11 @@ export const reviewProposal: GrantJobHandler = async (job, { admin, deadline }) 
     return data;
   };
   // one result and its findings through grant_review_save (the one service-role call of it); the answer is not kept, so trying again could
-  // not save it: the job fails, and its round with it
+  // not save it: the job fails, and its round with it. Delta review M3: research that changed since the check below (the save's GR101) ends
+  // the round stale, as that check does
   const save = async (p: Record<string, unknown>) => {
     const { error } = await admin.rpc("grant_review_save", { p_review_id: reviewId, p: p as unknown as Json });
-    if (error) throw new JobError(error.code ?? "not_saved", false);
+    if (error) throw new JobError(error.code === "GR101" ? "stale" : (error.code ?? "not_saved"), false);
   };
   const spend = async (usage: AiUsage | null) => {
     if (!usage || usage.costMicrocents <= 0) return;
@@ -104,9 +105,10 @@ export const reviewProposal: GrantJobHandler = async (job, { admin, deadline }) 
     if (error) console.error("review cost not counted", { jobId: job.id, code: error.code });
   };
 
-  // what this result already ran: an ended run makes no second call
+  // what this result already ran: an ended run makes no second call. Delta review M7 (as FW-f M1): under any prompt version, so a round open
+  // across a deploy keeps its runs and its count of billed calls with no answer
   const made = db.select("grant_writing_runs", "id, outcome, error_code, cost_microcents").eq("workspace_id", workspaceId).eq("review_id", reviewId)
-    .eq("workflow", "review").eq("prompt_version", REVIEW_PROMPT_VERSION);
+    .eq("workflow", "review");
   const { data: ran, error: runsError } = await (criterionRefKey === null ? made.eq("section_id", sectionId!) : made.eq("criterion_ref_key", criterionRefKey)).order("id");
   if (runsError) throw dbError("read a review's runs", runsError);
   const runs = (ran ?? []) as RunRow[];

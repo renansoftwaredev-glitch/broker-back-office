@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(125);
+select plan(126);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -146,6 +146,18 @@ language sql as $$
 $$;
 grant execute on function pg_temp.move(bigint, text, text, bigint), pg_temp.move_detail(bigint, text, text, bigint), pg_temp.signoff(bigint, text, text[], text)
   to authenticated, service_role;
+-- delta review M3: p_sql run and rolled back: 'none' when it passes, else its SQLSTATE and hint (nothing it writes is kept)
+create function pg_temp.dry(p_sql text) returns text language plpgsql as $$
+declare
+  v_hint text;
+begin
+  execute p_sql;
+  raise exception 'dry run' using errcode = 'P0001', hint = 'dry_run';
+exception when others then
+  get stacked diagnostics v_hint = pg_exception_hint;
+  return case when v_hint = 'dry_run' then 'none' else sqlstate || ' ' || coalesce(nullif(v_hint, ''), 'no hint') end;
+end $$;
+grant execute on function pg_temp.dry(text) to authenticated, service_role;
 
 -- Task 26c: the approvals ask whether the research is current (private.grant_writer_input_current). Its cases are grants_p4_live.test.sql's,
 -- on live Phase 3 rows; Al's research here is hand-built, with no such rows. So a stand-in (rolled back with the file) answers as the
@@ -404,6 +416,11 @@ select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select is(pg_temp.signoff(pg_temp.id('pl'), 'professional_reviewed', array['budget', 'federal', 'cost_share', 'hand_checks']), 'GR113 no hint',
   'staff cannot record a grant professional''s review: GR113 (FW-c)');
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+-- delta review M3: a sign-off asks the twin now (the stand-in above: current while nothing supersedes it, as for a fixture input), so it
+-- passes as before
+select is(pg_temp.dry(format('select grant_writer_signoff_add(%s, %L::jsonb)', pg_temp.id('pl'), jsonb_build_object('kind', 'professional_reviewed',
+            'personName', 'Pat Reviewer', 'personRole', 'Grant professional', 'covers', to_jsonb(array['budget', 'federal', 'cost_share', 'hand_checks']),
+            'note', 'Checked each listed point against the text.'))), 'none', 'delta M3: on fixture research a sign-off passes as before');
 select is(pg_temp.signoff(pg_temp.id('pl'), 'professional_reviewed', array['budget', 'federal', 'cost_share', 'hand_checks']), 'none',
   'an owner records that the named grant professional reviewed the points (FW-c)');
 reset role;

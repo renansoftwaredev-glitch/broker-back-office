@@ -20,7 +20,7 @@ const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 vi.mock("next/cache", () => ({ refresh: () => undefined }));
 
-import { buildPlan, startWriting, takeNewResearch } from "@/lib/actions/grant-writing";
+import { buildPlan, saveSection, startWriting, takeNewResearch } from "@/lib/actions/grant-writing";
 import type { Json } from "@/lib/database.types";
 import { patternNumbers, patternsOf } from "@/lib/grants/awards/patterns";
 import { runAssessment } from "@/lib/grants/assess/run";
@@ -813,9 +813,12 @@ it("startWriting takes the research and starts the writing; a fact edit makes it
   });
   expect(save.error).toMatchObject({ code: "GR101", hint: "versions" });
 
-  // the brief approved again (a person reads the edit), Take the new research: a new input, the writing moved onto it
+  // the re-check the edit queued runs (as the worker would), the brief approved again (a person reads the edit), Take the new research: the
+  // stored research is not current (another check), so a new input is taken and the writing moved onto it (delta review M2)
+  expect(await runCheck(admin, id.app!, "fact_change", null)).toMatchObject({ decision: "eligible" });
   restoreBrief();
   await runAssessment(admin, id.app!);
+  expect(await inputCurrent(liveStaff.client, first)).toBe(false);
   const moved = await as(() => takeNewResearch(clientId, id.app!));
   expect(moved).toMatchObject({ ok: true, data: { rebased: 0, refused: [] } });
   const next = inputRow("superseded_at is null");
@@ -826,3 +829,35 @@ it("startWriting takes the research and starts the writing; a fact edit makes it
   expect(JSON.stringify(next.packet)).toContain("An LLC registered in Texas");
   expect(await inputCurrent(liveStaff.client, next)).toBe(true);
 }, 180_000);
+
+// Delta review M2: Take the new research takes Phase 3's research only when the stored research is not current, as researchDue does (the
+// journey above takes it while it is stale); on current research it goes straight to the move, so nothing is superseded or rebased
+it("takeNewResearch on current research stores no new input and rebases no section: the review round and the sign-off stay", async () => {
+  const proposal = sql1<{ id: number; input_id: number }>(`select id, input_id from public.grant_proposals where application_id = ${id.app}`);
+  const section = sql1<{ id: number }>(`select id from public.grant_proposal_sections where proposal_id = ${proposal.id} order by position limit 1`).id;
+  // the plan confirmed (as the database owner), the section written by hand on the current research, a finished round over that text and a
+  // sign-off of it (as the database owner)
+  sql(`update public.grant_proposals set plan_confirmed_at = now(), plan_confirmed_by = '${liveStaff.id}'::uuid, plan_hash = repeat('d', 64) where id = ${proposal.id}`);
+  expect(await as(() => saveSection(clientId, section, { paragraphs: [{ sentences: [{ id: 1, text: "This section sets out the work.", kind: "framing", cites: [] }] }] },
+    null))).toMatchObject({ ok: true });
+  sql(`insert into public.grant_reviews (client_id, workspace_id, proposal_id, round_no, input_id, version_ids, versions_hash, scope, status, open_critical_major, done_at)
+    select p.client_id, p.workspace_id, p.id, 1, p.input_id, private.grant_proposal_versions(p.id), private.grant_versions_hash(private.grant_proposal_versions(p.id)),
+           'full_drafting', 'done', 0, now()
+    from public.grant_proposals p where p.id = ${proposal.id}`);
+  sql(`insert into public.grant_writer_signoffs (client_id, workspace_id, proposal_id, kind, person_name, person_role, covers, versions_hash, budget_id,
+                                                 budget_confirmed_at, note, recorded_by)
+    select p.client_id, p.workspace_id, p.id, 'hand_checks_done', 'Sam Staff', 'Staff', '["checked"]', b.versions_hash, b.budget_id, b.budget_confirmed_at,
+           'Checked each item by hand.', '${liveStaff.id}'::uuid
+    from public.grant_proposals p, private.grant_writer_binding(p.id) b where p.id = ${proposal.id}`);
+  const state = () => sql1<{ inputs: number; input_id: number; version: number; round_current: boolean; signoffs: number }>(`select
+    (select count(*)::int from public.grant_writer_inputs where application_id = ${id.app}) as inputs,
+    (select input_id from public.grant_proposals where id = ${proposal.id}) as input_id,
+    (select current_version_id from public.grant_proposal_sections where id = ${section}) as version,
+    (select r.version_ids = private.grant_proposal_versions(r.proposal_id) from public.grant_reviews r where r.proposal_id = ${proposal.id}) as round_current,
+    (select count(*)::int from private.grant_writer_signoffs_counting(${proposal.id})) as signoffs`);
+  const before = state();
+  expect(before).toMatchObject({ input_id: proposal.input_id, round_current: true, signoffs: 1 });
+
+  expect(await as(() => takeNewResearch(clientId, id.app!))).toEqual({ ok: true, data: { input_id: proposal.input_id, rebased: 0, refused: [] } });
+  expect(state()).toEqual(before);
+}, 120_000);

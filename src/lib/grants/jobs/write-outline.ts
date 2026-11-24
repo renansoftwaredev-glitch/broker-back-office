@@ -11,7 +11,8 @@ import "server-only";
 //  4. The no_time guard of extract-document.ts, then one call (runAiStructured grant_outline: high effort, 150 s, no retry); its cost
 //     added with ai_usage_add first, then the run, then the checked notes (checkNotes) through grant_plan_notes_save. A refusal, a cut-off
 //     answer or a schema miss saves no notes; a failed call is tried again later, unless it was the last try or the second billed call
-//     with no answer, which end the request without notes.
+//     with no answer, which end the request without notes. Research that changed while the call ran is refused at the save (GR101; delta
+//     review M3): a stale run then ends the request.
 // grant_plan_notes_save tells the person who asked once their last section has ended. Logs and codes carry no text.
 import { errorDetailOf, type RunErrorDetail } from "@/lib/ai/error-detail";
 import { aiCostMicrocents } from "@/lib/ai/prices";
@@ -86,8 +87,13 @@ export const writeOutline: GrantJobHandler = async (job, { admin, deadline }) =>
     if (error || data === null) throw dbError("record a writing run", error ?? {});
     return data;
   };
-  const end = async (notes: PlanNotes | null, runId: number) => {
+  const end = async (notes: PlanNotes | null, runId: number): Promise<void> => {
     const { error } = await admin.rpc("grant_plan_notes_save", { p_section_id: sectionId, p_notes: notes as Json, p_run_id: runId });
+    // delta review M3: research that changed while the call ran (the save's GR101) ends the request stale, as the check before the call does
+    if (error?.code === "GR101" && notes !== null) {
+      await end(null, await record(null, "stale", "GR101"));
+      throw new JobError("stale", false);
+    }
     if (error) throw dbError("save a section's plan notes", error);
   };
   const spend = async (usage: AiUsage | null) => {

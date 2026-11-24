@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(72);
+select plan(73);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -203,6 +203,18 @@ exception when others then
   return sqlstate || ':' || v_hint;
 end $$;
 grant execute on function pg_temp.as_user(text), pg_temp.line(jsonb), pg_temp.run_budget(jsonb), pg_temp.refusal(text) to authenticated, service_role;
+-- delta review M3: p_sql run and rolled back: 'none' when it passes, else as pg_temp.refusal (nothing it writes is kept)
+create function pg_temp.dry(p_sql text) returns text language plpgsql as $$
+declare
+  v_hint text;
+begin
+  execute p_sql;
+  raise exception 'dry run' using errcode = 'P0001', hint = 'dry_run';
+exception when others then
+  get stacked diagnostics v_hint = pg_exception_hint;
+  return case when v_hint = 'dry_run' then 'none' else sqlstate || ':' || v_hint end;
+end $$;
+grant execute on function pg_temp.dry(text) to authenticated, service_role;
 
 -- ---------------------------------------------------------------- the tables, the view and their functions
 
@@ -330,6 +342,10 @@ select is(pg_temp.refusal($$select grant_budget_link_set((select id from l1), js
   '22023:link_sentence', 'a link to a sentence the section''s current text does not have: 22023, link_sentence');
 select is(pg_temp.refusal($$select grant_budget_link_set((select id from l1), jsonb_build_array(jsonb_build_object('sectionId', (select sy from fx), 'sentenceId', 1)))$$),
   '22023:link_sentence', 'a link to another application''s section: 22023, link_sentence');
+-- delta review M3: the confirmation asks the SQL twin now; a fixture input is current while nothing supersedes it, so it passes as before
+select is(pg_temp.dry($$select grant_budget_confirm((select id from b1),
+  jsonb_build_array(jsonb_build_object('lineId', (select id from l1), 'note', 'The budget justification explains the coordinator.')))$$), 'none',
+  'delta M3: on fixture research the confirmation passes as before');
 select lives_ok($$select grant_budget_confirm((select id from b1),
   jsonb_build_array(jsonb_build_object('lineId', (select id from l1), 'note', 'The budget justification explains the coordinator.')))$$,
   'a line the budget justification alone explains is confirmed with its note');

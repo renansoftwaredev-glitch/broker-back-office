@@ -311,6 +311,20 @@ it("a line added after the request ends the job changed, with no call and no run
   expect((await jobs(budgetId)).map((j) => [j.status, j.last_error_code])).toEqual([["failed", "40001"]]);
 });
 
+// delta review M7 (as FW-f M1 for the plan): what a request already ran counts whatever prompt version made it (a request open across a deploy)
+it("a run this request made under another prompt version ends it: no second call", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const budgetId = await start();
+  expect(await as(() => requestBudgetProposal(clientId, budgetId))).toMatchObject({ ok: true });
+  const { workspace_id } = ok(await admin.from("grant_budgets").select("workspace_id").eq("id", budgetId).single(), "read the budget");
+  ok(await admin.rpc("grant_writing_run_add", { p: { client_id: clientId, workspace_id, application_id: app.applicationId, proposal_id: app.proposalId,
+    workflow: "budget", prompt_version: "budget-0", outcome: "refused", error_code: "AI_REFUSED" } }), "a run under an older version");
+  await work();
+  expect(claude.requests).toEqual([]);
+  expect(await lines(budgetId)).toEqual([]);
+  expect(await budget(budgetId)).toMatchObject({ proposal_requested_at: null, proposal_error: "refused" });
+});
+
 it("an answered run whose lines were never saved makes no second call when the job runs again", async () => {
   const budgetId = await start();
   expect(await as(() => requestBudgetProposal(clientId, budgetId))).toMatchObject({ ok: true });

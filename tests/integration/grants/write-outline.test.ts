@@ -254,6 +254,28 @@ it("a run this request made under another prompt version ends it: no second call
   expect((await sections()).find((x) => x.id === sectionId)).toMatchObject({ plan_notes: null, notes_requested_at: null, notes_error: "refused" });
 });
 
+// delta review M3: research that changes while the call runs is refused at the save (GR101), and the request ends stale, as for the job's
+// own check before the call
+it("research replaced while the call runs: the save refuses it, the request ends stale and the requester is told the research changed", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const input = `(select input_id from public.grant_proposals where id = ${proposalId})`;
+  claude.reply = (body) => {
+    superuserExec(`update public.grant_writer_inputs set superseded_at = now() where id = ${input}`);
+    return message(body);
+  };
+  const sectionId = await askFirst();
+  try {
+    await work();
+  } finally {
+    superuserExec(`update public.grant_writer_inputs set superseded_at = null where id = ${input}`);
+  }
+  expect(claude.requests.length).toBe(1);
+  expect((await runs()).map((r) => [r.outcome, r.error_code])).toEqual([["ok", null], ["stale", "GR101"]]);
+  expect((await sections()).find((s) => s.id === sectionId)).toMatchObject({ plan_notes: null, notes_requested_at: null, notes_error: "stale" });
+  expect((await jobs()).map((j) => [j.status, j.last_error_code])).toEqual([["failed", "stale"]]);
+  expect(await noticed()).toEqual([{ text: `Some plan notes for ${title} were not written. The research changed. Take the new research to go on.`, repeats: 1 }]);
+});
+
 it("an input over the plan's limit is refused before any call or run (input_too_large), and the requester is told to write the notes by hand", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const sectionId = await askFirst();

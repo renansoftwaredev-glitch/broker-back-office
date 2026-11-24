@@ -513,7 +513,8 @@ const SECTION_WRITING = "A section is being written. Take the new research when 
 // GR046; "Start this section over by hand" is the way on), or text that changed since it was read here (22023)
 const LEFT_BEHIND = ["GR043", "GR046", "22023"];
 
-// Takes the new research for an application ("Take the new research"): Phase 3's packet, taken through takeResearch (Task 26c; refused,
+// Takes the new research for an application ("Take the new research"): Phase 3's packet, when the stored research is no longer current
+// (delta review M2), taken through takeResearch (Task 26c; refused,
 // GR100 with Phase 3's step, as startWriting gives it: fix round 1, M1), or, for a fixture, the input the seed wrote last (tests only). Fix
 // round 1 (M2): while a section or its notes are being written (the move's own 55000), nothing is taken, so that paid write still saves. The writing then moves onto it
 // (grant_writing_input_move, which waits while a section is being written, and tells the workspace's staff), and each section whose text
@@ -531,8 +532,15 @@ export async function takeNewResearch(clientId: number, applicationId: number)
     if (writingError) throw dbFailure(writingError, "read the sections");
     if (writing.length > 0) throw fail(SECTION_WRITING);
     if (taken.origin === "phase3") {
-      const refused = await takeResearch(supabase, data.client_id, data.application_id, userId);
-      if (refused) return notReady(refused);
+      // delta review M2: only research that is no longer current is taken again, as researchDue asks; current research goes straight to the
+      // move, so a section left behind is rebased without superseding the same research (which would void the round and the sign-offs)
+      const { data: stored, error: storedError } = await supabase.from("grant_writer_inputs").select(CURRENCY_SELECT).eq("application_id", data.application_id)
+        .is("superseded_at", null).maybeSingle();
+      if (storedError) throw dbFailure(storedError, "read the research");
+      if (!stored || !(await inputCurrent(supabase, currencyRow(stored)))) {
+        const refused = await takeResearch(supabase, data.client_id, data.application_id, userId);
+        if (refused) return notReady(refused);
+      }
     }
     const { data: inputId, error } = await supabase.rpc("grant_writing_input_move", { p_application_id: data.application_id });
     if (error?.code === "42501") throw fail(NOT_FOUND);

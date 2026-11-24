@@ -18,6 +18,7 @@ import { type BudgetCategory, CATEGORY_LABELS } from "@/lib/grants/writer/budget
 import { DOC_KIND_LABELS, GRANT_DOC_KINDS } from "@/lib/grants/documents";
 import { FACT_CATALOGUE } from "@/lib/grants/facts";
 import { plainText } from "@/lib/grants/search";
+import { inputCurrent } from "@/lib/grants/writer/contract/currency";
 import { refsOf } from "@/lib/grants/writer/contract/refs";
 import { type SectionBody, SectionBodySchema } from "@/lib/grants/writer/draft/body";
 import type { Flag } from "@/lib/grants/writer/draft/check";
@@ -100,13 +101,14 @@ export default async function SectionPage({ params, searchParams }: Props) {
   const section = sections[index]!;
   const writing = `/clients/${client.id}/grants/applications/${app.id}/writing`;
   const supabase = await createServerSupabase();
-  const [packet, versions, scope, team, roles, currentBudget] = await Promise.all([
+  const [packet, versions, scope, team, roles, currentBudget, fresh] = await Promise.all([
     loadPacket(supabase, input.id),
     loadVersionsOf(supabase, app.workspace_id, section.id),
     loadAiScope(supabase, app.id),
     getClientTeam(client.id),
     getMemberRoles(),
     loadBudget(supabase, app.workspace_id, proposal.id),
+    inputCurrent(supabase, input),
   ]);
   const header = (
     <PageHeader
@@ -130,7 +132,8 @@ export default async function SectionPage({ params, searchParams }: Props) {
   const full = scope.scope === "full_drafting";
   const drafting = app.stage === "drafting";
   const confirmed = proposal.plan_confirmed_at !== null;
-  const proposalCurrent = input.superseded_at === null; // no newer research waits to be taken
+  // delta review M1: the research is current as the Writing page reads it (inputCurrent): live research goes stale before newer is taken
+  const proposalCurrent = fresh;
   const leftBehind = proposalCurrent && version !== null && version.input_id !== proposal.input_id; // T12-d: the take left this text behind
   const researchCurrent = proposalCurrent && !leftBehind;
   const locked = !full && (version?.ai_derived ?? false); // T10-c: only started over by hand

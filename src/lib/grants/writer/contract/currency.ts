@@ -27,9 +27,13 @@ function read<T>(r: { data: T | null; error: { code?: string } | null }, what: s
  *  private.grant_writer_disclosure_rule_ids is the SQL twin). Missing or malformed, it throws named words, never a TypeError. */
 export function disclosureRuleIds(flags: unknown): number[] {
   const ids = flags !== null && typeof flags === "object" ? (flags as { disclosure_rule_ids?: unknown }).disclosure_rule_ids : undefined;
-  if (!Array.isArray(ids) || !ids.every((x) => Number.isSafeInteger(x) && x >= 0)) throw new Error("The research's flags hold no list of fresh disclosure rules.");
-  return ids as number[];
+  if (!idList(ids)) throw new Error("The research's flags hold no list of fresh disclosure rules.");
+  return ids;
 }
+const idList = (x: unknown): x is number[] => Array.isArray(x) && x.every((n) => Number.isSafeInteger(n) && n >= 0);
+type Flags = { retrievable_item_ids: number[]; disclosure_rule_ids: number[] };
+// delta review M8: the two lists inputCurrent reads, each an id list; a missing or malformed one is not current, as the SQL twin answers
+const flagsOk = (f: unknown): f is Flags => f !== null && typeof f === "object" && idList((f as Partial<Flags>).retrievable_item_ids) && idList((f as Partial<Flags>).disclosure_rule_ids);
 
 // A fixture input is current while no newer input supersedes it: its versions name hand-written negative ids that match no row. A phase3
 // input is current only while (a) Phase 3's packetIsCurrent holds for the versions it froze, which also reads its nine blocks (ruling T26b-a
@@ -63,12 +67,15 @@ export async function inputCurrent(db: SupabaseClient<Database> | ScopedDb, inpu
     db.from("grant_applications").select("client_id").eq("id", appId).single().then((r) => read(r, "read the application"))
       .then(async (a) => read<{ timezone: string }>(await db.from("clients").select("timezone").eq("id", a.client_id).single(), "read the client")),
     db.rpc("grant_ai_drafting_scope", { p_application_id: appId }).then((r) => read(r, "read the AI rule")),
-    db.rpc("grant_packet_flags", { p_application_id: appId }).then((r) => read(r, "read the packet's flags") as { retrievable_item_ids: number[] }),
+    db.rpc("grant_packet_flags", { p_application_id: appId }).then((r) => {
+      if (r.error) throw new Error(`Could not read the packet's flags (database error ${r.error.code ?? "none"})`);
+      return r.data as unknown;
+    }),
     held.length === 0 ? []
       : db.from("grant_knowledge_sections").select(`id, item:grant_knowledge_items!grant_knowledge_sections_item_id_fkey(${ITEM_LICENCE})`)
         .in("id", held.map((h) => h.id)).then((r) => read(r, "read the guidance sections")),
   ]);
-  if (!current || brief?.id !== p.strategy.briefId) return false;
+  if (!current || brief?.id !== p.strategy.briefId || !flagsOk(flags)) return false;
   const today = localDate(new Date(), client.timezone);
   const now = gate[0];
   if (!now || now.rule !== p.aiUse.rule || now.scope !== p.aiUse.scope || now.rule_id !== p.aiUse.ruleId) return false;

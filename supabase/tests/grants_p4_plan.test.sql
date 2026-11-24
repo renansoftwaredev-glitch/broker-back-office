@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(97);
+select plan(99);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -102,6 +102,18 @@ create function pg_temp.as_user(p_id text) returns void language sql as $$
   select set_config('request.jwt.claims', jsonb_build_object('sub', p_id, 'session_id', p_id, 'aal', 'aal2')::text, true);
 $$;
 grant execute on function pg_temp.sk_with(text[], jsonb), pg_temp.sections_of(bigint), pg_temp.as_user(text) to authenticated, service_role;
+-- delta review M3: p_sql run and rolled back: 'none' when it passes, else its SQLSTATE and hint (nothing it writes is kept)
+create function pg_temp.dry(p_sql text) returns text language plpgsql as $$
+declare
+  v_hint text;
+begin
+  execute p_sql;
+  raise exception 'dry run' using errcode = 'P0001', hint = 'dry_run';
+exception when others then
+  get stacked diagnostics v_hint = pg_exception_hint;
+  return case when v_hint = 'dry_run' then 'none' else sqlstate || ' ' || coalesce(nullif(v_hint, ''), 'no hint') end;
+end $$;
+grant execute on function pg_temp.dry(text) to authenticated, service_role;
 
 -- ---------------------------------------------------------------- the table and its functions
 
@@ -222,6 +234,8 @@ select throws_ok($$select grant_plan_save(px, pg_temp.sections_of(px), '[{"refKe
   '22023', null, 'a note for a criterion that is not unplaced: 22023');
 select lives_ok($$select grant_plan_save(px, pg_temp.sections_of(px), '[{"refKey": "item:3", "note": "Answered across the sections."}]') from fx$$,
   'staff mark the criterion answered across sections');
+-- delta review M3: the confirmation asks the SQL twin now; a fixture input is current while nothing supersedes it, so it passes as before
+select is(pg_temp.dry('select grant_plan_confirm(px) from fx'), 'none', 'delta M3: on fixture research the confirmation passes as before');
 select lives_ok($$select grant_plan_confirm(px) from fx$$, 'then confirm the plan');
 reset role;
 select is((select array[(p.plan_confirmed_by)::text, (p.plan_hash ~ '^[0-9a-f]{64}$')::text] from grant_proposals p where p.id = (select px from fx)),
@@ -296,6 +310,9 @@ select throws_ok($$select grant_plan_notes_save(section_id, (select j from sk wh
   'notes from a refused run: 22023');
 select throws_ok($$select grant_plan_notes_save(section_id, jsonb_set((select j from sk where name = 'notes'), '{carry}', '["claim:999"]'), run_id)
                    from runs where position = 1$$, 'GR117', null, 'notes citing no ref of the input: GR117');
+-- delta review M3: the notes' save asks the SQL twin now; on a fixture input it passes as before
+select is(pg_temp.dry($q$select grant_plan_notes_save(section_id, (select j from sk where name = 'notes'), run_id) from runs where position = 1$q$), 'none',
+  'delta M3: on fixture research the notes'' save passes as before');
 select lives_ok($$select grant_plan_notes_save(section_id, (select j from sk where name = 'notes'), run_id) from runs where position = 1$$,
   'the ok run''s notes are saved');
 reset role;

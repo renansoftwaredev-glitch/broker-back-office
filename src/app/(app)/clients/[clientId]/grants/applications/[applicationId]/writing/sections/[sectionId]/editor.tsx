@@ -2,6 +2,7 @@
 
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "lucide-react";
 import { createContext, type FormEvent, type ReactNode, type RefObject, useContext, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { AppLink } from "@/components/app-link";
 import { TermTip } from "@/components/grants/term-tip";
 import { SourceChip } from "@/components/grants/writer/source-chip";
 import { control, FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
@@ -14,6 +15,7 @@ import type { SectionBody, Sentence } from "@/lib/grants/writer/draft/body";
 import type { Flag } from "@/lib/grants/writer/draft/check";
 import { counts } from "@/lib/grants/writer/draft/counts";
 import type { WriteAction } from "@/lib/grants/writer/draft/prompts/write";
+import { blockedWay } from "@/lib/grants/writer/guide/steps";
 import type { SourceView } from "@/lib/grants/writer/sources";
 
 // The section editor (grant writer Phase 4 Task 13, spec §10, §11): the text sentence by sentence, each with its kind, its source chips (a
@@ -531,18 +533,26 @@ export function StartOver({ clientId, sectionId, kept }: Ids & { kept: string })
   );
 }
 
-// Ruling T12-d: the research changed, so the section is moved onto the new research before anything else is done.
+// Ruling T12-d: the research changed, so the section is moved onto the new research before anything else is done. Delta review M4: research
+// Phase 3 holds back comes with its step, whose label and link show under the refusal (blockedWay).
 export function TakeResearch({ clientId, applicationId }: { clientId: number; applicationId: number }) {
   const { busy, error, submit } = useSubmit();
   const [said, setSaid] = useState("");
+  const [way, setWay] = useState<{ label: string; href: string } | null>(null);
   async function take() {
-    const done = await submit(() => takeNewResearch(clientId, applicationId));
+    setWay(null);
+    const done = await submit(async () => {
+      const result = await takeNewResearch(clientId, applicationId);
+      if (!result.ok && "step" in result && result.step) setWay(blockedWay(result.step.action, `/clients/${clientId}/grants/applications/${applicationId}`));
+      return result;
+    });
     if (done) setSaid(done.refused.length === 0 ? "Taken." : `Taken. ${plural(done.refused.length, "section")} kept text on the earlier research; open each to start it over by hand.`);
   }
   return (
     <div className="flex flex-col items-start gap-1">
       <Button type="button" focusableWhenDisabled disabled={busy} onClick={() => void take()}>{busy ? "Taking…" : "Take the new research"}</Button>
       <FormError id="take-research-error" message={error} />
+      {error && way && <AppLink href={way.href} className="text-sm">{way.label}</AppLink>}
       <p role="status" className="text-sm empty:sr-only">{said}</p>
     </div>
   );

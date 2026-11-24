@@ -50,7 +50,8 @@ export function BuildPlanButton({ clientId, applicationId }: Ids) {
 }
 
 // The primary action: confirms the plan and goes back to the Writing page, which then reads it as confirmed (the Flow of Task 7).
-export function ConfirmPlanButton({ clientId, applicationId, writing }: Ids & { writing: string }) {
+// Delta review M1: `blocked`, why it cannot be used now (the research changed): drawn unusable, the reason under it.
+export function ConfirmPlanButton({ clientId, applicationId, writing, blocked = null }: Ids & { writing: string; blocked?: string | null }) {
   const router = useRouter();
   const { busy, error, submit } = useSubmit();
   async function confirm() {
@@ -58,17 +59,20 @@ export function ConfirmPlanButton({ clientId, applicationId, writing }: Ids & { 
   }
   return (
     <div className="flex max-w-sm flex-col items-end gap-1">
-      <Button type="button" focusableWhenDisabled disabled={busy} aria-describedby={error ? "confirm-plan-error" : undefined} onClick={() => void confirm()}>
+      <Button type="button" focusableWhenDisabled disabled={busy || blocked !== null} className="data-disabled:cursor-not-allowed data-disabled:opacity-50"
+        aria-describedby={blocked ? "confirm-plan-hint" : error ? "confirm-plan-error" : undefined} onClick={() => void confirm()}>
         {busy ? "Confirming…" : "Confirm plan"}
       </Button>
+      {blocked && <p id="confirm-plan-hint" className="meta">{blocked}</p>}
       <FormError id="confirm-plan-error" message={error} />
     </div>
   );
 }
 
 // "Write plan notes" for the sections with no notes that are not already asked for: one write_outline job each, after the spend question.
-// The button stays (disabled once nothing is left to ask for), so the focus the dialog gives back is never lost.
-export function WriteNotesButton({ clientId, applicationId, sectionIds }: Ids & { sectionIds: number[] }) {
+// The button stays (disabled once nothing is left to ask for), so the focus the dialog gives back is never lost. Delta review M1: `blocked`,
+// why it cannot be used now (the research changed), said in its hint.
+export function WriteNotesButton({ clientId, applicationId, sectionIds, blocked = null }: Ids & { sectionIds: number[]; blocked?: string | null }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const { busy, error, submit } = useSubmit();
   const [said, setSaid] = useState("");
@@ -81,12 +85,12 @@ export function WriteNotesButton({ clientId, applicationId, sectionIds }: Ids & 
   return (
     <div className="flex min-w-0 flex-col items-start gap-1.5">
       {/* focusable when disabled, so it carries aria-disabled and data-disabled rather than :disabled, which the house look keys on */}
-      <Button type="button" variant="outline" focusableWhenDisabled disabled={sectionIds.length === 0} aria-describedby="write-notes-hint"
+      <Button type="button" variant="outline" focusableWhenDisabled disabled={sectionIds.length === 0 || blocked !== null} aria-describedby="write-notes-hint"
         className="data-disabled:cursor-not-allowed data-disabled:opacity-50" onClick={() => dialog.current?.showModal()}>
         Write plan notes
       </Button>
       <p id="write-notes-hint" className="meta">
-        {sectionIds.length === 0 ? "Every section has notes or is waiting for them." : `For ${plural(sectionIds.length, "section")} without notes.`}
+        {blocked ?? (sectionIds.length === 0 ? "Every section has notes or is waiting for them." : `For ${plural(sectionIds.length, "section")} without notes.`)}
       </p>
       <p role="status" className="text-sm empty:sr-only">{said}</p>
       <ConfirmDialog dialogRef={dialog} title={`Write plan notes for ${plural(sectionIds.length, "section")}?`} confirmLabel="Yes, write the notes" busy={busy}

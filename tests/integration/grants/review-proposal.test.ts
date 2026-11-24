@@ -384,6 +384,43 @@ it("a run paid for whose result was never saved makes no second call: the job fa
   expect((await told(nsf.proposalId)).find((n) => n.user_id === staff.id)?.text).toMatch(/could not be finished\. Ask for a new review\.$/);
 });
 
+// delta review M3: research that changes while a call runs is refused at the save (GR101), and the round ends stale, as for the job's own
+// check before the call
+it("research replaced while a call runs: the save refuses it and the round ends stale, the requester told the research changed", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const input = `(select input_id from public.grant_proposals where id = ${nsf.proposalId})`;
+  claude.reply = (body) => {
+    superuserExec(`update public.grant_writer_inputs set superseded_at = now() where id = ${input}`);
+    return message(body);
+  };
+  const reviewId = await ask(nsf.applicationId);
+  try {
+    await work();
+  } finally {
+    superuserExec(`update public.grant_writer_inputs set superseded_at = null where id = ${input}`);
+  }
+  expect(claude.requests.length).toBe(1); // the first job's end fails the round, so the others find it over
+  expect((await results(reviewId)).every((r) => r.level === null)).toBe(true);
+  const round = await review(reviewId);
+  expect(round).toMatchObject({ status: "failed", error: "stale" });
+  expect((await told(nsf.proposalId)).find((n) => n.user_id === staff.id)?.text).toBe(`Review round ${round.round_no} stopped. The research changed. Take the new research to go on.`);
+});
+
+// delta review M7 (as FW-f M1 for the plan): what a result already ran counts whatever prompt version made it (a round open across a deploy)
+it("a run this result made under another prompt version ends it: no call, the job fails not_saved", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const reviewId = await ask(nsf.applicationId);
+  const [first] = await jobs(reviewId);
+  const { workspace_id } = ok(await admin.from("grant_reviews").select("workspace_id").eq("id", reviewId).single(), "read the round");
+  const payload = first!.payload as Record<string, unknown>;
+  ok(await admin.rpc("grant_writing_run_add", { p: { client_id: clientId, workspace_id, application_id: nsf.applicationId, proposal_id: nsf.proposalId, review_id: reviewId,
+    section_id: (payload.sectionId ?? null) as number | null, criterion_ref_key: (payload.criterionRefKey ?? null) as string | null, workflow: "review", prompt_version: "review-0", outcome: "refused",
+    error_code: "AI_REFUSED" } }), "a run under an older version");
+  await expect(reviewProposal({ id: first!.id, kind: "review_proposal", payload, client_id: clientId, attempts: 1 }, { admin, deadline: Date.now() + 35_000 }))
+    .rejects.toMatchObject({ code: "not_saved", retryable: false });
+  expect(claude.requests).toEqual([]);
+});
+
 // fix round 1 (M8, M7): the round before's findings reach the next round's reviewer through the job; a code gap finding never brings the
 // old gap sentence's words, a person's decision comes with its status; and a wording written for text that changed since is refused
 it("a second round gets the first round's findings with their status, and no old sentence's words", async () => {

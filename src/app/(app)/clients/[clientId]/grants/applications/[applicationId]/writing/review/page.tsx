@@ -15,6 +15,7 @@ import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data
 import { getClientTeam } from "@/lib/data/team";
 import { formatCount, formatDateTime } from "@/lib/format";
 import { plainText } from "@/lib/grants/search";
+import { inputCurrent } from "@/lib/grants/writer/contract/currency";
 import { SectionBodySchema } from "@/lib/grants/writer/draft/body";
 import { getWriting, loadAiScope, loadPacket, loadReviews, loadVersionTexts } from "@/lib/grants/writer/data";
 import { WRITER_WORDS } from "@/lib/grants/writer/guide/words";
@@ -23,6 +24,7 @@ import { SCORE_RULE, scoreLine, scoreSentence } from "@/lib/grants/writer/review
 import { sourceViews } from "@/lib/grants/writer/sources";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { TakeResearch } from "../sections/[sectionId]/editor";
 import { SendBack } from "../stage-moves";
 import { FindingActions, RequestReview } from "./findings";
 
@@ -99,8 +101,9 @@ export default async function ReviewPage({ params }: Props) {
   }
 
   const supabase = await createServerSupabase();
-  const [packet, reviews, scope, roles, team] = await Promise.all([
+  const [packet, reviews, scope, roles, team, fresh] = await Promise.all([
     loadPacket(supabase, proposal.input_id), loadReviews(supabase, app.workspace_id, proposal.id), loadAiScope(supabase, app.id), getMemberRoles(), getClientTeam(client.id),
+    inputCurrent(supabase, input),
   ]);
   const { rounds, shown, results, findings } = reviews;
   const latest = rounds[0] ?? null;
@@ -128,7 +131,9 @@ export default async function ReviewPage({ params }: Props) {
   const emails = new Map(team.map((m) => [m.userId, m.email]));
 
   const canReview = app.stage === "drafting" || app.stage === "internal_review";
-  const researchCurrent = input.superseded_at === null; // no newer research waits to be taken
+  // delta review M1: the research is current as the Writing page reads it (inputCurrent): live research goes stale before newer is taken
+  const researchCurrent = fresh;
+  const drafting = app.stage === "drafting";
   const running = latest?.status === "running";
   const anyText = sections.some((s) => s.current_version_id !== null && sentencesOf(current.get(s.current_version_id)?.body).length > 0);
   // fix wave FW-e M3: a plan confirmed again since the round (other titles, order or sections) is a change too
@@ -147,7 +152,7 @@ export default async function ReviewPage({ params }: Props) {
   const reviewerOf = (severity: string) => open.filter((f) => f.severity === severity && f.origin !== "code").length;
   // the Flow: the next step, from what blocks first
   const next = !canReview ? "None here until the application is back at drafting or internal review."
-    : !researchCurrent ? "Take the new research on the Writing page."
+    : !researchCurrent ? (drafting ? "Take the new research." : "Send the text back to drafting, then take the new research.")
     : running ? `Wait for round ${latest.round_no} to finish. You are told when it is done.`
     : !anyText ? "Write a section before asking for a review. A section with no words is not reviewed."
     : !shown ? "Ask for a review of the current text."
@@ -196,7 +201,11 @@ export default async function ReviewPage({ params }: Props) {
       {header(canReview && researchCurrent && !running && anyText ? <RequestReview clientId={client.id} applicationId={app.id} advice={advice} /> : undefined)}
       <TestDataNote dataOrigin={input.data_origin} source="the grant research" />
       {!canReview && note(NOT_NOW, "info")}
-      {canReview && !researchCurrent && note(<p>{CHANGED} <AppLink href={writing}>Open the writing</AppLink></p>)}
+      {/* delta review M1: the way on, as the writing guide gives it: take the new research at drafting, else send the text back first */}
+      {canReview && !researchCurrent && note(<>
+        <p>{CHANGED}</p>
+        {drafting ? <TakeResearch clientId={client.id} applicationId={app.id} /> : <AppLink href={`${writing}#send-back`}>{WRITER_WORDS.actions.sendBack}</AppLink>}
+      </>)}
       {running && note(RUNNING, "info")}
       {failed && note(<p>{failed}</p>)}
       {advice && !running && note(advice)}

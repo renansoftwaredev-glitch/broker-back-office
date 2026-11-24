@@ -109,10 +109,10 @@ describe("main", () => {
   });
 
   it.each([
-    ["not_enabled", {}, ["--run", "WL1", "--budget", "999999"]],
+    ["not_enabled", {}, ["--run", "WL1", "--budget", "5000"]],
     ["no_budget", LIVE, ["--run", "WL1"]],
     ["over_budget", LIVE, ["--run", "WL1", "--budget", "1"]],
-    ["not_enabled", {}, ["--run", "WL2", "--budget", "999999"]],
+    ["not_enabled", {}, ["--run", "WL2", "--budget", "5000"]],
     ["no_budget", LIVE, ["--run", "WL2", "--budget", "0"]], // Phase 3's guard: a budget of 0 is no budget
   ] as const)("with the guard's %s, makes 0 requests and exits non-zero", async (outcome, env, args) => {
     const h = harness(env);
@@ -125,9 +125,20 @@ describe("main", () => {
 
   it("never runs WL2 itself, even with the guard's ok: it runs through the writer's jobs on a real brief after sync S3", async () => {
     const h = harness(LIVE);
-    expect(await main(["--run", "WL2", "--budget", "999999"], h.deps)).toBe(1);
+    expect(await main(["--run", "WL2", "--budget", "5000"], h.deps)).toBe(1);
     expect(h.call).toHaveBeenCalledTimes(0);
     expect(readdirSync(h.out)).toEqual([]);
+  });
+
+  // delta review M12 (security review L7): a budget over 5,000 cents is refused in words before anything else; a bigger run changes the code
+  it("refuses a --budget over 5,000 cents with exit 2, its reason in words and no request; 5,000 itself passes", async () => {
+    for (const run of ["WL1", "WL2"]) {
+      const h = harness(LIVE);
+      expect(await main(["--run", run, "--budget", "5001"], h.deps)).toBe(2);
+      expect(h.call).not.toHaveBeenCalled();
+      expect(h.lines).toEqual(["--budget is at most 5000 cents ($50.00). A bigger run needs MAX_BUDGET_CENTS changed in scripts/grants-writer-eval-live.ts."]);
+    }
+    expect(await main(["--run", "WL1", "--budget", "5000", "--plan"], harness(LIVE).deps)).toBe(0);
   });
 
   it.each([[[]], [["--run", "WL3", "--plan"]], [["--run", "WL1", "--budget", "-5"]], [["--run", "WL1", "--budget", "1.5"]], [["--run", "WL1", "--budget", "ten"]], [["--run", "WL1", "--go"]]])(

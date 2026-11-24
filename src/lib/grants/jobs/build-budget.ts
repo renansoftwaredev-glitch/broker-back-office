@@ -88,9 +88,10 @@ export const buildBudget: GrantJobHandler = async (job, { admin, deadline }) => 
     if (error) console.error("budget proposal cost not counted", { jobId: job.id, code: error.code });
   };
 
-  // what this request already ran: an ended run makes no second call
+  // what this request already ran: an ended run makes no second call. Delta review M7 (as FW-f M1): under any prompt version, so a request
+  // open across a deploy keeps its runs and its count of billed calls with no answer
   const { data: made, error: runsError } = await db.select("grant_writing_runs", "id, outcome, error_code, cost_microcents")
-    .eq("workspace_id", workspaceId).eq("proposal_id", proposalId).eq("workflow", "budget").eq("prompt_version", BUDGET_PROMPT_VERSION)
+    .eq("workspace_id", workspaceId).eq("proposal_id", proposalId).eq("workflow", "budget")
     .gte("created_at", budget.proposal_requested_at).order("id");
   if (runsError) throw dbError("read a budget's writing runs", runsError);
   const runs = (made ?? []) as RunRow[];

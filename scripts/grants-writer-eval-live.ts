@@ -6,7 +6,8 @@
 // (sync S3b: Phase 3's guard module, imported for guardLiveRun, does not load under --conditions=react-server: alone it stops with
 // "TypeError: _react.default.createContext is not a function" in next/navigation, run in sync S3c; the preload is Phase 3's own)
 // The guard refuses a run without GRANT_EVAL_LIVE=1, without --budget, or with a budget under the plan's estimate, and then no request is
-// made; during a run, a call whose most would take the spend past the budget is not made and the run stops.
+// made; during a run, a call whose most would take the spend past the budget is not made and the run stops. A budget over MAX_BUDGET_CENTS
+// is refused as a bad argument (delta review M12).
 // WL1 (the first live recording of plan, draft, edits, budget and review, spec §19.5), one model call per job as the writer's jobs make it,
 // with their prompts, schemas, efforts and time limits:
 //   - the five fixture packets (W7's customers): a plan of each section (write_outline: every AI rule allows it); where the rule allows
@@ -256,6 +257,8 @@ async function runWL1(budgetCents: number, d: Deps): Promise<number> {
 }
 
 const USAGE = "Usage: npm run eval:grants-writer:live -- --run WL1|WL2 (--plan | --budget <cents>)";
+// delta review M12 (security review L7): the most one run may be given, so an extra zero typed is refused; a bigger run changes this on purpose
+const MAX_BUDGET_CENTS = 5_000;
 
 /** Plans the run, then with --plan stops; else runs WL1 only past the guard. 0 done, 1 refused or stopped, 2 bad arguments. */
 export async function main(argv: string[], deps: Partial<Deps> = {}): Promise<number> {
@@ -273,6 +276,10 @@ export async function main(argv: string[], deps: Partial<Deps> = {}): Promise<nu
     return 2;
   }
   const budget = values.budget === undefined ? null : Number(values.budget);
+  if (budget !== null && budget > MAX_BUDGET_CENTS) {
+    d.log(`--budget is at most ${MAX_BUDGET_CENTS} cents (${costWords(MAX_BUDGET_CENTS * 1_000_000)}). A bigger run needs MAX_BUDGET_CENTS changed in scripts/grants-writer-eval-live.ts.`);
+    return 2;
+  }
   const plan = planWriterRun(run);
   for (const s of planSteps(run)) d.log(`${run} ${s.step}: ${s.calls} calls, at most ${costWords(s.microcents)}`);
   d.log(`${run}: ${plan.calls} calls, at most ${plan.estimateCents} cents (${costWords(plan.estimateCents * 1_000_000)})`);

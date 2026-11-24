@@ -16,6 +16,7 @@ import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data
 import { getClientTeam } from "@/lib/data/team";
 import { formatCount, formatDateTime } from "@/lib/format";
 import { plainText } from "@/lib/grants/search";
+import { inputCurrent } from "@/lib/grants/writer/contract/currency";
 import { getWriting, loadPacket } from "@/lib/grants/writer/data";
 import { BACK_STAGES } from "@/lib/grants/writer/guide/steps";
 import type { PlanNotes } from "@/lib/grants/writer/plan/notes";
@@ -23,6 +24,7 @@ import { buildSkeleton, limitOf } from "@/lib/grants/writer/plan/skeleton";
 import { type SourceView, sourceViews } from "@/lib/grants/writer/sources";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { TakeResearch } from "../sections/[sectionId]/editor";
 import { SendBack } from "../stage-moves";
 import { BuildPlanButton, ConfirmPlanButton, type LimitOption, MoveButtons, NotesForm, type PlanSection, SectionForm, UnplacedForm, WriteNotesButton } from "./plan-form";
 
@@ -84,7 +86,9 @@ export default async function PlanPage({ params }: Props) {
     />
   );
   const note = input && <TestDataNote dataOrigin={input.data_origin} source="the grant research" />;
-  const packet = proposal && input ? await loadPacket(await createServerSupabase(), input.id) : null;
+  const supabase = await createServerSupabase();
+  // delta review M1: the research is current as the Writing page reads it (inputCurrent): live research goes stale before newer is taken
+  const [packet, fresh] = proposal && input ? await Promise.all([loadPacket(supabase, input.id), inputCurrent(supabase, input)]) : [null, false];
   if (!proposal || !input || !packet) {
     return (
       <div className="flex min-w-0 flex-col gap-6">
@@ -140,11 +144,17 @@ export default async function PlanPage({ params }: Props) {
 
   const unasked = sections.filter((s) => s.plan_notes === null && s.notes_requested_at === null).map((s) => s.id);
   const placedIn = (key: string) => sections.find((s) => s.criterion_ref_keys.includes(key))?.title;
+  const stale = fresh ? null : CHANGED; // why Confirm plan and Write plan notes cannot be used now (both are refused on stale research)
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      {header(editable && !confirmed ? <ConfirmPlanButton {...ids} writing={writing} /> : null)}
+      {header(editable && !confirmed ? <ConfirmPlanButton {...ids} writing={writing} blocked={stale} /> : null)}
       {note}
-      {input.superseded_at && <p role="note" className="rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning">{CHANGED}</p>}
+      {stale && (
+        <div role="note" className="flex flex-col items-start gap-3 rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning">
+          <p>{CHANGED}</p>
+          {editable && <TakeResearch {...ids} />}
+        </div>
+      )}
 
       <Section id="plan-state" title="Where the plan stands">
         <p className="text-sm">
@@ -160,7 +170,7 @@ export default async function PlanPage({ params }: Props) {
               Notes say what each section must show, which sources it uses and what is still missing. Write them for every section without
               notes at once, or by hand in each section.
             </p>
-            <WriteNotesButton {...ids} sectionIds={unasked} />
+            <WriteNotesButton {...ids} sectionIds={unasked} blocked={stale} />
           </div>
         )}
       </Section>

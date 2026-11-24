@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(75);
+select plan(76);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -177,6 +177,18 @@ create function pg_temp.told(p_user text) returns text language sql as $$
 $$;
 grant execute on function pg_temp.as_user(text), pg_temp.refusal(text), pg_temp.code(jsonb), pg_temp.request(jsonb), pg_temp.result(text, bigint, jsonb),
   pg_temp.finding(bigint, jsonb) to authenticated, service_role;
+-- delta review M3: p_sql run and rolled back: 'none' when it passes, else its SQLSTATE and hint (nothing it writes is kept)
+create function pg_temp.dry(p_sql text) returns text language plpgsql as $$
+declare
+  v_hint text;
+begin
+  execute p_sql;
+  raise exception 'dry run' using errcode = 'P0001', hint = 'dry_run';
+exception when others then
+  get stacked diagnostics v_hint = pg_exception_hint;
+  return case when v_hint = 'dry_run' then 'none' else sqlstate || ' ' || coalesce(nullif(v_hint, ''), 'no hint') end;
+end $$;
+grant execute on function pg_temp.dry(text) to authenticated, service_role;
 create temp table rl as select pg_temp.rule('allowed') as allowed;
 
 -- ---------------------------------------------------------------- the tables and who may call
@@ -277,6 +289,9 @@ select throws_ok($$select grant_review_save((select id from r1), pg_temp.result(
   'odds in the reason: GR044');
 select throws_ok($$select grant_review_save((select id from r1), pg_temp.result('item:-10', (select r10 from rn), '{"level": "great"}'))$$, '22023', null,
   'a level that is not one of the four: 22023');
+-- delta review M3: the save asks the SQL twin now; a fixture input is current while nothing supersedes it, so it passes as before
+select is(pg_temp.dry($$select grant_review_save((select id from r1), pg_temp.result('item:-10', (select r10 from rn)))$$), 'none',
+  'delta M3: on fixture research the result''s save passes as before');
 select lives_ok($$select grant_review_save((select id from r1), pg_temp.result('item:-10', (select r10 from rn), jsonb_build_object('findings', jsonb_build_array(
                    pg_temp.finding((select sa from fx), '{"suggestedText": "The company designs and builds soil sensors."}'),
                    pg_temp.finding((select sa from fx), '{"severity": "minor", "kind": "clarity", "sentenceIds": [1], "text": "The opening says little.", "advice": "Name the work."}')))))$$,

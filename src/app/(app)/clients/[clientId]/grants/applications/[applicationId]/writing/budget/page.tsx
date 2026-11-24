@@ -17,6 +17,7 @@ import { plainText } from "@/lib/grants/search";
 import { type BudgetFinding, checkBudget } from "@/lib/grants/writer/budget/check";
 import { type BasisKind, BUDGET_CATEGORIES, type BudgetCategory, type BudgetLine, CATEGORY_LABELS, type FundingSource, sourceTotal, totalsOf } from "@/lib/grants/writer/budget/lines";
 import { reconcile } from "@/lib/grants/writer/budget/reconcile";
+import { inputCurrent } from "@/lib/grants/writer/contract/currency";
 import { itemsOf, refsOf } from "@/lib/grants/writer/contract/refs";
 import { type SectionBody, SectionBodySchema } from "@/lib/grants/writer/draft/body";
 import { getWriting, loadAiScope, loadBudget, loadPacket } from "@/lib/grants/writer/data";
@@ -25,6 +26,7 @@ import { sourceViews } from "@/lib/grants/writer/sources";
 import { namedFew } from "@/lib/grants/writer/status";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { TakeResearch } from "../sections/[sectionId]/editor";
 import { SendBack } from "../stage-moves";
 import { AddLine, ConfirmBudget, LineItem, type LineView, ProposalRequest, type SentenceOption, StartBudget } from "./budget-table";
 
@@ -103,12 +105,14 @@ export default async function BudgetPage({ params }: Props) {
   }
 
   const supabase = await createServerSupabase();
-  const [loaded, scope, roles] = await Promise.all([loadBudget(supabase, app.workspace_id, proposal.id), loadAiScope(supabase, app.id), getMemberRoles()]);
+  const [loaded, scope, roles, fresh] = await Promise.all([loadBudget(supabase, app.workspace_id, proposal.id), loadAiScope(supabase, app.id), getMemberRoles(),
+    inputCurrent(supabase, input)]);
   const budget = loaded?.budget ?? null;
   const packet = await loadPacket(supabase, budget?.input_id ?? proposal.input_id);
   const confirmedBy = budget?.confirmed_by ? (await getClientTeam(client.id)).find((m) => m.userId === budget.confirmed_by)?.email ?? "a former team member" : null;
   const drafting = app.stage === "drafting";
-  const proposalCurrent = input.superseded_at === null; // no newer research waits to be taken
+  // delta review M1: the research is current as the Writing page reads it (inputCurrent): live research goes stale before newer is taken
+  const proposalCurrent = fresh;
   const oldResearch = budget !== null && budget.input_id !== proposal.input_id;
   const requested = budget?.proposal_requested_at != null;
   const editable = drafting && proposalCurrent && !oldResearch && !requested;
@@ -216,7 +220,7 @@ export default async function BudgetPage({ params }: Props) {
         <p>{NOT_DRAFTING}</p>
         {BACK_STAGES.has(app.stage) && (app as Record<string, unknown>).prep_track !== "outside" && <SendBack clientId={client.id} applicationId={app.id} />}
       </>, "info")}
-      {drafting && !proposalCurrent && note(<p>{CHANGED} <AppLink href={writing}>Open the writing</AppLink></p>)}
+      {drafting && !proposalCurrent && note(<><p>{CHANGED}</p><TakeResearch clientId={client.id} applicationId={app.id} /></>)}
       {/* fix round 1 (M1): no new budget while this one's proposal request is open (build-budget.ts finds a request's runs by time) */}
       {drafting && proposalCurrent && oldResearch && note(<><p>{OLD_RESEARCH}</p>{requested ? <p>{PROPOSING_OLD}</p> : <StartBudget clientId={client.id} applicationId={app.id} again />}</>)}
       {requested && note(PROPOSING, "info")}
