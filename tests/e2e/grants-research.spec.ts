@@ -519,6 +519,9 @@ test.describe.serial("grant funder research", () => {
 
   test("research stopped at the monthly AI limit says so: owners and admins get the next step and its link, staff neither link nor figure (carry 7)", async ({ browser }) => {
     test.setTimeout(240_000);
+    // origin/main's Ruling EN970: our own agency's clients have no monthly AI cap, so the two limit tests run as another agency's client (the
+    // platform owner of the test above is put back at the end of the next one)
+    superuser("update private.platform_settings set own_agency_id = null");
     // the profile tests read the seed's NOFO alone: the spec's AI rules and own notices leave the research grant first
     superuser(`delete from public.grant_ai_use_rules where opportunity_id = ${grantId}`);
     superuser(`delete from public.grant_knowledge_items where source_url in ('${PREFIX}/ai-notice.pdf', '${PREFIX}/short-notice.pdf', '${PREFIX}/store-only.pdf')`);
@@ -631,6 +634,7 @@ test.describe.serial("grant funder research", () => {
     await axe(page);
     await shots(page, "research-draft");
     await page.context().close();
+    superuser(`update private.platform_settings set own_agency_id = (select agency_id from clients where id = ${clientId})`); // as the AI rule test left it
   });
 
   test("staff choose Research this funder again: the two sections are read, nothing is called unpublished but what is, and the removed count stands (carry 5)", async ({ browser }) => {
