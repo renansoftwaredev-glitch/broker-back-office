@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { goldHash } from "../../grants/evals/baseline";
-import { guardLiveRun, main, planLiveRun, writeNew } from "../../../scripts/grants-eval-live";
+import { guardLiveRun, type LiveAnswer, main, planLiveRun, writeNew } from "../../../scripts/grants-eval-live";
 import { loadSets, plannedCalls } from "../../../scripts/grants-eval-live-plan";
 
 const sets = loadSets();
@@ -115,7 +115,7 @@ describe("the live-run script's main", () => {
       const write = vi.fn();
       return { read, write, go: () => main(["--run", "L1", "--budget", "100000", "--resume"], ok, { ...deps, request: req, exists, read, write }) };
     };
-    const asked = vi.fn(async (_call: { kind: string; input: string }) => ({ output: { items: [] }, model: "m", tokens: { input: 1, output: 1 }, costMicrocents: 5 }));
+    const asked = vi.fn<(call: { kind: string; input: string }) => Promise<LiveAnswer>>(async () => ({ output: { items: [] }, model: "m", tokens: { input: 1, output: 1 }, costMicrocents: 5 }));
 
     it("asks only the missing calls, and says how many answers it reused", async () => {
       asked.mockClear();
