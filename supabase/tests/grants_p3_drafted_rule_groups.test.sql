@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 create function pg_temp.live_session() returns trigger language plpgsql as $$ begin insert into auth.sessions (id, user_id) values (new.id, new.id) on conflict do nothing; return new; end $$;
 create trigger live_session after insert on auth.users for each row execute function pg_temp.live_session();
 insert into auth.sessions (id, user_id) select id, id from auth.users on conflict do nothing;
-select plan(33);
+select plan(40);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -27,8 +27,11 @@ end $$;
 -- sections quoting the same words would draft one rule. Fix round 3 (ruling FR-bk) adds S, WL2's shape: a "may apply" lead-in, then a
 -- definition of local government longer than 300 characters (dropped), then bullets of three coded and two uncoded types. Fix round 4
 -- (ruling FR-bl) adds T and U, must-meet lead-ins after a positive phrase, and V, WL2's real shape ("may apply" two sentences before the
--- list, then "Organization types are consistent with definitions ...", then a first bullet whose definition is dropped). Every unclear case now fails toward needs verification: an `other` entry joins a list only on such a
--- lead-in, and a list whose lead-in says all, each, both or every groups nothing.
+-- list, then "Organization types are consistent with definitions ...", then a first bullet whose definition is dropped). Fix round 5 (ruling
+-- FR-bm) stops reading the lead-in for a mixed list: a list with an entry that is not a coded applicant type drafts ONE rule judged by hand
+-- over the whole list, and only a list of coded types alone drafts an any-of codes rule (separate rules when its lead-in says all, each, both
+-- or every). It adds W to AA (fr7-fix2-re-review.md's five too-loose texts), AB (a type with no code of its own) and AC (a list too long to
+-- quote whole).
 insert into auth.users (id) values ('b0000000-0000-0000-0000-000000000002'), ('b0000000-0000-0000-0000-000000000003');
 insert into agencies (name) values ('agency-a');
 insert into agency_members (agency_id, user_id, role)
@@ -123,6 +126,28 @@ insert into grant_knowledge_sections (version_id, item_id, section_no, heading, 
      'Eligible applicants include the following. Each applicant must also: • Be a 501(c)(3) organization in good standing '
      || '• Serve Appalachia and its residents'),
     (23, 'Section V. WL2 Real Shape', 210000, 'A. Eligible Applicants Only these types of organizations may apply for a regional assessment grant. Organization types are consistent with definitions at CERCLA § 104(k)(1) and 2 CFR § 200.1: • General Purpose Unit of Local Government. Local government means a county, borough, municipality, city, town, township, parish, local public authority, school district, special district, intrastate district or council of governments of the region. • Port Authority or another quasi-governmental entity of a General Purpose Unit of Local Government. • Federally recognized Indian Tribe of the region other than in Alaska. • Alaska Native Regional Corporation of the region. • Nonprofit organization described in section 501(c)(3) of the Code. • Qualified community development entity of the region.')
+,
+    (24, 'Section W. Criteria Below', 220000,
+     'Applicants are expected to meet the criteria below; organizations that may apply are listed in Section C: • Be a nonprofit '
+     || 'organization with 501(c)(3) status in Tennessee • Serve residents of Appalachian counties in Tennessee'),
+    (25, 'Section X. Needs To', 230000,
+     'Who May Apply. To be eligible, an applicant needs to: • Be a nonprofit organization with 501(c)(3) status in Georgia '
+     || '• Serve residents of Appalachian counties in Georgia'),
+    (26, 'Section Y. Requirements For', 240000,
+     'Eligibility requirements for organizations that may apply: • Be a nonprofit organization with 501(c)(3) status in Alabama '
+     || '• Serve residents of Appalachian counties in Alabama'),
+    (27, 'Section Z. Another List', 250000,
+     'Eligible activities include: • site assessment • cleanup planning. B. Threshold Criteria. Applicants are expected to meet these '
+     || 'threshold criteria. • Be a nonprofit organization with 501(c)(3) status in Maryland • Serve residents of Appalachian counties in Maryland'),
+    (28, 'Section AA. Organizations That', 260000,
+     'Eligible applicants are organizations that: • Have 501(c)(3) status with the IRS in New York • Serve residents of Appalachian '
+     || 'counties in New York'),
+    (29, 'Section AB. A Type With No Code', 270000,
+     'Eligible applicants: • States of the Union and their agencies • Counties of the Union and their agencies • Other public bodies '
+     || 'the notice names in Section IX'),
+    (30, 'Section AC. A Long List', 280000,
+     'Eligible applicants include: • Nonprofits having a 501(c)(3) status' || repeat(' of the region', 130)
+     || ' • Port authorities' || repeat(' of the valley', 130) || ' • Regional councils' || repeat(' of the basin', 130))
   ) t (n, heading, at, body)
   where i.title = 'RG NOFO';
 -- F2: one list in two windows of the document at 50,000; the third entry is in both (the overlap), read in the first
@@ -146,10 +171,10 @@ create function pg_temp.profile() returns bigint language sql security definer a
 create function pg_temp.item(p_position int) returns bigint language sql security definer as $$
   select id from public.grant_profile_items where profile_id = pg_temp.profile() and position = p_position $$;
 create function pg_temp.group_rule() returns bigint language sql security definer as $$
-  select id from public.grant_requirements where origin = 'document_extract' and rule = '{"codes": ["07", "12", "25"]}' and citation_section like 'Section B.%' $$;
+  select id from public.grant_requirements where origin = 'document_extract' and kind = 'other' and profile_item_id = pg_temp.item(14) $$;
 -- an eligibility statement quoting section p_n at its document offsets (the section's start plus the quote's place in its text)
 create function pg_temp.req(p_pos int, p_n int, p_quote text, p_value jsonb) returns jsonb language sql security definer as $$
-  select jsonb_build_object('position', p_pos, 'origin', 'extract', 'part', 'eligibility', 'claim_type', 'official_requirement', 'text', p_quote,
+  select jsonb_build_object('position', p_pos, 'origin', 'extract', 'part', 'eligibility', 'claim_type', 'official_requirement', 'text', left(p_quote, 600),
     'value', p_value, 'section_id', s.id, 'quote', p_quote, 'char_start', s.char_start + strpos(s.text, p_quote) - 1,
     'char_end', s.char_start + strpos(s.text, p_quote) - 1 + char_length(p_quote), 'page', 1, 'occurrences', 1, 'support', 'code')
   from public.grant_knowledge_sections s join public.grant_knowledge_items i on i.id = s.item_id where i.title = 'RG NOFO' and s.section_no = p_n;
@@ -249,7 +274,24 @@ select public.grant_profile_save(jsonb_build_object('opportunity_id', (select id
     pg_temp.req(82, 23, 'Federally recognized Indian Tribe of the region other than in Alaska.', pg_temp.codes('07')),
     pg_temp.req(83, 23, 'Alaska Native Regional Corporation of the region.', pg_temp.codes('11')),
     pg_temp.req(84, 23, 'Nonprofit organization described in section 501(c)(3) of the Code.', pg_temp.codes('12')),
-    pg_temp.req(85, 23, 'Qualified community development entity of the region.', '{"kind": "other", "rule": {}}'))));
+    pg_temp.req(85, 23, 'Qualified community development entity of the region.', '{"kind": "other", "rule": {}}'))
+    || jsonb_build_array( -- a function takes at most 100 arguments
+    pg_temp.req(86, 24, 'Be a nonprofit organization with 501(c)(3) status in Tennessee', pg_temp.codes('12')),
+    pg_temp.req(87, 24, 'Serve residents of Appalachian counties in Tennessee', '{"kind": "other", "rule": {}}'),
+    pg_temp.req(88, 25, 'Be a nonprofit organization with 501(c)(3) status in Georgia', pg_temp.codes('12')),
+    pg_temp.req(89, 25, 'Serve residents of Appalachian counties in Georgia', '{"kind": "other", "rule": {}}'),
+    pg_temp.req(90, 26, 'Be a nonprofit organization with 501(c)(3) status in Alabama', pg_temp.codes('12')),
+    pg_temp.req(91, 26, 'Serve residents of Appalachian counties in Alabama', '{"kind": "other", "rule": {}}'),
+    pg_temp.req(92, 27, 'Be a nonprofit organization with 501(c)(3) status in Maryland', pg_temp.codes('12')),
+    pg_temp.req(93, 27, 'Serve residents of Appalachian counties in Maryland', '{"kind": "other", "rule": {}}'),
+    pg_temp.req(94, 28, 'Have 501(c)(3) status with the IRS in New York', pg_temp.codes('12')),
+    pg_temp.req(95, 28, 'Serve residents of Appalachian counties in New York', '{"kind": "other", "rule": {}}'),
+    pg_temp.req(96, 29, 'States of the Union and their agencies', pg_temp.codes('00')),
+    pg_temp.req(97, 29, 'Counties of the Union and their agencies', pg_temp.codes('01')),
+    pg_temp.req(98, 29, 'Other public bodies the notice names in Section IX', pg_temp.codes('25')),
+    pg_temp.req(99, 30, 'Nonprofits having a 501(c)(3) status' || repeat(' of the region', 130), pg_temp.codes('12')),
+    pg_temp.req(100, 30, 'Port authorities' || repeat(' of the valley', 130), '{"kind": "other", "rule": {}}'),
+    pg_temp.req(101, 30, 'Regional councils' || repeat(' of the basin', 130), '{"kind": "other", "rule": {}}'))));
 reset role;
 
 set local role authenticated;
@@ -266,11 +308,11 @@ select results_eq($$select i.position, q.kind, q.rule::text from grant_requireme
   $$values (0, 'applicant_type'::text, '{"codes": ["00", "01", "02", "04", "05", "06", "07", "08", "11", "12"]}'::text),
            (10, 'location', '{"states": ["OH", "PA"]}'),
            (11, 'applicant_type', '{"codes": ["00", "01"]}'),
-           (14, 'applicant_type', '{"codes": ["07", "12", "25"]}'),
+           (14, 'other', '{}'),
            (19, 'for_profit', '{"for_profit": false}'),
            (20, 'other', '{}')$$,
   'a list of ten applicant types drafts one rule over all ten codes, a sentence naming two types one rule, and "Located in OH, PA" stays one rule; '
-  || 'WL2''s list, whose lead-in says "may apply" before the dropped definition, drafts one rule with 25 for the types no code names (round 4), '
+  || 'WL2''s list in small, three types no code names and two coded, drafts ONE rule judged by hand and no codes rule beside it (round 5), '
   || 'and the must-meet notes after it stay their own rules');
 select is((select count(*)::int from grant_requirements q where q.origin = 'document_extract' and q.requirement_text like 'Local government means a county, borough%'), 0,
   'a definition drafts no rule');
@@ -296,8 +338,8 @@ create function pg_temp.drafted(p_heading text) returns table (pos int, kind tex
   select i.position, q.kind, q.rule::text from public.grant_requirements q join public.grant_profile_items i on i.id = q.profile_item_id
   where q.origin = 'document_extract' and q.citation_section like p_heading || '%' order by i.position $$;
 select results_eq($$select * from pg_temp.drafted('Section C.')$$,
-  $$values (21, 'applicant_type'::text, '{"codes": ["12"]}'::text), (22, 'other', '{}'), (23, 'other', '{}')$$,
-  'F1: under a lead-in saying applicants must meet all of the list, each condition stays a must-meet rule of its own');
+  $$values (21, 'other'::text, '{}'::text)$$,
+  'F1 (round 5): a must-meet list of a type and two conditions drafts one rule judged by hand, so no condition is skipped');
 select results_eq($$select * from pg_temp.drafted('Section D.')$$,
   $$values (24, 'applicant_type'::text, '{"codes": ["00", "07"]}'::text), (26, 'applicant_type', '{"codes": ["12", "22", "23"]}')$$,
   'F5: a heading naming partners between two lists ends the first, so a for-profit is not a lead applicant');
@@ -322,11 +364,11 @@ select is((select position(chr(61623) in p.prosrc) from pg_proc p where p.oid = 
 -- ---------------------------------------------------------------- fix round 2: the re-review's eight too-loose texts fail safe
 
 select results_eq($$select * from pg_temp.drafted('Section J.')$$,
-  $$values (45, 'applicant_type'::text, '{"codes": ["12"]}'::text), (46, 'other', '{}')$$,
-  'text 1: under "Eligibility Requirements:" the condition is judged by hand, never folded into the type');
+  $$values (45, 'other'::text, '{}'::text)$$,
+  'text 1 (round 5): under "Eligibility Requirements:" the type and the condition draft one rule judged by hand');
 select results_eq($$select * from pg_temp.drafted('Section K.')$$,
-  $$values (47, 'applicant_type'::text, '{"codes": ["12"]}'::text), (48, 'other', '{}'), (49, 'other', '{}')$$,
-  'text 2: a must-meet lead-in between a sentence of types and the bullets is read, so nothing is grouped');
+  $$values (47, 'other'::text, '{}'::text)$$,
+  'text 2 (round 5): a sentence of types and the conditions bulleted after it draft one rule judged by hand');
 select results_eq($$select * from pg_temp.drafted('Section L.')$$,
   $$values (50, 'applicant_type'::text, '{"codes": ["12"]}'::text), (51, 'other', '{}'), (52, 'other', '{}')$$,
   'text 3: a lead-in quoted inside the first statement is read, so nothing is grouped');
@@ -343,23 +385,41 @@ select results_eq($$select * from pg_temp.drafted('Section P.')$$,
   $$values (62, 'other'::text, '{}'::text), (63, 'applicant_type', '{"codes": ["01", "02"]}')$$,
   'text 7 (F6): a definition that narrows in words, with no figure, is judged by hand');
 select results_eq($$select * from pg_temp.drafted('Section Q.')$$,
-  $$values (65, 'applicant_type'::text, '{"codes": ["12"]}'::text), (66, 'other', '{}')$$,
-  'text 8: "any of" in an earlier sentence does not undo "must meet all of the following"');
+  $$values (65, 'other'::text, '{}'::text)$$,
+  'text 8 (round 5): a stray "any of" changes nothing: the type and the condition draft one rule judged by hand');
 select results_eq($$select * from pg_temp.drafted('Section R.')$$,
-  $$values (67, 'applicant_type'::text, '{"codes": ["07", "12", "25"]}'::text)$$,
-  'a lead-in that reads as a list of who may apply ("include any of the following") still groups the entries no code names, with 25');
+  $$values (67, 'other'::text, '{}'::text)$$,
+  'round 5: a list with entries no code names drafts one rule judged by hand, whatever its lead-in says, and no codes rule');
 select results_eq($$select * from pg_temp.drafted('Section S.')$$,
-  $$values (71, 'applicant_type'::text, '{"codes": ["05", "07", "12", "25"]}'::text)$$,
-  'round 3: the lead-in is read with the dropped definition cut out, so "may apply" before it groups the list, with 25');
+  $$values (71, 'other'::text, '{}'::text)$$,
+  'round 5: a dropped definition before a mixed list changes nothing: one rule judged by hand');
 select results_eq($$select * from pg_temp.drafted('Section T.')$$,
-  $$values (76, 'applicant_type'::text, '{"codes": ["12"]}'::text), (77, 'other', '{}')$$,
-  'round 4: "any of" in an earlier sentence never loosens "Applicants must:", so the condition keeps its own rule');
+  $$values (76, 'other'::text, '{}'::text)$$,
+  'round 5: under "Applicants must:" the type and the condition draft one rule judged by hand');
 select results_eq($$select * from pg_temp.drafted('Section U.')$$,
-  $$values (78, 'applicant_type'::text, '{"codes": ["12"]}'::text), (79, 'other', '{}')$$,
-  'round 4: "include" in an earlier sentence never loosens "Each applicant must also:", so nothing is grouped');
+  $$values (78, 'other'::text, '{}'::text)$$,
+  'round 5: under "Each applicant must also:" the type and the condition draft one rule judged by hand');
 select results_eq($$select * from pg_temp.drafted('Section V.')$$,
-  $$values (81, 'applicant_type'::text, '{"codes": ["07", "11", "12", "25"]}'::text)$$,
-  'round 4: WL2''s real shape, "may apply" two sentences before the list, groups it with 25');
+  $$values (81, 'other'::text, '{}'::text)$$,
+  'round 5: WL2''s real shape, coded and uncoded types in one list, drafts ONE rule judged by hand');
+
+-- ---------------------------------------------------------------- fix round 5: fr7-fix2-re-review.md's five too-loose texts, and the edges
+
+select results_eq($$select * from pg_temp.drafted('Section W.')$$, $$values (86, 'other'::text, '{}'::text)$$,
+  'fix2 text 1: "expected to meet the criteria below; ... may apply" drafts one rule judged by hand, never {12, 25}');
+select results_eq($$select * from pg_temp.drafted('Section X.')$$, $$values (88, 'other'::text, '{}'::text)$$,
+  'fix2 text 2: a "Who May Apply" heading over "needs to:" drafts one rule judged by hand');
+select results_eq($$select * from pg_temp.drafted('Section Y.')$$, $$values (90, 'other'::text, '{}'::text)$$,
+  'fix2 text 3: "Eligibility requirements for organizations that may apply:" drafts one rule judged by hand');
+select results_eq($$select * from pg_temp.drafted('Section Z.')$$, $$values (92, 'other'::text, '{}'::text)$$,
+  'fix2 text 4: "include" from another list in the same window loosens nothing: one rule judged by hand');
+select results_eq($$select * from pg_temp.drafted('Section AA.')$$, $$values (94, 'other'::text, '{}'::text)$$,
+  'fix2 text 5: "Eligible applicants are organizations that:" drafts one rule judged by hand');
+select results_eq($$select * from pg_temp.drafted('Section AB.')$$, $$values (96, 'other'::text, '{}'::text)$$,
+  'a type with no code of its own (25) makes the list mixed: one rule judged by hand, so that type is not refused');
+select results_eq($$select * from pg_temp.drafted('Section AC.')$$,
+  $$values (99, 'applicant_type'::text, '{"codes": ["12"]}'::text), (100, 'other', '{}'), (101, 'other', '{}')$$,
+  'a mixed list longer than a rule''s 5,000 characters keeps each entry''s own rule, so no entry is cut from the quote');
 
 -- ---------------------------------------------------------------- removing one entry resets the list's rule (as T28a-a I-A)
 
@@ -367,8 +427,8 @@ set local role authenticated;
 select pg_temp.as_user('b0000000-0000-0000-0000-000000000002');
 select lives_ok($$select public.grant_requirement_decide(pg_temp.group_rule(), true, null)$$, 'the admin approves the list''s rule');
 select pg_temp.as_user('b0000000-0000-0000-0000-000000000003');
-select lives_ok($$select public.grant_profile_item_remove(pg_temp.item(17), 'This entry is read with the others.')$$,
-  'staff remove one entry that is not the list''s first');
+select lives_ok($$select public.grant_profile_item_remove(pg_temp.item(18), 'This entry is read with the others.')$$,
+  'staff remove one entry that is not the list''s first (its last: the rule''s quote ends there, so the rule drafted changes; round 5)');
 reset role;
 select is((select review_state || ' ' || review_note from grant_requirements where id = pg_temp.group_rule()),
   'pending The funder research changed. Check this rule again.', 'the list''s approved rule waits for a person again, with its note');

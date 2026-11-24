@@ -1,7 +1,8 @@
 -- Grant intelligence Phase 3 FR-7 (ruling FR-bg; task-fr7-brief.md §1), with fix round 1 (ruling FR-bh; fr7-review.md F1 to F6, F9, F11)
 -- and fix round 2 (ruling FR-bj; fr7-fix1-re-review.md): every unclear case fails toward needs verification, as drafting did before FR-7,
 -- and fix round 3 (ruling FR-bk): a list's lead-in is read with each dropped definition cut out, back to the statement before it, and
--- fix round 4 (ruling FR-bl): the any-of test reads the whole lead-in, and a must-meet word anywhere in it wins over any positive phrase.
+-- fix round 4 (ruling FR-bl), replaced by fix round 5 (ruling FR-bm; fr7-fix2-re-review.md): the lead-in no longer decides whether an
+-- entry no code names joins a list. A mixed list drafts one rule judged by hand; only a list of coded types alone groups by code.
 -- Phase 4's WL2 on EPA-OLEM-OBLR-26-02 drafted each entry of the notice's who-may-apply list as its own hard rule (10 of them), and the
 -- definition of a local government as a rule too. The engine requires every approved hard rule on its own (eligibility/decide.ts), so
 -- approving one entry refused every other type of applicant. 20261124000211 is unchanged; each function re-created here carries its full body
@@ -9,7 +10,7 @@
 --  * private.grant_is_definition (new): a statement that says what a term means ("Local government means ...").
 --  * private.grant_profile_drafts (as 20261124000107, dropped and created again: it returns item_ids too): the applicant types of one list
 --    draft ONE applicant_type rule over every code they name, which the engine already reads as any of them (comparators.ts byCodes); a list
---    with an entry no code names adds 25 ("Others: see the eligibility text"), so a type the codes miss is checked by hand, never refused. The
+--    with an entry no code names drafts ONE `other` rule instead, which staff judge by hand once (round 5), so no type is refused. The
 --    rule quotes the funder's words from the list's first entry to its last. The applicant types of one quoted sentence draft one rule too. A
 --    definition of applicant types drafts no rule; any other definition is an `other` rule judged by hand.
 --  * public.grant_profile_item_remove (as 20261124000207): the rule a removed statement drafted is found by the statements behind it
@@ -50,17 +51,18 @@ drop function private.grant_profile_drafts(bigint, bigint);
 --    co-applicants, subgrantees, collaborating, secondary, fiscal agents; F5).
 --  * A run's list is from its first bulleted entry (b0) to its last, all between included (a note inside a bullet), and the applicant_type
 --    entries before b0 whose quote says none of only, must, shall, lead, primary or prime (a sentence of types just before the list, F4),
---    when it has two bulleted entries and an applicant type. Its lead-in is the text up to b0, through the quotes of the rows before b0,
---    from the end of the statement before the run (or its window's start), at most 1,000 characters before the run's first entry, read in
---    one window, with the quote of each dropped definition cut out (rounds 2 to 4). Must-meet words come first, so a positive phrase never
---    loosens a must-meet list, wherever in the lead-in either stands (round 4):
---      - one that cannot be read in one window, or says all, each, both, every, following criteria or following requirements, groups
---        nothing: every entry keeps its own rule (F1b);
---      - a bare must, shall or required groups applicant types only;
---      - otherwise an `other` entry joins only when the lead-in reads as a list of who may apply (one, any or either of; may apply; eligible
---        applicants, entities or organizations are or include; include). Otherwise each `other` entry keeps its own rule, judged by hand (F1).
---  * A list drafts one applicant_type rule over every code it names, plus 25 when one entry is `other`, quoting the document's text from the
---    first entry to the last (across two windows when it must be; cut to 5,000 characters).
+--    when it has two bulleted entries. Round 5 (ruling FR-bm) no longer guesses from the lead-in whether a mixed list is any-of or
+--    must-meet, so no wording can lose a condition:
+--      - a mixed list (an applicant type, and an entry that is not a coded applicant type: an `other` entry, or a type whose only code is
+--        25 or 99) drafts ONE `other` rule over the whole list, judged by hand once, and no codes rule beside it (a codes rule would refuse
+--        a type the list admits that no code names). One longer than a rule's 5,000 characters is not grouped: each entry keeps its rule;
+--      - a list of coded applicant types alone drafts one applicant_type rule over every code it names (any of them), unless its lead-in
+--        cannot be read in one window or says all, each, both, every, following criteria or following requirements: then every entry
+--        keeps its own rule, as before FR-7 (F1b). The lead-in is the text up to b0, through the quotes of the rows before b0, from the
+--        end of the statement before the run (or its window's start), at most 1,000 characters before the run's first entry, with the
+--        quote of each dropped definition cut out (rounds 2 and 3);
+--      - a list with no applicant type is not grouped.
+--  * A list's rule quotes the document's text from the first entry to the last (across two windows when it must be).
 --  * Outside a list, applicant_type statements of one quote (one sentence naming several types) draft one rule over their codes.
 --  * item_id is the first statement in document order; item_ids lists every statement behind the rule. No API role calls it.
 create function private.grant_profile_drafts(p_profile_id bigint, p_agency_id bigint)
@@ -138,34 +140,35 @@ as $$
                   union all select l.b0, l.b0) x) s
       where s.b > s.a) w
   ), u as (
-    select t.*, coalesce(case
-        when not (t.entry and t.bullets >= 2 and t.char_start <= t.b1) then false
-        -- F1b: a lead-in that cannot be read, or says all of the list must be met, groups nothing
-        when t.lead is null or t.lead ~* '\m(all|each|both|every|following criteria|following requirements)\M' then false
-        -- F4: a row before b0 joins only as a type that restricts nothing
-        when t.char_start < t.b0 then t.kind = 'applicant_type' and t.quote !~* '\m(only|must|shall|lead|primary|prime)\M'
-        when t.kind = 'applicant_type' then true
-        -- F1: an `other` entry joins only under a lead-in that reads as a list of who may apply; the must-meet words are read first and over
-        -- the whole lead-in (its last sentence included), so a positive phrase anywhere never outweighs them (round 4)
-        else t.lead !~* '\m(must|shall|required)\M'
-             and t.lead ~* ('\m(one|any|either) of\M|\mmay apply\M|\meligible (applicants|entities|organizations) (are|include)\M|\minclude\M')
-      end, false) as listed
+    -- round 5: the entries of the run's list (F4: a row before b0 joins only as a type that restricts nothing), and whether each is a
+    -- coded applicant type (a code of its own; 25 and 99 only point at the eligibility text)
+    select t.*,
+      coalesce(t.entry and t.bullets >= 2 and t.char_start <= t.b1
+               and (t.char_start >= t.b0 or (t.kind = 'applicant_type' and t.quote !~* '\m(only|must|shall|lead|primary|prime)\M')), false) as listed,
+      coalesce(t.kind = 'applicant_type' and jsonb_array_length(t.rule -> 'codes') > 0 and not t.rule -> 'codes' ?| array['25', '99'], false) as coded
     from t
   ), g as (
-    select u.*, case
-        when u.listed and bool_or(u.kind = 'applicant_type') filter (where u.listed) over (partition by u.doc, u.run) then 'l' || u.doc || ':' || u.run
-        when u.kind = 'applicant_type' and u.char_start is not null then 'q' || u.section_id || ':' || u.char_start || ':' || u.char_end
-        else 'i' || u.id end as key
-    from u
+    -- h: a mixed list, one rule judged by hand, whatever its lead-in says. l: a list of coded types alone, one any-of rule, unless its
+    -- lead-in cannot be read or says all of the list must be met (F1b). Any other statement keeps its own rule (types of one quote, one).
+    select u.*, coalesce(
+        case when not u.listed then null
+             when bool_or(not u.coded) filter (where u.listed) over w then
+               case when bool_or(u.kind = 'applicant_type') filter (where u.listed) over w
+                         and max(u.char_end) filter (where u.listed) over w - min(u.char_start) filter (where u.listed) over w <= 5000
+                    then 'h' || u.doc || ':' || u.run end
+             when u.lead !~* '\m(all|each|both|every|following criteria|following requirements)\M' then 'l' || u.doc || ':' || u.run end,
+        case when u.kind = 'applicant_type' and u.char_start is not null then 'q' || u.section_id || ':' || u.char_start || ':' || u.char_end
+             else 'i' || u.id end) as key
+    from u window w as (partition by u.doc, u.run)
   ), a as (
-    select array_agg(g.id order by g.char_start, g.id) as ids, count(*) as n, bool_or(g.key like 'l%') as list,
+    select array_agg(g.id order by g.char_start, g.id) as ids, count(*) as n, bool_or(g.key ~ '^[lh]') as list, bool_or(g.key like 'h%') as hand,
            (array_agg(g.kind order by g.char_start, g.id))[1] as kind, (array_agg(g.rule order by g.char_start, g.id))[1] as rule,
            (array_agg(g.quote order by g.char_start, g.id))[1] as quote, (array_agg(g.url order by g.char_start, g.id))[1] as url,
            (array_agg(g.cite order by g.char_start, g.id))[1] as cite, min(g.char_start) as c0, max(g.char_end) as c1,
            (array_agg(g.s_text order by g.char_start, g.id))[1] as f_text, (array_agg(g.s_start order by g.char_start, g.id))[1] as f_start,
            (array_agg(g.s_end order by g.char_start, g.id))[1] as f_end, (array_agg(g.s_text order by g.char_end desc, g.id))[1] as l_text,
            (array_agg(g.s_start order by g.char_end desc, g.id))[1] as l_start, array_agg(g.quote order by g.char_start, g.id) as quotes,
-           array_agg(g.rule) filter (where g.kind = 'applicant_type') as codes_of, bool_or(g.kind = 'other') as others
+           array_agg(g.rule) filter (where g.kind = 'applicant_type') as codes_of
     from g group by g.key
   ), x as (
     -- a list's words, from its first window, or its last, or the first up to its end and the last after that
@@ -178,12 +181,12 @@ as $$
     from a
   )
   select x.ids[1],
-         case when x.n = 1 then x.kind else 'applicant_type' end,
-         case when x.n = 1 then x.rule
+         case when x.n = 1 then x.kind when x.hand then 'other' else 'applicant_type' end,
+         case when x.n = 1 then x.rule when x.hand then '{}'::jsonb
               else jsonb_build_object('codes', (select jsonb_agg(u.c order by u.c) from (
-                     select jsonb_array_elements_text(c.r -> 'codes') from unnest(x.codes_of) c (r)
-                     union select '25' where x.others) u (c))) end,
-         -- shortcut: a list longer than grant_requirements' 5,000 characters is cut with an ellipsis; quote each entry if one ever passes it
+                     select distinct jsonb_array_elements_text(c.r -> 'codes') from unnest(x.codes_of) c (r)) u (c))) end,
+         -- shortcut: a list of coded types longer than grant_requirements' 5,000 characters is cut with an ellipsis (its codes hold every
+         -- entry; a mixed list that long is never grouped); quote each entry if one ever passes it
          case when x.n = 1 or char_length(x.words) <= 5000 then x.words else left(x.words, 4999) || '…' end,
          x.url, x.cite, (select array_agg(i order by i) from unnest(x.ids) i)
   from x;
